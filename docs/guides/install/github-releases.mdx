@@ -19,12 +19,9 @@ agents get pulled in when you run `lando setup`.
 
 ## Verify what you downloaded
 
-Each release publishes `SHA256SUMS` and `SHA512SUMS` beside the binaries, with
-a detached GPG signature (`.asc`) for each. `SHA256SUMS` and every binary also
-have a keyless cosign signature, published as one Sigstore bundle named after
-the file: `SHA256SUMS.sigstore.json`, `lando-linux-x64.sigstore.json`, and so
-on. A CycloneDX SBOM and signed SLSA provenance complete the set. The release
-notes carry the exact `cosign verify-blob` command for each asset.
+Download `SHA256SUMS` from the same release as the binary. For an unsigned dev
+prerelease, the checksum confirms that the download matches the release's
+checksum file; it does not verify who published it.
 
 Check only the asset you downloaded. `SHA256SUMS` lists every platform, so
 checking the whole file fails when the other binaries are not in this directory:
@@ -37,8 +34,9 @@ Replace `lando-linux-x64` with your asset name. The command must report `OK`
 for that file. If it does not, delete the binary and `SHA256SUMS` and download
 them again from the same release.
 
-To verify the checksum manifest itself, download `SHA256SUMS.sigstore.json`
-from the same release and run cosign 3 or newer:
+Signed releases also publish detached GPG signatures and Sigstore bundles.
+When the release has a `SHA256SUMS.sigstore.json` bundle, download it and
+verify the checksum file with cosign 3 or newer:
 
 ```sh
 cosign verify-blob \

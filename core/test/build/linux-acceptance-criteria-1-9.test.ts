@@ -33,7 +33,7 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
     result.exitCode,
     `expected ${testPath} -t "${nameFilter}" to pass\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
   ).toBe(0);
-  expect(result.stderr).toMatch(/^\s*[1-9]\d* pass\b/mu);
+  expect(Bun.stripANSI(`${result.stdout}\n${result.stderr}`)).toMatch(/^\s*[1-9]\d* pass\s*$/mu);
 };
 
 const longHarness = { timeout: 180_000 };
