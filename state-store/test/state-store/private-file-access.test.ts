@@ -32,6 +32,12 @@ const runWithAccess = <A>(
     ),
   );
 
+// TEMPORARY value-file diagnostic (PR #4295): native DACL tests run the
+// worker with stage tracing on, so a CI failure annotation shows the
+// operation, response id/ok, script error type, and parent error kind
+// instead of only the wrapped PrivateFileAccessError. Assertions unchanged.
+const nativeWorkerEnv = { ...process.env, LANDO_VALUE_FILE_DEBUG: "worker" };
+
 describe("owner-only private file access", () => {
   test("passes an untrusted file path only as process data", async () => {
     // Given an injection-shaped Windows path and a recording process runner
@@ -71,18 +77,16 @@ describe("owner-only private file access", () => {
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
-    // Request lines are read as raw byte chunks off the socket, not through
-    // a StreamReader: PowerShell 5.1 read the token line and then never
-    // returned from the next buffered ReadLine although every request byte
-    // had been written before it accepted (PR #4295). Pending bytes are one
-    // script-scoped string, not a MemoryStream: the MemoryStream reader
-    // enforced successfully and then failed every subsequent verify on
-    // native Windows, so no Position/Length state crosses calls.
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "$workerStream.Read($script:workerChunk, 0, $script:workerChunk.Length)",
-    );
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$script:workerPendingText.IndexOf(");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.StreamReader]");
+    // Request lines are read through a StreamReader, the reader native
+    // Windows tests prove across sequential operations. A raw-chunk reader
+    // tried for the guide hang enforced successfully and then failed every
+    // subsequent verify on native Windows in both pending-state forms
+    // (PR #4295 rounds 15-16), so it must not come back; the guide hang is
+    // addressed parent-side by piggybacking the first request on the token
+    // write instead of a second pre-accept write that never arrived.
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.StreamReader]::new($workerStream");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerReader.ReadLine()");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Read-WorkerLine");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.MemoryStream]");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
@@ -374,7 +378,7 @@ describe("owner-only private file access", () => {
       await handle.close();
       try {
         // When the production ACL helper restricts and verifies the file
-        await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
           await access.enforce(path);
           await access.verify(path);
         });
@@ -395,7 +399,7 @@ describe("owner-only private file access", () => {
       const dir = await mkdtemp(join(tmpdir(), "lando-private-acl-café-資料-😀-"));
       const path = join(dir, "秘密-é-🔒.json");
       try {
-        await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
           await Effect.runPromise(
             writeFileAtomicScoped(path, "private payload", {
               mode: 0o600,
@@ -436,7 +440,7 @@ test.skipIf(process.platform !== "win32")(
     if (systemRoot === undefined) throw new Error("native Windows system root is unavailable");
     try {
       await mkdir(dir);
-      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+      await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
         await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
         await access.enforce(dir, "directory");
         await access.verify(dir, "directory");
@@ -493,7 +497,7 @@ test.skipIf(process.platform !== "win32")(
       await mkdir(child, { recursive: true });
       // Given the rule an earlier Lando gave directories.
       applyEarlierDirectoryRule(dir);
-      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+      await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
         const before = rules();
         // Then it still counts as private, but not as a directory whose entries are.
         await access.verify(dir);
