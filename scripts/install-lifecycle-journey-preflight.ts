@@ -1,4 +1,5 @@
 import { UninstallResultSchema } from "@lando/engine/operations/uninstall";
+import { LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { LifecycleJourneyError } from "./install-lifecycle-journey-runner.ts";
 
@@ -50,8 +51,11 @@ export const assertLifecycleRuntimeIsolation = async (
   const queries = [
     ["ps", "-aq", "--filter", "label=dev.lando.app"],
     ["ps", "-aq", "--filter", "label=com.lando.app"],
-    ["network", "ls", "-q", "--filter", "label=dev.lando.network=true"],
-    ["volume", "ls", "-q", "--filter", "label=dev.lando.volume=true"],
+    ["ps", "-aq", "--filter", `label=${LANDO_DATA_ROOT_LABEL}`],
+    ["network", "ls", "-q", "--filter", "label=dev.lando.network"],
+    ["network", "ls", "-q", "--filter", `label=${LANDO_DATA_ROOT_LABEL}`],
+    ["volume", "ls", "-q", "--filter", "label=dev.lando.volume"],
+    ["volume", "ls", "-q", "--filter", `label=${LANDO_DATA_ROOT_LABEL}`],
   ] as const;
   for (const [index, query] of queries.entries()) {
     const resources = await command(`${runtime}-isolation-${index}`, [runtime, ...query]);

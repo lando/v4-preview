@@ -38,8 +38,7 @@ export const runInstallLifecycleJourney = async (options: LifecycleOptions) => {
     throw new LifecycleJourneyError("--work-dir must be outside the checkout.");
   }
   await mkdir(workDir, { mode: 0o700 });
-  const canonicalWorkDir = await realpath(workDir);
-  if (isPathWithin(checkout, canonicalWorkDir)) {
+  if (isPathWithin(checkout, await realpath(workDir))) {
     throw new LifecycleJourneyError("--work-dir resolves inside the checkout.");
   }
   const paths = makeLandoPaths({
@@ -56,10 +55,16 @@ export const runInstallLifecycleJourney = async (options: LifecycleOptions) => {
   const home = join(workDir, "home");
   await Promise.all([appDir, home, join(workDir, "xdg-run")].map((path) => mkdir(path, { mode: 0o700 })));
   const name = `lifecycle-${crypto.randomUUID().slice(0, 12)}`;
-  await writeFile(
-    join(appDir, ".lando.yml"),
-    `name: ${name}\nprovider: ${options.provider}\nservices:\n  web:\n    type: compose\n    image: nginx:1.27-alpine\n    appMount: false\n`,
-  );
+  const landofile = `name: ${name}
+provider: ${options.provider}
+services:
+  web:
+    type: compose
+    image: docker.io/library/nginx:1.30-alpine
+    appMount: false
+    readiness: { kind: http, url: "http://127.0.0.1/" }
+`;
+  await writeFile(join(appDir, ".lando.yml"), landofile);
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("LANDO_"))),
     HOME: home,
@@ -78,19 +83,8 @@ export const runInstallLifecycleJourney = async (options: LifecycleOptions) => {
     ...(process.env.LANDO_RUNTIME_BUNDLE_MANIFEST
       ? { LANDO_RUNTIME_BUNDLE_MANIFEST: process.env.LANDO_RUNTIME_BUNDLE_MANIFEST }
       : {}),
-    ...(!windows && options.provider === "lando"
-      ? {
-          XDG_RUNTIME_DIR: join(workDir, "xdg-run"),
-          CONTAINERS_STORAGE_CONF: join(workDir, "storage.conf"),
-        }
-      : {}),
+    ...(!windows && options.provider === "lando" ? { XDG_RUNTIME_DIR: join(workDir, "xdg-run") } : {}),
   };
-  if (!windows && options.provider === "lando") {
-    await writeFile(
-      join(workDir, "storage.conf"),
-      `[storage]\ndriver = "overlay"\n[storage.options.overlay]\nmount_program = ${JSON.stringify(join(paths.runtimeBinDir, "fuse-overlayfs"))}\n`,
-    );
-  }
   const commands: {
     readonly id: string;
     readonly argv: readonly string[];
@@ -98,11 +92,14 @@ export const runInstallLifecycleJourney = async (options: LifecycleOptions) => {
     readonly stdout: string;
     readonly stderr: string;
   }[] = [];
-  const command = async (id: string, argv: readonly string[], overrides: NodeJS.ProcessEnv = {}) => {
+  const command = async (
+    id: string,
+    argv: readonly string[],
+    context: { readonly env: NodeJS.ProcessEnv; readonly cwd: string } = { env, cwd: appDir },
+  ) => {
     const proc = Bun.spawn({
       cmd: [...argv],
-      cwd: appDir,
-      env: { ...env, ...overrides },
+      ...context,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -127,23 +124,22 @@ export const runInstallLifecycleJourney = async (options: LifecycleOptions) => {
           "Set LANDO_LIFECYCLE_FRESH_RUNNER=1 only on a dedicated fresh host/runtime. Purge can sweep host-global Lando resources despite isolated roots.",
         );
       }
-      assertLifecycleHostIsolation(
-        await command("uninstall-safety-preflight", [
-          source,
-          "uninstall",
-          "--dry-run",
-          "--purge",
-          "--format=json",
-        ]),
-      );
+      const preview = [source, "uninstall", "--dry-run", "--purge", "--format=json"];
+      assertLifecycleHostIsolation(await command("uninstall-safety-preflight", preview));
+      // Inspect the host's real engine stores, not the empty HOME/XDG roots of the test install.
+      const host = { env: process.env, cwd: process.cwd() };
       for (const runtime of ["docker", "podman"]) {
-        if (Bun.which(runtime, { PATH: env.PATH })) await assertLifecycleRuntimeIsolation(runtime, command);
+        if (Bun.which(runtime))
+          await assertLifecycleRuntimeIsolation(runtime, (id, argv) => command(id, argv, host));
       }
       if (windows) await assertFreshWindowsLifecycleHost(options.provider, command);
     },
     install: async () => {
       const distribution = await prepareLifecycleDistribution(source, workDir);
-      await command("installer", distribution.argv, { ...distribution.env, LANDO_INSTALL_DIR: installDir });
+      await command("installer", distribution.argv, {
+        cwd: appDir,
+        env: { ...env, ...distribution.env, LANDO_INSTALL_DIR: installDir },
+      });
       const ownership = inspectOwnedExecutable({
         recordFile: paths.installRecordFile,
         platform: process.platform,
