@@ -10,6 +10,11 @@ class Case:
     files: dict[str, bytes] = field(default_factory=dict)
     nested: bool = False
     benchmark: bool = False
+    contract: str = ""
+    edits: dict[int, tuple[str, bytes]] = field(default_factory=dict)
+    replies: dict[int, bytes] = field(default_factory=dict)
+    index_tasks: dict[int, str] = field(default_factory=dict)
+    corrupt_before: int | None = None
 
 
 APP = {
@@ -40,8 +45,10 @@ def cases(inventory, source):
     yield Case("cli/help", [("--help", 0)], benchmark=True)
     yield Case("cli/all", [("help --all", 0)])
     yield Case("cli/unknown", [("no-such-command --format=json", 2)], benchmark=True)
-    for token in sorted({t for c in inventory["commands"] for t in c["tokens"]} | {"help"}):
-        yield Case("help/" + token, [(token + " --help", 0)])
+    owners = {token: c["id"] for c in inventory["commands"] for token in c["tokens"]}
+    owners["help"] = "cli:help"
+    for token, owner in sorted(owners.items()):
+        yield Case("help/" + token, [(token + " --help", 0)], contract="help/" + owner)
     yield Case("recipes/list", [("recipes --format=json", 0)], benchmark=True)
     for recipe in inventory["recipes"]:
         yield Case("recipe/" + recipe, [(f"recipes:describe {recipe} --format=json", 0)])
@@ -106,3 +113,106 @@ def cases(inventory, source):
             ("app:config get name --jq .result.value", 0),
         ],
     )
+
+
+def slice_cases(inventory):
+    """Additional public argv for the integrated CLI. No standalone adapters."""
+    for shell in ("bash", "fish", "zsh", "powershell", "pwsh"):
+        yield Case(f"script/{shell}", [(f"completion {shell}", 0)])
+    for name, words in {
+        "all": "1 lando ''",
+        "multiword": "3 lando db export --serv",
+        "value": "3 lando start --renderer pl",
+        "global": "3 lando --format json star",
+        "help": "2 lando help scr",
+        "separator": "3 lando start -- --f",
+        "selector": "3 lando app:config get services.web.",
+        "empty-service": "3 lando exec --service ''",
+    }.items():
+        yield Case("cursor/" + name, [("__internal:complete 1 bash " + words, 0)])
+
+    refresh = ("app:cache:refresh --format=json", 0)
+    task = ("__internal:complete 1 bash 1 lando lin", 0)
+    services = ("__internal:complete 1 bash 2 lando exec ''", 0)
+    empty = b"lando-completion 1 none\n"
+    fresh = empty + b"lint\n"
+    service_list = b"lando-completion 1 files\ndb\nweb\n"
+    yield Case(
+        "cache/fresh",
+        [task, refresh, task, services, ("__internal:complete 1 bash 2 lando ssh --service=w", 0)],
+        APP,
+        nested=True,
+        index_tasks={1: "lint"},
+        replies={0: empty, 2: fresh, 3: service_list, 4: empty + b"--service=web\n"},
+    )
+    yield Case(
+        "cache/corrupt",
+        [refresh, task, services, task, services],
+        APP,
+        index_tasks={0: "lint"},
+        corrupt_before=3,
+        replies={1: fresh, 2: service_list, 3: empty, 4: b"lando-completion 1 files\n"},
+    )
+    for reason, edit in {
+        "source": (".lando.yml", APP[".lando.yml"].replace(b"lint:", b"lintnew:")),
+        "layer": (".lando.local.yml", b"name: demo-local\n"),
+        "lock": (".lando.lock.yml", b"{}\n"),
+        "dependency": ("package.json", b"{}\n"),
+    }.items():
+        yield Case(
+            "cache/stale-" + reason,
+            [refresh, task, services, task, services],
+            APP,
+            nested=True,
+            edits={3: edit},
+            index_tasks={0: "lint"},
+            replies={1: fresh, 2: service_list, 3: empty, 4: b"lando-completion 1 files\n"},
+        )
+    yield Case(
+        "cache/recompile",
+        [refresh, task, task, refresh, task],
+        APP,
+        edits={2: (".lando.yml", APP[".lando.yml"].replace(b"lint:", b"lintnew:"))},
+        index_tasks={0: "lint", 3: "lintnew"},
+        replies={1: fresh, 2: empty, 4: empty + b"lintnew\n"},
+    )
+
+    for name, command, code in [
+        ("yaml", "version --format=yaml", 0),
+        ("json", "version --format=json", 0),
+        ("fields", "version --json=platform,core", 0),
+        ("duplicate", "version --json=core,core", 1),
+        ("table", "version --format=table", 2),
+        ("ndjson", "version --format=ndjson", 2),
+        ("color", "help --color=always", 0),
+        ("help-json", "help version --format=json", 0),
+        ("topic", "help app", 0),
+        ("unknown-flag", "version --format=json --bad", 2),
+        ("renderer", "version --renderer=bad", 2),
+        ("log-level", "version --format=json --log-level=bad", 2),
+        ("missing-format", "version --format", 2),
+        ("suggestion", "startt --format=json", 2),
+    ]:
+        yield Case("ui/" + name, [(command, code)])
+
+    layers = {**APP, ".lando.local.yml": b"name: demo-local\n"}
+    for name, flags in [
+        ("raw", "--source raw --format=json"),
+        ("merged", "--source merged --format=json"),
+        ("path", "--source merged --path name --format=json"),
+        ("yaml", "--source merged --format=yaml"),
+        ("text", "--source merged --format=text"),
+    ]:
+        yield Case("authored/" + name, [("app:config " + flags, 0)], layers, nested=True)
+    for name, files, code in [
+        ("valid", layers, 0),
+        ("syntax", {".lando.yml": b"name: [\n"}, 1),
+        ("duplicate", {".lando.yml": b"name: demo\nname: two\n"}, 1),
+        ("schema", {".lando.yml": b"name: demo\nservices:\n  web:\n    type: 17\n"}, 1),
+    ]:
+        yield Case("validate/" + name, [("app:config:validate --format=json", code)], files)
+    yield Case(
+        "validate/subcommand", [("app:config validate --format=json", 0)], APP, contract="validate/valid"
+    )
+    for template in inventory["templates"]:
+        yield Case("template/" + template, [(f"templates:describe {template} --format=json", 0)])

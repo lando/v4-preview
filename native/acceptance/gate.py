@@ -6,6 +6,7 @@ import math
 import os
 import platform
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -14,7 +15,16 @@ from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 
-from cases import cases
+from cases import cases, slice_cases
+from controls import (
+    corrupt_tooling,
+    index_files,
+    missing_notices,
+    reference_ok,
+    refused,
+    valid_indexes,
+)
+from summary import coverage
 
 REVISION = "48d4e918701ed311fcef13826167c09619fdc4f2"
 HERE = Path(__file__).resolve().parent
@@ -30,17 +40,21 @@ def inventory(source):
         raise ValueError("Reference requires Bun 1.5.0")
     data = json.loads(subprocess.check_output(["bun", HERE / "inventory.ts"], cwd=source))
     data["recipes"] = []
+    data["templates"] = []
     data["fixtures"] = {}
-    for path in git("ls-files", "-z", "docs/guides", "recipes").split("\0"):
+    for path in git("ls-files", "-z", "docs/guides", "recipes", "templates").split("\0"):
         match = re.fullmatch(r"(docs/guides/(?:[^/]+/)?fixtures/[^/]+)/(.+)", path)
         if match:
             data["fixtures"].setdefault(match[1], []).append(match[2])
         if re.fullmatch(r"recipes/[^/]+/README.mdx", path):
             data["recipes"].append(path.split("/")[1])
+        if re.fullmatch(r"templates/[^/]+/template.yml", path):
+            data["templates"].append(path.split("/")[1])
     # A partial codegen or inventory must not silently narrow a green selection.
     expected = {
         "commands": 119,
         "recipes": 28,
+        "templates": 8,
         "fixtures": 668,
         "scenarios": 1607,
         "tests": 4426,
@@ -112,7 +126,15 @@ def environment(root):
     }
 
 
-def execute(case, exe, work):
+def snapshot(root):
+    files = {}
+    for path in root.rglob("*"):
+        info = path.lstat()
+        files[str(path.relative_to(root))] = (info.st_mtime_ns, info.st_ctime_ns, info.st_mode, info.st_size)
+    return files
+
+
+def execute(case, exe, work, side="candidate"):
     root = work / "fixture"
     if root.exists():
         shutil.rmtree(root)
@@ -125,11 +147,21 @@ def execute(case, exe, work):
         (app / name).write_bytes(body)
     env = environment(root)
     result = []
-    for command, _ in case.steps:
+    for i, (command, _) in enumerate(case.steps):
+        if i in case.edits:
+            path, content = case.edits[i]
+            if (app / path).is_symlink() or app.is_symlink():
+                return result, "cannot mutate a symlinked fixture"
+            (app / path).write_bytes(content)
+        if i == case.corrupt_before:
+            corrupted = corrupt_tooling(root, app, side)
+        argv = shlex.split(command)
+        tab = argv[0] == "__internal:complete"
+        before = snapshot(root) if tab else None
         stats = work / "stats"
         stats.unlink(missing_ok=True)
         with subprocess.Popen(
-            [work / "measure", stats, exe, *command.split()],
+            [work / "measure", stats, exe, *argv],
             env=env,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
@@ -160,6 +192,12 @@ def execute(case, exe, work):
         result.append(
             {"code": proc.returncode, "stdout": out, "stderr": err, "tree": tree, "ns": ns, "kib": kib}
         )
+        if i == case.corrupt_before:
+            result[-1]["corruption_applied"] = corrupted
+        if tab:
+            result[-1]["read_only"] = before == snapshot(root)
+        if i in case.index_tasks:
+            result[-1]["indexes"] = index_files(root, app, case.index_tasks[i])
     return result, None
 
 
@@ -169,6 +207,8 @@ def compare(case, pair, artifacts):
     for label in ("reference", "candidate"):
         steps, error = pair[label]
         rows[label] = []
+        if len(steps) != len(case.steps) and not error:
+            error = "incomplete workflow"
         for i, step in enumerate(steps):
             row = step.copy()
             for stream in ("stdout", "stderr"):
@@ -177,10 +217,15 @@ def compare(case, pair, artifacts):
                 (artifacts / key).write_bytes(blob)
                 row[stream] = key
             rows[label].append(row)
-            if label == "reference" and (
-                step["code"] != case.steps[i][1] or not (step["stdout"] or step["stderr"])
-            ):
-                status = "reference-error"
+            if label == "reference":
+                if (
+                    not reference_ok(case, i, step)
+                    or not step.get("read_only", True)
+                    or not step.get("corruption_applied", True)
+                ):
+                    status = "reference-error"
+            elif status == "pass" and refused(step):
+                status = "unimplemented"
         if error:
             rows[label + "_error"] = error
             if status == "pass":
@@ -188,6 +233,14 @@ def compare(case, pair, artifacts):
     changed = []
     for i, (a, b) in enumerate(zip(rows["reference"], rows["candidate"])):
         fields = [key for key in ("code", "stdout", "stderr", "tree") if a[key] != b[key]]
+        if i in case.index_tasks and not valid_indexes(b.get("indexes", {})):
+            fields.append("indexes")
+            if status == "pass":
+                status = "missing-index"
+        if not b.get("corruption_applied", True):
+            fields.append("corruption_applied")
+        if not b.get("read_only", True):
+            fields.append("read_only")
         if fields:
             changed.append([i, fields])
     if changed and status == "pass":
@@ -217,7 +270,7 @@ def evaluate(report, samples):
     assets = report["installs"]
     selected = counts.get("pass", 0) > 0 and set(counts) <= {"pass", "unselected"}
     return {
-        "selected_contracts": selected,
+        "selected_cases": selected,
         "full_local_matrix": selected and "unselected" not in counts,
         "installed_bytes_reduced": assets["candidate"]["bytes"] < assets["reference"]["bytes"],
         "selected_latency_reduced": bool(timings)
@@ -232,6 +285,30 @@ def evaluate(report, samples):
     }
 
 
+def select_cases(data, source, suite, pattern):
+    plan = list(cases(data, source))
+    if len(plan) != 941:
+        raise ValueError(f"Expected 941 legacy cases, got {len(plan)}")
+    legacy = {c.name for c in plan}
+    plan.extend(slice_cases(data))
+    if len(plan) != 993:
+        raise ValueError(f"Expected 993 total cases, got {len(plan)}")
+    pools = {
+        "all": plan,
+        "legacy": [c for c in plan if c.name in legacy],
+        "slice": [
+            c
+            for c in plan
+            if c.name not in legacy
+            or c.name.startswith(("cli/", "recipe/", "recipes/", "completion/", "discovery/"))
+        ],
+    }
+    selected = sorted((c for c in pools[suite] if pattern.search(c.name)), key=lambda c: c.benchmark)
+    if not selected or len({c.name for c in plan}) != len(plan):
+        raise ValueError("Empty selection or duplicate cases")
+    return plan, selected, legacy
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("source", "reference", "candidate", "output"):
@@ -239,6 +316,7 @@ def main():
     parser.add_argument("--reference-entry", default="lando")
     parser.add_argument("--candidate-entry", default="lando")
     parser.add_argument("--check", choices=["release", "selected"], default="release")
+    parser.add_argument("--suite", choices=["all", "legacy", "slice"], default="all")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--select", default=".*", help="case name regex, always report exclusions")
     args = parser.parse_args()
@@ -260,12 +338,10 @@ def main():
         args.source / "core/dist/lando"
     ):
         parser.error("Reference does not match the checkout's compiled entry and build receipt")
-    plan = list(cases(data, args.source))
-    if len(plan) != 941:
-        parser.error(f"Expected 941 cases, got {len(plan)}")
-    selected = sorted((c for c in plan if re.search(args.select, c.name)), key=lambda c: c.benchmark)
-    if not selected or len({c.name for c in plan}) != len(plan):
-        parser.error("Empty selection or duplicate cases")
+    try:
+        plan, selected, legacy = select_cases(data, args.source, args.suite, re.compile(args.select))
+    except (ValueError, re.error) as error:
+        parser.error(str(error))
     args.output.mkdir(mode=0o700)
     artifacts = args.output / "streams"
     artifacts.mkdir()
@@ -281,10 +357,15 @@ def main():
             runs = []
             for i in range(args.samples if case.benchmark else 1):
                 order = reversed(installs) if (n + i) % 2 else installs
-                pair = {side: execute(case, installs[side], work) for side in order}
+                pair = {side: execute(case, installs[side], work, side) for side in order}
                 runs.append(compare(case, pair, artifacts))
             status = next((r["status"] for r in runs if r["status"] != "pass"), "pass")
             results[case.name] = {"status": status, "steps": case.steps, "runs": runs}
+            if case.edits:
+                results[case.name]["edits_before_step"] = {
+                    index: {"path": path, "bytes": len(body), "sha256": sha256(body).hexdigest()}
+                    for index, (path, body) in case.edits.items()
+                }
             if case.benchmark:
                 timings[case.name] = benchmark(runs)
             if n % 50 == 0:
@@ -308,18 +389,26 @@ def main():
         "test_selections": len(data["selections"]),
         "provider_lifecycle": "unimplemented",
         "production_packaging": "unknown",
+        "remote_template_index": "unverified",
+        "interactive_terminal": "unverified",
     }
-    report["families"] = {
-        family: Counter(row["status"] for name, row in results.items() if name.startswith(family + "/"))
-        for family in sorted({name.split("/")[0] for name in results})
-    }
+    report.update(coverage(plan, results, legacy))
+    report["suite"] = args.suite
+    report["selection"] = args.select
+    report["missing_or_modified_notices"] = missing_notices(assets["candidate"])
     report["checks"] = evaluate(report, args.samples)
+    report["checks"]["blood_notices"] = not report["missing_or_modified_notices"]
+    report["checks"]["reference_controls"] = all(
+        run["status"] != "reference-error" for case in results.values() for run in case.get("runs", [])
+    )
     report["checks"]["assets_unchanged"] = assets == staged_assets(roots, installs)
     report["release"] = "pass" if all(report["checks"].values()) else "blocked"
     (args.output / "report.json").write_text(json.dumps(report, indent=2))
-    print(report["counts"], "release", report["release"])
+    print("Functional cases", report["functional_cases"], "contracts", report["contract_counts"])
+    print("Marker probes", report["families"].get("marker"), "release", report["release"])
     if args.check == "selected":
-        return int(not (report["checks"]["selected_contracts"] and report["checks"]["assets_unchanged"]))
+        required = ("selected_cases", "assets_unchanged", "blood_notices")
+        return int(not all(report["checks"][key] for key in required))
     return int(report["release"] != "pass")
 
 

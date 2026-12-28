@@ -1,12 +1,65 @@
-# First parity ledger
+# Compiled parity ledger
 
-**Release blocked.** Debian 13 Linux x64, Bun 1.5.0, Clang 19 and Blood
+**Release blocked.** Compare like-for-like runs using the original 941
+cases. Marker probes measure fallback discovery across ten filename layouts.
+They have a separate denominator. Grouped contracts require every spelling
+of the same help owner to match. They describe the tested behaviors only.
+
+| Candidate | Original raw cases | Functional cases | Grouped contracts | Marker probes |
+| --- | ---: | ---: | ---: | ---: |
+| Prototype `48d4e9187` | 691/941 | 23/273 | 23/189 | 668/668 |
+| Foundation `cddee42c8` | 12/941 | 12/273 | 6/189 | 0/668 |
+
+The prototype matched completion and discovery. The foundation matched
+version, root help, all help, an unknown command error and eight help
+spellings. Only two help groups matched all their spellings. Its router had
+no registered handlers. The 929 differences all began with an explicit
+preview refusal. None of the 1,607 full guide scenarios ran on either build.
+
+## Foundation controls
+
+A clean detached build at `cddee42c8272268fc0feafd6ef601650c0c02d82`
+used `LANDO_CORE_VERSION=4.0.0-dev+48d4e9187` and the same compiled reference
+identified below. The staged binary was 452,936 bytes, SHA-256
+`c7d983200b29b349c213c4ac4d4763b904119d16890969495884cc5634b21266`.
+Three Blood notices raised its staged size to 483,886 bytes. All 69
+foundation smoke comparisons passed independently of this wider matrix.
+
+Only three of nine repeated workloads matched on every sample. Fresh
+process p50 / p95 over 20 samples per binary on Linux x64 follow.
+
+| Workload | Reference ms | Reference KiB | Foundation ms | Foundation KiB |
+| --- | ---: | ---: | ---: | ---: |
+| cli/version | 25.179 / 38.630 | 27,804 / 28,060 | 2.420 / 4.285 | 824 / 924 |
+| cli/help | 31.035 / 56.187 | 35,996 / 36,380 | 1.881 / 3.199 | 952 / 1,060 |
+| cli/unknown | 387.865 / 895.620 | 114,140 / 114,844 | 2.696 / 4.324 | 824 / 852 |
+
+## Expanded gate control run
+
+The next integrated product has no result here yet. The 108-case slice ran
+against the same **standalone foundation** as a control with one sample per
+workload. It matched 16 cases, explicitly refused 91 and missed the reference
+suggestion for `startt --format=json`. All compiled reference controls passed,
+including the corruption miss and subsequent read-only checks. The original
+prototype separately passed the 23-case completion and discovery selection.
+
+The final comparator replayed 2,060 saved process observations from the 941
+legacy cases and the 52 additions, verifying each stream digest. The two runs
+used identical staged manifests and inventory hashes. Across 325 functional
+cases the foundation returned 24 matches, 300 refusals and one other mismatch.
+That covers 18 of 240 grouped contracts. All 668 marker probes were refused.
+This one-sample verification gives no additional timing credit. No native
+cache writer, integrated config command or template handler was verified.
+
+## Prototype controls
+
+Debian 13 Linux x64, Bun 1.5.0, Clang 19 and Blood
 0.0.26. Both binaries were compiled in a disposable clone at
 `48d4e918701ed311fcef13826167c09619fdc4f2`. The TypeScript CLI reports
 `4.0.0-dev+48d4e9187`. The prototype reports `4.0.0-dev+c16b33879`.
 No version substitution or index adapter was used.
 
-## Scope
+### Prototype scope
 
 | Family | Exact matches | Differences | What was exercised |
 | --- | ---: | ---: | --- |
@@ -36,7 +89,7 @@ candidate as complete upstream suites. Of the six CI targets, Darwin x64
 and arm64, Linux arm64 and Windows x64 and arm64 were missing, with Windows
 arm64 a compile-only reference target. No cross-build was attempted.
 
-## Staged bytes
+### Prototype staged bytes
 
 | Installed path | Bytes |
 | --- | ---: |
@@ -59,7 +112,7 @@ are complete raw **staged** sizes. Actual production footprint is unknown.
 | Reference | `ab266104cf0c155cf451ac4f566f47e615dbe26fb0cf357c0eccd856f5c845f8` |
 | Prototype | `8293220971bd96d1fc6b060cc9438d650ed4b202733b4f1f0d6c5601cc2a768f` |
 
-## Process measurements
+### Prototype process measurements
 
 The full gate exited 1 with 691 exact matches, 250 differences, no reference
 errors and no excluded cases. The final comparator rechecked all 2,242
@@ -79,7 +132,7 @@ or status differed and timing cannot establish an improvement.
 | config/json | 655.986 / 794.812 | 168,916 / 173,040 | — | — |
 | config/malformed | 404.410 / 483.500 | 152,660 / 153,816 | — | — |
 
-## Other checks
+### Other prototype checks
 
 - The 23-case selected completion and discovery run exited 0. Four driver
   unit tests passed, including a real subprocess, stream and state mutations,

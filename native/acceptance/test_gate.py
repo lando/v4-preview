@@ -82,7 +82,7 @@ fi
             "unverified": {"guide_scenarios": 1607},
         }
         checks = evaluate(report, 20)
-        self.assertTrue(checks["selected_contracts"])
+        self.assertTrue(checks["selected_cases"])
         self.assertFalse(checks["full_local_matrix"])
         self.assertFalse(checks["selected_latency_reduced"])
         self.assertFalse(checks["platform_coverage"])
