@@ -11,6 +11,7 @@ codegen stages of `bun run bootstrap`). From this directory run
 
 ```sh
 sh prepare.sh
+../plugin/prepare.sh
 blood pkg fetch
 blood --frozen check && blood --frozen lint && blood --frozen test
 blood --frozen build completion.main --release -o /tmp/blood-complete
@@ -69,7 +70,7 @@ The only allowed project file dependencies are absent package.json and
 .yarnrc.yml. Missing, changed or rejected inputs hide app metadata. Use this only as
 a fixture bridge. It provides no production cache or distribution guarantees.
 
-## One Linux x64 run
+## Historical Linux x64 run of the standalone completion binary
 
 Bun 1.5.0 reference with helper stubs. Blood binary 461,208 bytes, Lando
 275,954,192 bytes. First outside-app `li` with separate empty homes took

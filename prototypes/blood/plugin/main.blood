@@ -31,24 +31,21 @@ pub fn invoke(command: str, name: str) -> str needs { GreetingHost } fails { Plu
     message
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
-    let args = std.os.args()
+pub fn run(args: Vec<str>) -> u8 needs { GreetingHost, std.sys.Stdio } {
     if args.len() != 2 {
-        std.sys.Stdio.eprintln("Usage: plugin demo:greet NAME")
+        std.sys.Stdio.eprintln("Usage: demo:greet NAME")
         return 2
     }
-    provide { GreetingHost } {
-        let message = try { invoke(args[0], args[1])? } catch {
-            PluginError.CommandRefused => { std.sys.Stdio.eprintln("CommandRefused: use demo:greet"); return 2 },
-            PluginError.InvalidName => { std.sys.Stdio.eprintln("InvalidName: use 1-32 ASCII letters"); return 2 },
-            PluginError.InvocationFailed => { std.sys.Stdio.eprintln("InvocationFailed: check the bundled plugin"); return 1 },
-        }
-        try {
-            std.sys.Stdio.write_out("{\"api\":1,\"message\":\"$message\"}\n")?
-            0
-        } catch {
-            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("OutputError"); 1 },
-        }
+    let message = try { invoke(args[0], args[1])? } catch {
+        PluginError.CommandRefused => { std.sys.Stdio.eprintln("CommandRefused: use demo:greet"); return 2 },
+        PluginError.InvalidName => { std.sys.Stdio.eprintln("InvalidName: use 1-32 ASCII letters"); return 2 },
+        PluginError.InvocationFailed => { std.sys.Stdio.eprintln("InvocationFailed: check the bundled plugin"); return 1 },
+    }
+    try {
+        std.sys.Stdio.write_out("{\"api\":1,\"message\":\"$message\"}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("OutputError"); 1 },
     }
 }
 

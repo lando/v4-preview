@@ -9,6 +9,7 @@ fi
 .local/blood/blood --frozen lint
 .local/blood/blood --frozen test
 bin=$PWD/dist/lando-blood
+./plugin/check.sh "$bin"
 "$bin" --help | grep -F 'Lando Blood prototype'
 for request in start "validate --help"; do
   read -r -a words <<< "$request"

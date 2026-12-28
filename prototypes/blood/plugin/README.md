@@ -7,7 +7,7 @@ trust grants and MCP policies are untouched. Never use it to run third-party cod
 ## Build and run
 
 Use Blood 0.0.26, Bun 1.5.0, Clang 19, Bash, curl, tar, ar, sha256sum, cmp and
-grep on PATH. The first build downloads a pinned source archive. Run from a trusted
+readelf on PATH. The first build downloads a pinned source archive. Run from a trusted
 checkout with a private build directory.
 
 ```sh
@@ -51,10 +51,15 @@ the same process.
   privileges. Neither VM is a security sandbox.
 
 [QuickJS](https://github.com/bellard/quickjs/tree/f0fd61a8dcbd85ab6cacd6fb48bef919c0bb6930)
-is MIT licensed. [build.sh](build.sh) checks the archive SHA-256 on every build,
+is MIT licensed. [prepare.sh](prepare.sh) checks the archive SHA-256 on every build,
 compares [the license](QUICKJS-LICENSE) and statically links the core without
 quickjs-libc or optional Temporal/Intl. Keep the license and Blood runtime
 notices with any redistributed build. Dependencies and outputs stay in `.build/`.
+
+The [combined CLI](../README.md) calls `plugin.run` under an explicit
+`GreetingHost` binding. The standalone build creates its own temporary
+program root because Blood rejects a dependency that supplies this service
+from its own main. Both builds share the same bridge, input checks and JS.
 
 ## Compare fresh invocations
 
@@ -72,7 +77,7 @@ that summary. Filesystem caches are warm. This measures launch, registration,
 one invocation and teardown. It excludes package discovery, general SDK work,
 warm dispatch, providers and the rest of Lando.
 
-One Debian 13 x86-64 KVM run (Xeon Platinum 8573C, four-CPU quota, Clang
+One historical standalone Debian 13 x86-64 KVM run (Xeon Platinum 8573C, four-CPU quota, Clang
 19.1.7, QuickJS `-Os`, Blood `--release`, Bun `build --compile`) gave the
 following results. Timing varies with host load.
 

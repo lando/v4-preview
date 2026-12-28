@@ -1,9 +1,7 @@
 Package {
     name: "plugin"
     version: "0.1.0"
-    toolchain: "0.0.26"
     caps: [.Env, .Stdio]
-    entry: "plugin.main"
     ffi: Ffi {
         symbols: ["lando_greet_v1"]
         common: Link {

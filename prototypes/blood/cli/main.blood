@@ -5,6 +5,7 @@ priv fn help() -> str {
 
 Usage
   lando-blood --version
+  lando-blood demo:greet NAME       Run the bundled QuickJS demo (ASCII letters only)
   lando-blood validate DIRECTORY    Check a limited YAML subset on trusted fixtures
   lando-blood __internal:complete 1 <shell> <index> lando [words...]
 
@@ -19,6 +20,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let args = std.os.args()
     if args.is_empty() || args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
         return if (try std.sys.Stdio.write_out(help())).is_ok() { 0 } else { 1 }
+    }
+    if args[0].starts_with("demo:") {
+        provide { plugin.GreetingHost } { return plugin.run(args) }
     }
     if args[0] == "validate" { return validate.run(args.slice(1, args.len())) }
     if args[0] == "__internal:complete" || args.len() == 1 && args[0] == "--version" {

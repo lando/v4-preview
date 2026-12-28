@@ -18,6 +18,7 @@ From the repository root with workspace dependencies installed for the SDK compa
 ```sh
 cd prototypes/blood/validate
 sh ../completion/prepare.sh
+../plugin/prepare.sh
 blood pkg fetch
 blood --frozen check
 blood --frozen test

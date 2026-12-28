@@ -4,5 +4,6 @@ Package {
     deps: [
         Dep { name: "completion" }
         Dep { name: "validate", caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "plugin", caps: [.Env, .Stdio], allow_ffi: true }
     ]
 }

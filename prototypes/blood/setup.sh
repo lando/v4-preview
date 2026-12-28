@@ -39,6 +39,7 @@ tar --no-same-owner -xzf "$archive" -C "$stage/toolchain"
 "$stage/toolchain/blood" --version
 # Verify the exact Git revision and package content pin before installing.
 cd -- "$(dirname -- "$0")"
+./plugin/prepare.sh --fetch
 lock=$(sha256sum package.lock)
 "$stage/toolchain/blood" pkg fetch
 [[ $(sha256sum package.lock) == "$lock" ]] || fail "Unexpected package.lock change."

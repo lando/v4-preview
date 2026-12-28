@@ -19,8 +19,10 @@ e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96  UNICODE-LICENS
 SUMS
 )
 sh completion/prepare.sh
+./plugin/prepare.sh
 "$blood" --frozen check
 mkdir -p dist/licenses/blood
 cp "$toolchain"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} dist/licenses/blood/
+cp plugin/QUICKJS-LICENSE dist/licenses/
 "$blood" --frozen build lando.main --release -o dist/lando-blood
 wc -c dist/lando-blood
