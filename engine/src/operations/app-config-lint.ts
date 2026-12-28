@@ -77,6 +77,7 @@ import { lintProjectHostCode } from "../project-approval/host-code-lint.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { makeCandidateReads } from "./candidate-file-system.ts";
+import { lintBuildInputs } from "./config-lint-build-inputs.ts";
 import { lintEnvFiles } from "./config-lint-env-files.ts";
 import {
   planMayHaveFrameworkEnvShadow,
@@ -375,6 +376,7 @@ const lintConfig = Effect.fnUntraced(function* (
     landofile.document,
     unavailable,
   );
+  const buildFindings = yield* lintBuildInputs(envDocument, snapshot.landofilePath, unavailable);
   const unreadFiles = () =>
     new Set([...snapshot.skipFacts.refused, ...(reads?.refusals() ?? []).map(({ path }) => path)]);
   const entryFacts = [
@@ -414,6 +416,7 @@ const lintConfig = Effect.fnUntraced(function* (
       ...(yield* hostCodeFindings()),
       ...(yield* inputFindings()),
       ...envFindings,
+      ...buildFindings,
       ...resolved.issues
         .filter((issue) => !overlapsUnavailable(issue.path, unavailable))
         .map((issue) => attributeEffectiveLintIssue(landofile, issue)),
@@ -591,7 +594,12 @@ const lintConfig = Effect.fnUntraced(function* (
         ),
     )
     .map(({ target: _target, ...issue }) => attributeEffectiveLintIssue(landofile, issue));
-  const finalViolations = mergeLintFindings([...earlier, ...targetFindings, ...planningFindings]);
+  const finalViolations = mergeLintFindings([
+    ...earlier,
+    ...targetFindings,
+    ...planningFindings,
+    ...buildFindings,
+  ]);
   const { skipped: _loadSkips, ...unskipped } = result;
   const skipped = renderWith([...snapshot.skipFacts.trailing, ...(skip === undefined ? [] : [skip])]);
   return {

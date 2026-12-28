@@ -107,7 +107,11 @@ const databaseApp = (input: {
       ...service,
       ...(input.dockerfile === true
         ? {
-            artifact: { kind: "build" as const, context: AbsolutePath.make(makeProcessTestDir("lando-db-")) },
+            artifact: {
+              kind: "build" as const,
+              context: AbsolutePath.make(makeProcessTestDir("lando-db-")),
+              specInline: "FROM scratch",
+            },
           }
         : {}),
       ...(input.secretEnvironment === undefined

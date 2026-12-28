@@ -101,6 +101,17 @@ export const CONFIG_LINT_RULES = {
         id: "build.dockerfile-missing-from",
         summary: "The resolved inline Dockerfile has no `FROM` instruction.",
       },
+      { id: "build.context-missing", summary: "The resolved build folder does not exist." },
+      { id: "build.context-not-directory", summary: "The resolved build context is not a folder." },
+      { id: "build.context-unreadable", summary: "Lando cannot open the resolved build folder." },
+      {
+        id: "build.dockerfile-unreadable",
+        summary: "The Dockerfile named by `build.dockerfile` is missing or unreadable.",
+      },
+      {
+        id: "build.dockerignore-unreadable",
+        summary: "The build folder contains an unreadable `.dockerignore`.",
+      },
       { id: "build.empty", summary: "The build object has no keys." },
       {
         id: "build.git-locator",

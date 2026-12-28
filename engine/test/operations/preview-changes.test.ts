@@ -894,7 +894,11 @@ describe("the stored data of a database is left to the real command", () => {
     },
     {
       label: "whose image Lando builds first",
-      planned: withArtifact(after, { kind: "build", context: AbsolutePath.make(plan.root) }),
+      planned: withArtifact(after, {
+        kind: "build",
+        context: AbsolutePath.make(plan.root),
+        specInline: "FROM scratch",
+      }),
       applied: withArtifact(after, { kind: "ref", ref: "lando-build-db", origin: "build" }),
       provider: databaseImages(),
       named: "db",
