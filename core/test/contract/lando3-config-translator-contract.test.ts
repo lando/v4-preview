@@ -1999,32 +1999,28 @@ test.each([
   expect(beside.outputs).toEqual(alone.outputs);
 });
 
+// Everyone gets the converted file, and only some people have the local one.
 test.each([
-  ["stock PHP", { environment: { EXTRA: "yes" } }, true],
-  ["a custom image", { image: "custom/php:8.3" }, false],
-  ["a replacement build context", { build: { context: "./php" } }, false],
+  ["another setting", { environment: { EXTRA: "yes" } }],
+  ["another PHP version", { type: "php:8.4" }],
+  ["a custom image", { image: "custom/php:8.3" }],
+  ["a replacement build context", { build: { context: "./php" } }],
 ] as const)(
-  "checks the PHP review when the kept higher layer supplies %s",
-  async (_label, service, usesStockPhp) => {
-    const local = { services: { appserver: service } };
-    const { outputs, diagnostics } = Result.getOrThrow(
+  "reviews the PHP a converted file gives when a kept file above it has %s",
+  async (_label, appserver) => {
+    const { diagnostics } = Result.getOrThrow(
       await convertSelected(
         { ".lando.yml": "recipe: lamp\nconfig: {php: '8.3'}\n", ".lando.local.yml": "" },
         [".lando.yml"],
-        { ".lando.local.yml": local },
+        { ".lando.local.yml": { services: { appserver } } },
       ),
     );
-    expect(outputs.map(({ targetLayer }) => targetLayer)).toEqual(["canonical"]);
-    expect(diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
-      usesStockPhp
-        ? [
-            expect.objectContaining({
-              keyPath: ["config", "php"],
-              compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.3" }),
-            }),
-          ]
-        : [],
-    );
+    expect(diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual([
+      expect.objectContaining({
+        keyPath: ["config", "php"],
+        compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.3" }),
+      }),
+    ]);
   },
 );
 

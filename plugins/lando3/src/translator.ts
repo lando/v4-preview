@@ -50,7 +50,7 @@ import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { settingsNow } from "./established-variants.ts";
-import { type AppFile, readAppFiles } from "./file-dialects.ts";
+import { readAppFiles } from "./file-dialects.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
@@ -74,17 +74,12 @@ const withoutAppName = (fragment: Readonly<Record<string, unknown>>): Readonly<R
   return rest;
 };
 
-type ConversionFiles = {
-  readonly sources: readonly Lando3Source[];
-  readonly fallback: ConfigTranslateSourceId;
-  readonly kept: readonly AppFile[];
-};
-
 /** Convert these files on top of the Lando 4 files below them. */
 const convertFiles = Effect.fnUntraced(function* (
   ports: Lando3TranslatorPorts,
   input: ConfigTranslateDocumentSetInput,
-  { sources, fallback, kept }: ConversionFiles,
+  sources: readonly Lando3Source[],
+  fallback: ConfigTranslateSourceId,
 ): Effect.fn.Return<
   { readonly result: ConfigTranslateResult; readonly moves: SourceMoves },
   ConfigTranslateError
@@ -176,30 +171,19 @@ const convertFiles = Effect.fnUntraced(function* (
   const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
   const legacy = mergedToPlain(merged);
   const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
-  // Unlike lowering, the review also sees readable Lando 4 files above the ones being converted.
-  const convertedLayers = new Set(sources.map(({ layer }) => lando3TargetLayer(layer)));
-  const legacyLayers = new Set(kept.flatMap(({ dialect, layer }) => (dialect === "lando3" ? [layer] : [])));
-  const reviewLayers = [
-    ...input.currentLowerV4Fragments
-      .filter(({ layerId }) => !convertedLayers.has(layerId) && !legacyLayers.has(layerId))
-      .map(({ layerId, fragment }) => ({
-        layer: layerId,
-        fragment: mapping(decodeLandofileSourceValue(fragment)),
-      })),
-    ...planned.written,
-  ].sort((a, b) => landofileLayerRank(a.layer) - landofileLayerRank(b.layer));
   const [onlyOutput] = outputs;
   const extensionReviews = phpExtensionReviews({
     phpExtensions: ports.serviceFacts.php?.phpExtensions,
     merged,
-    layers: reviewLayers.map(({ fragment }) => fragment),
+    layers: [...established, ...planned.written].map(({ fragment }) => fragment),
     authored: authored.convertedServices,
     recipeCandidates: lowered.phpCandidates,
     legacyServices: authoredServices,
     writableCanonical:
       input.mode === "full" &&
+      sources.length === 1 &&
       outputs.length === 1 &&
-      reviewLayers.length === 1 &&
+      input.currentLowerV4Fragments.every(({ layerId }) => layerId === "canonical") &&
       onlyOutput?.targetLayer === "canonical" &&
       writable.has("canonical") &&
       isPlainRecord(onlyOutput.fragment)
@@ -294,11 +278,7 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
       const [first] = convert;
       if (first === undefined) return { outputs: [], diagnostics: notes, deletions: [] };
       const sources = yield* Effect.forEach(convert, ({ document }) => parseSource(ports)(document));
-      const { result, moves } = yield* convertFiles(ports, input, {
-        sources,
-        fallback: first.document.sourceId,
-        kept: files.filter((file) => !convert.includes(file)),
-      });
+      const { result, moves } = yield* convertFiles(ports, input, sources, first.document.sourceId);
       const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
         ...result,

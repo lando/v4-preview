@@ -78,6 +78,7 @@ test.each([
   ["full conversion with incidental JSON", false, undefined, "lando4", "services.web.extensions[+]"],
   ["explicit canonical conversion", true, undefined, "lando4", undefined],
   ["explicit canonical conversion with a higher replacement", true, "yaml", "lando4", undefined],
+  ["explicit canonical conversion with a higher PHP version", true, "version", "lando4", undefined],
   ["full conversion with a TypeScript override", false, "typescript", "lando4", undefined],
   ["refusal with an oversized YAML override", false, "oversize", "lando4", undefined],
   ["full conversion to another encoder", false, undefined, "preview", undefined],
@@ -91,6 +92,8 @@ test.each([
     await Bun.write(join(root, "composer.json"), '{"require":{"ext-ldap":"*"}}\n');
     if (higher === "typescript")
       await Bun.write(join(root, ".lando.local.ts"), "export default { services: { web: false } };\n");
+    if (higher === "version")
+      await Bun.write(join(root, ".lando.local.yml"), 'lando: "^4"\nservices: {web: {type: "php:8.4"}}\n');
     if (higher === "yaml" || higher === "oversize")
       await Bun.write(
         join(root, ".lando.local.yml"),
@@ -128,6 +131,7 @@ test.each([
     expect(findings).toEqual([
       expect.objectContaining({
         service: "web",
+        phpVersion: "8.3",
         missing: expect.arrayContaining(["ldap"]),
         projectRequires: ["ldap"],
       }),
