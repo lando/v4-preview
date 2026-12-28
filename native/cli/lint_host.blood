@@ -13,7 +13,7 @@ priv fn lint_environment(text: str) -> bool {
     ]
     // Planning can observe non-Lando variables too, including proxy settings.
     let optional: Vec<str> = [
-        "HOME", "PATH", "LANG", "TZ", "NO_COLOR", "TMPDIR", "XDG_CONFIG_HOME",
+        "HOME", "PATH", "LANG", "TZ", "TERM", "PWD", "USER", "NO_COLOR", "TMPDIR", "XDG_CONFIG_HOME",
         "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "LANDO_SHELL_PROFILE",
     ]
     let seen = Set.new<str>()
@@ -35,9 +35,9 @@ priv fn observe_lint() -> bool needs { EnvironmentNames } {
     lint_environment(text)
 }
 
-// Require a missing final component under a real canonical directory.
+// Only conf and cache may also be real, empty directories.
 // ENOENT from a missing parent or a dangling symlink cannot prove absence.
-priv fn absent_root(path: str) -> bool needs { std.sys.Fs } {
+priv fn clean_root(path: str, allow_empty: bool) -> bool needs { std.sys.Fs } {
     if !path.starts_with("/") || path != std.path.normalize(path) || path.ends_with("/") { return false }
     for c in path.chars() { if c < 32 || c == 127 { return false } }
     let .Ok(parent) = try std.path.parent(path) else { return false }
@@ -47,7 +47,13 @@ priv fn absent_root(path: str) -> bool needs { std.sys.Fs } {
     if !(info.kind is .Dir) { return false }
     match try std.sys.Fs.lstat(path) {
         .Err(e) => e.kind is .NotFound,
-        .Ok(_) => false,
+        .Ok(leaf) => {
+            if !allow_empty || !(leaf.kind is .Dir) { return false }
+            let .Ok(resolved) = try std.sys.Fs.resolve(path) else { return false }
+            if resolved != path { return false }
+            let .Ok(entries) = try std.sys.Fs.list(path) else { return false }
+            entries.is_empty()
+        },
     }
 }
 
@@ -57,7 +63,8 @@ fn lint_paths() -> Option<discovery.Roots> needs { EnvironmentNames, std.sys.Env
     if telemetry != "0" && telemetry != "false" { return .None }
     for name in ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
         let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
-        if !absent_root(path) { return .None }
+        let allow_empty = name == "LANDO_USER_CONF_ROOT" || name == "LANDO_USER_CACHE_ROOT"
+        if !clean_root(path, allow_empty) { return .None }
     }
     discovery.roots()
 }

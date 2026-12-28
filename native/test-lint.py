@@ -58,6 +58,49 @@ INVALID_POLICY = {
 }
 
 
+def shell_checks(reference):
+    names = {"TERM": "xterm", "USER": "synthetic-user", "PWD": "/wrong/synthetic"}
+    roots = ("LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT")
+    profiles = [({"TERM": "xterm"}, ()), ({"TERM": "dumb"}, ()),
+                ({"PWD": names["PWD"], "USER": names["USER"]}, ()),
+                ({}, roots[:1]), ({}, roots[1:]), (names, roots)]
+    for overrides, empty in profiles:
+        with fixture_root() as root:
+            env = environment(str(root)) | overrides
+            for key in empty:
+                Path(env[key]).mkdir()
+            app = root / "app"
+            app.mkdir()
+            (app / ".lando.yml").write_text(WEB)
+            before = snapshot(root)
+            result = run(ROOT / "dist/lando", CLI, app, env)
+            if result[0] or result[2] or not json.loads(result[1])["result"]["valid"] or before != snapshot(root):
+                raise SystemExit(f"Expected read-only lint success for {overrides}, {empty}")
+            if reference and result != run(reference, CLI, app, env):
+                raise SystemExit(f"Reference mismatch for {overrides}, {empty}")
+
+    for key in roots:
+        for mode in ("hidden", "symlink", "file", "override"):
+            with fixture_root() as root:
+                env = environment(str(root)) | names
+                app = root / "app"
+                app.mkdir()
+                (app / ".lando.yml").write_text(WEB)
+                path = Path(env[key])
+                if mode == "symlink":
+                    path.symlink_to(root / "home", target_is_directory=True)
+                elif mode == "file":
+                    path.touch()
+                else:
+                    path.mkdir()
+                    if mode == "hidden":
+                        (path / ".hidden").touch()
+                    else:
+                        env["LANDO_CONFIG__DISABLE_PLUGINS"] = '["@lando/service-lando"]'
+                refuse_host(app, env, key + mode)
+    print(f"Lint shell contexts {len(profiles)} passed, 8 refused")
+
+
 def host_checks(reference):
     # Values and names are synthetic. Do not copy the test runner's environment.
     extra = {
@@ -137,6 +180,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path)
     options = parser.parse_args()
+    shell_checks(options.baseline.resolve(strict=True) if options.baseline else None)
     host_checks(options.baseline.resolve(strict=True) if options.baseline else None)
     for index, files in enumerate(REFUSED):
         error = check(files, CLI)

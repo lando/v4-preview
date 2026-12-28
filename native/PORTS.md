@@ -84,6 +84,15 @@ in `paths/src/overlay.ts`, reads disabled plugins in
 affect planning through `sdk/src/network-trust/index.ts`. An absent config
 file alone cannot establish default settings. See [host controls](test-lint.py).
 
+The narrow lint follow-up permits three more environment names.
+`paths/src/overlay.ts` has no overlay or root mapping for `TERM`, `PWD`
+or `USER`. The terminal and shell consumers in `core/src/cli/help-style.ts`,
+`exec-host-io.ts` and `commands/shell.ts` are outside redirected JSON lint.
+The tested path uses the real working directory even with an incorrect
+`PWD`. Six synthetic profiles matched the reference, including real empty
+config and cache directories. Eight controls refused hidden contents,
+symlinks, files and disabled plugins. No additional values are read.
+
 With the harness from `2f8a060845607d0e15c5ecddd884a0dff81c5be4` and the
 pinned Linux x64 reference, the corrected executable matched 22/68 selected
 functional cases, with 46 explicit refusals and zero executed mismatches.

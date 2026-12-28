@@ -81,8 +81,10 @@ mutation or trust override is implemented.
 JSON lint has a narrower scope. It accepts one canonical YAML layer with
 only optional README.md and LICENSE siblings. Use a disposable, isolated
 environment such as [the test fixture](fixtures.py). All four explicit
-installation roots must be absent leaves under canonical, existing
-directories. The telemetry opt-out must be `0` or `false`. The CLI refuses
+installation roots must have canonical, existing parents. Data and system
+plugin roots must be absent. Config and cache may also be real, empty
+directories. The lint host check accepts the names `TERM`, `PWD` and `USER`
+without reading their values. The telemetry opt-out must be `0` or `false`. The CLI refuses
 all environment names outside the closed list in [lint_host.blood](cli/lint_host.blood),
 including proxy settings, plugin overrides, aliases and unknown options.
 Most interactive shell environments therefore refuse effective lint.
