@@ -10,7 +10,29 @@ pub struct Dependency {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
+pub struct Variable {
+    pub key: str,
+    pub value: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Settings {
+    pub environment: Vec<Variable> = [],
+    pub appSteps: Vec<str> = [],
+    pub webroot: str = "",
+    pub composer: str = "",
+    pub via: str = "",
+    pub backend: str = "",
+    pub mountTarget: str = "",
+    pub allowOverride: bool = false,
+    pub uploadDirs: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
 pub struct Service {
+    pub settings: Option<Settings> = .None,
     pub name: str,
     pub reference: str,
     pub image: str = "",
@@ -40,7 +62,22 @@ pub struct Version {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
+pub struct ReservedPort {
+    pub port: u64,
+    pub daemon: str,
+    pub purpose: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
 pub struct ServiceType {
+    pub portVariables: Vec<str> = [],
+    pub bindVariables: Vec<str> = [],
+    pub reservedPorts: Vec<ReservedPort> = [],
+    pub adapter: str = "",
+    pub canonical: str = "",
+    pub fpmImage: str = "",
+    pub fpmPort: Option<u64> = .None,
     pub id: str,
     pub versions: Vec<Version> = [],
     pub defaultPort: Option<u64> = .None,

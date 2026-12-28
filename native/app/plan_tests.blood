@@ -1,7 +1,10 @@
 namespace app
 
 test "selecting a rebuild does not reorder subsequent info" {
-    let config = recipe("node-postgres", "demo", "example.test")?
+    let config = Config { name: "demo", services: [
+        Service { name: "web", reference: "node:lts", dependencies: [Dependency { service: "database" }] },
+        Service { name: "database", reference: "postgres" },
+    ] }
     let result = plan(config, builtins())?
     let rebuild = select(result, .Rebuild, ["web"])?
     let info = select(result, .Info, [])?
@@ -83,4 +86,43 @@ test "constructed plans enforce required edges and allow absent optional targets
     let optional = fixtureService("web", [Dependency { service: "db", required: false }])
     let valid = Plan { name: "demo", primary: "web", services: [optional] }
     assert std.text.join(select(valid, .Rebuild, ["web"])?, ",") == "web"
+}
+
+test "LEMP rebuild follows nginx through FPM to the database" {
+    let result = plan(recipe("lemp", "demo", "example.test")?, builtins())?
+    assert std.text.join(select(result, .Rebuild, ["web"])?, ",") == "database,appserver,web"
+    assert result.services[0].plannedPort == .Some(9000)
+    assert result.services[2].dependsOn[0].condition == "service_healthy"
+}
+
+test "catalog discovery distinguishes static recipes and refuses generated jobs" {
+    assert recipeIds().contains("fastapi")
+    assert !staticRecipeIds().contains("fastapi")
+    let config = Config { name: "demo", services: [
+        Service { name: "db", reference: "postgres" },
+        Service { name: "web", reference: "python:3.12", image: "custom:1" },
+    ] }
+    let result = try plan(config, builtins())
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+    assert issue.remediation.contains("generated environment jobs")
+}
+
+test "dynamic service settings and missing FPM backends fail closed" {
+    let web = Service { name: "web", reference: "nginx", settings: .Some(Settings { backend: "db" }) }
+    let config = Config { name: "demo", services: [web, Service { name: "db", reference: "postgres" }] }
+    let badBackend = try plan(config, builtins())
+    let .Err(backend) = badBackend else { assert false; return }
+    assert backend.tag == "Unsupported"
+    let variable = Variable { key: "URL", value: "{{ services.db.connectionUrl }}" }
+    let dynamic = Service { name: "web", reference: "node:lts", settings: .Some(Settings { environment: [variable] }) }
+    let badEnv = try plan(Config { name: "demo", services: [dynamic] }, builtins())
+    let .Err(env) = badEnv else { assert false; return }
+    assert env.tag == "Unsupported"
+}
+
+test "constructed nginx plans cannot omit the backend edge" {
+    let broken = plan(recipe("lemp", "demo", "example.test")?, builtins())?
+    broken.services[2].dependsOn.clear()
+    expectPlanIssue(broken, .Rebuild, ["web"], "services.web.depends_on", "Missing nginx backend")
 }

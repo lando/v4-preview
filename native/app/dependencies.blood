@@ -23,6 +23,24 @@ fn dependencyIssue(name: str, message: str, remedy: str) -> Issue {
 fn validate(services: Vec<PlannedService>, names: Map<str, u64>) fails { Issue } {
     for service in services {
         let name = service.config.name.clone()
+        if service.config.settings is .Some(settings) {
+            if !settings.backend.is_empty() {
+                let .Some(index) = names.get_view(settings.backend) else {
+                    fail unsupported("backend", "Define the PHP-FPM backend before planning nginx.")
+                }
+                let linked = false
+                for edge in service.dependsOn {
+                    if edge.service == settings.backend { linked = true }
+                }
+                if !linked {
+                    fail dependencyIssue(name, "Missing nginx backend dependency.", "Replan nginx with its PHP-FPM backend.")
+                }
+                let target = services[index].config.settings.clone() ?? Settings {}
+                if service.typeId != "nginx" || !services[index].typeId.starts_with("php:") || target.via != "fpm" {
+                    fail unsupported("backend", "Use nginx with a PHP-FPM backend.")
+                }
+            }
+        }
         for edge in service.dependsOn {
             if edge.condition != "service_started" && edge.condition != "service_healthy" && edge.condition != "service_completed_successfully" {
                 fail unsupported("condition", "Supply a normalized service dependency condition.")

@@ -1,24 +1,5 @@
 namespace app
 
-pub fn builtins() -> Vec<ServiceType> {
-    let versions = Vec.new<Version>()
-    for major in ["15", "16", "17", "18", "19"] {
-        versions.push(Version { key: major.clone(), artifact: "postgres:$major" })
-    }
-    let entries: Vec<ServiceType> = [
-        ServiceType { id: "lando" },
-        ServiceType { id: "postgres", versions, defaultPort: .Some(5432), defaultImage: "postgres:18", readyProbe: true },
-    ]
-    let node: Vec<Version> = [Version { key: "lts", artifact: "node:26" }]
-    for major in ["22", "24", "26"] {
-        node.push(Version { key: major.clone(), artifact: "node:$major" })
-    }
-    for v in node {
-        entries.push(ServiceType { id: "node:${v.key}", versions: node.clone(), defaultPort: .Some(3000) })
-    }
-    entries
-}
-
 fn pinned(entry: ServiceType, version: str, name: str) -> str fails { Issue } {
     let id = entry.id.clone()
     let path: Vec<str> = ["services", name.clone(), "type"]
@@ -79,6 +60,24 @@ fn materialize(s: Service, entry: ServiceType, version: str, useVersion: bool) -
     let pin = if useVersion {
         pinned(entry, version, s.name)?
     } else { entry.defaultImage.clone() }
+    if !entry.adapter.is_empty() {
+        fail unsupported("service type", "Resolve ${entry.adapter} before planning ${entry.id}.")
+    }
+    let port = entry.defaultPort
+    let contributed = entry.dependencies.clone()
+    if s.settings is .Some(settings) {
+        if !settings.via.is_empty() {
+            if settings.via != "fpm" || entry.fpmImage.is_empty() || !entry.fpmPort.is_some() {
+                fail unsupported("via", "Use a PHP service with an FPM listener.")
+            }
+            pin = entry.fpmImage.clone()
+            port = entry.fpmPort
+        }
+        if !settings.backend.is_empty() {
+            if entry.id != "nginx" { fail unsupported("backend", "Use an nginx service with an FPM backend.") }
+            contributed.push(Dependency { service: settings.backend.clone(), condition: "service_healthy" })
+        }
+    }
     if s.image.is_empty() && pin.is_empty() {
         if entry.id == "lando" {
             fail invalid(["services", s.name.clone(), "type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block).")
@@ -89,14 +88,77 @@ fn materialize(s: Service, entry: ServiceType, version: str, useVersion: bool) -
             remediation: "Set image: to a container image reference or build: to a Compose build context for service ${s.name}, or have service type ${entry.id} request a feature that sets an artifact with setArtifact.",
         }
     }
-    let port = if s.port.is_some() { s.port } else { entry.defaultPort }
+    if s.port.is_some() { port = s.port }
     if port is .Some(value) {
         if value == 0 || value > 65535 { fail unsupported("port", "Use a port from 1 through 65535.") }
     }
+    if s.settings is .Some(settings) { validateSettings(settings, entry, s.name, port)? }
+    if port is .Some(value) {
+        for reserved in entry.reservedPorts {
+            if reserved.port == value {
+                fail invalid(["services", s.name.clone(), "port"],
+                    "${reserved.daemon} listens on port $value, which ${reserved.daemon} reserves for its ${reserved.purpose}.",
+                    "Set port: to another TCP port number.")
+            }
+        }
+    }
     PlannedService {
         plannedPort: port,
-        config: s.clone(), typeId: entry.id.clone(),
+        config: s.clone(), typeId: if entry.canonical.is_empty() { entry.id.clone() } else { entry.canonical.clone() },
         artifact: if s.image.is_empty() { pin } else { s.image.clone() },
-        readyProbe: entry.readyProbe, dependsOn: dependencies(entry.dependencies, s.dependencies),
+        readyProbe: entry.readyProbe, dependsOn: dependencies(contributed, s.dependencies),
+    }
+}
+
+// These settings are normalized declarations. Never interpret a value or run a step here.
+fn validateSettings(settings: Settings, entry: ServiceType, name: str, port: Option<u64>) fails { Issue } {
+    if !entry.id.starts_with("php:") && (settings.allowOverride || !settings.composer.is_empty() || !settings.uploadDirs.is_empty()) {
+        fail unsupported("PHP settings", "Use a supported PHP service.")
+    }
+    if settings.webroot.contains("{{") || settings.composer.contains("{{") || settings.mountTarget.contains("{{") {
+        fail unsupported("expression", "Resolve service settings before planning.")
+    }
+    for value in settings.uploadDirs {
+        if value.contains("{{") { fail unsupported("expression", "Resolve upload directories before planning.") }
+    }
+    for command in settings.appSteps {
+        if command.contains("{{") { fail unsupported("expression", "Resolve app steps before planning.") }
+    }
+    let keys = Set.new<str>()
+    for variable in settings.environment {
+        if variable.key.is_empty() || !keys.insert(variable.key.clone()) || variable.key.contains("{{") || variable.value.contains("{{") {
+            fail unsupported("environment", "Provide unique variable names and resolved literal values.")
+        }
+        if entry.bindVariables.contains(variable.key) {
+            fail unsupported("listener binding", "Resolve wildcard listener bindings before planning.")
+        }
+        if entry.portVariables.contains(variable.key) {
+            if port is .Some(number) { validateListener(variable, name, number, entry.reservedPorts)? }
+        }
+    }
+}
+
+fn validateListener(variable: Variable, name: str, port: u64, reservedPorts: Vec<ReservedPort>) fails { Issue } {
+    let key = variable.key.clone()
+    let raw = variable.value.clone()
+    let path: Vec<str> = ["services", name.clone(), "environment", key.clone()]
+    let number = 0u64
+    for i in 0..raw.len() {
+        let digit = raw.byte(i)
+        if digit < 48 || digit > 57 { number = 0; break }
+        number = number * 10 + (digit.to_u64() - 48)
+        if number > 65535 { break }
+    }
+    if number == 0 || number > 65535 {
+        fail invalid(path, "$key is ${std.json.encode(raw)}, which is not a TCP port number.", "Remove it and set port: instead; Lando sets $key from port:.")
+    }
+    if number != port {
+        for reserved in reservedPorts {
+            if reserved.port == number {
+                fail invalid(path, "$key is $raw, which ${reserved.daemon} reserves for its ${reserved.purpose}.",
+                    "Remove it and set port: to another TCP port number; Lando sets $key from port:.")
+            }
+        }
+        fail invalid(path, "$key is $raw, but the service listens on $port.", "Set port: $number instead; Lando sets $key from port:.")
     }
 }

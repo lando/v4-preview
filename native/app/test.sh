@@ -9,4 +9,6 @@ blood --frozen lint
 blood --frozen test --engine native
 blood --frozen build app.main --release -o "$work/plan"
 wc -c "$work/plan"
+bun generate.mjs
 bun compare.mjs "$work/plan"
+bun plans.mjs "$work/plan"

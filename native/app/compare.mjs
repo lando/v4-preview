@@ -1,9 +1,8 @@
 // Test-only oracle. The native executable never imports these modules.
 import assert from "node:assert/strict";
+import { serviceTypes } from "@lando/service-lando";
 import { Effect, Result } from "effect";
-import { source as empty } from "../../core/src/recipes/builtin/empty/source.ts";
 import { source as pg } from "../../core/src/recipes/builtin/node-postgres/source.ts";
-import { source as toolbox } from "../../core/src/recipes/builtin/toolbox/source.ts";
 import {
   selectInfoPlan,
   selectRebuildPlan,
@@ -28,9 +27,12 @@ import {
   POSTGRES_LISTENER,
   postgresServiceType,
 } from "../../plugins/service-lando/src/services/postgres.ts";
+import { defaults } from "./reference.mjs";
 
 const binary = process.argv[2];
-const recipes = [empty, toolbox, pg];
+const recipes = await Promise.all(
+  ["empty", "toolbox", pg.id].map(async (id) => ({ id, config: await defaults(id) })),
+);
 const domain = "example.test";
 const name = "fixture";
 const registry = [
@@ -81,7 +83,8 @@ function expand(id, appName, domain) {
 function oracle(input) {
   const name = input.config.name;
   const config = input.recipeId ? expand(input.recipeId, name, input.domain) : input.config;
-  const entries = input.registry ?? registry;
+  const entries =
+    input.registry ?? [...serviceTypes.keys()].map((id) => registry.find((t) => t.id === id) ?? { id });
   const services = config.services ?? [];
   const primary = electPrimaryService({
     services: services.map((s) => s.name),
@@ -144,6 +147,7 @@ function oracle(input) {
       { depends_on: s.dependencies },
     );
     const normalized = {
+      settings: null,
       name: s.name,
       reference: s.reference,
       image: s.image ?? "",

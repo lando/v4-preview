@@ -84,6 +84,14 @@ pub fn plan(config: Config, registry: Vec<ServiceType>) -> Plan fails { Issue } 
     validatePrimaryName(config.primary)?
     let names = Map.new<str, u64>()
     for s in config.services {
+        if s.image.contains("{{") || s.shell.contains("{{") || s.reference.contains("{{") {
+            fail unsupported("expression", "Resolve service expressions before planning.")
+        }
+        for fields in [s.command.view_of(), s.hosts.view_of(), s.volumes.view_of(), s.ports.view_of()] {
+            for value in fields {
+                if value.contains("{{") { fail unsupported("expression", "Resolve service expressions before planning.") }
+            }
+        }
         if !s.shell.is_empty() && !s.command.is_empty() {
             fail unsupported("command", "Provide either shell text or an argument list.")
         }
