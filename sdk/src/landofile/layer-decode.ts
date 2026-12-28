@@ -12,6 +12,11 @@ const REMEDIATION =
   "Apply !reset to the containing mapping key, or !override the containing value with a complete valid replacement.";
 const ABSENT = Symbol("absent");
 
+export const keyNameOnlyRemediation = (issues: LandofileValidationError["issues"]) =>
+  issues.length > 0 && issues.every(({ kind }) => kind === "key-name")
+    ? "Rename the invalid mapping keys as described in the listed issues."
+    : undefined;
+
 /** Strictly decodes the directive-free tree; callers may substitute their own diagnostics. */
 export type LandofileLayerValidator<A = typeof LandofileShape.Type> = (
   plain: unknown,
@@ -21,15 +26,15 @@ const strictValidator =
   (file: string): LandofileLayerValidator =>
   (plain) =>
     Schema.decodeUnknownEffect(LandofileShape)(plain, { onExcessProperty: "error", errors: "all" }).pipe(
-      mapFailures(
-        (cause) =>
-          new LandofileValidationError({
-            file,
-            message: "Invalid Landofile layer.",
-            remediation: "Fix each listed value.",
-            issues: validationIssuesFromCause(cause, { input: plain }),
-          }),
-      ),
+      mapFailures((cause) => {
+        const issues = validationIssuesFromCause(cause, { input: plain });
+        return new LandofileValidationError({
+          file,
+          message: "Invalid Landofile layer.",
+          remediation: keyNameOnlyRemediation(issues) ?? "Fix each listed value.",
+          issues,
+        });
+      }),
     );
 
 /** Validate one native layer, canonicalize field aliases, and retain legal merge operations. */
@@ -104,7 +109,9 @@ const decodeLayer = Effect.fnUntraced(function* <A>(
   // A directive may have stripped a required member, so failures name the containing-value remediation.
   const decoded = yield* validate(stripped).pipe(
     mapFailures((error) =>
-      directives.length === 0 || error._tag !== "LandofileValidationError"
+      directives.length === 0 ||
+      error._tag !== "LandofileValidationError" ||
+      keyNameOnlyRemediation(error.issues) !== undefined
         ? error
         : new LandofileValidationError({
             file: error.file,

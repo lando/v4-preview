@@ -22,6 +22,8 @@ const isNestedMap = (value: unknown): value is object =>
 
 type NestedMapMessage = (key: string, value: object) => string;
 
+const LOCAL_EDIT_ADVICE = "Add --local if editing .lando.local.yml.";
+
 // A nested map is reported once, by name, before its value would fail as a non-scalar.
 // Authoring decodes keep this entry check, so the fragment and effective findings match.
 const flatValues = (nestedMessage: NestedMapMessage) =>
@@ -84,7 +86,7 @@ const nestedDottedMessage =
   (key, value) => {
     const [first = key, ...rest] = leafPaths(value, key);
     const others = rest.length === 0 ? "" : ` (and ${rest.join(", ")})`;
-    return `${field} keys are flat ${names}, so ${first} is one key, not a nested map. Write "${first}": <value>${others} under ${field}, or run: lando app:config:set 'services.<service>.${field}["${first}"]' <value>`;
+    return `${field} keys are flat ${names}, so ${first} is one key, not a nested map. Write "${first}": <value>${others} under ${field}, or run: lando app:config:set 'services.<service>.${field}["${first}"]' <value>. ${LOCAL_EDIT_ADVICE}`;
   };
 
 export const IniSettings = flatSettingsMap(IniValue, {
@@ -115,10 +117,10 @@ const nestedCnfMessage = (key: string, value: object): string => {
   const others = rest.length === 0 ? "" : ` (and ${rest.join(", ")})`;
   const path = first === "<option>" ? `cnf.${first}` : formatValidationIssuePath(["cnf", first]);
   const selector = path.includes("[") ? `'services.<service>.${path}'` : `services.<service>.${path}`;
-  const fix = `Write ${first}: <value>${others} under cnf, or run: lando app:config:set ${selector} <value>`;
+  const fix = `Write ${first}: <value>${others} under cnf, or run: lando app:config:set ${selector} <value>. ${LOCAL_EDIT_ADVICE}`;
   return serverGroup
     ? `cnf options go directly under cnf, without a [${key}] section. ${fix}`
-    : `cnf holds server options as flat names, so ${first} is one key, not a nested map. ${fix}. Settings for other programs, such as a [client] section, belong in your own file, set with configFiles.server.`;
+    : `cnf holds server options as flat names, so ${first} is one key, not a nested map. ${fix} Settings for other programs, such as a [client] section, belong in your own file, set with configFiles.server.`;
 };
 
 export const CnfSettings = flatSettingsMap(

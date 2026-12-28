@@ -11,7 +11,7 @@ const issuesOf = (registryMirrors: unknown) => {
   return validationIssuesFromCause(decoded.failure, {
     input: { registryMirrors },
     renamedKeys: "config",
-  }).map(({ path, message }) => ({ path, message }));
+  }).map(({ path, kind, message }) => ({ path, kind, message }));
 };
 
 describe("registryMirrors", () => {
@@ -28,7 +28,11 @@ describe("registryMirrors", () => {
 
   test.each(["index.docker.io", "registry-1.docker.io"])("sends %s to docker.io", (host) => {
     expect(issuesOf({ [host]: ["mirror.gcr.io"] })).toEqual([
-      { path: ["registryMirrors", host], message: expect.stringContaining("Write docker.io") },
+      {
+        path: ["registryMirrors", host],
+        kind: "key-name",
+        message: expect.stringContaining("Write docker.io"),
+      },
     ]);
   });
 
@@ -36,7 +40,11 @@ describe("registryMirrors", () => {
     "refuses the registry name %p and shows one that works",
     (host) => {
       expect(issuesOf({ [host]: ["mirror.gcr.io"] })).toEqual([
-        { path: ["registryMirrors", host], message: expect.stringContaining("docker.io, ghcr.io") },
+        {
+          path: ["registryMirrors", host],
+          kind: "key-name",
+          message: expect.stringContaining("docker.io, ghcr.io"),
+        },
       ]);
     },
   );
@@ -53,13 +61,18 @@ describe("registryMirrors", () => {
     const [issue, ...rest] = issuesOf({ "docker.io": [mirror] });
     expect(rest).toEqual([]);
     expect(issue?.path).toEqual(["registryMirrors", "docker.io", 0]);
+    expect(issue?.kind).toBe("value");
     expect(issue?.message).toContain("mirror.gcr.io or registry.example.com:5000/dockerhub");
     expect(issue?.message).not.toContain("secret");
   });
 
   test("asks for a mirror when a registry lists none", () => {
     expect(issuesOf({ "docker.io": [] })).toEqual([
-      { path: ["registryMirrors", "docker.io"], message: expect.stringContaining("at least one mirror") },
+      {
+        path: ["registryMirrors", "docker.io"],
+        kind: "value",
+        message: expect.stringContaining("at least one mirror"),
+      },
     ]);
   });
 });
