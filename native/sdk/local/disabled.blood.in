@@ -1,0 +1,7 @@
+namespace proof
+
+// The empty policy builds a host without an engine, FFI or input parser.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("SelectionRefused")
+    2
+}

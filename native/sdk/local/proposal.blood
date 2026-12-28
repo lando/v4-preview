@@ -1,0 +1,89 @@
+namespace proof
+
+@derive(std.Json)
+struct Answers {
+    package: str
+    variant: str
+    cspace: str
+    description: str
+}
+
+@derive(std.Json)
+struct Proposal {
+    api: u64 = 1
+    manifestDigest: str
+    scriptDigest: str
+    answersDigest: str
+    path: str = "plugin.yaml"
+    content: str
+    byteLength: u64
+    digest: str
+}
+
+priv fn component(name: str) -> bool {
+    if name.is_empty() || name.contains("..") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) { continue }
+        if i == 0 || !(c == 45 || c == 95 || c == 46) { return false }
+    }
+    true
+}
+
+priv fn package_name(name: str) -> bool {
+    if name.len() > 96 { return false }
+    if !name.starts_with("@") { return component(name) }
+    let parts = name[1..].clone().split("/")
+    parts.len() == 2 && component(parts[0]) && component(parts[1])
+}
+
+fn answers(input: str) -> Answers fails { Refusal } {
+    if input.is_empty() || input.len() > 1024 { fail .InvalidPlan }
+    let raw = if input.ends_with("\n") { input[..input.len() - 1].clone() } else { input.clone() }
+    let data = try { std.json.decode<Answers>(raw)? } catch {
+        std.json.Bad { .. } => fail .InvalidPlan,
+    }
+    if std.json.encode(data) != raw || !package_name(data.package) ||
+        data.description.len() > 256 || data.description.trim().is_empty() { fail .InvalidPlan }
+    for c in data.description.chars() {
+        if c < 32 || c > 126 || c == 34 || c == 92 { fail .InvalidPlan }
+    }
+    data
+}
+
+fn propose(data: Answers, req: Request, result: str) -> Proposal fails { Refusal } {
+    // Accept exactly the expected canonical contribution, including the
+    // empty pair for a variant with no contribution. Never emit JS text.
+    let id = if req.expected.is_empty() { "" } else { "${data.cspace}-example" }
+    let expected = Contribution { kind: req.expected.clone(), id }
+    if req.input != "${data.variant}:${data.cspace}" ||
+        std.json.encode(expected) != result { fail .InvalidResult }
+    let text = "name: ${std.json.encode(data.package)}\nversion: 0.1.0\napi: 4\n"
+    text.push("description: ${std.json.encode(data.description)}\nentry: ./src/index.ts\n")
+    text.push("requires:\n  \"@lando/core\": ^4.0.0\n")
+    if !expected.kind.is_empty() {
+        text.push("contributes:\n  ${expected.kind}:\n    - ${expected.id}\n")
+    }
+    text.push("\n# Example only. Declare commands in package.json under landoPlugin.contributes.commands.\n")
+    text.push("# - id: \"${data.cspace}:reset\"\n#   summary: Reset saved data.\n#   destructive: true\n")
+    Proposal {
+        manifestDigest: sha("${wire()}\n"), scriptDigest: digest(),
+        answersDigest: sha(std.json.encode(data)), digest: sha(text),
+        byteLength: text.len(), content: move text
+    }
+}
+
+test "only one compiled manifest digest selects this package" {
+    let pin = sha("${wire()}\n")
+    assert (try select_package([], [])).is_err()
+    assert (try select_package(["scaffold-demo"], [])).is_err()
+    assert (try select_package([digest()], [])).is_err()
+    assert (try select_package([pin.clone(), pin.clone()], [])).is_err()
+    assert (try select_package([pin.clone()], ["demo:manifest"])).is_err()
+    let pkg = select_package([pin.clone()], [])?
+    let input = answers(r#"{"package":"@acme/demo","variant":"provider","cspace":"acme","description":"Test"}"#)?
+    let req = projection(pkg, input)?
+    assert (try propose(input, req, r#"{"kind":"providers","id":"wrong"}"#)).is_err()
+    let file = propose(input, req, r#"{"kind":"providers","id":"acme-example"}"#)?
+    assert file.digest == sha(file.content) && file.manifestDigest == pin && file.content.ends_with("\n")
+}
