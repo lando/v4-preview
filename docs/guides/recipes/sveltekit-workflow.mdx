@@ -19,7 +19,7 @@ lando start
 
 ## Scaffold SvelteKit, then run it
 
-`sv create` wants a clean directory, and `.lando.yml` is already there. Scaffold into a subdirectory, then move the app up and keep `.lando.yml`. Pin an `sv` release you trust (this guide used `0.17.0`); bump the version when you want a newer scaffold:
+`sv create` wants a clean directory, and `.lando.yml` is already there. Scaffold into a subdirectory, then move the app up and keep `.lando.yml`. Pin an `sv` release you trust, and change the version when you want a newer scaffold:
 
 ```sh
 lando exec web -- npx --yes sv@0.17.0 create webapp \

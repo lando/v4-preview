@@ -4,6 +4,7 @@ import { causeMessage } from "@lando/sdk/errors";
 import { Schema } from "effect";
 import { SUPPORTED_PHP_VERSIONS } from "../plugins/service-lando/src/services/default-images.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
+import { githubRepository, scanGitHubReleases } from "./github-releases.ts";
 import {
   PeclReleaseError,
   type ReleaseFetch,
@@ -24,26 +25,8 @@ import {
   xdebugTarballUrl,
 } from "./xdebug-pins.ts";
 
-const RELEASES_URL = "https://api.github.com/repos/xdebug/xdebug/releases";
-const RELEASE_PAGES = 3;
-const PAGE_SIZE = 30;
 const DOWNLOAD_LIMIT = 12;
-const Releases = Schema.Array(Schema.Struct({ tag_name: Schema.String }));
-
-const discoverTags = async (request: ReleaseFetch, token: string | undefined): Promise<string[]> => {
-  const headers = new Headers({ Accept: "application/vnd.github+json" });
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const tags: string[] = [];
-  for (let page = 1; page <= RELEASE_PAGES; page += 1) {
-    const url = `${RELEASES_URL}?per_page=${PAGE_SIZE}&page=${page}`;
-    const response = await request(url, { headers, redirect: "error" });
-    if (!response.ok) throw new PeclReleaseError(`${url}: HTTP ${response.status}`);
-    const releases = Schema.decodeUnknownSync(Releases)(await response.json());
-    tags.push(...releases.map((release) => release.tag_name));
-    if (releases.length < PAGE_SIZE) break;
-  }
-  return tags;
-};
+const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ tag_name: Schema.String })));
 
 export const refreshXdebugPins = async (
   previous: XdebugPins,
@@ -62,9 +45,14 @@ export const refreshXdebugPins = async (
   const currentPins = [...Object.entries(baseline?.releases ?? {}), ...Object.entries(previous.releases)];
   for (const [php, pin] of currentPins) await verifyPin(download, `PHP ${php}`, pin);
 
-  const tags = newestXdebugFirst(
-    await discoverTags(request, process.env.GITHUB_TOKEN || process.env.GH_TOKEN),
-  );
+  const github = githubRepository({
+    repository: "xdebug/xdebug",
+    request,
+    Failure: PeclReleaseError,
+    token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+  });
+  const { releases } = await scanGitHubReleases(github, decodeReleases);
+  const tags = newestXdebugFirst(releases.map((release) => release.tag_name));
   // One bounded scan of the newest releases. Also consider verified current pins
   // outside that window so history limits cannot replace a proven stable pin with an alpha.
   const versions = newestXdebugFirst([

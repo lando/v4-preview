@@ -21,6 +21,45 @@
       "depNameTemplate": "bun",
       "datasourceTemplate": "npm",
       "versioningTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the Toolbox recipe's Debian image tag and index digest.",
+      "managerFilePatterns": ["/^core/src/recipes/builtin/toolbox/image\\.ts$/"],
+      "matchStrings": ["\"debian:(?<currentValue>\\d+\\.\\d+-slim)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
+      "depNameTemplate": "debian",
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Find pinned npm specs in direct and exec-wrapped guide commands, in fences and executable steps.",
+      "managerFilePatterns": ["/^docs/guides/.*\\.mdx$/", "/^recipes/.+/README\\.mdx$/"],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "(?:^|\\r?\\n)[ \\t]*lando[ \\t]+(?:[^\\r\\n]*\\\\\\r?\\n)*[^\\r\\n]*|<(?:Run|Verify)\\s+command\\s*=\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|\\{\\s*(?:`[^`]*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')\\s*\\})",
+        "^(?:(?:\\r?\\n)?[ \\t]*|<[^=]+=[\\s{\"'`]+)lando[ \\t]+(?:exec[ \\t]+[\\w.-]+[ \\t]+--[ \\t]+)?(?:npm|npx|pnpm|yarn|bunx)[ \\t]+[^;&|#]+",
+        "[^\\s\"'`]+",
+        "^(?<depName>(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*)@(?<currentValue>\\^\\d+(?:\\.\\d+){0,2}|\\d+\\.\\d+\\.\\d+)$"
+      ],
+      "autoReplaceStringTemplate": "{{{depName}}}@{{{newValue}}}",
+      "depTypeTemplate": "guide-npm",
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Move the Next.js scaffolder pin with the two pages that name it and the generated scaffold README.",
+      "managerFilePatterns": [
+        "/^core/src/recipes/builtin/nextjs/scaffold-command\\.ts$/",
+        "/^docs/guides/recipes/nextjs-workflow\\.mdx$/",
+        "/^recipes/nextjs/(README\\.mdx|\\.scaffold/default\\.md)$/"
+      ],
+      "matchStrings": ["create-next-app@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "create-next-app",
+      "depTypeTemplate": "guide-npm",
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
     }
   ],
   "packageRules": [
@@ -34,6 +73,44 @@
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Changing the Debian family is a compatibility decision.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["docker"],
+      "matchFileNames": ["core/src/recipes/builtin/toolbox/image.ts"],
+      "matchPackageNames": ["debian"],
+      "allowedVersions": "/^12\\.\\d+-slim$/"
+    },
+    {
+      "matchDepTypes": ["guide-npm"],
+      "rangeStrategy": "replace"
+    },
+    {
+      "description": "Choose Prisma major upgrades together after checking that the CLI, client, and adapter still work together.",
+      "matchDepTypes": ["guide-npm"],
+      "matchPackageNames": ["prisma", "@prisma/client", "@prisma/adapter-pg"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "Guide Prisma major",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchDepTypes": ["guide-npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Guide npm packages"
+    },
+    {
+      "description": "No scenario runs these scaffolders, so guide lint rejects a bump until its page has one.",
+      "matchDepTypes": ["guide-npm"],
+      "matchPackageNames": ["create-astro", "sv"],
+      "groupName": null,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Do not update stand-in packages used to demonstrate tooling behavior.",
+      "matchDepTypes": ["guide-npm"],
+      "matchPackageNames": ["is-number"],
+      "enabled": false
     },
     {
       "description": "Runner labels, job containers, and action inputs are maintained by hand. Renovate moves only SHA-pinned action refs in workflows and local composite actions.",
