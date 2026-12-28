@@ -20,6 +20,7 @@
   "exports": {
     "./data-root-adoption": "./src/data-root-adoption.ts",
     "./data-root-purge": "./src/data-root-purge.ts",
+    "./data-root-purge-candidates": "./src/data-root-purge-candidates.ts",
     "./data-root-resources": "./src/data-root-resources.ts",
     "./data-root-state": "./src/data-root-state.ts",
     "./windows-machine-network-name": "./src/windows-machine-network-name.ts",

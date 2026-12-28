@@ -50,7 +50,7 @@ export const runLifecycle = async (actions: LifecycleActions) => {
       await attempt("removal");
     }
   }
-  const passed = steps.length === 8 && steps.every((step) => step.exitCode === 0);
+  const passed = steps.length === Object.keys(actions).length && steps.every((step) => step.exitCode === 0);
   return { steps, classification: { outcome: passed ? "passed" : "failed", exitCode: passed ? 0 : 1 } };
 };
 
