@@ -129,6 +129,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
 | `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
@@ -197,6 +198,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
 ## `lando app:config:translate`
@@ -231,6 +233,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 
 ## `lando app:config:validate`
 

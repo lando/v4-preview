@@ -643,10 +643,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
       "engine/src/operations/app-config-write.ts",
+      "engine/src/operations/app-config-write-document.ts",
       "engine/src/operations/app-config-write-findings.ts",
       "engine/src/config-write/app-config-file.ts",
       "engine/src/config-write/mutation.ts",
       "engine/src/config-write/publish.ts",
+      "engine/src/config-write/write-advice.ts",
       "engine/src/config-write/write-issues.ts",
     ],
   },

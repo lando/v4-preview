@@ -151,7 +151,13 @@ services:
       post_max_size: 1G
 ```
 
-The other directives still come from `.lando.yml`. Run `lando restart` to apply the change.
+Or let Lando write it. `--local` makes `lando app:config:set` edit `.lando.local.yml` instead of `.lando.yml`, and creates the file when it's missing:
+
+```sh
+lando app:config:set services.appserver.ini.post_max_size 1G --local
+```
+
+The other directives still come from `.lando.yml`. Run `lando restart` to apply the change. [Write to `.lando.local.yml`](../landofile/your-landofile.mdx#write-to-landolocalyml) covers the flag.
 
 ## Use `ini:` with your own image
 
@@ -330,6 +336,11 @@ If a value doesn't change after a restart, look for a later override. Run `lando
       <Run command="lando app:config --jq .result.landofile.services.appserver.ini" />
       <Verify command="lando app:config --jq .result.landofile.services.appserver.ini" expect={{ stdout: "{\"upload_max_filesize\":\"256M\",\"post_max_size\":\"1G\",\"date.timezone\":\"America/New_York\",\"display_errors\":true}\n" }} />
       <Verify command="lando app:config:lint --jq .result.valid" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="local-flag-reads-the-local-file">
+      <Run command="lando app:config:set services.appserver.ini.post_max_size 1G --local --format=json" />
+      <Verify command="lando app:config:set services.appserver.ini.post_max_size 1G --local --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+      <Verify file="php-ini-local/.lando.yml" expect={{ regex: "post_max_size: 300M" }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>

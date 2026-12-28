@@ -1,5 +1,6 @@
 import { type ConfigDescribeResult, ConfigDescribeResultSchema } from "@lando/engine/config-write/key-schema";
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
+import { APP_CONFIG_SUBCOMMANDS } from "@lando/engine/operations/app-config-view";
 import { RedactionService } from "@lando/redaction/service";
 import type { CommandInputValidationError } from "@lando/sdk/errors";
 import { ConfigLintResult } from "@lando/sdk/schema";
@@ -50,13 +51,61 @@ import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../sp
 import { isUnattendedRun } from "../unattended-run";
 import { configSelectorConflict, configWriteOptionsFromInput, validateConfigInput } from "./shared";
 
-export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
-  const opts = configWriteOptionsFromInput(input, { formats: ["json", "yaml", "table"] });
-  const source = stringFlag(specFlagsOf(input), "source");
-  return {
-    ...opts,
-    ...(["raw", "merged", "resolved"].includes(source ?? "") ? { source } : {}),
-  } as AppConfigOptions;
+export const appConfigOptionsFromInput = (
+  input: unknown,
+  fixedSubcommand?: AppConfigSubcommand,
+): AppConfigOptions => {
+  const {
+    subcommand: requested,
+    value,
+    type,
+    editor,
+    dryRun,
+    ...selection
+  } = configWriteOptionsFromInput(input, {
+    formats: ["json", "yaml", "table"],
+  });
+  const flags = specFlagsOf(input);
+  const subcommand = fixedSubcommand ?? APP_CONFIG_SUBCOMMANDS.find((verb) => verb === requested);
+  const format = selection.format === undefined ? {} : { format: selection.format };
+  switch (subcommand) {
+    case "set":
+    case "unset": {
+      const target = {
+        ...selection,
+        ...(dryRun ? { dryRun } : {}),
+        ...(booleanFlag(flags, "local") ? { local: true } : {}),
+      };
+      if (subcommand === "unset") return { ...target, subcommand };
+      return {
+        ...target,
+        subcommand,
+        ...(value === undefined ? {} : { value }),
+        ...(type === undefined ? {} : { type }),
+      };
+    }
+    case "edit":
+      return {
+        ...format,
+        subcommand,
+        ...(dryRun ? { dryRun } : {}),
+        ...(editor === undefined ? {} : { editor }),
+      };
+    case "validate":
+      return { ...format, subcommand };
+    case "describe":
+      return { ...selection, subcommand };
+    case undefined:
+    case "view":
+    case "get": {
+      const source = stringFlag(flags, "source");
+      return {
+        ...selection,
+        ...(subcommand === undefined ? {} : { subcommand }),
+        ...(source === "raw" || source === "merged" || source === "resolved" ? { source } : {}),
+      };
+    }
+  }
 };
 
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
@@ -71,7 +120,7 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelect
     when: (input) => {
       const options = appConfigOptionsFromInput(input);
       return (
-        (options.subcommand ?? "view") === "view" &&
+        (options.subcommand === undefined || options.subcommand === "view") &&
         (options.source ?? "resolved") === "resolved" &&
         options.path === undefined
       );
@@ -101,9 +150,9 @@ const unmaskedMcpSpecs: ReadonlyArray<
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
     run: (input) => {
-      const options = appConfigOptionsFromInput(input);
+      const options = appConfigOptionsFromInput(input, "get");
       const conflict = configSelectorConflict("app:config:get", options);
-      return conflict === undefined ? appConfig({ ...options, subcommand: "get" }) : Effect.fail(conflict);
+      return conflict === undefined ? appConfig(options) : Effect.fail(conflict);
     },
     redactionTokens: appConfigRedactionTokens,
     render: (result, input) =>
@@ -112,7 +161,7 @@ const unmaskedMcpSpecs: ReadonlyArray<
   {
     ...appConfigMcpMeta("app:config:view"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "view" }),
+    run: (input) => appConfig(appConfigOptionsFromInput(input, "view")),
     redactionTokens: appConfigRedactionTokens,
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
@@ -127,7 +176,7 @@ export const appConfigDescribeSpec: LandoCommandSpec<
 > = {
   ...builtInMeta("app:config:describe"),
   resultSchema: ConfigDescribeResultSchema,
-  run: (input) => describeAppConfig(appConfigOptionsFromInput(input)),
+  run: (input) => describeAppConfig(appConfigOptionsFromInput(input, "describe")),
   render: (result) => presentConfigKeyDescription(result, "Landofile"),
 };
 
@@ -234,7 +283,7 @@ const makeAppConfigVerbSpec = (
     ...builtInMeta(`app:config:${subcommand}`),
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
-    run: (input) => runAppConfig({ ...appConfigOptionsFromInput(input), subcommand }),
+    run: (input) => runAppConfig(appConfigOptionsFromInput(input, subcommand)),
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
   });
