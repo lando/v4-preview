@@ -287,3 +287,11 @@ jobs:
       - name: Ownership-scoped cleanup
         if: always()
         run: rm -rf "$RUNNER_TEMP/workflow-performance-linux-arm64" "$RUNNER_TEMP/workflow-performance-linux-arm64-registry"
+
+  report-failure:
+    needs: [container-helper, workflow-performance-linux-x64, workflow-performance-linux-arm64]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    permissions: { actions: read, issues: write }
+    uses: ./.github/workflows/_report-failure.yml
+    with:
+      needs-json: ${{ toJSON(needs) }}

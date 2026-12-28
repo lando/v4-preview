@@ -202,14 +202,17 @@ const Workflow = Schema.Struct({
     Schema.String,
     Schema.Struct({
       if: Schema.String,
-      "runs-on": Schema.Union([Schema.String, Schema.Array(Schema.String)]),
-      steps: Schema.Array(
-        Schema.Struct({
-          run: Schema.optionalKey(Schema.String),
-          uses: Schema.optionalKey(Schema.String),
-          if: Schema.optionalKey(Schema.String),
-          with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-        }),
+      "runs-on": Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+      permissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      steps: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            run: Schema.optionalKey(Schema.String),
+            uses: Schema.optionalKey(Schema.String),
+            if: Schema.optionalKey(Schema.String),
+            with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+          }),
+        ),
       ),
     }),
   ),
@@ -218,17 +221,27 @@ const Workflow = Schema.Struct({
 describe("trusted install lifecycle evidence workflow", () => {
   const workflowPath = resolve(import.meta.dirname, "../../../.github/workflows/install-lifecycle.yml");
 
-  test("never admits PR or non-main dispatch code to any runner", async () => {
+  test("allows branch dispatch without issue write access and never admits pull requests", async () => {
     // Given the committed workflow contract.
     const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(await Bun.file(workflowPath).text()));
     // When each job's trust condition is evaluated for event/ref combinations.
     for (const job of Object.values(workflow.jobs)) {
-      const allowed = new Function("github", `return (${job.if});`);
-      // Then only trusted main schedule and manual invocations are admitted.
+      const allowed = new Function(
+        "github",
+        "cancelled",
+        `return (${job.if.replace(/^\$\{\{\s*|\s*\}\}$/gu, "")});`,
+      );
+      const canWrite = Object.values(job.permissions ?? {}).includes("write");
       for (const event of ["pull_request", "pull_request_target", "push", "schedule", "workflow_dispatch"]) {
-        for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/pull/7/merge"]) {
-          expect(allowed({ ref, event_name: event })).toBe(
-            ref === "refs/heads/main" && ["schedule", "workflow_dispatch"].includes(event),
+        for (const [ref, refType] of [
+          ["refs/heads/main", "branch"],
+          ["refs/heads/feature", "branch"],
+          ["refs/pull/7/merge", undefined],
+          ["refs/tags/v4", "tag"],
+        ] as const) {
+          expect(allowed({ ref, ref_type: refType, event_name: event }, () => false)).toBe(
+            (ref === "refs/heads/main" && event === "schedule") ||
+              (!canWrite && event === "workflow_dispatch" && refType === "branch"),
           );
         }
       }
@@ -249,13 +262,13 @@ describe("trusted install lifecycle evidence workflow", () => {
     ]);
     for (const [, job] of jobs) {
       expect(
-        job.steps.some((step) => step.run?.includes("scripts/install-lifecycle-journey.ts --binary")),
+        job.steps?.some((step) => step.run?.includes("scripts/install-lifecycle-journey.ts --binary")),
       ).toBe(true);
-      expect(job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({
+      expect(job.steps?.find((step) => step.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({
         if: "always()",
         with: { "if-no-files-found": "error" },
       });
-      expect(job.steps.some((step) => step.run?.includes("poweroff"))).toBe(false);
+      expect(job.steps?.some((step) => step.run?.includes("poweroff"))).toBe(false);
     }
   });
 });
