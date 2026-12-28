@@ -1,0 +1,128 @@
+namespace hostprobe
+
+// Test-only finite alphabet. Never interpret arbitrary text as a choice.
+@derive(Copy, Eq)
+priv enum Prefix { None, Escape, Arrow }
+
+@derive(Copy, Eq)
+priv enum Step { Pending, Moved, Accept, Cancel, Invalid, Timeout, Io }
+
+priv struct Menu {
+    index: u64 = 0,
+    prefix: Prefix = .None,
+}
+
+priv fn decode(mut menu: Menu, byte: u8) -> Step {
+    if byte == 3 { return .Cancel }
+    match menu.prefix {
+        .None => {
+            if byte == 27 { menu.prefix = .Escape; return .Pending }
+            if byte == 13 { return .Accept }
+            .Invalid
+        },
+        .Escape => {
+            if byte != 91 && byte != 79 { return .Invalid }
+            menu.prefix = .Arrow
+            .Pending
+        },
+        .Arrow => {
+            menu.prefix = .None
+            if byte == 65 { menu.index = (menu.index + 2) % 3 }
+            else if byte == 66 { menu.index = (menu.index + 1) % 3 }
+            else { return .Invalid }
+            .Moved
+        },
+    }
+}
+
+priv fn timeout(menu: Menu) -> Step {
+    match menu.prefix {
+        .Escape => .Cancel,
+        .Arrow => .Invalid,
+        .None => .Timeout,
+    }
+}
+
+priv fn paint(text: str) -> bool needs { std.os.Libc } {
+    std.os.term_exit_write_bounded(2, text, 200) == 0
+}
+
+// One synthetic task relinquishes its viewport before the prompt draws.
+priv fn handoff() -> str fails { ui.TaskError } {
+    let view = ui.task_view(80, 24)
+    let out = view.update(.Open { label: "Prepare", children: [ui.TaskSpec { id: "web", label: "Web" }] }, 0)?
+    out.push(view.update(.Start { index: 0, label: "Web" }, 0)?)
+    out.push(view.update(.Release, 0)?)
+    // The replay mixes cursor controls with LF-delimited plain narration.
+    let replay = view.release_cursor()
+    let start = 0u64
+    for i in 0..replay.len() {
+        if replay.byte(i) != 10 || i > 0 && replay.byte(i - 1) == 13 { continue }
+        out.push(replay[start..i])
+        out.push("\r\n")
+        start = i + 1
+    }
+    out.push(replay[start..])
+    out
+}
+
+priv fn draw(menu: Menu, title: str) -> str {
+    let items = ["Web", "DB", "Cache"]
+    "\r\x1b[2K$title > ${items[menu.index]}"
+}
+
+priv fn interact(mut menu: Menu, title: str) -> Step needs { std.os.Libc } {
+    if !paint(draw(menu, title)) { return .Io }
+    for _ in 0..96 {
+        let wait = if menu.prefix == .None { 750i32 } else { 120i32 }
+        let ready = std.os.term_poll(0, std.os.POLLIN, wait)
+        if ready < 0 { return .Io }
+        if ready == 0 { return timeout(menu) }
+        let buf = [0u8; 1]
+        let (n, _) = std.os.term_exit_read_owned_once(0, mut buf)
+        if n != 1 { return .Io }
+        let step = decode(mut menu, buf[0])
+        if step == .Moved {
+            if !paint(draw(menu, title)) { return .Io }
+        } else if step != .Pending { return step }
+    }
+    .Invalid
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio } {
+    // Only the disposable harness sets both PTY pixel markers. No interactive
+    // CLI entry point, arguments, environment, file reads or action callbacks.
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) || std.sys.Stdio.is_tty(1) { return 2 }
+    let input = std.sys.zero_stat()
+    let output = std.sys.zero_stat()
+    try {
+        let _ = std.os.Libc.fstat(0, mut input)?
+        let _ = std.os.Libc.fstat(2, mut output)?
+    } catch { _ => return 2 }
+    if std.sys.stat_rdev(input) != std.sys.stat_rdev(output) ||
+       std.sys.stat_dev(input) != std.sys.stat_dev(output) || std.sys.stat_ino(input) != std.sys.stat_ino(output) { return 2 }
+    for fd in [0i32, 2] {
+        let size = try { std.os.term_winsize(fd)? } catch { _ => return 2 }
+        if size.rows != 24 || size.cols != 80 || size.x_pixels != 2491 || size.y_pixels != 1431 { return 2 }
+    }
+    let prompt = ui.SelectPrompt { message: "Service", matches: 3, total: 3 }
+    let .Some(panel) = ui.select_panel(prompt, 80, 24) else { return 2 }
+    let task = try { handoff()? } catch { _ => return 2 }
+    let menu = Menu {}
+    if std.os.term_exit_enter_raw(0, 2) != 0 { return 1 }
+    // Every normal path after entry rejoins here. Stop drawing after failed
+    // writes, and never acknowledge a choice before the terminal is restored.
+    let result = if paint(task) { interact(mut menu, panel.text.title) } else { Step.Io }
+    let cleared = result != .Io && paint("\r\x1b[2K")
+    let restored = std.os.term_exit_finish_for(2, 1)
+    if restored != 0 || !cleared { return 1 }
+    match result {
+        .Accept => {
+            try { std.sys.Stdio.write_out_no_sigpipe("${menu.index + 1}\n")? } catch { _ => return 1 }
+            0
+        },
+        .Cancel => 130,
+        .Timeout => 124,
+        _ => 2,
+    }
+}
