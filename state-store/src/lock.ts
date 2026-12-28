@@ -154,7 +154,6 @@ const acquire = Effect.fnUntraced(function* (
     wait.recordPhase("gate", (yield* Clock.monotonicTimeNanos) - gateStart);
   }
 
-  if (timeoutMs > 0 && (yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
   const token = randomUUID();
   let contentionObserved = false;
   let initialEnforceTracked = false;
@@ -319,6 +318,7 @@ const acquire = Effect.fnUntraced(function* (
       }
       yield* wait.onContention();
     }
+    // Only an attempt may report a timeout: a stalled host can spend the budget with the lock free.
     const remaining = yield* wait.remaining;
     if (remaining <= 0) return yield* wait.timeout("kernel-lock");
     if (outcome === "replaced") {
@@ -328,7 +328,6 @@ const acquire = Effect.fnUntraced(function* (
       });
     }
     yield* Effect.sleep(Math.min(delay, remaining));
-    if ((yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
     delay = Math.min(maxDelay, delay * 2);
   }
 });
