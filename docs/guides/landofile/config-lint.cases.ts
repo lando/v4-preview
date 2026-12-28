@@ -193,6 +193,7 @@ services:
     run: (context) =>
       Effect.gen(function* () {
         const env = { TEAM: "docs" };
+        yield* Effect.promise(() => Bun.write(join(context.testDir, "Dockerfile"), "FROM alpine:3\n"));
         const lint = (team: string) =>
           Effect.gen(function* () {
             yield* Effect.promise(() =>

@@ -59,7 +59,7 @@ import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { observePlanRoutes } from "./connection-collector.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { withContracts } from "./data-version-types.ts";
-import { hasActiveStep } from "./event-step-availability.ts";
+import { STEP_CAN_WRITE_IT, hasActiveStep, stepsCanPrepareBuild } from "./event-step-availability.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncPriorIsCompatibleWithDesired, preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
@@ -67,6 +67,7 @@ import { mountedStoreNames } from "./mounted-stores.ts";
 import { ownedContainers } from "./owned-containers.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope } from "./pending-start-scope.ts";
+import { findBuildInputIssues, requireBuildInputs } from "./preflight-build-inputs.ts";
 import { uncheckedDataVersions } from "./preview-data-versions.ts";
 import { containerNeed, hasBuildSecrets, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
@@ -327,6 +328,8 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
   const { plan } = target;
   const scoped = (options.services ?? []).length > 0;
   const selected = yield* selectPlan(plan, options);
+  const buildIssues = yield* findBuildInputIssues(selected, target);
+  if (!stepsCanPrepareBuild(plan, operation)) yield* requireBuildInputs(buildIssues, target);
   // Everything up to the certificates refuses as the real operation does, before it changes anything.
   const waves = yield* activationWaves(selected);
   yield* requireSelectableRouter(plan);
@@ -521,6 +524,10 @@ const previewTarget = Effect.fnUntraced(function* (options: PreviewAppOptions, t
         ]),
     ...eventNote(plan, options, scoped),
     ...unwrittenFileNote(plan, options, waves.length, secrets),
+    ...buildIssues.map(({ message }) => ({
+      code: "build-input-can-appear" as const,
+      message: `${message} ${STEP_CAN_WRITE_IT}`,
+    })),
   ];
   return {
     dryRun: true,

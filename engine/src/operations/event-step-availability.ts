@@ -19,6 +19,21 @@ export const CONTAINER_UNAVAILABLE_EVENTS = HOST_EVENT_CONTAINER_FORBIDDEN_NAMES
 export const hasActiveStep = ({ events }: Pick<AppPlan, "events">, event: string): boolean =>
   events?.[event]?.some(({ status }) => status === "active") === true;
 
+/** Events that a start runs before it builds images. */
+export const EVENTS_BEFORE_FIRST_BUILD = ["pre-init", "post-init", "pre-start"] as const;
+
+export const STEP_CAN_WRITE_IT = "An event step that runs before the build can still change that.";
+
+/** Whether a step runs before the last build of an operation, so that it can still write what the build reads. */
+export const stepsCanPrepareBuild = (
+  plan: Pick<AppPlan, "events">,
+  operation: "start" | "restart" | "rebuild",
+): boolean =>
+  [
+    ...EVENTS_BEFORE_FIRST_BUILD,
+    ...(operation === "start" ? [] : [`pre-${operation}`, "pre-stop", "post-stop"]),
+  ].some((event) => hasActiveStep(plan, event));
+
 /** Events that run before Lando brings services down, where a service may already be down. */
 const TEARDOWN_PRE_EVENTS = ["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const;
 type TeardownPreEvent = (typeof TEARDOWN_PRE_EVENTS)[number];

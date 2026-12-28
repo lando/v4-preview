@@ -42,7 +42,10 @@ test.each(["pullArtifact", "buildArtifact"] as const)(
     const provider = resetProvider();
     const source =
       operation === "buildArtifact"
-        ? { ...database, artifact: { kind: "build" as const, context: desired.root } }
+        ? {
+            ...database,
+            artifact: { kind: "build" as const, context: desired.root, specInline: "FROM scratch" },
+          }
         : database;
     const wanted: AppPlan = makeAppPlanFixture({
       ...desired,
