@@ -1,0 +1,35 @@
+namespace probe
+
+@derive(std.Json)
+struct Check { answers: str, plan: manifest.Plan, proposal: str }
+
+fn check(text: str) -> str fails { manifest.Invalid } {
+    let request = match try std.json.decode<Check>(text) {
+        .Ok(value) => value,
+        .Err(_) => fail .Input,
+    }
+    if std.json.encode(request) != text { fail .Input }
+    let receipt = manifest.validate(request.answers, request.plan, request.proposal)?
+    let encoded = std.json.encode(receipt)
+    "{\"fixtureOnly\":true,\"applyEnabled\":false,\"receipt\":$encoded}"
+}
+
+priv fn refuse(error: manifest.Invalid) -> u8 needs { std.sys.Stdio } {
+    let result = "{\"fixtureOnly\":true,\"applyEnabled\":false,\"error\":\"$error\"}\n"
+    if (try std.sys.Stdio.write_out(result)).is_ok() { 1 } else { 2 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bytes = match try std.sys.Stdio.read_all_bytes(8192) {
+        .Ok(value) => value,
+        .Err(_) => return refuse(.Input),
+    }
+    let text = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return refuse(.Input),
+    }
+    match try check(text) {
+        .Ok(value) => if (try std.sys.Stdio.write_out("$value\n")).is_ok() { 0 } else { 2 },
+        .Err(error) => refuse(error),
+    }
+}

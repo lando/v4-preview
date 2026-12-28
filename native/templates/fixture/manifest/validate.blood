@@ -1,0 +1,124 @@
+namespace manifest
+
+@derive(std.Json)
+struct Answers { package: str, variant: str, cspace: str, description: str }
+
+// Retain this with the template host. The SDK reply cannot supply the plan.
+@derive(std.Json)
+pub struct Plan { answersDigest: str, digest: str, byteLength: u64 }
+
+@derive(std.Json)
+struct Proposal {
+    api: u64
+    manifestDigest: str
+    scriptDigest: str
+    answersDigest: str
+    path: str
+    content: str
+    byteLength: u64
+    digest: str
+}
+
+@derive(std.Json)
+pub struct Receipt {
+    path: str = "plugin.yaml"
+    action: str = "render"
+    mode: str = "0644"
+    replaced: bool = false
+    existed: bool = false
+    digest: str
+    byteLength: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Invalid { Input, Answers, Variant, Identity, Binding, Bytes, Manifest }
+
+priv fn token(text: str, namespace_only: bool) -> bool {
+    if text.is_empty() || text.contains("..") { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if std.text.is_ascii_lower(c) { continue }
+        if std.text.is_ascii_digit(c) && (!namespace_only || i != 0) { continue }
+        if i != 0 && (c == '-' || !namespace_only && (c == '.' || c == '_')) { continue }
+        return false
+    }
+    true
+}
+
+priv fn package_name(name: str) -> bool {
+    if name.len() > 96 { return false }
+    if !name.starts_with("@") { return token(name, false) }
+    let parts = std.text.split(name[1..].clone(), "/")
+    parts.len() == 2 && token(parts[0], false) && token(parts[1], false)
+}
+
+// Only the SDK host's printable, unescaped description subset.
+priv fn description(value: str) -> str fails { Invalid } {
+    if value.len() > 256 || std.text.trim(value).is_empty() { fail .Answers }
+    for c in value.chars() {
+        if c < 32 || c > 126 || c == 34 || c == 92 { fail .Answers }
+    }
+    std.json.encode(value)
+}
+
+priv fn expected(answers: Answers) -> str fails { Invalid } {
+    if !package_name(answers.package) || answers.cspace.len() > 32 ||
+        !token(answers.cspace, true) { fail .Answers }
+    let kind = match answers.variant {
+        "service-type" => "serviceTypes",
+        "provider" => "providers",
+        "template-engine" => "templateEngines",
+        "bare" | "tooling-engine" | "route-filter" | "config-translator" | "recipe" => "",
+        _ => fail .Variant,
+    }
+    let title = description(answers.description)?
+    let name = answers.package
+    let ns = answers.cspace
+    let content = "name: \"$name\"\nversion: 0.1.0\napi: 4\ndescription: $title\n"
+    content.push("entry: ./src/index.ts\nrequires:\n  \"@lando/core\": ^4.0.0\n")
+    if !kind.is_empty() {
+        content.push("contributes:\n  $kind:\n    - $ns-example\n")
+    }
+    content.push("\n# Example only. Declare commands in package.json under landoPlugin.contributes.commands.\n")
+    content.push("# - id: \"$ns:reset\"\n#   summary: Reset saved data.\n#   destructive: true\n")
+    content
+}
+
+priv fn digest(bytes: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+// Pins for scaffold-demo from native/sdk/runtime at 620a10abc.
+// Comparison only. This fixture does not select, load or execute a package.
+priv fn identity(row: Proposal) -> bool {
+    row.api == 1 && row.path == "plugin.yaml" &&
+        row.manifestDigest == "8ec2523506c8f1bf7ac26e35dd57874191d1e7e2ee61fd03be4daa0a12a5a9a0" &&
+        row.scriptDigest == "62772c9621a3db3bc820ce628450ab5d46e5b7dc8ebcf238866b07883467fad8"
+}
+
+// Both documents must round-trip canonically. Only answers may omit the LF.
+pub fn validate(input: str, plan: Plan, output: str) -> Receipt fails { Invalid } {
+    if input.is_empty() || input.len() > 1024 || output.len() > 4096 || !output.ends_with("\n") {
+        fail .Input
+    }
+    let raw = if input.ends_with("\n") { input[..input.len() - 1].clone() } else { input.clone() }
+    let answers = match try std.json.decode<Answers>(raw) {
+        .Ok(value) => value,
+        .Err(_) => fail .Input,
+    }
+    if std.json.encode(answers) != raw { fail .Input }
+    let manifest = expected(answers)?
+    let body = output[..output.len() - 1].clone()
+    let row = match try std.json.decode<Proposal>(body) {
+        .Ok(value) => value,
+        .Err(_) => fail .Input,
+    }
+    if std.json.encode(row) != body { fail .Input }
+    if !identity(row) { fail .Identity }
+    if row.answersDigest != plan.answersDigest || digest(raw) != plan.answersDigest { fail .Binding }
+    if !row.content.ends_with("\n") || row.content.ends_with("\n\n") || row.content.contains("\r") ||
+        row.byteLength != row.content.len() || row.byteLength != plan.byteLength ||
+        row.digest != plan.digest || digest(row.content) != plan.digest { fail .Bytes }
+    if row.content != manifest { fail .Manifest }
+    Receipt { digest: plan.digest.clone(), byteLength: plan.byteLength }
+}

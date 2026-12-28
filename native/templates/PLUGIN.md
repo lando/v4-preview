@@ -68,3 +68,44 @@ The optional measurement calls the same `loadWorkspaceAuthoringKit` and
 target `linux-x64`. It runs the reference build modules in a temporary
 working directory with automatic dependency installation disabled. It
 does not execute a generated plugin, modify the allowlist or install a kit.
+
+## Pure receipt validation fixture
+
+Run `python3 -B -m unittest -v test_manifest` in this directory with the
+pinned Blood toolchain. The test builds [the validator](fixture/manifest/validate.blood)
+in a disposable package with no capabilities. Only its test adapter has
+Stdio. It does not import the optional SDK engine or install dependencies.
+
+The template side calls `manifest.validate(input, plan, output)` using three
+separate inputs. The contract follows the SDK local proposal fixture in
+`lando-sdk-local-clocks-b4dec772d.txt` and the scaffold-demo identity in
+`lando-quickjs-620a10abc.txt`.
+
+- `input` is the host's canonical compact JSON in package, variant, cspace,
+  description order. The optional final LF counts toward the 1,024-byte
+  limit but is excluded from the SHA-256 digest. The package has at most
+  96 ASCII bytes, namespace 32 and printable description 256. The fixture
+  excludes double quotes and backslashes in descriptions.
+- `plan` holds the independently retained answers digest, expected file
+  digest and byte length. Never construct it from an SDK reply. The test
+  adapter transports all three inputs together for synthetic cases only.
+- `output` is one canonical SDK proposal line with a required LF and a
+  fixture cap of 4,096 bytes. Require API 1, both compiled identity pins,
+  the answers digest, the literal path `plugin.yaml`, exact inert content,
+  byte length and file digest. The file's own final LF is included in its
+  length and digest. All digests use lowercase SHA-256 hex.
+
+Only a render receipt for an absent 0644 file can be returned. Its content
+must also match the template-side projection of the expected API 4 manifest.
+The literal entry path is inert. Templates retain all prompts, consent,
+destination checks, transaction state and publication. No approval, new SDK
+allowlist entry, plugin command or filesystem operation follows validation.
+
+The test pins eleven receipt pairs from the compiled TypeScript CLI at
+`75f8ba63` using bundled `create plugin plugin --dry-run --no-interactive
+--format=json` with the four explicit answers. It constructs synthetic
+proposal lines and checks all ordered cross-variant replays. Five variants
+share the same file bytes for the base answers. The host must keep the
+original plan and answers. A caller who controls all three inputs can
+recompute every digest. Successful validation establishes consistency only.
+The live SDK transport and arbitrary API 4 authoring remain untested.
