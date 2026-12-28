@@ -138,7 +138,15 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 }
 
 func (s *scaffold) auditDrupalCms(stage string) error {
-	err := s.composerDownload(s.appRoot, "--working-dir="+stage, "audit", "--locked", "--no-interaction")
+	args := []string{"--working-dir=" + stage, "audit", "--locked", "--no-interaction"}
+	switch envValue(s.streams.env, "COMPOSER_POLICY_ADVISORIES_BLOCK") {
+	case "0", "false", "off":
+		// Composer applies this switch to installs only. The audit still reports malware.
+		for _, severity := range []string{"low", "medium", "high", "critical"} {
+			args = append(args, "--ignore-severity="+severity)
+		}
+	}
+	err := s.composerDownload(s.appRoot, args...)
 	if errors.Is(err, errComposerDownloadExhausted) {
 		return fmt.Errorf("Drupal CMS could not reach the security advisory database: %w. Retry lando start when the service is available.", err)
 	}

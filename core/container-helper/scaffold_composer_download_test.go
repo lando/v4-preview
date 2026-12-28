@@ -200,6 +200,28 @@ func TestComposerRetryAtTerminal(t *testing.T) {
 	}
 }
 
+func TestDrupalCmsAuditFollowsComposerAdvisorySwitch(t *testing.T) {
+	const ignored = " --ignore-severity=low --ignore-severity=medium --ignore-severity=high --ignore-severity=critical"
+	for value, suffix := range map[string]string{"0": ignored, "false": ignored, "off": ignored, "": "", "1": ""} {
+		for _, failures := range []string{"0", "9"} {
+			t.Run("value "+value+" failures "+failures, func(t *testing.T) {
+				f := newScaffoldFixture(t, map[string]string{"LANDO_TEST_COMPOSER_RECIPE": "cms"})
+				f.env["COMPOSER_POLICY_ADVISORIES_BLOCK"] = value
+				failComposer(t, f, composerFailure{"audit", failures, "1", "Found 1 package affected by malware."})
+				code := f.run(t, "drupal-cms-scaffold", "web", "--testing=false")
+				if (code == 0) != (failures == "0") {
+					t.Fatalf("exit %d: %s", code, f.stderr.String())
+				}
+				for _, try := range f.composerTries(t) {
+					if !strings.HasSuffix(try, " audit --locked --no-interaction"+suffix) {
+						t.Fatalf("unexpected audit: %s", try)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestDrupalCmsAuditFailure(t *testing.T) {
 	const outage = "could not reach the security advisory database"
 	const failure = "dependency audit failed"
