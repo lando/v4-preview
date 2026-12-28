@@ -1,0 +1,89 @@
+namespace app
+
+// Adjacent transpositions count as a single spelling edit for service identifiers.
+fn distance(a: str, b: str) -> u64 {
+    let prev = Vec.new<u64>()
+    for j in 0..=b.len() { prev.push(j) }
+    let older = prev.clone()
+    for i in 1..=a.len() {
+        let row: Vec<u64> = [i]
+        for j in 1..=b.len() {
+            let cost = if a.byte(i - 1) == b.byte(j - 1) { 0u64 } else { 1u64 }
+            let best = prev[j - 1] + cost
+            if prev[j] + 1 < best { best = prev[j] + 1 }
+            if row[j - 1] + 1 < best { best = row[j - 1] + 1 }
+            if i > 1 && j > 1 && a.byte(i - 1) == b.byte(j - 2) && a.byte(i - 2) == b.byte(j - 1) && older[j - 2] + 1 < best {
+                best = older[j - 2] + 1
+            }
+            row.push(best)
+        }
+        older = move prev
+        prev = move row
+    }
+    prev[b.len()]
+}
+
+fn elect(explicit: str, names: Map<str, u64>) -> str fails { Issue } {
+    if explicit.is_empty() {
+        if names.len() == 1 { return names.keys_view()[0].clone() }
+        return if names.contains("web") { "web" } else { "" }
+    }
+    if names.contains(explicit) { return explicit.clone() }
+    let choices = Vec.new<str>()
+    for name in names.keys_view() { choices.push(name.clone()) }
+    choices.sort()
+    let best = if explicit.len() <= 4 { 2u64 } else { 3u64 }
+    let hint = ""
+    let closest = ""
+    for name in choices {
+        let edits = distance(explicit, name)
+        // Bun localeCompare orders "_" ahead of "-" for lowercase ASCII names.
+        // The list printed below still uses ordinary code-unit ordering.
+        let key = name.replace("_", "!")
+        if edits < best || (edits == best && !closest.is_empty() && key < closest) {
+            closest = key
+            best = edits
+            hint = "Did you mean \"$name\"? "
+        }
+    }
+    let remedy = if choices.is_empty() {
+        "Remove primary or define the service under services."
+    } else { "${hint}Set primary to one of: ${std.text.join(choices, ", ")}." }
+    fail invalid(["primary"], "Primary service ${std.json.encode(explicit)} is not defined by the app.", remedy)
+}
+
+fn staticName(name: str) -> bool {
+    if name.is_empty() || name.len() > 255 { return false }
+    let numeric = true
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 48 && c <= 57 { continue }
+        numeric = false
+        if c != 45 && c != 46 && c != 95 && (c < 97 || c > 122) { return false }
+    }
+    !numeric
+}
+
+pub fn plan(config: Config, registry: Vec<ServiceType>) -> Plan fails { Issue } {
+    let ids = Set.new<str>()
+    for entry in registry {
+        if !ids.insert(entry.id.clone()) { fail unsupported("registry", "Provide unique service type IDs.") }
+    }
+    if !config.primary.is_empty() && !staticName(config.primary) { fail unsupported("primary", "Supply a normalized primary name.") }
+    let names = Map.new<str, u64>()
+    for s in config.services {
+        if !s.shell.is_empty() && !s.command.is_empty() {
+            fail unsupported("command", "Provide either shell text or an argument list.")
+        }
+        if !staticName(s.name) || names.contains(s.name) {
+            fail unsupported("services", "Provide unique lowercase ASCII service names with a non-digit.")
+        }
+        let index = names.len()
+        names.insert(s.name.clone(), index)
+    }
+    let primary = elect(config.primary, names)?
+    let services = Vec.new<PlannedService>()
+    for s in config.services { services.push(resolve(s, registry)?) }
+    validate(services, names)?
+    Plan { name: config.name.clone(), primary, services }
+}

@@ -1,0 +1,31 @@
+namespace app
+
+test "selecting a rebuild does not reorder subsequent info" {
+    let config = recipe("node-postgres", "demo", "example.test")?
+    let result = plan(config, builtins())?
+    let rebuild = select(result, .Rebuild, ["web"])?
+    let info = select(result, .Info, [])?
+    assert std.text.join(rebuild, ",") == "database,web"
+    assert std.text.join(info, ",") == "web,database"
+    assert result.primary == "web"
+    assert config.primary == ""
+}
+
+test "authored dependency overrides retain contribution order" {
+    let merged = dependencies(
+        [Dependency { service: "db" }, Dependency { service: "cache" }],
+        [Dependency { service: "init" }, Dependency { service: "db", condition: "service_healthy" }],
+    )
+    assert merged.len() == 3
+    assert merged[0].condition == "service_healthy"
+    assert merged[1].service == "cache"
+    assert merged[2].service == "init"
+}
+
+test "version selector falls back to the last colon" {
+    let config = Config { name: "demo", services: [Service { name: "worker", reference: "custom:runtime:v1" }] }
+    let result = plan(config, [ServiceType {
+        id: "custom:runtime", versions: [Version { key: "v1", artifact: "runtime:1" }],
+    }])?
+    assert result.services[0].artifact == "runtime:1"
+}

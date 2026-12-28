@@ -1,0 +1,27 @@
+namespace app
+
+// Config only. Scaffolding owns file templates and post-create messages.
+pub fn recipe(id: str, name: str, domain: str) -> Config fails { Issue } {
+    match id {
+        "empty" => Config { name: name.clone() },
+        "toolbox" => Config {
+            name: name.clone(), primary: "toolbox",
+            services: [Service {
+                name: "toolbox", reference: "lando", shell: "sleep infinity",
+                image: "debian:12.15-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
+            }],
+        },
+        "node-postgres" => Config {
+            name: name.clone(),
+            services: [
+                Service {
+                    name: "web", reference: "node:lts", command: ["node", "/app/server.js"],
+                    ports: ["3000:3000"], volumes: ["./:/app"], hosts: ["$name.$domain"],
+                    dependencies: [Dependency { service: "database" }],
+                },
+                Service { name: "database", reference: "postgres" },
+            ],
+        },
+        _ => fail unsupported("recipe", "Use empty, toolbox or node-postgres."),
+    }
+}

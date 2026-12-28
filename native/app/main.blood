@@ -1,0 +1,53 @@
+namespace app
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Request {
+    config: Config,
+    recipeId: str,
+    domain: str,
+    registry: Option<Vec<ServiceType>>,
+    operation: Operation,
+    requested: Vec<str>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Response {
+    plan: Plan,
+    selected: Vec<str>,
+}
+
+fn evaluate(input: str) -> str fails { std.json.Bad, Issue, SelectionError } {
+    let request = std.json.decode<Request>(input)?
+    if !request.recipeId.is_empty() && (!request.config.services.is_empty() || !request.config.primary.is_empty()) {
+        fail unsupported("recipe overrides", "Expand the recipe before supplying overrides.")
+    }
+    let config = if request.recipeId.is_empty() { request.config.clone() }
+        else { recipe(request.recipeId, request.config.name, request.domain)? }
+    let registry = request.registry ?? builtins()
+    let result = plan(config, registry)?
+    let selected = select(result, request.operation, request.requested)?
+    std.json.encode(Response { plan: result, selected })
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
+        std.sys.Stdio.write_out(evaluate(input)?)?
+        0u8
+    } catch {
+        Issue { tag, path, message, remediation } => {
+            std.sys.Stdio.eprintln(std.json.encode(Issue { tag, path, message, remediation }))
+            1u8
+        },
+        SelectionError { service, message, remediation, requested, available, .. } => {
+            std.sys.Stdio.eprintln(std.json.encode(SelectionError { service, message, remediation, requested, available }))
+            1u8
+        },
+        _ => {
+            std.sys.Stdio.eprintln("Invalid app request")
+            2u8
+        },
+    }
+}

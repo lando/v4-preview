@@ -1,0 +1,102 @@
+namespace app
+
+pub fn builtins() -> Vec<ServiceType> {
+    let versions = Vec.new<Version>()
+    for major in ["15", "16", "17", "18", "19"] {
+        versions.push(Version { key: major.clone(), artifact: "postgres:$major" })
+    }
+    let entries: Vec<ServiceType> = [
+        ServiceType { id: "lando" },
+        ServiceType { id: "postgres", versions, defaultPort: .Some(5432), defaultImage: "postgres:18", readyProbe: true },
+    ]
+    let node: Vec<Version> = [Version { key: "lts", artifact: "node:26" }]
+    for major in ["22", "24", "26"] {
+        node.push(Version { key: major.clone(), artifact: "node:$major" })
+    }
+    for v in node {
+        entries.push(ServiceType { id: "node:${v.key}", versions: node.clone(), defaultPort: .Some(3000) })
+    }
+    entries
+}
+
+fn pinned(entry: ServiceType, version: str, name: str) -> str fails { Issue } {
+    let id = entry.id.clone()
+    let path: Vec<str> = ["services", name.clone(), "type"]
+    let keys = Vec.new<str>()
+    for v in entry.versions {
+        if v.key == version {
+            if !v.artifact.is_empty() { return v.artifact.clone() }
+            let remedy = "Fix the ServiceType metadata before using this version."
+            fail invalid(path, "Service type $id declares supported version $version but does not publish an artifact for supported version $version. $remedy", remedy)
+        }
+        keys.push(v.key.clone())
+    }
+    if keys.is_empty() {
+        let remedy = "Use the bare type $id or choose a ServiceType with shipped version metadata."
+        fail invalid(path, "Service $name requests version $version of service type $id, but that ServiceType does not publish any supported versions. $remedy", remedy)
+    }
+    keys.sort()
+    let choices = std.text.join(keys, ", ")
+    fail invalid(path, "Service $name requests unsupported version $version of service type $id. Supported versions: $choices.", "Choose a supported version: $choices.")
+}
+
+fn resolve(s: Service, registry: Vec<ServiceType>) -> PlannedService fails { Issue } {
+    let reference = s.reference.clone()
+    let parts = reference.split(":")
+    let version = parts[parts.len() - 1].clone()
+    let base = std.text.join(parts.slice(0, parts.len() - 1), ":")
+    let fallback: Option<u64> = .None
+    for i in 0..registry.len() {
+        if registry[i].id == reference {
+            let pinnedId = parts.len() > 1 && !registry[i].versions.is_empty()
+            return materialize(s, registry[i], version, pinnedId)?
+        }
+        if !base.is_empty() && registry[i].id == base && !version.is_empty() { fallback = .Some(i) }
+    }
+    if fallback is .Some(index) { return materialize(s, registry[index], version, true)? }
+    let ids = Vec.new<str>()
+    let family = Vec.new<str>()
+    for entry in registry {
+        ids.push(entry.id.clone())
+        if parts.len() > 1 && !parts[0].is_empty() && entry.id.starts_with("${parts[0]}:") {
+            family.push(entry.id.clone())
+        }
+    }
+    family.sort()
+    ids.sort()
+    let suffix = if !family.is_empty() {
+        " Supported alternatives: ${std.text.join(family, ", ")}."
+    } else if !ids.is_empty() {
+        " Registered service types: ${std.text.join(ids, ", ")}."
+    } else { "" }
+    let remedy = if suffix.is_empty() {
+        "Install a plugin that provides this service type, or choose a registered type."
+    } else { suffix.trim() }
+    fail invalid(["services", s.name.clone(), "type"], "Unsupported service type $reference for service ${s.name}.$suffix", remedy)
+}
+
+fn materialize(s: Service, entry: ServiceType, version: str, useVersion: bool) -> PlannedService fails { Issue } {
+    let pin = if useVersion {
+        pinned(entry, version, s.name)?
+    } else { entry.defaultImage.clone() }
+    if s.image.is_empty() && pin.is_empty() {
+        if entry.id == "lando" {
+            fail invalid(["services", s.name.clone(), "type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block).")
+        }
+        fail Issue {
+            tag: "ServiceTypeError", path: ["type"],
+            message: "Service ${s.name} of type ${entry.id} has no artifact.",
+            remediation: "Set image: to a container image reference or build: to a Compose build context for service ${s.name}, or have service type ${entry.id} request a feature that sets an artifact with setArtifact.",
+        }
+    }
+    let port = if s.port.is_some() { s.port } else { entry.defaultPort }
+    if port is .Some(value) {
+        if value == 0 || value > 65535 { fail unsupported("port", "Use a port from 1 through 65535.") }
+    }
+    PlannedService {
+        plannedPort: port,
+        config: s.clone(), typeId: entry.id.clone(),
+        artifact: if s.image.is_empty() { pin } else { s.image.clone() },
+        readyProbe: entry.readyProbe, dependsOn: dependencies(entry.dependencies, s.dependencies),
+    }
+}
