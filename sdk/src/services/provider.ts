@@ -82,6 +82,7 @@ import type {
   VolumeRemovalOutcome,
   VolumeRestoreSpec,
   VolumeSnapshotArtifact,
+  VolumeSnapshotInspection,
   VolumeSnapshotRef,
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
@@ -1107,10 +1108,7 @@ export class RuntimeProvider extends Context.Service<
     /** Probe the exact native reference on one running engine. Fail on a replacement or uncertain absence. */
     readonly inspectVolumeSnapshot?: (
       snapshot: VolumeSnapshotRef,
-    ) => Effect.Effect<
-      { readonly engine: EngineIdentity; readonly status: "present" | "absent" },
-      ProviderError
-    >;
+    ) => Effect.Effect<VolumeSnapshotInspection, ProviderError>;
     /**
      * Restore a native snapshot into a target volume. `beforeCommit`, when given, runs
      * after staging and target verification and immediately before publication. `onCommit` is

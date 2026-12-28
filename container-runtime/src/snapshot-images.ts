@@ -1,4 +1,5 @@
-import type { VolumeSnapshotRef } from "@lando/sdk/schema";
+import type { VolumeSnapshotInspection, VolumeSnapshotRef } from "@lando/sdk/schema";
+import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { PodmanApiClient } from "./engine-api.ts";
 import { type SnapshotEngine, verificationFailure } from "./snapshot-engine.ts";
@@ -34,15 +35,12 @@ export const removeSnapshotImage = Effect.fnUntraced(function* (
 export const inspectPodmanSnapshot = Effect.fn("RuntimeProvider.inspectVolumeSnapshot")(function* (
   connection: { readonly api: PodmanApiClient; readonly endpoint: string; readonly providerId: string },
   snapshot: VolumeSnapshotRef,
-) {
+): Effect.fn.Return<VolumeSnapshotInspection, ProviderError> {
   const { api, endpoint, providerId } = connection;
   const { engine, digest } = yield* inspectSnapshotImage(
     { api, endpointNamespace: endpoint, providerId },
     snapshot,
     "inspectVolumeSnapshot",
   );
-  return {
-    engine: engine.identity,
-    status: digest === undefined ? ("absent" as const) : ("present" as const),
-  };
+  return { engine: engine.identity, status: digest === undefined ? "absent" : "present" };
 });

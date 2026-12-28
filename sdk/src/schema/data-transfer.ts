@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import { AppIdentity } from "./app-plan.ts";
+import { EngineIdentity } from "./engine-identity.ts";
 import { StorageScope } from "./mounts.ts";
 import { AbsolutePath, AppId, CommandSpec, PortablePath, ServiceName } from "./primitives.ts";
 import { VolumeIdentity } from "./volume-identity.ts";
@@ -158,6 +159,14 @@ export const VolumeSnapshotRef = Schema.Struct({
   }),
 });
 export type VolumeSnapshotRef = typeof VolumeSnapshotRef.Type;
+
+export const VolumeSnapshotInspection = Schema.Struct({
+  engine: EngineIdentity.annotate({ description: "Engine observed throughout snapshot inspection." }),
+  status: Schema.Literals(["present", "absent"]).annotate({
+    description: "Verified state of the exact reference. Inconclusive inspection fails.",
+  }),
+});
+export type VolumeSnapshotInspection = typeof VolumeSnapshotInspection.Type;
 
 /** Provider-observed snapshot image, independent of the host snapshot index. */
 export const VolumeSnapshotArtifact = Schema.Struct({
