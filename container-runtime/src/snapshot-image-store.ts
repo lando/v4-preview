@@ -149,9 +149,11 @@ export const inspectSnapshotImage = Effect.fnUntraced(function* (
     !Schema.is(ImageSize)(snapshot.sizeBytes)
   )
     return yield* Effect.fail(failure("The saved native snapshot reference is invalid."));
-  const engine = yield* bindSnapshotEngine(connection, operation, connection.expectedEngine);
+  const engine = yield* bindSnapshotEngine(connection, operation, snapshot.engine);
   const image = yield* readSnapshotImage(engine, snapshot.id, operation);
   if (!image) {
+    if (snapshot.provider === "lando" && snapshot.engine === undefined)
+      return yield* Effect.fail(failure("The original engine of this missing snapshot is unknown."));
     if (operation !== "restoreVolume")
       yield* requireMissingImage(engine, { id: snapshot.id, digest: snapshot.digest }, operation);
     return { engine, digest: undefined };

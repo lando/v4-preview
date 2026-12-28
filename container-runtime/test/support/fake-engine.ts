@@ -1,4 +1,5 @@
 import { sha256Hex } from "@lando/sdk/digest";
+import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import type { ProviderError } from "@lando/sdk/services";
 import { Deferred, Effect, Schema, Stream } from "effect";
 import {
@@ -20,6 +21,13 @@ import {
 } from "./fake-engine-state.ts";
 
 export type { Operation } from "./fake-engine-routes.ts";
+
+const info = { host: { hostname: "fake-engine" }, store: { graphRoot: "/storage" } };
+export const fakeEngineIdentity = engineIdentityFor(
+  ["podman", info.host.hostname, info.store.graphRoot],
+  "/test.sock",
+);
+
 export class FakeEngine implements DataPlaneApiClient {
   readonly containers = new FakeContainers();
   readonly assets = new FakeAssets();
@@ -30,7 +38,7 @@ export class FakeEngine implements DataPlaneApiClient {
   readonly observers = new Map<Operation, (input: DataPlaneHttpRequest) => void>();
   readonly feeds = new Map<Operation, Stream.Stream<Uint8Array, ProviderError>>();
   readonly api: DataPlaneApiClient = {
-    info: Effect.succeed({ host: { hostname: "fake-engine" }, store: { graphRoot: "/storage" } }),
+    info: Effect.succeed(info),
     request: (input) => this.request(input),
     stream: (input) => this.stream(input),
   };

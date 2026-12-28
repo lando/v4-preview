@@ -25,8 +25,10 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
       Effect.gen(function* () {
         const info = yield* findSnapshotInfo(persistence, handle);
         const archive = yield* snapshotArchivePath(persistence.paths, info);
+        const bucket = yield* openSnapshot(persistence, handle);
         if (info.native !== undefined) {
-          const recordingId = info.native.provider;
+          let native = info.native;
+          const recordingId = native.provider;
           const failure = (cause: unknown) =>
             new DataTransferError({
               message: `Provider ${recordingId} could not remove snapshot ${info.id}.`,
@@ -39,10 +41,21 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
           ).pipe(mapFailures(failure));
           if (recording.id !== recordingId)
             return yield* Effect.fail(failure("The recording provider is unavailable."));
-          yield* Effect.scoped(recording.removeVolumeSnapshot(info.native)).pipe(mapFailures(failure));
+          if (recordingId === "lando" && native.engine === undefined) {
+            if (!recording.inspectVolumeSnapshot)
+              return yield* Effect.fail(failure("The recording provider cannot verify legacy snapshots."));
+            const observed = yield* recording.inspectVolumeSnapshot(native).pipe(mapFailures(failure));
+            if (observed.status !== "present")
+              return yield* Effect.fail(failure("The original snapshot engine could not be established."));
+            native = { ...native, engine: observed.engine };
+            // A retry after an interrupted DELETE can prove absence only on this engine.
+            yield* bucket
+              .set({ ...info, native })
+              .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
+          }
+          yield* Effect.scoped(recording.removeVolumeSnapshot(native)).pipe(mapFailures(failure));
         }
         yield* removeSnapshotArchive(archive);
-        const bucket = yield* openSnapshot(persistence, handle);
         yield* bucket.remove.pipe(mapFailures((cause) => stateFailure("remove-sidecar", cause)));
         yield* removeEmptySnapshotDirectories(persistence, info);
       }),

@@ -149,6 +149,9 @@ export type VolumeFilter = typeof VolumeFilter.Type;
  */
 export const VolumeSnapshotRef = Schema.Struct({
   provider: Schema.String,
+  engine: Schema.optionalKey(EngineIdentity).annotate({
+    description: "Recording engine of a managed native snapshot. Older references may be unbound.",
+  }),
   id: Schema.String,
   digest: Schema.String.annotate({
     description: "SHA-256 digest or provider-observed immutable artifact identity.",
@@ -385,11 +388,11 @@ export const SnapshotHandle = Schema.Struct({
 export type SnapshotHandle = typeof SnapshotHandle.Type;
 
 /**
- * StateStore version of the DataMover snapshot sidecar. Version 4 adds offline-volume
- * metadata. Version 3 added data-series evidence; version 2 added SQLite metadata;
- * earlier versions decode unchanged.
+ * StateStore version of the DataMover snapshot sidecar. Version 5 adds the native
+ * recording engine. Earlier versions added offline-volume metadata (4), data-series
+ * evidence (3) and SQLite metadata (2). All decode unchanged.
  */
-export const SNAPSHOT_INFO_VERSION = 4;
+export const SNAPSHOT_INFO_VERSION = 5;
 
 /**
  * Persisted snapshot sidecar record.

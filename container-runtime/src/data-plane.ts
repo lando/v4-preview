@@ -1462,6 +1462,7 @@ const collectHelperOutcome = (
 /** One staged replacement of a volume's contents, keyed by its staging id. */
 interface StagedArchive {
   readonly operation: string;
+  readonly confirmEngine: Effect.Effect<void, ProviderError>;
   readonly stagingId: string;
   readonly mount: ReturnType<typeof archiveMount>;
   readonly store: string;
@@ -1479,16 +1480,19 @@ const runArchiveHelper = (
     readonly onZeroExit?: () => void;
   },
 ) =>
-  collectHelperOutcome(
-    options,
-    {
-      image: dataHelperImage.ref,
-      command: helper.command,
-      mounts: [staged.mount],
-      remove: true,
-    },
-    helper.onZeroExit,
-  ).pipe(
+  staged.confirmEngine.pipe(
+    Effect.andThen(
+      collectHelperOutcome(
+        options,
+        {
+          image: dataHelperImage.ref,
+          command: helper.command,
+          mounts: [staged.mount],
+          remove: true,
+        },
+        helper.onZeroExit,
+      ),
+    ),
     Effect.flatMap((outcome) =>
       outcome.exitCode === 0
         ? Effect.void
@@ -1984,6 +1988,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               operation,
               mount: archiveMount(volumeName(spec.target.store)),
               store: spec.target.store,
+              confirmEngine: Effect.void,
               onCommit: spec.onCommit,
             },
             (staged) =>
@@ -2041,6 +2046,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       ): Effect.Effect<void, ProviderError | E> =>
         Effect.gen(function* () {
           const use = yield* observeVolumeUse(options, "restoreVolume", store);
+          yield* staged.confirmEngine;
           const extraction = yield* collectHelperOutcome(options, {
             image: snapshotImage,
             command: volumeSnapshotExtractCommand(staged.stagingId, use),
@@ -2069,17 +2075,19 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           yield* commitStagedArchive(options, staged);
         });
       return Effect.gen(function* () {
-        const snapshotImage = yield* restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
+        const snapshot = yield* restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
           redactFailures(options.redactor),
         );
+        const confirmEngine = snapshot.confirmEngine.pipe(redactFailures(options.redactor));
         yield* verifyExpectedIdentity({
           ref: spec.target,
           expectedGeneration: spec.expectedTargetGeneration,
           operation: "restoreVolume",
         });
         if (spec.overwrite === false) {
+          yield* confirmEngine;
           const result = yield* runBytes(options, {
-            image: snapshotImage,
+            image: snapshot.image,
             command: ["sh", "-c", "test -d /snapshot"],
             mounts: [mount],
             remove: true,
@@ -2101,8 +2109,8 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         yield* ensureHelperImage(options, "restoreVolume", dataHelperImage);
         yield* withStagedArchive(
           options,
-          { operation: "restoreVolume", mount, store, onCommit: callOptions?.onCommit },
-          (staged) => stagedRestore(staged, snapshotImage),
+          { operation: "restoreVolume", mount, store, confirmEngine, onCommit: callOptions?.onCommit },
+          (staged) => stagedRestore(staged, snapshot.image),
         );
       });
     }) satisfies RuntimeProviderShape["restoreVolume"],

@@ -331,6 +331,7 @@ describe("live volume snapshot round trip", () => {
             const engine = podmanEngineIdentity(yield* api.info, fx.socketPath);
             if (!engine || !fx.provider.inspectVolumeSnapshot)
               return yield* Effect.die(new Error("Cannot verify native snapshots on the live engine"));
+            expect(snapshot.engine?.fingerprint).toBe(engine.fingerprint);
             expect(yield* fx.provider.inspectVolumeSnapshot(snapshot)).toEqual({ engine, status: "present" });
             const labels = yield* inspectLabels;
             expect(labels).toMatchObject({

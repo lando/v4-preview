@@ -4,13 +4,14 @@ import { AppId } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
 import { dataHelperImage, makeProviderDataPlane } from "../src/data-plane.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
+import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
 
 const tag = "localhost/lando-volume-snapshot:saved";
 const original = { Id: `sha256:${"a".repeat(64)}`, Size: 4096, RepoTags: [tag] };
 const replacement = { ...original, Id: `sha256:${"b".repeat(64)}` };
 const snapshot = {
   provider: "lando",
+  engine: fakeEngineIdentity,
   id: "saved",
   digest: original.Id,
   sizeBytes: original.Size,

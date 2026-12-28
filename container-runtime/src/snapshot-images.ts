@@ -2,17 +2,17 @@ import type { VolumeSnapshotInspection, VolumeSnapshotRef } from "@lando/sdk/sch
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { PodmanApiClient } from "./engine-api.ts";
-import { type SnapshotEngine, verificationFailure } from "./snapshot-engine.ts";
+import { type SnapshotEngine, confirmSnapshotEngine, verificationFailure } from "./snapshot-engine.ts";
 import { deleteSnapshotImage, inspectSnapshotImage, requestImageId } from "./snapshot-image-store.ts";
 
 export { captureSnapshotImage } from "./snapshot-capture.ts";
 export { listNativeSnapshots } from "./snapshot-image-store.ts";
 
 export const restoreSnapshotImage = Effect.fnUntraced(function* (
-  engine: SnapshotEngine,
+  connection: SnapshotEngine,
   snapshot: VolumeSnapshotRef,
 ) {
-  const { digest } = yield* inspectSnapshotImage(engine, snapshot, "restoreVolume");
+  const { engine, digest } = yield* inspectSnapshotImage(connection, snapshot, "restoreVolume");
   if (!digest)
     return yield* Effect.fail(
       verificationFailure(
@@ -21,7 +21,7 @@ export const restoreSnapshotImage = Effect.fnUntraced(function* (
         "The saved snapshot image is missing from the local engine.",
       ),
     );
-  return requestImageId(digest);
+  return { image: requestImageId(digest), confirmEngine: confirmSnapshotEngine(engine, "restoreVolume") };
 });
 
 export const removeSnapshotImage = Effect.fnUntraced(function* (

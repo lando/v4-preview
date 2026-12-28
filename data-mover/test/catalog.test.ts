@@ -208,6 +208,8 @@ test.each([
   [2, "sqlite"],
   [3, "mariadb"],
   [3, "sqlite"],
+  [4, "mariadb"],
+  [4, "sqlite"],
 ] as const)("reads version %d %s sidecar metadata unchanged", (version, family) =>
   withCatalog(async (f) => {
     const info = f.info();

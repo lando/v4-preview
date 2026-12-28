@@ -1,14 +1,20 @@
 import { expect, test } from "bun:test";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { makeRuntimeProvider } from "@lando/provider-lando";
+import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { Effect } from "effect";
 
 const digest = `sha256:${"a".repeat(64)}`;
-const snapshot = { provider: "lando", id: "saved", digest, sizeBytes: 7, format: "native" } as const;
+const legacy = { provider: "lando", id: "saved", digest, sizeBytes: 7, format: "native" } as const;
+const snapshot = {
+  ...legacy,
+  engine: engineIdentityFor(["podman", "original", "/storage"], "/test/managed.sock"),
+};
 const tag = "localhost/lando-volume-snapshot:saved";
 
 test.each([
   "matching",
+  "legacy",
   "foreign",
   "gone",
   "untagged",
@@ -68,7 +74,7 @@ test.each([
                   status: 200,
                   body: JSON.stringify({ Id: digest, Size: 7, RepoTags: ["other:name"] }),
                 };
-              if ((scenario === "matching" || scenario === "shared") && ref === tag)
+              if ((scenario === "matching" || scenario === "legacy" || scenario === "shared") && ref === tag)
                 return {
                   status: 200,
                   body: JSON.stringify({
@@ -89,14 +95,19 @@ test.each([
     );
     expect(provider.engineIdentity).toBeUndefined();
     if (!provider.inspectVolumeSnapshot) throw new Error("Cannot verify a managed snapshot on demand");
-    const ref = scenario === "foreign" ? { ...snapshot, provider: "docker" } : snapshot;
+    const ref =
+      scenario === "foreign"
+        ? { ...snapshot, provider: "docker" }
+        : scenario === "legacy"
+          ? legacy
+          : snapshot;
     const observed = await Effect.runPromise(provider.inspectVolumeSnapshot(ref).pipe(Effect.result));
-    if (scenario === "matching" || scenario === "gone")
+    if (scenario === "matching" || scenario === "legacy" || scenario === "gone")
       expect(observed).toMatchObject({
         _tag: "Success",
         success: {
-          status: scenario === "matching" ? "present" : "absent",
-          engine: { endpoint: "/test/managed.sock" },
+          status: scenario === "gone" ? "absent" : "present",
+          engine: snapshot.engine,
         },
       });
     else expect(observed).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
@@ -152,7 +163,7 @@ for (const startRuntime of [false, true]) {
     if (expectedEngine) hostname = "replacement";
     const result = await Effect.runPromise(
       Effect.scoped(
-        provider.removeVolumeSnapshot(snapshot, {
+        provider.removeVolumeSnapshot(expectedEngine ? legacy : snapshot, {
           startRuntime,
           ...(expectedEngine === undefined ? {} : { expectedEngine }),
         }),

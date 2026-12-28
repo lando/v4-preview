@@ -36,7 +36,7 @@ export const verificationFailure = (
 export const bindSnapshotEngine = Effect.fnUntraced(function* (
   engine: SnapshotEngine,
   operation: SnapshotOperation | SnapshotWrite,
-  expected?: EngineIdentity,
+  recorded?: EngineIdentity,
 ): Effect.fn.Return<BoundSnapshotEngine, ProviderError> {
   const identity =
     engine.api.info && podmanEngineIdentity(yield* engine.api.info, engine.endpointNamespace ?? "");
@@ -44,8 +44,12 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       verificationFailure(engine, operation, "The snapshot engine could not be identified."),
     );
-  if (expected && identity.fingerprint !== expected.fingerprint)
+  if (recorded && identity.fingerprint !== recorded.fingerprint)
     return yield* Effect.fail(verificationFailure(engine, operation, "The snapshot engine changed."));
+  if (engine.expectedEngine && identity.fingerprint !== engine.expectedEngine.fingerprint)
+    return yield* Effect.fail(
+      verificationFailure(engine, operation, "This is not the approved snapshot engine."),
+    );
   return { ...engine, identity };
 });
 

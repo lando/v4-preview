@@ -63,6 +63,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
 
   let rollback: Effect.Effect<void, ProviderError> | undefined;
   const commit = Effect.fnUntraced(function* (container: string) {
+    yield* confirmSnapshotEngine(engine, "snapshotVolume");
     // A lost reply can hide a successful commit. Only this attempt's observed labels
     // can authorize cleanup until we have the engine's immutable receipt.
     rollback = Effect.gen(function* () {
@@ -85,6 +86,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     const { Id: digest } = yield* Schema.decodeUnknownEffect(CommitReceipt)(response.body).pipe(
       mapFailures(() => failure("The container engine did not return a valid snapshot image ID.")),
     );
+    yield* confirmSnapshotEngine(engine, "snapshotVolume");
     rollback = deleteSnapshotImage(engine, { id, digest }, "snapshotVolume.rollback");
     return digest;
   });
@@ -99,6 +101,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     yield* confirmSnapshotEngine(engine, "snapshotVolume");
     return {
       provider: providerId,
+      ...(providerId === "lando" ? { engine: engine.identity } : {}),
       id,
       digest: catalogImageId(receipt),
       sizeBytes: image.sizeBytes,
