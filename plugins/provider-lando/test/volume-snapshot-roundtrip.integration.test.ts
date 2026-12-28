@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dataHelperImage } from "@lando/container-runtime/data-plane";
+import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
@@ -327,6 +328,10 @@ describe("live volume snapshot round trip", () => {
             // Then: the committed image carries the provider's labels, DataMover's pass through, and
             // no ownership proof leaks onto it.
             expect(snapshot).toMatchObject({ provider: "lando", id: snapshotId, format: "native" });
+            const engine = podmanEngineIdentity(yield* api.info, fx.socketPath);
+            if (!engine || !fx.provider.inspectVolumeSnapshot)
+              return yield* Effect.die(new Error("Cannot verify native snapshots on the live engine"));
+            expect(yield* fx.provider.inspectVolumeSnapshot(snapshot)).toEqual({ engine, status: "present" });
             const labels = yield* inspectLabels;
             expect(labels).toMatchObject({
               [VOLUME_SNAPSHOT_LABEL]: "TRUE",
@@ -356,6 +361,7 @@ describe("live volume snapshot round trip", () => {
 
             // When: the snapshot is removed twice.
             yield* fx.removeSnapshot(snapshot);
+            expect(yield* fx.provider.inspectVolumeSnapshot(snapshot)).toEqual({ engine, status: "absent" });
             yield* fx.removeSnapshot(snapshot);
 
             // Then: the second removal was a no-op and the image is gone.
