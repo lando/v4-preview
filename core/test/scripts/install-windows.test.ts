@@ -10,7 +10,7 @@ import {
   withInstallerFixture,
 } from "./fixtures/installer.ts";
 
-const powershell = Bun.which("pwsh") ?? "powershell.exe";
+const powershell = "powershell.exe";
 const powershellArgs = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
 
 const nativeCase = { PROCESSOR_ARCHITECTURE: "AMD64", PROCESSOR_ARCHITEW6432: undefined } as const;
@@ -146,7 +146,7 @@ switch (command) {
     25_000,
   );
 
-  test.each([...new Set([powershell, "powershell.exe"])])(
+  test.each([...new Set([powershell, Bun.which("pwsh") ?? powershell])])(
     "%s preserves the quoted directory and runs setup from the installed copy",
     async (shell) => {
       await withInstallerFixture(async (fixture) => {

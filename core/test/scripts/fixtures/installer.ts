@@ -77,9 +77,9 @@ export const withInstallerFixture = async <T>(run: (fixture: InstallerFixture) =
         FIXTURE_INSTALL_STATUS: "0",
         FIXTURE_SETUP_STATUS: "0",
       },
-      render: () =>
+      render: (version = "4.0.0-dev.123") =>
         renderInstallers({
-          version: "4.0.0-dev.123",
+          version,
           distDir,
           baseUrl: pathToFileURL(distDir).href,
           outputDir,
@@ -100,7 +100,7 @@ export type InstallerFixture = {
   readonly posix: string;
   readonly windows: string;
   readonly env: NodeJS.ProcessEnv;
-  readonly render: () => Promise<unknown>;
+  readonly render: (version?: string) => Promise<unknown>;
   readonly calls: () => Promise<readonly (readonly string[])[]>;
   readonly leftovers: () => Promise<readonly string[]>;
 };
