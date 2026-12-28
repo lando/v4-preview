@@ -1,16 +1,58 @@
 import { expect, test } from "bun:test";
-import { WorkspacePlacement } from "@lando/sdk/schema";
+import { WorkspaceClaim, WorkspacePlacement } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 
 const strict = { onExcessProperty: "error" } as const;
 const decode = Schema.decodeUnknownSync(WorkspacePlacement);
 const decodeResult = Schema.decodeUnknownResult(WorkspacePlacement);
 const encode = Schema.encodeSync(WorkspacePlacement);
+const decodeClaim = Schema.decodeUnknownSync(WorkspaceClaim);
+const decodeClaimResult = Schema.decodeUnknownResult(WorkspaceClaim);
+const encodeClaim = Schema.encodeSync(WorkspaceClaim);
 const refused = { machine: "local", verdict: "refused", reason: "budget-unknown" } as const;
 const requested = { cpus: 1, memoryBytes: 256 * 1024 ** 2 };
 const claimed = { cpus: 2, memoryBytes: 512 * 1024 ** 2 };
 const reclaimable = { cpus: 0, memoryBytes: 0 };
 const headroom = { detectedCpus: 4 };
+
+const quoteWithRequested = (requested: { readonly cpus: number; readonly memoryBytes: number }) =>
+  ({
+    mode: "local",
+    candidates: [
+      {
+        machine: "local",
+        verdict: "fits",
+        reason: "first-fit",
+        budget: { cpus: 8, memoryBytes: 4096 * 1024 ** 2 },
+        claimed,
+        reclaimable,
+        requested,
+      },
+    ],
+  }) satisfies typeof WorkspacePlacement.Encoded;
+
+test.each([0.001, 0.043, 0.1, 1.001, 1.1, 4.095])("claims and quotes round-trip %p CPU units", (cpus) => {
+  const resources = { ...requested, cpus };
+  const claim = { ...resources, enforcement: "pending" } satisfies typeof WorkspaceClaim.Encoded;
+  const quote = quoteWithRequested(resources);
+
+  const decodedClaim = decodeClaim(claim, strict);
+  const decodedQuote = decode(quote, strict);
+
+  expect(decodedClaim).toEqual(claim);
+  expect(decodedQuote).toEqual(quote);
+  expect(encodeClaim(decodedClaim, strict)).toEqual(claim);
+  expect(encode(decodedQuote, strict)).toEqual(quote);
+});
+
+test.each([0, 0.1234, 0.1000000000001])("rejects invalid CPU units (%p) in claims and quotes", (cpus) => {
+  const resources = { ...requested, cpus };
+  const claim = { ...resources, enforcement: "pending" } satisfies typeof WorkspaceClaim.Encoded;
+  const quote = quoteWithRequested(resources);
+
+  expect(Result.isFailure(decodeClaimResult(claim, strict))).toBe(true);
+  expect(Result.isFailure(decodeResult(quote, strict))).toBe(true);
+});
 
 test.each([
   "unsupported-version",
