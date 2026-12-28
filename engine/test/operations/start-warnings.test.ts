@@ -29,20 +29,27 @@ import { buildKeyForService } from "../../src/services/build-key.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-const lowPortWeb: ServicePlan = makeServicePlanFixture({
+const mountedWeb: ServicePlan = makeServicePlanFixture({
   ...web,
-  user: "www-data",
-  processUser: { source: "user", user: "www-data" },
-  endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
+  mounts: [
+    {
+      type: "bind",
+      origin: "authored",
+      source: plan.root,
+      realization: "passthrough",
+      target: PortablePath.make("/usr/local/bin"),
+      readOnly: false,
+    },
+  ],
 });
 const worker: ServicePlan = makeServicePlanFixture({
   ...web,
   name: ServiceName.make("worker"),
   endpoints: [],
 });
-const lowPortPlan: AppPlan = makeAppPlanFixture({
+const mountedPlan: AppPlan = makeAppPlanFixture({
   ...plan,
-  services: { [web.name]: lowPortWeb, [worker.name]: worker },
+  services: { [web.name]: mountedWeb, [worker.name]: worker },
   primaryService: plan.primaryService,
 });
 
@@ -59,7 +66,7 @@ const relaunch = (input: {
   readonly failBuild?: boolean;
   readonly plannedApp?: AppPlan;
 }) => {
-  const plannedApp = input.plannedApp ?? lowPortPlan;
+  const plannedApp = input.plannedApp ?? mountedPlan;
   const trace: string[] = [];
   const warnings = makeCommandWarnings();
   const harness = makeHarness({
@@ -94,15 +101,15 @@ const relaunch = (input: {
   return { trace, warnings, harness, operation };
 };
 
-test("a selected restart reports the low-port warning once, before its hooks and builds", async () => {
-  // Given a started app whose selected service listens on port 80 as a named user.
+test("a selected restart reports the helper-command warning once, before its hooks and builds", async () => {
+  // Given a started app whose selected service mounts over Lando's helper commands.
   const run = relaunch({ operation: "restart", services: [web.name] });
   // When only that service restarts.
   await Effect.runPromise(run.operation);
   // Then the warning is recorded once and printed before the pre-restart hook and the build.
   const recorded = await Effect.runPromise(run.warnings.list);
   expect(recorded.map(({ code, context }) => [code, context?.service])).toEqual([
-    ["LANDO_NONROOT_LOW_PORT_UNVERIFIED", "web"],
+    ["LANDO_HELPER_COMMANDS_UNAVAILABLE", "web"],
   ]);
   expect(run.trace.slice(0, 3)).toEqual(["message.warn", "pre-restart", "build"]);
   expect(byTag(run.harness.events, "message.warn")).toHaveLength(1);
@@ -154,7 +161,7 @@ test("a selected rebuild whose build fails still reports the warning first", asy
   // Then the failure carries the recorded warning, printed before the build began.
   expect(Exit.isFailure(exit)).toBe(true);
   const recorded = await Effect.runPromise(run.warnings.list);
-  expect(recorded.map(({ code }) => code)).toEqual(["LANDO_NONROOT_LOW_PORT_UNVERIFIED"]);
+  expect(recorded.map(({ code }) => code)).toEqual(["LANDO_HELPER_COMMANDS_UNAVAILABLE"]);
   expect(run.trace).toEqual(["message.warn", "pre-rebuild", "build"]);
 });
 

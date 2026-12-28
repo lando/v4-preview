@@ -6,6 +6,7 @@ import type {
 } from "@lando/container-runtime/engine-api";
 import { buildContainerRemoveRequest } from "@lando/container-runtime/engine-api";
 import { parseImagePullFrame } from "@lando/container-runtime/image-pull";
+import { withContainerSysctls } from "@lando/container-runtime/plan";
 import { redactDetails, redactString, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
 import { mapFailures, orDieWithRole } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -166,7 +167,10 @@ export const acquireSmokeContainer = (
     readonly operation: "run" | "health" | "resource-limits";
     readonly name: string;
     readonly body: Readonly<Record<string, unknown>> & {
-      readonly HostConfig?: Readonly<Record<string, unknown>>;
+      readonly HostConfig?: Readonly<Record<string, unknown>> & {
+        readonly NetworkMode?: string;
+        readonly Sysctls?: Readonly<Record<string, string>>;
+      };
     };
   },
 ) =>
@@ -176,7 +180,10 @@ export const acquireSmokeContainer = (
       path: `/containers/create?name=${encodeURIComponent(input.name)}`,
       body: {
         ...input.body,
-        HostConfig: { ...input.body.HostConfig, LogConfig: libpodLifecycleDialect.defaultLogConfig },
+        HostConfig: withContainerSysctls("libpod", {
+          ...input.body.HostConfig,
+          LogConfig: libpodLifecycleDialect.defaultLogConfig,
+        }),
       },
     }).pipe(
       Effect.flatMap((response) =>

@@ -292,8 +292,8 @@ for provider support and help with a directory PHP cannot write.
 ## Run as a non-root user
 
 To run the Apache master itself as the image's `www-data` account, save this as
-`.lando.yml` in your PHP project root. Use port `8080` for a portable non-root
-listener: permission to bind ports below `1024` depends on runtime policy.
+`.lando.yml` in your PHP project root. This example moves Apache to port `8080`.
+`port:` is optional: leave it out and Apache stays on `80`.
 Put an `index.php` in that directory for Apache to serve:
 
 ```yaml
@@ -330,17 +330,7 @@ Lando passes Apache's serving directives at launch without writing into
 root-owned configuration files. It mounts the error pages read-only and removes the stock default site and extra access-log configuration
 during the image build.
 Access logs go to container stdout and error logs to container stderr. An
-authored `port:` also changes Apache's listener, not just Lando's endpoint;
-choose `1024` or above for portable non-root use.
-
-If logs show a bind permission error, check `port:` first. Omitting it keeps
-Apache on `80`; the logging setup does not grant permission to bind low ports.
-Before start hooks and builds, Lando warns with
-`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a container port is below `1024` and
-the service is set to start as a user other than `root` or UID `0`. This includes
-your `command:` when it uses the project user. Lando doesn't look up the UID
-for a named account, check bind permissions, or change the port. The warning
-doesn't stop the app from starting.
+authored `port:` also changes Apache's listener, not just Lando's endpoint.
 
 If you set your own `command:` or `entrypoint:`, use a custom `image:`, or
 provide `build.context`, you own the serving and logging configuration instead.
@@ -377,7 +367,7 @@ services:
     user: www-data
 ```
 
-FPM listens on `9000`, so there's no privileged port to worry about. Under a
+FPM listens on `9000`. Under a
 non-root user php-fpm logs that the pool's `user` and `group` directives are
 ignored. That's a notice, not a failure; the pool already runs as the account
 you set.
@@ -386,6 +376,20 @@ Generated Apache services expose `access` on stdout and `error`
 on stderr. Generated FPM services expose `access` and `error`,
 both on the same stderr pipe. These names select pipes, not individual writers.
 See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
+
+### Bind a port below 1024
+
+On the `lando` and `podman` providers, a non-root service can listen on a
+container port below `1024`, such as Apache's default `80`. Lando creates each
+service container with the kernel setting
+`net.ipv4.ip_unprivileged_port_start=0`, which applies only inside that
+container's network namespace. It doesn't change your host, and it has nothing
+to do with which host ports Lando can publish. If you set that key yourself
+under the service's `sysctls:`, Lando keeps your value.
+
+On the `docker` provider, Lando adds no setting and Docker Engine's own policy
+decides. If logs show a bind permission error there, set `port:` to `1024` or
+above.
 
 ## Set the webroot yourself
 

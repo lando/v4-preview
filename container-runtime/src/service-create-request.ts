@@ -2,8 +2,9 @@ import type { AppPlanBase, EndpointPlan, PublishedEndpoint, ServicePlan } from "
 import { Result } from "effect";
 import { materializeServiceProcess } from "./command-supervision.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
+import { withContainerSysctls } from "./container-sysctls.ts";
 import { CREATE_CONFIG_LABEL, createConfigFingerprint } from "./create-fingerprint.ts";
-import { type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
+import { type EngineDialect, type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
 import type { DockerFeatureApiVersion, EngineHttpRequest } from "./engine-api.ts";
 import {
   literalServiceEnvironment,
@@ -47,10 +48,10 @@ export const containerPortBindings = (
 const fingerprintedLabels = (
   plan: AppPlanBase,
   service: ServicePlan,
-  planned: Readonly<Record<string, string>>,
+  options: { readonly labels: Readonly<Record<string, string>>; readonly engine: EngineDialect },
 ): Result.Result<Record<string, string>, ServiceLoweringError> =>
-  Result.map(createConfigFingerprint(plan, service, planned), (fingerprint) => ({
-    ...planned,
+  Result.map(createConfigFingerprint(plan, service, options.labels, options.engine), (fingerprint) => ({
+    ...options.labels,
     [CREATE_CONFIG_LABEL]: fingerprint,
   }));
 
@@ -58,8 +59,12 @@ export const commonContainerLabels = (
   plan: AppPlanBase,
   service: ServicePlan,
   extra: Readonly<Record<string, string>> = {},
+  engine: EngineDialect = "libpod",
 ): Result.Result<Record<string, string>, ServiceLoweringError> =>
-  fingerprintedLabels(plan, service, serviceCreateLabels(plan, service, extra).planned);
+  fingerprintedLabels(plan, service, {
+    labels: serviceCreateLabels(plan, service, extra).planned,
+    engine,
+  });
 
 /** `HostConfig` without Compose knobs, which apply merges over it. */
 const createHostConfig = (lowered: ServiceCreateLowering): Record<string, unknown> => {
@@ -154,7 +159,12 @@ const createBody = (
       ...(user ? { User: user } : {}),
       ...(lowered.healthcheck === undefined ? {} : { Healthcheck: lowered.healthcheck }),
       ...(Object.keys(exposedPorts).length > 0 ? { ExposedPorts: exposedPorts } : {}),
-      Labels: options.labels ?? (yield* fingerprintedLabels(plan, service, lowered.labels.planned)),
+      Labels:
+        options.labels ??
+        (yield* fingerprintedLabels(plan, service, {
+          labels: lowered.labels.planned,
+          engine: lowered.engine,
+        })),
       HostConfig: options.hostConfig ?? createHostConfig(lowered),
       ...(options.networkingConfig === undefined ? {} : { NetworkingConfig: options.networkingConfig }),
     };
@@ -199,11 +209,11 @@ export const buildServiceCreateRequest = (
   Result.map(
     createBody(plan, service, lowered, {
       ...materials,
-      hostConfig: {
+      hostConfig: withContainerSysctls(lowered.engine, {
         ...createHostConfig(lowered),
         LogConfig: lowered.defaultLogConfig,
         ...lowered.knobs.hostConfig,
-      },
+      }),
       networkingConfig: {
         EndpointsConfig: Object.fromEntries(
           lowered.networks.createBody.map(({ name, aliases }) => [

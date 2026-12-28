@@ -166,7 +166,9 @@ describe("a parked service's create-config description", () => {
 describe("parked create identity", () => {
   const fingerprint = (overrides: ServicePlanFixtureOverrides) => {
     const service = servicePlan({ mounts: [helperBind], ...overrides });
-    return Result.getOrThrow(commonContainerLabels(planFor(service), service))[CREATE_CONFIG_LABEL];
+    return Result.getOrThrow(commonContainerLabels(planFor(service), service, undefined, "docker"))[
+      CREATE_CONFIG_LABEL
+    ];
   };
 
   // Pinned from the revision before parked services existed: no existing container is recreated.

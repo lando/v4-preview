@@ -151,14 +151,21 @@ describe("runSmokeReadinessProbe", () => {
     );
     expect(creates).toHaveLength(2);
     expect(creates[0]?.body).toEqual({
-      HostConfig: { Init: true, LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
+      HostConfig: {
+        Init: true,
+        LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
+        Sysctls: { "net.ipv4.ip_unprivileged_port_start": "0" },
+      },
       Image: "docker.io/library/alpine:3.20.3",
       Cmd: ["sh", "-c", "exit 0"],
     });
     expect(creates[1]?.body).toEqual({
       Image: "docker.io/library/alpine:3.20.3",
       Cmd: ["sh", "-c", "sleep 60"],
-      HostConfig: { LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } } },
+      HostConfig: {
+        LogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
+        Sysctls: { "net.ipv4.ip_unprivileged_port_start": "0" },
+      },
       Healthcheck: {
         Test: ["CMD-SHELL", "exit 0"],
         Interval: 100_000_000,

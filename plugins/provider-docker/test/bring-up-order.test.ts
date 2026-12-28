@@ -351,7 +351,7 @@ describe("provider-docker bringUp dependency order", () => {
     const name = "lando-bring-up-order-app--web";
     const fake = makeFakeApi(0, [name]);
     const plan = planWith([service("web", { dependsOn: [] })]);
-    fake.labels.set(name, commonContainerLabels(plan, service("web", { dependsOn: [] })));
+    fake.labels.set(name, commonContainerLabels(plan, service("web", { dependsOn: [] }), "docker"));
     const originalId = fake.ids.get(name);
     if (originalId === undefined) throw new TypeError("expected seeded generation id");
 
@@ -372,7 +372,7 @@ describe("provider-docker bringUp dependency order", () => {
     const name = "lando-bring-up-order-app--web";
     const fake = makeFakeApi(0, [name]);
     const plan = planWith([service("web", { dependsOn: [] })]);
-    fake.labels.set(name, commonContainerLabels(plan, service("web", { dependsOn: [] })));
+    fake.labels.set(name, commonContainerLabels(plan, service("web", { dependsOn: [] }), "docker"));
 
     // When
     await apply(plan, fake.api, undefined, false);
@@ -449,7 +449,7 @@ describe("provider-docker bringUp dependency order", () => {
     const plan = planWith([web, healthyDb]);
     const db = "lando-bring-up-order-app--db";
     const fake = makeFakeApi(1, [db]);
-    fake.labels.set(db, commonContainerLabels(plan, healthyDb));
+    fake.labels.set(db, commonContainerLabels(plan, healthyDb, "docker"));
 
     // When
     await applyFailure(plan, fake.api);

@@ -11,6 +11,7 @@ import { containerPortBindings } from "./service-create-request.ts";
 
 export { bindMountStrings, mountSuffix } from "./container-mounts.ts";
 export { serviceContainerName } from "./container-name.ts";
+export { withContainerSysctls } from "./container-sysctls.ts";
 export { commonContainerLabels, containerHostConfigFragment } from "./service-create-request.ts";
 export { ContainerPlanError };
 

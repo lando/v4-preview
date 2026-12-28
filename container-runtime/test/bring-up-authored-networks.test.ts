@@ -411,7 +411,7 @@ test.each([403, 409])(
   "reconnects every remaining attachment for existing Docker containers (HTTP %d)",
   async (connectStatus) => {
     // Given
-    const fake = networkApi({ existing: true, connectStatus });
+    const fake = networkApi({ existing: true, connectStatus, engine: "docker" });
     // When
     await Effect.runPromise(bringUp(networkPlan, { api: fake.api, ctx, dialect: dockerLifecycleDialect }));
     // Then

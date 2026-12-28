@@ -84,7 +84,7 @@ test("preserves literal v4 create identities across overlay integration evidence
   const fingerprints = Object.fromEntries(
     Object.entries(overlays).map(([name, selected]) => [
       name,
-      Result.getOrThrow(commonContainerLabels(plan, selected))[CREATE_CONFIG_LABEL],
+      Result.getOrThrow(commonContainerLabels(plan, selected, undefined, "docker"))[CREATE_CONFIG_LABEL],
     ]),
   );
   // Then existing persisted identities remain byte-identical.
@@ -115,7 +115,7 @@ test("fingerprints source identity only when a bind defines it", () => {
   const absent = fingerprint();
   const original = fingerprint("2049:9007199254740993");
   const replaced = fingerprint("2049:9007199254740994");
-  // Then old plans keep their exact bytes while a new inode requires reconciliation.
-  expect(absent).toBe("v4:db834f4e69a739a88fe1ad96c70cdec691602c65354ccac4917389f7967bcd3d");
+  // Then no inode evidence participates unless the bind supplies it.
+  expect(absent).toBe("v4:be04d8adb5476830a0e6ae4aa4223da6e1d0bb133b00f1d5dc43775bf1d0c8ec");
   expect(new Set([absent, original, replaced]).size).toBe(3);
 });

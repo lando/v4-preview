@@ -30,6 +30,7 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { boundedDiagnostic } from "./completion-diagnostic.ts";
 import { CONTAINER_HELPER_TARGET, containerHelperDelivery } from "./container-helper.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
+import { withContainerSysctls } from "./container-sysctls.ts";
 import type { LifecycleDialect } from "./dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { encodeEngineFilters } from "./engine-json.ts";
@@ -462,7 +463,7 @@ const runHelperBatch = Effect.fnUntraced(function* (
             Labels: labels,
             AttachStdout: false,
             AttachStderr: true,
-            HostConfig: {
+            HostConfig: withContainerSysctls(options.dialect.engine, {
               NetworkMode: "none",
               // A non-root helper must still write its marker into a root it does not own.
               ...(isRootUser(helperUser) ? {} : { CapAdd: ["DAC_OVERRIDE", "FOWNER"] }),
@@ -470,7 +471,7 @@ const runHelperBatch = Effect.fnUntraced(function* (
               ...(batch.usernsMode === undefined ? {} : { UsernsMode: batch.usernsMode }),
               ...(binds.length === 0 ? {} : { Binds: binds }),
               Mounts: mounts,
-            },
+            }),
           },
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         }).pipe(Effect.onError(() => Effect.sync(() => releaseActiveHelper(name))));

@@ -69,8 +69,7 @@ With `appMount: false`, PHP, nginx, Apache, and static still accept an absolute 
 A generated start command runs as the service's planned `user:`. [Default start commands and the planned service user](./DEFAULT_COMMAND_AUDIT.md) records what each bundled default writes and which ones still assume root.
 
 Stock Apache-served PHP supports `user: www-data` without startup writes into
-root-owned configuration or log files. Set `port: 8080`
-(or another port at or above 1024) for portable non-root binding. Lando prepares
+root-owned configuration or log files. Lando prepares
 `www-data`'s `/var/www` home during the image build and persists it by default;
 no `home: false` workaround is needed. A fresh home volume inherits the prepared
 ownership; an existing populated volume keeps its ownership.
@@ -106,11 +105,12 @@ pipe. `lando logs` reads native console once plus real followed files, and
 replaces the alias. Info reports aliases as `console/stdout` or `console/stderr`,
 not invented paths. See [service logs](../../docs/guides/cli/service-logs.mdx).
 
-Before start hooks and builds, `LANDO_NONROOT_LOW_PORT_UNVERIFIED` warns when
-a declared user other than explicit root/UID 0 has a planned container port
-below 1024. The warning is conditional on the identity resolving to non-root;
-it neither probes bind permission nor changes ports or fails start. Provider
-names and rootless mode are not proof of effective bind permission.
+A non-root `user:` can keep a default listener below 1024, such as Apache's
+`80`, on the Podman providers (`lando` and `podman`): they create each
+container that has its own network namespace with
+`net.ipv4.ip_unprivileged_port_start=0`, unless the service's `sysctls:` sets
+that key. The `docker` provider leaves this setting to Docker Engine.
+Service types do not request capabilities or probe bind permission.
 
 ## Language runtime listeners
 

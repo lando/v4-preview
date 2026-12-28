@@ -10,6 +10,7 @@ import {
   buildContainerRemoveRequest,
 } from "@lando/container-runtime/engine-api";
 import { APP_LABEL, PROVIDER_LABEL } from "@lando/container-runtime/labels";
+import { withContainerSysctls } from "@lando/container-runtime/plan";
 import {
   buildVolumePruneRequest,
   parseVolumePruneResult,
@@ -497,12 +498,12 @@ export const ensureWindowsSyncHelper = (
             Cmd: KEEP_ALIVE,
             User: HELPER_USER,
             Labels: labelsFor(spec, digest, "helper", receipt.helperNonce),
-            HostConfig: {
+            HostConfig: withContainerSysctls("libpod", {
               LogConfig: libpodLifecycleDialect.defaultLogConfig,
               Binds: [`${volumeName}:${TARGET_PATH}:rw`],
               NetworkMode: "none",
               RestartPolicy: { Name: "unless-stopped" },
-            },
+            }),
           },
         });
         if (created.status !== 201 && created.status !== 200) {
