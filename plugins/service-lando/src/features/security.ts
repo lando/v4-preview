@@ -2,6 +2,7 @@ import { proxyVariables } from "@lando/sdk/network-trust";
 import { PortablePath } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { SUPPORTED_PYTHON_VERSIONS } from "../services/python.ts";
 
 export const LANDO_SECURITY_FEATURE_ID = "lando.security" as const;
 export const LANDO_SECURITY_FEATURE_PRIORITY = 1100;
@@ -101,6 +102,7 @@ const applyCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureC
     });
   }
 
+  const isPython = SUPPORTED_PYTHON_VERSIONS.some((version) => ctx.serviceType === `python:${version}`);
   const environment = {
     NODE_EXTRA_CA_CERTS: CA_BUNDLE_PATH,
     SSL_CERT_FILE: CA_BUNDLE_PATH,
@@ -108,12 +110,12 @@ const applyCaIntent = (ctx: ServiceFeatureContext, config: LandoSecurityFeatureC
     LANDO_CA_CERT: CA_BUNDLE_PATH,
     LANDO_CA_BUNDLE: CA_BUNDLE_PATH,
     LANDO_CA_DIR: CA_DIRECTORY_PATH,
-    ...(ctx.serviceType === "python:3.12" ? { REQUESTS_CA_BUNDLE: CA_BUNDLE_PATH } : {}),
+    ...(isPython ? { REQUESTS_CA_BUNDLE: CA_BUNDLE_PATH } : {}),
   };
   for (const [name, value] of Object.entries(environment)) {
     if (
       name === "SSL_CERT_FILE" &&
-      ctx.serviceType === "python:3.12" &&
+      isPython &&
       ctx.normalizedConfig.environment?.SSL_CERT_FILE !== undefined
     ) {
       continue;

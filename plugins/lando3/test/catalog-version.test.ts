@@ -16,13 +16,16 @@ const ctx: ServiceLoweringContext = {
   topLevel: { excludes: [], includes: [] },
 };
 
-test("pins the exact Lando 3 default when the catalog ships it", () => {
-  // Given a catalog that still ships Lando 3's MySQL default.
-  const context = { ...ctx, serviceFacts: { ...ctx.serviceFacts, mysql: { versions: ["5.7", "8.0"] } } };
+test.each([
+  ["mysql", "5.7", ["5.7", "8.0"]],
+  ["go", "1.26", ctx.serviceFacts.go?.versions ?? []],
+] as const)("pins the exact Lando 3 %s default when the catalog ships it", (type, version, versions) => {
+  // Given a catalog that ships the legacy default alongside a newer release.
+  const context = { ...ctx, serviceFacts: { ...ctx.serviceFacts, [type]: { versions } } };
   // When lowering an unversioned service.
-  const result = lowerCatalogCommon({ type: "mysql" }, context);
+  const result = lowerCatalogCommon({ type }, context);
   // Then the old default is preserved explicitly, without requesting review.
-  expect(result.patch).toEqual({ type: "mysql:5.7" });
+  expect(result.patch).toEqual({ type: `${type}:${version}` });
   expect(result.diagnostics).toEqual([
     expect.objectContaining({ kind: "rewritten", keyPath: [...ctx.keyPath, "type"] }),
   ]);
@@ -130,9 +133,9 @@ test.each([
   ["php:7.4", "php:8.1", "overrides: {image: 'example/custom:1'}", undefined],
   ["php:7.4", "php:8.1", "api: 3, image: 'example/custom:1'", undefined],
   ["node:23", "node:24", "overrides: {image: 'example/custom:1'}", undefined],
-  ["go:1.20", "go:1.22", "overrides: {image: 'example/custom:1'}", undefined],
-  ["python:2.7", "python:3.12", "overrides: {image: 'example/custom:1'}", undefined],
-  ["ruby:custom", "ruby:3.3", "overrides: {image: 'example/custom:1'}", undefined],
+  ["go:1.20", "go:1.26", "overrides: {image: 'example/custom:1'}", undefined],
+  ["python:2.7", "python:3.11", "overrides: {image: 'example/custom:1'}", undefined],
+  ["ruby:custom", "ruby:4.1", "overrides: {image: 'example/custom:1'}", undefined],
   ["solr:custom", "solr", "overrides: {image: 'example/custom:1'}", undefined],
   ["node:18", "node:22", "api: 3, image: 'example/custom:1'", "Node.js 18 to 22"],
 ] as const)("translates %s to %s with the image the builder read", async (type, selected, image, move) => {

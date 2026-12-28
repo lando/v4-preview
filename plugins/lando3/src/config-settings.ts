@@ -145,12 +145,11 @@ const lando3Drush = (command: string): Note => ({
   message: "Lando 3 installed Drush 8 for this app. Lando 4 runs the project's own, vendor/bin/drush.",
   remediation: `If the project has none, start the app and run ${command}`,
 });
-/** The command that adds the Drush version `config` names, or the last Drush 8, which Lando 3 installed. */
+/** The command that adds the Drush version `config` names, or the last Drush 8 for that one and older. */
 const installDrush = (named?: unknown): string => {
   const text = String(named);
-  // Drush before 8.3.3 is a syntax error on PHP 8, and Composer reads a lone 8 as 8.0.0.
-  const isTooOld = /^v?(?:[0-7](?:\.[\d.]+)?|8(?:\.[0-2](?:\.\d+)?|\.3(?:\.[0-2])?)?)$/u.test(text);
-  const version = /^[\w.^~<>=|*, -]*\d[\w.^~<>=|*, -]*$/u.test(text) && !isTooOld ? text : "~8.5";
+  const isNewer = /^[\w.^~<>=|*, -]+$/u.test(text) && Number(/\d+/u.exec(text)?.[0]) > 8;
+  const version = isNewer ? text : "~8.5";
   const requirement = `drush/drush:${version}`;
   const quoted = /[^\w./:~-]/u.test(requirement) ? `"${requirement}"` : requirement;
   // Composer refuses the packages these need, because of their security advisories.

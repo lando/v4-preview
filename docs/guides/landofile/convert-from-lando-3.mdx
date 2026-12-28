@@ -223,7 +223,7 @@ lando composer require --no-security-blocking drush/drush:~8.5
 lando drush status
 ```
 
-Drush 8 is the last version for Drupal 7. It needs old Symfony packages with known security advisories, and Composer refuses to install those without `--no-security-blocking`. For an upgraded site, run `lando composer require drush/drush` instead. If a `drupal7` file names a version under `config.drush`, the note gives the command for that one.
+Drush 8 is the last version for Drupal 7. It needs old Symfony packages with known security advisories, and Composer refuses to install those without `--no-security-blocking`. For an upgraded site, run `lando composer require drush/drush` instead. If a `drupal7` file names Drush 9 or later under `config.drush`, the note gives the command for that version.
 
 ### Recipe options stay live
 
@@ -303,6 +303,7 @@ The `mean` recipe's `appserver` is `api` in Lando 4, and conversion renames its 
 A Lando 3 higher layer that removes something becomes a native Lando 4 directive in the converted layer. The lower layers keep what they set, so every layer still means what it meant before.
 
 - A removed key or service becomes `!reset`. A `portforward: false` in `.lando.local.yml` over `portforward: true` in `.lando.yml` converts to `ports: !reset` in `.lando.local.yml`.
+- If a Lando 3 `environment` list replaced a lower map, the converted layer can contain `!reset` for variables the list left out. Keep those resets to preserve the old environment. Lando 4 [merges variables by name](./your-landofile.mdx#override-a-list-in-a-local-layer), so removing a reset brings the inherited variable back.
 - A list that loses, reorders, or rewrites an entry the merge cannot express becomes `!override` with the full list. An emptied list stays `[]`.
 
 A recipe option that a higher layer changes needs no directive. The converted layer lists it under `recipe.options`:
@@ -465,7 +466,7 @@ A version Lando 4 doesn't ship moves to the next one up that it does. If nothing
 | `node:18` | `node:22` |
 | `mariadb:10.6` | `mariadb:10.11` |
 | `postgres:14` | `postgres:15` |
-| `go:1.24` | `go:1.23` |
+| `go:1.24` | `go:1.26` |
 
 The same goes for a service that names no version. Lando 3 used its plugin's default there, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it and otherwise moves up, here to `mysql:8.0`, `postgres:15`, and `node:22`.
 

@@ -713,7 +713,7 @@
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
-      "digest": "be870e4ab9d45ca0b5590008610fe755ec30d40a70dc4f72a81a0183e039a7ab"
+      "digest": "5e291631bbc6456337afce026bee384c1ade5d8400ce551a780ec990eefe0ceb"
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
@@ -1195,7 +1195,7 @@
     },
     {
       "fixture": "docs/guides/go/fixtures/go-demo",
-      "digest": "c8c3ca1678dc5a74395dc63caf54151328793516b9ad7808555f77d4934e29eb"
+      "digest": "6fa511ed9ddce4d1dc81db6e61c4ac6c21e3149f616d991837a13cfde8204012"
     },
     {
       "fixture": "docs/guides/gpg-agent/fixtures/forward",
@@ -2312,7 +2312,7 @@
     },
     {
       "fixture": "docs/guides/ssh/fixtures/login-path",
-      "digest": "d1a7b609c8d7d79ebafd63e2a257573a87ae74a011e381a3a4dc9629d9fdb090"
+      "digest": "03d4383241ba64e55319491e9a1ee1ada4d27656d45fa1ba76bed06c989919df"
     },
     {
       "fixture": "docs/guides/static/fixtures/static-caddy-demo",

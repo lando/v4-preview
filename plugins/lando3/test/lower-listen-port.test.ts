@@ -45,7 +45,7 @@ test.each([
   ["node:22", "PORT", 8081],
   ["python:3.12", "PORT", 8081],
   ["ruby:3.3", "PORT", 8081],
-  ["go:1.22", "PORT", 8081],
+  ["go:1.26", "PORT", 8081],
   ["dotnet:8.0", "ASPNETCORE_HTTP_PORTS", 8081],
   ["elasticsearch:8", "http.port", 9201],
   ["opensearch:2", "http.port", 9201],
@@ -228,7 +228,7 @@ test.each([
   // Nothing outside the app shows where it listens, so its own PORT decides.
   { fields: "", proxy: "[]", port: 3000 },
 ])("an app with PORT 3000$fields and routes $proxy listens on $port", async ({ fields, proxy, port }) => {
-  for (const type of ["node:22", "python:3.12", "ruby:3.3", "go:1.22"]) {
+  for (const type of ["node:22", "python:3.12", "ruby:3.3", "go:1.26"]) {
     const result = await translate(
       `services: {web: {type: "${type}", environment: {PORT: 3000}${fields}}}\nproxy: {web: ${proxy}}`,
     );

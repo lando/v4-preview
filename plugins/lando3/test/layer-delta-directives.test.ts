@@ -94,6 +94,7 @@ test("three decoded prefixes preserve an existing assignment list and remove obs
   ];
   const layers = Effect.runSync(replayDecodedDeltas(planLayerDeltas(first, prefixes), "fold", [existing]));
   expect(layers.map(({ layer }) => layer)).toEqual(["canonical", "local"]);
+  expect(layers[0]?.fragment).toEqual({ services: { web: { environment: { OLD: reset(), NEW: "3" } } } });
   const desired = [first, ...prefixes.map(({ desired }) => desired)];
   let effective = {};
   for (const [index, layer] of [existing, ...layers].entries()) {

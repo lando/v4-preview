@@ -35,7 +35,7 @@ import {
   configDiscoveryFile,
   configSourceStack,
   decodeConfigStack,
-  validateConfigCandidate,
+  validateConfigRevision,
 } from "../config/config-repair.ts";
 import { withConfigRootResolution } from "../config/roots.ts";
 import { configYamlSyntax } from "../config-write/document.ts";
@@ -240,8 +240,8 @@ const installationStore = (path: string) =>
     ),
   );
 
-const decodeConfigCandidate = (input: unknown, path: string, reportOtherSources = true) =>
-  validateConfigCandidate(input, path, { reportOtherSources }).pipe(
+const decodeConfigRevision = (input: unknown, path: string, role: "candidate" | "baseline") =>
+  validateConfigRevision(input, path, role).pipe(
     Effect.map(Result.mapError((error) => error.issues ?? [validationIssue([], error.message)])),
   );
 const installationDocument = (
@@ -253,8 +253,14 @@ const installationDocument = (
   syntax: { ...configYamlSyntax, parse: parseConfigText(path) },
   configCommand: "lando config",
   schema: "GlobalConfig" as const,
-  decode: (input: unknown) => decodeConfigCandidate(input, path),
-  decodeBaseline: (input: unknown) => decodeConfigCandidate(input, path, false),
+  // The mutation tree carries values but not the candidate YAML's anchor and merge locations.
+  decode: (input: unknown, candidateText?: string) =>
+    candidateText === undefined
+      ? decodeConfigRevision(input, path, "candidate")
+      : parseConfigText(path)(candidateText).pipe(
+          Effect.flatMap((tree) => decodeConfigRevision(tree, path, "candidate")),
+        ),
+  decodeBaseline: (input: unknown) => decodeConfigRevision(input, path, "baseline"),
   writeText: attempt.writeText,
 });
 const HOST_EVENTS_HAND_EDIT =

@@ -273,7 +273,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"cache\"" } }} />
     </Step>
     <Step name="disable-redis">
-      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "recipe:\\n  options:\\n    redis: false\\n")'`} />
+      <Run command="lando app:config:set recipe.options.redis false --local" />
       <Verify command={`lando app:config --jq '.result.landofile.services | has("cache")'`} expect={{ stdout: "false\n" }} />
     </Step>
   </Scenario>

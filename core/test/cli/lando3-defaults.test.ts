@@ -394,7 +394,7 @@ test.each([
   expect(web24.notes.filter((note) => note.includes("Set port"))).toEqual([]);
 });
 
-test.each(["python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])("%s listens on port 80 too", async (type) => {
+test.each(["python:3.12", "ruby:3.3", "go:1.26", "dotnet:8.0"])("%s listens on port 80 too", async (type) => {
   expect(
     await service(`services: {web: {type: "${type}", command: serve, portforward: true}}`, "web"),
   ).toMatchObject({ port: 80, ports: [{ target: 80 }] });
@@ -566,9 +566,8 @@ test.each(["lamp", "laravel", "symfony", "drupal11"])(
 test.each([
   ["php", "php:8.1", "PHP 7.4 to 8.1"],
   ["node", "node:22", "Node.js 14 to 22"],
-  ["python", "python:3.12", "Python 3.7 to 3.12"],
+  ["python", "python:3.11", "Python 3.7 to 3.11"],
   ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
-  ["go", "go:1.23", "Go 1.26 to 1.23"],
   ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
   ["tomcat", "tomcat:9", "Tomcat 8 to 9"],
 ])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
@@ -808,13 +807,13 @@ test("only an app that had Lando 3's own Drush hears about it, once, with the ve
       remediation: expect.stringContaining("lando composer require --no-security-blocking drush/drush:~8.5"),
     }),
   ]);
-  // Composer refuses what Drush 10 and older need, and Drush before 8.3.3 doesn't run on PHP 8.
+  // Composer refuses what Drush 10 and older need, and most releases before 8.5 don't run on PHP 8.
   for (const [version, command] of [
-    ["8.4.12", "--no-security-blocking drush/drush:8.4.12"],
     ["8", "--no-security-blocking drush/drush:~8.5"],
     ["8.0.5", "--no-security-blocking drush/drush:~8.5"],
+    ["~8.0.0", "--no-security-blocking drush/drush:~8.5"],
+    ["7.*", "--no-security-blocking drush/drush:~8.5"],
     ["true", "--no-security-blocking drush/drush:~8.5"],
-    ["^8", '--no-security-blocking "drush/drush:^8"'],
     ["^10", '--no-security-blocking "drush/drush:^10"'],
     ["^12", '"drush/drush:^12"'],
     ["12.5.3", "drush/drush:12.5.3"],
@@ -976,6 +975,17 @@ test.each([
   );
 });
 
+test("a lamp app with its own login gets no Drush task for a database called drupal10", async () => {
+  const base = {
+    ".lando.yml":
+      "name: app\nrecipe: lamp\nservices: {database: {creds: {user: me, password: pass, database: drupal10}}}\n",
+  };
+  const local = { ".lando.local.yml": "config: {xdebug: true}\n" };
+  const { document } = await convert(local, (await convert(base)).outputs);
+  expect(document).not.toHaveProperty("tooling.drush");
+  expect(document).toEqual((await convert({ ...base, ...local })).document);
+});
+
 test("only another Lando 4 recipe is a change a converted app can't make", async () => {
   for (const [below, above, id, php] of [
     ["drupal10", "drupal11", "drupal", "8.3"],
@@ -1099,7 +1109,7 @@ test("routes to a PHP service reach the nginx service that answers for it", asyn
   expect(diagnostics.filter(({ message }) => message.includes(moved))).toEqual([]);
 });
 
-test.each(["node:24", "python:3.12", "ruby:3.3", "go:1.23", "dotnet:8.0"])(
+test.each(["node:24", "python:3.12", "ruby:3.3", "go:1.26", "dotnet:8.0"])(
   "a list of commands on %s runs one after the other in a shell",
   async (type) => {
     const run = (command: string) =>

@@ -4,20 +4,22 @@ import { LandofileValidationError } from "../errors/landofile.ts";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "../schema/editor.ts";
 import { LandofileAuthoringFragmentNative, LandofileAuthoringShape } from "../schema/landofile-authoring.ts";
 import { validationIssuesFromCause } from "../schema/validation-issue.ts";
-import { decodeLandofileLayer } from "./layer-decode.ts";
+import { decodeLandofileLayer, keyNameOnlyRemediation } from "./layer-decode.ts";
 import { isLegacyTagged } from "./legacy/contract.ts";
 import { isLando4WithoutSignals } from "./legacy/signals.ts";
 import { mergeLandofiles } from "./overlay-merge.ts";
 import { type ParseOptions, parseLandofile } from "./parser.ts";
 import { isPlainRecord } from "./record.ts";
 
-const invalid = (file: string, input: unknown) => (cause: unknown) =>
-  new LandofileValidationError({
+const invalid = (file: string, input: unknown) => (cause: unknown) => {
+  const issues = validationIssuesFromCause(cause, { input });
+  return new LandofileValidationError({
     file,
     message: "Invalid Landofile authoring layer.",
-    remediation: "Fix each listed authored value.",
-    issues: validationIssuesFromCause(cause, { input }),
+    remediation: keyNameOnlyRemediation(issues) ?? "Fix each listed authored value.",
+    issues,
   });
+};
 
 const decodeFragment = (file: string, input: unknown) =>
   decodeLandofileLayer(file, input, (plain) =>

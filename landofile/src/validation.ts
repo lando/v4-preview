@@ -69,19 +69,41 @@ const displayPath = (file: string, appRoot: string): string => {
   return escapeHumanPath(shown);
 };
 
-const defaultHeadline = (issues: ReadonlyArray<ValidationIssue>, appRoot: string): string => {
-  if (issues.every(isAuthoredSource)) return "Landofile has invalid values";
+const defectList = new Intl.ListFormat("en", { type: "conjunction" });
+const issueFraming = ({
+  unknown,
+  names,
+  values,
+}: {
+  readonly unknown: boolean;
+  readonly names: boolean;
+  readonly values: boolean;
+}) => ({
+  defects: defectList.format([
+    ...(unknown ? ["unknown keys"] : []),
+    ...(names ? ["invalid key names"] : []),
+    ...(values ? ["invalid values"] : []),
+  ]),
+  remediation: [
+    ...(unknown ? ["Remove unknown keys or correct their spelling."] : []),
+    ...(names ? ["Correct each listed key name."] : []),
+    ...(values ? ["Fix each listed value."] : []),
+  ],
+});
+
+const defaultHeadline = (issues: readonly ValidationIssue[], appRoot: string, defects: string): string => {
+  if (issues.every(isAuthoredSource)) return `Landofile has ${defects}`;
 
   const first = issues[0]?.source;
-  if (first?.layer !== "project-file") return "Configuration has invalid values";
+  if (first?.layer !== "project-file") return `Configuration has ${defects}`;
   let multipleFiles = false;
   for (const { source } of issues) {
-    if (source?.layer !== "project-file") return "Configuration has invalid values";
+    if (source?.layer !== "project-file") return `Configuration has ${defects}`;
     if (source.file !== first.file) multipleFiles = true;
   }
   return multipleFiles
-    ? "Project files have invalid values"
-    : `${displayPath(first.file, appRoot)} has invalid values`;
+    ? `Project files have ${defects}`
+    : `${displayPath(first.file, appRoot)} has ${defects}`;
 };
 
 export const landofileValidationError = (
@@ -96,8 +118,17 @@ export const landofileValidationError = (
   },
 ): LandofileValidationError => {
   const appRoot = framing?.appRoot ?? dirname(file);
-  const headline = framing?.headline ?? defaultHeadline(issues, appRoot);
-  const remediation = framing?.remediation ?? "Fix each listed value.";
+  let { headline, remediation } = framing ?? {};
+  if (headline === undefined || remediation === undefined) {
+    const hasNames = issues.some(({ kind }) => kind === "key-name");
+    const defaults = issueFraming({
+      unknown: hasNames && issues.some(({ kind }) => kind === "unexpected"),
+      names: hasNames,
+      values: !hasNames || issues.some(({ kind }) => kind !== "key-name" && kind !== "unexpected"),
+    });
+    headline ??= defaultHeadline(issues, appRoot, defaults.defects);
+    remediation ??= defaults.remediation.join(" ");
+  }
   const documents = framing?.documents;
   return new LandofileValidationError({
     file: primaryIssueFile(issues, file),
@@ -153,30 +184,30 @@ export const validationErrorFromCause = (
       ...issue,
       ...(origins === undefined ? {} : { source: valueOriginAt(origins, issue.path).source }),
     }));
-  const hasValues = leaves.length === 0 || leaves.length !== unknown.length;
+  const names = leaves.filter(({ kind }) => kind === "key-name");
+  const hasValues = leaves.length === 0 || leaves.length !== unknown.length + names.length;
+  const { defects, remediation } = issueFraming({
+    unknown: unknown.length > 0,
+    names: names.length > 0,
+    values: hasValues,
+  });
   const compose = unknown.filter(
     (issue) =>
       issue.path[0] === "services" &&
       valueAtPath(parsed, ["services", String(issue.path[1]), "type"]) === "compose",
   );
-  let headline = "Landofile contains unknown keys";
-  if (unknown.length === 0) {
-    headline = "Landofile has invalid values";
-  } else if (hasValues) {
-    headline = "Landofile has unknown keys and invalid values";
-  } else if (compose.length === unknown.length) {
-    headline = "Landofile contains unsupported Compose-subset keys";
-  } else if (compose.length > 0) {
-    headline = "Landofile contains unsupported service keys";
+  let headline = `Landofile has ${defects}`;
+  if (unknown.length > 0 && names.length === 0 && !hasValues) {
+    headline =
+      compose.length === unknown.length
+        ? "Landofile contains unsupported Compose-subset keys"
+        : compose.length > 0
+          ? "Landofile contains unsupported service keys"
+          : "Landofile contains unknown keys";
   }
-  const remediation = [
-    ...(unknown.length === 0 ? [] : ["Remove unknown keys or correct their spelling."]),
-    ...(hasValues ? ["Fix each listed value."] : []),
-    ...(compose.length === 0 ? [] : [COMPOSE_REMEDIATION]),
-  ].join(" ");
   return landofileValidationError(file, issues, {
     headline,
-    remediation,
+    remediation: (compose.length === 0 ? remediation : [...remediation, COMPOSE_REMEDIATION]).join(" "),
     ...(provenance && { documents: provenance.documents }),
   });
 };
