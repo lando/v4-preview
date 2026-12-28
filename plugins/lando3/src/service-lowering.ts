@@ -463,8 +463,14 @@ export const lowerServiceViews = (
     )
       for (const [name, earlier] of establishedBelow?.tasks ?? []) {
         const fields = recipe?.taskFields.get(name);
-        if (recipe?.recipeTasks.has(name) !== true || fields === undefined || tasks[name] === false) continue;
-        const task = { ...earlier, ...tasks[name] };
+        const current = tasks[name];
+        if (recipe?.recipeTasks.has(name) !== true || fields === undefined || current === false) continue;
+        const task = {
+          ...earlier,
+          ...(current?.cmd !== undefined && earlier.cmds !== undefined ? { cmds: reset() } : {}),
+          ...(current?.cmds !== undefined && earlier.cmd !== undefined ? { cmd: reset() } : {}),
+          ...current,
+        };
         tasks[name] = { ...task, ...replacedTaskFields(task, fields) };
       }
     if (

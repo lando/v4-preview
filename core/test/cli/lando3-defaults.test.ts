@@ -1272,6 +1272,38 @@ test("keeps a previously converted app task when a later file introduces a recip
   expect(next.document.tooling?.composer).not.toHaveProperty("cmds");
 });
 
+test.each([
+  {
+    name: "composer",
+    earlier: { cmd: "old-composer" },
+    current: "[prepare-composer, run-composer]",
+    replaced: "cmd",
+    expected: { cmds: ["prepare-composer", "run-composer"] },
+  },
+  {
+    name: "drush",
+    earlier: { cmds: ["old-drush"] },
+    current: "new-drush",
+    replaced: "cmds",
+    expected: { cmd: "new-drush" },
+  },
+])(
+  "keeps only the new command when a recipe layer redefines the established $name task",
+  async ({ name, earlier, current, replaced, expected }) => {
+    const below = established({
+      name: "app",
+      tooling: { [name]: { _tag: "LandofileOverride", value: { service: "appserver", ...earlier } } },
+    });
+    const next = await convert(
+      { [LOCAL]: `recipe: drupal11\ntooling: {${name}: {cmd: ${current}}}\n` },
+      below,
+    );
+
+    expect(next.document.tooling?.[name]).toMatchObject({ service: "appserver", ...expected });
+    expect(next.document.tooling?.[name]).not.toHaveProperty(replaced);
+  },
+);
+
 test("ignores top-level path and command over an established raw Compose service", async () => {
   const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
   const local =
