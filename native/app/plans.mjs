@@ -190,7 +190,9 @@ function compareSettings(services, doc) {
   }
 }
 const preview = process.argv[3];
+const structural = new Set(["django", "fastapi", "drupal-contrib", "wordpress-plugin"]);
 const deferred = new Set([
+  ...structural,
   "wordpress",
   "bedrock",
   "laravel",
@@ -212,7 +214,8 @@ for (const id of BUNDLED_RECIPE_SOURCES.keys()) {
   // Feed unexpanded options and expressions through the real planner instead
   // of using the generator's replacement code or its service fixtures.
   const doc = await rendered(id);
-  if (deferred.has(id)) compareSettings(run([], id, null, true).services, await defaults(id));
+  if (deferred.has(id) && !structural.has(id))
+    compareSettings(run([], id, null, true).services, await defaults(id));
   const plan = await reference(doc, true);
   const actual = JSON.parse(result.stdout.toString());
   assert.equal(actual.conclusive, recipes.has(id), id);
@@ -221,7 +224,11 @@ for (const id of BUNDLED_RECIPE_SOURCES.keys()) {
   assert.deepEqual(
     actual.services,
     plan.services.map(({ plannedPort, dependsOn, ...s }) => {
-      const authored = doc.services[s.name];
+      const authored = doc.services[s.name] ?? {};
+      if (!s.typeId) {
+        assert.equal(s.name, "python-env");
+        s.typeId = "";
+      }
       return {
         ...s,
         port: plannedPort,
@@ -229,7 +236,7 @@ for (const id of BUNDLED_RECIPE_SOURCES.keys()) {
         appSteps: authored.build?.app?.length ?? 0,
         artifactSteps: authored.build?.artifact?.length ?? 0,
         framework: authored.framework ?? "",
-        disableEndpoints: authored.endpoints?.length === 0,
+        disableEndpoints: s.disableEndpoints ?? authored.endpoints?.length === 0,
       };
     }),
     id,

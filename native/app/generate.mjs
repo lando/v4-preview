@@ -135,6 +135,7 @@ function binding(value) {
   return "expression";
 }
 // Refuse new shapes until their blockers have been reviewed against the rendered fixture.
+const projected = new Set(["django", "fastapi", "drupal-contrib", "wordpress-plugin"]);
 function missing(id, services) {
   const needs = [];
   if (id === "node-ts") {
@@ -142,7 +143,10 @@ function missing(id, services) {
     assert.equal(services.web.environment.LOG_LEVEL, '{{ default(env.LOG_LEVEL, "info") }}');
     needs.push(requirement("web", "type", "environment"));
   } else if (id === "django" || id === "fastapi") {
-    assert(services.web.type.startsWith("python:") && services.web.appMount !== false);
+    assert(services.web.type.startsWith("python:"));
+    assert.equal(services.web.framework, id);
+    assert.equal(services.web.appMount, undefined);
+    assert.equal(services.web.image, undefined);
     needs.push(requirement("web", "type", "python-env"));
   } else {
     assert(["wordpress-plugin", "drupal-contrib"].includes(id), id);
@@ -150,7 +154,12 @@ function missing(id, services) {
     assert(services.appserver.appMount.target.startsWith("/app/"));
     needs.push(requirement("appserver", "mounts", "nested mounts"));
     if (id === "drupal-contrib") {
-      assert(services.chrome.healthcheck && services.chrome.shm_size);
+      const chrome = services.chrome;
+      assert.equal(chrome.type, "compose");
+      assert.equal(chrome.home, false);
+      assert.equal(chrome.appMount, false);
+      assert.equal(chrome.healthcheck.kind, "command");
+      assert(chrome.healthcheck.command.length && chrome.shm_size);
       needs.push(
         requirement("chrome", "healthcheck", "healthcheck"),
         requirement("chrome", "shm_size", "shared memory"),
@@ -248,9 +257,15 @@ function service(name, s, needs) {
 let nodeDefault;
 const recipes = [];
 const metadata = [];
+const projections = [];
 const ids = [...BUNDLED_RECIPE_SOURCES.keys()];
 for (const id of ids) {
-  const status = supported.has(id) ? "selectable" : deferred.includes(id) ? "preview" : "unavailable";
+  const special = projected.has(id);
+  const status = supported.has(id)
+    ? "selectable"
+    : deferred.includes(id) || special
+      ? "preview"
+      : "unavailable";
   const config = await defaults(id);
   if (id === "node-ts") {
     assert.deepEqual(Object.keys(config.services), ["web"]);
@@ -262,15 +277,60 @@ for (const id of ids) {
     assert.deepEqual(pending, []);
   }
   const names = Object.keys(config.services);
-  const needs = status === "unavailable" ? missing(id, config.services) : [];
-  const entries =
-    status === "unavailable" ? [] : names.map((key) => service(key, config.services[key], needs));
+  const needs = special || status === "unavailable" ? missing(id, config.services) : [];
+  const entries = [];
+  if (special) {
+    // Project only structural inputs. Never copy environment values, scripts,
+    // storage sources, launchers or the healthcheck command into this path.
+    for (const key of names) {
+      const { type, image, framework, depends_on, port, appMount, ...rest } = config.services[key];
+      const ignored = {
+        appserver: [
+          "allowOverride",
+          "composer",
+          "environment",
+          "mounts",
+          "routes",
+          "uploadDirs",
+          "webroot",
+          "working_dir",
+        ],
+        web: ["environment", "routes"],
+        chrome: ["healthcheck", "home", "shm_size"],
+        database: [],
+        cache: [],
+      }[key];
+      assert(ignored, id);
+      for (const field of Object.keys(rest)) assert(ignored.includes(field), `${id}.${key}.${field}`);
+      entries.push(
+        service(
+          key,
+          {
+            type,
+            ...(image ? { image } : {}),
+            ...(framework ? { framework } : {}),
+            depends_on,
+            port,
+            appMount,
+          },
+          needs,
+        ),
+      );
+    }
+    projections.push(`        ${literal(id)} => .Some(PreviewInputs {
+            primary: ${literal(config.primary ?? "")}, declarations: [
+${entries.join("\n")}
+            ],
+        }),`);
+  } else if (status !== "unavailable") {
+    for (const key of names) entries.push(service(key, config.services[key], needs));
+  }
   assert.equal(needs.length === 0, supported.has(id), id);
   metadata.push(`        ${literal(id)} => RecipeMetadata {
             id: ${literal(id)}, description: ${literal(BUNDLED_RECIPE_SOURCES.get(id).description)},
             status: ${literal(status)}, requirements: ${vector(needs)},
         },`);
-  if (status === "unavailable") continue;
+  if (special || status === "unavailable") continue;
   recipes.push(`        ${literal(id)} => RecipeDraft {
             config: Config { name: name.clone(), primary: ${literal(config.primary ?? "")}, services: [
 ${entries.join("\n")}
@@ -279,7 +339,7 @@ ${entries.join("\n")}
         },`);
 }
 assert(nodeDefault);
-for (const id of [...supported, ...deferred]) assert(ids.includes(id), id);
+for (const id of [...supported, ...deferred, ...projected]) assert(ids.includes(id), id);
 const recipeSource =
   header +
   `pub fn recipeIds() -> Vec<str> { ${vector(ids.map(literal))} }
@@ -290,6 +350,13 @@ pub fn recipeMetadata(id: str) -> RecipeMetadata fails { Issue } {
     match id {
 ${metadata.join("\n")}
         _ => fail unsupported("recipe", "Choose a bundled recipe."),
+    }
+}
+
+fn previewInputs(id: str) -> Option<PreviewInputs> {
+    match id {
+${projections.join("\n")}
+        _ => .None,
     }
 }
 
@@ -322,5 +389,5 @@ for (const [file, content] of [
     throw Error(`Stale ${file}. Run bun generate.mjs --write`);
 }
 console.log(
-  `${rows.length} service IDs, ${supported.size}/${ids.length} static recipes, ${deferred.length} deferred`,
+  `${rows.length} service IDs, ${supported.size}/${ids.length} static recipes, ${deferred.length + projected.size} deferred`,
 );

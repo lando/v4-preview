@@ -168,3 +168,33 @@ test "empty Node TS environment uses both bundled fallbacks" {
     assert settings.environment[0].key == "LOG_LEVEL"
     assert settings.environment[0].value == "info"
 }
+
+test "structural previews are never selectable even with resolved names" {
+    for id in ["django", "fastapi", "drupal-contrib", "wordpress-plugin"] {
+        let info = recipeMetadata(id)?
+        assert info.status == "preview"
+        assert !staticRecipeIds().contains(id)
+        let view = inspectRecipe(id)?
+        assert !view.conclusive
+        assert !view.requirements.is_empty()
+        let result = try fromRecipe(id, "demo", "example.test")
+        let .Err(issue) = result else { assert false; return }
+        assert issue.tag == "Unsupported"
+    }
+}
+
+test "generated jobs cannot shadow authored services" {
+    let .Some(inputs) = previewInputs("fastapi") else { assert false; return }
+    inputs.declarations.push(Service { name: "python-env", reference: "redis" })
+    let result = try previewStack(recipeMetadata("fastapi")?, inputs)
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "a broken structural preview fails without a partial graph" {
+    let .Some(inputs) = previewInputs("drupal-contrib") else { assert false; return }
+    inputs.declarations[0].dependencies.push(Dependency { service: "missing" })
+    let result = try previewStack(recipeMetadata("drupal-contrib")?, inputs)
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}

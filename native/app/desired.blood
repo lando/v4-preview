@@ -106,6 +106,9 @@ fn recipeMounts(service: PlannedService, settings: Settings) -> Vec<Mount> fails
 // A non-selectable, value-free preview of bundled defaults. A deferred result
 // is useful for explaining requirements, never for executing operations.
 pub fn inspectRecipe(id: str) -> RecipeView fails { Issue } {
+    if previewInputs(id) is .Some(inputs) {
+        return previewStack(recipeMetadata(id)?, inputs)?
+    }
     if staticRecipeIds().contains(id) {
         let state = fromRecipe(id, "preview", "example.test")?
         return recipeView(state.graph, [])?
@@ -117,14 +120,7 @@ pub fn inspectRecipe(id: str) -> RecipeView fails { Issue } {
 fn recipeView(graph: Plan, requirements: Vec<Requirement>) -> RecipeView fails { Issue } {
     let services = Vec.new<ServiceView>()
     for s in graph.services {
-        let settings = s.config.settings.clone() ?? Settings {}
-        services.push(ServiceView {
-            name: s.config.name.clone(), typeId: s.typeId.clone(), artifact: s.artifact.clone(),
-            port: s.plannedPort, readyProbe: s.readyProbe, dependencies: s.dependsOn.clone(),
-            mounts: recipeMounts(s, settings)?, appSteps: settings.appSteps.len(),
-            artifactSteps: settings.artifactSteps.len(), framework: settings.framework.clone(),
-            disableEndpoints: s.config.disableEndpoints,
-        })
+        services.push(serviceView(s)?)
     }
     RecipeView {
         conclusive: requirements.is_empty(), requirements: requirements.clone(),
@@ -137,4 +133,15 @@ fn recipeView(graph: Plan, requirements: Vec<Requirement>) -> RecipeView fails {
 pub fn inspectNodeTsWithoutEnvironment() -> RecipeView fails { Issue } {
     let defaults = nodeWithoutEnvironment("preview", "example.test")
     recipeView(plan(defaults, builtins())?, [])?
+}
+
+fn serviceView(s: PlannedService) -> ServiceView fails { Issue } {
+    let settings = s.config.settings.clone() ?? Settings {}
+    ServiceView {
+        name: s.config.name.clone(), typeId: s.typeId.clone(), artifact: s.artifact.clone(),
+        port: s.plannedPort, readyProbe: s.readyProbe, dependencies: s.dependsOn.clone(),
+        mounts: recipeMounts(s, settings)?, appSteps: settings.appSteps.len(),
+        artifactSteps: settings.artifactSteps.len(), framework: settings.framework.clone(),
+        disableEndpoints: s.config.disableEndpoints,
+    }
 }

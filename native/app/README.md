@@ -66,12 +66,22 @@ when the version is known. The other conditional cases include
 - **13 selectable** via `staticRecipeIds()` and `recipe(id, name, domain)` —
   empty, toolbox, node-postgres, astro, nextjs, sveltekit, eleventy, lamp,
   lemp, joomla, drupal, hugo and jekyll. Build steps are inert text.
-- **10 preview only** — wordpress, bedrock, laravel, craft, drupal-cms,
+  Preview counts include only authored steps, omitting plugin-generated steps.
+- **14 preview only** — wordpress, bedrock, laravel, craft, drupal-cms,
   symfony, backdrop, node-api, mean and rails. These require credentials,
   connection or route expressions, dotenv or build user resolution.
-- **5 refused** — django and fastapi need generated Python jobs,
-  drupal-contrib and wordpress-plugin require site storage and launcher
-  settings, and node-ts needs host environment bindings. Only when the
+  The four additional previews below describe structural requirements.
+  They never construct a Config, Plan or Desired.
+  - Django and FastAPI append the generated python-env job after authored
+    services. Its empty typeId represents an absent service type ID.
+    The dependency requires successful completion. Mounts show a shared
+    virtual environment target. The job command, build provenance, cache
+    identities, sharing across consumers and execution remain unresolved.
+  - Drupal Contrib and WordPress Plugin project the writable site volume
+    and nested checkout bind in target depth order. Drupal also shows the
+    browser service with a readiness probe. Neither preview allocates
+    storage, validates launchers or resolves database bindings.
+- **1 refused** — node-ts needs host environment bindings. Only when the
   caller explicitly establishes that both variables are absent can
   `inspectNodeTsWithoutEnvironment()` preview Node LTS with log level
   info. This profile does not make node-ts selectable by default.
@@ -108,7 +118,9 @@ available. Only Linux x86-64 has been exercised.
   `--write` to refresh catalog.blood and recipes.blood.
 - `compare.mjs` compares compiled helper results and errors, including
   every forward-edge subset on four services.
-- `plans.mjs` compares compiled projections to assembled TypeScript plans
+- `plans.mjs` and `metadata.mjs` run as compiled reference executables
+  with isolated environments. The former compares compiled projections
+  to assembled TypeScript plans
   using synthetic fixtures with TLS disabled, fixed route hostnames and
   test provider capabilities. Rendered options are passed unexpanded to
   the preview oracle. Literal settings and build text use the generator's

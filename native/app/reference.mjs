@@ -88,6 +88,9 @@ export async function reference(config, includeMounts = false) {
             : {}),
           name: s.name,
           typeId: s.serviceTypeId,
+          ...(!s.serviceTypeId
+            ? { disableEndpoints: s.endpoints.length === 0 && s.routes.length === 0 }
+            : {}),
           artifact: s.artifact.ref,
           plannedPort: s.plannedPort ?? null,
           readyProbe: probe !== undefined && probe.kind !== "none",

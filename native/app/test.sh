@@ -15,8 +15,13 @@ cp fixture.blood.in "$work/main.blood"
 (cd "$work" && blood --frozen build app.main --release -o "$work/plan")
 bun generate.mjs
 bun compare.mjs "$work/plan"
-bun plans.mjs "$work/plan" "$work/inspect"
-bun metadata.mjs "$work/inspect"
+# Compile the reference entry points as well as the native target. Neither
+# oracle inherits host recipe variables, private paths or provider settings.
+mkdir "$work/home"
+bun build --compile plans.mjs --outfile "$work/plans"
+bun build --compile metadata.mjs --outfile "$work/metadata"
+env -i PATH=/usr/bin:/bin HOME="$work/home" "$work/plans" "$work/plan" "$work/inspect"
+env -i PATH=/usr/bin:/bin HOME="$work/home" "$work/metadata" "$work/inspect"
 ./build-linked.sh "$work/linked" --test
 wc -c "$work/linked"
 bun strict.mjs "$work/inspect" "$work/linked"

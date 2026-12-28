@@ -69,7 +69,7 @@ pub fn recipeMetadata(id: str) -> RecipeMetadata fails { Issue } {
         },
         "django" => RecipeMetadata {
             id: "django", description: "Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.",
-            status: "unavailable", requirements: [Requirement { service: "web", field: "type", adapter: "python-env" }, Requirement { service: "web", field: "environment.DATABASE_URL", adapter: "connection" }, Requirement { service: "web", field: "environment.REDIS_URL", adapter: "connection" }],
+            status: "preview", requirements: [Requirement { service: "web", field: "type", adapter: "python-env" }, Requirement { service: "web", field: "environment.DATABASE_URL", adapter: "connection" }, Requirement { service: "web", field: "environment.REDIS_URL", adapter: "connection" }],
         },
         "drupal" => RecipeMetadata {
             id: "drupal", description: "Drupal with PHP, a database, and project-local Drush.",
@@ -81,15 +81,15 @@ pub fn recipeMetadata(id: str) -> RecipeMetadata fails { Issue } {
         },
         "drupal-contrib" => RecipeMetadata {
             id: "drupal-contrib", description: "Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.",
-            status: "unavailable", requirements: [Requirement { service: "appserver", field: "mounts", adapter: "nested mounts" }, Requirement { service: "chrome", field: "healthcheck", adapter: "healthcheck" }, Requirement { service: "chrome", field: "shm_size", adapter: "shared memory" }, Requirement { service: "appserver", field: "environment.SIMPLETEST_BASE_URL", adapter: "expression" }, Requirement { service: "appserver", field: "environment.SIMPLETEST_DB", adapter: "credentials" }],
+            status: "preview", requirements: [Requirement { service: "appserver", field: "mounts", adapter: "nested mounts" }, Requirement { service: "chrome", field: "healthcheck", adapter: "healthcheck" }, Requirement { service: "chrome", field: "shm_size", adapter: "shared memory" }, Requirement { service: "appserver", field: "environment.SIMPLETEST_BASE_URL", adapter: "expression" }, Requirement { service: "appserver", field: "environment.SIMPLETEST_DB", adapter: "credentials" }],
         },
         "wordpress-plugin" => RecipeMetadata {
             id: "wordpress-plugin", description: "WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.",
-            status: "unavailable", requirements: [Requirement { service: "appserver", field: "mounts", adapter: "nested mounts" }, Requirement { service: "appserver", field: "environment.LANDO_SITE_URL", adapter: "route" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_HOST", adapter: "expression" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_NAME", adapter: "credentials" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_PASSWORD", adapter: "credentials" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_USER", adapter: "credentials" }],
+            status: "preview", requirements: [Requirement { service: "appserver", field: "mounts", adapter: "nested mounts" }, Requirement { service: "appserver", field: "environment.LANDO_SITE_URL", adapter: "route" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_HOST", adapter: "expression" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_NAME", adapter: "credentials" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_PASSWORD", adapter: "credentials" }, Requirement { service: "appserver", field: "environment.WORDPRESS_DB_USER", adapter: "credentials" }],
         },
         "fastapi" => RecipeMetadata {
             id: "fastapi", description: "FastAPI with PostgreSQL and Redis.",
-            status: "unavailable", requirements: [Requirement { service: "web", field: "type", adapter: "python-env" }],
+            status: "preview", requirements: [Requirement { service: "web", field: "type", adapter: "python-env" }],
         },
         "rails" => RecipeMetadata {
             id: "rails", description: "Ruby on Rails with PostgreSQL or SQLite and Redis.",
@@ -120,6 +120,39 @@ pub fn recipeMetadata(id: str) -> RecipeMetadata fails { Issue } {
             status: "selectable", requirements: [],
         },
         _ => fail unsupported("recipe", "Choose a bundled recipe."),
+    }
+}
+
+fn previewInputs(id: str) -> Option<PreviewInputs> {
+    match id {
+        "django" => .Some(PreviewInputs {
+            primary: "", declarations: [
+                Service { name: "cache", reference: "redis" },
+                Service { name: "database", reference: "postgres" },
+                Service { name: "web", reference: "python:3.12", port: .Some(8000), dependencies: [Dependency { service: "cache" }, Dependency { service: "database" }], settings: .Some(Settings { framework: "django" }) },
+            ],
+        }),
+        "drupal-contrib" => .Some(PreviewInputs {
+            primary: "appserver", declarations: [
+                Service { name: "appserver", reference: "php:8.5", port: .Some(80), dependencies: [Dependency { service: "database" }, Dependency { service: "chrome" }], settings: .Some(Settings { mountTarget: "/app/web/modules/custom/example" }) },
+                Service { name: "chrome", reference: "compose", image: "selenium/standalone-chromium:155.0-20261010" },
+                Service { name: "database", reference: "mariadb:11.4" },
+            ],
+        }),
+        "wordpress-plugin" => .Some(PreviewInputs {
+            primary: "appserver", declarations: [
+                Service { name: "appserver", reference: "php:8.5", port: .Some(80), dependencies: [Dependency { service: "database" }], settings: .Some(Settings { mountTarget: "/app/wp-content/plugins/example", framework: "wordpress" }) },
+                Service { name: "database", reference: "mariadb:11.4" },
+            ],
+        }),
+        "fastapi" => .Some(PreviewInputs {
+            primary: "", declarations: [
+                Service { name: "cache", reference: "redis" },
+                Service { name: "database", reference: "postgres" },
+                Service { name: "web", reference: "python:3.12", port: .Some(8000), dependencies: [Dependency { service: "database" }, Dependency { service: "cache" }], settings: .Some(Settings { framework: "fastapi" }) },
+            ],
+        }),
+        _ => .None,
     }
 }
 

@@ -1,7 +1,7 @@
 // Compare the installed catalog surface to bundled sources, without reading the Blood generator.
 import assert from "node:assert/strict";
 import { BUNDLED_RECIPE_SOURCES } from "../../core/src/recipes/builtin/source-catalog.ts";
-import { defaults, reference } from "./reference.mjs";
+import { defaults, reference, rendered } from "./reference.mjs";
 
 const result = Bun.spawnSync([process.argv[2]], { stdin: Buffer.from('{"catalog":true}') });
 assert.equal(result.exitCode, 0, result.stderr.toString());
@@ -32,19 +32,12 @@ const variables = {
   environment: ["LOG_LEVEL"],
 };
 
-async function blockers(id, config) {
+function blockers(id, config) {
   const { web, appserver } = config.services;
   switch (id) {
     case "django":
     case "fastapi": {
       assert.equal(web.framework, id);
-      const { services } = await reference(config);
-      assert(services.some((s) => s.name === "python-env"));
-      assert.deepEqual(services.find((s) => s.name === "web").dependsOn.at(-1), {
-        service: "python-env",
-        condition: "service_completed_successfully",
-        required: true,
-      });
       return [{ service: "web", field: "type", adapter: "python-env" }];
     }
     case "drupal-contrib":
@@ -72,6 +65,78 @@ async function blockers(id, config) {
   }
 }
 
+async function checkPreview({ id, requirements }, config) {
+  const result = Bun.spawnSync([process.argv[2]], {
+    stdin: Buffer.from(JSON.stringify({ recipeId: id })),
+  });
+  assert.equal(result.exitCode, 2, id);
+  assert.equal(result.stderr.length, 0, id);
+  const actual = JSON.parse(result.stdout.toString());
+  assert.equal(actual.conclusive, false, id);
+  assert.deepEqual(actual.requirements, requirements, id);
+  // Keep raw config, routes, commands and private settings outside the public preview.
+  assert.deepEqual(Object.keys(actual).sort(), ["conclusive", "primary", "requirements", "services"], id);
+  for (const service of actual.services) {
+    assert.deepEqual(
+      Object.keys(service).sort(),
+      [
+        "appSteps",
+        "artifact",
+        "artifactSteps",
+        "dependencies",
+        "disableEndpoints",
+        "framework",
+        "mounts",
+        "name",
+        "port",
+        "readyProbe",
+        "typeId",
+      ],
+      id,
+    );
+    for (const edge of service.dependencies)
+      assert.deepEqual(Object.keys(edge).sort(), ["condition", "required", "service"], id);
+    for (const mount of service.mounts)
+      assert.deepEqual(Object.keys(mount).sort(), ["kind", "readOnly", "target"], id);
+  }
+  const services = Object.fromEntries(actual.services.map((s) => [s.name, s]));
+  function writable(service, kind, target) {
+    assert.deepEqual(
+      service.mounts.find((mount) => mount.target === target),
+      { kind, target, readOnly: false },
+      id,
+    );
+  }
+  if (id === "django" || id === "fastapi") {
+    const job = services["python-env"];
+    const plan = await reference(await rendered(id), true);
+    const generated = plan.services.find((s) => s.name === "python-env");
+    assert.equal(job.disableEndpoints, generated.disableEndpoints);
+    assert.equal(job.disableEndpoints, true);
+    assert.equal(job.typeId, "");
+    assert.equal(job.port, null);
+    assert.deepEqual(job.dependencies, []);
+    assert.equal(job.artifact, services.web.artifact);
+    assert.deepEqual(services.web.dependencies.at(-1), {
+      service: "python-env",
+      condition: "service_completed_successfully",
+      required: true,
+    });
+    writable(job, "volume", "/var/lib/lando/uv-cache");
+    writable(job, "volume", "/app/.venv");
+    writable(services.web, "volume", "/app/.venv");
+  } else {
+    writable(services.appserver, "volume", "/app");
+    writable(services.appserver, "bind", config.services.appserver.appMount.target);
+    if (id === "drupal-contrib") {
+      assert.deepEqual(
+        services.appserver.dependencies.map((edge) => edge.service),
+        ["database", "chrome"],
+      );
+    }
+  }
+}
+
 function byField(a, b) {
   return `${a.service}.${a.field}`.localeCompare(`${b.service}.${b.field}`);
 }
@@ -80,8 +145,9 @@ const counts = { selectable: 0, preview: 0, unavailable: 0 };
 for (const row of rows) {
   const { id } = row;
   const config = await defaults(id);
-  const requirements = await blockers(id, config);
-  const unavailable = requirements.length !== 0;
+  const requirements = blockers(id, config);
+  if (["django", "fastapi", "drupal-contrib", "wordpress-plugin"].includes(id))
+    await checkPreview(row, config);
   for (const [service, settings] of Object.entries(config.services)) {
     if (settings.creds) requirements.push({ service, field: "creds", adapter: "credentials" });
     if (settings.dotenv) requirements.push({ service, field: "dotenv", adapter: "dotenv" });
@@ -96,7 +162,7 @@ for (const row of rows) {
         requirements.push({ service, field: `build.${phase}.user`, adapter: "build user" });
     }
   }
-  const status = unavailable ? "unavailable" : requirements.length ? "preview" : "selectable";
+  const status = id === "node-ts" ? "unavailable" : requirements.length ? "preview" : "selectable";
   counts[status]++;
   assert.deepEqual(
     { ...row, requirements: row.requirements.toSorted(byField) },
@@ -109,8 +175,8 @@ for (const row of rows) {
     id,
   );
 }
-assert.deepEqual(counts, { selectable: 13, preview: 10, unavailable: 5 });
-console.log("Catalog passed for 28 recipes (13 selectable, 10 previews, 5 unavailable).");
+assert.deepEqual(counts, { selectable: 13, preview: 14, unavailable: 1 });
+console.log("Catalog passed for 28 recipes (13 selectable, 14 previews, 1 unavailable).");
 
 // Explicit absence is a separate caller-supplied profile. Never read process env.
 const empty = Bun.spawnSync([process.argv[2]], {
