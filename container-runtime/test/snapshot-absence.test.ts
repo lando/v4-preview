@@ -22,6 +22,37 @@ const planeFor = (engine: FakeEngine) =>
   });
 
 const missing = { status: 404, body: "" };
+
+test.each(["a", "b"])("null Names and RepoTags still identify untagged image %s", async (prefix) => {
+  const engine = new FakeEngine().fail("image.list", {
+    status: 200,
+    body: JSON.stringify([{ Id: prefix.repeat(64), Names: null, RepoTags: null }]),
+  });
+  const result = await Effect.runPromise(
+    Effect.scoped(planeFor(engine).removeVolumeSnapshot(snapshot)).pipe(Effect.result),
+  );
+  expect(result._tag).toBe(prefix === "a" ? "Failure" : "Success");
+});
+
+test.each(["surviving tag", "surviving ID", "inventory failure", "hidden ID"])(
+  "a DELETE 500 must not hide uncertain absence: %s",
+  async (scenario) => {
+    const engine = new FakeEngine().fail("image.delete", { status: 500, body: "engine failed" });
+    engine.assets.images.set(tag, original);
+    engine.observers.set("image.delete", () => {
+      if (scenario !== "surviving tag") engine.assets.images.delete(tag);
+      if (scenario === "surviving ID" || scenario === "hidden ID")
+        engine.assets.images.set(original.Id, { ...original, RepoTags: [] });
+      if (scenario === "hidden ID") engine.fail("image.inspect", missing).fail("image.inspect", missing);
+      if (scenario === "inventory failure") engine.fail("image.list", { status: 500, body: "" });
+    });
+    const result = await Effect.runPromise(
+      Effect.scoped(planeFor(engine).removeVolumeSnapshot(snapshot)).pipe(Effect.result),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+  },
+);
+
 const disappeared = (when: string) => {
   const engine = new FakeEngine();
   if (when === "during") {

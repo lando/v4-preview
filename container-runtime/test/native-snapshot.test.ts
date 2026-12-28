@@ -87,8 +87,11 @@ test.each(["removal", "rollback"])(
       operation === "rollback"
         ? plane.snapshotVolume(capture).pipe(Effect.asVoid)
         : plane.removeVolumeSnapshot(snapshot);
-    const result = await Effect.runPromise(Effect.scoped(action).pipe(Effect.result));
-    expect(result._tag).toBe("Failure");
+    const result = await Effect.runPromiseExit(Effect.scoped(action));
+    if (operation === "rollback") {
+      if (!Exit.isFailure(result)) throw new Error("Expected capture verification to fail");
+      expect(failureOutcomeFromCause(result.cause).additionalErrors).toEqual([]);
+    } else expect(Exit.isSuccess(result)).toBe(true);
     if (!unrelated) throw new Error("Deletion was not attempted");
     expect(engine.assets.images.get(unrelated)?.Id).toBe(replacement.Id);
   },

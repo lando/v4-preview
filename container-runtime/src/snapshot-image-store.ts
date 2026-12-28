@@ -80,7 +80,7 @@ const Inventory = Schema.fromJsonString(
     Schema.Struct({
       Id: SnapshotImageId,
       RepoTags: Schema.NullOr(Schema.Array(Schema.String)),
-      Names: Schema.optionalKey(Schema.Array(Schema.String)),
+      Names: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
       Labels,
     }),
   ),
@@ -174,10 +174,11 @@ export const deleteSnapshotImage = Effect.fnUntraced(function* (
     method: "DELETE",
     path: `/images/${requestImageId(image.digest)}?noprune=true`,
   });
-  if (response.status === 404) {
-    // A raced 404 is not proof that the name and its recorded image have both disappeared.
+  if (response.status === 404 || response.status === 500) {
+    // Podman compat can return 500 normalizing a bare ID that vanished before DELETE.
+    yield* confirmSnapshotEngine(engine, operation);
     if (yield* readSnapshotImage(engine, image.id, operation))
-      return yield* Effect.fail(verificationFailure(engine, operation));
+      return yield* Effect.fail(verificationFailure(engine, operation, response.status));
     return yield* requireMissingImage(engine, image, operation);
   }
   if (response.status !== 200 && response.status !== 204)

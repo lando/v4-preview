@@ -104,52 +104,63 @@ test.each([
 );
 
 for (const startRuntime of [false, true]) {
-  test.each(["before-delete", "during-delete", "delete-404", "tag-404", "bad-info", "prior-inspection"])(
-    `snapshot removal refuses an unverified engine (startRuntime=${startRuntime}, %s)`,
-    async (scenario) => {
-      let hostname = "original";
-      let deleted = false;
-      const provider = await Effect.runPromise(
-        makeRuntimeProvider({
-          sanitizeAppliedPlan: stripHostProxyRunLando,
-          platform: "linux",
-          providerSocketPath: "/test/managed.sock",
-          podmanApiFactory: () => ({
-            ping: Effect.void,
-            info: Effect.sync(() =>
-              scenario === "bad-info" ? {} : { host: { hostname }, store: { graphRoot: "/storage" } },
-            ),
-            request: ({ method, path }) =>
-              Effect.sync(() => {
-                if (method === "DELETE") {
-                  deleted = true;
-                  if (scenario === "during-delete" || scenario === "delete-404") hostname = "replacement";
-                  return { status: scenario === "delete-404" ? 404 : 204, body: "" };
-                }
-                if (path === "/libpod/images/json?all=true") return { status: 200, body: "[]" };
-                if (scenario === "tag-404" || scenario === "before-delete") hostname = "replacement";
-                if (deleted || scenario === "tag-404") return { status: 404, body: "" };
-                return { status: 200, body: JSON.stringify({ Id: digest, Size: 7, RepoTags: [tag] }) };
-              }),
-          }),
+  test.each([
+    "before-delete",
+    "during-delete",
+    "delete-404",
+    "delete-500",
+    "tag-404",
+    "bad-info",
+    "prior-inspection",
+  ])(`snapshot removal refuses an unverified engine (startRuntime=${startRuntime}, %s)`, async (scenario) => {
+    let hostname = "original";
+    let deleted = false;
+    const provider = await Effect.runPromise(
+      makeRuntimeProvider({
+        sanitizeAppliedPlan: stripHostProxyRunLando,
+        platform: "linux",
+        providerSocketPath: "/test/managed.sock",
+        podmanApiFactory: () => ({
+          ping: Effect.void,
+          info: Effect.sync(() =>
+            scenario === "bad-info" ? {} : { host: { hostname }, store: { graphRoot: "/storage" } },
+          ),
+          request: ({ method, path }) =>
+            Effect.sync(() => {
+              if (method === "DELETE") {
+                deleted = true;
+                if (scenario === "during-delete" || scenario === "delete-404" || scenario === "delete-500")
+                  hostname = "replacement";
+                return {
+                  status: scenario === "delete-404" ? 404 : scenario === "delete-500" ? 500 : 204,
+                  body: "",
+                };
+              }
+              if (path === "/libpod/images/json?all=true") return { status: 200, body: "[]" };
+              if (scenario === "tag-404" || scenario === "before-delete") hostname = "replacement";
+              if (deleted || scenario === "tag-404") return { status: 404, body: "" };
+              return { status: 200, body: JSON.stringify({ Id: digest, Size: 7, RepoTags: [tag] }) };
+            }),
         }),
-      );
-      if (!provider.inspectVolumeSnapshot) throw new Error("Missing snapshot inspection");
-      const expectedEngine =
-        scenario === "prior-inspection"
-          ? (await Effect.runPromise(provider.inspectVolumeSnapshot(snapshot))).engine
-          : undefined;
-      if (expectedEngine) hostname = "replacement";
-      const result = await Effect.runPromise(
-        Effect.scoped(
-          provider.removeVolumeSnapshot(snapshot, {
-            startRuntime,
-            ...(expectedEngine === undefined ? {} : { expectedEngine }),
-          }),
-        ).pipe(Effect.result),
-      );
-      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
-      expect(deleted).toBe(scenario === "during-delete" || scenario === "delete-404");
-    },
-  );
+      }),
+    );
+    if (!provider.inspectVolumeSnapshot) throw new Error("Missing snapshot inspection");
+    const expectedEngine =
+      scenario === "prior-inspection"
+        ? (await Effect.runPromise(provider.inspectVolumeSnapshot(snapshot))).engine
+        : undefined;
+    if (expectedEngine) hostname = "replacement";
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        provider.removeVolumeSnapshot(snapshot, {
+          startRuntime,
+          ...(expectedEngine === undefined ? {} : { expectedEngine }),
+        }),
+      ).pipe(Effect.result),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+    expect(deleted).toBe(
+      scenario === "during-delete" || scenario === "delete-404" || scenario === "delete-500",
+    );
+  });
 }
