@@ -537,6 +537,7 @@ describe("release orchestrator", () => {
 
     await withReleaseFixtureRoot(async (root) => {
       await writeFixtureFile(root, "dist/lando-linux-x64", "linux-x64 artifact");
+      await writeFixtureFile(root, "dist/lando-windows-arm64.exe", "windows-arm64 artifact");
 
       await withFixtureCwd(root, async () => {
         const manifest = await buildUpdateManifest({
@@ -554,11 +555,7 @@ describe("release orchestrator", () => {
         expect(decoded.channel).toBe("next");
         expect(decoded.latest).toBe("4.0.0-next.2");
         expect(decoded.minimum).toBe("4.0.0-alpha.1");
-        expect(Object.keys(decoded.binaries).sort()).toEqual(
-          CI_PLATFORMS.filter((platform) => platform.id !== "windows-arm64")
-            .map((platform) => platform.id)
-            .sort(),
-        );
+        expect(Object.keys(decoded.binaries).sort()).toEqual(CI_PLATFORMS.map(({ id }) => id).sort());
         expect(decoded.binaries["linux-x64"]).toEqual({
           url: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/lando-linux-x64",
           sha256: sha256Text("linux-x64 artifact"),
@@ -566,6 +563,11 @@ describe("release orchestrator", () => {
         });
         expect(decoded.binaries["windows-x64"].sha256).toBe("0".repeat(64));
         expect(decoded.binaries["windows-x64"].size).toBe(0);
+        expect(decoded.binaries["windows-arm64"]).toEqual({
+          url: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/lando-windows-arm64.exe",
+          sha256: sha256Text("windows-arm64 artifact"),
+          size: "windows-arm64 artifact".length,
+        });
         expect(decoded.notes).toBe("https://github.com/lando/v4-preview/releases/tag/v4.0.0-next.2");
       });
     });
