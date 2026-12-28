@@ -11,10 +11,12 @@ const launchCleanup = (temporary: string): void => {
     throw new Error("Windows did not provide its system directory.");
   }
   const powershell = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const encodedPath = Buffer.from(temporary, "utf16le").toString("base64");
   const cleanup = [
     `$p = Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue`,
     "if ($null -ne $p) { $p.WaitForExit() }",
-    `[System.IO.File]::Delete('${temporary.replaceAll("'", "''")}')`,
+    `$path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encodedPath}'))`,
+    "[System.IO.File]::Delete($path)",
   ].join("; ");
   const script = Buffer.from(cleanup, "utf16le").toString("base64");
   const application = Buffer.from(`${powershell}\0`, "utf16le");
