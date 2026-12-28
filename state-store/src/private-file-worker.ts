@@ -207,13 +207,54 @@ try {
 Write-WorkerDebugStage 'client-accepted'
 $client.NoDelay = $true
 $workerStream = $client.GetStream()
-$workerReader = [IO.StreamReader]::new($workerStream, [Text.UTF8Encoding]::new($false), $false, 1024)
+# Lines are read as raw byte chunks, not through a StreamReader: on Windows
+# x64, PowerShell 5.1 read the token line over this connection and then
+# never returned from the next StreamReader.ReadLine, although the parent
+# had written the request line before the worker accepted and its socket
+# accounting showed every byte flushed (PR #4295). Reading chunks directly
+# removes that buffered-reader layer; the TEMPORARY chunk-received stage
+# (counts only) proves whether request bytes reach this process at all.
+$workerPending = [IO.MemoryStream]::new()
+$workerChunk = [byte[]]::new(4096)
+$script:workerTotalBytes = 0
+function Read-WorkerLine {
+  while ($true) {
+    $bytes = $workerPending.ToArray()
+    $newline = [Array]::IndexOf($bytes, [byte]10)
+    if ($newline -ge 0) {
+      $lineLength = $newline
+      if ($lineLength -gt 0 -and $bytes[$lineLength - 1] -eq 13) { $lineLength -= 1 }
+      $lineBytes = [byte[]]::new($lineLength)
+      if ($lineLength -gt 0) { [Array]::Copy($bytes, 0, $lineBytes, 0, $lineLength) }
+      $rest = $bytes.Length - $newline - 1
+      $workerPending.SetLength(0)
+      $workerPending.Position = 0
+      if ($rest -gt 0) { $workerPending.Write($bytes, $newline + 1, $rest) }
+      return [Text.Encoding]::UTF8.GetString($lineBytes)
+    }
+    # A request line is one JSON frame whose longest field is a base64
+    # UTF-16 path; 256 KiB bounds a peer that never sends a newline while
+    # leaving room for the longest Windows path.
+    if ($workerPending.Length -gt 262144) { return $null }
+    $read = $workerStream.Read($workerChunk, 0, $workerChunk.Length)
+    if ($read -le 0) {
+      if ($workerPending.Length -eq 0) { return $null }
+      $tail = $workerPending.ToArray()
+      $workerPending.SetLength(0)
+      $workerPending.Position = 0
+      return [Text.Encoding]::UTF8.GetString($tail)
+    }
+    $workerPending.Write($workerChunk, 0, $read)
+    $script:workerTotalBytes += $read
+    Write-WorkerDebugStage "chunk-received bytes=$read total=$script:workerTotalBytes"
+  }
+}
 Write-WorkerDebugStage 'reader-open'
 $workerWriter = [IO.StreamWriter]::new($workerStream, [Text.UTF8Encoding]::new($false))
 $workerWriter.AutoFlush = $true
 Write-WorkerDebugStage 'writer-open'
 Write-WorkerDebugStage 'streams-open'
-$tokenLine = $workerReader.ReadLine()
+$tokenLine = Read-WorkerLine
 if ($null -eq $tokenLine -or $tokenLine -cne $expectedToken) {
   $client.Dispose()
   return
@@ -221,7 +262,7 @@ if ($null -eq $tokenLine -or $tokenLine -cne $expectedToken) {
 Write-WorkerDebugStage 'token-accepted'
 while ($true) {
   Write-WorkerDebugStage 'before-readline'
-  $line = $workerReader.ReadLine()
+  $line = Read-WorkerLine
   if ($null -eq $line) { break }
   $id = $null
   try {
@@ -431,7 +472,9 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
         while (newline >= 0) {
           const line = buffer.slice(0, newline).replace(/\r$/u, "");
           buffer = buffer.slice(newline + 1);
-          if (/^worker-script-[a-z-]+( id=[\w-]+)?( ok=(?:true|false))?$/u.test(line)) {
+          if (
+            /^worker-script-[a-z-]+( id=[\w-]+)?( ok=(?:true|false))?( bytes=\d+ total=\d+)?$/u.test(line)
+          ) {
             privateFileDebug("worker-stderr", line);
           }
           newline = buffer.indexOf("\n");

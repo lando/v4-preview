@@ -313,7 +313,7 @@ describe("private-file ACL worker lifecycle", () => {
             start: (controller) => {
               controller.enqueue(
                 encoder.encode(
-                  "worker-script-script-start\r\nnoise D:\\secret\\path\r\nworker-script-line-received id=1\r\nworker-script-response-written id=1 ok=true\r\n",
+                  "worker-script-script-start\r\nnoise D:\\secret\\path\r\nworker-script-chunk-received bytes=638 total=638\r\nworker-script-line-received id=1\r\nworker-script-response-written id=1 ok=true\r\n",
                 ),
               );
               controller.close();

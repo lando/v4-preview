@@ -71,6 +71,14 @@ describe("owner-only private file access", () => {
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
+    // Request lines are read as raw byte chunks off the socket, not through
+    // a StreamReader: PowerShell 5.1 read the token line and then never
+    // returned from the next buffered ReadLine although every request byte
+    // had been written before it accepted (PR #4295).
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "$workerStream.Read($workerChunk, 0, $workerChunk.Length)",
+    );
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.StreamReader]");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
