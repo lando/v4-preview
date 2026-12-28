@@ -17,6 +17,12 @@ interface InstallOptions extends PathInputs {
 
 /** Uninstall deletes these directories whole, so only Lando's own bin directory may hold an install. */
 const refuseLandoOwnedDirectory = Effect.fnUntraced(function* (directory: string, paths: LandoPaths) {
+  // Resolving keeps the typed case of parts that don't exist yet, as on a first install.
+  const ignoresCase = paths.platform === "darwin" || paths.platform === "win32";
+  const resolved = async (path: string) => {
+    const real = await realpathOrDeepestExisting(path);
+    return ignoresCase ? real.toLowerCase() : real;
+  };
   const owned = yield* Effect.tryPromise({
     try: async () => {
       const [target, bin, ...roots] = await Promise.all(
@@ -26,7 +32,7 @@ const refuseLandoOwnedDirectory = Effect.fnUntraced(function* (directory: string
           paths.roots.userDataRoot,
           paths.roots.userCacheRoot,
           paths.roots.userConfRoot,
-        ].map(realpathOrDeepestExisting),
+        ].map(resolved),
       );
       return target !== undefined && target !== bin && roots.some((root) => isPathWithin(root, target));
     },

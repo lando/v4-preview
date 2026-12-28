@@ -10,6 +10,8 @@ import { CORE_VERSION } from "../../src/version";
 
 const executableName = landoExecutableName(process.platform);
 
+const posix = test.skipIf(process.platform === "win32");
+
 const fixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-install-operation-"));
   const roots = { data: join(root, "data"), cache: join(root, "cache"), config: join(root, "config") };
@@ -18,7 +20,7 @@ const fixture = async () => {
   return {
     root,
     roots,
-    install: (directory?: string) =>
+    install: (directory?: string, platform: NodeJS.Platform = process.platform) =>
       Effect.runPromise(
         install({
           cwd: root,
@@ -28,6 +30,7 @@ const fixture = async () => {
             LANDO_USER_CACHE_ROOT: roots.cache,
             LANDO_USER_CONF_ROOT: roots.config,
           },
+          platform,
           executable,
           allowDowngrade: false,
           ...(directory === undefined ? {} : { directory }),
@@ -54,17 +57,20 @@ test.each(["data", "data/tools", "data/bin/nested", "cache/bin", "config/bin", "
   },
 );
 
-test.skipIf(process.platform === "win32").each(["data/bin", "alias/bin", "data-tools"])(
-  "installs in %s when asked",
-  async (directory) => {
-    await using f = await fixture();
-    await mkdir(f.roots.data);
-    await symlink(f.roots.data, join(f.root, "alias"));
-    const path = join(f.root, directory, executableName);
-    expect(await f.install(directory)).toMatchObject({ status: "installed", path });
-    expect(await Bun.file(path).exists()).toBe(true);
-  },
-);
+posix.each(["data/bin", "alias/bin", "data-tools"])("installs in %s when asked", async (directory) => {
+  await using f = await fixture();
+  await mkdir(f.roots.data);
+  await symlink(f.roots.data, join(f.root, "alias"));
+  const path = join(f.root, directory, executableName);
+  expect(await f.install(directory)).toMatchObject({ status: "installed", path });
+  expect(await Bun.file(path).exists()).toBe(true);
+});
+
+posix("ignores letter case on macOS before Lando's directories exist", async () => {
+  await using f = await fixture();
+  await expect(f.install("DATA/tools", "darwin")).rejects.toMatchObject({ _tag: "UpdatePermissionError" });
+  expect(await f.install("DATA/Bin", "darwin")).toMatchObject({ status: "installed" });
+});
 
 test("refuses a directory that would break the PATH list", async () => {
   await using f = await fixture();
