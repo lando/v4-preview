@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+[[ $(bun --version) == "$(cat ../../../.bun-version)" ]]
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+blood --frozen build traces.main --release --offline -o "$stage/traces"
+mkdir -p "$stage/native/provider/graph"
+cp reference.ts "$stage/native/provider/graph/"
+readelf -dW "$stage/traces" > "$stage/elf"
+if grep -q 'NEEDED.*libcurl' "$stage/elf"; then
+    echo "Unexpected transport dependency" >&2
+    exit 1
+fi
+cp ../../../bun.lock "$stage/source.lock"
+for package in sdk paths state-store redaction container-runtime engine; do
+    mkdir -p "$stage/$package"
+    cp -R "../../../$package/src" "../../../$package/package.json" "$stage/$package/"
+done
+cd "$stage"
+bun -e '
+    const lock = Bun.JSONC.parse(await Bun.file("source.lock").text())
+    const { effect, semver } = lock.packages
+    const dependencies = { effect: effect[0].split("@")[1], semver: semver[0].split("@")[1] }
+    await Bun.write("package.json", JSON.stringify({ private: true, dependencies }))
+    await Bun.write("bun.lock", JSON.stringify({
+        lockfileVersion: lock.lockfileVersion, configVersion: lock.configVersion,
+        workspaces: { "": { dependencies } }, packages: { effect, semver },
+    }))
+'
+bun install --ignore-scripts --frozen-lockfile --offline
+mkdir -p node_modules/@lando
+for package in sdk paths state-store redaction container-runtime; do
+    ln -s "../../$package" "node_modules/@lando/$package"
+done
+bun --no-install native/provider/graph/reference.ts "$stage/traces"

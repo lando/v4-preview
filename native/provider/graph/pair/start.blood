@@ -1,0 +1,125 @@
+namespace pair
+
+@derive(Copy, Eq, Show)
+pub enum Gate { Started, Healthy, Completed }
+@derive(Copy)
+pub struct Plan { priv consumer: bool, priv gate: Gate, priv required: bool }
+
+// Input is the already selected Start closure, in dependency order.
+pub fn lower(selected: Vec<str>, dependency: str, condition: str, required: bool) -> Option<Plan> {
+    if selected.is_empty() || selected[0] != "db" || selected.len() > 2 ||
+        (selected.len() == 2 && selected[1] != "web") || dependency != "db" { return .None }
+    let gate: Gate = match condition {
+        "service_started" => .Started,
+        "service_healthy" => .Healthy,
+        "service_completed_successfully" => .Completed,
+        _ => return .None,
+    }
+    .Some(Plan { consumer: selected.len() == 2, gate, required })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Service { Db, Web }
+@derive(Copy, Eq, Show)
+pub enum Cause { Cancelled, LostReply, Replaced, StaleRun, WrongService }
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Settled,
+    Blocked { gate: Gate, exitCode: u8 },
+    Interrupted { cause: Cause },
+    Unconfirmed { service: Service, cause: Cause },
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step { StartDb, VerifyDb, Health, Exit, StartWeb, VerifyWeb }
+@derive(Copy, Eq, Show)
+pub enum Fault { None, Before(Step), During { step: Step, cause: Cause } }
+
+pub struct Report {
+    pub outcome: Outcome
+    pub attempted: Vec<str>
+    pub confirmed: Vec<str>
+    pub checks: Vec<str>
+}
+
+@derive(Copy, Eq)
+struct Receipt { realm: u64, service: Service, run: u64 }
+
+struct Peer {
+    db: Option<Receipt> = .None
+    web: Option<Receipt> = .None
+    realm: u64
+    pending: Option<Service> = .None
+    attempted: Vec<str> = []
+    confirmed: Vec<str> = []
+    checks: Vec<str> = []
+    fault: Fault
+}
+
+fn before(peer: Peer, step: Step) fails { Cause } {
+    if peer.fault == .Before(step) { fail .Cancelled }
+}
+
+// Verification and readiness must refer to the same acknowledged run.
+fn observe(peer: Peer, step: Step, expected: Receipt) fails { Cause } {
+    let row = if expected.service == .Db { peer.db } else { peer.web }
+    let actual = row ?? fail .StaleRun
+    if peer.fault is .During { step: at, cause } {
+        if at == step {
+            match cause {
+                .Replaced => actual.realm = std.sync.next_unique_id(),
+                .StaleRun => actual.run = std.sync.next_unique_id(),
+                .WrongService => actual.service = if expected.service == .Db { .Web } else { .Db },
+                .Cancelled => fail .Cancelled,
+                .LostReply => fail .LostReply,
+            }
+        }
+    }
+    if actual.realm != expected.realm { fail .Replaced }
+    if actual.service != expected.service { fail .WrongService }
+    if actual.run != expected.run { fail .StaleRun }
+}
+
+fn start(mut peer: Peer, service: Service) -> Receipt fails { Cause } {
+    let name = if service == .Db { "db" } else { "web" }
+    let write: Step = if service == .Db { .StartDb } else { .StartWeb }
+    let verify: Step = if service == .Db { .VerifyDb } else { .VerifyWeb }
+    before(peer, write)?
+    peer.pending = .Some(service)
+    peer.attempted.push(name.clone())
+    let receipt = Receipt { realm: peer.realm, service, run: std.sync.next_unique_id() }
+    if service == .Db { peer.db = .Some(receipt) } else { peer.web = .Some(receipt) }
+    observe(peer, write, receipt)?
+    before(peer, verify)?
+    observe(peer, verify, receipt)?
+    peer.confirmed.push(name)
+    peer.pending = .None
+    receipt
+}
+
+fn schedule(mut peer: Peer, plan: Plan, exitCode: u8) -> Outcome fails { Cause } {
+    let db = start(mut peer, .Db)?
+    if !plan.consumer { return .Settled }
+    if plan.gate != .Started {
+        let step: Step = if plan.gate == .Healthy { .Health } else { .Exit }
+        before(peer, step)?
+        peer.checks.push(if step == .Health { "health" } else { "exit" })
+        observe(peer, step, db)?
+        if plan.required && exitCode != 0 { return .Blocked { gate: plan.gate, exitCode } }
+    }
+    let _ = start(mut peer, .Web)?
+    .Settled
+}
+
+// Each invocation owns a new synthetic pair. No endpoint or caller-provided adapter.
+pub fn simulate(plan: Plan, exitCode: u8, fault: Fault) -> Report {
+    let peer = Peer { realm: std.sync.next_unique_id(), fault }
+    let outcome: Outcome = match try schedule(mut peer, plan, exitCode) {
+        .Ok(done) => done,
+        .Err(reason) => match peer.pending {
+            .None => .Interrupted { cause: reason },
+            .Some(service) => .Unconfirmed { service, cause: reason },
+        },
+    }
+    Report { outcome, attempted: peer.attempted, confirmed: peer.confirmed, checks: peer.checks }
+}

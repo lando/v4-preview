@@ -1,0 +1,53 @@
+namespace handoff
+
+fn fixture(web: bool) -> disposable.App {
+    let gate: disposable.Gate = if web { .Completed } else { .Running }
+    let steps: Vec<disposable.Service> = [
+        disposable.Service { name: "db", fingerprint: db_key(), gate },
+    ]
+    if web {
+        steps.push(disposable.Service {
+            name: "web", fingerprint: web_key(), gate: .Running, dependencies: ["db"],
+        })
+    }
+    disposable.App { id: "demo", root: "/synthetic", services: steps }
+}
+
+test "selected projection runs through both closed synthetic models" {
+    for web in [false, true] {
+        let app = fixture(web)
+        let plan = admit(app) ?? fail disposable.Failure.InvalidPlan
+        let memory = disposable.memory()
+        let session = disposable.open(mut memory, app)?
+        app.services[0].name = "changed"
+        let trace = pair.simulate(plan, 0, .None)
+        let result = disposable.execute(mut memory, mut session, .Start, .Proceed)
+        assert result.failure == .None && trace.outcome == .Settled
+        assert result.changed == (if web { 2u64 } else { 1u64 })
+        assert std.json.encode(result.attempts) == std.json.encode(trace.confirmed)
+        assert trace.checks.is_empty() == !web
+        disposable.dispose(mut memory, session)?
+    }
+}
+
+test "detached projection must exactly match the selected fixture" {
+    let db = fixture(false)
+    db.services[0].gate = .Completed
+    assert admit(db) is .None
+    for i in 0..10 {
+        let invalid = fixture(true)
+        match i {
+            0 => invalid.id = "other",
+            1 => invalid.root = "/other",
+            2 => invalid.services[0].gate = .Running,
+            3 => invalid.services[1].gate = .Healthy,
+            4 => invalid.services[0].fingerprint = web_key(),
+            5 => invalid.services[1].fingerprint = db_key(),
+            6 => invalid.services[0].dependencies = ["web"],
+            7 => invalid.services[1].dependencies = [],
+            8 => invalid.services[1].dependencies = ["db", "db"],
+            _ => invalid.services[1].name = "other",
+        }
+        assert admit(invalid) is .None
+    }
+}

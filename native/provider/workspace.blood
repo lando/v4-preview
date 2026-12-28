@@ -1,1 +1,1 @@
-Workspace { toolchain: "0.0.26", members: ["lib", "probe", "fixture", "disposable", "schedule"] }
+Workspace { toolchain: "0.0.26", members: ["lib", "probe", "fixture", "disposable", "schedule", "graph/pair", "graph/traces", "graph/handoff"] }

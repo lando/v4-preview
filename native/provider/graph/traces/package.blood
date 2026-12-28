@@ -1,0 +1,6 @@
+Package {
+    name: "traces"
+    entry: "traces.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "pair" }]
+}

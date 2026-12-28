@@ -1,0 +1,66 @@
+namespace pair
+
+@derive(Copy, Eq, Show)
+enum Failure { Invalid }
+
+test "lowering only admits a dependency-closed selection and known condition" {
+    assert lower([], "db", "service_started", true) is .None
+    let invalid: Vec<Vec<str>> = [["web"], ["web", "db"], ["db", "db"], ["db", "other"], ["db", "web", "extra"]]
+    for names in invalid {
+        assert lower(names, "db", "service_started", true) is .None
+    }
+    assert lower(["db", "web"], "web", "service_started", true) is .None
+    assert lower(["db", "web"], "db", "other", true) is .None
+}
+
+test "web waits for the selected edge while db alone never probes" {
+    for edge in ["service_healthy", "service_completed_successfully"] {
+        let only = lower(["db"], "db", edge, true) ?? fail Failure.Invalid
+        let single = simulate(only, 7, .Before(.StartWeb))
+        assert single.outcome == .Settled && single.checks.is_empty()
+        assert std.json.encode(single.confirmed) == r#"["db"]"#
+        let both = lower(["db", "web"], "db", edge, true) ?? fail Failure.Invalid
+        let blocked = simulate(both, 7, .Before(.StartWeb))
+        assert blocked.outcome == Outcome.Blocked { gate: both.gate, exitCode: 7 }
+        assert blocked.checks.len() == 1 && blocked.attempted.len() == 1
+        assert std.json.encode(blocked.confirmed) == r#"["db"]"#
+        let optional = lower(["db", "web"], "db", edge, false) ?? fail Failure.Invalid
+        let success = simulate(optional, 7, .None)
+        assert success.outcome == .Settled
+        assert std.json.encode(success.confirmed) == r#"["db","web"]"#
+    }
+}
+
+test "cancellation before dispatch or confirmation preserves the confirmed prefix" {
+    let plan = lower(["db", "web"], "db", "service_healthy", true) ?? fail Failure.Invalid
+    for step in [Step.StartDb, Step.VerifyDb, Step.Health, Step.StartWeb, Step.VerifyWeb] {
+        let r = simulate(plan, 0, .Before(step))
+        let expected: Outcome = match step {
+            .VerifyDb => .Unconfirmed { service: .Db, cause: .Cancelled },
+            .VerifyWeb => .Unconfirmed { service: .Web, cause: .Cancelled },
+            _ => .Interrupted { cause: .Cancelled },
+        }
+        assert r.outcome == expected
+        assert r.confirmed.len() == (if step == .StartDb || step == .VerifyDb { 0u64 } else { 1u64 })
+        let attempts = match step { .StartDb => 0u64, .VerifyWeb => 2, _ => 1 }
+        assert r.attempted.len() == attempts
+    }
+}
+
+test "ambiguous start never retries and invalid gate evidence cannot satisfy even optional edges" {
+    for step in [Step.StartDb, Step.VerifyDb, Step.Health, Step.Exit, Step.StartWeb, Step.VerifyWeb] {
+        let edge = if step == .Exit { "service_completed_successfully" } else { "service_healthy" }
+        let plan = lower(["db", "web"], "db", edge, false) ?? fail Failure.Invalid
+        for cause in [Cause.Cancelled, Cause.LostReply, Cause.Replaced, Cause.StaleRun, Cause.WrongService] {
+            let r = simulate(plan, 0, .During { step, cause })
+            let expected: Outcome = match step {
+                .StartDb | .VerifyDb => .Unconfirmed { service: .Db, cause },
+                .Health | .Exit => .Interrupted { cause },
+                _ => .Unconfirmed { service: .Web, cause },
+            }
+            assert r.outcome == expected
+            assert r.confirmed.len() == (if step == .StartDb || step == .VerifyDb { 0u64 } else { 1u64 })
+            assert r.attempted.len() == (if step == .StartWeb || step == .VerifyWeb { 2u64 } else { 1u64 })
+        }
+    }
+}

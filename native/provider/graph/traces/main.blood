@@ -1,0 +1,44 @@
+namespace traces
+
+@derive(std.Json)
+struct Row { selected: Vec<str>, attempted: Vec<str>, checks: Vec<str>, blocked: Vec<str>, cancelled: bool = false }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let rows = Vec.new<Row>()
+    for web in [false, true] {
+        let selected: Vec<str> = if web { ["db", "web"] } else { ["db"] }
+        for condition in ["service_started", "service_healthy", "service_completed_successfully"] {
+            for required in [true, false] {
+                let plan = pair.lower(selected, "db", condition, required) ?? return 1
+                for code in [0u8, 7u8] {
+                    let result = pair.simulate(plan, code, .None)
+                    let blocked = Vec.new<str>()
+                    match result.outcome {
+                        .Blocked { gate, exitCode } => {
+                            if exitCode != code { return 1 }
+                            blocked.push(match gate {
+                                .Healthy => "db:healthy", .Completed => "db:completed", .Started => return 1,
+                            })
+                        },
+                        .Settled => {},
+                        _ => return 1,
+                    }
+                    rows.push(Row {
+                        selected: selected.clone(), attempted: result.attempted, checks: result.checks, blocked,
+                    })
+                }
+                if web && condition != "service_started" {
+                    let step: pair.Step = if condition == "service_healthy" { .Health } else { .Exit }
+                    let result = pair.simulate(plan, 0, .During { step, cause: .Cancelled })
+                    if result.outcome != (pair.Outcome.Interrupted { cause: .Cancelled }) { return 1 }
+                    rows.push(Row {
+                        selected: selected.clone(), attempted: result.attempted, checks: result.checks,
+                        blocked: [], cancelled: true,
+                    })
+                }
+            }
+        }
+    }
+    std.sys.Stdio.write_out_no_sigpipe("${std.json.encode(rows)}\n") ?? return 1
+    0
+}

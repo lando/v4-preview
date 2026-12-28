@@ -1,0 +1,21 @@
+namespace handoff
+
+// Only a projection of the selected fixture. The app owner retains the full
+// request evidence. Fingerprints are comparison data, never authority.
+fn db_key() -> str { "v5:b5ce9185a64e75c7c688ebe4939717285cf8776c3f10d34e499f9a5eb9f178c4" }
+fn web_key() -> str { "v5:c1ded333c3c84a8d061549108b139bbb5c6076645f407529907869bdf806ddc8" }
+
+pub fn admit(app: disposable.App) -> Option<pair.Plan> {
+    if app.id != "demo" || app.root != "/synthetic" || app.services.is_empty() ||
+        app.services.len() > 2 { return .None }
+    let db = app.services[0]
+    if db.name != "db" || db.fingerprint != db_key() || !db.dependencies.is_empty() { return .None }
+    if app.services.len() == 1 {
+        if db.gate != .Running { return .None }
+        return pair.lower(["db"], "db", "service_started", true)
+    }
+    let web = app.services[1]
+    if db.gate != .Completed || web.name != "web" || web.fingerprint != web_key() ||
+        web.gate != .Running || web.dependencies.len() != 1 || web.dependencies[0] != "db" { return .None }
+    pair.lower(["db", "web"], "db", "service_completed_successfully", true)
+}

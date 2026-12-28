@@ -1,0 +1,5 @@
+Package {
+    name: "handoff"
+    caps: []
+    deps: [Dep { name: "disposable" }, Dep { name: "pair" }]
+}
