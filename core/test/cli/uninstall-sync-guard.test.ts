@@ -505,7 +505,7 @@ describe("uninstall purge sync guard", () => {
     ]) {
       const fixture = await withRuntime("ordinary");
       try {
-        const plans = join(fixture.data, "plugins", "@lando", "provider-lando", "applied-plans");
+        const plans = join(fixture.data, "plugin-state", "@lando", "provider-lando", "applied-plans");
         mkdirSync(plans, { recursive: true });
         writeFileSync(join(plans, "app.json"), body);
         let failure: unknown;
@@ -530,7 +530,7 @@ describe("uninstall purge sync guard", () => {
       const fixture = await withRuntime("ordinary");
       try {
         const [plugin, namespace, filename] = coordinate;
-        const dir = join(fixture.data, "plugins", "@lando", plugin, namespace);
+        const dir = join(fixture.data, "plugin-state", "@lando", plugin, namespace);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, filename), JSON.stringify({ version, data: null }));
         const result = await fixture.run().catch((cause: unknown) => cause);
@@ -547,7 +547,7 @@ describe("uninstall purge sync guard", () => {
     for (const body of [JSON.stringify({ version: 1, data: { sessions: [{}] } }), "{bad-json"]) {
       const fixture = await withRuntime("ordinary");
       try {
-        const sessions = join(fixture.data, "plugins", "@lando", "file-sync-mutagen", "sessions");
+        const sessions = join(fixture.data, "plugin-state", "@lando", "file-sync-mutagen", "sessions");
         mkdirSync(sessions, { recursive: true });
         writeFileSync(join(sessions, "mutagen.json"), body);
         let failure: unknown;
@@ -561,6 +561,23 @@ describe("uninstall purge sync guard", () => {
       } finally {
         rmSync(fixture.root, { recursive: true, force: true });
       }
+    }
+  });
+
+  test("preserves runtime when pre-upgrade legacy state under plugins/ still holds active Mutagen sessions", async () => {
+    const fixture = await withRuntime("ordinary");
+    try {
+      const legacySessions = join(fixture.data, "plugins", "@lando", "file-sync-mutagen", "sessions");
+      mkdirSync(legacySessions, { recursive: true });
+      writeFileSync(
+        join(legacySessions, "mutagen.json"),
+        JSON.stringify({ version: 1, data: { sessions: [{}] } }),
+      );
+      const result = await fixture.run().catch((cause: unknown) => cause);
+      expect(String(result)).toContain("durable Mutagen");
+      expect(fixture.calls.some(destructive)).toBe(false);
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
     }
   });
 

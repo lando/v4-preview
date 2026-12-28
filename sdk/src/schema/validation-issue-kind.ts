@@ -79,8 +79,9 @@ export const schemaIssueKind = (
       if (issue.ast._tag !== "Literal" && issue.ast._tag !== "Enum") return "type";
       if (actual === undefined) return undefined;
       return acceptsKind(issue.ast, actual.input) ? "value" : "type";
-    case "Filter":
     case "InvalidValue":
+      return issue.annotations?.["lando/issue-kind"] === "key-name" ? "key-name" : "value";
+    case "Filter":
     case "Forbidden":
     case "OneOf":
       return "value";

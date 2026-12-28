@@ -1,8 +1,11 @@
+import type { Dirent } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { landofileLayerPaths } from "@lando/landofile/layers";
 import { ConfigTranslateError, causeMessage } from "@lando/sdk/errors";
 import { PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { sourceLayerForSourcePath } from "./app-config-translate-document-set.ts";
 
 const WINDOWS_ABSOLUTE_PATH = /^[A-Za-z]:[\\/]/u;
 
@@ -91,18 +94,26 @@ export const mediaTypeForSourcePath = (path: string): string =>
 const isConfigSourceExtension = (name: string): boolean =>
   Object.hasOwn(CONFIG_SOURCE_MEDIA_TYPES, extname(name).toLowerCase());
 
-export const discoverSourceFiles = (
-  appRoot: string,
-): Effect.Effect<ReadonlyArray<PortablePath>, ConfigTranslateError> =>
+export const discoverSourceFiles = (appRoot: string) =>
   Effect.tryPromise({
     try: async () => {
       const files: PortablePath[] = [];
       const rootReal = await realpath(appRoot);
-      const visit = async (dir: string): Promise<void> => {
-        for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const rootEntries = await readdir(appRoot, { withFileTypes: true });
+      const rootNames = new Set(rootEntries.map(({ name }) => name.toLowerCase()));
+      // The bounded document set can omit a layer that will still affect the app.
+      const canonicalOnly =
+        landofileLayerPaths(appRoot).every(
+          ({ layer, yamlPath, typescriptPath }) =>
+            !rootNames.has(basename(typescriptPath)) &&
+            rootNames.has(basename(yamlPath)) === (layer === "canonical"),
+        ) && ![...rootNames].some((name) => sourceLayerForSourcePath(name) === "recipe");
+      const visit = async (dir: string, entries: readonly Dirent[]): Promise<void> => {
+        for (const entry of entries) {
           const absolute = join(dir, entry.name);
           if (entry.isDirectory()) {
-            if (!DISCOVERY_PRUNED_DIRECTORIES.has(entry.name)) await visit(absolute);
+            if (!DISCOVERY_PRUNED_DIRECTORIES.has(entry.name))
+              await visit(absolute, await readdir(absolute, { withFileTypes: true }));
             continue;
           }
           if (
@@ -114,8 +125,8 @@ export const discoverSourceFiles = (
           }
         }
       };
-      await visit(appRoot);
-      return files.sort();
+      await visit(appRoot, rootEntries);
+      return { files: files.sort(), canonicalOnly };
     },
     catch: (cause) =>
       new ConfigTranslateError({

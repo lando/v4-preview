@@ -7,7 +7,7 @@ import { PathsService, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
-import { appConfigSet } from "../../src/operations/app-config-write.ts";
+import { type AppConfigSetOptions, appConfigSet } from "../../src/operations/app-config-write.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -18,9 +18,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const set = (key: string, value: string) =>
+const set = (key: string, value: string, type?: AppConfigSetOptions["type"]) =>
   Effect.runPromise(
-    appConfigSet({ cwd: root, key, value }).pipe(
+    appConfigSet({ cwd: root, key, value, ...(type === undefined ? {} : { type }) }).pipe(
       Effect.provideService(
         StateStore,
         makeStateStore({
@@ -77,11 +77,45 @@ describe("app:config:set on ini", () => {
         issues: [
           expect.objectContaining({
             path: ["services", "appserver", "ini", "date"],
-            message: expect.stringContaining(`'services.<service>.ini["date.timezone"]'`),
+            message: expect.stringMatching(/'services\.<service>\.ini\["date\.timezone"\]'.*--local/),
           }),
         ],
       },
     });
     expect(await readFile(join(root, ".lando.yml"), "utf8")).toBe(before);
   });
+});
+
+test.each([
+  { field: "ini", name: "9bad", raw: "5" },
+  { field: "ini", name: "9bad", raw: "5", type: "number" },
+  { field: "cnf", name: "9bad", raw: '{"9bad":5}', type: "json", wholeMap: true },
+  { field: "conf", name: "9bad", raw: '{"9bad":5}', wholeMap: true },
+  { field: "environment", name: "A=B", raw: "5", fix: "Rename the key without =" },
+] as const)("set explains the invalid $field name at its child path", async (entry) => {
+  const { field, name, raw } = entry;
+  const before = await readFile(join(root, ".lando.yml"), "utf8");
+  const map = `services.appserver.${field}`;
+  const key = "wholeMap" in entry ? map : `${map}[${JSON.stringify(name)}]`;
+
+  const result = await set(key, raw, "type" in entry ? entry.type : undefined);
+
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileWriteValidationError",
+      issues: [{ kind: "key-name", path: ["services", "appserver", field, name] }],
+    },
+  });
+  if (result._tag === "Failure" && result.failure._tag === "LandofileWriteValidationError") {
+    const [issue] = result.failure.issues;
+    expect(issue?.message).toBeDefined();
+    expect(
+      result.failure.remediation.startsWith(`\`${map}[${JSON.stringify(name)}]\`: ${issue?.message} `),
+    ).toBe(true);
+    if ("fix" in entry) expect(result.failure.remediation).toContain(entry.fix);
+    expect(result.failure.remediation).not.toContain(" takes ");
+    expect(result.failure.remediation).not.toContain("--type");
+  }
+  expect(await readFile(join(root, ".lando.yml"), "utf8")).toBe(before);
 });

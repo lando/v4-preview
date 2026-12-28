@@ -4,6 +4,7 @@ import { dirname, relative, resolve } from "node:path";
 
 import { PluginManifestError, isErrnoCode } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
+import { migrateLegacyPluginStateAtPluginsRoot } from "@lando/state-store/plugin";
 import { Effect } from "effect";
 
 import { mutateInstalledPluginRegistry } from "../plugins/installed-registry.ts";
@@ -91,6 +92,7 @@ const safeRollback = async (label: string, op: () => Promise<void>): Promise<voi
 };
 
 const prepareRegistryEntry = async (
+  pluginsRoot: string,
   pluginName: string,
   registryEntry: string,
 ): Promise<{ readonly previousSymlinkTarget?: string }> => {
@@ -99,7 +101,11 @@ const prepareRegistryEntry = async (
     throw cause;
   });
   if (stats !== undefined) {
-    if (!stats.isSymbolicLink()) throw new PluginLinkConflictCauseError(pluginName, registryEntry);
+    if (!stats.isSymbolicLink()) {
+      const migrated = await migrateLegacyPluginStateAtPluginsRoot(pluginsRoot, pluginName);
+      if (migrated === "migrated") return {};
+      throw new PluginLinkConflictCauseError(pluginName, registryEntry);
+    }
     return { previousSymlinkTarget: await readlink(registryEntry) };
   }
   return {};
@@ -138,7 +144,7 @@ export const applyPluginLink = async (
       },
       (commit) =>
         Effect.promise(async () => {
-          const prepared = await prepareRegistryEntry(pluginName, registryEntry);
+          const prepared = await prepareRegistryEntry(pluginsRoot, pluginName, registryEntry);
           await mkdir(dirname(registryEntry), { recursive: true, mode: 0o755 });
           await replaceRegistrySymlink(registryEntry, linkedPath);
           try {

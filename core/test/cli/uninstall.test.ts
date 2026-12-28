@@ -1237,7 +1237,7 @@ describe("meta:uninstall", () => {
       mkdirSync(userCacheRoot, { recursive: true });
       const userConfRoot = join(root, "conf");
       mkdirSync(userConfRoot, { recursive: true });
-      const plansDir = join(userDataRoot, "plugins", "@lando", "provider-lando", "applied-plans");
+      const plansDir = join(userDataRoot, "plugin-state", "@lando", "provider-lando", "applied-plans");
       mkdirSync(plansDir, { recursive: true });
       writeFileSync(
         join(plansDir, "global.json"),

@@ -1,14 +1,6 @@
 import type { RecipeSource } from "@lando/sdk/schema";
 import { defaultRoutes } from "../source-web.ts";
 
-// Keep DJANGO_SETTINGS_MODULE out of the container environment so manage.py,
-// pytest.ini / pyproject.toml, and config/celery.py select the settings module
-// instead of shadowing non-`config` projects or dedicated test settings.
-const environment = {
-  DATABASE_URL: "{{ services.database.connectionUrl }}",
-  REDIS_URL: "{{ services.cache.connectionUrl }}",
-} as const;
-
 export const source = {
   id: "django",
   title: "Django",
@@ -35,7 +27,11 @@ export const source = {
         type: "python:3.12",
         framework: "django",
         port: 8000,
-        environment,
+        // Leave DJANGO_SETTINGS_MODULE to manage.py, pytest and config/celery.py.
+        environment: {
+          DATABASE_URL: "{{ services.database.connectionUrl }}",
+          REDIS_URL: "{{ services.cache.connectionUrl }}",
+        },
         depends_on: ["cache"],
         routes: defaultRoutes,
       },
@@ -62,13 +58,9 @@ export const source = {
       config: {
         services: {
           worker: {
-            type: "python:3.12",
-            framework: "django",
+            from: "web",
             command: "celery -A config worker --loglevel=info",
-            endpoints: [],
             restart: "unless-stopped",
-            environment,
-            depends_on: ["cache"],
           },
         },
       },
@@ -78,10 +70,6 @@ export const source = {
       config: {
         services: { web: { depends_on: ["database", "cache"] }, database: { type: "postgres" } },
       },
-    },
-    {
-      when: '{{ and(recipe.celery, eq(recipe.database, "postgres")) }}',
-      config: { services: { worker: { depends_on: ["database", "cache"] } } },
     },
     {
       when: '{{ eq(recipe.database, "sqlite") }}',
@@ -94,10 +82,6 @@ export const source = {
           },
         },
       },
-    },
-    {
-      when: '{{ and(recipe.celery, eq(recipe.database, "sqlite")) }}',
-      config: { services: { worker: { environment: { DATABASE_URL: "sqlite:////app/db.sqlite3" } } } },
     },
   ],
   messages: [

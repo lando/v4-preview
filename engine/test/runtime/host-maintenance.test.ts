@@ -51,7 +51,10 @@ describe("teardownHostMaintainers", () => {
         yield* teardownHostMaintainers(registry, { paths, platform: "linux", ...storage });
       }).pipe(Effect.provide(makeHostMaintenanceRegistryLayer(modules))),
     );
-    expect(opened).toEqual(["/r/plugins/@lando/a/receipt.json", "/r/plugins/@lando/b/receipt.json"]);
+    expect(opened).toEqual([
+      "/r/plugin-state/@lando/a/receipt.json",
+      "/r/plugin-state/@lando/b/receipt.json",
+    ]);
   });
   test("skips maintainers without teardown and reports what stopped", async () => {
     const calls: string[] = [];

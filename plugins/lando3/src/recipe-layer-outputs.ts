@@ -22,17 +22,20 @@ interface RecipeLayerOutputPlan {
   readonly outputs: ReadonlyArray<ConfigTranslateOutput>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly required: ReadonlyArray<LandofileLayer>;
+  readonly layers: readonly V4Wire[];
 }
+
+type RecipeLayers = Pick<LoweredRecipes, "prefixes" | "diagnostics">;
 
 export const recipeLayerOutputs: (
   folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
+  lowered: RecipeLayers,
   names: ReadonlyArray<ConfigTranslateOutput>,
   established?: ReadonlyArray<EstablishedLayer>,
   authored?: ReadonlyArray<LoweredServicePrefix>,
 ) => Effect.Effect<RecipeLayerOutputPlan, ConfigTranslateError> = Effect.fnUntraced(function* (
   folded: ReadonlyArray<LegacyPrefixView>,
-  lowered: LoweredRecipes,
+  lowered: RecipeLayers,
   names: ReadonlyArray<ConfigTranslateOutput>,
   established: ReadonlyArray<EstablishedLayer> = [],
   authored: ReadonlyArray<LoweredServicePrefix> = [],
@@ -121,5 +124,6 @@ export const recipeLayerOutputs: (
     outputs,
     diagnostics: dedupeDiagnostics([...lowered.diagnostics, ...orderOverrides]),
     required: [...new Set(outputs.map(({ targetLayer }) => targetLayer))],
+    layers: replayed.map(({ fragment }) => fragment),
   };
 });

@@ -4,7 +4,7 @@ import { EventError, PluginLoadError } from "@lando/sdk/errors";
 import type { LandoEvent } from "@lando/sdk/events";
 import { LandoEvent as LandoEventSchema } from "@lando/sdk/events";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
-import { AbsolutePath, type NotifyConfig, type PluginManifest } from "@lando/sdk/schema";
+import type { NotifyConfig, PluginManifest } from "@lando/sdk/schema";
 import {
   ConfigService,
   EventService,
@@ -15,6 +15,7 @@ import {
   type RegisteredCommand,
   StateStore,
 } from "@lando/sdk/services";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { type Context, Effect, Layer, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -163,9 +164,7 @@ export const layer = (
       const index = yield* closure.close({ builtIns });
       const handlers = new Map<IndexedSubscriber, Effect.Effect<RuntimeSubscriberHandler, PluginLoadError>>();
       for (const subscriber of index.subscribers) {
-        const pluginStateRoot = yield* Schema.decodeUnknownEffect(AbsolutePath)(
-          paths.pluginStateDir(subscriber.pluginName),
-        );
+        const pluginStateRoot = yield* preparePluginStateRoot(paths, subscriber.pluginName);
         const context = makeLandoPluginContext({
           id: subscriber.pluginName,
           managedFileService: managedFiles,

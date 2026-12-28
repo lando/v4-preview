@@ -97,6 +97,7 @@ import {
   logSignalFromInput,
   logTimestampsFromInput,
   redactLogLineStreams,
+  validateConfigInput,
 } from "./shared";
 
 export const globalPolicyOptionsFromInput = (input: unknown) => {
@@ -125,6 +126,7 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
   withMaskedSelection<GlobalConfigResult>({
     ...builtInMeta("meta:global:config"),
     resultSchema: GlobalConfigResultSchema,
+    validateInput: (input) => validateConfigInput("meta:global:config", input),
     redactionTokens: configRedactionTokens,
     run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
     render: (result) => presentGlobalConfigResult(result),

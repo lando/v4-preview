@@ -127,6 +127,9 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       verify,
     );
   return {
+    listRoots: Effect.map(bucket.get, (stored) =>
+      [...new Set((stored ?? []).map(({ canonicalRoot }) => canonicalRoot))].sort(),
+    ),
     /** What a new review of the project takes the place of. */
     replaceable: (canonicalRoot: string) =>
       Effect.map(bucket.get, (stored) =>

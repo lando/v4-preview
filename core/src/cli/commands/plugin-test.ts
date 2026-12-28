@@ -64,6 +64,7 @@ export const pluginTest = Effect.fn("PluginTest.test")(function* (options: Plugi
     timestamp: DateTime.formatIso(yield* DateTime.now),
   });
   const result = yield* bunSelfRun({
+    blockOnPostEventFailure: true,
     argv,
     cwd: pluginRoot,
     verb: "test",

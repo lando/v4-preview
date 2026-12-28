@@ -150,6 +150,7 @@ const buildPlugin = Effect.fn("PluginBuild.build")(function* (options: PluginBui
     timestamp: DateTime.formatIso(yield* DateTime.now),
   });
   const build = yield* bunSelfRun({
+    blockOnPostEventFailure: true,
     argv: buildArgv,
     cwd: pluginRoot,
     verb: "build",
@@ -184,6 +185,7 @@ const buildPlugin = Effect.fn("PluginBuild.build")(function* (options: PluginBui
             }),
           );
           return yield* bunSelfRun({
+            blockOnPostEventFailure: true,
             argv: [...typescriptArgv, "--project", configName],
             cwd: pluginRoot,
             verb: "build",
