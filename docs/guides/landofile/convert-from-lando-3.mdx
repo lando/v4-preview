@@ -153,14 +153,16 @@ A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any
 
 A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, `composer` lists global Composer packages for the PHP service, and `cache` adds a cache service. In Laravel and Symfony, `cache: redis` turns on the recipe's `redis` option, which also adds PHP's Redis extension. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
 
-Settings you left out keep what Lando 3 ran, not what a new Lando 4 app would use. `recipe: laravel` stays on PHP 8.3 and serves the app root, where `lando init` would pick PHP 8.5 and `public`. When Lando 4 doesn't have the old version, conversion stays on the same software and picks a version Lando 4 has. One `needs-review` note lists every change and names the setting to edit:
+Settings you left out keep what Lando 3 ran, not what a new Lando 4 app would use. `recipe: laravel` stays on PHP 8.3 and serves the app root, where `lando init` would pick PHP 8.5 and `public`. When Lando 4 doesn't have the old version, conversion stays on the same software and moves to the next version up that the recipe offers. `recipe: lamp` ran PHP 7.4 and MySQL 5.7 in Lando 3, so it converts to PHP 8.1 and MySQL 8.0. If nothing higher exists, you get the newest one. One `needs-review` note lists every change and names the setting to edit:
 
 ```text
-Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.5 and MySQL 5.7 to 8.0.
-Next: Export the database with Lando 3 before you start this app in Lando 4. To use a different version, change recipe.options.php or recipe.options.database.
+Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.1 and MySQL 5.7 to 8.0.
+Next: Check that the app supports PHP 8.1. Export the database with Lando 3 before you start this app in Lando 4. To use a different version, change recipe.options.php or recipe.options.database.
 ```
 
-A database named without a version, such as `database: mariadb`, follows the same rule. If the recipe has no option for that database, conversion sets the `type` of the `database` service instead. A version you wrote yourself isn't changed: if Lando 4 doesn't have it, conversion stops and says so.
+A version you wrote yourself follows the same rule, and so does a database named without one, such as `database: mariadb`. `php: "7.2"` under `config` becomes PHP 8.1, in the same note. If the recipe has no option for that database, conversion sets the `type` of the `database` service instead.
+
+A newer version can change how your app and its data behave. Export the database with Lando 3 before the first start, as the note says, and test the app before you rely on it.
 
 A database keeps its old login too, so your app's own settings still work. In a recipe app, the user, password, and database are all the recipe's name: `lamp`, `lamp`, and `lamp`. Without a recipe, they are what Lando 3 used for that type, such as `mysql`, `mysql`, and `database`. Conversion writes them under `services.<name>.creds`, and anything you set yourself wins. A Lando 4 file below keeps its own login.
 
@@ -189,9 +191,9 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 
 A `mean` app with a `command` but no `build` still runs `npm install` first, with a `generated` note.
 
-Any other value the Lando 4 option doesn't accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
+Any other value the Lando 4 option doesn't accept, such as a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
 
-Composer version settings follow the choices available in Lando 4. `composer_version: 2-latest` becomes `"2"`. A supported exact pin stays pinned; a pin Lando 4 can't use, such as `2.0.7` or the `2.2` line, becomes `"2"` with a `needs-review` diagnostic. Check that diagnostic before starting the app. Composer 1 produces `unsupported` and blocks `--write`.
+Composer version settings follow the choices available in Lando 4. `composer_version: 2-latest` becomes `"2"`. A supported exact pin stays pinned; a pin Lando 4 can't use, such as `2.0.7` or the `2.2` line, becomes `"2"` with a `needs-review` diagnostic. Composer 1 becomes `"2"` the same way, because Lando 4 has no Composer 1. Check that diagnostic before starting the app: plugins and scripts written for Composer 1 may need an update. Any other major Lando 4 doesn't have is `unsupported` and blocks `--write`.
 
 Conversion uses `recipe.options.composer` when the recipe offers it, and the PHP service's `composer.version` otherwise. If the PHP service already uses the selected version by default, no override is needed. An explicit `composer_version` on `services.appserver` takes precedence over the recipe setting.
 
@@ -212,7 +214,7 @@ The Lando 4 `drupal` recipe starts at Drupal 11, so older sites convert to `lamp
 | `drupal9` | 8.0 | 8.1 | Drupal 9.4 or later |
 | `drupal10` | 8.1 | 8.1 | Nothing |
 
-Update an older site in Lando 3 before you convert. Drupal 8 doesn't run on PHP 8, so conversion stops for `recipe: drupal8` and changes no files. Once the upgraded site runs on PHP 8.1 in Lando 3, with `php: "8.1"` under `config`, it converts.
+Update an older site in Lando 3 before you convert. Drupal 8 doesn't run on PHP 8, so conversion stops for `recipe: drupal8` and changes no files. Naming an older PHP version, such as `php: "7.4"`, doesn't change that. Once the upgraded site runs on PHP 8.1 in Lando 3, with `php: "8.1"` under `config`, it converts.
 
 `lando drush` runs the Drush in your project, `vendor/bin/drush`. Lando 3 installed Drush 8 itself for `drupal7` and `drupal8`, so those projects may not have one. After the first start, add it to a Drupal 7 site from the app directory:
 
@@ -372,7 +374,9 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A service type and version Lando 4 ships (`php:8.3`, `mariadb:11.4`, `redis:7`) | The same service | No |
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
 | A PHP service on Lando's stock image | The same service, with a `needs-review` note listing the common Lando 3 extensions it doesn't load. The note itself adds nothing. See [Restore PHP extensions](#restore-php-extensions) | No |
-| A service with no version | Lando 3's default version when Lando 4 ships it, otherwise Lando 4's own, with a `needs-review` note. See [Service versions](#service-versions) | No |
+| A service with no version | Lando 3's default version when Lando 4 ships it, otherwise the next version up, with a `needs-review` note. See [Service versions](#service-versions) | No |
+| A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | The next version up that Lando 4 ships (PHP 8.1, Node 22, MariaDB 10.11, Postgres 15, Solr 9), with a `needs-review` note. See [Service versions](#service-versions) | No |
+| A version on a type Lando 4 ships without versions, such as `memcached:1.6` | The type alone (`memcached`), with a `rewritten` note | No |
 | A recipe service with no `type`, or a recipe task with no `cmd` | The recipe's service or task with your changes. See [Settings on recipe services and tasks](#settings-on-recipe-services-and-tasks) | No |
 | `<service>_nginx` | The Lando 4 nginx service. See [Some services have new names](#some-services-have-new-names) | No |
 | Supported `portforward`, override fields, `run_as_root`, `run`, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
@@ -416,7 +420,7 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `api: 4` app-mount `source`, mount ownership, a camelCase `readOnly`, and `endpoints` | `dropped`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | No |
 | `api: 4` storage with `scope: global` | `unsupported`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | Yes |
 | `keys` | `dropped`. Lando 4 has no key list: the SSH agent sidecar loads your default `~/.ssh` keys, and hardware-backed or 1Password keys use [host agent forwarding](../subsystems/ssh-host-agent.mdx) with `sshAgent.mode: host` | No |
-| A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | `unsupported`, naming the versions you can pick | Yes |
+| A service type Lando 4 doesn't have, with no `overrides.image` | `unsupported`. Pick a type Lando 4 has, or give the service your own `overrides.image` | Yes |
 | `api: 4` `image.ssh`, or Compose `build.ssh` | `unsupported`. Lando 4 image builds can't use your SSH agent or keys. List the repository under `sources:` on a `build.artifact` step so Lando fetches it on your host, or clone it after start in a `build.app` step or `post-start` event, which get your SSH agent on every service except those on the `l337` base, such as `type: compose`. A converted `l337` or raw Compose service is `type: compose` and gets no agent, so clone on your host into its app folder; see [Fetch private code](../services/build-steps.mdx#fetch-private-code) | Yes |
 | `api: 4` remote `image.context` source, such as an `https://` URL or `git@host:repo` | `unsupported`. Lando 4 doesn't fetch remote build contexts. For a git repository the image build needs, `sources:` on a `build.artifact` step copies it into the image; that isn't a drop-in replacement for a remote Dockerfile context. See [Copy a repository into the image](../services/build-steps.mdx#copy-a-repository-into-the-image) | Yes |
 | Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
@@ -424,9 +428,9 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | `drupal8` on PHP 7 | `unsupported`. See [Drupal 7 to 10](#drupal-7-to-10) | Yes |
 | Hosting-platform recipes, `drupal6`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
 
-The versions that convert are exactly the ones listed in [Service type versions](../../reference/service-types.mdx). Lando 4 never builds an image for a version it doesn't ship. Bump the version in your Lando 3 file first, check the app still works on Lando 3, then convert.
+Lando 4 provides images for the versions listed in [Service type versions](../../reference/service-types.mdx). Conversion moves an unshipped version to one on that list. See [Service versions](#service-versions).
 
-To keep an older MariaDB, such as 10.3, convert with a shipped version and then set `type: mariadb` with `image: mariadb:10.3` on that service. See [Pin a version](../services/mariadb.mdx#pin-a-version).
+To stay on the old version, convert first, then set `image:` on that service next to the converted `type`. `type: node:22` with `image: node:18` runs Node.js 18, and `type: mariadb` with `image: mariadb:10.3` runs MariaDB 10.3. Lando doesn't test images older than the versions it ships, so check the app after the first start. The page for each service type says what an image of your own has to provide.
 
 ### Build and run hooks
 
@@ -453,9 +457,25 @@ Converted `build` hooks run the same way where file sync accelerates the service
 
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.
 
-When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service moves to Lando 4's own default version of the same software, such as `mysql:8.0`, `php:8.5`, or `node:lts`. One `needs-review` note lists every version that changed and the setting that picks it. Export a database from Lando 3 before you start the app in Lando 4. If your file names an image, the image decides the version, so no note mentions it.
+A version Lando 4 doesn't ship moves to the next one up that it does. If nothing higher exists, the service gets the newest version. The software stays the same:
 
-A version your file does name, such as `php:7.4`, is `unsupported` when Lando 4 doesn't ship it.
+| Lando 3 | Lando 4 |
+| --- | --- |
+| `php:7.4` | `php:8.1` |
+| `node:18` | `node:22` |
+| `mariadb:10.6` | `mariadb:10.11` |
+| `postgres:14` | `postgres:15` |
+| `go:1.24` | `go:1.23` |
+
+The same goes for a service that names no version. Lando 3 used its plugin's default there, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it and otherwise moves up, here to `mysql:8.0`, `postgres:15`, and `node:22`.
+
+One `needs-review` note lists every version that changed and the setting that picks each one. Conversion doesn't move database data. If the database version changes, export the data from Lando 3 before the first Lando 4 start, then import it and check that the app works.
+
+If your file names an image, the image decides the version. Conversion keeps it and leaves the service out of the version note.
+
+Some Lando 4 types come in one version, such as `memcached` and `nginx`. A version on one of those, as in `memcached:1.6`, is removed with a `rewritten` note.
+
+A type Lando 4 doesn't have at all is `unsupported` unless the service supplies its own `overrides.image`. A file that's already Lando 4 keeps the versions it has, because conversion never changes it.
 
 ### Restore PHP extensions
 
@@ -929,19 +949,18 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
   </Scenario>
 
-  <Scenario id="unavailable-versions-block-write" render>
+  <Scenario id="old-versions-move-up" render>
     <Step name="preview-versions">
       <UseFixture name="lando3-old-versions" />
       <Run command="lando app:config:translate --from lando3 --format=json" />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"unsupported\"[\\s\\S]*php version 7\\.4 is not available in Lando 4" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "mariadb version 10\\.6 is not available in Lando 4" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "Choose a supported php version: 8\\.1" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"targets\":\\s*\\[\\s*\\]" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*PHP 7\\.4 to 8\\.1 and MariaDB 10\\.6 to 10\\.11" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "Export the database with Lando 3 before you start this app in Lando 4" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "\"kind\":\\s*\"unsupported\"" } } }} />
     </Step>
-    <Step name="write-refused-versions">
-      <Run command="lando app:config:translate --from lando3 --write --format=json" expectExit={1} />
-      <Verify errorTag="ConfigTranslateError" expect={{ regex: "Cannot write translation: unsupported" }} />
-      <Verify file="lando3-old-versions/.lando.yml" expect={{ regex: "type: php:7\\.4" }} />
+    <Step name="write-moved-versions">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify file="lando3-old-versions/.lando.yml" expect={{ regex: "type: \"?php:8\\.1\"?[\\s\\S]*type: \"?mariadb:10\\.11\"?" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="versions-cleanup">
       <Cleanup />

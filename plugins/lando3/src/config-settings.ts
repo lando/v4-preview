@@ -18,13 +18,14 @@ import { establishedRecipe } from "./established-recipe.ts";
 import { type AppRecipe, LANDO3_RECIPES, UNKNOWN_LAMP } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import { type VersionChange, narrowedVersionNote, versionNote } from "./lower-catalog-version.ts";
 import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
 import { type V4Wire, hasOwnImage } from "./lowering-contract.ts";
 import type { SourceMoves } from "./output-layout.ts";
 import { mapping } from "./recipe-layer-choices.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
-import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
+import { serviceVersionChanges, settleVersions } from "./recipe-versions.ts";
 
 interface Setting {
   readonly path: readonly string[];
@@ -445,6 +446,7 @@ export const withLando3Versions = (
   const databaseType = mapping(mapping(below.settings.services).database).type;
   const snapshot = recipeId === undefined ? undefined : ports.recipeOptions.get(recipeId);
   const changes = new Map<string, VersionChange>();
+  const narrowed: ConfigTranslateDiagnostic[] = [];
   let noteAt: LegacyOccurrence | undefined;
   let refusal: ConfigTranslateDiagnostic | undefined;
   // A later file can pick the version, but a local one does so for one person only.
@@ -452,6 +454,7 @@ export const withLando3Versions = (
     ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank("canonical"),
   );
   const lando3Id = recipe?.lando3Id === UNKNOWN_LAMP ? recipe.recipeId : (recipe?.lando3Id ?? "");
+  const versionContext = { established: mapping(below.settings.services), recipe: lando3Id };
   const isNewApp = recipeId !== below.recipe?.recipeId;
   let stays: readonly Note[] = [];
   let optionBelow: string | undefined;
@@ -459,12 +462,12 @@ export const withLando3Versions = (
     const isEffective = view === shared || view === folded.at(-1);
     const note = (change: VersionChange, at: LegacyOccurrence | undefined) => {
       if (!isEffective) return;
-      changes.set(`${change.setting} ${change.text}`, change);
+      changes.set(`${change.setting} ${change.id} ${change.from} ${change.to}`, change);
       noteAt ??= at;
     };
     const noteServices = () => {
       const { services } = mapping(mergedToPlain(view.merged));
-      for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts))
+      for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts, versionContext))
         note(change, occurrencesAt(view.merged, ["services", change.service, "type"]).at(-1));
     };
     if (recipe === undefined || snapshot === undefined) {
@@ -501,12 +504,24 @@ export const withLando3Versions = (
       { snapshot, serviceFacts: ports.serviceFacts },
     );
     optionBelow = settled.config.database;
-    for (const change of settled.changes) note(change, fallback);
+    const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
+    if (isEffective)
+      for (const review of settled.reviews) {
+        const occurrence = at(review.key);
+        if (review.kind === "changed") note(review, occurrence);
+        else
+          narrowed.push(
+            recipeSetting({
+              kind: "needs-review",
+              ...narrowedVersionNote(review.id, review.from, review.to),
+              occurrence,
+            }),
+          );
+      }
     if (isEffective && settled.refusal !== undefined)
       refusal ??= recipeSetting({ kind: "unsupported", ...settled.refusal, occurrence: fallback });
     noteServices();
     const entries = new Map(authored?.entries);
-    const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
     const database = at("database");
     for (const [key, value] of Object.entries(settled.config)) {
       if (value === undefined) entries.delete(key);
@@ -583,12 +598,13 @@ export const withLando3Versions = (
     views,
     diagnostics: [
       ...(refusal === undefined ? [] : [refusal]),
+      ...narrowed,
       ...(noteAt === undefined
         ? []
         : [
             recipeSetting({
               kind: "needs-review",
-              ...versionNote([...changes.values()]),
+              ...versionNote([...changes.values()], ports.serviceFacts),
               occurrence: noteAt,
             }),
           ]),

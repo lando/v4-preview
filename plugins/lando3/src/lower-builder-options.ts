@@ -185,7 +185,11 @@ export const lowerBuilderOptions = (
     (service.via === undefined
       ? ctx.inherited?.via === "fpm" || ctx.inheritedNginxFrontend !== undefined
       : String(service.via).startsWith("nginx"));
-  const isIgnored = (key: string) => ignoredByBuilder(type.id, key) || (key === "command" && isFpm);
+  // A custom tag in Lando 3 could be paired with an app-supplied image.
+  const version = typeof service.type === "string" ? service.type.split(":").slice(1).join(":") : "";
+  const keepsImage = version !== "" && ctx.serviceFacts[type.id]?.versions.includes(version) === false;
+  const isIgnored = (key: string) =>
+    (ignoredByBuilder(type.id, key) && !(key === "image" && keepsImage)) || (key === "command" && isFpm);
   const applies = (key: string) => has(key) && !isIgnored(key);
 
   for (const key of Object.keys(READ_BY))

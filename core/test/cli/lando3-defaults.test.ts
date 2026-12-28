@@ -554,7 +554,6 @@ test.each([
   expect(published).toEqual(ports);
 });
 
-const LTS = serviceTypeFacts().node?.lts;
 // Lando 3 ran the newest Composer 2 on these PHP versions, so a new Lando 4 default needs a decision here.
 test.each(["lamp", "laravel", "symfony", "drupal11"])(
   "a %s app that names no Composer keeps Lando 3's",
@@ -565,13 +564,13 @@ test.each(["lamp", "laravel", "symfony", "drupal11"])(
 );
 
 test.each([
-  ["php", `php:${DEFAULT_PHP_VERSION}`, `PHP 7.4 to ${DEFAULT_PHP_VERSION}`],
-  ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],
+  ["php", "php:8.1", "PHP 7.4 to 8.1"],
+  ["node", "node:22", "Node.js 14 to 22"],
   ["python", "python:3.12", "Python 3.7 to 3.12"],
   ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
   ["go", "go:1.23", "Go 1.26 to 1.23"],
   ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
-  ["tomcat", "tomcat:11", "Tomcat 8 to 11"],
+  ["tomcat", "tomcat:9", "Tomcat 8 to 9"],
 ])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
   const { services, diagnostics } = await convert({
     ".lando.yml": `name: app\nservices: {web: {type: ${type}}}\n`,
@@ -594,7 +593,7 @@ test("one note names every version an app's services move to, whichever file has
     ({ message, compatibility }) => compatibility === undefined && message.includes("version"),
   );
   expect(about.map(({ message }) => message)).toEqual([
-    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to ${DEFAULT_PHP_VERSION}, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
+    "Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.1, MySQL 5.7 to 8.0, Node.js 14 to 22, and PostgreSQL 10 to 15.",
   ]);
   for (const setting of [
     "recipe.options.php",
@@ -899,10 +898,10 @@ test.each([
 );
 
 test("a later file can name another recipe that Lando 4 runs as lamp", async () => {
-  for (const [below, above, stays] of [
-    ["drupal9", "drupal10", undefined],
-    ["lamp", "drupal10", `PHP ${DEFAULT_PHP_VERSION}`],
-    ["drupal10", "lamp", "PHP 8.1"],
+  for (const [below, above] of [
+    ["drupal9", "drupal10"],
+    ["lamp", "drupal10"],
+    ["drupal10", "lamp"],
   ] as const) {
     const base = { ".lando.yml": `name: app\nrecipe: ${below}\n` };
     const local = { ".lando.local.yml": `recipe: ${above}\n` };
@@ -915,26 +914,25 @@ test("a later file can name another recipe that Lando 4 runs as lamp", async () 
     expect(later.document.tooling).toEqual(together.document.tooling);
     expect(mapping(later.document.tooling).drush === undefined).toBe(above === "lamp");
     const about = later.notes.filter((note) => note.includes("stays"));
-    expect(about).toEqual(stays === undefined ? [] : [expect.stringContaining(stays)]);
-    if (stays === undefined) expect(later.document).toEqual(together.document);
+    expect(about).toEqual([]);
+    expect(later.document).toEqual(together.document);
   }
 });
 
-test("a later file that names a recipe hears which PHP stays when the app doesn't show what it was", async () => {
+test("a later file hears which PHP stays only if the newly named recipe would run another version", async () => {
   for (const drush of [OWN_DRUSH, "tooling: {drush: false}\n"]) {
     const { outputs } = await convert({ ".lando.yml": `name: app\nrecipe: lamp\n${OWN_LOGIN}${drush}` });
     const stays = async (recipe: string) =>
       (await convert({ ".lando.local.yml": `recipe: ${recipe}\n` }, outputs)).diagnostics.filter(
         ({ kind, message }) => kind === "unsupported" || message.includes("stays"),
       );
-    for (const recipe of ["drupal7", "drupal8", "drupal10"])
-      expect(await stays(recipe)).toEqual([
-        expect.objectContaining({
-          kind: "needs-review",
-          message: expect.stringContaining(`PHP ${DEFAULT_PHP_VERSION}, which stays`),
-        }),
-      ]);
-    expect(await stays("lamp")).toEqual([]);
+    for (const recipe of ["lamp", "drupal7", "drupal10"]) expect(await stays(recipe)).toEqual([]);
+    expect(await stays("drupal8")).toEqual([
+      expect.objectContaining({
+        kind: "needs-review",
+        message: expect.stringContaining("PHP 8.1, which stays"),
+      }),
+    ]);
   }
 });
 

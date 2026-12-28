@@ -491,32 +491,39 @@ services:
   }
   const result = run(root, "--format=json");
   expect(result.exitCode).toBe(0);
-  expect(JSON.parse(result.stdout.toString())).toMatchObject({
+  const report = JSON.parse(result.stdout.toString());
+  expect(report).toMatchObject({
     appsFound: 4,
     copiesFolded: 1,
     fileCombinations: { ".lando.yml": 3, ".lando.yml+.lando.local.yml": 1 },
-    outcomes: { blocked: 4 },
+    outcomes: { converted: 4, blocked: 0, refused: 0, crashed: 0 },
     diagnostics: {
-      byGroup: { "unsupported: services.<key>.type (mysql:5.7)": 4 },
-      missingVersions: { "mysql:5.7": 4 },
+      byGroup: { "needs-review: services.<key>.type (mysql:5.7)": 4 },
     },
   });
+  expect(report.diagnostics.missingVersions).toEqual({});
 });
 
-test("attributes a recipe refusal to the authored version and keeps diagnostics prose opt-in", async () => {
+test("groups an invalid non-version recipe option and keeps refusal details opt-in", async () => {
   const root = await fixture();
-  await writeFile(join(root, ".lando.yml"), "name: example\nrecipe: lamp\nconfig:\n  php: 7.4\n");
+  const privateValue = "private webroot";
+  await writeFile(
+    join(root, ".lando.yml"),
+    `name: example\nrecipe: lamp\nconfig:\n  webroot: "${privateValue}"\n`,
+  );
   const result = run(root, "--format=json");
-  const decoded = JSON.parse(result.stdout.toString());
+  const output = result.stdout.toString();
+  const report = JSON.parse(output);
+  const group = "Lando3UnsupportedRecipeError/invalid-option: config.webroot";
   expect(result.exitCode).toBe(0);
-  expect(decoded).toMatchObject({
-    reasons: { refused: { "Lando3UnsupportedRecipeError/invalid-option: config.php (php:7.4)": 1 } },
-    diagnostics: { missingVersions: { "php:7.4": 1 } },
-  });
-  expect(decoded).not.toHaveProperty("messages");
+  expect(report.outcomes).toEqual({ converted: 0, blocked: 0, refused: 1, crashed: 0 });
+  expect(report.reasons.refused).toEqual({ [group]: 1 });
+  expect(report.diagnostics.missingVersions).toEqual({});
+  expect(report).not.toHaveProperty("messages");
+  expect(output).not.toContain(privateValue);
   const local = run(root, "--format=json", "--show-paths");
   expect(JSON.parse(local.stdout.toString()).messages).toMatchObject({
-    "Lando3UnsupportedRecipeError/invalid-option: config.php (php:7.4)": [expect.any(String)],
+    [group]: [expect.any(String)],
   });
 });
 

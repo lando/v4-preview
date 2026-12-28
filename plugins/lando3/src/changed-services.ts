@@ -89,6 +89,19 @@ const CONNECTION_URL_TYPES: ReadonlySet<string> = new Set([
   "valkey",
 ]);
 
+/** An authored replacement can shadow the recipe's server without providing its connection URL. */
+export const readsUnavailableConnectionUrl = (value: unknown, services: V4Wire): boolean =>
+  expressionsIn(value).some((text) =>
+    [...text.matchAll(REFERENCE)].some(([, plain, quoted, fact]) => {
+      const service = services[plain ?? quoted ?? ""];
+      return (
+        fact === "connectionUrl" &&
+        isLandofileOverride(service) &&
+        !CONNECTION_URL_TYPES.has(typeId(mapping(service.value).type))
+      );
+    }),
+  );
+
 /** Whether a service gives others what `services.<name>.<fact>` reads. */
 const offers = (service: V4Wire, fact: string, facts: ChangedApp["serviceFacts"]): boolean => {
   const id = typeId(service.type);

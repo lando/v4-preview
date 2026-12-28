@@ -39,7 +39,6 @@ import {
   isAppMountDisabled,
   isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
-import { mapping } from "./recipe-layer-choices.ts";
 import {
   droppedMoreHttpPorts,
   generatedService,
@@ -53,6 +52,7 @@ import { lando3Webroot } from "./unmounted-app.ts";
 export interface CatalogCommonResult extends LoweringPatch {
   readonly resolution: CatalogResolution;
   readonly listenPort: ListenPortResolution | undefined;
+  readonly unlistedVersion: boolean;
 }
 
 export const lowerCatalogCommon = (
@@ -68,11 +68,7 @@ export const lowerCatalogCommon = (
     typeof service.type === "string" ? service.type : (inheritedType ?? ""),
     ctx.serviceFacts,
     inheritedType === undefined ? "legacy" : "established",
-    hasOwnImage(service) ||
-      hasOwnImage({
-        image: ctx.inherited?.image,
-        overrides: { build: mapping(ctx.inherited?.build).context },
-      }),
+    hasOwnImage(service) || (ctx.inherited !== undefined && hasOwnImage(ctx.inherited)),
   );
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -96,6 +92,11 @@ export const lowerCatalogCommon = (
   };
 
   const facts = Object.hasOwn(ctx.serviceFacts, resolution.id) ? ctx.serviceFacts[resolution.id] : undefined;
+  const unlistedVersion =
+    inheritedType !== undefined &&
+    resolution._tag === "resolved" &&
+    resolution.version !== undefined &&
+    facts?.versions.includes(resolution.version) === false;
   switch (resolution._tag) {
     case "resolved":
       if (service.type !== undefined) patch.type = resolution.v4Type;
@@ -119,9 +120,16 @@ export const lowerCatalogCommon = (
       } else if (!overlay && resolution.renamedFrom !== undefined) {
         rewrite(["type"], `Renamed ${resolution.renamedFrom} to ${resolution.id}.`);
       }
-      break;
-    case "unsupported-version":
-      blocked = inheritedType === undefined;
+      diagnostics.push(...catalogVersionDiagnostics(resolution, ctx));
+      if (unlistedVersion)
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative: [],
+            message: `The established ${inheritedType} service version is not in the conversion catalog. Kept the inherited type and converted the settings that do not require its version.`,
+            remediation: "Review this overlay against the established service before starting the app.",
+          }),
+        );
       break;
     case "unknown-type":
       if (!overlay) {
@@ -139,14 +147,6 @@ export const lowerCatalogCommon = (
     default:
       return resolution satisfies never;
   }
-  if (service.type !== undefined || inheritedType !== undefined)
-    diagnostics.push(
-      ...catalogVersionDiagnostics(resolution, ctx, {
-        supported: facts?.versions ?? [],
-        inheritedType,
-      }),
-    );
-
   const entry = Object.hasOwn(CATALOG, resolution.id) ? CATALOG[resolution.id] : undefined;
   const reached =
     entry?.isServer === true
@@ -174,10 +174,7 @@ export const lowerCatalogCommon = (
     service,
     {
       authored: listenPort,
-      catalogPort:
-        resolution._tag === "unsupported-version" && inheritedType !== undefined
-          ? undefined
-          : (defaultPort ?? facts?.listener?.port),
+      catalogPort: unlistedVersion ? undefined : (defaultPort ?? facts?.listener?.port),
     },
     leavesPort(ctx.inherited ?? {}, resolution.id, heldListener)
       ? { ...claimedContext, inherited }
@@ -336,6 +333,7 @@ export const lowerCatalogCommon = (
     claims: cursor.claims,
     diagnostics,
     resolution,
+    unlistedVersion,
     listenPort,
     ...(blocked ? { blocked: true as const } : {}),
   };

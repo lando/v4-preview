@@ -1,65 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { CATALOG, type CatalogResolution, LEGACY_TYPE_ALIASES, resolveCatalogType } from "../src/catalog.ts";
+import { CATALOG, LEGACY_TYPE_ALIASES, resolveCatalogType } from "../src/catalog.ts";
 import { CAPABILITY_FRAGILE_KEYS, dispositionOf } from "../src/compose-disposition-of.ts";
 import { testPorts } from "./fixtures/test-ports.ts";
 
-const phpVersions = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"];
-const cases: ReadonlyArray<readonly [string, CatalogResolution]> = [
-  ["php", { _tag: "resolved", id: "php", version: "8.6", v4Type: "php:8.6", lando3Default: "7.4" }],
-  ["php:8.3", { _tag: "resolved", id: "php", version: "8.3", v4Type: "php:8.3" }],
-  ["php:7.4", { _tag: "unsupported-version", id: "php", version: "7.4", supported: phpVersions }],
-  ["mysql", { _tag: "resolved", id: "mysql", version: "8.0", v4Type: "mysql:8.0", lando3Default: "5.7" }],
-  ["mysql:8.0", { _tag: "resolved", id: "mysql", version: "8.0", v4Type: "mysql:8.0" }],
-  ["mongo:7", { _tag: "resolved", id: "mongodb", version: "7", v4Type: "mongodb:7", renamedFrom: "mongo" }],
-  [
-    "mongo",
-    {
-      _tag: "resolved",
-      id: "mongodb",
-      version: "7",
-      v4Type: "mongodb:7",
-      renamedFrom: "mongo",
-      lando3Default: "4.2",
-    },
-  ],
-  ["memcached:1.6", { _tag: "unsupported-version", id: "memcached", version: "1.6", supported: [] }],
-  ["apache:2.4", { _tag: "unsupported-version", id: "apache", version: "2.4", supported: [] }],
-  ["frobnicator", { _tag: "unknown-type", id: "frobnicator" }],
-  ["constructor", { _tag: "unknown-type", id: "constructor" }],
-  ["php:8.3:extra", { _tag: "unsupported-version", id: "php", version: "8.3:extra", supported: phpVersions }],
-  ["mysql:", { _tag: "unsupported-version", id: "mysql", version: "", supported: ["8.0", "8.4", "9.7"] }],
-  ["go", { _tag: "resolved", id: "go", version: "1.23", v4Type: "go:1.23", lando3Default: "1.26" }],
-  [
-    "python",
-    { _tag: "resolved", id: "python", version: "3.12", v4Type: "python:3.12", lando3Default: "3.7" },
-  ],
-  ["ruby", { _tag: "resolved", id: "ruby", version: "3.3", v4Type: "ruby:3.3", lando3Default: "2.7" }],
-  ["php:8.2.10", { _tag: "resolved", id: "php", version: "8.2", v4Type: "php:8.2", narrowedFrom: "8.2.10" }],
-  [
-    "mysql:8.0.36",
-    { _tag: "resolved", id: "mysql", version: "8.0", v4Type: "mysql:8.0", narrowedFrom: "8.0.36" },
-  ],
-  [
-    "lamp-php:8.3",
-    { _tag: "resolved", id: "php", version: "8.3", v4Type: "php:8.3", renamedFrom: "lamp-php" },
-  ],
-  [
-    "drupal-mongo:7",
-    { _tag: "resolved", id: "mongodb", version: "7", v4Type: "mongodb:7", renamedFrom: "drupal-mongo" },
-  ],
-  ["pantheon-php:8.3", { _tag: "unknown-type", id: "pantheon-php" }],
-  [
-    "mysql:5.7.44",
-    { _tag: "unsupported-version", id: "mysql", version: "5.7.44", supported: ["8.0", "8.4", "9.7"] },
-  ],
-];
-
 describe("local service catalog", () => {
-  test.each(cases)("resolves %s against published types", (input, expected) => {
-    // Given / When
-    const result = resolveCatalogType(input, testPorts().serviceFacts);
-    // Then
-    expect(result).toEqual(expected);
+  test.each([
+    ["php:8.3", "php:8.3"],
+    ["mysql", "mysql:8.0"],
+    ["mysql:8", "mysql:8.4"],
+    ["mysql:8.0", "mysql:8.0"],
+    ["mongo:7", "mongodb:7"],
+    ["mongo", "mongodb:7"],
+    ["apache:2.4", "apache"],
+    ["php:8.3:extra", "php:8.3"],
+    ["mysql:", "mysql:8.0"],
+    ["go", "go:1.23"],
+    ["python", "python:3.12"],
+    ["ruby", "ruby:3.3"],
+    ["mysql:8.0.36", "mysql:8.0"],
+    ["lamp-php:8.3", "php:8.3"],
+    ["drupal-mongo:7", "mongodb:7"],
+    ["mysql:5.7.44", "mysql:8.0"],
+  ] as const)("resolves %s to %s against published types", (input, v4Type) => {
+    expect(resolveCatalogType(input, testPorts().serviceFacts)).toMatchObject({ _tag: "resolved", v4Type });
+  });
+
+  test.each([
+    ["frobnicator", "frobnicator"],
+    ["constructor", "constructor"],
+    ["pantheon-php:8.3", "pantheon-php"],
+  ] as const)("does not resolve unknown catalog type %s", (input, id) => {
+    expect(resolveCatalogType(input, testPorts().serviceFacts)).toEqual({ _tag: "unknown-type", id });
   });
 
   test("exposes local lowering metadata when a service needs a port or config destination", () => {

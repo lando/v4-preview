@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { convert } from "./lando3-php-extension-fixture.ts";
 
 test("reports the final PHP version once at the winning type and preserves Composer notes", async () => {
@@ -184,7 +183,6 @@ test.each([
   ["custom image", "overrides: {image: custom:1}"],
   ["build with a defaulted context", "overrides: {build: {dockerfile: Dockerfile}}"],
   ["build with a shorthand context", "overrides: {build: .}"],
-  ["unshipped PHP version", "type: php:5.6"],
   ["changed type", "type: node:24"],
 ])("does not report the earlier stock PHP when a higher layer selects %s", async (_, override) => {
   const { extensionNotes } = await convert(
@@ -214,18 +212,21 @@ test("a disabled legacy override reveals recipe PHP but a removed standalone PHP
   expect(extensionNotes).toEqual([
     expect.objectContaining({
       keyPath: ["recipe"],
-      compatibility: expect.objectContaining({ service: "appserver", phpVersion: DEFAULT_PHP_VERSION }),
+      compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.1" }),
     }),
   ]);
 });
 
-test("a blocked authored type does not turn the underlying recipe service into a stock-PHP migration", async () => {
+test("reviews the shipped PHP actually selected for an unshipped authored type", async () => {
   const { diagnostics, extensionNotes } = await convert(
     "recipe: lamp\n",
     "services:\n  appserver: {type: php:5.6}\n",
   );
-  expect(diagnostics).toContainEqual(
-    expect.objectContaining({ kind: "unsupported", keyPath: ["services", "appserver", "type"] }),
-  );
-  expect(extensionNotes).toEqual([]);
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(extensionNotes).toEqual([
+    expect.objectContaining({
+      keyPath: ["services", "appserver", "type"],
+      compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.1" }),
+    }),
+  ]);
 });

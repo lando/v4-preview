@@ -276,24 +276,19 @@ test("claims every authored long-form bind field when promoting an l337 app moun
   }
 });
 
-test.each(["24.banana", "24.7-rc1", "24.", "24.7..0"])(
-  "rejects a nonnumeric release relationship %s",
-  async (version) => {
-    // Given
-    const text = `services: {web: {type: 'node:${version}'}}`;
-    // When
-    const result = await translate(text);
-    // Then
-    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web");
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({
-        kind: "unsupported",
-        sourceId: ".lando.yml",
-        keyPath: ["services", "web", "type"],
-      }),
-    );
-  },
-);
+test.each([
+  ["24.banana", "node:24"],
+  ["24.7-rc1", "node:26"],
+  ["24.", "node:24"],
+  ["24.7..0", "node:26"],
+])("uses the numeric prefix of %s to select %s", async (version, type) => {
+  // Given
+  const text = `services: {web: {type: 'node:${version}'}}`;
+  // When
+  const result = await translate(text);
+  // Then
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.web.type", type);
+});
 
 test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while keeping OCI refs on image", () => {
   const ctx = {

@@ -27,11 +27,8 @@ export const lowerCatalogService = (
     lowerBuilderOptions(service, { id: resolution.id, raw: false }, ctx, { earlier: common, overrides }),
   ];
   switch (resolution._tag) {
-    case "resolved":
-    case "unsupported-version": {
-      const unavailable =
-        resolution._tag === "unsupported-version" && isInheritedServiceOverlay(service, ctx);
-      const versionDependent = unavailable
+    case "resolved": {
+      const versionDependent = common.unlistedVersion
         ? [
             ...(resolution.id === "mysql" && typeof service.authentication === "string"
               ? ["authentication"]

@@ -335,6 +335,9 @@ export const cases: readonly GuideCase[] = [
           message: expect.stringContaining("Drupal 8 doesn't run on PHP 8"),
         });
         expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(drupal8);
+        yield* Effect.promise(() => Bun.write(file, `${drupal8}config:\n  php: "7.4"\n`));
+        const stillRefused = yield* context.runCli(write);
+        expect(stillRefused.exitCode, stillRefused.stdout).toBe(1);
         yield* Effect.promise(() => Bun.write(file, `${drupal8}config:\n  php: "8.1"\n`));
         const upgraded = yield* context.runCli(write);
         expect(upgraded.exitCode, upgraded.stdout).toBe(0);
@@ -748,30 +751,155 @@ config:
     run: layeredComposerOff,
   },
   {
-    id: "composer-one-blocks-recipe-write",
-    reason: "A PHP recipe without a Composer option must not silently accept Composer 1.",
+    id: "composer-one-moves-to-two",
+    reason: "Lando 4 has no Composer 1, so a converted app gets Composer 2 and a note at the authored key.",
     tags: ["translate"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
         const file = Bun.file(join(context.testDir, ".lando.yml"));
-        const source = "name: legacy-wordpress\nrecipe: wordpress\nconfig:\n  composer_version: 1\n";
-        yield* Effect.promise(() => Bun.write(file, source));
+        yield* Effect.promise(() =>
+          Bun.write(file, "name: legacy-wordpress\nrecipe: wordpress\nconfig:\n  composer_version: 1\n"),
+        );
+        const written = yield* context.runCli(write);
+        expect(written.exitCode, written.stdout).toBe(0);
+        expect(JSON.parse(written.stdout).result.diagnostics).toContainEqual(
+          expect.objectContaining({
+            kind: "needs-review",
+            keyPath: ["config", "composer_version"],
+            span: expect.objectContaining({ start: { line: 4, column: 3 } }),
+          }),
+        );
+        expect(yield* Effect.promise(() => file.text())).not.toContain("composer_version");
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(0);
+        expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+      }),
+  },
+  {
+    id: "convert-recipe-versions",
+    reason: "A recipe version Lando 4 lacks moves to the next one its option offers, named or not.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        for (const [config, options, change] of [
+          ["", { php: "8.1", database: "mysql:8.0" }, "PHP 7.4 to 8.1 and MySQL 5.7 to 8.0"],
+          [
+            'config:\n  php: "7.2"\n  database: mariadb:10.3\n',
+            { php: "8.1", database: "mariadb:10.11" },
+            "PHP 7.2 to 8.1 and MariaDB 10.3 to 10.11",
+          ],
+        ] as const) {
+          yield* Effect.promise(() =>
+            Bun.write(join(context.testDir, ".lando.yml"), `name: old-lamp\nrecipe: lamp\n${config}`),
+          );
+          const written = yield* context.runCli(write);
+          expect(written.exitCode, written.stdout).toBe(0);
+          const notes: readonly {
+            readonly kind: string;
+            readonly message: string;
+            readonly remediation: string;
+          }[] = JSON.parse(written.stdout).result.diagnostics.filter((note: { readonly message: string }) =>
+            note.message.includes(" to 8.1"),
+          );
+          expect(notes).toEqual([
+            expect.objectContaining({
+              kind: "needs-review",
+              message: expect.stringContaining(change),
+              remediation: expect.stringContaining("Export the database with Lando 3"),
+            }),
+          ]);
+          const applied = yield* context.runCli("lando app:config --format=json");
+          expect(applied.exitCode, applied.stdout).toBe(0);
+          expect(JSON.parse(applied.stdout).result.landofile.recipe.options).toMatchObject(options);
+        }
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: old-lamp\nrecipe: lamp\nconfig:\n  webroot: my site\n",
+          ),
+        );
+        const refused = yield* context.runCli(write);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).error._tag).toBe("ConfigTranslateError");
+      }),
+  },
+  {
+    id: "convert-service-versions",
+    reason:
+      "Service versions Lando 4 lacks move up under one note; a release line, an image, and a bare type keep their own rules.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        yield* Effect.promise(() =>
+          Bun.write(
+            file,
+            [
+              "name: old-services",
+              "services:",
+              "  web: {type: node:18}",
+              "  api: {type: go:1.24}",
+              "  worker: {type: node:24.7.0}",
+              "  cache: {type: memcached:1.6}",
+              "  db: {type: mysql:5.7, overrides: {image: mysql:5.7.44}}",
+              "",
+            ].join("\n"),
+          ),
+        );
+        const written = yield* context.runCli(write);
+        expect(written.exitCode, written.stdout).toBe(0);
+        const diagnostics: readonly {
+          readonly kind: string;
+          readonly keyPath: readonly (string | number)[];
+          readonly message: string;
+        }[] = JSON.parse(written.stdout).result.diagnostics;
+        const moved = diagnostics.filter(({ message }) => message.includes("Node.js 18 to 22"));
+        expect(moved).toEqual([
+          expect.objectContaining({
+            kind: "needs-review",
+            message: expect.stringContaining("Go 1.24 to 1.23"),
+          }),
+        ]);
+        expect(moved[0]?.message).not.toMatch(/24\.7\.0|MySQL|memcached/i);
+        expect(diagnostics).toContainEqual(
+          expect.objectContaining({ kind: "needs-review", keyPath: ["services", "worker", "type"] }),
+        );
+        expect(diagnostics).toContainEqual(
+          expect.objectContaining({ kind: "rewritten", keyPath: ["services", "cache", "type"] }),
+        );
+        expect(diagnostics.filter(({ keyPath }) => keyPath[1] === "db" && keyPath[2] === "type")).toEqual([]);
+        const applied = yield* context.runCli("lando app:config --format=json");
+        expect(applied.exitCode, applied.stdout).toBe(0);
+        expect(JSON.parse(applied.stdout).result.landofile.services).toMatchObject({
+          web: { type: "node:22" },
+          api: { type: "go:1.23" },
+          worker: { type: "node:24" },
+          cache: { type: "memcached" },
+          db: { type: "mysql", image: "mysql:5.7.44" },
+        });
+
+        const pinned = yield* context.runCli("lando app:config:set services.web.image node:18");
+        expect(pinned.exitCode, pinned.stdout + pinned.stderr).toBe(0);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(lint.exitCode, lint.stdout).toBe(0);
+        expect(JSON.parse(lint.stdout).result.valid).toBe(true);
+
+        const unknown = "name: old-services\nservices:\n  web: {type: coldfusion:11}\n";
+        yield* Effect.promise(() => Bun.write(file, unknown));
         const opened = yield* context.runCli(preview);
         expect(opened.exitCode, opened.stdout).toBe(0);
         expect(JSON.parse(opened.stdout).result).toMatchObject({
           targets: [],
           diagnostics: expect.arrayContaining([
-            expect.objectContaining({
-              kind: "unsupported",
-              keyPath: ["config", "composer_version"],
-              span: expect.objectContaining({ start: { line: 4, column: 3 } }),
-            }),
+            expect.objectContaining({ kind: "unsupported", keyPath: ["services", "web"] }),
           ]),
         });
-        const written = yield* context.runCli(write);
-        expect(written.exitCode).toBe(1);
-        expect(yield* Effect.promise(() => file.text())).toBe(source);
+        const refused = yield* context.runCli(write);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(yield* Effect.promise(() => file.text())).toBe(unknown);
       }),
   },
   {

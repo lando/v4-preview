@@ -81,8 +81,8 @@ export const hasPlainObjectPrototype = (value: unknown): value is Record<string,
 };
 
 /** Whether a Lando 3 service runs an image the app names or builds, not the one its type picks. */
-export const hasOwnImage = ({ image, overrides }: V4Wire): boolean =>
-  [image, mapping(overrides).image, mapping(overrides).build].some(
+export const hasOwnImage = ({ image, overrides, build }: V4Wire): boolean =>
+  [image, mapping(overrides).image, mapping(overrides).build, mapping(build).context].some(
     (own) => own !== undefined && own !== null,
   );
 

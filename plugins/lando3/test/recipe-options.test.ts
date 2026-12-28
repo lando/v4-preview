@@ -53,10 +53,7 @@ test("uses the numeric YAML value for a string version choice", async () => {
 });
 
 test.each([
-  ["php", "7.4"],
-  ["php", '"8.10"'],
   ["php", "null"],
-  ["database", "postgres:7"],
   ["webroot", '""'],
   ["webroot", '"has spaces"'],
   ["webroot", "null"],
@@ -72,6 +69,42 @@ test.each([
     reason: "invalid-option",
     keyPath: ["config", key],
   });
+});
+
+test.each([
+  ["7.4", "8.1"],
+  ['"8.10"', "8.6"],
+  ["latest", "8.5"],
+] as const)("chooses an offered lamp PHP version for %s", async (requested, selected) => {
+  const result = await Effect.runPromise(
+    translate("lamp", `config: {php: ${requested}, database: 'mysql:8.0'}\n`),
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", selected);
+  expect(
+    result.diagnostics.filter(
+      ({ kind, keyPath, compatibility }) =>
+        kind === "needs-review" && !compatibility && keyPath.join(".") === "config.php",
+    ),
+  ).toHaveLength(1);
+});
+
+test("locates recipe patch narrowing separately from a database version change", async () => {
+  const { diagnostics, outputs } = await Effect.runPromise(
+    translate("lamp", "config: {php: '8.2.10', database: 'mysql:5.7'}\n"),
+  );
+  expect(outputs[0]?.fragment).toMatchObject({
+    recipe: { options: { php: "8.2", database: "mysql:8.0" } },
+  });
+  expect(
+    diagnostics.filter(({ kind, keyPath }) => kind === "needs-review" && keyPath.join(".") === "config.php"),
+  ).toHaveLength(1);
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["config", "database"],
+      remediation: expect.stringContaining("recipe.options.database"),
+    }),
+  );
 });
 
 test.each(['"true"', "1", "null", "[]", "{}", "!load flag.txt"])(
@@ -123,7 +156,9 @@ test.each([
   ["services: {appserver: {overrides: {image: 'php:7.4-apache'}}}\n", false],
 ])("converts drupal8 only on a PHP version it already ran: %j", async (settings, isRefused) => {
   const { diagnostics } = await Effect.runPromise(translate("drupal8", settings));
-  expect(diagnostics.filter(({ message }) => message.includes("Drupal 8 doesn't run on PHP 8"))).toEqual(
+  expect(
+    diagnostics.filter(({ kind, keyPath }) => kind === "unsupported" && keyPath[0] === "recipe"),
+  ).toEqual(
     isRefused
       ? [expect.objectContaining({ kind: "unsupported", keyPath: ["recipe"], span: expect.any(Object) })]
       : [],
