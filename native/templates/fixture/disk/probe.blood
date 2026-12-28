@@ -1,0 +1,94 @@
+namespace preview
+
+// Internal test data only. No argv, stdin, environment or path argument.
+pub extern service Scratch {
+    fn exercise(id: u64, present: u64, fault: u64, original: [u8], root: [u8], fragment: [u8]) -> u64 = "fixture_exchange"
+}
+
+priv fn file(path: str, mode: str, content: str) -> Entry {
+    Entry { path: path.clone(), kind: "file", mode: mode.clone(), digest: digest(content), content: content.clone() }
+}
+
+priv fn scenario(id: u64, present: u64) -> u8 needs { Scratch, std.sys.Stdio } {
+    let template = if id == 0 { "redis" } else { "mailpit" }
+    let web = "name: shop\nservices:\n  web:\n    type: node:22\n"
+    let root = ".lando.yml"
+    let path = ".lando/$template.yml"
+    let base = file(root, "0600", web)
+    let snapshot = Snapshot { template: template.clone(), project: "shop", instance: template.clone(), service: "", files: [base.clone()] }
+    let seed = match try prepare(snapshot) {
+        .Ok(plan) => plan.changes.writes,
+        .Err(_) => return 10,
+    }
+    if seed.len() != 2 || seed[0].path != path || seed[1].path != root { return 11 }
+    let fragment = file(path, "0644", seed[0].content)
+    let linked = file(root, "0600", seed[1].content)
+    let has_fragment = present == 1 || present == 3
+    let has_include = present >= 2
+    if has_include { snapshot.files[0] = linked.clone() }
+    if has_fragment { snapshot.files.push(fragment.clone()) }
+    let owner = if has_fragment { "project" } else { "missing" }
+    let state = State {
+        anchor: "fixture-shop", generation: 7, pending: false, projectOwner: "project",
+        directoryOwner: owner.clone(), rootOwner: "project", fragmentOwner: owner.clone(),
+        snapshot: snapshot.clone()
+    }
+    let batch = match try preflight(state) {
+        .Ok(plan) => plan,
+        .Err(_) => return 12,
+    }
+    let proposal = response(snapshot, batch.app, batch.fragment, batch.changes)
+    let request = Request {
+        action: "simulate", reviewed: state.clone(), current: state.clone(),
+        decision: "approve-fixture-files", scope: review_key(state, proposal), fault: "none"
+    }
+    let result = match try transaction(request) {
+        .Ok(text) => text,
+        .Err(_) => return 13,
+    }
+    let outcome = match try std.json.decode<Outcome>(result) {
+        .Ok(value) => value,
+        .Err(_) => return 14,
+    }
+    if outcome.applyEnabled || !outcome.fixtureOnly || outcome.state.snapshot.files.len() != 2 ||
+        std.json.encode(outcome.state.snapshot.files[0]) != std.json.encode(linked) ||
+        std.json.encode(outcome.state.snapshot.files[1]) != std.json.encode(fragment) { return 15 }
+    let expected = if present == 3 { 0u64 } else if present == 0 { 2u64 } else { 1u64 }
+    let status = if expected == 0 { "unchanged" } else { "committed" }
+    let generation = if expected == 0 { 7u64 } else { 8u64 }
+    if outcome.status != status || outcome.state.generation != generation ||
+        outcome.receipts.len() != expected || outcome.staged != expected { return 18 }
+    for i in 0..expected {
+        let target = if i == 0 && !has_fragment { fragment.clone() } else { linked.clone() }
+        let receipt = outcome.receipts[i]
+        if target.path != receipt.path || target.digest != receipt.digest ||
+            target.content.len() != receipt.byteLength || target.mode != receipt.mode { return 19 }
+    }
+    let limit = if present == 3 { 1u64 } else { 7u64 }
+    for fault in 0..limit {
+        let code = Scratch.exercise(id, present, fault, web, linked.content, fragment.content)
+        if code != 0 {
+            std.sys.Stdio.eprintln("Failed fixture $template shape=$present fault=$fault code=$code")
+            return 16
+        }
+        // Only the successful exchange can claim the model's change receipts.
+        let receipts = if fault == 0 { std.json.encode(outcome.receipts) } else { "[]" }
+        let report = "{\"fixtureOnly\":true,\"applyEnabled\":false,\"template\":\"$template\",\"present\":$present,\"fault\":$fault,\"receipts\":$receipts}\n"
+        if !(try std.sys.Stdio.write_out(report)).is_ok() { return 17 }
+    }
+    0
+}
+
+priv fn run() -> u8 needs { Scratch, std.sys.Stdio } {
+    for id in 0..2 {
+        for present in 0..4 {
+            let status = scenario(id, present)
+            if status != 0 { return status }
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Scratch } { run() }
+}

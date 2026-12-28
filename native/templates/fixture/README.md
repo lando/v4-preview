@@ -49,3 +49,47 @@ recovery. Discarding a private copy only models a failure before publication.
 A real operator must separately establish authority and consent under
 `engine/src/templates/consent-policy.ts`. The reference's bundled exemption
 does not supply the explicit simulated decision required here.
+
+## Separate Linux filesystem probe
+
+Run `python3 -B -m fixture.disk.check` from `native/templates` with the
+normal build tools and Bubblewrap at `/usr/bin/bwrap`. This opt-in Linux
+x86-64 test needs user, mount, PID and network namespaces, tmpfs and
+`renameat2`. It fails if isolation or a required primitive is unavailable.
+It is outside the release workspace and the ordinary test suite.
+
+The runner builds a temporary Blood executable with one C test service.
+It mounts the binary and system libraries read-only, creates a private
+1 MiB tmpfs at /tmp and runs with an empty environment, no stdin, no
+project mount, no external network and no effective capabilities. The
+runner is trusted to create a fresh mount. PID 1, filesystem and loopback
+checks in the probe are additional guards. Never run the binary directly.
+
+There is no destination, plan or file input. For each fixed case the
+probe creates a new private directory and seeds only a synthetic shop.
+The only project leaves are `.lando.yml` (0600) and either
+`.lando/redis.yml` or `.lando/mailpit.yml` (0644). All reports are
+fixture-only JSON lines. The driver checks change order, paths, actions,
+modes, lengths, added lines and captured reference digests. An unexpected
+failure reports the case and a diagnostic code and ends the namespace.
+
+| Present mask | Seed | Successful publication |
+| --- | --- | --- |
+| 0 | Plain root | Exchange complete directories, fragment then root receipts |
+| 1 | Plain root and fragment | Exchange only the root file |
+| 2 | Root with include | Insert only the fragment directory with no replacement |
+| 3 | Linked pair | No operation or receipts |
+
+For each of the six changing cases, fault 1 tests exclusive leaf creation
+against a symlink, 2 rejects a linked directory, 3 observes an occupied
+no-replace destination, 4 reverses a completed rename, 5 checks a substituted
+directory identity and 6 removes the staged source before the ordinary
+rename call. Fault 0 is success. Fault cases emit no receipts by design.
+The probe independently verifies the final bytes, modes, single links,
+untouched leaf inodes and empty scratch mount after cleanup.
+
+These are deterministic, single-process checks on a private tmpfs. Fault 3
+exercises no-replace semantics even for shapes that normally exchange.
+Identity checks and reversible renames cannot establish cross-process
+authority, race safety, durable journals or crash recovery. An unexpected
+failure relies on namespace teardown. No plan is authorized for a host project.
