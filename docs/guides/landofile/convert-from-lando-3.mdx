@@ -313,7 +313,7 @@ Convert all of an app's files together when you can. An earlier file that is alr
 | `dropped` | No Lando 4 equivalent; set it by hand if you still need it | No |
 | `needs-review` | Converted, but the behavior may differ from Lando 3; read it before you start the app | No |
 | `non-portable` | Previews, but will not write | Yes |
-| `unsupported` | Cannot be expressed; empties the preview | Yes |
+| `unsupported` | Lando 4 can't run this as written. The preview is empty, unless only the app name or a Compose include needs a change | Yes |
 
 Each diagnostic carries `sourceId`, `keyPath` (the key or list index in the file that set it), `message`, and `remediation`. Preview and `--write` emit the same list, so what you reviewed is what lands. The human output starts with a count per kind, lists blocking and review items first with their remediation, and folds sibling keys that share one message into a single line; `--format=json` keeps every diagnostic.
 
