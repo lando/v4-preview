@@ -1,15 +1,52 @@
 namespace platform
 
-/// Caller supplies the resolved directory and complete KEY=VALUE snapshot (None inherits).
-/// Direct argv, null stdin, captured text. Nonzero exits are results, spawn errors are failures.
-pub fn run(program: str, args: Vec<str>, cwd: str, move environment: Option<Vec<str>>, timeout_ns: u64)
-    -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+pub const CAPTURE_LIMIT: u64 = 1_048_576
+
+@derive(Copy, Eq, Show)
+pub enum CaptureOverflow { Stdout, Stderr, Unknown }
+
+pub fn overflow_message(channel: CaptureOverflow) -> str {
+    let name = match channel {
+        .Stdout => "stdout",
+        .Stderr => "stderr",
+        .Unknown => "per-channel",
+    }
+    "Private capture exceeded the ${CAPTURE_LIMIT}-byte $name limit."
+}
+
+priv fn absolute(path: str) -> bool {
+    if std.os.target() is .Windows { return std.path.is_fully_qualified_win(path) }
+    path.starts_with("/")
+}
+
+/// Run a trusted binary with null stdin and an explicit, complete KEY=VALUE environment.
+/// A positive budget enables Blood's group/job cleanup. No partial bytes escape on failure.
+pub fn capture(program: str, args: Vec<str>, cwd: str, move environment: Vec<str>, timeout_ns: u64)
+    -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError, CaptureOverflow } {
+    if timeout_ns == 0 || !absolute(program) || !absolute(cwd) {
+        fail std.sys.io(.Invalid, "")
+    }
     let cmd = std.sys.command(program)
     for arg in args { std.sys.arg(mut cmd, arg) }
     std.sys.in_dir(mut cmd, cwd)
-    cmd.env = environment
+    cmd.env = .Some(environment)
     cmd.timeout_ns = timeout_ns
-    let output = std.sys.Process.run_status(cmd)?
-    if output.timed_out { fail std.sys.io(std.sys.IoKind.TimedOut, program) }
-    output
+    let raw = try {
+        std.sys.run_bytes(cmd, CAPTURE_LIMIT)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail std.sys.io(kind, ""),
+    }
+    if raw.truncated {
+        // Blood only marks the whole result. Both streams may have reached the cap.
+        if raw.stderr.len() < CAPTURE_LIMIT { fail CaptureOverflow.Stdout }
+        if raw.stdout.len() < CAPTURE_LIMIT { fail CaptureOverflow.Stderr }
+        fail CaptureOverflow.Unknown
+    }
+    if raw.timed_out { fail std.sys.io(.TimedOut, "") }
+    std.sys.Output {
+        status: raw.status,
+        stdout: std.sys.decode_utf8_lossy(raw.stdout),
+        stderr: std.sys.decode_utf8_lossy(raw.stderr),
+        elapsed_ms: raw.elapsed_ms,
+    }
 }

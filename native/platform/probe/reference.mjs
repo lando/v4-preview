@@ -23,12 +23,18 @@ function check(args, env, stdout, status = 0, stderr = "") {
   // Keep only OS boot variables. All Lando input comes from this fixture.
   const child = spawnSync(exe, args, {
     cwd: temp,
+    input: args[2] === "child" ? "parent input" : undefined,
     env: { SystemRoot: process.env.SystemRoot, ...env },
     timeout: 15000,
+    maxBuffer: 3 * 1024 * 1024,
     encoding: "utf8",
   });
   if (child.error) throw child.error;
-  assert.deepEqual([child.status, child.stdout, child.stderr], [status, stdout, stderr], JSON.stringify(args));
+  const label = JSON.stringify(args);
+  assert.equal(child.status, status, label);
+  assert.equal(child.stdout, stdout, label);
+  if (stderr instanceof RegExp) assert.match(child.stderr, stderr, label);
+  else assert.equal(child.stderr, stderr, label);
   count++;
 }
 
@@ -60,9 +66,19 @@ const cwd = join(temp, "child dir");
 mkdirSync(cwd);
 writeFileSync(join(cwd, "marker file"), "ok");
 const words = ["two words", "", 'a"b', "space and slash\\", "café", "$HOME", "&", "*"];
-check([exe, cwd, "child", ...words], { PROBE: "parent" }, words.join("\n") + "\n", 17, "child stderr\n");
-check([join(temp, "missing.exe"), cwd], {}, "", 5);
-const bulk = ("x".repeat(4096) + "\n").repeat(32);
-check([exe, cwd, "bulk"], {}, bulk, 0, bulk);
-check([exe, cwd, "wait"], {}, "", 8);
+check(["run", cwd, "child", ...words], { PROBE: "parent", PARENT_ONLY: "synthetic" }, words.join("\n") + "\n", 17, "child stderr\n");
+check(["run", cwd, "missing"], {}, "", 5);
+check(["run", cwd, "relative"], {}, "", 13);
+check(["run", ".", "child"], {}, "", 13);
+check(["run", cwd, "zero"], {}, "", 13);
+check(["run", cwd, "wait"], {}, "", 8);
+const exact = "é".repeat(524288);
+check(["run", cwd, "emit", "exact"], {}, exact, 23, exact);
+for (const channel of ["stdout", "stderr"]) {
+  check(["run", cwd, "emit", channel], {}, "", 14,
+    `Private capture exceeded the 1048576-byte ${channel} limit.\n`);
+}
+// The last stderr chunk may still be in the pipe when stdout crosses its cap.
+check(["run", cwd, "emit", "both"], {}, "", 14,
+  /^Private capture exceeded the 1048576-byte (stdout|per-channel) limit\.\n$/);
 console.log(`${count} compiled probe cases passed on ${process.platform} ${process.arch}`);

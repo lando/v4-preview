@@ -11,15 +11,37 @@ that consumer separately in a temporary directory containing spaces.
   from the Env service. This covers the default matrix in
   `paths/src/paths-platform.ts`. Override precedence, account-home expansion,
   containment and derived paths belong to higher layers.
-- `platform.run(program, args, cwd, environment, timeout_ns)` takes a resolved
-  cwd and an optional complete vector of `KEY=VALUE` strings. None inherits.
-  Zero disables the timeout. It launches a binary directly with null stdin,
-  returns Blood's captured text and exit or signal status even for nonzero
-  exits, and fails with `std.sys.IoError` on launch failure or timeout.
-  Callers must prepare PWD, removals and overrides. Windows batch files are
-  outside this binary-only interface. Use only for trusted, bounded output.
-  It does not implement streaming, private capture limits, interactive I/O,
-  cancellation, redaction or SDK error mapping.
+
+## Bounded process capture
+
+`platform.capture(program, args, cwd, environment, timeout_ns)` replaces
+`platform.run`. Supply a trusted absolute executable, literal argv without
+argv[0], a resolved absolute directory, a complete vector of `KEY=VALUE`
+strings and a positive timeout in nanoseconds. The caller prepares PWD,
+removals and overrides. The child gets only the supplied environment, null
+stdin and two captured pipes. The process service must allow native spawning.
+There is no shell, interactive mode, live output or event publishing.
+
+| Outcome | Caller receives |
+| --- | --- |
+| Exit including nonzero, or signal | `std.sys.Output` with original status and lossily decoded UTF-8 streams |
+| Relative path or zero timeout | `std.sys.IoError` with kind `.Invalid` |
+| Launch or I/O failure | `std.sys.IoError` with original kind and empty path |
+| Deadline | `std.sys.IoError` with kind `.TimedOut` |
+| More than 1,048,576 bytes on either pipe | `platform.CaptureOverflow`, neither stream returned |
+
+Blood 0.0.26 [run_bytes](https://github.com/anomalyco/blood/blob/v0.0.26/std/sys/process/spawn.blood)
+limits each stream during drain, before decoding. A positive budget enables
+process group or Windows job cleanup on overflow and timeout. The aggregate
+`truncated` flag cannot identify the offending stream when both buffers are
+full. In that case `overflow_message(.Unknown)` uses “per-channel”. For
+`.Stdout` and `.Stderr` the messages match `engine/src/services/private-capture.ts`.
+
+This is a synchronous primitive for trusted direct children. The API has
+no caller cancellation token. Switching to `spawn_io` would expose abort
+but its sibling stream can buffer up to Blood's 128 MiB default. Detached
+descendants, stdin forwarding, bat/cmd execution, redaction, SDK error
+translation and arbitrary user commands remain outside this interface.
 
 ## Build and test
 
@@ -29,7 +51,7 @@ The installed probe uses none of Python, Node or Bun.
 
 ```sh
 python3 native/platform/toolchain.py setup
-python3 native/platform/test.py
+python3 native/platform/test.py --repeat
 python3 native/platform/test.py --cross
 ```
 
@@ -53,6 +75,46 @@ CPU selection. It checks the resulting machine and stages
 `lando-<target>[.exe]` and `licenses/blood/`, reporting file bytes.
 The integrating packager must add notices for other linked dependencies,
 resources, signing and any final archives. Do not publish a probe as Lando.
+
+### Reproducing installed size
+
+`--repeat` builds the same probe twice in separate staging directories with
+the same toolchain and cache. It compares each regular file's logical length
+and reports SHA-256 equality separately. The total includes the binary and
+all three notices. It excludes the build toolchain, caches and test sources.
+Record the source commit, host, target, compiler version, linker and PATH
+tool selection alongside results. An unrecorded ELF linker means no
+identifying linker string was available via `readelf`.
+
+For the original probe at `1db1c5318`, changing only PATH to expose Debian
+LLD 19.1.7 alongside QEMU changed Linux x64 from 338,328 to 301,016 binary
+bytes. Each variant reproduced its own hash twice. Keep the linker fixed
+when comparing changes. These numbers describe the earlier probe only.
+
+### Native Windows x64 validation
+
+Use a disposable native x64 Windows runner with the prerequisites above.
+Start PowerShell 7 in the x64 developer environment in a fresh LF checkout
+containing spaces. Put the official ZIP in the checkout's parent directory.
+Run these checks there from the repository root.
+
+```powershell
+$ErrorActionPreference = "Stop"
+if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw "Need native Windows" }
+if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne "X64") { throw "Need x64 Windows" }
+$zip = "..\blood-0.0.26-windows-x86_64.zip"
+$pin = "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb"
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $pin) { throw "Unexpected ZIP" }
+py -3.12 native/platform/toolchain.py setup --archive $zip
+if ($LASTEXITCODE) { throw "Setup failed" }
+py -3.12 native/platform/test.py --repeat
+if ($LASTEXITCODE) { throw "Probe failed" }
+```
+
+Record the exact commit and Windows runner version, executed `win32 x64`
+case count, file sizes and hashes. The probe covers literal argv, spaces,
+empty PWD, environment isolation, nonzero exit, timeout, byte thresholds
+and failure diagnostics. Keep the target unverified until this run passes.
 
 ## Target coverage
 

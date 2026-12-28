@@ -45,10 +45,36 @@ def host():
     return name
 
 
-def verify(path, expected):
+def digest(path):
     with path.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-            raise SystemExit(f"SHA-256 mismatch for {path.name}")
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify(path, expected):
+    if digest(path) != expected:
+        raise SystemExit(f"SHA-256 mismatch for {path.name}")
+
+
+def payload(root):
+    """Count the logical bytes of every installed file, including license notices."""
+    files = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise SystemExit(f"Expected regular package files: {path}")
+        if path.is_file():
+            files[path.relative_to(root)] = (path.stat().st_size, digest(path))
+    return files
+
+
+def linker_note(binary):
+    # Blood auto-selects LLD from PATH. Inspect the artifact before reporting a linker.
+    readelf = shutil.which("readelf")
+    if readelf:
+        result = subprocess.run([readelf, "-p", ".comment", binary], capture_output=True)
+        for line in result.stdout.decode(errors="replace").splitlines():
+            if "Linker:" in line:
+                return line.split("Linker:", 1)[1].strip()
+    return "unrecorded"
 
 
 def check_machine(path, target):
@@ -157,10 +183,14 @@ def build(workspace, entry, target, out, *, cc=None):
             binary.chmod(0o755)
             for filename in NOTICES:
                 (notices / filename).chmod(0o644)
-        size = binary.stat().st_size
-        total = sum(p.stat().st_size for p in package.rglob("*") if p.is_file())
+        files = payload(package)
+        size, sha = files[Path(name)]
+        total = sum(length for length, _ in files.values())
+        if target.startswith("linux-"):
+            print(f"ELF linker: {linker_note(binary)}")
         package.rename(out)
     print(f"{current} -> {target}  {name}  {size} bytes  {total} including Blood notices")
+    print(f"sha256 {sha}  {name}")
     return out / name
 
 

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from toolchain import HERE, TRIPLES, VERSION, build, compiler, compiler_env, host
+from toolchain import HERE, TRIPLES, VERSION, build, compiler, compiler_env, host, payload
 
 
 def cross_objects(exe, workspace, target):
@@ -45,7 +45,11 @@ def arm_smoke(workspace, cc):
     print("linux-arm64  QEMU roots smoke passed")
 
 
-def run(cross, arm_cc):
+def sizes(files):
+    return {path: size for path, (size, _) in files.items()}
+
+
+def run(cross, arm_cc, repeat):
     current = host()
     exe = compiler(HERE / ".local" / current, current)
     with tempfile.TemporaryDirectory(prefix="platform probe ") as temp:
@@ -63,6 +67,12 @@ def run(cross, arm_cc):
             ["node", "--experimental-strip-types", HERE / "probe/reference.mjs", binary, workspace],
             check=True,
         )
+        if repeat:
+            second = build(workspace, "platform_probe.main", current, workspace / "repeat dir")
+            first_files, second_files = payload(binary.parent), payload(second.parent)
+            if sizes(first_files) != sizes(second_files):
+                raise SystemExit(f"Installed file sizes changed: {first_files} -> {second_files}")
+            print("Repeated file sizes match. SHA-256 equality:", first_files == second_files)
         if cross:
             for target in TRIPLES:
                 if target != current:
@@ -75,5 +85,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cross", action="store_true", help="Also compile foreign object files")
     parser.add_argument("--arm-cc", type=Path, help="Linux arm64 cross clang wrapper for QEMU smoke")
+    parser.add_argument("--repeat", action="store_true", help="Compare two staged builds file by file")
     args = parser.parse_args()
-    run(args.cross, args.arm_cc)
+    run(args.cross, args.arm_cc, args.repeat)

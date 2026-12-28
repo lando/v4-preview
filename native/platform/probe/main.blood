@@ -8,7 +8,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         println("${platform.host()}")
         return 0
     }
-    if args.len() < 2 && args[0] != "bulk" && args[0] != "wait" && args[0] != "child" { return 2 }
+    if args.len() < 2 && args[0] != "wait" { return 2 }
     if args[0] == "join" {
         println(platform.join_for(platform.normalize(args[1], false), args.slice(2, args.len())))
         return 0
@@ -19,20 +19,36 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         println("${roots.user_conf_root}\n${roots.user_cache_root}\n${roots.user_data_root}\n${roots.system_plugin_root}")
         return 0
     }
-    if args[0] == "bulk" {
-        let line = ""
-        for _ in 0..4096 { line.push("x") }
-        for _ in 0..32 {
-            println(line)
-            std.sys.Stdio.eprintln(line)
+    if args[0] == "emit" {
+        // Two-byte code points distinguish a byte cap from a character cap.
+        let chunk = ""
+        for _ in 0..2048 { chunk.push("é") }
+        for _ in 0..256 {
+            if args[1] != "stderr" { assert (try std.sys.Stdio.write_out(chunk)).is_ok() }
+            if args[1] != "stdout" { assert (try std.sys.Stdio.write_err_bytes(chunk)).is_ok() }
         }
-        return 0
+        if args[1] == "exact" { return 23 }
+        if args[1] == "stderr" {
+            assert (try std.sys.Stdio.write_out("discard this")).is_ok()
+            assert (try std.sys.Stdio.write_err_bytes("!")).is_ok()
+        } else {
+            if args[1] == "stdout" { assert (try std.sys.Stdio.write_err_bytes("discard this")).is_ok() }
+            assert (try std.sys.Stdio.write_out("!")).is_ok()
+        }
+        // Overflow must terminate the child before its deadline.
+        std.sys.Clock.sleep(std.time.seconds(2))
+        return 9
     }
     if args[0] == "wait" {
+        println("discard before timeout")
+        std.sys.Stdio.eprintln("also discard")
         std.sys.Clock.sleep(std.time.seconds(2))
         return 9
     }
     if args[0] == "child" {
+        if std.sys.Env.var("PARENT_ONLY").is_some() { return 11 }
+        let input = std.bytes.Bytes.new()
+        if (try std.sys.Stdio.read_in(mut input)).unwrap_or(1) != 0 { return 15 }
         let marker: Option<str> = try std.sys.Fs.read_text("marker file")
         if marker.is_none() || std.sys.Env.var("PROBE").unwrap_or("") != "child value" { return 3 }
         if std.sys.Env.var("PWD").unwrap_or("missing") != "" { return 4 }
@@ -40,14 +56,34 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         std.sys.Stdio.eprintln("child stderr")
         return 17
     }
+    if args[0] != "run" || args.len() < 3 { return 2 }
+    run_child(args)
+}
+
+priv fn run_child(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let self_path = try { std.sys.Process.self_path()? } catch { _ => return 12 }
+    let program = match args[2] {
+        "missing" => platform.join_for(platform.host(), [args[1].clone(), "missing.exe"]),
+        "relative" => "missing.exe",
+        _ => self_path,
+    }
     let env: Vec<str> = ["PROBE=child value", "PWD="]
     if std.sys.Env.var("SystemRoot") is .Some(system) { env.push("SystemRoot=$system") }
-    let budget = if args.len() > 2 && args[2] == "wait" { 100_000_000u64 } else { 10_000_000_000u64 }
+    let budget = match args[2] {
+        "zero" => 0u64,
+        "wait" => 100_000_000u64,
+        _ => 1_500_000_000u64,
+    }
     let output = try {
-        platform.run(args[0], args.slice(2, args.len()), args[1], .Some(env), budget)?
+        platform.capture(program, args.slice(2, args.len()), args[1], env, budget)?
     } catch {
-        std.sys.IoError { kind, .. } => {
+        platform.CaptureOverflow.Stdout => return overflow(.Stdout),
+        platform.CaptureOverflow.Stderr => return overflow(.Stderr),
+        platform.CaptureOverflow.Unknown => return overflow(.Unknown),
+        std.sys.IoError { kind, path } => {
+            if !path.is_empty() { return 16 }
             if kind is .TimedOut { return 8 }
+            if kind is .Invalid { return 13 }
             if kind is .NotFound { return 5 }
             return 10
         },
@@ -58,4 +94,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         .Code { code } => code,
         _ => 7,
     }
+}
+
+priv fn overflow(channel: platform.CaptureOverflow) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(platform.overflow_message(channel))
+    14
 }
