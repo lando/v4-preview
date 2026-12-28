@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -42,7 +42,8 @@ esac
 `;
 
 export const withInstallerFixture = async <T>(run: (fixture: InstallerFixture) => Promise<T>) => {
-  const root = await mkdtemp(join(tmpdir(), "lando-bootstrap-"));
+  // Windows CI names its temporary directory in 8.3 form, which programs report in full.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-bootstrap-")));
   return withFixtureCleanup([root], async () => {
     const workspace = join(root, "O'Neil 日本語");
     const distDir = join(workspace, "release files");
