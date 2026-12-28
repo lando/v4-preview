@@ -1097,10 +1097,10 @@ export class RuntimeProvider extends Context.Service<
     readonly snapshotVolume: (
       spec: VolumeSnapshotSpec,
     ) => Effect.Effect<VolumeSnapshotRef, ProviderError, Scope.Scope>;
-    /** Idempotently remove a snapshot. GC disables runtime startup/repair; purge allows it by default. */
+    /** GC disables startup/repair. If supplied, the approved engine must be verified before deletion or absence. */
     readonly removeVolumeSnapshot: (
       snapshot: VolumeSnapshotRef,
-      options?: { readonly startRuntime?: boolean },
+      options?: { readonly startRuntime?: boolean; readonly expectedEngine?: EngineIdentity },
     ) => Effect.Effect<void, ProviderError, Scope.Scope>;
     /** List native snapshot images without consulting a host snapshot index. */
     readonly listVolumeSnapshots?: () => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>, ProviderError>;

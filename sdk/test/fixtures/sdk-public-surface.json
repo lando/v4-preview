@@ -485,7 +485,7 @@
       "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
       "removeReclaimableStorage?:(items:ReadonlyArray<ReclaimableStorageItem>,expected:EngineIdentity) => Effect.Effect<ReclaimableStorageRemoval,ProviderError>",
       "removeVolume:(ref:VolumeRef,expectedGeneration:VolumeIdentity[\"generation\"]) => Effect.Effect<VolumeRemovalOutcome,ProviderError>",
-      "removeVolumeSnapshot:(snapshot:VolumeSnapshotRef,options?:{ readonly startRuntime?:boolean }) => Effect.Effect<void,ProviderError,Scope.Scope>",
+      "removeVolumeSnapshot:(snapshot:VolumeSnapshotRef,options?:{ readonly startRuntime?:boolean;readonly expectedEngine?:EngineIdentity }) => Effect.Effect<void,ProviderError,Scope.Scope>",
       "restart:(target:ServiceSelector) => Effect.Effect<void,ProviderError>",
       "restoreVolume:<E = never>(spec:VolumeRestoreSpec,options?:{ beforeCommit?:Effect.Effect<void,E>;onCommit?:() => void }) => Effect.Effect<void,ProviderError|E,Scope.Scope>",
       "resume?:(target:ServiceSelector,identity:ServiceRuntimeIdentity) => Effect.Effect<void,ProviderError>",

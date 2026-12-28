@@ -649,12 +649,17 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   let snapshotCount = 0;
 
   const api: PodmanApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ host: { hostname: "snapshot-engine" }, store: { graphRoot: "/storage" } }),
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.promise(async (): Promise<EngineHttpResponse> => {
         calls.push(request);
         if (request.path === "/info" && request.method === "GET") return engineInfoResponse();
+        if (request.path === "/libpod/images/json?all=true" && request.method === "GET")
+          return {
+            status: 200,
+            body: JSON.stringify([...snapshots].map(([Id, image]) => ({ Id, RepoTags: [image.tag] }))),
+          };
         // Pinned data-plane helpers are already cached locally; inspect reports the digest they name.
         if (
           request.method === "GET" &&
@@ -662,6 +667,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           request.path.endsWith("/json")
         ) {
           const ref = decodeURIComponent(request.path.slice("/libpod/images/".length, -"/json".length));
+          if (snapshots.has(ref)) return { status: 200, body: JSON.stringify({ Id: ref }) };
           const at = ref.lastIndexOf("@");
           if (at === -1) return { status: 404, body: "" };
           const name = ref.slice(0, at).replace(/:[^/:]+$/, "");

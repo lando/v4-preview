@@ -599,7 +599,11 @@ describe("beforeCommit boundary ordering and helper removal", () => {
 
     const plane = makeProviderDataPlane({
       providerId: "bridge",
-      api: { request, stream },
+      api: {
+        request,
+        stream,
+        info: Effect.succeed({ host: { hostname: "bridge" }, store: { graphRoot: "/storage" } }),
+      },
       capabilities: { volumeSnapshot: "native", volumeArchive: true },
       redactor: createStandaloneRedactor("secrets", { hostEnv: {} }),
       pullHelperImage: (ref) =>

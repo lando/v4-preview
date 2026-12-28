@@ -16,28 +16,34 @@ import {
 } from "./labels.ts";
 import {
   type SnapshotEngine,
+  bindSnapshotEngine,
+  confirmSnapshotEngine,
+  verificationFailure,
+} from "./snapshot-engine.ts";
+import {
   SnapshotImageId,
   catalogImageId,
   deleteSnapshotImage,
   nativeSnapshotRepo,
   nativeSnapshotTag,
   readSnapshotImage,
-  verificationFailure,
+  requireMissingImage,
 } from "./snapshot-image-store.ts";
 
 const CommitReceipt = Schema.fromJsonString(Schema.Struct({ Id: SnapshotImageId }));
 type CaptureResult = Effect.Effect<SnapshotImageId, ProviderError>;
 
 export const captureSnapshotImage = Effect.fnUntraced(function* (
-  engine: SnapshotEngine,
+  connection: SnapshotEngine,
   spec: VolumeSnapshotSpec,
   withHelper: (commit: (container: string) => CaptureResult) => CaptureResult,
 ) {
-  const { providerId, api } = engine;
+  const { providerId, api } = connection;
   const id = spec.snapshotId ?? `${spec.volume.store}-snapshot-${randomUUID()}`;
-  const failure = (reason?: number | string) => verificationFailure(engine, "snapshotVolume", reason);
+  const failure = (reason?: number | string) => verificationFailure(connection, "snapshotVolume", reason);
   if (!id || !api.request) return yield* Effect.fail(failure());
   const request = api.request;
+  const engine = yield* bindSnapshotEngine(connection, "snapshotVolume");
   const labels = {
     // Volume ownership labels prove a live volume's owner; they must never appear on an image.
     ...Object.fromEntries(
@@ -61,7 +67,13 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     // can authorize cleanup until we have the engine's immutable receipt.
     rollback = Effect.gen(function* () {
       const image = yield* readSnapshotImage(engine, id, "snapshotVolume.rollback");
-      if (image && matchesAttempt(image.labels))
+      if (!image)
+        return yield* requireMissingImage(
+          engine,
+          { id, attempt: labels[SNAPSHOT_ATTEMPT_LABEL] },
+          "snapshotVolume.rollback",
+        );
+      if (matchesAttempt(image.labels))
         yield* deleteSnapshotImage(engine, { id, digest: image.digest }, "snapshotVolume.rollback");
     });
     const response = yield* request({
@@ -84,6 +96,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
       return yield* Effect.fail(
         failure("The saved snapshot does not match the committed image or its labels."),
       );
+    yield* confirmSnapshotEngine(engine, "snapshotVolume");
     return {
       provider: providerId,
       id,

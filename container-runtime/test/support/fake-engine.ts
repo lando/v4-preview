@@ -1,3 +1,4 @@
+import { sha256Hex } from "@lando/sdk/digest";
 import type { ProviderError } from "@lando/sdk/services";
 import { Deferred, Effect, Schema, Stream } from "effect";
 import {
@@ -29,6 +30,7 @@ export class FakeEngine implements DataPlaneApiClient {
   readonly observers = new Map<Operation, (input: DataPlaneHttpRequest) => void>();
   readonly feeds = new Map<Operation, Stream.Stream<Uint8Array, ProviderError>>();
   readonly api: DataPlaneApiClient = {
+    info: Effect.succeed({ host: { hostname: "fake-engine" }, store: { graphRoot: "/storage" } }),
     request: (input) => this.request(input),
     stream: (input) => this.stream(input),
   };
@@ -36,7 +38,7 @@ export class FakeEngine implements DataPlaneApiClient {
   constructor(behavior: HelperBehavior = {}) {
     this.containers.behavior = behavior;
     for (const ref of ["alpine:3.20", "fixture", "test", dataHelperImage.ref, volumeWitnessImage.ref]) {
-      this.assets.images.set(ref, { Id: "sha256:image", Size: 1, RepoDigests: [ref] });
+      this.assets.images.set(ref, { Id: `sha256:${sha256Hex(ref)}`, Size: 1, RepoDigests: [ref] });
     }
   }
 

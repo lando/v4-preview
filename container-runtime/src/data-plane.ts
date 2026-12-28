@@ -156,6 +156,7 @@ export interface DataPlaneHttpResponse {
 }
 
 export interface DataPlaneApiClient {
+  readonly info?: Effect.Effect<unknown, ProviderError>;
   readonly request?: (request: DataPlaneHttpRequest) => Effect.Effect<DataPlaneHttpResponse, ProviderError>;
   readonly stream?: (request: DataPlaneHttpRequest) => Stream.Stream<Uint8Array, ProviderError>;
 }
@@ -1716,7 +1717,7 @@ const withStagedArchive = <A, E, R>(
 export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   // Each data-plane owns its sweep even when callers reuse the same options object.
   const options = { ...input };
-  const snapshotEngine = (store: string) => ({ api: options.api, providerId: options.providerId, store });
+  const snapshotEngine = (store: string) => ({ ...options, store });
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
       providerId: options.providerId,
@@ -2012,14 +2013,17 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     listVolumeSnapshots: () => listNativeSnapshots(options).pipe(redactFailures(options.redactor)),
     removeVolumeSnapshot: Effect.fn("ProviderDataPlane.removeVolumeSnapshot")(function* (
       snapshot: VolumeSnapshotRef,
-      _callOptions?: Parameters<RuntimeProviderShape["removeVolumeSnapshot"]>[1],
+      callOptions?: Parameters<RuntimeProviderShape["removeVolumeSnapshot"]>[1],
     ): Effect.fn.Return<void, ProviderError, Scope.Scope> {
       if (options.capabilities.volumeSnapshot !== "native") {
         return yield* Effect.fail(unsupportedSnapshot("removeVolumeSnapshot"));
       }
       if (snapshot.format !== "native")
         return yield* Effect.fail(unsupportedSnapshot("removeVolumeSnapshot", snapshot.format));
-      yield* removeSnapshotImage(options, snapshot).pipe(redactFailures(options.redactor));
+      const expectedEngine = callOptions?.expectedEngine;
+      yield* removeSnapshotImage(expectedEngine ? { ...options, expectedEngine } : options, snapshot).pipe(
+        redactFailures(options.redactor),
+      );
     }),
     restoreVolume: (<E = never>(
       spec: VolumeRestoreSpec,

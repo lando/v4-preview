@@ -6,11 +6,21 @@ import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { sameImageId } from "./image-pull.ts";
 import {
   PROVIDER_LABEL,
+  SNAPSHOT_ATTEMPT_LABEL,
   SNAPSHOT_ID_LABEL,
   VOLUME_OWNER_LABEL,
   VOLUME_SELECTOR_LABEL,
   VOLUME_SNAPSHOT_LABEL,
 } from "./labels.ts";
+import {
+  type BoundSnapshotEngine,
+  type SnapshotEngine,
+  type SnapshotOperation,
+  type SnapshotWrite,
+  bindSnapshotEngine,
+  confirmSnapshotEngine,
+  verificationFailure,
+} from "./snapshot-engine.ts";
 
 export const nativeSnapshotRepo = "localhost/lando-volume-snapshot";
 export const nativeSnapshotTag = (id: string) => id.replace(/[^a-zA-Z0-9_.-]/gu, "-").toLowerCase();
@@ -35,34 +45,8 @@ const SnapshotImage = Schema.fromJsonString(
   }),
 );
 
-type SnapshotOperation = "inspectVolumeSnapshot" | "removeVolumeSnapshot" | "restoreVolume";
-type SnapshotWrite = "snapshotVolume" | "snapshotVolume.rollback";
-export type SnapshotEngine = Pick<ProviderDataPlaneOptions, "api" | "providerId"> & {
-  readonly store?: string;
-};
-
-export const verificationFailure = (
-  { providerId, store }: SnapshotEngine,
-  operation: SnapshotOperation | SnapshotWrite | "listVolumeSnapshots",
-  reason?: string | number,
-) =>
-  new VolumeOperationError({
-    providerId,
-    operation,
-    ...(store === undefined ? {} : { store }),
-    message:
-      typeof reason === "number"
-        ? `The container engine refused the native snapshot operation (HTTP ${reason}).`
-        : (reason ?? "The native snapshot or its recording engine could not be verified."),
-    remediation:
-      operation === "listVolumeSnapshots" || operation === "snapshotVolume"
-        ? "Check provider runtime health with lando doctor and retry."
-        : "Reconnect the original engine and check the saved snapshot image before retrying.",
-    ...(typeof reason === "number" ? { details: { status: reason, body: "[redacted]" } } : {}),
-  });
-
 export const readSnapshotImage = Effect.fnUntraced(function* (
-  engine: SnapshotEngine,
+  engine: BoundSnapshotEngine,
   id: string,
   operation: SnapshotOperation | SnapshotWrite,
 ) {
@@ -91,41 +75,72 @@ export const readSnapshotImage = Effect.fnUntraced(function* (
   return { digest: image.Id, sizeBytes: image.Size, labels };
 });
 
-const requireMissingImage = Effect.fnUntraced(function* (
-  engine: SnapshotEngine,
-  digest: SnapshotImageId,
+const Inventory = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      Id: SnapshotImageId,
+      RepoTags: Schema.NullOr(Schema.Array(Schema.String)),
+      Names: Schema.optionalKey(Schema.Array(Schema.String)),
+      Labels,
+    }),
+  ),
+);
+
+export const requireMissingImage = Effect.fnUntraced(function* (
+  engine: BoundSnapshotEngine,
+  image: { readonly id: string } & ({ readonly digest: SnapshotImageId } | { readonly attempt: string }),
   operation: SnapshotOperation | SnapshotWrite,
 ) {
-  if (!engine.api.request) return yield* Effect.fail(verificationFailure(engine, operation));
-  const response = yield* engine.api.request({
-    method: "GET",
-    path: `/images/${encodeURIComponent(catalogImageId(digest))}/json`,
-  });
-  if (response.status !== 404)
-    return yield* Effect.fail(
-      verificationFailure(
-        engine,
-        operation,
-        response.status === 200
-          ? "The snapshot tag is gone, but the recorded image still exists."
-          : response.status,
-      ),
-    );
+  const request = engine.api.request;
+  const failure = (reason?: number | string) => verificationFailure(engine, operation, reason);
+  if (!request) return yield* Effect.fail(failure());
+  if ("digest" in image) {
+    const response = yield* request({
+      method: "GET",
+      path: `/libpod/images/${requestImageId(image.digest)}/json`,
+    });
+    if (response.status !== 404)
+      return yield* Effect.fail(
+        failure(
+          response.status === 200
+            ? "The snapshot tag is gone, but the recorded image still exists."
+            : response.status,
+        ),
+      );
+  }
+  // Compat maps lookup errors to 404 and filters manifest lists. Check all local images,
+  // including renamed and untagged ones, on the native endpoint before accepting absence.
+  const response = yield* request({ method: "GET", path: "/libpod/images/json?all=true" });
+  if (response.status !== 200) return yield* Effect.fail(failure(response.status));
+  const rows = yield* Schema.decodeUnknownEffect(Inventory)(response.body).pipe(mapFailures(() => failure()));
+  const tag = nativeSnapshotImage(image.id);
+  if (
+    rows.some(
+      (row) =>
+        row.RepoTags?.includes(tag) ||
+        row.Names?.includes(tag) ||
+        ("digest" in image
+          ? sameImageId(row.Id, image.digest)
+          : row.Labels === undefined || row.Labels?.[SNAPSHOT_ATTEMPT_LABEL] === image.attempt),
+    )
+  )
+    return yield* Effect.fail(failure("The snapshot is still in the engine's image inventory."));
+  yield* confirmSnapshotEngine(engine, operation);
 });
 
 export const inspectSnapshotImage = Effect.fnUntraced(function* (
-  engine: SnapshotEngine,
+  connection: SnapshotEngine,
   snapshot: VolumeSnapshotRef,
   operation: SnapshotOperation,
 ) {
-  const failure = (reason: string) => verificationFailure(engine, operation, reason);
-  if (snapshot.provider !== engine.providerId)
+  const failure = (reason: string) => verificationFailure(connection, operation, reason);
+  if (snapshot.provider !== connection.providerId)
     return yield* Effect.fail(
       new VolumeOperationError({
-        providerId: engine.providerId,
+        providerId: connection.providerId,
         operation,
         message: "Snapshot belongs to a different provider.",
-        remediation: `${operation === "removeVolumeSnapshot" ? "Remove" : "Restore"} this snapshot with provider ${snapshot.provider}.`,
+        remediation: `${operation === "removeVolumeSnapshot" ? "Remove" : operation === "restoreVolume" ? "Restore" : "Inspect"} this snapshot with provider ${snapshot.provider}.`,
       }),
     );
   if (
@@ -134,23 +149,27 @@ export const inspectSnapshotImage = Effect.fnUntraced(function* (
     !Schema.is(ImageSize)(snapshot.sizeBytes)
   )
     return yield* Effect.fail(failure("The saved native snapshot reference is invalid."));
+  const engine = yield* bindSnapshotEngine(connection, operation, connection.expectedEngine);
   const image = yield* readSnapshotImage(engine, snapshot.id, operation);
   if (!image) {
-    if (operation !== "restoreVolume") yield* requireMissingImage(engine, snapshot.digest, operation);
-    return undefined;
+    if (operation !== "restoreVolume")
+      yield* requireMissingImage(engine, { id: snapshot.id, digest: snapshot.digest }, operation);
+    return { engine, digest: undefined };
   }
   if (!sameImageId(image.digest, snapshot.digest) || image.sizeBytes !== snapshot.sizeBytes)
     return yield* Effect.fail(failure("The saved snapshot image or its size has changed."));
-  return image.digest;
+  if (operation !== "removeVolumeSnapshot") yield* confirmSnapshotEngine(engine, operation);
+  return { engine, digest: image.digest };
 });
 
 export const deleteSnapshotImage = Effect.fnUntraced(function* (
-  engine: SnapshotEngine,
+  engine: BoundSnapshotEngine,
   image: { readonly id: string; readonly digest: SnapshotImageId },
   operation: "removeVolumeSnapshot" | "snapshotVolume.rollback",
 ) {
   const request = engine.api.request;
   if (!request) return yield* Effect.fail(verificationFailure(engine, operation));
+  yield* confirmSnapshotEngine(engine, operation);
   const response = yield* request({
     method: "DELETE",
     path: `/images/${requestImageId(image.digest)}?noprune=true`,
@@ -159,10 +178,11 @@ export const deleteSnapshotImage = Effect.fnUntraced(function* (
     // A raced 404 is not proof that the name and its recorded image have both disappeared.
     if (yield* readSnapshotImage(engine, image.id, operation))
       return yield* Effect.fail(verificationFailure(engine, operation));
-    return yield* requireMissingImage(engine, image.digest, operation);
+    return yield* requireMissingImage(engine, image, operation);
   }
   if (response.status !== 200 && response.status !== 204)
     return yield* Effect.fail(verificationFailure(engine, operation, response.status));
+  yield* confirmSnapshotEngine(engine, operation);
 });
 
 const ImageList = Schema.Array(

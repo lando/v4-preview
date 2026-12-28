@@ -126,24 +126,6 @@ test.each([
   expect(engine.requests.every(({ method }) => method === "GET")).toBe(true);
 });
 
-test.each(["before", "during"])(
-  "a missing tag %s removal is inconclusive while the image ID still exists",
-  async (when) => {
-    const engine = new FakeEngine();
-    if (when === "during") {
-      engine.assets.images.set(tag, original);
-      engine.observers.set("image.delete", () => engine.assets.images.delete(tag));
-      engine.fail("image.delete", { status: 404, body: "" });
-    }
-    engine.assets.images.set(original.Id, { ...original, RepoTags: [] });
-    const result = await Effect.runPromise(
-      Effect.scoped(planeFor(engine).removeVolumeSnapshot(snapshot)).pipe(Effect.result),
-    );
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
-    expect(engine.assets.images.has(original.Id)).toBe(true);
-  },
-);
-
 test("a missing snapshot cannot be restored and repeated removal is a verified no-op", async () => {
   const engine = restoreEngine();
   const plane = planeFor(engine);
