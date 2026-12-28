@@ -115,6 +115,10 @@ For each service seed, service-scope materialization consumes sites that do not 
 
 Lint validates individual authored layers as well as the effective root composition; a lower invalid value shadowed by a valid higher value does not by itself invalidate runtime loading.
 
+An assignment list entry with a missing, empty or reserved name MUST retain its authored identity and index alongside its valid siblings. An ordinary assignment, even one overriding the last valid name in that list, cannot displace it. An empty map inherits it. Clearing the collection with `[]`, replacing it with `!override`, removing it with `!reset`, or replacing or removing an ancestor discards the displaced failures. Strict loading rejects each surviving malformed entry at its original source, after service exclusions. Lint still checks displaced fragments and combines matching fragment and effective findings (§8.2.1).
+
+A bare expression in an environment or build argument list cannot supply a name at runtime. If it survives composition, report the key-expression refusal once, not a second missing-value error. This does not defer the refusal of an expression in an explicit name (`{{ env.KEY }}=value`) or a bare label, which is itself a name.
+
 ### 7.3 Loading external file content
 
 The pure expression helpers `load(path)` and `import(path)` accept local paths only. `load` returns a `FileRef`; `import` returns an `ImportRef<T>` preserving provenance. Remote value retrieval is a non-goal; remote fragments use §7.7.

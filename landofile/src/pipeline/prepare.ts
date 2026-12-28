@@ -18,6 +18,7 @@ const emptyChildren: ReadonlyMap<string | number, ValueOrigins<AuthoredOrigin>> 
 interface AuthoredCursor {
   readonly value: unknown;
   readonly path: readonly (string | number)[];
+  readonly generatedPath?: readonly (string | number)[];
 }
 
 export const prepareOverlay = Effect.fnUntraced(function* (
@@ -39,6 +40,8 @@ export const prepareOverlay = Effect.fnUntraced(function* (
     try: () => {
       let nodes = 0;
       const childCursor = (cursor: AuthoredCursor, key: string | number): AuthoredCursor => {
+        if (cursor.generatedPath !== undefined)
+          return { ...cursor, generatedPath: [...cursor.generatedPath, key] };
         const plain = isLandofileOverride(cursor.value) ? cursor.value.value : cursor.value;
         if (Array.isArray(plain) && typeof key === "number" && key < plain.length)
           return { value: plain[key], path: [...cursor.path, key] };
@@ -51,7 +54,7 @@ export const prepareOverlay = Effect.fnUntraced(function* (
           }
           if (Object.hasOwn(plain, key)) return { value: plain[String(key)], path: [...cursor.path, key] };
         }
-        return cursor;
+        return { ...cursor, generatedPath: [key] };
       };
       const visit = (
         input: unknown,
@@ -59,9 +62,12 @@ export const prepareOverlay = Effect.fnUntraced(function* (
         cursor: AuthoredCursor,
       ): ValueWithOrigins<AuthoredOrigin> => {
         if (++nodes > 100000 || path.length > 64) fail(cursor.path, "Landofile exceeds the document budget.");
+        const authoredValue = isLandofileOverride(cursor.value) ? cursor.value.value : cursor.value;
         const origins: ValueOrigins<AuthoredOrigin> = {
           source: { ...source, path: cursor.path },
           deleted: isLandofileReset(input),
+          ...(cursor.generatedPath === undefined ? {} : { generatedPath: cursor.generatedPath }),
+          ...(typeof input === "string" && input !== authoredValue ? { literalText: true as const } : {}),
           ...(isMergeDirective(input) ? { replaced: true as const } : {}),
           children: emptyChildren,
         };
