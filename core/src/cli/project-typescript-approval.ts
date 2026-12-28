@@ -74,12 +74,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? head.headGlobals;
-  const explicit = globals.includes("--trust-project");
   // Routing doesn't know the command yet. Any of the scripts can be it, and the flag can follow it.
   const separator = argv.indexOf("--");
-  const trusts = argv.slice(0, separator === -1 ? undefined : separator).includes("--trust-project");
+  const explicit = (
+    input.dispatcherGlobals ?? argv.slice(0, separator === -1 ? undefined : separator)
+  ).includes("--trust-project");
   const trustedScripts =
-    trusts && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
+    explicit && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
   const reviewed = { pin, root, explicit, trustedScripts };
   if (files.length === 0) return reviewed;
   const output = preCommandOutputMode({
@@ -88,7 +89,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     configRenderer: input.configRenderer,
   });
   const nonInteractive =
-    input.dispatcherGlobals === undefined ||
+    context.heldProjectApprovals !== undefined ||
     !projectApprovalPromptEligible(output, split?.command.argv ?? []);
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||

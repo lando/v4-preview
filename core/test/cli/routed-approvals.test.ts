@@ -103,19 +103,26 @@ test.each(["probe", "up"])(
   60_000,
 );
 
-test("a trailing --trust-project does not approve a script that changed after the review", async () => {
-  const project = await makeProject({
-    ".lando.yml": `name: swapped\n${include}`,
-    ".lando/scripts/probe.bun.sh": script("reviewed"),
-  });
-  // Only an approved include lets routing wait for the server before it reads the flag.
-  expect((await project.run("--trust-project", "sync")).status).toBe(0);
-  await rm(project.at("cache"), { recursive: true, force: true });
-  await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("swapped"));
-  const trusted = await project.run("probe", "--trust-project");
-  expect(trusted.output).toContain("HostApprovalRequiredError");
-  expect(trusted.output).not.toContain("swapped\n");
-}, 60_000);
+test.each([
+  ["the task that runs it", "", ["probe", "--trust-project"]],
+  ["an event step that runs it", "events:\n  pre-sync:\n    - task: probe\n", ["--trust-project", "sync"]],
+])(
+  "--trust-project does not approve a script that changed after the review, for %s",
+  async (_name, events, argv) => {
+    const project = await makeProject({
+      ".lando.yml": `name: swapped\n${include}${events}`,
+      ".lando/scripts/probe.bun.sh": script("reviewed"),
+    });
+    expect((await project.run("--trust-project", "sync")).status).toBe(0);
+    // Fetch the previously approved include again so the SSH fixture can swap the script during routing.
+    await rm(project.at("cache"), { recursive: true, force: true });
+    await Bun.write(project.at("swap", ".lando/scripts/probe.bun.sh"), script("swapped"));
+    const trusted = await project.run(...argv);
+    expect(trusted.output).toContain("HostApprovalRequiredError");
+    expect(trusted.output).not.toContain("swapped\n");
+  },
+  60_000,
+);
 
 test("--trust-project does not approve a script that appeared after the review", async () => {
   const project = await makeProject({ ".lando.yml": `name: added\n${include}` });
@@ -125,14 +132,74 @@ test("--trust-project does not approve a script that appeared after the review",
   expect(trusted.output).not.toContain("added\n");
 }, 60_000);
 
-test("--trust-project keeps the approval for the Git credentials an include needs", async () => {
+test("trailing --trust-project keeps the approval for the Git credentials an include needs", async () => {
   const project = await makeProject({ ".lando.yml": `name: private\n${include}` });
-  const trusted = await project.run("--trust-project", "sync");
+  const trusted = await project.run("sync", "--trust-project");
   expect(trusted.status, trusted.output).toBe(0);
   expect(await project.approvals()).toContain("git");
   await rm(project.at("cache"), { recursive: true, force: true });
   const later = await project.run("sync");
   expect(later.status, later.output).toBe(0);
+}, 60_000);
+
+test("trailing --trust-project runs a TypeScript task and saves its approval", async () => {
+  const project = await makeProject({
+    ".lando.ts":
+      'export default { name: "typed", tooling: { probe: { service: ":host", cmd: "echo probed" } } };',
+  });
+  const trusted = await project.run("probe", "--trust-project");
+  expect(trusted.status, trusted.output).toBe(0);
+  expect(trusted.output).toContain("probed\n");
+  const later = await project.run("probe");
+  expect(later.status, later.output).toBe(0);
+}, 60_000);
+
+test("a wrapper task's --trust-project neither approves its execution nor saves an approval", async () => {
+  const project = await makeProject({
+    ".lando.ts":
+      'export default { name: "typed", tooling: { probe: { service: ":host", cmd: "echo probed", wrapper: true } } };',
+  });
+  const refused = await project.run("probe", "--trust-project");
+  expect(refused.output).toContain("HostApprovalRequiredError");
+  expect(refused.output).not.toContain("probed\n");
+  expect(await project.approvals()).toEqual([]);
+}, 60_000);
+
+test("an aliased scratch fork does not approve the source app", async () => {
+  const project = await makeProject({
+    ".lando.ts":
+      'export default { name: "typed", commandAliases: { custom: { sf: "apps:scratch:start" } } };',
+  });
+  const fork = await project.run("--trust-project", "sf", "--fork", "--detach");
+  expect(fork.output).toContain("ContainerTransportError");
+  expect(fork.output).not.toContain("HostApprovalRequiredError");
+  expect(await project.approvals()).toEqual([]);
+}, 60_000);
+
+test("an aliased scratch run does not approve the project where it was invoked", async () => {
+  const project = await makeProject({
+    ".lando.ts": 'export default { name: "typed", commandAliases: { custom: { sr: "apps:scratch:run" } } };',
+  });
+  const run = await project.run("--trust-project", "sr", "--", "true");
+  expect(run.output).toContain("ContainerTransportError");
+  expect(run.output).not.toContain("HostApprovalRequiredError");
+  expect(await project.approvals()).toEqual([]);
+}, 60_000);
+
+test("an alias of a command for the global app does not approve the project where it was invoked", async () => {
+  const project = await makeProject({
+    ".lando.ts":
+      'export default { name: "typed", commandAliases: { custom: { gc: "meta:global:config" } } };',
+  });
+  for (const argv of [
+    ["gc", "--trust-project"],
+    ["--trust-project", "gc"],
+  ]) {
+    const config = await project.run(...argv, "--format=json");
+    expect(config.status, config.output).toBe(0);
+    expect(config.output).toContain('"command":"meta:global:config"');
+    expect(await project.approvals()).toEqual([]);
+  }
 }, 60_000);
 
 test("--trust-project works for a TypeScript project with a Git include", async () => {

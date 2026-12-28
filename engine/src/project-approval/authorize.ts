@@ -308,7 +308,7 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
       rememberDeclined(refusal.items);
       return yield* refusal;
     }
-    if (scratch !== undefined) return yield* scratchRefusal(scratch, refused);
+    if (scratch !== undefined) return yield* scratchRefusal(scratch, refused, prompt?.dryRun === "preview");
     return yield* new HostApprovalRequiredError({
       ...refused,
       message:

@@ -178,12 +178,15 @@ interface CompiledInvocation {
   readonly state: InvocationState;
 }
 
+/** `--trust-project` on such a command is about the global app, not about the app in cwd. */
+const targetsGlobalApp = ({ id }: { readonly id: string }): boolean => id.startsWith("meta:global:");
+
 const runCompiledCli = async (
   rawArgv: ReadonlyArray<string>,
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
-  const prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
+  let prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
   let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
   if (signal?.aborted) return;
   installCurrentCompiledDecoders({
@@ -317,6 +320,19 @@ const runCompiledCli = async (
 
   const policy = ownerPolicy(owner);
   const split = splitInvocation(rawArgv, head, policy);
+  const trustsProject = split.globals.includes("--trust-project");
+  const startsScratch =
+    owner.kind === "built-in" &&
+    (owner.entry.id === "apps:scratch:start" || owner.entry.id === "apps:scratch:run");
+  const forGlobalApp = owner.kind === "built-in" && targetsGlobalApp(owner.entry);
+  if ((!trustsProject || forGlobalApp) && routedContext.explicitlyTrustedProjectRoot !== undefined) {
+    const { explicitlyTrustedProjectRoot: _provisional, ...untrustedContext } = context;
+    const { trustedScripts: _provisionalScripts, ...untrustedPrompt } = prompt;
+    prompt = untrustedPrompt;
+    context = { ...untrustedContext, projectApprovalPrompt: prompt };
+    heldProjectApprovals.entries.length = 0;
+    heldProjectApprovals.checks.length = 0;
+  }
   const tokens = split.command;
   const failureGlobals =
     owner.kind === "plugin-unloaded" ? [...split.globals, ...tokens.argv] : split.globals;
@@ -338,22 +354,12 @@ const runCompiledCli = async (
     );
     if (saved._tag === "Failure") throw saved.cause;
   };
-  // A command with a preview saves them once its flags are read.
   if (
     owner.kind === "tooling" ||
     owner.kind === "plugin" ||
-    (owner.kind === "built-in" && !hasLifecyclePreview(owner.entry.id))
+    (owner.kind === "built-in" && !startsScratch && !forGlobalApp && !hasLifecyclePreview(owner.entry.id))
   )
     await saveHeldApprovals();
-  // Dynamic commands own their tail until routing has supplied an argument policy.
-  if (
-    hostProxy === undefined &&
-    owner.kind === "tooling" &&
-    context.explicitlyTrustedProjectRoot === undefined &&
-    split.globals.includes("--trust-project")
-  ) {
-    await reviewProject(split.globals);
-  }
 
   if (owner.kind === "tooling" && refusedTooling !== undefined) {
     await refuseToolingInvocation({
@@ -574,7 +580,7 @@ const runCompiledCli = async (
         }
 
         const previewsLifecycle = isLifecyclePreview(entry.id, parsed.success.input.flags);
-        if (previewsLifecycle && split.globals.includes("--trust-project")) {
+        if (previewsLifecycle && trustsProject) {
           await runCompiledCommand(
             Effect.fail(
               new CommandInputValidationError({
@@ -603,7 +609,7 @@ const runCompiledCli = async (
         // A preview never asks for approval, in routing or in any later phase.
         if (previewsLifecycle)
           context = { ...context, projectApprovalPrompt: { allowed: false, dryRun: "preview" } };
-        else await saveHeldApprovals();
+        else if (hasLifecyclePreview(entry.id)) await saveHeldApprovals();
 
         if (selections.jsonControl.mode === "list") {
           const spec = await entry.load();
@@ -653,16 +659,17 @@ const runCompiledCli = async (
             await reviewProject(split.globals);
         }
         if (
-          split.globals.includes("--trust-project") &&
+          trustsProject &&
           (entry.id === "meta:global:config" ||
             (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
         )
           await reviewProject(split.globals, true);
-        if (
-          (entry.id === "apps:scratch:start" || entry.id === "apps:scratch:run") &&
-          split.globals.includes("--trust-project")
-        )
-          context = { ...context, trustScratch: true };
+        if (startsScratch) {
+          const { explicitlyTrustedProjectRoot: _sourceTrust, ...scratchContext } = context;
+          context = trustsProject ? { ...scratchContext, trustScratch: true } : scratchContext;
+        }
+        if (entry.id === "apps:scratch:start" && parsed.success.input.flags.fork === true)
+          context = { ...context, heldProjectApprovals };
         await registerBundledPlugins();
         await runBuiltInCommand(entry, tokens, {
           selections,
