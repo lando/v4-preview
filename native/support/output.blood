@@ -3,6 +3,7 @@ namespace support
 // One terminal result per invocation. Only the CLI commits it to the host.
 pub struct Response {
     pub text: str,
+    pub silent: bool = false,
     pub stderr: bool = false,
     pub status: u8 = 0,
 }

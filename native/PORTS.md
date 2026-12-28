@@ -58,53 +58,39 @@ Separately track 72 `core/container-helper/**/*_test.go` files and 50 `*.cases.t
 
 ## Platform and distribution gates
 
-Of [six release targets](../scripts/ci-platforms.ts), only Linux x64 is targeted for this development build. Linux arm64, Darwin arm64 and x64, and Windows arm64 and x64 are unsupported. Other targets are outside the reference matrix. Linux x64 still needs portable glibc, installation, offline first launch, update and uninstall checks. Track executable, detached libraries, helper binaries, required data and notices together, with optional assets separate. Report fresh-process timing only for cases with matching behavior. A helper-stub reference or a partial command set cannot establish full release savings.
+Of [six release targets](../scripts/ci-platforms.ts), only Linux x64 is targeted for this development build. Linux arm64, Darwin arm64 and x64, and Windows arm64 are unsupported. The separate Windows x64 workflow [run 52400736182](https://github.com/lando/v4-preview/actions/runs/52400736182) qualified the size-optimized package at `88483a3e` (1.26 MB installed). This candidate has no Windows qualification. Other targets are outside the reference matrix. Linux x64 still needs portable glibc, installation, offline first launch, update and uninstall checks. Track executable, detached libraries, helper binaries, required data and notices together, with optional assets separate. Report fresh-process timing only for cases with matching behavior. A helper-stub reference or a partial command set cannot establish full release savings.
 
-## Integrated CLI checkpoint
+## Read-only command checkpoint before SDK integration
 
-Built on `7702b800f95637a0df5685e336490f63e1ebea25` for Linux x64 with
-Blood 0.0.26, Clang 19 and the same helper-stub reference stamp as below.
-Only the CLI, support, UI, discovery and config packages are connected.
-SDK and platform also participate in workspace tests. The installer verified
-one locked dependency, Blood YAML. The generated catalog contains 104 built-in
-pages, 12 topics, a root and a full listing. Topic names take precedence over
-command aliases in help. The listing includes unimplemented commands.
+The Linux x64 candidate passed **72/108** functional cases in the independent
+harness's slice suite, with 36 explicit refusals and zero mismatches or
+reference errors (71/107 grouped contracts). The selected gate exited 1.
+All five authored views, five validation cases, eight template descriptions,
+the bundled recipe list and the typo suggestion matched. The remaining cases
+require 28 full recipe previews, seven cache workflows and machine-readable
+help. This run excluded 217 other functional cases and all 668 marker probes.
+One sample per workload provides no latency claim.
 
-- The frozen workspace passed 58 tests. Lint reported one advisory on
-  `ui.Committer` copy semantics. The compiled temporary handler checked route
-  registration, preserved argv and internal dispatch. Its build fixture also
-  rejects a different config lock, unexpected staged source and symlinked files.
-- The relocated executable passed 156 UI, help, global flag, shell and version
-  comparisons and 22 completion comparisons against the compiled reference.
-  Both streams and status are exact. Additional checks exercised broken pipes,
-  bounded diagnostic tokens, read-only fallback and stale alias isolation.
-- Eight synthetic fold checks cover layer omission, malformed inputs, conflicting
-  forms, no writes and no user key, path or value disclosure. This diagnostic
-  has no reference equivalent. It does not run schema validation. The standalone
-  config decoder still omits 33 of 102 checks. No cached command is authorized.
-- Synthetic Linux, macOS and Windows labels exercise formatting only. The OS
-  comes from Blood's build target. The host CPU query may differ from the
-  executable architecture under translation. Five targets lack native runs.
+The normal release executable measured 2,021,784 bytes, 2,052,734 installed
+with notices. The separate Linux x64 size-optimized smoke build measured
+1,419,672 bytes, 1,450,622 with notices. The standalone approval fixture,
+provider operations and live user data were outside this exercise.
+The root workspace has explicit Fs, Env and Stdio only. Config views
+require explicit raw or merged source. The stricter validator can reject
+even valid inputs outside its domain. No provider authorization follows.
 
-The release build is 1,558,936 executable bytes, 1,589,886 with notices and
-649,967 summed gzip-9 bytes. Its only direct shared library is libc. SHA-256
-`7a14f9be503cd314f80f92a83319b60d360710e2bb39a98dcf768c080af4146f`.
-The platform driver's separate generic size-optimized build is 1,096,088 bytes
-and 1,127,038 with notices. Only its relocated-style smoke checks ran.
-Both omit most workflows. These figures do not establish release savings.
+## Published integration checkpoint
 
-The earlier 941-case gate at `eebf91b78` ran against a separate install
-verified byte-identical after the latest rebuild. It passed 216/273 non-marker
-comparisons (4 CLI, 8 completion, 15 discovery, 189 help). The 57 mismatches
-were 15 bundled plugin help pages, 28 recipe details, one recipe list, five
-config views/errors, six lint cases and two flows. All 668 marker probes
-matched. Zero complete guide scenarios ran. Release remains blocked.
-The newer acceptance matrix is pending independent evaluation.
-
-Six of nine workloads qualified for timing. Across 20 fresh launches each,
-median / p95 in ms was 1.55 / 2.07 for version and 1.68 / 3.23 for help,
-against 14.55 / 19.83 and 26.17 / 37.30 for the reference. Recipe list,
-config JSON and malformed config failed comparison and earn no timing credit.
+The independent Linux x64 gate on `ecae88a451c1f7c3c5de5fe564fe590d9259b84b`
+measured **1,602,174 installed bytes** including the three notices. The older
+pre-replay build was 12,288 bytes smaller. The published product passed
+241/325 functional cases, with 83 refusals and one mismatch (typo suggestion).
+It passed 157/240 grouped contracts. All 668 separate marker probes matched.
+The combined tally was 909/993. The 108-case slice passed 52 with 55 refusals
+and the same mismatch. Reference controls had zero errors. Only six workloads
+qualified for timing. No marker is evidence of a complete guide scenario.
+Release remains blocked by unsupported behavior, missing native platforms,
+partial packaging with a helper-stub reference and unverified workflows.
 
 ## Historical foundation checkpoint
 

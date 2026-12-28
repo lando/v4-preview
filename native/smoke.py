@@ -65,6 +65,20 @@ def compare(binary, reference):
         "--color=always --color never --help", "--color=never --color always --help",
         "--renderer=plain --color=always --help", "help --all --color=always", "--color=always version --bad",
     ])
+    cases.extend(["startt", "startt --format=json", "startt --format=yaml", "strat -j",
+                  "recipes", "recipes --format=json", "recipes --format=yaml", "recipes --json"])
+    for item in json.loads((ROOT / "template_metadata.json").read_text()):
+        name = item["template"]["id"]
+        cases.extend([f"templates:describe {name}", f"templates:describe {name} --format=json"])
+    fields = "id,title,description,version,source,tags,prompts,files"
+    for item in json.loads((ROOT / "recipe_catalog.json").read_text()):
+        cases.append(f"recipes:describe {item['id']} --json={fields}")
+    catalog = json.loads((ROOT / "catalog.json").read_text())
+    plugins = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
+    assert len(plugins) == 15
+    cases.append("db:reset --version")
+    for name in sorted(plugins):
+        cases.extend([f"help {name}", f"{name} -h", f"{name} --help", f"{name} --json"])
     probes = [(case.split(), {}) for case in cases]
     for flag, value in [("--renderer", "plain"), ("--color", "never"), ("--log-level", "warn")]:
         env = {"LANDO_" + flag[2:].upper().replace("-", "_"): "bad"}
@@ -276,6 +290,17 @@ def smoke(binary, stamp):
     code, out, err = invoke(binary, ["version", "--bad"])
     if code != 2 or out or b"UnknownCliFlagError" not in err:
         raise SystemExit("Invalid flag accepted or misreported")
+    for args in [["db:reset"], ["db:reset", "-j"], ["db:import", "--yes"], ["db:export", "--json=path"],
+                 ["schedule:run", "--help", "extra"], ["__internal:sdk"], ["global:list"],
+                 ["templates:describe", "./untrusted"], ["templates:describe", "https://example.invalid"],
+                 ["templates:describe", "rails", "--yes"], ["recipes:describe", "hugo"],
+                 ["recipes:describe", "hugo", "--json=readiness"], ["apps:create", "rails"]]:
+        if invoke(binary, args)[0] != 2:
+            raise SystemExit(f"Expected unsupported metadata or action refusal: {args}")
+    for args in [["help", "db:reset"], ["db:reset", "--help"]]:
+        code, out, err = invoke(binary, args, {"LANDO_RENDERER": "json"})
+        if code != 2 or err or json.loads(out)["error"]["_tag"] != "NativeUnsupportedError":
+            raise SystemExit(f"Expected structured help refusal: {args}")
     fold(binary)
     redaction(binary)
     broken_pipe(binary)

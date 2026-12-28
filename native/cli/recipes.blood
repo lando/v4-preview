@@ -1,0 +1,112 @@
+namespace lando
+
+@derive(std.Json)
+priv struct RecipeMetadata {
+    id: str,
+    title: str,
+    description: str,
+    version: str,
+    source: str,
+    tags: std.json.Value,
+    prompts: std.json.Value,
+    files: std.json.Value,
+}
+
+priv fn recipe_result(command: str, result: str, inv: Invocation) -> support.Response {
+    let doc = support.envelope(command, true, result)
+    if inv.format == "json" { return support.line(doc) }
+    let .Ok(value) = try std.json.Value.parse(doc) else { return unsupported(inv) }
+    let .Ok(text) = try ui.yaml_document(value) else { return unsupported(inv) }
+    support.line(text)
+}
+
+// Full descriptions require directory inspection, resolved options and a
+// validated preview. A projection may only request immutable bundled metadata.
+priv fn describe_metadata(row: RecipeMetadata, inv: Invocation) -> support.Response {
+    if inv.fields.is_empty() || inv.format != "json" && inv.format != "yaml" { return unsupported(inv) }
+    let keys: Vec<str> = []
+    let out = std.json.Writer.new()
+    out.begin_object()
+    for key in inv.fields {
+        if keys.contains(key) { return unsupported(inv) }
+        keys.push(key.clone())
+        match key {
+            "id" => out.field_str(key, row.id),
+            "title" => out.field_str(key, row.title),
+            "description" => out.field_str(key, row.description),
+            "version" => out.field_str(key, row.version),
+            "source" => out.field_str(key, row.source),
+            "tags" => out.field(key, row.tags),
+            "prompts" => out.field(key, row.prompts),
+            "files" => out.field(key, row.files),
+            _ => return unsupported(inv),
+        }
+    }
+    out.end_object()
+    recipe_result("meta:recipes:describe", out.finish(), inv)
+}
+
+priv fn list_recipes(rows: Vec<RecipeMetadata>, inv: Invocation) -> support.Response {
+    let command = "meta:recipes:list"
+    if inv.format == "ndjson" { return unsupported_format(command, inv) }
+    if inv.json_list { return support.line(r#"["recipes"]"#) }
+    let machine = inv.format == "json" || inv.format == "yaml"
+    if !machine && !inv.fields.is_empty() { return command_projection_error(command, inv, [], "format_conflict") }
+    for i in 0..inv.fields.len() {
+        if inv.fields[i] != "recipes" { return command_projection_error(command, inv, ["recipes"], "unknown_key") }
+        if i > 0 { return command_projection_error(command, inv, ["recipes"], "duplicate_key") }
+    }
+    if machine {
+        let out = std.json.Writer.new()
+        out.begin_object()
+        out.key("recipes")
+        out.begin_array()
+        for row in rows {
+            out.begin_object()
+            out.field_str("id", row.id)
+            out.field_str("title", row.title)
+            out.field_str("description", row.description)
+            out.end_object()
+        }
+        out.end_array()
+        out.end_object()
+        return recipe_result(command, out.finish(), inv)
+    }
+    let width = 0u64
+    for row in rows { if row.id.len() > width { width = row.id.len() } }
+    let text = "Bundled recipes (${rows.len()}):"
+    for row in rows {
+        text.push("\n${row.id}")
+        for _ in row.id.len()..width { text.push(" ") }
+        text.push("  ${row.title}")
+    }
+    support.line(text)
+}
+
+fn recipes(id: str, inv: Invocation) -> support.Response {
+    if inv.help { return unsupported(inv) }
+    let args = inv.rest.clone()
+    let describe = id == "meta:recipes:describe"
+    if inv.command == "recipes" && !args.is_empty() && (args[0] == "list" || args[0] == "describe") {
+        describe = args[0] == "describe"
+        args = args.slice(1, args.len())
+    }
+    let .Ok(rows) = try std.json.decode<Vec<RecipeMetadata>>(recipe_catalog()) else { return unsupported(inv) }
+    if !describe {
+        if !args.is_empty() && args != ["--"] { return argument_error(id, "recipes:list", args[0], inv) }
+        return list_recipes(rows, inv)
+    }
+    if inv.format == "ndjson" || inv.format == "table" { return unsupported_format("meta:recipes:describe", inv) }
+    if args.len() == 1 {
+        for row in rows { if row.id == args[0] { return describe_metadata(row, inv) } }
+    }
+    unsupported(inv)
+}
+
+test "recipe projections follow requested order and never imply readiness" {
+    let inv = Invocation { command: "recipes:describe", rest: ["hugo"], format: "json", fields: ["title", "id"] }
+    let answer = recipes("meta:recipes:describe", inv)
+    assert answer.status == 0 && answer.text.contains(r#"{"title":"Hugo","id":"hugo"}"#)
+    inv.fields.push("readiness")
+    assert recipes("meta:recipes:describe", inv).status == 2
+}

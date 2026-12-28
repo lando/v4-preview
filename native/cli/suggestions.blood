@@ -1,0 +1,128 @@
+namespace lando
+
+// As in sdk/src/schema/validation-key-suggestion.ts, a transposition
+// of adjacent characters counts as a single edit. Both operands come from
+// the bounded ASCII diagnostic token or the embedded command catalog.
+priv fn edits(a: str, b: str) -> u64 {
+    let width = b.len() + 1
+    let cells: Vec<u64> = []
+    for j in 0..width { cells.push(j) }
+    for i in 0..a.len() {
+        cells.push(i + 1)
+        for j in 0..b.len() {
+            let k = i * width + j
+            let best = cells[k]
+            if a.byte(i) != b.byte(j) { best += 1 }
+            if cells[k+1] + 1 < best { best = cells[k+1] + 1 }
+            if cells[k+width] + 1 < best { best = cells[k+width] + 1 }
+            if i > 0 && j > 0 && a.byte(i) == b.byte(j-1) && a.byte(i-1) == b.byte(j) &&
+                cells[k-width-1] + 1 < best {
+                best = cells[k-width-1] + 1
+            }
+            cells.push(best)
+        }
+    }
+    cells[cells.len()-1]
+}
+
+priv fn available(id: str) -> bool {
+    // The static alias table includes this unavailable command for routing.
+    !id.is_empty() && id != "meta:events:follow"
+}
+
+priv fn closest(token: str, rest: Vec<str>) -> Vec<str> {
+    let joined = token.clone()
+    let exact = ""
+    for i in 0..rest.len() {
+        if i == 3 || rest[i].starts_with("-") || rest[i].len() > 64 { break }
+        joined.push(":${rest[i]}")
+        if available(canonical(joined)) { exact = joined.clone() }
+    }
+    if !exact.is_empty() { return [exact] }
+    let segments = token.split(":")
+    let n = segments[segments.len()-1].len()
+    if n < 2 { return [] }
+    let budget = if n <= 4 { 1u64 } else { 2u64 }
+    let near: Vec<str> = []
+    let far: Vec<str> = []
+    for row in aliases().lines() {
+        let names = row.split(" ")
+        if !available(names[0]) { continue }
+        for name in names {
+            if name.starts_with("-") || name.len() > token.len()+budget || token.len() > name.len()+budget { continue }
+            let distance = edits(token, name)
+            if distance == 1 { near.push(name.clone()) }
+            if distance == 2 && budget == 2 { far.push(name.clone()) }
+        }
+    }
+    near.sort()
+    far.sort()
+    for candidate in far { near.push(candidate.clone()) }
+    let found: Vec<str> = []
+    let ids: Vec<str> = []
+    for candidate in near {
+        let id = canonical(candidate)
+        if ids.contains(id) { continue }
+        ids.push(id)
+        found.push(candidate.clone())
+        if found.len() == 3 { break }
+    }
+    found
+}
+
+struct Guidance {
+    remedy: str = "Run `lando help --all` to list commands.",
+    suggestions: Vec<str> = [],
+}
+
+fn guidance(token: str, rest: Vec<str>) -> Guidance {
+    if token.contains("[") || token.is_empty() { return Guidance {} }
+    if token.starts_with("scratch:") {
+        return Guidance { remedy: "`lando $token` is reserved for Lando's scratch commands (apps:$token). Run `lando help scratch` to list them." }
+    }
+    let suggestions = closest(token, rest)
+    if !suggestions.is_empty() {
+        let first = suggestions[0]
+        let hint = "Did you mean `lando $first`"
+        if first.contains(":") {
+            for row in aliases().lines() {
+                let names = row.split(" ")
+                if !names.contains(first) { continue }
+                for name in names {
+                    if !name.contains(":") && !name.starts_with("-") {
+                        hint.push(" or `lando $name`")
+                        break
+                    }
+                }
+                break
+            }
+        }
+        return Guidance { remedy: "$hint?", suggestions }
+    }
+    let head = token.split(":")[0].clone()
+    let topic = !head.is_empty() && head != "--all" && help_topics().split(" ").contains(head)
+    let suffix = ""
+    for row in aliases().lines() {
+        let id = row.split(" ")[0].clone()
+        if id.starts_with("$head:") { topic = true }
+        let sep = id.find(":") ?? id.len()
+        if sep < id.len() && id[sep+1..] == token {
+            if !suffix.is_empty() { return Guidance {} }
+            suffix = id
+        }
+    }
+    if topic { return Guidance { remedy: "Run `lando help $head` to list commands." } }
+    if available(suffix) { return Guidance { remedy: "Run `lando $suffix` instead." } }
+    Guidance {}
+}
+
+test "rank bounded edits and prefer a joined command to a typo" {
+    assert guidance("versoin", []).suggestions == ["version"]
+    assert guidance("un", []).suggestions == ["bun", "run"]
+    assert guidance("app", ["start"]).remedy == "Did you mean `lando app:start` or `lando start`?"
+    assert guidance("config:edit", []).remedy == "Run `lando app:config:edit` instead."
+    assert guidance("db:unrelated", []).remedy == "Run `lando help db` to list commands."
+    assert guidance("meta:events:follo", []).suggestions.is_empty()
+    assert guidance("x", []).suggestions.is_empty()
+    assert guidance("[redacted]", []).suggestions.is_empty()
+}

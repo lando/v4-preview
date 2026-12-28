@@ -46,3 +46,16 @@ fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response {
         .Err(_) => support.failure("Invalid embedded help catalog.", 1),
     }
 }
+
+// Only exact metadata requests reach this adapter. No plugin is activated.
+fn compiled_metadata(args: Vec<str>, inv: Invocation) -> support.Response {
+    match try sdk.register_metadata(1, .CompiledOnly, occupied_commands().split(" ")) {
+        .Ok(snapshot) => {
+            match try sdk.command_metadata(snapshot, args) {
+                .Ok(text) => support.line(text),
+                .Err(_) => unsupported(inv),
+            }
+        },
+        .Err(_) => unsupported(inv),
+    }
+}

@@ -1,0 +1,403 @@
+namespace lando
+
+priv struct ViewRequest {
+    source: str = "",
+    selector: str = "",
+    get: bool = false,
+    validate: bool = false,
+}
+
+// Keep command-specific parsing independent from global option ownership.
+// No action verbs, trust overrides, or implicit resolved-plan evaluation.
+priv fn view_request(id: str, args: Vec<str>) -> Option<ViewRequest> {
+    if id == "app:config:validate" || args == ["validate"] {
+        if id == "app:config:validate" && !args.is_empty() { return .None }
+        return .Some(ViewRequest { validate: true })
+    }
+    let req = ViewRequest {}
+    let words: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let token = args[i]
+        i += 1
+        if !token.starts_with("-") { words.push(token.clone()); continue }
+        let end = token.find("=") ?? token.len()
+        let key = token[..end]
+        if end == token.len() && i >= args.len() { return .None }
+        let value = if end < token.len() { token[end+1..].clone() } else { i += 1; args[i-1].clone() }
+        if value.is_empty() || value.starts_with("-") { return .None }
+        if key == "--source" && req.source.is_empty() { req.source = value }
+        else if key == "--path" && req.selector.is_empty() { req.selector = value }
+        else { return .None }
+    }
+    if words.len() > 0 && words[0] == "get" {
+        req.get = true
+        if words.len() == 2 && req.selector.is_empty() { req.selector = words[1].clone() }
+        else if words.len() != 1 || req.selector.is_empty() { return .None }
+    } else if !words.is_empty() && words != ["view"] { return .None }
+    if req.source != "raw" && req.source != "merged" { return .None }
+    .Some(req)
+}
+
+priv fn decimal_key(text: str) -> bool {
+    if text.is_empty() || text.len() > 1 && text.starts_with("0") { return false }
+    for i in 0..text.len() { if text.byte(i) < 48 || text.byte(i) > 57 { return false } }
+    true
+}
+
+// Bracketed strings are JSON strings, so dots inside them remain literal.
+priv fn selector_parts(text: str) -> Option<Vec<str>> {
+    if text.len() > 512 { return .None }
+    let parts: Vec<str> = []
+    let i = 0u64
+    while i < text.len() {
+        if text.byte(i) == 91 {
+            i += 1
+            let start = i
+            if i < text.len() && text.byte(i) == 34 {
+                i += 1
+                while i < text.len() && text.byte(i) != 34 {
+                    if text.byte(i) == 92 { i += 1 }
+                    i += 1
+                }
+                if i >= text.len() { return .None }
+                i += 1
+                let .Ok(key) = try std.json.decode<str>(text[start..i].clone()) else { return .None }
+                if !view_atom(key) { return .None }
+                parts.push(key)
+            } else {
+                while i < text.len() && text.byte(i) != 93 { i += 1 }
+                let index = text[start..i].clone()
+                if !decimal_key(index) { return .None }
+                parts.push(index)
+            }
+            if i >= text.len() || text.byte(i) != 93 { return .None }
+            i += 1
+        } else {
+            if i > 0 {
+                if text.byte(i) != 46 { return .None }
+                i += 1
+            }
+            let start = i
+            while i < text.len() && text.byte(i) != 46 && text.byte(i) != 91 { i += 1 }
+            let name = text[start..i].clone()
+            if !view_atom(name) { return .None }
+            parts.push(name)
+        }
+        if parts.len() > 64 { return .None }
+    }
+    .Some(parts)
+}
+
+priv fn select_node(doc: config.Document, root: u64, parts: Vec<str>) -> Option<u64> {
+    let id = root
+    for key in parts {
+        let node = doc.nodes[id]
+        if node.kind == .Array {
+            if !decimal_key(key) { return .None }
+            let parsed: Option<u64> = try std.num.parse_u64(key)
+            let .Some(index) = parsed else { return .None }
+            if index >= node.children.len() { return .None }
+            id = node.children[index]
+        } else {
+            let .Some(next) = doc.get(id, key) else { return .None }
+            id = next
+        }
+    }
+    .Some(id)
+}
+
+// Restrict the authored surface before applying the shared UI redactor.
+// Check every layer before folding and before any selector or projection.
+priv fn view_atom(text: str) -> bool {
+    if text.is_empty() || text.len() > 96 || ui.secret_field(text) { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 { continue }
+        if c != 46 && c != 45 && c != 95 { return false }
+    }
+    let name = std.text.ascii_lower_str(text)
+    for word in name.replace("-", ".").replace("_", ".").split(".") {
+        if word == "pwd" || word == "pin" || word == "otp" { return false }
+    }
+    for marker in ["secret", "pass", "token", "auth", "credential", "cookie", "private", "key", "header", "env", "include", "script", "ssh", "bearer", "ghp_", "github_pat", "akia", "sk-", "eyj"] {
+        if name.contains(marker) { return false }
+    }
+    true
+}
+
+priv fn view_path(path: str) -> bool {
+    for part in path.replace(" ", "-").split("/") {
+        if !part.is_empty() && !view_atom(part) { return false }
+    }
+    true
+}
+
+priv fn safe_layer(doc: config.Document, first: u64, root: u64) -> bool {
+    for key in doc.nodes[root].keys {
+        if key != "name" && key != "services" && key != "tooling" && !key.starts_with("x-") { return false }
+    }
+    for i in first..doc.nodes.len() {
+        let node = doc.nodes[i]
+        if !node.directive.is_empty() { return false }
+        for key in node.keys { if !view_atom(key) { return false } }
+        if node.kind != .String { continue }
+        if node.text.len() > 160 || node.text.contains("//") { return false }
+        for part in node.text.replace("/", " ").replace(":", " ").split(" ") {
+            if !part.is_empty() && !view_atom(part) { return false }
+        }
+    }
+    true
+}
+
+priv fn view_keys() -> Vec<str> {
+    ["subcommand", "key", "summary", "description", "default", "keys", "schema", "app", "source",
+        "landofile", "sources", "hostEvents", "path", "layers", "value", "filePath", "dryRun",
+        "affectedPaths", "changed", "effective", "merged", "valid", "issues"]
+}
+
+priv fn view_result(id: str, inv: Invocation, payload: str, text: str) -> support.Response {
+    if inv.json_list { return support.line(std.json.encode(view_keys())) }
+    let .Ok(value) = try std.json.Value.parse(payload) else { return unsupported(inv) }
+    if !inv.fields.is_empty() {
+        if inv.format != "json" && inv.format != "yaml" {
+            return command_projection_error(id, inv, [], "format_conflict")
+        }
+        let keys = view_keys()
+        let seen: Vec<str> = []
+        let projected = std.json.Writer.new()
+        projected.begin_object()
+        for key in inv.fields {
+            if seen.contains(key) { return command_projection_error(id, inv, keys, "duplicate_key") }
+            if !keys.contains(key) { return command_projection_error(id, inv, keys, "unknown_key") }
+            seen.push(key.clone())
+            if (try value.get(key)).ok() is .Some(field) { projected.field(key, field) }
+        }
+        projected.end_object()
+        let .Ok(parsed) = try std.json.Value.parse(projected.finish()) else { return unsupported(inv) }
+        value = parsed
+    }
+    let .Ok(envelope) = try ui.redactor([]).success(id, value) else { return unsupported(inv) }
+    if inv.format == "json" { return support.line(ui.json_envelope(envelope)) }
+    if inv.format == "yaml" {
+        let document: Option<str> = try ui.yaml_envelope(envelope)
+        let .Some(yaml) = document else { return unsupported(inv) }
+        return support.line(yaml)
+    }
+    support.Response { text: text.clone(), silent: text.is_empty() }
+}
+
+priv struct ViewLayer { layer: str, name: str, path: str, root: u64, content: str }
+
+priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Document,
+                    root: u64, layers: Vec<ViewLayer>, parts: Vec<str>) -> support.Response {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    let text = ""
+    if req.source == "merged" && parts.is_empty() {
+        let .Some(name) = doc.get(root, "name") else { return unsupported(inv) }
+        let app = doc.nodes[name].text
+        if doc.nodes[name].kind != .String || !view_atom(app) { return unsupported(inv) }
+        out.field_str("app", app)
+        out.field_str("source", "merged")
+        let .Ok(tree) = try std.json.Value.parse(config.json(doc, root, false)) else { return unsupported(inv) }
+        out.field("landofile", tree)
+        let services = "(none)"
+        if doc.get(root, "services") is .Some(group) && !doc.nodes[group].keys.is_empty() {
+            services = std.text.join(doc.nodes[group].keys, ", ")
+        }
+        let names: Vec<str> = []
+        for layer in layers { names.push(layer.name.clone()) }
+        text = "app\t$app\nservices\t$services\nlayers\t${std.text.join(names, ", ")}"
+    } else {
+        out.field_str("source", req.source)
+        if req.get { out.field_str("subcommand", "get") }
+        if !parts.is_empty() { out.field_str(if req.get { "key" } else { "path" }, req.selector) }
+        if req.source == "raw" {
+            let rows = std.json.Writer.new()
+            rows.begin_array()
+            let any = false
+            for layer in layers {
+                rows.begin_object()
+                rows.field_str("layer", layer.layer)
+                rows.field_str("file", layer.path)
+                rows.field_str("form", "yaml")
+                if !text.is_empty() { text.push("\n") }
+                text.push("${layer.layer}\t${layer.path}\t")
+                if select_node(doc, layer.root, parts) is .Some(index) {
+                    any = true
+                    let raw = config.json(doc, index, false)
+                    let .Ok(item) = try std.json.Value.parse(raw) else { return unsupported(inv) }
+                    rows.field("document", item)
+                    text.push(raw)
+                }
+                rows.end_object()
+            }
+            rows.end_array()
+            let raw = rows.finish()
+            if req.get { text = if any { raw.clone() } else { "" } }
+            if !req.get || any {
+                let .Ok(values) = try std.json.Value.parse(raw) else { return unsupported(inv) }
+                out.field(if req.get { "value" } else { "layers" }, values)
+            }
+        } else if select_node(doc, root, parts) is .Some(index) {
+            let raw = config.json(doc, index, false)
+            let .Ok(item) = try std.json.Value.parse(raw) else { return unsupported(inv) }
+            out.field("value", item)
+            text = item.as_str() ?? raw
+        }
+    }
+    out.end_object()
+    view_result(id, inv, out.finish(), text)
+}
+
+priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: Vec<str>) -> support.Response
+    needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
+    let redactor = ui.redactor([])
+    if !view_path(root) || redactor.text(root) != root { return unsupported(inv) }
+    let entries = std.sys.Fs.list(root)?
+    let doc = config.document()
+    let empty = config.Node { kind: .Object, file: root.clone(), layer: "", line: 1, column: 1 }
+    let merged = doc.add(move empty)
+    let layers: Vec<ViewLayer> = []
+    let names = ["base", "dist", "upstream", "canonical", "local", "user"]
+    let files = Set.new<str>()
+    for entry in entries {
+        if !entry.name.starts_with(".lando") { continue }
+        files.insert(entry.name.clone())
+    }
+    if !files.contains(".lando.yml") { return unsupported(inv) }
+    for layer in names {
+        let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
+        if files.contains("$stem.ts") { return unsupported(inv) }
+    }
+    for layer in names {
+        let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
+        let name = "$stem.yml"
+        if !files.contains(name) { continue }
+        let path = std.path.join(root, name)
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+        let .Ok(content) = try bytes.to_str() else { return unsupported(inv) }
+        let first = doc.nodes.len()
+        let item = match try config.parse(mut doc, path, layer, content) {
+            .Ok(node) => node,
+            .Err(problem) => return parse_failure(id, inv, content, problem),
+        }
+        if doc.nodes.len() > 65536 || !safe_layer(doc, first, item) { return unsupported(inv) }
+        // A changed field could reappear under a different name in another
+        // layer. Refuse the entire request before any selection or text output.
+        let .Ok(source) = try std.json.Value.parse(config.json(doc, item, false)) else { return unsupported(inv) }
+        let .Ok(public) = try redactor.value(source) else { return unsupported(inv) }
+        if public != source { return unsupported(inv) }
+        layers.push(ViewLayer { layer: layer.clone(), name, path, root: item, content })
+        if req.source != "raw" { merged = config.merge(mut doc, merged, item)? }
+    }
+    if req.validate { return validate_view(id, inv, mut doc, merged, layers, root) }
+    view_output(id, inv, req, doc, merged, layers, parts)
+}
+
+fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    if inv.help || inv.version || inv.has_jq { return unsupported(inv) }
+    let .Some(req) = view_request(id, inv.rest) else { return unsupported(inv) }
+    if inv.format == "ndjson" || req.validate && (inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
+    let .Some(parts) = selector_parts(req.selector) else { return unsupported(inv) }
+    let .Some(paths) = discovery.roots() else { return unsupported(inv) }
+    let .Ok(.Some(root)) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
+    let response: Option<support.Response> = try load_view(id, inv, req, root, parts)
+    response ?? unsupported(inv)
+}
+
+// Deliberately do not forward arbitrary parser messages or source lines.
+// Only reconstruct diagnostics whose public coordinates can be established.
+priv fn view_error(id: str, inv: Invocation, error: str, message: str) -> support.Response {
+    if inv.format == "text" || inv.format == "table" { return support.failure(message, 1) }
+    let result = support.envelope(id, false, error)
+    if inv.format == "json" { return support.Response { text: result, status: 1 } }
+    let .Ok(value) = try std.json.Value.parse(result) else { return unsupported(inv) }
+    let .Ok(yaml) = try ui.yaml_document(value) else { return unsupported(inv) }
+    support.Response { text: yaml, status: 1 }
+}
+
+priv fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnostic) -> support.Response {
+    if problem.tag != "LandofileParseError" { return unsupported(inv) }
+    let path = problem.file
+    let layer = problem.layer
+    let message = problem.message
+    let line = problem.line
+    let lines = content.lines()
+    let row = line
+    let col = problem.column
+    let title = ""
+    let remedy = ""
+    let extra = ""
+    if message.starts_with("Duplicate mapping key ") && line > 1 && line <= lines.len() && col == 1 {
+        let key = lines[line-1].split(":")[0].clone()
+        if key != "name" && key != "services" && key != "tooling" { return unsupported(inv) }
+        let first = 0u64
+        for n in 0..line-1 {
+            if lines[n].starts_with("$key:") { first = n+1; break }
+        }
+        if first == 0 { return unsupported(inv) }
+        title = "Duplicate mapping key ${std.json.encode(key)} at line $line, column 1 (first at line $first, column 1)."
+        if message != title { return unsupported(inv) }
+        remedy = "Combine the entries under one key or remove the unwanted entry."
+        extra = ",\"duplicateKey\":{\"coordinateSpace\":\"authored\",\"first\":{\"line\":$first,\"column\":1},\"repeated\":{\"line\":$row,\"column\":1}}"
+    } else if message.starts_with("Malformed YAML") && !lines.is_empty() && lines[lines.len()-1].ends_with(": [") {
+        row = lines.len()
+        col = lines[row-1].len()
+        title = "Unclosed inline list."
+        remedy = "Close the list on the line it starts on and quote any value that contains #, or write it as an indented block."
+    } else { return unsupported(inv) }
+    let error = "{\"_tag\":\"LandofileParseError\",\"message\":${std.json.encode(title)},\"remediation\":${std.json.encode(remedy)}$extra,\"filePath\":${std.json.encode(path)},\"layer\":\"$layer\",\"line\":$row,\"column\":$col}"
+    view_error(id, inv, error, title)
+}
+
+priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: u64,
+                      layers: Vec<ViewLayer>, dir: str) -> support.Response {
+    let report = config.Diagnostics {}
+    let decoded = config.inspect(mut doc, root, mut report)
+    if report.inconclusive || report.truncated { return unsupported(inv) }
+    let file = std.path.join(dir, ".lando.yml")
+    if decoded.is_some() && report.issues.is_empty() {
+        let result = "{\"filePath\":${std.json.encode(file)},\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]}"
+        return view_result(id, inv, result, "$file: valid.")
+    }
+    if decoded.is_some() || report.issues.is_empty() { return unsupported(inv) }
+    let issues: Vec<str> = []
+    for problem in report.issues {
+        if problem.tag != "LandofileValidationError" || problem.message != "Expected string" {
+            return unsupported(inv)
+        }
+        let .Some(parts) = selector_parts(problem.path) else { return unsupported(inv) }
+        // Other string-shaped fields can require different guidance or issue kinds.
+        if parts.len() != 3 || parts[0] != "services" || parts[2] != "type" || problem.line == 0 {
+            return unsupported(inv)
+        }
+        let key = parts[2]
+        let col = 0u64
+        for layer in layers {
+            if layer.path != problem.file { continue }
+            let lines = layer.content.lines()
+            if problem.line > lines.len() { return unsupported(inv) }
+            let row = lines[problem.line-1]
+            if !row.trim().starts_with("$key:") { return unsupported(inv) }
+            col = (row.find(key) ?? row.len()) + 1
+        }
+        if col == 0 { return unsupported(inv) }
+        let path = std.json.encode(parts)
+        let origin = "{\"file\":${std.json.encode(problem.file)},\"layer\":${std.json.encode(problem.layer)},\"path\":$path}"
+        issues.push("{\"path\":$path,\"kind\":\"type\",\"message\":\"Expected string\",\"source\":$origin,\"line\":${problem.line},\"column\":$col}")
+        file = problem.file.clone()
+    }
+    let message = "The resulting config failed validation for $file."
+    let remedy = "Fix the reported issue(s), then retry the write. The file was left unchanged."
+    let error = "{\"_tag\":\"LandofileWriteValidationError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"issues\":[${std.text.join(issues, ",")}],\"file\":${std.json.encode(file)}}"
+    view_error(id, inv, error, message)
+}
+
+test "authored selectors isolate keys, quoted segments and array indices" {
+    assert selector_parts(r#"services["my.site"].items[1]"#) == .Some(["services", "my.site", "items", "1"])
+    for bad in ["x..y", "x.", "x[1", "x[]", "x[01]", "x[-1]", "x.password"] {
+        assert selector_parts(bad).is_none()
+    }
+}

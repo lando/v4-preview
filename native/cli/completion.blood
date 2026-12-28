@@ -47,7 +47,7 @@ fn completion_script(inv: Invocation) -> support.Response needs { std.sys.Env } 
     let .Some(body) = discovery.script(shell) else { return invalid_shell(inv, args.is_empty()) }
     if inv.json_list { return support.line("[]") }
     if !inv.fields.is_empty() {
-        return projection_error(inv, [], if inv.format == "text" { "format_conflict" } else { "non_object_result" })
+        return command_projection_error("meta:completion", inv, [], if inv.format == "text" { "format_conflict" } else { "non_object_result" })
     }
     if inv.format == "json" {
         return support.line(ui.json_envelope(ui.Envelope { command: "meta:completion", outcome: .Success(.Str(body)) }))

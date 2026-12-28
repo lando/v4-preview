@@ -1,0 +1,98 @@
+namespace lando
+
+// Only static bundle metadata enters this diagnostic. Expressions are display
+// text. No source acquisition, file reads, template evaluation or publication.
+@derive(std.Json)
+priv struct TemplateIdentity { id: str, version: str, title: str, description: str }
+
+@derive(std.Json)
+priv struct TemplateInfo {
+    template: TemplateIdentity,
+    target: str,
+    add_to: str,
+    questions: Vec<std.json.Value>,
+    values: std.json.Value,
+    steps: Vec<std.json.Value>,
+    checks: Vec<std.json.Value>,
+}
+
+priv fn template_json(item: TemplateInfo) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("status", "described")
+    out.field("template", item.template)
+    out.field_str("target", item.target)
+    if !item.add_to.is_empty() { out.field_str("addTo", item.add_to) }
+    out.field("questions", item.questions)
+    out.field("values", item.values)
+    out.field("steps", item.steps)
+    out.key("approval")
+    out.begin_object()
+    out.field_str("requirement", "exempt")
+    out.key("trustReasons")
+    out.begin_array()
+    out.end_array()
+    out.key("items")
+    out.begin_array()
+    out.end_array()
+    out.end_object()
+    if !item.checks.is_empty() { out.field("checks", item.checks) }
+    out.key("source")
+    out.begin_object()
+    out.field_str("kind", "bundled")
+    out.end_object()
+    out.end_object()
+    out.finish()
+}
+
+priv fn field_text(row: std.json.Value, key: str) -> str {
+    if (try row.get(key)).ok() is .Some(value) { return value.as_str() ?? std.json.encode(value) }
+    ""
+}
+
+priv fn template_text(item: TemplateInfo) -> str {
+    let meta = item.template
+    let lines: Vec<str> = [
+        "${meta.title} (${meta.id} ${meta.version})", meta.description.clone(), "Source: bundled template",
+    ]
+    let uses: Vec<str> = []
+    if item.target != "existing" { uses.push("new project (lando create ${meta.id} <folder>)") }
+    if item.target != "new" { uses.push("add to a project (lando create ${meta.id} --add)") }
+    lines.push("Use: ${std.text.join(uses, " or ")}")
+    if !item.add_to.is_empty() { lines.push("Adds to: a folder chosen when you run it (preview it with --dry-run)") }
+    lines.push("Approval: exempt")
+    for q in item.questions {
+        let value = field_text(q, "default")
+        let shown = if value.contains("{{") { "chosen when you run it" } else { value }
+        lines.push("--${field_text(q, "flag")} (${field_text(q, "type")})  ${field_text(q, "message")} (default: $shown)")
+    }
+    if item.values is .Object { keys, values } {
+        for i in 0..keys.len() { lines.push("Value ${keys[i]}: ${values[i].as_str() ?? ""}") }
+    }
+    for i in 0..item.steps.len() {
+        let step = item.steps[i]
+        let id = field_text(step, "id")
+        let label = if id.is_empty() { "${i + 1}" } else { id }
+        for kind in ["files", "message", "lando"] {
+            if (try step.get(kind)).is_ok() { lines.push("Step $label: $kind") }
+        }
+    }
+    for check in item.checks { lines.push("Check: ${field_text(check, "message")}") }
+    std.text.join(lines, "\n")
+}
+
+fn describe_template(inv: Invocation) -> support.Response {
+    if inv.rest.len() != 1 || inv.has_jq || inv.json_list || !inv.fields.is_empty() ||
+        inv.help || inv.version || (inv.format != "text" && inv.format != "json") { return unsupported(inv) }
+    let data = template_data(inv.rest[0])
+    if data.is_empty() { return unsupported(inv) }
+    match try std.json.decode<TemplateInfo>(data) {
+        .Err(_) => support.failure("Invalid bundled template metadata.", 1),
+        .Ok(item) => {
+            if inv.format == "json" {
+                return support.line(support.envelope("meta:templates:describe", true, template_json(item)))
+            }
+            support.line(template_text(item))
+        },
+    }
+}

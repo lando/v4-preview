@@ -1,0 +1,1412 @@
+[
+  {
+    "id": "node-postgres",
+    "title": "Node + Postgres",
+    "description": "Minimal Node.js + Postgres scaffold.",
+    "version": "0.1.0",
+    "source": "node-postgres/recipe.yml",
+    "tags": [
+      "node",
+      "postgres"
+    ],
+    "prompts": [],
+    "files": [
+      "package.json",
+      "server.js"
+    ]
+  },
+  {
+    "id": "wordpress",
+    "title": "WordPress",
+    "description": "WordPress with PHP, MariaDB, and an optional Redis cache.",
+    "version": "0.1.0",
+    "source": "wordpress/recipe.yml",
+    "tags": [
+      "wordpress",
+      "php",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "redis",
+        "type": "confirm",
+        "message": "Add a Redis cache service?",
+        "default": "false"
+      },
+      {
+        "name": "cron",
+        "type": "confirm",
+        "message": "Run WordPress cron every five minutes?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "bedrock",
+    "title": "Bedrock",
+    "description": "Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.",
+    "version": "0.1.0",
+    "source": "bedrock/recipe.yml",
+    "tags": [
+      "bedrock",
+      "wordpress",
+      "composer",
+      "php",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "redis",
+        "type": "confirm",
+        "message": "Add a Redis cache service?",
+        "default": "false"
+      },
+      {
+        "name": "cron",
+        "type": "confirm",
+        "message": "Run WordPress cron every five minutes?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "laravel",
+    "title": "Laravel",
+    "description": "Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.",
+    "version": "0.1.0",
+    "source": "laravel/recipe.yml",
+    "tags": [
+      "laravel",
+      "php",
+      "mysql"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16",
+          "postgres:15",
+          "sqlite",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot",
+        "default": "public"
+      },
+      {
+        "name": "redis",
+        "type": "confirm",
+        "message": "Add a Redis cache service?",
+        "default": "false"
+      },
+      {
+        "name": "worker",
+        "type": "confirm",
+        "message": "Add a queue worker service?",
+        "default": "false"
+      },
+      {
+        "name": "scheduler",
+        "type": "confirm",
+        "message": "Run Laravel's task scheduler every minute?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "symfony",
+    "title": "Symfony",
+    "description": "Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.",
+    "version": "0.1.0",
+    "source": "symfony/recipe.yml",
+    "tags": [
+      "symfony",
+      "php",
+      "mysql"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "postgres:18",
+        "choices": [
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16",
+          "postgres:15",
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot",
+        "default": "public"
+      },
+      {
+        "name": "redis",
+        "type": "confirm",
+        "message": "Add a Redis cache service?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "lamp",
+    "title": "LAMP Starter",
+    "description": "Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.",
+    "version": "0.1.0",
+    "source": "lamp/recipe.yml",
+    "tags": [
+      "lamp",
+      "php",
+      "apache",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7",
+          "false"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot",
+        "default": "."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "backdrop",
+    "title": "Backdrop",
+    "description": "Backdrop CMS with Apache PHP and MariaDB.",
+    "version": "0.1.0",
+    "source": "backdrop/recipe.yml",
+    "tags": [
+      "backdrop",
+      "php",
+      "apache",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7",
+          "false"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot",
+        "default": "."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "craft",
+    "title": "Craft CMS",
+    "description": "Craft CMS 5 with Apache PHP and MariaDB or MySQL.",
+    "version": "0.1.0",
+    "source": "craft/recipe.yml",
+    "tags": [
+      "craft",
+      "php",
+      "apache",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot",
+        "default": "web"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "joomla",
+    "title": "Joomla",
+    "description": "Joomla with Apache PHP and MariaDB.",
+    "version": "0.1.0",
+    "source": "joomla/recipe.yml",
+    "tags": [
+      "joomla",
+      "php",
+      "apache",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7",
+          "false"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot",
+        "default": "."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "lemp",
+    "title": "LEMP Starter",
+    "description": "Generic LEMP starter with nginx, PHP, and MariaDB.",
+    "version": "0.1.0",
+    "source": "lemp/recipe.yml",
+    "tags": [
+      "lemp",
+      "php",
+      "nginx",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "node-api",
+    "title": "Node API",
+    "description": "Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.",
+    "version": "0.1.0",
+    "source": "node-api/recipe.yml",
+    "tags": [
+      "node",
+      "api"
+    ],
+    "prompts": [
+      {
+        "name": "node",
+        "type": "select",
+        "message": "Node version",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      {
+        "name": "framework",
+        "type": "select",
+        "message": "API framework",
+        "default": "express",
+        "choices": [
+          "express",
+          "fastify",
+          "hono"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "postgres",
+        "choices": [
+          "postgres",
+          "none"
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "mean",
+    "title": "MEAN",
+    "description": "MEAN-style Node API with MongoDB and optional Redis.",
+    "version": "0.1.0",
+    "source": "mean/recipe.yml",
+    "tags": [
+      "mean",
+      "node",
+      "mongodb"
+    ],
+    "prompts": [
+      {
+        "name": "node",
+        "type": "select",
+        "message": "Node version",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      {
+        "name": "redis",
+        "type": "confirm",
+        "message": "Add a Redis cache service?",
+        "default": "false"
+      }
+    ],
+    "files": [
+      "package.json",
+      "server.js"
+    ]
+  },
+  {
+    "id": "astro",
+    "title": "Astro",
+    "description": "Astro frontend with an optional content-source database picker.",
+    "version": "0.1.0",
+    "source": "astro/recipe.yml",
+    "tags": [
+      "astro",
+      "node",
+      "frontend"
+    ],
+    "prompts": [
+      {
+        "name": "node",
+        "type": "select",
+        "message": "Node version",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Content-source database",
+        "default": "none",
+        "choices": [
+          "none",
+          "postgres",
+          "mariadb"
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "sveltekit",
+    "title": "SvelteKit",
+    "description": "SvelteKit frontend with an adapter picker and optional database.",
+    "version": "0.1.0",
+    "source": "sveltekit/recipe.yml",
+    "tags": [
+      "sveltekit",
+      "svelte",
+      "node"
+    ],
+    "prompts": [
+      {
+        "name": "node",
+        "type": "select",
+        "message": "Node version",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      {
+        "name": "adapter",
+        "type": "select",
+        "message": "SvelteKit adapter",
+        "default": "node",
+        "choices": [
+          "node",
+          "auto"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "none",
+        "choices": [
+          "none",
+          "postgres",
+          "mariadb"
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "nextjs",
+    "title": "Next.js",
+    "description": "Next.js frontend with optional database and Auth helper picker.",
+    "version": "0.1.0",
+    "source": "nextjs/recipe.yml",
+    "tags": [
+      "nextjs",
+      "react",
+      "node"
+    ],
+    "prompts": [
+      {
+        "name": "node",
+        "type": "select",
+        "message": "Node version",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "postgres",
+        "choices": [
+          "none",
+          "postgres",
+          "mariadb"
+        ]
+      },
+      {
+        "name": "auth",
+        "type": "select",
+        "message": "Auth helper",
+        "default": "none",
+        "choices": [
+          "none",
+          "nextauth",
+          "clerk"
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "django",
+    "title": "Django",
+    "description": "Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.",
+    "version": "0.1.0",
+    "source": "django/recipe.yml",
+    "tags": [
+      "django",
+      "python"
+    ],
+    "prompts": [
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "postgres",
+        "choices": [
+          "postgres",
+          "sqlite"
+        ]
+      },
+      {
+        "name": "celery",
+        "type": "confirm",
+        "message": "Add a Celery worker service?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "drupal",
+    "title": "Drupal",
+    "description": "Drupal with PHP, a database, and project-local Drush.",
+    "version": "0.1.0",
+    "source": "drupal/recipe.yml",
+    "tags": [
+      "drupal",
+      "php",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "drupal",
+        "type": "select",
+        "message": "Drupal major version",
+        "default": "11",
+        "choices": [
+          "11",
+          "12"
+        ]
+      },
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"11\"), startsWith(options.drupal, \"11.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2"
+            ],
+            "message": "Drupal 11 needs PHP 8.3 or newer."
+          },
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2",
+              "8.3",
+              "8.4"
+            ],
+            "message": "Drupal 12 needs PHP 8.5 or newer."
+          }
+        ]
+      },
+      {
+        "name": "webserver",
+        "type": "select",
+        "message": "Web server",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "postgres:17",
+              "postgres:16"
+            ],
+            "message": "Drupal 12 needs PostgreSQL 18 or newer."
+          }
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot (for a new scaffold, use a directory name such as web or docroot)",
+        "default": "web"
+      },
+      {
+        "name": "testing",
+        "type": "confirm",
+        "message": "Add PHPUnit and browser testing?",
+        "default": "false"
+      },
+      {
+        "name": "cron",
+        "type": "confirm",
+        "message": "Run Drupal cron every hour?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "drupal-cms",
+    "title": "Drupal CMS",
+    "description": "Drupal CMS with PHP, a database, and project-local Drush.",
+    "version": "0.1.0",
+    "source": "drupal-cms/recipe.yml",
+    "tags": [
+      "drupal",
+      "drupal-cms",
+      "php",
+      "mariadb"
+    ],
+    "prompts": [
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "webserver",
+        "type": "select",
+        "message": "Web server",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      },
+      {
+        "name": "webroot",
+        "type": "text",
+        "message": "PHP webroot (for a new scaffold, use a directory name such as web or docroot)",
+        "default": "web"
+      },
+      {
+        "name": "testing",
+        "type": "confirm",
+        "message": "Add PHPUnit and browser testing?",
+        "default": "false"
+      },
+      {
+        "name": "cron",
+        "type": "confirm",
+        "message": "Run Drupal cron every hour?",
+        "default": "false"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "drupal-contrib",
+    "title": "Drupal contrib",
+    "description": "Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.",
+    "version": "0.1.0",
+    "source": "drupal-contrib/recipe.yml",
+    "tags": [
+      "drupal",
+      "drupal-contrib",
+      "php",
+      "mariadb",
+      "phpunit"
+    ],
+    "prompts": [
+      {
+        "name": "project",
+        "type": "text",
+        "message": "Extension machine name",
+        "default": "example"
+      },
+      {
+        "name": "type",
+        "type": "select",
+        "message": "Extension type",
+        "default": "module",
+        "choices": [
+          "module",
+          "theme",
+          "profile"
+        ]
+      },
+      {
+        "name": "drupal",
+        "type": "text",
+        "message": "Drupal version (major, or major.minor such as 11.4)",
+        "default": "11"
+      },
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"11\"), startsWith(options.drupal, \"11.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2"
+            ],
+            "message": "Drupal 11 needs PHP 8.3 or newer."
+          },
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2",
+              "8.3",
+              "8.4"
+            ],
+            "message": "Drupal 12 needs PHP 8.5 or newer."
+          }
+        ]
+      },
+      {
+        "name": "webserver",
+        "type": "select",
+        "message": "Web server",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "postgres:17",
+              "postgres:16"
+            ],
+            "message": "Drupal 12 needs PostgreSQL 18 or newer."
+          }
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "wordpress-plugin",
+    "title": "WordPress plugin",
+    "description": "WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.",
+    "version": "0.1.0",
+    "source": "wordpress-plugin/recipe.yml",
+    "tags": [
+      "wordpress",
+      "wordpress-plugin",
+      "php",
+      "mariadb",
+      "phpunit"
+    ],
+    "prompts": [
+      {
+        "name": "slug",
+        "type": "text",
+        "message": "Plugin or theme slug",
+        "default": "example"
+      },
+      {
+        "name": "type",
+        "type": "select",
+        "message": "Extension type",
+        "default": "plugin",
+        "choices": [
+          "plugin",
+          "theme"
+        ]
+      },
+      {
+        "name": "wordpress",
+        "type": "text",
+        "message": "WordPress version",
+        "default": "latest"
+      },
+      {
+        "name": "php",
+        "type": "select",
+        "message": "PHP version",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      {
+        "name": "webserver",
+        "type": "select",
+        "message": "Web server",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ]
+      },
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      {
+        "name": "composer",
+        "type": "select",
+        "message": "Composer version",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ]
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "fastapi",
+    "title": "FastAPI",
+    "description": "FastAPI with PostgreSQL and Redis.",
+    "version": "0.1.0",
+    "source": "fastapi/recipe.yml",
+    "tags": [
+      "fastapi",
+      "python"
+    ],
+    "prompts": [],
+    "files": []
+  },
+  {
+    "id": "rails",
+    "title": "Ruby on Rails",
+    "description": "Ruby on Rails with PostgreSQL or SQLite and Redis.",
+    "version": "0.1.0",
+    "source": "rails/recipe.yml",
+    "tags": [
+      "rails",
+      "ruby"
+    ],
+    "prompts": [
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "postgres",
+        "choices": [
+          "postgres",
+          "sqlite"
+        ]
+      }
+    ],
+    "files": [
+      "Gemfile"
+    ]
+  },
+  {
+    "id": "jekyll",
+    "title": "Jekyll",
+    "description": "Jekyll static site with a Ruby build service and an nginx static frontend.",
+    "version": "0.1.0",
+    "source": "jekyll/recipe.yml",
+    "tags": [
+      "jekyll",
+      "ruby",
+      "static"
+    ],
+    "prompts": [],
+    "files": []
+  },
+  {
+    "id": "hugo",
+    "title": "Hugo",
+    "description": "Hugo static site with a Node-based build helper and an nginx static frontend.",
+    "version": "0.1.0",
+    "source": "hugo/recipe.yml",
+    "tags": [
+      "hugo",
+      "static"
+    ],
+    "prompts": [],
+    "files": [
+      "hugo.toml",
+      "archetypes/default.md",
+      "content/_index.md",
+      "layouts/baseof.html",
+      "layouts/home.html",
+      "layouts/single.html",
+      "layouts/list.html"
+    ]
+  },
+  {
+    "id": "eleventy",
+    "title": "Eleventy",
+    "description": "Eleventy static site with a Node-based build helper and an nginx static frontend.",
+    "version": "0.1.0",
+    "source": "eleventy/recipe.yml",
+    "tags": [
+      "eleventy",
+      "static",
+      "node"
+    ],
+    "prompts": [],
+    "files": [
+      "package.json"
+    ]
+  },
+  {
+    "id": "empty",
+    "title": "Empty Landofile",
+    "description": "Blank Landofile starter with no service opinion — pick services manually.",
+    "version": "0.1.0",
+    "source": "empty/recipe.yml",
+    "tags": [
+      "starter"
+    ],
+    "prompts": [],
+    "files": []
+  },
+  {
+    "id": "node-ts",
+    "title": "Node + environment expressions",
+    "description": "Node service whose canonical Landofile reads its version and environment defaults from the host environment.",
+    "version": "0.1.0",
+    "source": "node-ts/recipe.yml",
+    "tags": [
+      "node",
+      "expressions",
+      "typescript"
+    ],
+    "prompts": [],
+    "files": []
+  },
+  {
+    "id": "toolbox",
+    "title": "Toolbox",
+    "description": "Disposable tool-runner default — one general-purpose CLI service on a pinned image.",
+    "version": "0.1.0",
+    "source": "toolbox/recipe.yml",
+    "tags": [
+      "tools",
+      "starter"
+    ],
+    "prompts": [],
+    "files": []
+  }
+]

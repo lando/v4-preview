@@ -2,7 +2,9 @@
 import json
 import os
 import re
+import runpy
 from pathlib import Path
+
 
 os.chdir(Path(__file__).resolve().parent)
 version = os.environ.get("LANDO_CORE_VERSION", "4.0.0-dev+native")
@@ -56,6 +58,11 @@ def literal(text):
 
 with open("cli/catalog.blood", "w") as out:
     print("namespace lando\n", file=out)
+    # The platform driver runs Python in isolated mode without local imports.
+    # Reduced fixture hosts omit both product handlers and their catalog inputs.
+    for handler, module in [("recipes", "recipe_catalog.py"), ("templates", "template_catalog.py")]:
+        if Path(f"cli/{handler}.blood").is_file():
+            runpy.run_path(str(Path(module).resolve()))["emit"](out)
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
     pages = {**catalog["pages"], **catalog["builtins"]}
@@ -73,7 +80,18 @@ with open("cli/catalog.blood", "w") as out:
 
 # Workspace membership and dependency grants live in the tracked Blood manifests.
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
-RESERVED = {"meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold"}
+RESERVED = {
+    "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
+    "app:config", "app:config:validate", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe",
+}
+
+
+# The product owns direct help for compiled commands. A standalone fixture
+# with its own dispatcher can register the same IDs for isolated comparisons.
+plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
+occupied = aliases | catalog["builtins"].keys() | catalog["pages"].keys() | RESERVED
+if Path("cli/help.blood").is_file():
+    RESERVED.update(plugin_ids)
 
 
 def write_routes(owners):
@@ -90,6 +108,9 @@ def write_routes(owners):
 
     with open("cli/routes.blood", "w") as out:
         print("namespace lando\n", file=out)
+        taken = sorted((occupied | routes.keys()) - {""})
+        print("fn occupied_commands() -> str { " + literal(" ".join(taken)) + " }", file=out)
+        print("fn compiled_commands() -> str { " + literal(" ".join(sorted(plugin_ids))) + " }", file=out)
         print("fn route(id: str, args: Vec<str>) -> Option<support.Response> {", file=out)
         for token, package in routes.items():
             print(f'    if id == "{token}" {{ return .Some({package}.run(args)) }}', file=out)

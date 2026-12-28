@@ -3,7 +3,9 @@
 Development build for Linux x86-64. Keep your working CLI installed separately.
 Help describes the reference catalog so its layout and aliases can be checked.
 Implemented paths include version, selected global flags and errors, static
-text help, shell completion scripts and the internal completion protocol.
+text help, typo suggestions, shell completion scripts and the internal
+completion protocol. Selected authored config and bundled metadata commands
+are available below.
 Help includes entries for operations that still have no implementation.
 A known command without a handler exits 2. No provider, app, user plugin or
 Bun fallback is invoked. See the [acceptance ledger](PORTS.md).
@@ -42,6 +44,45 @@ to generate the CLI stamp, catalog, router and config member. For existing
 0.0.26 installs run `python3 configure.py && .local/blood/blood pkg fetch`
 from this directory once to populate the YAML cache. Verify that the tracked
 lock is unchanged.
+
+## Read-only config and bundled metadata
+
+```sh
+./dist/lando app:config --source raw --format=json
+./dist/lando app:config --source merged --path services.web.type --format=yaml
+./dist/lando app:config get 'x-list[0]' --source merged -j
+./dist/lando app:config:validate -j
+./dist/lando recipes -j
+./dist/lando recipes:describe hugo --json=id,title,description,version
+./dist/lando templates:describe redis -j
+```
+
+The config reader walks upward for an app, requires a canonical YAML file,
+and checks each bounded layer before selection. It supports a conservative
+ASCII subset of name, services, tooling and extension fields. It refuses
+unsupported source forms, sensitive contexts, environment maps, dynamic
+expressions, directives and any layer changed by the UI redactor. A refusal
+exits 2. Only explicit raw and merged views are available. No resolved
+plan, jq, app mutation or trust override is implemented.
+
+Validation uses the published strict config decoder. Success requires a
+decoded root, no issues, and a complete report. Inconclusive or truncated
+results and unrecognized diagnostics refuse. Error rendering is partial.
+Validation grants no permission to execute a plan.
+
+The static catalogs list bundled recipes, expose selected fields of recipe
+descriptions and describe the eight bundled templates. A full recipe preview,
+directory conflict or readiness assessment, remote or local template lookup,
+creation and publication remain unavailable. Regeneration requires a trusted
+bootstrapped reference checkout for `python3 recipe_catalog.py CHECKOUT` and
+PyYAML 6 for `python3 template_catalog.py` (review stdout against
+`template_metadata.json`). Normal builds consume only the checked-in data.
+
+The SDK dependency has no capabilities. For 15 compiled plugin commands,
+redirected plain `help ID`, `ID --help` and `ID -h` read static documentation.
+Exact `ID --json` lists result keys. Neither form establishes installation,
+enablement or trust. Command execution, global service defaults, styled
+plugin help and structured plugin help remain unavailable.
 
 ## Read-only diagnostics
 

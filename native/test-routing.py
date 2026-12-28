@@ -10,9 +10,10 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
     workspace.mkdir()
     shutil.copy(ROOT.parent / ".bun-version", tmp)
-    for file in ["catalog.json", "configure.py", "package.lock"]:
+    for file in ["catalog.json", "configure.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
+                 "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "support", "ui", "discovery", "config"]:
+    for package in ["cli", "support", "ui", "sdk", "discovery", "config"]:
         shutil.copytree(ROOT / package, workspace / package)
 
     fixture = workspace / "fixture"
@@ -26,14 +27,14 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", ".local/discovery", ".local/config", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", "fixture"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))
     configure = ["python3", "-c", "from configure import write_routes; write_routes(('fixture',))"]
     commands = fixture / "commands.txt"
     commands.write_text("app:start")
-    subprocess.run(["python3", "configure.py"], cwd=workspace, check=True)
+    subprocess.run(["python3", "-I", "-B", "-X", "utf8", "configure.py"], cwd=workspace, check=True)
     discovery = workspace / ".local/discovery"
     if (discovery / "package.blood").read_bytes() != (workspace / "discovery/package.blood").read_bytes():
         raise SystemExit("Discovery staging changed its dependency")
@@ -43,6 +44,12 @@ pub fn run(args: Vec<str>) -> support.Response {
         if result.returncode == 0 or reason not in result.stderr:
             raise SystemExit(f"Expected staging refusal: {reason!r}")
 
+    metadata = workspace / "template_metadata.json"
+    changed = json.loads(metadata.read_text())
+    changed[0]["template"]["title"] = "Unreviewed"
+    metadata.write_text(json.dumps(changed))
+    reject_stage(b"Review changed bundled template projection")
+    shutil.copy(ROOT / metadata.name, metadata)
     lock = workspace / "package.lock"
     lock.write_text("Lock { deps: [] }")
     reject_stage(b"Review config toolchain and dependency lock")
@@ -61,7 +68,9 @@ pub fn run(args: Vec<str>) -> support.Response {
         raise SystemExit("Config source was not staged verbatim")
     if "fixture.run" in (workspace / "cli/routes.blood").read_text():
         raise SystemExit("Unreviewed package registered itself")
-    for invalid in ["start", "version", "meta:completion", "__internal:complete", "experimental:config:fold", "app:start\napp:start", 'bad"token']:
+    for invalid in ["db:reset", "schedule:run", "start", "version", "meta:completion", "__internal:complete", "experimental:config:fold",
+                    "app:config", "app:config:validate", "meta:recipes:list", "meta:recipes:describe",
+                    "meta:templates:describe", "app:start\napp:start", 'bad"token']:
         commands.write_text(invalid)
         check = subprocess.run(configure, cwd=workspace, capture_output=True)
         if check.returncode == 0 or b"Invalid or duplicate" not in check.stderr:

@@ -25,12 +25,13 @@ priv struct Diagnostic {
     key: str,
     detail: str,
     source: str = "flag",
+    suggestions: Vec<str> = [],
 }
 
 priv fn Diagnostic.json(d: Diagnostic) -> str {
     let body = "{\"_tag\":${std.json.encode(d.tag)},\"message\":${std.json.encode(d.message)},\"remediation\":${std.json.encode(d.remedy)},\"${d.key}\":${std.json.encode(d.detail)}"
     if d.key == "value" { body.push(",\"source\":${std.json.encode(d.source)}") }
-    if d.key == "commandToken" { body.push(",\"suggestions\":[]") }
+    if d.key == "commandToken" { body.push(",\"suggestions\":${std.json.encode(d.suggestions)}") }
     body.push("}")
     support.envelope(d.command, false, body)
 }
@@ -51,17 +52,24 @@ priv fn Diagnostic.yaml(d: Diagnostic) -> str {
     let text = "apiVersion: v4\ncommand: ${d.command}\nok: false\nerror:\n  _tag: ${d.tag}\n  message: ${yaml_string(d.message)}\n  remediation: ${yaml_string(d.remedy)}"
     text.push("\n  ${d.key}: ${yaml_scalar(d.detail)}")
     if d.key == "value" { text.push("\n  source: ${d.source}") }
-    if d.key == "commandToken" { text.push("\n  suggestions: []") }
+    if d.key == "commandToken" {
+        text.push("\n  suggestions:")
+        if d.suggestions.is_empty() { text.push(" []") }
+        for item in d.suggestions { text.push("\n    - ${yaml_scalar(item)}") }
+    }
     text.push("\nwarnings: []\ndeprecations: []")
     text
 }
 
 fn projection_error(inv: Invocation, keys: Vec<str>, reason: str) -> support.Response {
+    command_projection_error("meta:version", inv, keys, reason)
+}
+
+fn command_projection_error(id: str, inv: Invocation, keys: Vec<str>, reason: str) -> support.Response {
     let message = "Unknown projection key."
     let remedy = "Pass a key from the command result."
-    let command = "meta:version"
+    let command = id.clone()
     if reason == "non_object_result" {
-        command = "meta:completion"
         message = "Command result is not an object."
         remedy = "Omit result keys or use a command whose result is an object."
     } else if reason == "duplicate_key" {
@@ -99,6 +107,9 @@ priv fn Diagnostic.emit(d: Diagnostic, inv: Invocation) -> support.Response {
     let extra: Vec<ui.Detail> = []
     if d.key != "commandId" { extra.push(ui.Detail { key: d.key.clone(), value: d.detail.clone() }) }
     if d.key == "value" { extra.push(ui.Detail { key: "source", value: d.source.clone() }) }
+    if !d.suggestions.is_empty() {
+        extra.push(ui.Detail { key: "suggestions", value: std.text.join(d.suggestions, ", ") })
+    }
     let plain = ui.plain_report(ui.Report {
         primary: ui.Failure {
             code: d.tag.clone(), body: d.message.clone(), remediation: d.remedy.clone(), extra,
@@ -149,20 +160,22 @@ fn selection_error(inv: Invocation) -> support.Response {
 }
 
 fn unsupported_format(command: str, inv: Invocation) -> support.Response {
+    let formats = if command == "meta:recipes:list" { "text, json, yaml, table" } else { "text, json, yaml" }
     Diagnostic {
         command: command.clone(), tag: "RendererSelectionError",
-        message: "$command does not support result format \"${inv.format}\". Allowed: text, json, yaml.",
-        remedy: "Use --format=<value> where <value> is one of: text, json, yaml.",
+        message: "$command does not support result format \"${inv.format}\". Allowed: $formats.",
+        remedy: "Use --format=<value> where <value> is one of: $formats.",
         key: "value", detail: inv.format.clone(),
     }.emit(inv)
 }
 
 fn unknown(token: str, inv: Invocation) -> support.Response {
     let detail = diagnostic_token(token)
+    let hint = guidance(detail, inv.rest)
     Diagnostic {
         command: "cli:unknown-command", tag: "UnknownCommandError",
         message: "Unknown command \"$detail\".",
-        remedy: "Run `lando help --all` to list commands.",
+        remedy: hint.remedy, suggestions: hint.suggestions,
         key: "commandToken", detail,
     }.emit(inv)
 }

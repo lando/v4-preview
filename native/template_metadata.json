@@ -1,0 +1,374 @@
+[
+  {
+    "template": {
+      "id": "drupal-module",
+      "version": "0.1.0",
+      "title": "Drupal module",
+      "description": "Create a Drupal module with a single .info.yml file."
+    },
+    "target": "either",
+    "add_to": "{{ fs.isFile(\"core/lib/Drupal.php\") ? \".\" : fs.isDir(\"docroot\") ? \"docroot\" : landofileReadable() ? default(project.landofile.recipe.options.webroot, \"web\") : \"web\" }}/modules/custom",
+    "questions": [
+      {
+        "name": "project",
+        "type": "text",
+        "message": "Module machine name",
+        "default": "{{ replace(lower(destination.name), \"-\", \"_\") }}",
+        "validate": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "message": "Start with a lowercase letter and use only lowercase letters, digits and underscores."
+        },
+        "flag": "project",
+        "address": "project"
+      }
+    ],
+    "values": {},
+    "steps": [
+      {
+        "files": {
+          "directory": "files"
+        }
+      }
+    ],
+    "checks": []
+  },
+  {
+    "template": {
+      "id": "hugo",
+      "version": "0.1.0",
+      "title": "Hugo site",
+      "description": "Create a theme-free Hugo starter site."
+    },
+    "target": "new",
+    "add_to": "",
+    "questions": [],
+    "values": {},
+    "steps": [
+      {
+        "id": "site-files",
+        "files": {
+          "directory": "files"
+        }
+      },
+      {
+        "message": "With Hugo Extended 0.167.0 installed on your host, run hugo server from the site directory."
+      },
+      {
+        "message": "Otherwise, run lando init . --recipe hugo --yes in the site directory, then run lando start with a configured provider."
+      }
+    ],
+    "checks": []
+  },
+  {
+    "template": {
+      "id": "mailpit",
+      "version": "0.1.0",
+      "title": "Mailpit",
+      "description": "Add a Mailpit inbox that catches the mail your app sends."
+    },
+    "target": "existing",
+    "add_to": "",
+    "questions": [],
+    "values": {
+      "services": "{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}",
+      "declared": "{{ landofileReadable() ? json(default(project.landofile.services, {})) : \"{}\" }}",
+      "first": "{{ length(split(values.declared, \"\\\"type\\\":\\\"mailpit\")) <= length(split(values.declared, \"\\\"mailFrom\\\":false\")) }}"
+    },
+    "steps": [
+      {
+        "lando": true
+      },
+      {
+        "when": "{{ values.first }}",
+        "message": "PHP services send their mail to this inbox without any setup."
+      },
+      {
+        "when": "{{ !values.first }}",
+        "message": "PHP services keep sending their mail to the inbox this project already has."
+      },
+      {
+        "message": "For any other service, use SMTP host {{ instance }} and port 1025, with no username, password or encryption."
+      },
+      {
+        "message": "After lando start, open the inbox at the URL lando info shows."
+      },
+      {
+        "when": "{{ !landofileReadable() }}",
+        "message": "Lando could not read all of this project's services. If one is already named {{ instance }}, remove .lando/{{ instance }}.yml and run this again with another --name."
+      }
+    ],
+    "checks": [
+      {
+        "assert": "{{ !contains(values.services, instance) }}",
+        "message": "This project already has a service with the name the new inbox would get.",
+        "remediation": "Pass --name to name the new service, for example --name inbox."
+      }
+    ]
+  },
+  {
+    "template": {
+      "id": "mean",
+      "version": "0.1.0",
+      "title": "MEAN starter",
+      "description": "Create an Express API for the MEAN stack."
+    },
+    "target": "new",
+    "add_to": "",
+    "questions": [
+      {
+        "name": "node",
+        "type": "select",
+        "message": "Node version",
+        "default": "lts",
+        "validate": {
+          "valueType": "choice"
+        },
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ],
+        "flag": "node",
+        "address": "node"
+      },
+      {
+        "name": "redis",
+        "type": "confirm",
+        "message": "Add a Redis cache service?",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        },
+        "flag": "redis",
+        "address": "redis"
+      }
+    ],
+    "values": {},
+    "steps": [
+      {
+        "lando": true
+      },
+      {
+        "files": {
+          "directory": "files"
+        }
+      }
+    ],
+    "checks": []
+  },
+  {
+    "template": {
+      "id": "node-postgres",
+      "version": "0.1.0",
+      "title": "Node + Postgres starter",
+      "description": "Create a minimal Node.js HTTP server with a PostgreSQL service."
+    },
+    "target": "new",
+    "add_to": "",
+    "questions": [],
+    "values": {},
+    "steps": [
+      {
+        "lando": true
+      }
+    ],
+    "checks": []
+  },
+  {
+    "template": {
+      "id": "plugin",
+      "version": "0.1.0",
+      "title": "Lando plugin",
+      "description": "Create a standalone Lando v4 plugin with its local authoring kit."
+    },
+    "target": "new",
+    "add_to": "",
+    "questions": [
+      {
+        "name": "package",
+        "type": "text",
+        "message": "Plugin package name",
+        "default": "{{ destination.name }}",
+        "validate": {
+          "pattern": "^(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$",
+          "message": "Enter a lowercase package name such as @acme/lando-plugin-demo."
+        },
+        "flag": "package",
+        "address": "package"
+      },
+      {
+        "name": "variant",
+        "type": "select",
+        "message": "Plugin variant",
+        "default": "bare",
+        "choices": [
+          {
+            "value": "bare",
+            "label": "Bare"
+          },
+          {
+            "value": "service-type",
+            "label": "Service type"
+          },
+          {
+            "value": "provider",
+            "label": "Provider"
+          },
+          {
+            "value": "tooling-engine",
+            "label": "Tooling engine"
+          },
+          {
+            "value": "template-engine",
+            "label": "Template engine"
+          },
+          {
+            "value": "route-filter",
+            "label": "Route filter"
+          },
+          {
+            "value": "config-translator",
+            "label": "Config translator"
+          },
+          {
+            "value": "recipe",
+            "label": "Recipe"
+          }
+        ],
+        "flag": "variant",
+        "address": "variant"
+      },
+      {
+        "name": "cspace",
+        "type": "text",
+        "message": "Contribution namespace",
+        "default": "lando",
+        "validate": {
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "message": "Start with a lowercase letter and use only lowercase letters, digits and hyphens."
+        },
+        "flag": "cspace",
+        "address": "cspace"
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "message": "Plugin description",
+        "default": "{{ answers.package }} plugin",
+        "validate": {
+          "pattern": "\\S",
+          "message": "Enter a description."
+        },
+        "flag": "description",
+        "address": "description"
+      }
+    ],
+    "values": {},
+    "steps": [
+      {
+        "files": {
+          "directory": "files"
+        }
+      }
+    ],
+    "checks": []
+  },
+  {
+    "template": {
+      "id": "rails",
+      "version": "0.1.0",
+      "title": "Rails starter",
+      "description": "Create the initial Gemfile and Lando configuration for a Rails project."
+    },
+    "target": "new",
+    "add_to": "",
+    "questions": [
+      {
+        "name": "database",
+        "type": "select",
+        "message": "Database",
+        "default": "postgres",
+        "validate": {
+          "valueType": "choice"
+        },
+        "choices": [
+          "postgres",
+          "sqlite"
+        ],
+        "flag": "database",
+        "address": "database"
+      }
+    ],
+    "values": {},
+    "steps": [
+      {
+        "lando": true
+      },
+      {
+        "files": {
+          "directory": "files"
+        }
+      }
+    ],
+    "checks": []
+  },
+  {
+    "template": {
+      "id": "redis",
+      "version": "0.1.0",
+      "title": "Redis",
+      "description": "Add a Redis service and connect one of your services to it."
+    },
+    "target": "existing",
+    "add_to": "",
+    "questions": [
+      {
+        "name": "service",
+        "type": "select",
+        "message": "Which of your services uses Redis?",
+        "default": "{{ length(values.services) == 0 ? \"\" : contains(values.services, values.preferred) ? values.preferred : values.services[0] }}",
+        "when": "{{ length(values.services) > 0 || !landofileReadable() }}",
+        "choicesFrom": "{{ length(values.services) > 0 ? values.services : null }}",
+        "flag": "service",
+        "address": "service"
+      }
+    ],
+    "values": {
+      "services": "{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}",
+      "preferred": "{{ landofileReadable() ? default(project.landofile.primary, \"web\") : \"\" }}",
+      "environment": "{{ contains(values.services, answers.service) ? keys(default(project.landofile.services[answers.service].environment, {})) : [] }}",
+      "variable": "{{ contains(values.environment, \"REDIS_URL\") ? concat(upper(replace(instance, \"-\", \"_\")), \"_URL\") : \"REDIS_URL\" }}",
+      "url": "redis://{{ instance }}:6379"
+    },
+    "steps": [
+      {
+        "lando": true
+      },
+      {
+        "when": "{{ answers.service != \"\" }}",
+        "message": "{{ answers.service }} gets the Redis URL {{ values.url }} in {{ values.variable }}. After lando start, check it with lando {{ instance }}-cli ping."
+      },
+      {
+        "when": "{{ answers.service == \"\" }}",
+        "message": "No service uses Redis yet. In the service that needs it, set REDIS_URL to {{ values.url }} and add {{ instance }} to depends_on. After lando start, check Redis with lando {{ instance }}-cli ping."
+      },
+      {
+        "when": "{{ !landofileReadable() }}",
+        "message": "Lando could not read all of this project's services. If one is already named {{ instance }}, remove .lando/{{ instance }}.yml and run this again with another --name."
+      }
+    ],
+    "checks": [
+      {
+        "assert": "{{ !contains(values.services, instance) && answers.service != instance }}",
+        "message": "This project already has a service with the name the new Redis service would get.",
+        "remediation": "Pass --name to name the new service, for example --name cache."
+      },
+      {
+        "assert": "{{ !contains(values.environment, values.variable) }}",
+        "message": "The service you chose already sets the variable that would hold the Redis URL.",
+        "remediation": "Pass --name to use a different variable, for example --name sessions for SESSIONS_URL, or choose another --service."
+      }
+    ]
+  }
+]
