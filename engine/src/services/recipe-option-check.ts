@@ -13,6 +13,8 @@ export class RecipeOptionCheck extends Context.Service<
       name: string,
       value: unknown,
       mode: "answer" | "authored",
+      /** The value came from a file or stdin; a refusal must not echo it. */
+      options?: { readonly redactValue?: boolean },
     ) => Effect.Effect<OptionCheck | undefined>;
   }
 >()("@lando/engine/RecipeOptionCheck") {}

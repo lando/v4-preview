@@ -30,6 +30,7 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
   const selected = commandResultFormat(input);
   const format = options.formats.find((candidate) => candidate === selected) ?? options.defaultFormat;
   const path = stringFlag(flags, "path");
+  const valueFile = stringFlag(flags, "value-file");
   const editor = stringFlag(flags, "editor");
   return {
     ...(subcommand === undefined || subcommand.length === 0 ? {} : { subcommand }),
@@ -38,6 +39,7 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
     ...(type === undefined ? {} : { type }),
     ...(format === undefined ? {} : { format }),
     ...(path === undefined ? {} : { path }),
+    ...(valueFile === undefined ? {} : { valueFile }),
     ...(editor === undefined ? {} : { editor }),
     ...(booleanFlag(flags, "dry-run") ? { dryRun: true } : {}),
   };
@@ -89,6 +91,9 @@ export const validateConfigInput = (
     });
   // Inspect command-owned flags only. The dispatcher also supplies format and json.
   for (const field of Object.keys(builtInMeta(target).flags ?? {})) {
+    // --value-file refusals keep resolveConfigSetValue's taxonomy (reason
+    // "unsupported" on non-set verbs), so this generic check skips it.
+    if (field === "value-file") continue;
     if (flags[field] === undefined || verb?.flags?.[field] !== undefined) continue;
     const supported = Object.entries(CONFIG_VERB_INPUTS[target])
       .filter(([, input]) => input.flags?.[field] !== undefined)

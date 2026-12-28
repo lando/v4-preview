@@ -235,14 +235,20 @@ export const projectYamlPermissionModes = (
   return restore(candidate);
 };
 
-export const parseTypedValue = (raw: string, type: ValueType): Result.Result<unknown, ValueParseFailure> => {
+export const parseTypedValue = (
+  raw: string,
+  type: ValueType,
+  options?: { readonly redactValue?: boolean },
+): Result.Result<unknown, ValueParseFailure> => {
+  // A value read from a file or stdin is never echoed back in a failure.
+  const shown = options?.redactValue === true ? "The value" : `\`${raw}\``;
   switch (type) {
     case "string":
       return Result.succeed(raw);
     case "number": {
       const num = Number(raw.trim());
       if (raw.trim() === "" || !Number.isFinite(num)) {
-        return fail("number", raw, `\`${raw}\` is not a finite number.`);
+        return fail("number", raw, `${shown} is not a finite number.`);
       }
       return Result.succeed(num);
     }
@@ -250,13 +256,19 @@ export const parseTypedValue = (raw: string, type: ValueType): Result.Result<unk
       const t = raw.trim();
       if (t === "true") return Result.succeed(true);
       if (t === "false") return Result.succeed(false);
-      return fail("boolean", raw, `\`${raw}\` is not a boolean (expected \`true\` or \`false\`).`);
+      return fail("boolean", raw, `${shown} is not a boolean (expected \`true\` or \`false\`).`);
     }
     case "json":
       try {
         return Result.succeed(JSON.parse(raw) as unknown);
       } catch (cause) {
-        return fail("json", raw, `\`${raw}\` is not valid JSON: ${causeMessage(cause)}`);
+        return fail(
+          "json",
+          raw,
+          options?.redactValue === true
+            ? "The value is not valid JSON."
+            : `\`${raw}\` is not valid JSON: ${causeMessage(cause)}`,
+        );
       }
     case "yaml":
       return parseYamlDocument(raw);

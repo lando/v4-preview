@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { Effect, Result } from "effect";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
-import { makePrivateFileAccessWorker, privateFileAclExecutable } from "../../src/private-file-worker.ts";
+import {
+  childProcessPrivateFileAccessSpawn,
+  makePrivateFileAccessWorker,
+  privateFileAclExecutable,
+} from "../../src/private-file-worker.ts";
 import { type WorkerOutcome, makeRecordingWorkerSpawn } from "../private-file-worker.ts";
 
 const makeWorker = (spawn: ReturnType<typeof makeRecordingWorkerSpawn>) =>
@@ -57,7 +61,7 @@ describe("private-file ACL worker lifecycle", () => {
     ).toBeUndefined();
   });
 
-  test.each(["write", "flush"] as const)("bounds a stalled stdin %s", async (method) => {
+  test("bounds a worker that never announces its port", async () => {
     const spawn = makeRecordingWorkerSpawn();
     const worker = makePrivateFileAccessWorker({
       systemRoot: "D:\\Windows",
@@ -65,7 +69,7 @@ describe("private-file ACL worker lifecycle", () => {
       timeoutMs: 25,
       spawn: (command, options) => {
         const child = spawn.spawn(command, options);
-        return { ...child, stdin: { ...child.stdin, [method]: () => new Promise<number>(() => undefined) } };
+        return { ...child, stdout: new ReadableStream<Uint8Array>({ start: () => undefined }) };
       },
     });
     try {
@@ -82,6 +86,74 @@ describe("private-file ACL worker lifecycle", () => {
       await worker.close();
     }
   });
+
+  test("bounds a stalled loopback connect", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      timeoutMs: 25,
+      spawn: spawn.spawn,
+      connect: () => new Promise(() => undefined),
+    });
+    try {
+      const outcome = await Promise.race([
+        worker.enforce("D:\\tmp\\lock").then(
+          () => "accepted",
+          () => "rejected",
+        ),
+        Bun.sleep(1000).then(() => "stalled"),
+      ]);
+      expect(outcome).toBe("rejected");
+      expect(spawn.killCount()).toBe(1);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  test("presents the environment token inside the single request line", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    let childEnv: Readonly<Record<string, string | undefined>> | undefined;
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      spawn: (command, options) => {
+        childEnv = options.env;
+        return spawn.spawn(command, options);
+      },
+    });
+    try {
+      await worker.enforce("D:\\tmp\\token.json");
+      const token = childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN;
+      expect(token).toBeDefined();
+      expect(token ?? "").toMatch(/^[0-9a-f]{64}$/u);
+      expect(spawn.tokens).toEqual([token ?? ""]);
+    } finally {
+      await worker.close();
+    }
+  });
+  test("delivers sequential requests over one connection each", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    const worker = makeWorker(spawn);
+    try {
+      await worker.enforce("D:\\tmp\\first.json");
+      await worker.verify("D:\\tmp\\second.json");
+      // One worker process and listener, but a fresh connection per
+      // operation, each presenting the same per-worker token in its
+      // single request line: no connection ever carries a second line.
+      expect(spawn.spawnCount()).toBe(1);
+      expect(spawn.connectionCount()).toBe(2);
+      expect(spawn.tokens).toHaveLength(2);
+      expect(spawn.tokens[0]).toBe(spawn.tokens[1]);
+      expect(spawn.requests).toEqual([
+        { id: "1", operation: "enforce", path: "D:\\tmp\\first.json" },
+        { id: "2", operation: "verify", path: "D:\\tmp\\second.json" },
+      ]);
+    } finally {
+      await worker.close();
+    }
+  });
+
   test.each(["enforce", "verify"] as const)(
     "bounds a stalled %s during lock acquisition",
     async (operation) => {
@@ -230,6 +302,40 @@ describe("private-file ACL worker lifecycle", () => {
     expect(spawn.requests.map(({ path }) => path)).toEqual(["D:\\tmp\\active.json"]);
   });
 
+  test("drains worker stderr stage lines and noise without breaking requests", async () => {
+    // Given a worker whose stderr carries TEMPORARY debug stage lines plus
+    // arbitrary noise, with forwarding enabled through the worker env
+    const spawn = makeRecordingWorkerSpawn();
+    const encoder = new TextEncoder();
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: { LANDO_VALUE_FILE_DEBUG: "1" },
+      spawn: (command, options) => {
+        const child = spawn.spawn(command, options);
+        return {
+          ...child,
+          stderr: new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              controller.enqueue(
+                encoder.encode(
+                  "worker-script-script-start\r\nnoise D:\\secret\\path\r\nworker-script-chunk-received bytes=638 total=638\r\nworker-script-line-received id=1\r\nworker-script-response-written id=1 ok=true\r\n",
+                ),
+              );
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+    try {
+      // When a request runs, then it still answers and close still settles
+      await worker.enforce("D:\\tmp\\noisy.json");
+      expect(spawn.requests).toEqual([{ id: "1", operation: "enforce", path: "D:\\tmp\\noisy.json" }]);
+    } finally {
+      await worker.close();
+    }
+  });
+
   test("rejects use after close without spawning a process", async () => {
     // Given a worker whose scope has closed before first use
     const spawn = makeRecordingWorkerSpawn();
@@ -268,5 +374,38 @@ describe("private-file ACL worker lifecycle", () => {
     } finally {
       globalThis.removeEventListener("unhandledrejection", onUnhandled);
     }
+  });
+});
+
+describe("child-process ACL worker spawn", () => {
+  test("announces on stdout with stdin ignored and settles exit", async () => {
+    // Given a child that announces a port on stdout and reports stdin EOF,
+    // like the PowerShell worker announcing its loopback listener
+    const script =
+      "process.stdout.write('49152\\n');process.stdin.resume();process.stdin.on('end',()=>process.stdout.write('stdin-eof\\n'));";
+    const child = childProcessPrivateFileAccessSpawn([process.execPath, "-e", script], { env: process.env });
+    try {
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      let received = "";
+      while (!received.includes("stdin-eof")) {
+        const next = await reader.read();
+        if (next.done || next.value === undefined) break;
+        received += decoder.decode(next.value, { stream: true });
+      }
+      expect(received).toBe("49152\nstdin-eof\n");
+      expect(child.exitCode).toBeNull();
+    } finally {
+      child.kill();
+    }
+    // And killing settles the exit promise with a recorded exit code
+    await child.exited;
+    expect(child.exitCode).not.toBeNull();
+  });
+
+  test("settles exit when the executable does not exist", async () => {
+    const child = childProcessPrivateFileAccessSpawn(["lando-no-such-executable-4295"], { env: process.env });
+    await expect(child.exited).resolves.toBe(1);
+    expect(child.exitCode).toBe(1);
   });
 });

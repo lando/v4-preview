@@ -2,7 +2,7 @@ import { win32 } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import {
   type PrivateFileAccessSpawn,
-  bunPrivateFileAccessSpawn,
+  childProcessPrivateFileAccessSpawn,
   makePrivateFileAccessWorker,
   privateFileAclExecutable,
 } from "./private-file-worker.ts";
@@ -95,7 +95,7 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
       const worker = makePrivateFileAccessWorker({
         systemRoot,
         env,
-        spawn: options.spawn ?? bunPrivateFileAccessSpawn,
+        spawn: options.spawn ?? childProcessPrivateFileAccessSpawn,
         powershellPath,
       });
       return {

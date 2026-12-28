@@ -77,6 +77,19 @@ services:
     }
   });
 
+const valuesLandofile = `name: values
+services:
+  appserver:
+    type: php:8.3
+  web:
+    type: lando
+    image: nginx:stable
+    schedule:
+      - name: old
+        every: 0 1 * * *
+        run: echo old
+`;
+
 const localApp = "name: shop\nservices:\n  web:\n    type: node:22\n";
 
 /** Runs one JSON command in `cwd` and returns its envelope. */
@@ -897,6 +910,96 @@ variants:
           expect(read.stdout).toContain("[redacted]");
           expect(read.stdout).not.toContain("active-example-value");
         }
+      }),
+  },
+  {
+    id: "set-value-file",
+    reason:
+      "--value-file reads a multiline YAML mapping from a file, and refuses a value argument alongside it or neither source.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, "schedule.yml"),
+            "name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n",
+          ),
+        );
+        const fromFile = yield* context.runCli(
+          "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml --format=json",
+        );
+        expect(fromFile.exitCode, fromFile.stdout + fromFile.stderr).toBe(0);
+        expect(JSON.parse(fromFile.stdout).result.value).toEqual({
+          name: "nightly",
+          every: "0 2 * * *",
+          run: "echo nightly",
+        });
+        const both = yield* context.runCli(
+          "lando app:config:set services.appserver.xdebug true --value-file schedule.yml --format=json",
+        );
+        expect(both.exitCode).toBe(2);
+        const neither = yield* context.runCli("lando app:config:set services.appserver.xdebug --format=json");
+        expect(neither.exitCode).toBe(2);
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
+      }),
+  },
+  {
+    id: "set-value-file-stdin",
+    reason:
+      "--value-file - reads a multiline YAML mapping from the CLI child's stdin pipe to EOF, then the child exits.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
+        const child = yield* context.startCli(
+          "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file - --format=json",
+          // TEMPORARY: stage tracing for the Windows hang below; stderr is
+          // captured in the scenario timeout annotation. Remove with the
+          // tracing once diagnosed.
+          { stdin: "pipe", env: { LANDO_VALUE_FILE_DEBUG: "worker" } },
+        );
+        yield* child.write("name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
+        // On Windows this scenario hung with no data and no EOF whenever the
+        // writer closed immediately after spawn, across four reader surfaces
+        // and with the dispatcher capturing stdin before plugin bootstrap:
+        // the close lands before the compiled child has started far enough
+        // to attach any reader, and that early write-plus-close is lost
+        // through the scenario parent's pipe. It then still hung with the
+        // pipe held open while the capture read synchronously, falsifying
+        // that reader; the capture now reads the descriptor asynchronously.
+        // Hold the pipe open for a bounded interval sized to cold Windows
+        // child startup to the dispatcher's capture, removing the writer-
+        // close variable while early capture plus the async reader is the
+        // combination under test. The result timeout only starts once
+        // `child.result` is awaited, so this does not eat into it, and a
+        // real shell producer keeps its pipe open until it finishes anyway.
+        if (process.platform === "win32") yield* Effect.sleep("10 seconds");
+        yield* child.closeInput;
+        const fromStdin = yield* child.result;
+        expect(fromStdin.exitCode, fromStdin.stdout + fromStdin.stderr).toBe(0);
+        // TEMPORARY: proves the debug env reached the child; remove with
+        // the tracing once the Windows hang is diagnosed.
+        expect(fromStdin.stderr).toContain("stage=capture-settled");
+        expect(fromStdin.stderr).toContain("stage=resolve-stdin-complete");
+        expect(fromStdin.stderr).toContain("stage=stdin-released");
+        expect(fromStdin.stderr).toContain("stage=mutation-lock-acquired");
+        expect(fromStdin.stderr).toContain("stage=write-attempt-enter");
+        expect(fromStdin.stderr).toContain("stage=write-verb-complete");
+        expect(fromStdin.stderr).toContain("stage=mutation-body-end");
+        expect(fromStdin.stderr).toContain("stage=write-complete");
+        expect(fromStdin.stderr).toContain("stage=run-app-config-exit");
+        expect(fromStdin.stderr).toContain("stage=terminal-commit-end");
+        expect(JSON.parse(fromStdin.stdout).result.value).toEqual({
+          name: "weekly",
+          every: "0 3 * * 0",
+          run: "echo weekly",
+        });
+        const lint = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
       }),
   },
 ];
