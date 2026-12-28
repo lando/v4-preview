@@ -13,13 +13,10 @@ import {
 } from "../../../src/cli/commands/meta/global-config.ts";
 import { type GlobalConfigTestServices, globalConfigLayer } from "../../_support/global-config-layer.ts";
 
-interface Mutation {
-  readonly subcommand: "set" | "unset" | "edit";
-  readonly key?: string;
-  readonly value?: string;
-  readonly dryRun?: boolean;
-  readonly editorRunner?: EditorRunner;
-}
+type Mutation =
+  | { readonly subcommand: "set"; readonly key: string; readonly value: string }
+  | { readonly subcommand: "unset"; readonly key: string }
+  | { readonly subcommand: "edit"; readonly editorRunner: EditorRunner; readonly dryRun?: boolean };
 type MutationError = Effect.Error<
   ReturnType<
     | typeof config

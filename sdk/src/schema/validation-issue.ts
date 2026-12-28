@@ -131,7 +131,7 @@ const schemaIssueLeavesInner = (
     distinctLeaves(
       sharedUnionLeaves(selectByKeyPresence(children, valueAt(options?.input, path)).map(walk)),
     ).map((leaf) => {
-      if (leaf.path.length !== path.length) return leaf;
+      if (leaf.path.length !== path.length || leaf.kind === "key-name") return leaf;
       const { kind: _kind, ...rest } = leaf;
       return { ...rest, ...(candidateKind === undefined ? {} : { kind: candidateKind }) };
     });
@@ -212,7 +212,7 @@ const schemaIssueLeavesInner = (
       ) {
         return walk(issue.issue).map((leaf) => ({
           ...leaf,
-          ...(semantic ? {} : { kind: "value" }),
+          ...(semantic || leaf.kind === "key-name" ? {} : { kind: "value" }),
           ...(leaf.reason === undefined && typeof reason === "string" ? { reason } : {}),
         }));
       }

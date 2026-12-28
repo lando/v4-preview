@@ -72,9 +72,9 @@ export const ValidationIssue = Schema.Struct({
     description:
       "Selector for the authored source path when a list entry has a unique literal identity. The indexed path and source.path remain authoritative.",
   }),
-  kind: Schema.optionalKey(Schema.Literals(["type", "value", "missing", "unexpected"])).annotate({
+  kind: Schema.optionalKey(Schema.Literals(["type", "value", "missing", "unexpected", "key-name"])).annotate({
     description:
-      "Decoder classification: type means the value has the wrong JSON kind for every accepted form; value means the kind fits but a literal, enum, range, pattern, or other check rejects it; missing means a required key is absent; unexpected means the key is not allowed. Omitted when unknown.",
+      "Decoder classification: type means the value has the wrong JSON kind for every accepted form; value means the kind fits but a literal, enum, range, pattern, or other check rejects it; missing means a required key is absent; unexpected means the key is not allowed; key-name means a map entry's name fails the map's naming rules. Omitted when unknown.",
   }),
   message: Schema.String.annotate({ description: "Human-readable description of the problem." }),
   suggestion: Schema.optionalKey(Schema.String).annotate({

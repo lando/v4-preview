@@ -87,6 +87,18 @@ test("round-trips a bounded script diagnostic with located issues", () => {
   ).toBeNull();
 });
 
+test("retains the key-name classification in a cached script diagnostic", () => {
+  const issue = {
+    path: ["env", "A=B"],
+    kind: "key-name",
+    message: "Environment names cannot contain =.",
+  };
+  expect(
+    decodeAppCommandIndex(currentAbiBytes("LCAC", { ...app, entries: [unavailableWithIssues([issue])] }))
+      ?.entries,
+  ).toMatchObject([{ diagnostic: { issues: [issue] } }]);
+});
+
 test.each([
   { layer: "recipe", recipe: "lamp", path: ["variants", 0, "when"] },
   { layer: "recipe", recipe: "child", file: "/recipes/child/recipe.yml", path: ["config"] },
