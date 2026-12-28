@@ -5,6 +5,7 @@ import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { applyFileAccess, readFileAccess } from "@lando/state-store/replaced-access";
 import { Effect, Result } from "effect";
+import { compensateFailure } from "../lifecycle/failure-compensation";
 import { UpdateLaunchProbeError, UpdatePermissionError } from "../update/errors";
 import { probeExecutable } from "./launch-probe";
 import {
@@ -17,7 +18,7 @@ import {
   sameExecutableFile,
 } from "./owned-executable";
 import { backupBuildPath, pruneInstallWorkspace, stagedBuildPath } from "./previous-builds";
-import { type InstallBuild, type InstallRecord, writeInstallRecord } from "./record";
+import { type InstallBuild, type InstallRecord, restoreInstallRecord, writeInstallRecord } from "./record";
 import { moveWindowsFile, replaceWindowsFile } from "./windows-file";
 
 const stageExecutable = async (stage: string, bytes: Uint8Array, live?: string) => {
@@ -33,10 +34,21 @@ const stageExecutable = async (stage: string, bytes: Uint8Array, live?: string) 
   }
 };
 
+const hardlinkUnsupported = (cause: unknown) =>
+  ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"].some((code) => isErrnoCode(cause, code));
+
 const publishExecutable = async (stage: string, live: string) => {
-  if (process.platform === "win32") moveWindowsFile(stage, live);
-  else await link(stage, live);
-  await syncDirectory(dirname(live));
+  if (process.platform === "win32") {
+    moveWindowsFile(stage, live);
+    return;
+  }
+  try {
+    await link(stage, live);
+  } catch (cause) {
+    if (!hardlinkUnsupported(cause) || lstatSync(live, { throwIfNoEntry: false }) !== undefined) throw cause;
+    // Plain rename cannot make the absence check atomic on a filesystem without hard links.
+    await rename(stage, live);
+  }
 };
 
 interface SwapPaths {
@@ -54,13 +66,7 @@ const swapExecutableFile = async ({ live, stage, backup }: SwapPaths, beforeSwap
   try {
     await link(live, backup);
   } catch (cause) {
-    if (
-      !["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"].some((code) =>
-        isErrnoCode(cause, code),
-      )
-    ) {
-      throw cause;
-    }
+    if (!hardlinkUnsupported(cause)) throw cause;
     await stageExecutable(backup, await Bun.file(live).bytes(), live);
   }
   await syncDirectory(dirname(backup));
@@ -150,7 +156,7 @@ export const commitExecutable = Effect.fn("Install.commitExecutable")(function* 
             replacementError(path, "Cannot select a name for the previous Lando build.", cause),
         });
         const location = { recordFile, platform, destination: path };
-        yield* Effect.tryPromise({
+        const publication = Effect.tryPromise({
           try: () =>
             backup === undefined || live === undefined
               ? publishExecutable(stage, path)
@@ -171,6 +177,15 @@ export const commitExecutable = Effect.fn("Install.commitExecutable")(function* 
               ? cause
               : replacementError(path, `Cannot publish the Lando executable: ${causeMessage(cause)}`, cause),
         });
+        if (live === undefined) {
+          yield* compensateFailure(publication, restoreInstallRecord(recordFile, record));
+          yield* Effect.tryPromise({
+            try: () => syncDirectory(dirname(path)),
+            catch: (cause) => replacementError(path, "Cannot sync the published Lando executable.", cause),
+          });
+        } else {
+          yield* publication;
+        }
         yield* probeExecutable(path, candidate.version, platformId).pipe(
           Effect.catch((error) =>
             Effect.tryPromise({

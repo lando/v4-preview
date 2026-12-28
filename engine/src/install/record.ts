@@ -1,8 +1,10 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { unlink } from "node:fs/promises";
+import { dirname, isAbsolute } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import { FileSystem } from "@lando/sdk/services";
+import { syncDirectory } from "@lando/state-store/atomic";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Schema } from "effect";
@@ -109,6 +111,22 @@ export const writeInstallRecord = (file: string, record: InstallRecord) =>
     try: () => writeFileAtomicViaRename(file, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 }),
     catch: (cause) => recordError({ reason: "io", file, detail: "Cannot rewrite install record.", cause }),
   }).pipe(Effect.uninterruptible);
+
+export const restoreInstallRecord = (file: string, record: InstallRecord | undefined) =>
+  record === undefined
+    ? Effect.tryPromise({
+        try: async () => {
+          try {
+            await unlink(file);
+          } catch (cause) {
+            if (isErrnoCode(cause, "ENOENT")) return;
+            throw cause;
+          }
+          await syncDirectory(dirname(file));
+        },
+        catch: (cause) => recordError({ reason: "io", file, detail: "Cannot remove install record.", cause }),
+      })
+    : writeInstallRecord(file, record);
 
 /**
  * Lists `profile` in the record's `shellProfiles`, replacing an older entry for the same path, so

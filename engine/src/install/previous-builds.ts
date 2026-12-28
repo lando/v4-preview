@@ -24,21 +24,22 @@ export const backupBuildPath = (directory: string, digest: string, fresh: boolea
     : primary;
 };
 
-export const workspaceExists = (directory: string): boolean => {
+export const workspaceEntries = (directory: string): readonly string[] | undefined => {
   const stat = lstatSync(directory, { throwIfNoEntry: false });
-  if (stat === undefined) return false;
+  if (stat === undefined) return undefined;
   if (!stat.isDirectory() || (process.platform === "win32" && isReparsePoint(directory))) {
     throw new Error(`${directory} is not an ordinary directory.`);
   }
-  if (process.platform !== "win32" && (stat.mode & 0o777) !== 0o700) {
+  const entries = readdirSync(directory);
+  if (entries.length > 0 && process.platform !== "win32" && (stat.mode & 0o777) !== 0o700) {
     throw new Error(`${directory} must have mode 0700.`);
   }
-  return true;
+  return entries;
 };
 
 export const previousBuild = (directory: string, builds: readonly InstallBuild[]) => {
-  if (!workspaceExists(directory)) return undefined;
-  const files = readdirSync(directory);
+  const files = workspaceEntries(directory);
+  if (files === undefined) return undefined;
   for (const build of builds) {
     for (const name of files) {
       if (lastBuildName.exec(name)?.[1] !== build.sha256) continue;
@@ -62,8 +63,7 @@ export const pruneInstallWorkspace = async (
   keep: ReadonlySet<string>,
   busy: "keep" | "fail" = "keep",
 ): Promise<void> => {
-  if (!workspaceExists(directory)) return;
-  for (const name of readdirSync(directory)) {
+  for (const name of workspaceEntries(directory) ?? []) {
     const digest = lastBuildName.exec(name)?.[1];
     if (digest === undefined ? !stagedBuildName.test(name) : keep.has(digest)) continue;
     const path = join(directory, name);
