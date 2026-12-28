@@ -78,7 +78,7 @@ env_file:
   ]);
 });
 
-test("rewritten routes, flags and excludes keep their comments", async () => {
+test("rewritten routes and flags keep their comments while dropped settings do not", async () => {
   const { comments } = await layoutOf(
     {
       ".lando.yml": `name: shop
@@ -123,9 +123,6 @@ tooling:
     "canonical",
   );
   expect(Object.fromEntries(comments)).toEqual({
-    "services.web.appMount.excludes": { above: ["# not in the container"] },
-    "services.web.appMount.excludes.0": { above: ["# huge"] },
-    "services.web.appMount.excludes.1": { inline: "# built here" },
     "services.web.routes.0": { above: ["# public"] },
     "services.web.routes.1": { inline: "# staff" },
     "services.web-proxy.image": { above: ["# pinned"] },
@@ -141,10 +138,7 @@ test("a comment on an item that conversion leaves out goes to the list that held
   const { documents } = documentSet([
     document(
       ".lando.yml",
-      `excludes:
-  - vendor
-  - left-out # exclude
-env_file:
+      `env_file:
   - .env
   - left-out # file
 services:
@@ -160,37 +154,35 @@ services:
     targetLayer: "canonical",
     fragment: {
       serviceDefaults: { env_file: [".env"] },
-      services: { web: { appMount: { excludes: ["vendor"] }, cap_add: ["NET_ADMIN"] } },
+      services: { web: { cap_add: ["NET_ADMIN"] } },
     },
     sourceIds: documents.map(({ sourceId }) => sourceId),
   };
   const layout = withSourceLayouts([output], documents, [])[0]?.layout ?? [];
   expect(layout.filter(({ above }) => above).map(({ path, above }) => [path.join("."), above])).toEqual([
-    ["services.web.appMount.excludes", ["# exclude"]],
     ["serviceDefaults.env_file", ["# file"]],
     ["services.web.cap_add", ["# capability"]],
   ]);
 });
 
-test("a comment stays on its item when a lower layer moves the item down the list", async () => {
+test("route comments follow the route that survives in the converted layer", async () => {
   const { fragment, comments } = await layoutOf(
     {
-      ".lando.dist.yml": "name: shop\nexcludes: [a]\nservices:\n  web:\n    type: php:8.3\n",
-      ".lando.yml": `excludes:
-  - b # ours
-  - a # theirs
-proxy:
+      ".lando.dist.yml":
+        "name: shop\nproxy: {web: [other.lndo.site]}\nservices:\n  web:\n    type: php:8.3\n",
+      ".lando.yml": `proxy:
   web:
     - hostname: shop.lndo.site # public
       port: 80 # plain
+    - other.lndo.site # theirs
 `,
     },
     "canonical",
   );
-  expect(fragment).toMatchObject({ services: { web: { appMount: { excludes: ["a", "b"] } } } });
+  expect(fragment).toMatchObject({
+    services: { web: { routes: [{ hostname: "shop.lndo.site" }] } },
+  });
   expect(Object.fromEntries(comments)).toEqual({
-    "services.web.appMount.excludes.0": { inline: "# theirs" },
-    "services.web.appMount.excludes.1": { inline: "# ours" },
     "services.web.routes.0": { above: ["# plain"] },
     "services.web.routes.0.hostname": { inline: "# public" },
   });
@@ -221,8 +213,6 @@ services:
     config:
       # buffers
       database: my.cnf
-# not the vendor folder
-excludes: [vendor]
 `,
     },
     "canonical",
@@ -235,7 +225,6 @@ excludes: [vendor]
     "services.web.readiness": { above: ["# is it up"] },
     "services.database.configFiles": { above: ["# tuning"] },
     "services.database.configFiles.server": { above: ["# buffers"] },
-    "services.web.appMount.excludes": { above: ["# not the vendor folder"] },
   });
 });
 

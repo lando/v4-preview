@@ -16,7 +16,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "web"],
   fallbackSourceId: "source",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const summary = (diagnostics: LoweringPatch["diagnostics"]) =>
   diagnostics.map(({ kind, keyPath }) => `${kind} ${keyPath.join(".")}`);

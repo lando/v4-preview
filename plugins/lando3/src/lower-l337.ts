@@ -3,12 +3,10 @@ import { serviceCursor } from "./claims.ts";
 import type { LoweringPatch, ServiceLoweringContext, V4Wire } from "./lowering-contract.ts";
 import { hasPlainObjectPrototype } from "./lowering-contract.ts";
 
-/** Whether an earlier file made it such a service, so it holds where the app is. Only another kind gets the app's `excludes`. */
+/** Whether an earlier file already established a Compose service's app mount. */
 const isL337 = ({ type, appMount }: V4Wire = {}): boolean =>
   type === "compose" &&
-  (appMount === false ||
-    typeof appMount === "string" ||
-    (hasPlainObjectPrototype(appMount) && appMount.excludes === undefined));
+  (appMount === false || typeof appMount === "string" || hasPlainObjectPrototype(appMount));
 
 export const lowerL337 = (
   service: V4Wire,

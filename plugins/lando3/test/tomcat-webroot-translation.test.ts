@@ -12,7 +12,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "java"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const translate = (text: string) =>
   Effect.runPromise(

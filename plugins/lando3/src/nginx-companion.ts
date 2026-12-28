@@ -288,16 +288,8 @@ export const renameServiceReferences = (service: V4Wire, companions: NginxCompan
 export const renameTasks = (
   tasks: Readonly<Record<string, V4Wire | false>>,
   companions: NginxCompanions,
-  /** Services the app doesn't have, which no option can choose. */
-  missing: ReadonlySet<string> = new Set(),
 ): Readonly<Record<string, V4Wire | false>> => {
   const rename = (name: string) => companions.get(name) ?? name;
-  const known = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.filter((name) => !missing.has(String(name)))
-      : missing.has(String(value))
-        ? undefined
-        : value;
   return Object.fromEntries(
     Object.entries(tasks).map(([name, task]) => {
       if (task === false) return [name, task];
@@ -322,13 +314,12 @@ export const renameTasks = (
                   Object.entries(flags).map(([flag, value]) => {
                     if (!selectors.has(flag) || !hasPlainObjectPrototype(value)) return [flag, value];
                     const { default: chosen, choices, ...rest } = value;
-                    const [first, all] = [known(chosen), known(choices)];
                     return [
                       flag,
                       {
                         ...rest,
-                        ...(first === undefined ? {} : { default: renamedKeys(first, rename) }),
-                        ...(all === undefined ? {} : { choices: renamedKeys(all, rename) }),
+                        ...(chosen === undefined ? {} : { default: renamedKeys(chosen, rename) }),
+                        ...(choices === undefined ? {} : { choices: renamedKeys(choices, rename) }),
                       },
                     ];
                   }),

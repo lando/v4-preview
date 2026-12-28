@@ -530,7 +530,8 @@ export const followChangedServices = (
     const steps = [settings, ...asList(settings.cmds).map((step) => mapping(step))];
     const gone = steps.map(({ service }) => String(service)).find(isMissing);
     if (gone !== undefined) {
-      tasks[task] = false;
+      if (app.tasksBelow.has(task)) tasks[task] = false;
+      else delete tasks[task];
       homeless.set(gone, [...(homeless.get(gone) ?? []), task]);
       continue;
     }
@@ -610,7 +611,7 @@ export const followChangedServices = (
     report(
       "needs-review",
       settingOf(name, "type"),
-      `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which the recipe made for another kind of ${name}.`,
+      `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which cannot use ${name} as configured here.`,
       "Add a task under tooling for what the app still needs.",
     );
   return { routes: routed, removed };

@@ -208,9 +208,9 @@ const baseDispositionInventory: ReadonlyArray<DispositionEntry> = [
   },
   {
     pattern: ["excludes"],
-    disposition: "target",
+    disposition: "drop",
     owner: "lower-top-level",
-    golden: [diagnostic("excludes: [vendor, '!vendor/keep']\n", "rewritten", ["excludes"])],
+    golden: [diagnostic("excludes: [vendor, '!vendor/keep']\n", "dropped", ["excludes"])],
   },
   ...["keys", "plugins", "pluginDirs"].map(
     (key): DispositionEntry => ({

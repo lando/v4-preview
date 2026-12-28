@@ -13,7 +13,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "app"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 test.each([

@@ -58,7 +58,6 @@ const SETTINGS: readonly (readonly [lando3: Lando3Path, lando4: Lando3Path])[] =
   compose: ["includes"],
   config: ["recipe.options"],
   env_file: ["serviceDefaults.env_file"],
-  excludes: ["services.*.appMount.excludes", "services.*.appMount.includes"],
   "proxy.*": ["services.*.routes"],
   proxy: ["router.enabled"],
   "tooling.*.options": ["tooling.*.flags"],

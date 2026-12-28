@@ -128,8 +128,6 @@ const rewrittenItem = (
   const text = itemText(section, value);
   if (typeof text !== "string") return undefined;
   switch (section) {
-    case "excludes":
-      return { scopes: [moved.slice(0, 3)], texts: [text, text.replace(/^!?\/?/u, "")] };
     case "events":
       return { scopes: [path.slice(0, 2)], texts: [text], length: 3 };
     case "services":

@@ -9,24 +9,25 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
-test("preserves top-level masks while rebinding includes beneath a read-only app mount", () => {
-  // Given
-  const context = { ...ctx, topLevel: { excludes: ["/cache", "!/cache/keep"], includes: ["live"] } };
-  // When
+test("preserves mount masks while rebinding includes beneath a read-only app mount", () => {
+  // Given / When
   const result = lowerApi4Mounts(
-    { "app-mount": { target: "/site", read_only: true, exclude: "deps" } },
-    context,
+    {
+      "app-mount": {
+        target: "/site",
+        read_only: true,
+        exclude: "deps",
+        excludes: ["/cache", "!/cache/keep"],
+      },
+    },
+    ctx,
   );
   // Then
   expect(result.patch).toEqual({
-    appMount: { target: "/site", readOnly: true, excludes: ["cache", "deps"] },
-    mounts: [
-      { source: "./live", target: "/site/live" },
-      { source: "./cache/keep", target: "/site/cache/keep" },
-    ],
+    appMount: { target: "/site", readOnly: true, excludes: ["deps", "cache"] },
+    mounts: [{ source: "./cache/keep", target: "/site/cache/keep" }],
   });
   expect(result.diagnostics).toMatchObject([
     { kind: "rewritten", keyPath: ["services", "web", "app-mount"] },

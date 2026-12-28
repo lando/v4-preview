@@ -220,9 +220,9 @@ test.each(["!", "!/"])("drops pathless mount include %s", async (mask) => {
   );
 });
 
-test.each(["!", "!/"])("locates a pathless top-level include %s at its authored key", async (mask) => {
+test.each(["!", "!/"])("locates a pathless app mount include %s at its authored key", async (mask) => {
   // Given
-  const text = `excludes: [${JSON.stringify(mask)}, "!cache/keep"]\nservices: {web: {api: 4, type: lando, image: alpine}}`;
+  const text = `services: {web: {api: 4, type: lando, image: alpine, app-mount: {target: /app, excludes: [${JSON.stringify(mask)}, "!cache/keep"]}}}`;
   // When
   const result = await translate(text);
   // Then
@@ -231,7 +231,7 @@ test.each(["!", "!/"])("locates a pathless top-level include %s at its authored 
     expect.objectContaining({
       kind: "dropped",
       sourceId: ".lando.yml",
-      keyPath: ["excludes", 0],
+      keyPath: ["services", "web", "app-mount", "excludes", 0],
       message: expect.stringContaining("names no path"),
     }),
   );
@@ -265,7 +265,6 @@ test("claims every authored long-form bind field when promoting an l337 app moun
     fallbackSourceId: ".lando.yml",
     serviceFacts: testPorts().serviceFacts,
     occurrenceAt: () => undefined,
-    topLevel: { excludes: [], includes: [] },
   };
   // When
   const result = lowerApi4Service(service, { ...ctx, cursor: new ClaimCursor(service, ctx) });
@@ -297,7 +296,6 @@ test("lowers API-4 string inline Dockerfiles and Dockerfile paths to build while
     fallbackSourceId: ".lando.yml",
     serviceFacts: testPorts().serviceFacts,
     occurrenceAt: () => undefined,
-    topLevel: { excludes: [], includes: [] },
   };
   const lower = (image: string) => {
     const service = { api: 4, image };

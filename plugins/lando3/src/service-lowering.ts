@@ -19,6 +19,7 @@ import { lowerBuildHooks } from "./build-hooks.ts";
 import { typeId } from "./catalog.ts";
 import { followChangedServices } from "./changed-services.ts";
 import { ClaimCursor, claimReporter } from "./claims.ts";
+import { mergeMixedComposeDependencies } from "./compose-dependencies.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
 import { withoutServices } from "./conditional-settings.ts";
@@ -49,7 +50,6 @@ import {
 import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
-import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
 import type { LocatedVersionChange } from "./lower-catalog-version.ts";
 import { type EventLoweringInput, lowerEvents } from "./lower-events.ts";
@@ -182,11 +182,11 @@ const withEarlierLists = (
   { isHostWritten }: { readonly isHostWritten: boolean },
 ): V4Wire => {
   const isDefaultHost = equal(earlier?.hosts, ["database"]) && !isHostWritten;
-  const joinedLists = Object.entries(patch).flatMap(([key, value]) => {
+  const joinedLists = Object.entries(patch).flatMap<readonly [string, unknown]>(([key, value]) => {
     const held = earlier?.[key];
-    if (key === "depends_on" && isPlainRecord(value) && Array.isArray(held)) {
-      const started = held.map((name) => [String(name), { condition: "service_started" }]);
-      return [[key, { ...Object.fromEntries(started), ...value }] as const];
+    if (key === "depends_on") {
+      const dependencies = mergeMixedComposeDependencies(held, value);
+      if (dependencies !== undefined) return [[key, dependencies]];
     }
     if (
       !Array.isArray(value) ||
@@ -311,7 +311,13 @@ const withoutBuiltImageName = (lowered: LoweringPatch, ctx: ServiceLoweringConte
 const lowerService = (service: Record<string, unknown>, ctx: ServiceLoweringContext): LoweringPatch => {
   const overrides = lowerComposeFields(service.overrides ?? {}, ctx, { basePath: ["overrides"] });
   ctx.cursor?.take(["api"]);
-  const raw = service.api !== 4 && (service.type === "lando" || service.type === "compose");
+  const raw =
+    service.api !== 4 &&
+    (service.type === "lando" ||
+      service.type === "compose" ||
+      (service.type === undefined &&
+        ctx.inherited?.type === "compose" &&
+        Object.hasOwn(service, "services")));
   const nested = raw
     ? lowerComposeFields(service.services ?? {}, ctx, { basePath: ["services"] })
     : { patch: {}, diagnostics: [] };
@@ -434,7 +440,7 @@ export const lowerServiceViews = (
     );
     const movedTasks = new Map(renamedTasks);
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
-      Object.entries(renameTasks(tooling.tooling, renames, missing)).map(([name, written]) => {
+      Object.entries(renameTasks(tooling.tooling, renames)).map(([name, written]) => {
         if (written === false) return [name, written];
         const task = withEarlierSteps(written, movedTasks.get(name) ?? establishedBelow?.tasks.get(name));
         const flags = Object.keys(mapping(establishedBelow?.tasks.get(name)?.flags));
@@ -458,6 +464,22 @@ export const lowerServiceViews = (
         ...tasks[name],
       };
     }
+    if (
+      provenance.occurrenceAt(["recipe"])?.sourceId === fallbackSourceId &&
+      establishedBelow?.recipeId === undefined
+    )
+      for (const [name, earlier] of establishedBelow?.tasks ?? []) {
+        const fields = recipe?.taskFields.get(name);
+        const current = tasks[name];
+        if (recipe?.recipeTasks.has(name) !== true || fields === undefined || current === false) continue;
+        const task = {
+          ...earlier,
+          ...(current?.cmd !== undefined && earlier.cmds !== undefined ? { cmds: reset() } : {}),
+          ...(current?.cmds !== undefined && earlier.cmd !== undefined ? { cmd: reset() } : {}),
+          ...current,
+        };
+        tasks[name] = { ...task, ...replacedTaskFields(task, fields) };
+      }
     if (
       renamesAppserver &&
       [
@@ -589,11 +611,6 @@ export const lowerServiceViews = (
         keyPath: ["services", legacyName],
         fallbackSourceId,
         occurrenceAt: (relative) => occurrencesAt(view.merged, ["services", legacyName, ...relative]).at(-1),
-        topLevel: {
-          excludes: top.appMountExcludes,
-          includes: top.appMountIncludes,
-          includeLocations: top.appMountIncludeLocations ?? [],
-        },
       };
       const { service, diagnostics: textNotes } = lando4Text(
         withoutMailHogProgram(written, location, diagnostics),
@@ -651,20 +668,18 @@ export const lowerServiceViews = (
         continue;
       }
       const known = source ?? recipe;
-      const masked =
-        service.api === 4 ? lowered.patch : lowerCatalogAppMountMasks(lowered.patch, top, serviceFacts);
       // Lando 4 keeps the version and the packages in one setting, so packages alone would replace the version.
       const version = known?.services.get(serviceName)?.composer;
       const patch =
-        hasPlainObjectPrototype(masked.composer) && typeof version === "string"
+        hasPlainObjectPrototype(lowered.patch.composer) && typeof version === "string"
           ? {
-              ...masked,
+              ...lowered.patch,
               composer: {
                 version: version === "{{ recipe.composer }}" ? known?.composerVersion : version,
-                ...masked.composer,
+                ...lowered.patch.composer,
               },
             }
-          : masked;
+          : lowered.patch;
       if (source?.establishedServices.has(serviceName) === true && inheritedService !== undefined)
         diagnostics.push(...staleSettings(inheritedService, patch, ctx));
       if (
@@ -1162,7 +1177,9 @@ export const lowerServiceViews = (
       },
       isNamedHere: (name) => isUsedByOthers(legacyOf(name), authored),
       isConverted: (name) => established.has(name),
-      isRemovedBelow: (name) => removedBelow.has(name) && !converted.has(name),
+      isRemovedBelow: (name) =>
+        !converted.has(name) &&
+        (missing.has(name) || removedBelow.has(name) || establishedBelow?.services.has(name) === true),
       isReachedBelow,
       tasksBelow: new Map([...(recipe?.tasks ?? []), ...(inherited?.tasks ?? [])]),
       routesBelow: establishedBelow?.ownRoutes ?? {},

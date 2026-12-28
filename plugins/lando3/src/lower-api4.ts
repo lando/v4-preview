@@ -147,7 +147,6 @@ export const lowerApi4Service = (
   const mounts = lowerApi4Mounts(mountService, {
     ...ctx,
     cursor,
-    ...(service.type === "l337" ? { topLevel: { excludes: [], includes: [] } } : {}),
   });
   Object.assign(patch, mounts.patch);
   diagnostics.push(...mounts.diagnostics);
