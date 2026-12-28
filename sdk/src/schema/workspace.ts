@@ -14,7 +14,12 @@ const timestamp = Schema.String.check(
     toJsonSchema: () => ({ format: "date-time" }),
   }),
 );
-const workspaceId = identifier.annotate({ description: "Stable identifier of the workspace." });
+// Spell out case folding because JSON Schema carries the pattern, not RegExp flags.
+const workspaceId = Schema.String.check(
+  Schema.isPattern(
+    /^(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])$)[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u,
+  ),
+).annotate({ description: "Stable, portable workspace identifier; Windows device names are reserved." });
 const commitOid = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u));
 const request = {
   requestId: identifier.annotate({ description: "Identifier used to resume the same frozen request." }),
