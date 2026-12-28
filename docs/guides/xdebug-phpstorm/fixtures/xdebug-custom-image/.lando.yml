@@ -3,7 +3,7 @@ primary: app
 services:
   app:
     type: "php:8.3"
-    image: "php:8.3-cli-bookworm"
+    image: "php:8.3-cli-bullseye"
     via: cli
     command: ["sleep", "infinity"]
     xdebug: true

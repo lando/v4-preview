@@ -6,6 +6,7 @@ import {
   LANDOFILE_LEADING_COMMENT_BLOCKS,
   decodeLandofileLayer,
   isPlainRecord,
+  landofileLayerRank,
   parseLandofile,
   validateConfigTranslateResult,
 } from "@lando/sdk/landofile";
@@ -13,9 +14,11 @@ import {
   type ConfigTranslateDocument,
   type ConfigTranslateDocumentSetInput,
   LandofileAuthoringFragmentNative,
+  type LandofileLayer,
 } from "@lando/sdk/schema";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
+import { readLando4Layers } from "../core/src/cli/commands/app-config-translate-document-set.ts";
 import { isResidualDiagnostic } from "../plugins/lando3/src/claims.ts";
 import {
   type Finding,
@@ -29,15 +32,17 @@ import { type AppFiles, readAppDocuments, snapshot, walkApps } from "./report-la
 
 async function translate(
   translator: ConfigTranslatorShape,
+  appRoot: string,
   documents: readonly ConfigTranslateDocument[],
   parsed: Parsed,
 ) {
+  const lando4 = await Effect.runPromise(readLando4Layers({ appRoot, documents }));
   const input: ConfigTranslateDocumentSetInput = {
     _tag: "landofile-document-set",
     mode: "full",
     documents,
     selectedSourceIds: documents.map(({ sourceId }) => sourceId),
-    currentLowerV4Fragments: [],
+    currentLowerV4Fragments: lando4.fragments,
     writableLayerIds: LANDOFILE_LAYER_ORDER,
   };
   const result = await Effect.runPromise(translator.translate(input).pipe(Effect.result));
@@ -58,8 +63,21 @@ async function translate(
   const blocks = findings.filter(({ kind }) => kind === "unsupported");
   if (blocks.length) return { ...summary, status: "blocked", outputs: [], reasons: blocks } as const;
   const { outputs } = checked.success;
+  const isReplaced = (layer: LandofileLayer) => outputs.some(({ targetLayer }) => targetLayer === layer);
+  const highest = Math.max(...outputs.map(({ targetLayer }) => landofileLayerRank(targetLayer)));
+  // The converter writes nothing when it can't check its output against a file that loads first.
+  if (lando4.unreadable.some(({ layer }) => !isReplaced(layer) && landofileLayerRank(layer) < highest))
+    return {
+      ...summary,
+      status: "refused",
+      outputs: [],
+      reasons: [{ group: "unreadable-lando4-layer", message: "" }],
+    } as const;
+  const kept = lando4.fragments
+    .filter(({ layerId }) => !isReplaced(layerId))
+    .map(({ layerId, fragment }) => ({ targetLayer: layerId, fragment }));
   return outputs.length
-    ? ({ ...summary, status: "converted", outputs, reasons: [] } as const)
+    ? ({ ...summary, status: "converted", outputs: [...kept, ...outputs], reasons: [] } as const)
     : ({
         ...summary,
         status: "refused",
@@ -145,7 +163,7 @@ async function inspect(app: AppFiles, context: Inspection) {
     context.seen.add(identity);
     recipe = recipeFiles.join("+") || "<none>";
     stage = "translate";
-    const { outputs, ...result } = await translate(context.translator, documents, parsed);
+    const { outputs, ...result } = await translate(context.translator, app.root, documents, parsed);
     const linted = result.status === "converted" ? await context.lint?.(outputs) : undefined;
     return { kind: "app", recipe, ...result, linted } as const;
   } catch (error) {

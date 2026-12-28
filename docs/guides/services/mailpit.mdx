@@ -255,7 +255,7 @@ remains your responsibility and must use the declared listeners.
 
 `type: mailhog` still plans as a working SMTP + UI service, but it is
 deprecated since 4.2.0 and scheduled for removal in 5.0.0. Switch to
-`type: mailpit`. `lando doctor --deprecations` reports the old type. In `--format=json`, it is a check named `deprecation` in section `deprecations`, with `context.kind` set to `service-type` and `context.id` set to `mailhog`. The same `context` carries `since`, `source`, and `count`, plus `removeIn`, `replacement`, and `docsUrl` when the deprecation declares them.
+`type: mailpit`. [Converting a Lando 3 app](../landofile/convert-from-lando-3.mdx) does that for you. `lando doctor --deprecations` reports the old type. In `--format=json`, it is a check named `deprecation` in section `deprecations`, with `context.kind` set to `service-type` and `context.id` set to `mailhog`. The same `context` carries `since`, `source`, and `count`, plus `removeIn`, `replacement`, and `docsUrl` when the deprecation declares them.
 
 For a MailHog app that must stay on the legacy image, `port:` still selects
 SMTP. To move its shared HTTP listener, set **both** `MH_UI_BIND_ADDR` and

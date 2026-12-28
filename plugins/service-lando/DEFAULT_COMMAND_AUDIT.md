@@ -175,7 +175,8 @@ one more include. The file follows the image's own `nginx.conf` with three
 deltas:
 
 - `pid /tmp/lando-nginx.pid;`. The compiled default lives under `/var/run`,
-  which a non-root master cannot create.
+  which a non-root master cannot create. A launcher that can write to `/run`
+  links `/run/nginx.pid` to it, so `nginx -s reload` finds the master.
 - Five flat temp paths under `/tmp`: `lando-nginx-client-body`, `-proxy`,
   `-fastcgi`, `-uwsgi`, and `-scgi`. They are flat on purpose. nginx creates
   each temp directory with a single `mkdir`, not `mkdir -p`, so a nested path

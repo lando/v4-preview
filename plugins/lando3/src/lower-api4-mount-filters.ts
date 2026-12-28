@@ -4,7 +4,6 @@ import { serviceCursor } from "./claims.ts";
 import type { Lando3Path } from "./contract.ts";
 import {
   type LoweringPatch,
-  type MountFilterLocation,
   type ServiceLoweringContext,
   type V4Wire,
   asStringArray,
@@ -59,13 +58,9 @@ export const lowerApi4MountFilters = (
         remediation: "Set readOnly: true on the converted mount if it should be read-only.",
       }),
     );
-  const excludes = [
-    ...(mount.app ? ctx.topLevel.excludes : []),
-    ...(asStringArray(item.exclude) ?? []),
-    ...(asStringArray(item.excludes) ?? []),
-  ];
+  const excludes = [...(asStringArray(item.exclude) ?? []), ...(asStringArray(item.excludes) ?? [])];
   const includes: string[] = [];
-  const include = (value: string, relative: Lando3Path, location?: MountFilterLocation): void => {
+  const include = (value: string, relative: Lando3Path): void => {
     const path = value.replace(/^\//, "");
     if (
       path.length === 0 ||
@@ -75,9 +70,8 @@ export const lowerApi4MountFilters = (
     ) {
       diagnostics.push(
         droppedServiceKey({
-          ctx:
-            location === undefined ? ctx : { ...ctx, keyPath: [], occurrenceAt: () => location.occurrence },
-          relative: location?.keyPath ?? relative,
+          ctx,
+          relative,
           message:
             path.length === 0
               ? "This include names no path, so it was omitted."
@@ -90,13 +84,6 @@ export const lowerApi4MountFilters = (
     }
     includes.push(path);
   };
-  if (mount.app) {
-    ctx.topLevel.includes.forEach((value, index) => {
-      include(value, mount.relative, ctx.topLevel.includeLocations?.[index]);
-    });
-    for (const value of ctx.topLevel.excludes)
-      if (value.startsWith("!")) include(value.slice(1), mount.relative);
-  }
   for (const key of ["exclude", "excludes"]) {
     (asStringArray(item[key]) ?? []).forEach((value, index) => {
       if (value.startsWith("!"))

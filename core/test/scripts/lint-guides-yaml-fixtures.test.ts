@@ -44,11 +44,9 @@ describe("fixture Landofile invalid expectations", () => {
       ],
     },
     {
-      name: "lando3 text is only an invalid expectation reason",
+      name: "a plain Lando 3 recipe name is invalid input",
       content: "# lando-lint: expect-invalid lando3 translation input\nname: demo\nrecipe: lamp\n",
-      expected: [
-        "docs/guides/probe/fixtures/app/.lando.yml:1:1: guide.fixture.landofile-unexpected-valid: Fixture marked expect-invalid decoded successfully: lando3 translation input. Remove the marker or restore the intended invalid input.",
-      ],
+      expected: [],
     },
     {
       name: "lando3 reason cannot hide a valid native document",

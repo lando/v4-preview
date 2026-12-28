@@ -8,7 +8,11 @@ import {
   type V4Wire,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
+
+/** The words Lando 3 read as off. */
+const DISABLED = /^(?:0|false|off|disabled?)$/iu;
 
 export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
@@ -16,6 +20,15 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   let blocked = false;
   const health = cursor.take(["healthcheck"]);
+  // Lando 3 ran the check as root, whatever user the service has.
+  const user =
+    mapping(service.overrides).user ??
+    service.meUser ??
+    service.user ??
+    mapping(service.services).user ??
+    ctx.inherited?.user ??
+    "root";
+  const defaultUser = /^(?:root|0)(?::|$)/u.test(String(user)) ? undefined : "root";
   if (isLegacyTagged(health)) {
     blocked = true;
     diagnostics.push(
@@ -37,14 +50,15 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
     diagnostics.push(
       cursor.dropTree(
         ["healthcheck"],
-        "Lando 3 healthcheck: true supplied no command and had no effect.",
+        "healthcheck: true names no command, so Lando 3 checked nothing.",
         "Configure an explicit readiness command in Lando 4 if needed.",
       ),
     );
-  } else if (health === false) patch.readiness = false;
+  } else if (health === false || (typeof health === "string" && DISABLED.test(health)))
+    patch.readiness = false;
   else if (typeof health === "string" || Array.isArray(health)) {
     cursor.mapTo(["healthcheck"]);
-    patch.readiness = health;
+    patch.readiness = defaultUser === undefined ? health : { command: health, user: defaultUser };
   } else if (hasPlainObjectPrototype(health)) {
     for (const key of ["command", "cmd", "user", "retry", "delay"]) cursor.mapTo(["healthcheck", key]);
     if (health.user !== undefined && !Schema.is(ContainerUser)(health.user)) {
@@ -59,11 +73,12 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
       );
     }
     const command = health.command ?? health.cmd;
+    const checkUser = health.user ?? defaultUser;
     patch.readiness = {
       ...(command === undefined ? {} : { command }),
-      ...(health.user === undefined ? {} : { user: health.user }),
+      ...(checkUser === undefined ? {} : { user: checkUser }),
       ...(health.retry === undefined ? {} : { retries: health.retry }),
-      ...(typeof health.delay === "number" ? { intervalSeconds: Math.round(health.delay / 1000) } : {}),
+      ...(typeof health.delay === "number" ? { intervalSeconds: health.delay / 1000 } : {}),
     };
   }
   return { patch, diagnostics, claims: cursor.claims, ...(blocked ? { blocked: true as const } : {}) };

@@ -29,8 +29,13 @@ export const equal = (left: unknown, right: unknown, path: ReadonlyArray<string 
   if (Array.isArray(left) && Array.isArray(right)) {
     const rule = resolveLayerMergeRule(LandofileShape, path);
     const routes = rule.descriptor.kind === "keyed" && rule.descriptor.identity === "route-match";
-    const a = routes ? (rule.entries(left) ?? left) : left;
-    const b = routes ? (rule.entries(right) ?? right) : right;
+    // Routes rank by hostname and path, so their order in the list means nothing.
+    const inAnyOrder = (items: readonly unknown[]) =>
+      (rule.entries(items) ?? items).toSorted((one, other) =>
+        JSON.stringify(sorted(one)).localeCompare(JSON.stringify(sorted(other))),
+      );
+    const a = routes ? inAnyOrder(left) : left;
+    const b = routes ? inAnyOrder(right) : right;
     return a.length === b.length && a.every((value, index) => equal(value, b[index], [...path, index]));
   }
   if (!isPlainRecord(left) || !isPlainRecord(right)) return false;

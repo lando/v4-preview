@@ -90,8 +90,8 @@ test.each([
 
 test.each([
   ["a shadowed type", "8.1", { type: "php:8.4" }, true],
-  ["an unshadowed type", "8.3", { type: "php:8.4" }, false],
-  ["an unshadowed reset", "8.3", { _tag: "LandofileReset" }, false],
+  ["a type that would change the same base type", "8.3", { type: "php:8.4" }, true],
+  ["a reset that would remove the same base type", "8.3", { _tag: "LandofileReset" }, true],
   ["a shadowed reset", "8.1", { _tag: "LandofileReset" }, true],
   ["a custom image", "8.1", { image: "custom:1" }, false],
   ["a canonical stock image alias", "8.1", { image: "docker.io/library/php:8.3-apache-bookworm" }, true],
@@ -117,9 +117,7 @@ test.each([
         },
       },
     ]);
-    if (establishedType === "8.1")
-      expect(outputs[0]?.fragment).toHaveProperty("services.web.type", "php:8.3");
-    else expect(outputs[0]?.fragment).not.toHaveProperty("services.web.type");
+    expect(outputs[0]?.fragment).toHaveProperty("services.web.type", "php:8.3");
     expect(extensionNotes).toEqual(
       notes
         ? [
@@ -185,7 +183,6 @@ test.each([
   ["custom image", "overrides: {image: custom:1}"],
   ["build with a defaulted context", "overrides: {build: {dockerfile: Dockerfile}}"],
   ["build with a shorthand context", "overrides: {build: .}"],
-  ["unshipped PHP version", "type: php:5.6"],
   ["changed type", "type: node:24"],
 ])("does not report the earlier stock PHP when a higher layer selects %s", async (_, override) => {
   const { extensionNotes } = await convert(
@@ -215,18 +212,21 @@ test("a disabled legacy override reveals recipe PHP but a removed standalone PHP
   expect(extensionNotes).toEqual([
     expect.objectContaining({
       keyPath: ["recipe"],
-      compatibility: expect.objectContaining({ service: "appserver" }),
+      compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.1" }),
     }),
   ]);
 });
 
-test("a blocked authored type does not turn the underlying recipe service into a stock-PHP migration", async () => {
+test("reviews the shipped PHP actually selected for an unshipped authored type", async () => {
   const { diagnostics, extensionNotes } = await convert(
     "recipe: lamp\n",
     "services:\n  appserver: {type: php:5.6}\n",
   );
-  expect(diagnostics).toContainEqual(
-    expect.objectContaining({ kind: "unsupported", keyPath: ["services", "appserver", "type"] }),
-  );
-  expect(extensionNotes).toEqual([]);
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(extensionNotes).toEqual([
+    expect.objectContaining({
+      keyPath: ["services", "appserver", "type"],
+      compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.1" }),
+    }),
+  ]);
 });

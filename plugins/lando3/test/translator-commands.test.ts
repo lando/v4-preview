@@ -73,7 +73,10 @@ for (const shape of shapes) {
         const result = await Effect.runPromise(lando3ConfigTranslator.translate(input));
         // Then
         expect(result.outputs[0]?.fragment).toMatchObject({ services: { app: { [key]: expected } } });
-        expect(result.diagnostics.filter((diagnostic) => diagnostic.keyPath.at(-1) === key)).toEqual(
+        // A note about packages can stand at the command too.
+        expect(
+          result.diagnostics.filter(({ kind, keyPath }) => kind !== "needs-review" && keyPath.at(-1) === key),
+        ).toEqual(
           typeof value === "string"
             ? [expect.objectContaining({ kind: "rewritten", keyPath: ["services", "app", path, key] })]
             : [],

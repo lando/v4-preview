@@ -78,7 +78,7 @@ env_file:
   ]);
 });
 
-test("rewritten routes, flags and excludes keep their comments", async () => {
+test("rewritten routes and flags keep their comments while dropped settings do not", async () => {
   const { comments } = await layoutOf(
     {
       ".lando.yml": `name: shop
@@ -123,9 +123,6 @@ tooling:
     "canonical",
   );
   expect(Object.fromEntries(comments)).toEqual({
-    "services.web.appMount.excludes": { above: ["# not in the container"] },
-    "services.web.appMount.excludes.0": { above: ["# huge"] },
-    "services.web.appMount.excludes.1": { inline: "# built here" },
     "services.web.routes.0": { above: ["# public"] },
     "services.web.routes.1": { inline: "# staff" },
     "services.web-proxy.image": { above: ["# pinned"] },
@@ -141,10 +138,7 @@ test("a comment on an item that conversion leaves out goes to the list that held
   const { documents } = documentSet([
     document(
       ".lando.yml",
-      `excludes:
-  - vendor
-  - left-out # exclude
-env_file:
+      `env_file:
   - .env
   - left-out # file
 services:
@@ -160,39 +154,77 @@ services:
     targetLayer: "canonical",
     fragment: {
       serviceDefaults: { env_file: [".env"] },
-      services: { web: { appMount: { excludes: ["vendor"] }, cap_add: ["NET_ADMIN"] } },
+      services: { web: { cap_add: ["NET_ADMIN"] } },
     },
     sourceIds: documents.map(({ sourceId }) => sourceId),
   };
   const layout = withSourceLayouts([output], documents, [])[0]?.layout ?? [];
   expect(layout.filter(({ above }) => above).map(({ path, above }) => [path.join("."), above])).toEqual([
-    ["services.web.appMount.excludes", ["# exclude"]],
     ["serviceDefaults.env_file", ["# file"]],
     ["services.web.cap_add", ["# capability"]],
   ]);
 });
 
-test("a comment stays on its item when a lower layer moves the item down the list", async () => {
+test("route comments follow the route that survives in the converted layer", async () => {
   const { fragment, comments } = await layoutOf(
     {
-      ".lando.dist.yml": "name: shop\nexcludes: [a]\nservices:\n  web:\n    type: php:8.3\n",
-      ".lando.yml": `excludes:
-  - b # ours
-  - a # theirs
-proxy:
+      ".lando.dist.yml":
+        "name: shop\nproxy: {web: [other.lndo.site]}\nservices:\n  web:\n    type: php:8.3\n",
+      ".lando.yml": `proxy:
   web:
     - hostname: shop.lndo.site # public
       port: 80 # plain
+    - other.lndo.site # theirs
 `,
     },
     "canonical",
   );
-  expect(fragment).toMatchObject({ services: { web: { appMount: { excludes: ["a", "b"] } } } });
+  expect(fragment).toMatchObject({
+    services: { web: { routes: [{ hostname: "shop.lndo.site" }] } },
+  });
   expect(Object.fromEntries(comments)).toEqual({
-    "services.web.appMount.excludes.0": { inline: "# theirs" },
-    "services.web.appMount.excludes.1": { inline: "# ours" },
     "services.web.routes.0": { above: ["# plain"] },
     "services.web.routes.0.hostname": { inline: "# public" },
+  });
+});
+
+test("a comment stays on a setting that has another name now, with its blank line", async () => {
+  const { comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+services:
+  web:
+    type: php:8.3
+
+    # the files
+    config:
+      # memory
+      php: php.ini
+      # the site
+      vhosts: site.conf
+
+    # secure
+    ssl: true
+    # is it up
+    healthcheck: curl localhost
+  database:
+    type: mysql:8.0
+    # tuning
+    config:
+      # buffers
+      database: my.cnf
+`,
+    },
+    "canonical",
+  );
+  expect(Object.fromEntries(comments)).toEqual({
+    "services.web.configFiles": { above: ["", "# the files"] },
+    "services.web.configFiles.php": { above: ["# memory"] },
+    "services.web.mounts.0": { above: ["# the site"] },
+    "services.web.tls": { above: ["", "# secure"] },
+    "services.web.readiness": { above: ["# is it up"] },
+    "services.database.configFiles": { above: ["# tuning"] },
+    "services.database.configFiles.server": { above: ["# buffers"] },
   });
 });
 
@@ -208,7 +240,7 @@ test("comments from the recipe file join the dist output", async () => {
   );
   expect(comments).toEqual([
     ["services", { above: ["# from dist", "# from recipe"] }],
-    ["services.cache", { above: ["# not a number", "# any"] }],
+    ["services.cache.ports", { above: ["# not a number"], inline: "# any" }],
   ]);
 });
 
@@ -248,6 +280,29 @@ test("lays out a near-limit file of comments and moved steps without a multi-sec
     })),
   );
 }, 30_000);
+
+test("a route keeps its own comment when another one to its address goes", async () => {
+  const { fragment, comments } = await layoutOf(
+    {
+      ".lando.yml": `name: shop
+services:
+  web:
+    type: php:8.3
+proxy:
+  web:
+    # the old admin port
+    - shop.lndo.site:4000
+    # the shop itself
+    - shop.lndo.site:3000
+`,
+    },
+    "canonical",
+  );
+  expect(fragment).toMatchObject({
+    services: { web: { routes: [{ hostname: "shop.lndo.site", endpoint: 3000 }] } },
+  });
+  expect(comments).toEqual([["services.web.routes.0", { above: ["# the shop itself"] }]]);
+});
 
 test("comments stay with the secrets and configs a Compose block reads", async () => {
   const { fragment, comments } = await layoutOf(

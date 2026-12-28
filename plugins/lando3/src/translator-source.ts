@@ -1,16 +1,43 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { parseLegacyLandofile } from "@lando/sdk/landofile";
+import { legacyLandofileLayout, parseLegacyLandofile } from "@lando/sdk/landofile";
 import type { ConfigTranslateDocument } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { LANDO3_TRANSLATOR_ID, type Lando3Source, type Lando3TranslatorPorts } from "./contract.ts";
-import { sourceLayerForDocument } from "./detect.ts";
 import { toMergedValue } from "./legacy-merge.ts";
+import { sourceLayerForDocument } from "./source-layers.ts";
 
-const YAML_MEDIA_TYPES = new Set(["application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"]);
+export const YAML_MEDIA_TYPES = new Set([
+  "application/yaml",
+  "application/x-yaml",
+  "text/yaml",
+  "text/x-yaml",
+]);
 
 export const translateError = (message: string, remediation: string): ConfigTranslateError =>
   new ConfigTranslateError({ message, translator: LANDO3_TRANSLATOR_ID, remediation });
+
+/** Read a document as Lando 3 wrote it, keeping where each value came from. */
+export const readSource = (document: ConfigTranslateDocument) => {
+  const file = document.path ?? String(document.sourceId);
+  const layer = sourceLayerForDocument(document);
+  const content = new TextDecoder().decode(document.bytes);
+  return parseLegacyLandofile({ mode: "legacy", file, content }).pipe(
+    Effect.map((parsed) => {
+      const value = toMergedValue({ document: parsed, sourceId: document.sourceId, layer });
+      const hasComments =
+        layer === "recipe" &&
+        legacyLandofileLayout(content, parsed).some(
+          ({ above, inline, below }) =>
+            inline !== undefined || [...(above ?? []), ...(below ?? [])].some(Boolean),
+        );
+      return {
+        parsed,
+        source: { sourceId: document.sourceId, layer, file, value, hasComments } satisfies Lando3Source,
+      };
+    }),
+  );
+};
 
 export const parseSource =
   (ports: Lando3TranslatorPorts) =>
@@ -25,12 +52,7 @@ export const parseSource =
           ),
         );
       }
-      const layer = sourceLayerForDocument(document);
-      const parsed = yield* parseLegacyLandofile({
-        mode: "legacy",
-        file,
-        content: new TextDecoder().decode(document.bytes),
-      }).pipe(
+      const { source } = yield* readSource(document).pipe(
         mapFailures((cause) =>
           translateError(
             // Parser messages quote source text, which may contain unknown credentials.
@@ -41,10 +63,5 @@ export const parseSource =
           ),
         ),
       );
-      return {
-        sourceId: document.sourceId,
-        layer,
-        file,
-        value: toMergedValue({ document: parsed, sourceId: document.sourceId, layer }),
-      };
+      return source;
     });
