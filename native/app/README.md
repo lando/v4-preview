@@ -85,6 +85,24 @@ known. The other conditional cases include
 - **1 refused by default** — node-ts needs caller-supplied environment
   observations. An explicit profile allows a preview only.
 
+## WordPress route inspection
+
+`inspectWordPress(route)` projects the default service graph using one
+caller-supplied HTTPS observation. Supply a canonical lowercase app slug (1–57
+characters, single hyphens, excluding global and the global- and scratch-
+prefixes) and a lowercase DNS suffix with a nonnumeric final label. The hostname must match
+their concatenation ignoring ASCII case. The public port is required.
+Port 443 is omitted from WP_HOME. Other valid ports remain explicit.
+
+```json
+{"recipeId":"wordpress","route":{"name":"demo","domain":"example.test","scheme":"https","hostname":"demo.example.test","port":8443}}
+```
+
+Only the service view is returned. A conclusive inspection covers that
+projection alone. It gives no evidence of router state, publication,
+tooling credentials or readiness. The default preview retains its route
+requirement and the 13 selectable recipes are unchanged.
+
 ## Node observations
 
 Both interfaces are pure and require two explicit observations. Set

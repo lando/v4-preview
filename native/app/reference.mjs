@@ -55,7 +55,7 @@ export async function defaults(id) {
   return { name: "fixture", ...(doc.primary ? { primary: doc.primary } : {}), services };
 }
 
-export async function reference(config, includeMounts = false, nodeFiles = {}) {
+export async function reference(config, includeMounts = false, nodeFiles = {}, observe = undefined) {
   const cwd = process.cwd();
   const root = mkdtempSync(join(tmpdir(), "lando-static-"));
   try {
@@ -83,6 +83,7 @@ export async function reference(config, includeMounts = false, nodeFiles = {}) {
       ),
     );
     return {
+      ...(observe ? { observation: observe(plan) } : {}),
       primary: plan.primaryService ?? "",
       services: Object.values(plan.services).map((s) => {
         const probe = effectiveReadiness(s);

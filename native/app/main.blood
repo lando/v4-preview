@@ -2,6 +2,13 @@ namespace app
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
+struct WordPressRequest {
+    recipeId: str,
+    route: WordPressRoute,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
 struct NodeRequest {
     recipeId: str,
     environment: NodeEnvironment,
@@ -53,6 +60,12 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
             } else { inspectRecipe(query.recipeId)? }
             std.sys.Stdio.write_out(std.json.encode(view))?
             return if view.conclusive { 0u8 } else { 2u8 }
+        }
+        let wordpress = try std.json.decode<WordPressRequest>(input)
+        if wordpress is .Ok(query) {
+            if query.recipeId != "wordpress" { fail routeIssue() }
+            std.sys.Stdio.write_out(std.json.encode(inspectWordPress(query.route)?))?
+            return 0u8
         }
         let profile = try std.json.decode<NodeRequest>(input)
         if profile is .Ok(query) {

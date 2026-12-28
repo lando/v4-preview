@@ -284,6 +284,9 @@ for (const id of ids) {
       ? "preview"
       : "unavailable";
   const config = await defaults(id);
+  if (id === "wordpress") {
+    assert.deepEqual(config.services.appserver.environment, { WP_HOME: "{{ service.url }}" });
+  }
   if (id === "node-ts") {
     assert.deepEqual(Object.keys(config.services), ["web"]);
     const web = config.services.web;

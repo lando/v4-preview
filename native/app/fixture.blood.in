@@ -21,6 +21,8 @@ struct Response {
 }
 
 fn evaluate(input: str) -> str fails { std.json.Bad, Issue, SelectionError } {
+    let wordpress = try std.json.decode<WordPressRoute>(input)
+    if wordpress is .Ok(route) { return std.json.encode(wordPressProfile(route)?) }
     let request = std.json.decode<Request>(input)?
     if !request.recipeId.is_empty() && (!request.config.services.is_empty() || !request.config.primary.is_empty()) {
         fail unsupported("recipe overrides", "Expand the recipe before supplying overrides.")

@@ -31,3 +31,5 @@ for oracle in node-env node-facts; do
     env -i "$work/$oracle" "$work/inspect"
 done
 ./trial/test.sh
+bun build --compile wordpress.mjs --outfile "$work/wordpress"
+env -i "$work/wordpress" "$work/plan" "$work/inspect"
