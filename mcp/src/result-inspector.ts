@@ -6,8 +6,8 @@ import {
   taggedErrorJson,
 } from "@lando/sdk/command-result";
 import { McpTransportError } from "@lando/sdk/errors";
-import { FailureRole } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { FailureRole, WorkspaceReceipt } from "@lando/sdk/schema";
+import { Effect, Result, Schema } from "effect";
 import { BoundedDataInspector, inspectionFailure } from "./bounded-data-inspector";
 import { isRuntimeProxy } from "./runtime-proxy";
 import { stdioTransportError } from "./stdio-limits";
@@ -51,13 +51,38 @@ const ownString = (value: object, key: string): string | undefined => {
   return typeof descriptor.value === "string" && descriptor.value.length > 0 ? descriptor.value : undefined;
 };
 
+const inspectWorkspaceReceipt = (value: unknown): WorkspaceReceipt | undefined => {
+  const inspected = new BoundedDataInspector("MCP command failure").inspect(value);
+  const decoded = Schema.decodeUnknownResult(WorkspaceReceipt)(inspected);
+  if (Result.isFailure(decoded)) return undefined;
+  const receipt = decoded.success;
+  if (receipt.workspace === undefined) return receipt;
+  // Only the native CLI on the hosting machine may disclose this directory.
+  const { directory: _directory, ...workspace } = receipt.workspace;
+  return { ...receipt, workspace };
+};
+
 const projectFailure = (error: unknown): object => {
-  if (error !== null && typeof error === "object" && isRuntimeProxy(error))
-    throw inspectionFailure("MCP command failure");
-  if (error !== null && typeof error === "object") {
-    for (const field of ["_tag", "message", "remediation", "reason"]) ownString(error, field);
-  }
-  return taggedErrorJson(error);
+  if (error === null || typeof error !== "object") return taggedErrorJson(error);
+  if (isRuntimeProxy(error)) throw inspectionFailure("MCP command failure");
+  for (const field of ["_tag", "message", "remediation", "reason"]) ownString(error, field);
+
+  const context: unknown = Object.getOwnPropertyDescriptor(error, "context")?.value;
+  if (context === null || typeof context !== "object" || isRuntimeProxy(context))
+    return taggedErrorJson(error);
+  const receipt: unknown = Object.getOwnPropertyDescriptor(context, "receipt")?.value;
+  // Other diagnostics can use this key for unrelated data. Inspect only workspace receipt candidates.
+  const workspaceReceipt =
+    receipt !== null &&
+    typeof receipt === "object" &&
+    !isRuntimeProxy(receipt) &&
+    ["requestId", "workspaceId", "method", "delivery", "next"].every((key) => Object.hasOwn(receipt, key))
+      ? inspectWorkspaceReceipt(receipt)
+      : undefined;
+  const diagnostic = taggedErrorJson(error);
+  return workspaceReceipt !== undefined && diagnostic.context === context
+    ? { ...diagnostic, context: { ...context, receipt: workspaceReceipt } }
+    : diagnostic;
 };
 
 const inspectAdditionalFailures = (
@@ -87,20 +112,34 @@ const inspectAdditionalFailures = (
   return additionalErrors;
 };
 
+const inspectAnnotatedReceipt = (outcome: ProjectedFailure): WorkspaceReceipt | undefined => {
+  const descriptor = Object.getOwnPropertyDescriptor(outcome, "workspaceReceipt");
+  if (descriptor === undefined) return undefined;
+  const context = "MCP command failure";
+  if (!("value" in descriptor)) throw inspectionFailure(context);
+  if (descriptor.value === undefined) return undefined;
+  const receipt = inspectWorkspaceReceipt(descriptor.value);
+  if (receipt === undefined) throw inspectionFailure(context);
+  return receipt;
+};
+
 export const inspectMcpCommandOutcome = (
   outcome: CommandResultOutcome,
 ): Effect.Effect<CommandResultOutcome, McpTransportError> =>
   Effect.try({
     try: (): CommandResultOutcome => {
+      if (isRuntimeProxy(outcome)) throw inspectionFailure("MCP command result");
       // A void command has no result to inspect; its envelope omits `result`, as the CLI's does.
       if (outcome._tag === "success")
         return outcome.value === undefined
           ? outcome
           : { _tag: "success", value: new BoundedDataInspector("MCP command result").inspect(outcome.value) };
+      const workspaceReceipt = inspectAnnotatedReceipt(outcome);
       const inspected = {
         _tag: "failure",
         error: projectFailure(outcome.error),
         additionalErrors: inspectAdditionalFailures(outcome.additionalErrors),
+        ...(workspaceReceipt === undefined ? {} : { workspaceReceipt }),
         ...(Object.hasOwn(outcome, "value")
           ? { value: new BoundedDataInspector("MCP command result").inspect(outcome.value) }
           : {}),
