@@ -90,6 +90,8 @@ lando app:config:translate --file .lando.local.yml --write
 
 When you [convert a local Lando 3 file](./convert-from-lando-3.mdx#convert-the-file-your-team-left-behind), Lando leaves inherited variables in the file that sets them. For example, if `.lando.yml` sets `environment: [A=1]` and the local file adds `B=2`, changing `A` in `.lando.yml` still changes the app's environment after conversion.
 
+Lando checks assignment names in lower Landofiles, even in variants that won't run. If Lando reports an invalid entry, use a literal name at that path and put any expression in the value, for example `GREETING={{ env.GREETING }}`.
+
 ## Pick a translator or target
 
 ```sh

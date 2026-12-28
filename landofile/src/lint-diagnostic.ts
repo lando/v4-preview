@@ -33,12 +33,17 @@ export const diagnosticUnavailableSites = (
   if (typeof assembled.value.name !== "string" || assembled.value.name.trim() === "")
     return Result.fail(failures[0]);
   const destinations = new Map<string, ValidationIssuePath[]>();
-  const visit = (node: ValueOrigins<AuthoredOrigin>, path: ValidationIssuePath): void => {
-    if (node.deleted || valueAtPath(assembled.value, path) === undefined) return;
-    const id = authoredSiteId(node.source);
+  const add = (source: AuthoredOrigin, path: ValidationIssuePath) => {
+    const id = authoredSiteId(source);
     const paths = destinations.get(id);
     if (paths === undefined) destinations.set(id, [path]);
     else paths.push(path);
+  };
+  const visit = (node: ValueOrigins<AuthoredOrigin>, path: ValidationIssuePath): void => {
+    if (node.deleted || valueAtPath(assembled.value, path) === undefined) return;
+    add(node.source, path);
+    for (const list of node.unkeyed ?? [])
+      for (const index of list.invalid) add((list.origins.children.get(index) ?? list.origins).source, path);
     for (const [key, child] of node.children) visit(child, [...path, key]);
   };
   visit(assembled.provenance.origins, []);
@@ -51,9 +56,9 @@ export const diagnosticUnavailableSites = (
       !Schema.is(LandofileLayer)(entry.source.layer)
     )
       return Result.fail(entry);
-    const paths = destinations.get(authoredSiteId(entry.normalizedContainer ?? entry.source));
+    const paths = destinations.get(authoredSiteId(entry.source));
     if (paths === undefined) {
-      if (entry.normalizedContainer !== undefined) return Result.fail(entry);
+      if (entry.assignment !== undefined) return Result.fail(entry);
       const source = entry.source;
       const authored = assembled.provenance.documents.some(
         (document) =>

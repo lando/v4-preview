@@ -355,13 +355,13 @@ function projectLandofile(
   );
   if (Exit.isFailure(result)) throw projectError("Could not read the declarative project Landofile.");
   const { value: composed, provenance } = result.value;
-  // A single layer keeps KEY=value lists as authored; expressions always read a mapping.
   const normalized = Result.try({
-    try: () => normalizeEnvironmentSites({ value: composed, origins: provenance.origins }).value,
+    try: () =>
+      normalizeEnvironmentSites({ value: composed, origins: provenance.origins }, undefined, "template"),
     catch: () => projectError("Could not read the declarative project Landofile."),
   });
   const value = rootServicesFirst(
-    Result.getOrThrowWith(normalized, (error) => error),
+    Result.getOrThrowWith(normalized, (error) => error).value,
     provenance.documents,
   );
   const values = Array.from(sensitiveLandofileOccurrences(value), ({ value }) => value);

@@ -155,7 +155,7 @@ services:
     user: www-data
 ```
 
-On the default `lando` provider, this non-root configuration also needs a port of 1024 or above: the process cannot bind the image's default port `80`. Set `port:` to 1024 or above and Apache listens there instead. Lando passes `Listen <port>` as a `-c` directive and drops the image's `Listen 80` from `httpd.conf` during the build, so the daemon binds only the port you picked:
+`port:` is optional. With no `port:`, `www-data` binds the image's default port `80`. Set `port:` and Apache listens there instead. Lando passes `Listen <port>` as a `-c` directive and drops the image's `Listen 80` from `httpd.conf` during the build, so the daemon binds only the port you picked:
 
 ```yaml
 services:

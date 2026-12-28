@@ -48,6 +48,7 @@ if (authoredHealthcheck === false) throw new TypeError("Expected an enabled heal
 type CaseFields = Partial<
   Pick<
     ServicePlan,
+    | "command"
     | "endpoints"
     | "entrypoint"
     | "healthcheck"
@@ -102,6 +103,7 @@ const cases = {
     ],
   },
   process: { user: "65534:65534", workingDirectory: PortablePath.make("/tmp") },
+  lowPort: { user: "65534:65534", command: ["nc", "-l", "-p", "80", "-e", "cat"] },
   stop: { extensions: { compose: { stop_signal: "SIGINT", stop_grace_period: 7 } } },
   supervisedPlan: { entrypoint: ["/usr/bin/env"], extensions: supervised },
   supervisedImage: { extensions: supervised },
@@ -327,6 +329,10 @@ const evidence: Record<Case, (inspect: unknown, kind: "lando" | "docker", hostPo
   process: (inspect) => {
     expect(field(inspect, "Config", "User")).toBe("65534:65534");
     expect(field(inspect, "Config", "WorkingDir")).toBe("/tmp");
+  },
+  lowPort: (inspect) => {
+    expect(field(inspect, "Config", "User")).toBe("65534:65534");
+    expect(field(inspect, "State", "Running")).toBe(true);
   },
   // Podman reports the signal number; Docker keeps the name it was sent.
   stop: (inspect, kind) => {

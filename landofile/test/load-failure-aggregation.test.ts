@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { lintLandofileSnapshot } from "../src/lint.ts";
 import { createLoadFailureRecorder } from "../src/load-failures.ts";
 import { authoredDocumentFrom } from "../src/provenance.ts";
-import { loadLandofileLayers } from "../src/service.ts";
+import { composeLandofileRootLayers, loadLandofileLayers } from "../src/service.ts";
 import { resolveToolingIncludes } from "../src/tooling-includes.ts";
 import { makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
 
@@ -53,6 +53,29 @@ test("preserves a single include failure", async () => {
     kind: "fetch-failed",
   });
 });
+
+test.each([
+  ["a.yml, a.yml", ["a.yml"]],
+  ["a.yml, b.yml", ["a.yml", "b.yml"]],
+] as const)(
+  "reports invalid assignment entries from each distinct include in %s",
+  async (includes, files) => {
+    await writeFile(join(root, ".lando.yml"), `name: aggregate\nincludes: [${includes}]\n`);
+    for (const file of files)
+      await writeFile(join(root, file), 'services:\n  web:\n    environment: ["{{ env.X }}", BAD]\n');
+    const expected = (file: string) => ({
+      _tag: "LandofileValidationError",
+      file: join(root, file),
+      issues: [
+        { path: ["services", "web", "environment", 0], rule: "unsupported-expression" },
+        { path: ["services", "web", "environment", 1], reason: "environment.bare-entry" },
+      ],
+    });
+    expect(await failure()).toMatchObject(
+      files.length === 1 ? expected(files[0]) : { _tag: "LandofileLoadError", failures: files.map(expected) },
+    );
+  },
+);
 
 test("retains nested attribution for independent sibling failures", async () => {
   await writeFile(join(root, ".lando.yml"), "name: aggregate\nincludes: [./fragment.yml]\n");
@@ -185,6 +208,191 @@ test("retains fragment findings from loaded files alongside every include failur
   ]);
   expect(snapshot.result.violations.filter((issue) => issue.rule === "landofile.validation")).toMatchObject([
     { path: ["services", "web", "imgae"], scopes: ["fragment"], source: { file: join(root, "good.yml") } },
+  ]);
+});
+
+test("only surviving assignment failures join independent failures", async () => {
+  await writeFile(
+    join(root, ".lando.yml"),
+    `name: aggregate
+services:
+  web:
+    environment: [OLD]
+  api:
+    environment: [KEEP]
+includes: [missing.yml]
+variants:
+  - config:
+      services:
+        web:
+          environment: !override [A=one, NEW]
+`,
+  );
+  await writeFile(join(root, ".lando.local.yml"), "services:\n  web:\n    environment: [B=two]\n");
+  const error = await failure();
+  if (error._tag !== "LandofileLoadError") throw error;
+  expect(error.failures).toHaveLength(3);
+  expect(error.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path: ["services", "api", "environment", 0], line: 6 })],
+      }),
+      expect.objectContaining({ _tag: "LandofileIncludeError", path: ["includes", 0] }),
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["variants", 0, "config", "services", "web", "environment", 1],
+            line: 12,
+            column: 42,
+            reason: "environment.bare-entry",
+          }),
+        ],
+      }),
+    ]),
+  );
+});
+
+test.each([
+  ["./tasks.yml", 1],
+  ["./other.yml", 2],
+] as const)(
+  "a malformed assignment rejects both tooling contributions with second source %s",
+  async (second, count) => {
+    const content = "tooling:\n  good: echo ok\n  bad:\n    cmd: echo bad\n    env: [BARE]\n";
+    await writeFile(join(root, "tasks.yml"), content);
+    await writeFile(join(root, "other.yml"), content);
+    const recorder = createLoadFailureRecorder();
+    const result = await Effect.runPromise(
+      resolveToolingIncludes({
+        appRoot: root,
+        sourceRoot: root,
+        recorder,
+        loadScope: { env: {}, recipe: undefined, pendingSites: [], recorder },
+        document: authored({
+          includes: [
+            { kind: "tooling", source: "./tasks.yml", namespace: "tools" },
+            { kind: "tooling", source: second, namespace: "other" },
+          ],
+        }),
+      }),
+    );
+    expect(recorder.failures).toHaveLength(count);
+    for (const error of recorder.failures)
+      expect(error).toMatchObject({ issues: [{ path: ["tooling", "bad", "env", 0] }] });
+    expect(result.tooling.value).toEqual({});
+    expect(result.defaults.size).toBe(0);
+  },
+);
+
+test.each([
+  [
+    "services:\n  web:",
+    { environment: ["BAD"], labels: ["=bad"], build: { args: ["NO"] } },
+    ["services", "web"],
+    [
+      ["environment", 0],
+      ["labels", 0],
+      ["build", "args", 0],
+    ],
+  ],
+  [
+    "services:",
+    { web: { environment: ["BAD"] }, api: { environment: ["BAD"] } },
+    ["services"],
+    [
+      ["web", "environment", 0],
+      ["api", "environment", 0],
+    ],
+  ],
+] as const)(
+  "generated assignments below %s keep distinct diagnostics at their expression",
+  async (field, payload, path, destinations) => {
+    const file = join(root, ".lando.yml");
+    await writeFile(file, `name: aggregate\n${field} "{{ load('./generated.json') }}"\n`);
+    await writeFile(join(root, "generated.json"), JSON.stringify(payload));
+    const error = await failure();
+    if (error._tag !== "LandofileLoadError") throw error;
+    expect(error.failures).toHaveLength(destinations.length);
+    for (const destination of destinations)
+      expect(error.failures).toContainEqual(
+        expect.objectContaining({
+          _tag: "LandofileValidationError",
+          issues: [
+            expect.objectContaining({
+              path: [...path, ...destination],
+              source: expect.objectContaining({ file, path }),
+            }),
+          ],
+        }),
+      );
+  },
+);
+
+test.each([
+  ["generated", false],
+  ["generated", true],
+  ["escaped", true],
+] as const)("assignment text remains %s literal with mixed overlay: %s", async (form, mixed) => {
+  const file = join(root, ".lando.yml");
+  const environment = form === "generated" ? `"{{ load('./generated.json') }}"` : `["A={{{{ 'B=C' }}"]`;
+  await writeFile(
+    file,
+    `name: aggregate\nservices:\n  web:\n    image: alpine\n    environment: ${environment}\n`,
+  );
+  if (form === "generated") await writeFile(join(root, "generated.json"), JSON.stringify(["{{ 'A=B' }}"]));
+  if (mixed)
+    await writeFile(join(root, ".lando.local.yml"), "services:\n  web:\n    environment: {OTHER: value}\n");
+  const compiled = await Effect.runPromise(loadLandofileLayers(root, file, inputs()));
+  const literal = form === "generated" ? { "{{ 'A": "B' }}" } : { A: "{{ 'B=C' }}" };
+  expect(compiled.document.services).toMatchObject({
+    web: { environment: { ...literal, ...(mixed ? { OTHER: "value" } : {}) } },
+  });
+});
+
+test.each([
+  ["    build:\n      context: .\n      args:", ["build", "args"], "{{ app.name }}", undefined],
+  ["    environment:", ["environment"], "{{ app.name }}", "environment.bare-entry"],
+  ["    environment:", ["environment"], "${secret:QA_PAYLOAD}", "environment.bare-entry"],
+  ["    environment:", ["environment"], "LOADED_NAME", "environment.bare-entry"],
+] as const)(
+  "diagnoses invalid loaded list data at %s (%j: %j) without using it as repair text",
+  async (field, path, value, reason) => {
+    const file = join(root, ".lando.yml");
+    await writeFile(
+      file,
+      `name: aggregate\nservices:\n  web:\n    image: alpine\n${field} "{{ load('./generated.json') }}"\n`,
+    );
+    await writeFile(join(root, "generated.json"), JSON.stringify([value]));
+    const error = await failure();
+    if (error._tag !== "LandofileValidationError") throw error;
+    const { result } = await Effect.runPromise(lintLandofileSnapshot({ cwd: root }, inputs()));
+    for (const issues of [error.issues, result.violations]) {
+      expect(issues).toMatchObject([
+        { path: ["services", "web", ...path, 0], source: { file, path: ["services", "web", ...path] } },
+      ]);
+      expect(issues[0]?.reason).toBe(reason);
+      if (reason === undefined) expect(issues[0]?.suggestion).toBeUndefined();
+      else {
+        expect(issues[0]?.suggestion).toContain("KEY=value");
+        expect(issues[0]?.suggestion).not.toContain(value);
+      }
+    }
+  },
+);
+
+test("offers a structural repair for a malformed assignment after decoding an authored escape", async () => {
+  await writeFile(
+    join(root, ".lando.yml"),
+    'name: aggregate\nservices:\n  web:\n    image: alpine\n    environment: ["{{{{ app.name }}"]\n',
+  );
+  const error = await failure();
+  if (error._tag !== "LandofileValidationError") throw error;
+  expect(error.issues).toMatchObject([
+    {
+      path: ["services", "web", "environment", 0],
+      reason: "environment.bare-entry",
+      suggestion: expect.stringContaining("KEY=value"),
+    },
   ]);
 });
 
@@ -392,6 +600,34 @@ test.each([false, true])(
     );
   },
 );
+
+test.each([
+  ["__proto__", "${HOME}", "environment.reserved-name"],
+  ["", "${HOME}", "environment.empty-name"],
+  ["__proto__", "{{ load('./missing-payload.txt') }}", "environment.reserved-name"],
+  ["", "{{ env.MISSING }}", "environment.empty-name"],
+])("a bad name %j is diagnosed instead of evaluating %j", async (key, text, reason) => {
+  const canonical = join(root, ".lando.yml");
+  const entry = `${key}=${text}`;
+  await writeFile(
+    canonical,
+    `name: aggregate\nservices:\n  web:\n    image: alpine\n    environment: ["${entry}"]\n`,
+  );
+  const inspect = () => Effect.runPromise(composeLandofileRootLayers(root, inputs()));
+  expect((await inspect()).merged.value.services).toEqual({ web: { image: "alpine", environment: [entry] } });
+  const expected = {
+    _tag: "LandofileValidationError",
+    issues: [{ path: ["services", "web", "environment", 0], reason }],
+  };
+  expect(await failure()).toMatchObject(expected);
+  await writeFile(join(root, ".lando.local.yml"), "services:\n  web:\n    environment: {B: two}\n");
+  await expect(inspect()).rejects.toMatchObject(expected);
+  expect(await failure()).toMatchObject(expected);
+  const selected = await Effect.runPromise(
+    loadLandofileLayers(root, canonical, { ...inputs(), overrides: { excludedServices: ["web"] } }),
+  );
+  expect(selected.document.services).toEqual({});
+});
 
 test("records a corrupt shared lock once and still visits local siblings in every layer", async () => {
   await writeFile(join(root, ".lando.yml"), "name: aggregate\nincludes: [./a.yml]\n");

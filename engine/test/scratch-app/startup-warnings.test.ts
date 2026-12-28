@@ -5,21 +5,26 @@ import { ScratchAppService } from "@lando/sdk/services";
 import { Effect, Exit, Schema } from "effect";
 import { withStartupFixture } from "./startup-fixture.ts";
 
-test("scratch start reports the low-port warning before it applies, even when apply fails", async () => {
+test("scratch start reports a dotenv warning before apply, even without a warning collector", async () => {
+  const trace: string[] = [];
   await withStartupFixture(
     {
       apply: () =>
-        Effect.fail(
-          new ProviderUnavailableError({
-            providerId: "lando",
-            operation: "apply",
-            message: "Runtime is powered off",
-            remediation: "Prepare the runtime before applying the plan.",
-          }),
+        Effect.sync(() => trace.push("apply")).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderUnavailableError({
+                providerId: "lando",
+                operation: "apply",
+                message: "Runtime is powered off",
+                remediation: "Prepare the runtime before applying the plan.",
+              }),
+            ),
+          ),
         ),
     },
     async (fixture) => {
-      // When a scratch app whose web service listens on port 80 as a named user starts.
+      // When a scratch app whose web service declares a dotenv file starts.
       const exit = await Effect.runPromiseExit(
         Effect.flatMap(ScratchAppService, (scratch) =>
           scratch.acquire({ source: { kind: "fork" }, isolate: "cwd", detached: true }),
@@ -27,16 +32,14 @@ test("scratch start reports the low-port warning before it applies, even when ap
       );
       // Then the start fails but its warning was already printed.
       expect(Exit.isFailure(exit)).toBe(true);
-      const warnings = fixture.events.flatMap((event) =>
-        Schema.is(MessageWarnEvent)(event) && event.body.includes("low-port") ? [event.body] : [],
-      );
-      expect(warnings).toEqual([expect.stringContaining("declares container port 80 as www-data")]);
-      expect(fixture.applied).toEqual([]);
+      expect(trace).toEqual(["LANDO_DOTENV_NOT_WRITTEN", "apply"]);
     },
     {
-      web: {
-        processUser: { source: "user", user: "www-data" },
-        endpoints: [{ kind: "internal", protocol: "http", port: 80 }],
+      web: { dotenv: { file: ".env", values: { A: "1" } } },
+      onEvent: (event) => {
+        if (Schema.is(MessageWarnEvent)(event) && event.code === "LANDO_DOTENV_NOT_WRITTEN") {
+          trace.push(event.code);
+        }
       },
     },
   );
