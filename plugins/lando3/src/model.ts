@@ -145,6 +145,7 @@ export const Lando3Api3RawService = open({
   image: optional(Text),
   services: optional(Bag),
   user: optional(Text),
+  webroot: optional(Text),
   volumes: optional(Bag),
   networks: optional(Bag),
 });

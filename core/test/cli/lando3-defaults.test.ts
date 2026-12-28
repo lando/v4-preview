@@ -1317,6 +1317,16 @@ test("reports the setting replaced by a same-named route filter with a different
   );
 });
 
+test("drops an unused webroot from a layer over a legacy Compose service", async () => {
+  const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
+  const local = "# Keep this note.\nservices: {one: {webroot: web}}\n";
+  const converted = await convert({ [ONE]: main, [LOCAL]: local });
+  expect(converted.diagnostics).toContainEqual(
+    expect.objectContaining({ kind: "dropped", sourceId: LOCAL, keyPath: ["services", "one", "webroot"] }),
+  );
+  expect(converted.services.one).not.toHaveProperty("webroot");
+});
+
 test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
   const below = await convert({
     [ONE]: "name: app\nrecipe: mean\nservices: {appserver: {type: php:8.4}}\n",
