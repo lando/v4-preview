@@ -1331,7 +1331,7 @@ test.each([
     ...(await bothWays(`name: app\nrecipe: laravel\n${cache}`, image)),
     ...(await bothWays(`name: app\nrecipe: laravel\n${image}`, cache)),
   ]) {
-    expect(services.cache).toMatchObject({ type: "redis:7" });
+    expect(services.cache).toMatchObject({ type: "redis:8" });
     expect(services.appserver).not.toHaveProperty("extensions");
   }
 });
