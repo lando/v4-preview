@@ -193,6 +193,40 @@ test.each([["apache", "APACHE_PORT"]] as const)(
   },
 );
 
+test("flags a recipe port that later portforward replaces after the base was converted", async () => {
+  const translator = makeTestTranslator();
+  const first = await Effect.runPromise(
+    translator.translate(
+      documentSet([
+        document(".lando.yml", 'recipe: lamp\nservices: {database: {overrides: {ports: ["3306"]}}}'),
+      ]),
+    ),
+  );
+  const local = {
+    ...document(".lando.local.yml", "services: {database: {portforward: 3307}}"),
+    layerId: "local" as const,
+  };
+  const result = await Effect.runPromise(
+    translator.translate({
+      ...documentSet([document(".lando.yml", 'lando: "^4"'), local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: first.outputs.map(({ targetLayer, fragment }) => ({
+        layerId: targetLayer,
+        fragment,
+      })),
+    }),
+  );
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      sourceId: local.sourceId,
+      keyPath: ["services", "database"],
+    }),
+  );
+});
+
 test("publishes the base listener when portforward is authored only in the local layer", async () => {
   // Given
   const translator = makeTestTranslator();
