@@ -23,6 +23,7 @@ const EXPRESSION = /\$\{\{(?<body>.*?)\}\}/gu;
 type WorkflowJob = {
   readonly env?: Record<string, unknown>;
   readonly if?: unknown;
+  readonly needs?: string | readonly string[];
   readonly permissions?: Readonly<Record<string, unknown>>;
   readonly secrets?: Readonly<Record<string, unknown>>;
   readonly steps?: ReadonlyArray<{
@@ -43,6 +44,7 @@ type Workflow = {
   readonly name?: unknown;
   readonly on?: {
     readonly pull_request?: unknown;
+    readonly schedule?: unknown;
   };
   readonly permissions?: Readonly<Record<string, unknown>>;
   readonly jobs?: Record<string, WorkflowJob>;
@@ -203,6 +205,24 @@ describe("workflow job-level env contexts", () => {
     expect(staleHeaders).toEqual([]);
     expect(missingLocals).toEqual([]);
     expect(invalidPins).toEqual([]);
+  });
+
+  test("reports a failure in any job of a scheduled workflow", async () => {
+    const unreported = (await readWorkflows()).flatMap(([file, { on, jobs = {} }]) => {
+      const entries = Object.entries(jobs);
+      if (on?.schedule === undefined) return [];
+      if (entries.some(([, job]) => job.uses === "./.github/workflows/_maintenance.yml")) return [];
+      const reported = new Set(
+        entries
+          .filter(([, job]) => job.uses === "./.github/workflows/_report-failure.yml")
+          .flatMap(([id, job]) => [id, ...[job.needs ?? []].flat()]),
+      );
+      return entries
+        .filter(([id, job]) => !reported.has(id) && !String(job.if).includes("== 'pull_request'"))
+        .map(([id]) => `${file}: ${id}`);
+    });
+
+    expect(unreported).toEqual([]);
   });
 
   test("maintenance PR report merging preserves human text outside line-anchored markers", () => {
