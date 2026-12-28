@@ -4,6 +4,7 @@ import { writeSync } from "node:fs";
 import { connect } from "node:net";
 import { win32 } from "node:path";
 import { Readable } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { Schema } from "effect";
 import { withAclDeadline } from "./private-file-worker-deadline.ts";
 
@@ -180,10 +181,9 @@ Write-WorkerDebugStage 'operations-defined'
 # Load the security module before announcing the port, so the first
 # operation does not pay module autoload inside its deadline and a load
 # failure is staged here rather than surfacing as a first-request refusal.
-# Native CI (PR #4403) failed enforce as the first operation on both
-# Windows arches while enforce after a successful verify passed; whether
-# cold autoload is the cause is unproven, so the refusal response below
-# also carries the script exception type for the parent to surface.
+# (The PR #4403 native first-operation failures turned out to be spawn
+# ENAMETOOLONG from the oversized -EncodedCommand, fixed by the compressed
+# bootstrap in the parent; the preload stays as cheap insurance.)
 try {
   Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
   Write-WorkerDebugStage 'security-module-loaded'
@@ -398,7 +398,34 @@ const WorkerResponse = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
 });
 const decodeResponse = Schema.decodeUnknownSync(WorkerResponse, { onExcessProperty: "error" });
-const encodedCommand = Buffer.from(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT, "utf16le").toString("base64");
+
+// The worker script travels gzip-compressed inside a small bootstrap,
+// never as the whole -EncodedCommand: UTF-16LE base64 of the script alone
+// reached 40,824 characters, past the 32,767-character Windows command
+// line limit, so uv_spawn failed with ENAMETOOLONG and PowerShell never
+// started (PR #4403 native CI, both Windows arches). The compressed
+// payload is about 5.4k base64 characters and the encoded bootstrap
+// about 15.5k, under half the limit; a worker test pins the total argv
+// length so script growth cannot silently cross it again. Feeding the
+// script on stdin was rejected because the child's stdin behavior after
+// EOF is exactly what this protocol avoids depending on, and a temp .ps1
+// would add execution-policy, cleanup, and tamper surface for no gain.
+// The bootstrap fails closed: any decode error stops it before the
+// listener exists, and the parent sees the process exit.
+const workerScriptPayload = gzipSync(Buffer.from(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT, "utf8"), {
+  level: 9,
+}).toString("base64");
+const workerBootstrapScript = [
+  "$ErrorActionPreference = 'Stop'",
+  `$payload = [Convert]::FromBase64String('${workerScriptPayload}')`,
+  "$payloadStream = [IO.MemoryStream]::new($payload)",
+  "$gzip = [IO.Compression.GZipStream]::new($payloadStream, [IO.Compression.CompressionMode]::Decompress)",
+  "$scriptReader = [IO.StreamReader]::new($gzip, [Text.UTF8Encoding]::new($false))",
+  "$workerSource = $scriptReader.ReadToEnd()",
+  "$scriptReader.Dispose()",
+  "& ([ScriptBlock]::Create($workerSource))",
+].join("\n");
+const encodedCommand = Buffer.from(workerBootstrapScript, "utf16le").toString("base64");
 
 const readLine = async (reader: ByteReader, state: { buffer: string }): Promise<string> => {
   const decoder = new TextDecoder();

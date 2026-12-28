@@ -2,9 +2,11 @@ import { describe, expect, jest, test } from "bun:test";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { Effect, Result } from "effect";
 import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "../../src/lock.ts";
 import {
+  OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
   childProcessPrivateFileAccessSpawn,
   makePrivateFileAccessWorker,
   privateFileAclExecutable,
@@ -132,6 +134,33 @@ describe("private-file ACL worker lifecycle", () => {
       await worker.close();
     }
   });
+  test("delivers the worker script compressed, well under the Windows command-line limit", async () => {
+    // Given a spawned worker
+    const spawn = makeRecordingWorkerSpawn();
+    const worker = makeWorker(spawn);
+    try {
+      await worker.enforce("D:\\tmp\\bootstrap.json");
+      // Then the whole argv stays under half the 32,767-character Windows
+      // command-line limit: the uncompressed script as -EncodedCommand
+      // reached 40,824 characters and uv_spawn failed with ENAMETOOLONG
+      // before PowerShell ever started (PR #4403 native CI).
+      const command = spawn.commands[0] ?? [];
+      expect(command.join(" ").length).toBeLessThan(16_384);
+      // And the encoded bootstrap carries a gzip payload that round-trips
+      // to exactly the worker script, so compression cannot corrupt it.
+      const encoded = command[command.indexOf("-EncodedCommand") + 1] ?? "";
+      const bootstrap = Buffer.from(encoded, "base64").toString("utf16le");
+      expect(bootstrap).toContain("[IO.Compression.GZipStream]");
+      expect(bootstrap).toContain("ScriptBlock]::Create");
+      const payload = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/u.exec(bootstrap)?.[1] ?? "";
+      expect(gunzipSync(Buffer.from(payload, "base64")).toString("utf8")).toBe(
+        OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
+      );
+    } finally {
+      await worker.close();
+    }
+  });
+
   test("delivers sequential requests over one connection each", async () => {
     const spawn = makeRecordingWorkerSpawn();
     const worker = makeWorker(spawn);
