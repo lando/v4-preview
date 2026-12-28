@@ -34,10 +34,30 @@ describe.skipIf(process.platform !== "win32")("Windows release bootstrap", () =>
     standIn = join(buildRoot, "stand-in.exe");
     await writeFile(
       source,
-      `import { appendFileSync } from "node:fs";
+      `import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 const [command, ...args] = process.argv.slice(2);
 appendFileSync(process.env.FIXTURE_CALLS, [process.execPath, command, ...args].join("\\0") + "\\0\\n");
-process.exit(Number(command === "meta:install" ? process.env.FIXTURE_INSTALL_STATUS : process.env.FIXTURE_SETUP_STATUS));
+switch (command) {
+  case "meta:install": {
+    const status = Number(process.env.FIXTURE_INSTALL_STATUS);
+    if (status !== 0) process.exit(status);
+    const dir = args[0] === "--dir" ? args[1] : process.env.FIXTURE_DEFAULT_DIR;
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(process.execPath, join(dir, "lando.exe"));
+    writeFileSync(process.env.FIXTURE_INSTALLED_DIR, dir);
+    break;
+  }
+  case "shellenv": {
+    if (args[0] !== "--shell=powershell") process.exit(64);
+    const dir = readFileSync(process.env.FIXTURE_INSTALLED_DIR, "utf8").replaceAll("'", "''");
+    console.log("$env:PATH = '" + dir + ";' + $env:PATH");
+    break;
+  }
+  case "setup": process.exit(Number(process.env.FIXTURE_SETUP_STATUS));
+  case "--version": break;
+  default: process.exit(64);
+}
 `,
     );
     const proc = Bun.spawn([process.execPath, "build", "--compile", source, "--outfile", standIn], {
@@ -81,7 +101,11 @@ process.exit(Number(command === "meta:install" ? process.env.FIXTURE_INSTALL_STA
         );
 
         expect(result.exitCode, result.stderr).toBe(0);
-        expect((await fixture.calls()).map(([, ...args]) => args)).toEqual([["meta:install"]]);
+        expect(result.stdout).toContain(`Downloading Lando 4.0.0-dev.123 for ${artifact.slice(6, -4)}...`);
+        expect((await fixture.calls()).map(([, ...args]) => args)).toEqual([
+          ["meta:install"],
+          ["shellenv", "--shell=powershell"],
+        ]);
         expect(await fixture.leftovers()).toEqual([]);
       });
     },
@@ -123,12 +147,12 @@ process.exit(Number(command === "meta:install" ? process.env.FIXTURE_INSTALL_STA
   );
 
   test.each([...new Set([powershell, "powershell.exe"])])(
-    "%s preserves the directory with a trailing backslash and runs both native commands from staging",
+    "%s preserves the quoted directory and runs setup from the installed copy",
     async (shell) => {
       await withInstallerFixture(async (fixture) => {
         await stageMirror(fixture);
         await fixture.render();
-        const dir = `${join(fixture.workspace, "bin $cash; & café")}\\`;
+        const dir = `${join(fixture.workspace, "bin $cash & café")}\\`;
 
         const result = await runInstaller(
           fixture,
@@ -148,7 +172,8 @@ process.exit(Number(command === "meta:install" ? process.env.FIXTURE_INSTALL_STA
         expect(relative(fixture.temp, staged)).not.toMatch(/^\.\./u);
         expect(calls).toEqual([
           [staged, "meta:install", "--dir", dir, "--allow-downgrade"],
-          [staged, "setup", "--yes"],
+          [staged, "shellenv", "--shell=powershell"],
+          [join(dir, "lando.exe"), "setup", "--yes"],
         ]);
         expect(await fixture.leftovers()).toEqual([]);
       });
@@ -156,18 +181,32 @@ process.exit(Number(command === "meta:install" ? process.env.FIXTURE_INSTALL_STA
     25_000,
   );
 
-  test("explicit skip overrides explicit setup", async () => {
+  test("activates lando in the same PowerShell session even when setup is skipped", async () => {
     await withInstallerFixture(async (fixture) => {
       await stageMirror(fixture);
       await fixture.render();
 
-      const result = await runInstaller(fixture, {
-        LANDO_INSTALL_SKIP_SETUP: "1",
-        LANDO_INSTALL_RUN_SETUP: "1",
-      });
+      const result = await runBootstrap(
+        [
+          powershell,
+          ...powershellArgs,
+          "-Command",
+          "Get-Content -Raw -LiteralPath $env:FIXTURE_INSTALLER | iex; lando --version; exit $LASTEXITCODE",
+        ],
+        fixture,
+        {
+          ...nativeCase,
+          FIXTURE_INSTALLER: fixture.windows,
+          LANDO_INSTALL_SKIP_SETUP: "1",
+          LANDO_INSTALL_RUN_SETUP: "1",
+        },
+      );
 
       expect(result.exitCode, result.stderr).toBe(0);
-      expect((await fixture.calls()).map(([, command]) => command)).toEqual(["meta:install"]);
+      const calls = await fixture.calls();
+      expect(calls.map(([, command]) => command)).toEqual(["meta:install", "shellenv", "--version"]);
+      expect(calls.at(-1)?.[0]).toBe(join(fixture.workspace, "default bin", "lando.exe"));
+      expect(await fixture.leftovers()).toEqual([]);
     });
   }, 25_000);
 
@@ -197,7 +236,7 @@ process.exit(Number(command === "meta:install" ? process.env.FIXTURE_INSTALL_STA
 
   test.each([
     ["install", "23", "0", ["meta:install"]],
-    ["setup", "0", "37", ["meta:install", "setup"]],
+    ["setup", "0", "37", ["meta:install", "shellenv", "setup"]],
   ] as const)(
     "%s failure throws to the caller and cleans staging",
     async (_, install, setup, commands) => {

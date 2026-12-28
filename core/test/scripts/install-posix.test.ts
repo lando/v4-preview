@@ -11,15 +11,19 @@ import {
 } from "./fixtures/installer.ts";
 
 const supported = [
-  ["Linux", "x86_64", "lando-linux-x64"],
-  ["Linux", "amd64", "lando-linux-x64"],
-  ["Linux", "aarch64", "lando-linux-arm64"],
-  ["Linux", "arm64", "lando-linux-arm64"],
-  ["Darwin", "x86_64", "lando-darwin-x64"],
-  ["Darwin", "arm64", "lando-darwin-arm64"],
+  ["Linux", "x86_64", "lando-linux-x64", "0"],
+  ["Linux", "amd64", "lando-linux-x64", "0"],
+  ["Linux", "aarch64", "lando-linux-arm64", "0"],
+  ["Linux", "arm64", "lando-linux-arm64", "0"],
+  ["Darwin", "x86_64", "lando-darwin-x64", "0"],
+  ["Darwin", "arm64", "lando-darwin-arm64", "1"],
+  ["Darwin", "x86_64", "lando-darwin-arm64", "1"],
 ] as const;
 
-const platformEnv = async (fixture: InstallerFixture, [os, arch, libc] = ["Linux", "x86_64", "glibc"]) => {
+const platformEnv = async (
+  fixture: InstallerFixture,
+  [os, arch, libc, arm64 = "0"] = ["Linux", "x86_64", "glibc"],
+) => {
   await Promise.all([
     writeFile(
       join(fixture.workspace, "uname"),
@@ -27,18 +31,26 @@ const platformEnv = async (fixture: InstallerFixture, [os, arch, libc] = ["Linux
       { mode: 0o755 },
     ),
     writeFile(join(fixture.workspace, "ldd"), `#!/bin/sh\necho '${libc}'\n`, { mode: 0o755 }),
+    writeFile(
+      join(fixture.workspace, "sysctl"),
+      `#!/bin/sh\n[ "$*" = '-n hw.optional.arm64' ] && echo '${arm64}'\n`,
+      {
+        mode: 0o755,
+      },
+    ),
   ]);
   return { PATH: `${fixture.workspace}:${fixture.env.PATH ?? "/usr/bin:/bin"}` };
 };
 
 describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
-  test.each(supported)("selects and verifies the %s / %s release artifact", async (os, arch, artifact) => {
+  test.each(supported)("%s / %s selects and verifies %s", async (os, arch, artifact, arm64) => {
     await withInstallerFixture(async (fixture) => {
       await fixture.render();
-      const env = await platformEnv(fixture, [os, arch, "glibc"]);
+      const env = await platformEnv(fixture, [os, arch, "glibc", arm64]);
       const result = await runBootstrap(["sh", fixture.posix], fixture, env);
 
       expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).toContain(`Downloading Lando 4.0.0-dev.123 for ${artifact.slice(6)}...`);
       expect((await fixture.calls()).map(([selected, , ...args]) => [selected, ...args])).toEqual([
         [artifact, "meta:install"],
       ]);
@@ -67,6 +79,33 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
     });
   });
 
+  test.skipIf(!Bun.which("curl"))("honors curl configuration when downloading from a mirror", async () => {
+    await withInstallerFixture(async (fixture) => {
+      await fixture.render();
+      await writeFile(join(fixture.workspace, ".curlrc"), 'header = "X-Lando-Test: allowed"\n');
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (request) =>
+          request.headers.get("X-Lando-Test") === "allowed"
+            ? new Response(Bun.file(fixture.artifactPath("lando-linux-x64")))
+            : new Response(null, { status: 403 }),
+      });
+      try {
+        const result = await runBootstrap(["sh", fixture.posix], fixture, {
+          ...(await platformEnv(fixture)),
+          CURL_HOME: fixture.workspace,
+          LANDO_INSTALL_BASE_URL: server.url.href,
+        });
+
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(await fixture.calls()).toHaveLength(1);
+      } finally {
+        await server.stop(true);
+      }
+    });
+  });
+
   test("an incomplete installer piped to sh takes no action", async () => {
     await withInstallerFixture(async (fixture) => {
       await fixture.render();
@@ -85,7 +124,7 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
     });
   });
 
-  test("passes the install directory intact and runs both commands from staging", async () => {
+  test("passes the install directory intact and runs setup from the installed copy", async () => {
     await withInstallerFixture(async (fixture) => {
       await fixture.render();
       const dir = join(fixture.workspace, `bin "quotes" $cash; & café`);
@@ -105,7 +144,8 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
       expect(relative(fixture.temp, staged)).not.toMatch(/^\.\./u);
       expect(calls).toEqual([
         ["lando-linux-x64", staged, "meta:install", "--dir", dir, "--allow-downgrade"],
-        ["lando-linux-x64", staged, "setup", "--yes"],
+        ["lando-linux-x64", staged, "shellenv", "--shell=posix"],
+        ["lando-linux-x64", join(dir, "lando"), "setup", "--yes"],
       ]);
       expect(await fixture.leftovers()).toEqual([]);
     });
@@ -127,7 +167,7 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
   });
 
   test.each([
-    ["tty accepts", "y", "", ["meta:install", "setup"], "unused"],
+    ["tty accepts", "y", "", ["meta:install", "shellenv", "setup"], "unused"],
     ["tty defaults to no", "", "", ["meta:install"], "unused"],
     ["noninteractive suppresses the tty prompt", "y", "1", ["meta:install"], "y"],
   ] as const)(
@@ -201,7 +241,7 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
 
   test.each([
     ["install", "23", "0", 23, ["meta:install"]],
-    ["setup", "0", "37", 37, ["meta:install", "setup"]],
+    ["setup", "0", "37", 37, ["meta:install", "shellenv", "setup"]],
   ] as const)(
     "propagates %s failure and removes the staged executable",
     async (_, install, setup, status, commands) => {

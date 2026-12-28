@@ -12,7 +12,12 @@ lando_install() (
   esac
   base_url=${LANDO_INSTALL_BASE_URL:-'@@LANDO_BASE_URL@@'}
 
-  case "$(uname -s):$(uname -m)" in
+  os=$(uname -s)
+  arch=$(uname -m)
+  if [ "$os:$arch" = Darwin:x86_64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    arch=arm64
+  fi
+  case "$os:$arch" in
     Linux:x86_64|Linux:amd64) platform=linux-x64; digest='@@LANDO_SHA_LINUX_X64@@' ;;
     Linux:aarch64|Linux:arm64) platform=linux-arm64; digest='@@LANDO_SHA_LINUX_ARM64@@' ;;
     Darwin:x86_64) platform=darwin-x64; digest='@@LANDO_SHA_DARWIN_X64@@' ;;
@@ -51,7 +56,7 @@ lando_install() (
     if command -v curl >/dev/null 2>&1; then
       set -- --silent
       if [ "${LANDO_INSTALL_NONINTERACTIVE:-}" != 1 ] && [ -t 2 ]; then set -- --progress-bar; fi
-      curl -q --fail --location --globoff "$@" --output "$binary" -- "$url"
+      curl --fail --location --globoff "$@" --output "$binary" -- "$url"
     elif command -v wget >/dev/null 2>&1; then
       set --
       if [ "${LANDO_INSTALL_NONINTERACTIVE:-}" = 1 ] || [ ! -t 2 ]; then set -- -q; fi
@@ -60,6 +65,7 @@ lando_install() (
       fail "Install curl or wget, then rerun this installer."
     fi
   }
+  printf 'Downloading Lando %s for %s...\n' "$version" "$platform" >&2
   download || fail "Could not download Lando $version for $platform. Check your connection or artifact mirror and retry."
   actual=$(hash < "$binary") || fail "Could not compute the SHA-256 checksum. Check your download and retry."
   [ "${actual%% *}" = "$digest" ] ||
@@ -84,14 +90,20 @@ lando_install() (
   cat "$tmp/install.stderr" >&2
   [ "$status" = 0 ] || exit "$status"
 
+  setup_installed() (
+    shellenv=$("$binary" shellenv --shell=posix) || exit "$?"
+    set +eu
+    eval "$shellenv" || exit "$?"
+    command lando setup --yes
+  )
   [ "${LANDO_INSTALL_SKIP_SETUP:-}" != 1 ] || exit 0
   if [ "${LANDO_INSTALL_RUN_SETUP:-}" = 1 ]; then
-    "$binary" setup --yes
+    setup_installed
   elif [ "${LANDO_INSTALL_NONINTERACTIVE:-}" != 1 ] && ( : < /dev/tty ) 2>/dev/null; then
     printf 'Run lando setup now? [y/N] ' > /dev/tty
     read -r answer < /dev/tty || answer=
     case "$answer" in
-      [yY]|[yY][eE][sS]) "$binary" setup --yes < /dev/tty ;;
+      [yY]|[yY][eE][sS]) setup_installed < /dev/tty ;;
     esac
   fi
 )

@@ -42,11 +42,13 @@
         if ($url -notmatch '^(https?|file)://') {
             throw 'Use an HTTPS, HTTP, or file:// artifact directory for LANDO_INSTALL_BASE_URL.'
         }
+        Write-Host "Downloading Lando $version for $platform..."
         try {
             if ($url -match '^file://') {
                 Copy-Item -LiteralPath ([Uri] $url).LocalPath -Destination $binary
             } else {
-                if ($env:LANDO_INSTALL_NONINTERACTIVE -eq '1' -or [Console]::IsOutputRedirected) {
+                if ($PSVersionTable.PSEdition -eq 'Desktop' -or $env:LANDO_INSTALL_NONINTERACTIVE -eq '1' -or [Console]::IsOutputRedirected) {
+                    # Windows PowerShell's download progress makes large transfers much slower.
                     $ProgressPreference = 'SilentlyContinue'
                 }
                 Invoke-WebRequest -Uri $url -OutFile $binary -UseBasicParsing
@@ -78,13 +80,16 @@
         }
         if ($LASTEXITCODE -ne 0) { throw "Lando meta:install failed (exit $LASTEXITCODE)." }
 
+        $shellenv = & $binary shellenv --shell=powershell | Out-String
+        if ($LASTEXITCODE -ne 0) { throw 'Lando was installed, but shellenv failed. Run lando shellenv from the installed path to retry.' }
+        Invoke-Expression $shellenv
         if ($env:LANDO_INSTALL_SKIP_SETUP -eq '1') { return }
         $runSetup = $env:LANDO_INSTALL_RUN_SETUP -eq '1'
         if (-not $runSetup -and $env:LANDO_INSTALL_NONINTERACTIVE -ne '1' -and -not [Console]::IsInputRedirected) {
             $runSetup = (Read-Host 'Run lando setup now? [y/N]') -match '^y(es)?$'
         }
         if ($runSetup) {
-            & $binary setup --yes
+            & (Get-Command lando.exe -CommandType Application) setup --yes
             if ($LASTEXITCODE -ne 0) { throw "Lando was installed, but setup failed (exit $LASTEXITCODE). Run lando setup to retry." }
         }
     } finally {

@@ -25,8 +25,17 @@ export const shellStandIn = (artifact: InstallerArtifact): string => `#!/bin/sh
 } >> "$FIXTURE_CALLS"
 case "$1" in
   meta:install)
+    [ "\${FIXTURE_INSTALL_STATUS:-0}" = 0 ] || exit "$FIXTURE_INSTALL_STATUS"
+    shift
+    dir=$FIXTURE_DEFAULT_DIR
+    if [ "\${1:-}" = --dir ]; then dir=$2; fi
+    mkdir -p "$dir" && cp "$0" "$dir/lando" && printf '%s\\n' "$dir" > "$FIXTURE_INSTALLED_DIR" || exit 65
     printf '%s\\n' '${installFinished}'
-    exit "\${FIXTURE_INSTALL_STATUS:-0}" ;;
+    ;;
+  shellenv)
+    [ "\${2:-}" = --shell=posix ] || exit 64
+    dir=$(sed "s/'/'\\\\\\\\''/g" "$FIXTURE_INSTALLED_DIR")
+    printf "export PATH='%s':\\"\\$PATH\\"\\n" "$dir" ;;
   setup) exit "\${FIXTURE_SETUP_STATUS:-0}" ;;
   *) exit 64 ;;
 esac
@@ -63,6 +72,8 @@ export const withInstallerFixture = async <T>(run: (fixture: InstallerFixture) =
         TMP: temp,
         TEMP: temp,
         FIXTURE_CALLS: log,
+        FIXTURE_DEFAULT_DIR: join(workspace, "default bin"),
+        FIXTURE_INSTALLED_DIR: join(workspace, "installed-dir"),
         FIXTURE_INSTALL_STATUS: "0",
         FIXTURE_SETUP_STATUS: "0",
       },

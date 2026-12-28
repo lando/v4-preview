@@ -34,13 +34,13 @@ The script is built for one release. It reads no channel or manifest and doesn't
 
 The script then hands the checked binary to its own install command, `lando meta:install`, which copies it into place as `lando.exe`. The default location is `%LOCALAPPDATA%\Lando\Data\bin\lando.exe`, or the directory of the Lando 4 install you already have. Lando replaces an existing `lando.exe` only when it installed that file and the install record still matches it. A Lando 3 executable or any other file stays untouched and stops the install.
 
-When it finishes, the installer prints the PowerShell commands that put the install directory on PATH for this session and in `$PROFILE`. The same commands turn on [Tab completion](../cli/shell-completion.mdx#turn-it-on-in-powershell). On a terminal, it then asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes`.
+The installer announces the download, then adds `lando` to PATH in the PowerShell session where you ran the release command, even if you skip setup. It prints how to keep Lando on PATH in new sessions. On a terminal, it also asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes` from the installed copy.
 
 Set these in PowerShell before you run the script, for example `$env:LANDO_INSTALL_SKIP_SETUP = "1"`:
 
 | Variable | Effect |
 | --- | --- |
-| `LANDO_INSTALL_DIR=<path>` | Install `lando.exe` in this directory instead of the default. If the install record names a different directory and that `lando.exe` still exists, the installer stops and names both paths. Uninstall the old one first. |
+| `LANDO_INSTALL_DIR=<path>` | Install `lando.exe` in this directory instead of the default. Don't use a semicolon in the directory path: Windows uses it to separate PATH entries. If the install record names a different directory and that `lando.exe` still exists, the installer stops and names both paths. Uninstall the old one first. |
 | `LANDO_INSTALL_RUN_SETUP=1` | Run `lando setup --yes` after installing, without asking. |
 | `LANDO_INSTALL_SKIP_SETUP=1` | Don't run or offer `lando setup`. This wins over `LANDO_INSTALL_RUN_SETUP`. |
 | `LANDO_INSTALL_NONINTERACTIVE=1` | Never prompt. Setup runs only when `LANDO_INSTALL_RUN_SETUP=1` is also set. |
