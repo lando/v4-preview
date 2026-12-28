@@ -1322,7 +1322,12 @@ test("drops an unused webroot from a layer over a legacy Compose service", async
   const local = "# Keep this note.\nservices: {one: {webroot: web}}\n";
   const converted = await convert({ [ONE]: main, [LOCAL]: local });
   expect(converted.diagnostics).toContainEqual(
-    expect.objectContaining({ kind: "dropped", sourceId: LOCAL, keyPath: ["services", "one", "webroot"] }),
+    expect.objectContaining({
+      kind: "dropped",
+      sourceId: LOCAL,
+      keyPath: ["services", "one", "webroot"],
+      remediation: expect.not.stringContaining("LANDO_WEBROOT"),
+    }),
   );
   expect(converted.services.one).not.toHaveProperty("webroot");
 });

@@ -275,7 +275,13 @@ export const lowerCatalogCommon = (
     const webroot = lowerTomcatWebroot(service, claimedContext);
     Object.assign(patch, webroot.patch);
     diagnostics.push(...webroot.diagnostics);
-  } else if (service.webroot !== undefined && !SERVES_FILES.has(resolution.id))
+  } else if (service.webroot !== undefined && ["compose", "lando"].includes(resolution.id))
+    drop(
+      ["webroot"],
+      "Lando 3's raw Compose builder did not use webroot, and the converted service does not use it either.",
+      "If you need to change where the server finds files, configure it in the image or its own configuration.",
+    );
+  else if (service.webroot !== undefined && !SERVES_FILES.has(resolution.id))
     drop(
       ["webroot"],
       `Lando 3 only told ${ctx.serviceName} this folder as LANDO_WEBROOT. Lando 4 takes webroot on services that serve files.`,
