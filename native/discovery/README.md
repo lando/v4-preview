@@ -20,7 +20,9 @@ same workspace, move that pin and the locked YAML dependency to the root
 and grant discovery Fs, Stdio and Env. Blood 0.0.26 checks the declared
 capabilities of the entire config package, including its CLI. Empty grants
 and all three pairs fail dependency checking. Keep all three until config
-publishes a pure library target. No process capability is needed.
+publishes a pure library target. The compiler uses `config.document()`.
+The planned split can retain the same config package path and remove the
+dependency grants without adding configcli. No process capability is needed.
 
 The comparison suite runs both executables with synthetic homes, explicit
 roots and a restricted PATH. Use Bun 1.5.0, the generated reference workspace
@@ -52,6 +54,31 @@ observation from the test runner that constructs the child's entire
 environment. Never ship this test entry. The compiler, publisher and
 indexed reader require only Fs. No environment name list is stored.
 
+## Opt-in native host
+
+`./workspace.sh host /tmp/discovery-host` builds a separate review executable.
+`./host/check.sh /absolute/path/to/compiled/lando` checks its C boundary and
+runs both CLIs in disposable directories with explicit synthetic environments.
+The default workspace and routing do not link this adapter.
+
+At startup `host/main.blood` provides the private Names service once, before
+threads or any environment changes. The caller must keep the environment
+immutable. The only FFI symbol, `lando_environment_names_v1`, scans Linux
+environ or Darwin's _NSGetEnviron by byte up to the first equals sign per
+entry. It returns the length of a newline-terminated names buffer. Zero
+means discard the entire buffer. Empty, malformed, duplicate, invalid UTF-8
+or over-64-KiB inventories fail closed, as do unsupported platforms. Neither
+names nor environment contents are logged. The resolver separately reads
+only home, XDG and user/system root settings by value. It rejects ambiguous
+aliases, nonabsolute resolved roots, ASCII controls and parent segments.
+The default system plugin root is `/usr/local/share/lando`.
+
+The host passes observed roots to `refresh_static` or `run_in`. Its private
+`refresh-static` command returns 0 on success or 1 on refusal without output.
+The host uses a separate version string `discovery-host-1` for testing.
+Production integration needs the real version and the same startup and
+installation scope guarantees. No task execution or authorization is provided.
+
 ## Static refresh
 
 Call `discovery.refresh_static(paths, cwd, version)` with trusted absolute
@@ -65,13 +92,15 @@ removed.
 The static compiler observes the six layer pairs in discovery order and
 passes the captured bytes to `config.parse`, `config.merge` and `config.decode`.
 It rechecks the snapshot before publication. A profile change must invalidate
-existing observations. The static-2 profile supports the following cases.
+existing observations. The static-3 profile supports the following cases.
 
 * An explicit name and literal YAML with optional services, tooling and
   commandAliases. Identifiers start with a lowercase ASCII letter and use
   lowercase letters, digits, underscores or hyphens, up to 128 bytes.
 * Service declarations containing only type, limited to node:22, node:24,
-  node:26 and redis:7. Includes the npm, npx and redis-cli wrappers.
+  node:26, redis:7, php:8.4, localstack, mailpit and memcached. Includes
+  npm, npx, redis-cli, composer and awslocal wrappers. Toolbox requires
+  version evaluation and a pinned service image outside this profile.
 * Disabled tasks and literal string commands with an explicit service or
   quoted `:host`. Includes public descriptions, summaries, positional and
   flag choices, one-letter flag aliases, required arguments and booleans.
@@ -90,7 +119,7 @@ dependency can restore freshness only when every observation matches.
 
 ## Integration
 
-* Use `roots()` for Linux environment and XDG defaults or pass a `Roots`
+* Use `roots()` for Linux XDG or macOS Library defaults or pass a `Roots`
   from the configuration service. `find_app(cwd, data)` follows regular-file
   markers, considers six YAML/TypeScript layer pairs before the stop file,
   and walks at most 64 parents. It excludes the global app directory and

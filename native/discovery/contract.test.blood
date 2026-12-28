@@ -79,6 +79,8 @@ test "no cache-selected lookup or proof downgrade" {
         modified.files.push("extra.yml")
         assert snapshot(paths, "/app", modified)?.is_empty()
         modified = deps.clone()
+        modified.profile = "static-2"
+        assert snapshot(paths, "/app", modified)?.is_empty()
         modified.profile = "static-1"
         assert snapshot(paths, "/app", modified)?.is_empty()
         assert snapshot(paths, "/app", Dependencies {})?.is_empty()

@@ -218,12 +218,23 @@ tooling:
     env["XDG_CACHE_HOME"] = str(home / "xdg")
     assert run(native, nested, *request) == stale
     compile_static()
-    assert (home / "xdg" / "lando" / "apps" / index.parent.name / index.name).exists()
+    default_cache = home / ("Library/Caches/Lando" if sys.platform == "darwin" else "xdg/lando")
+    assert (default_cache / "apps" / index.parent.name / index.name).exists()
     assert run(native, nested, *request) == fresh
     env["LANDO_USER_CACHE_ROOT"] = cache
     env["LANDO_CONFIG__USER_CACHE_ROOT"] = str(home / "other")
     assert run(native, nested, *request) == stale
     del env["LANDO_CONFIG__USER_CACHE_ROOT"]
+    source.write_text("""name: tab-demo
+services:
+  appserver: {type: "php:8.4"}
+  cloud: {type: localstack}
+  cache: {type: memcached}
+  inbox: {type: mailpit}
+""")
+    refresh()
+    for words in ["", "app:comp", "aws", "logs --service=", "composer --", "awslocal --"]:
+        tab(nested, *words.split(" "))
     for version in ["24", "26"]:
         source.write_text(original.replace("node:22", f"node:{version}"))
         refresh()
@@ -312,6 +323,11 @@ tooling:
         refusal()
     source.write_text(original)
     compile_static()
+    for custom in ["type: 'php:8.4', composer: false", "type: localstack, image: custom", "type: 'php:8.5'"]:
+        source.write_text("name: tab-demo\nservices:\n  appserver: {" + custom + "}\n")
+        refusal()
+    source.write_text(original)
+    compile_static()
     dependencies = [app / path for path in ["package.json", ".yarnrc.yml", ".lando.lock.yml",
                                             ".lando.user.ts", ".lando/plugins", ".lando/scripts"]]
     dependencies += [home / "conf/config.yml", home / "conf/global.config.yml",
@@ -335,7 +351,7 @@ tooling:
     refusal()
     link.unlink()
     assert not list(root.rglob("SHOULD_NEVER_EXIST"))
-    print(f"{len(rejected)+len(tasks)+len(dependencies)+1} refusals with cache preserved")
+    print(f"{len(rejected)+len(tasks)+len(dependencies)+4} refusals with cache preserved")
     for contents in [b"{}", b"\xff", b"x" * 1048577]:
         index.write_bytes(contents)
         assert run(native, app, "__internal:complete", "1", "bash", "2", "lando", "exec", "") == (

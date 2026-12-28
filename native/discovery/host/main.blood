@@ -1,0 +1,66 @@
+namespace discoveryhost
+
+priv extern service Names {
+    fn collect(mut out: [u8]) -> u64 = "lando_environment_names_v1"
+}
+
+// Check strict UTF-8 and presence against the native snapshot before
+// allowing the shared path resolver to handle defaults and user overrides.
+// Only these path settings may be read by value.
+priv fn installation_roots(names: Vec<str>) -> Option<discovery.Roots>
+    needs { std.sys.Env } fails { std.Malformed } {
+    for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+        "LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT",
+        "LANDO_CONFIG__USER_CONF_ROOT", "LANDO_CONFIG__USER_CACHE_ROOT", "LANDO_CONFIG__USER_DATA_ROOT",
+        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT"] {
+        let value = std.sys.Env.var_strict(key)?
+        if value.is_some() != names.contains(key) { return .None }
+        let .Some(path) = value else { continue }
+        if path.is_empty() && (key == "HOME" || key == "USERPROFILE") { return .None }
+        if path.split("/").contains("..") { return .None }
+        for c in path.chars() {
+            if c < 32 || c == 127 { return .None }
+        }
+    }
+    let direct = std.sys.Env.var_strict("LANDO_SYSTEM_PLUGIN_ROOT")? ?? ""
+    let nested = std.sys.Env.var_strict("LANDO_CONFIG__SYSTEM_PLUGIN_ROOT")? ?? ""
+    if !direct.is_empty() && !nested.is_empty() && direct != nested { return .None }
+    let system = if !direct.is_empty() { direct } else if !nested.is_empty() { nested } else { "/usr/local/share/lando" }
+    if !system.starts_with("/") { return .None }
+    let .Some(paths) = discovery.roots() else { return .None }
+    for root in [paths.cache.clone(), paths.data.clone(), paths.conf.clone()] {
+        if !root.starts_with("/") { return .None }
+    }
+    let host = discovery.Installation { environment_names: names.clone(),
+        system_plugin_root: std.path.normalize(system), complete: true }
+    .Some(discovery.with_installation(paths, host))
+}
+
+// This adapter is only for a single-threaded CLI with immutable startup
+// environment. A short buffer never yields an observation of a prefix.
+priv fn observe() -> Option<discovery.Roots> needs { Names, std.sys.Env } {
+    let bytes = [0u8; 65536]
+    let size = Names.collect(mut bytes)
+    if size == 0 || size > bytes.len() || bytes[size - 1] != 10 { return .None }
+    let .Ok(text) = try std.bytes.to_str(bytes[..size]) else { return .None }
+    let names = text.lines()
+    let seen = Set.new<str>()
+    for key in names {
+        if key.is_empty() || key.contains("=") || !seen.insert(key.clone()) { return .None }
+    }
+    let .Ok(paths) = try installation_roots(names) else { return .None }
+    paths
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let paths = provide { Names } { observe() }
+    let args = std.os.args()
+    let version = "discovery-host-1"
+    if args.len() == 1 && args[0] == "refresh-static" {
+        let .Some(roots) = paths else { return 1 }
+        let result: Option<discovery.Manifest> = try discovery.refresh_static(roots, ".", version)
+        if result.is_some() { return 0 }
+        return 1
+    }
+    discovery.run_in(args, version, paths)
+}

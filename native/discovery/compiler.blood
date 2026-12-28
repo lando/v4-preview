@@ -149,12 +149,19 @@ priv fn services(doc: config.Document, root: u64, mut m: Manifest) fails { Unsup
         let names: Vec<str> = match kind {
             "node:22" | "node:24" | "node:26" => ["npm", "npx"],
             "redis:7" => ["redis-cli"],
+            "php:8.4" => ["composer"],
+            "localstack" => ["awslocal"],
+            "memcached" | "mailpit" => [],
             _ => fail Unsupported { reason: "Unsupported service type." },
         }
         m.services.push(service.clone())
         for name in names {
             require_static(claimed.insert(name.clone()), "Ambiguous service contribution.")?
-            let summary = if kind == "redis:7" { "" } else { "Run $name inside the $service service." }
+            let summary = match name {
+                "composer" => "Run Composer inside the $service service.",
+                "npm" | "npx" => "Run $name inside the $service service.",
+                _ => "",
+            }
             m.tasks.push(Task { name: name.clone(), summary, target: Target { tail: "all", more: true } })
         }
     }
@@ -210,7 +217,7 @@ priv fn project_static(c: config.Config, deps: Dependencies) -> Manifest fails {
 }
 
 priv fn static_dependencies() -> Dependencies {
-    Dependencies { profile: "static-2", files: [".lando/scripts", ".lando/plugins", "package.json", ".yarnrc.yml"] }
+    Dependencies { profile: "static-3", files: [".lando/scripts", ".lando/plugins", "package.json", ".yarnrc.yml"] }
 }
 
 pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
@@ -237,8 +244,8 @@ priv fn system_plugins(paths: Roots) -> Option<str> {
         return .None
     }
     let allowed: Vec<str> = ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT",
-        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__USER_CONF_ROOT", "LANDO_CONFIG__USER_DATA_ROOT",
-        "LANDO_CONFIG__USER_CACHE_ROOT"]
+        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__USER_CONF_ROOT",
+        "LANDO_CONFIG__USER_DATA_ROOT", "LANDO_CONFIG__USER_CACHE_ROOT"]
     let seen = Set.new<str>()
     for key in host.environment_names {
         if key.is_empty() || key.contains("=") || !safe_text(key) || !seen.insert(key.clone()) { return .None }

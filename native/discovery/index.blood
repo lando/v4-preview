@@ -210,10 +210,11 @@ priv fn static_inputs(deps: Dependencies) -> bool {
 
 priv fn read_index(paths: Roots, root: str, version: str) -> Index
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let stale = Index { status: "unproven", root: root.clone() }
+    if system_plugins(paths).is_none() { return stale }
     let dir = index_dir(paths, root)
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/commands.v1.json", 1048576)?
     let record = std.json.decode<Record>(bytes.to_str()?)?
-    let stale = Index { status: "unproven", root: root.clone() }
     let m = record.manifest
     if record.version != version || record.root != root || !valid(m) { return stale }
     if record.observed.is_empty() || proof_for(version, m, record.observed) != record.proof { return stale }

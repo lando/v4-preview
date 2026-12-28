@@ -11,6 +11,16 @@ sed '/^[[:space:]]*toolchain:/d' ../config/package.blood > "$out/config/package.
 cp ./*.blood "$out/discovery/"
 cp ../config/package.lock "$out/"
 echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery"] }' > "$out/workspace.blood"
+if [ "$1" = host ]; then
+    mkdir "$out/discoveryhost"
+    cp host/*.blood host/names.c "$out/discoveryhost/"
+    echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery", "discoveryhost"] }' > "$out/workspace.blood"
+    cd "$out"
+    blood --frozen check
+    blood --frozen lint discoveryhost
+    blood --frozen build discoveryhost.main --release -o "$2"
+    exit
+fi
 cd "$out"
 if [ "$1" = fetch ]; then blood pkg fetch; exit; fi
 if [ "$1" = verify ]; then

@@ -21,19 +21,25 @@ priv fn variable(name: str, fallback: str) -> str needs { std.sys.Env } {
     if value.is_empty() { fallback.clone() } else { value }
 }
 
-priv fn location(key: str, xdg: str, fallback: str) -> str needs { std.sys.Env } {
+priv fn default_root(xdg: str, linux: str, mac: str) -> str needs { std.sys.Env } {
+    if std.os.target() is .MacOs { return mac.clone() }
+    std.path.join(variable(xdg, linux), "lando")
+}
+
+priv fn location(key: str, fallback: str) -> str needs { std.sys.Env } {
     let direct = variable("LANDO_USER_${key}_ROOT", "")
     let nested = variable("LANDO_CONFIG__USER_${key}_ROOT", direct)
     if !direct.is_empty() && direct != nested { return "" }
     if !nested.is_empty() && nested.trim().is_empty() { return "" }
-    std.path.normalize(if nested.is_empty() { std.path.join(variable(xdg, fallback), "lando") } else { nested })
+    std.path.normalize(if nested.is_empty() { fallback.clone() } else { nested })
 }
 
 pub fn roots() -> Option<Roots> needs { std.sys.Env } {
     let home = variable("HOME", variable("USERPROFILE", "."))
-    let cache = location("CACHE", "XDG_CACHE_HOME", "$home/.cache")
-    let data = location("DATA", "XDG_DATA_HOME", "$home/.local/share")
-    let conf = location("CONF", "XDG_CONFIG_HOME", "$home/.config")
+    let support = "$home/Library/Application Support/Lando"
+    let cache = location("CACHE", default_root("XDG_CACHE_HOME", "$home/.cache", "$home/Library/Caches/Lando"))
+    let data = location("DATA", default_root("XDG_DATA_HOME", "$home/.local/share", support))
+    let conf = location("CONF", default_root("XDG_CONFIG_HOME", "$home/.config", support))
     if cache.is_empty() || data.is_empty() || conf.is_empty() { return .None }
     .Some(Roots { cache, data, conf })
 }
