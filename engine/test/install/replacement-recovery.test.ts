@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { readdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { build, fixture } from "./fixtures/replacement";
 
 const posix = test.skipIf(process.platform === "win32");
@@ -44,20 +44,16 @@ posix("reconciles an interrupted backup copy without leaving a partial previous 
 });
 
 posix(
-  "identifies both paths for safe recovery from a corrupt record without adopting the live file",
+  "names the corrupt record and recovers into another directory without adopting the live file",
   async () => {
     await using f = await fixture();
     await f.install(1);
     const { recordFile } = f.location;
     await writeFile(recordFile, "{");
 
-    const refusal = f.install(2);
-    await expect(refusal).rejects.toMatchObject({
+    await expect(f.install(2)).rejects.toMatchObject({
       _tag: "UpdatePermissionError",
       remediation: expect.stringContaining(recordFile),
-    });
-    await expect(refusal).rejects.toMatchObject({
-      remediation: expect.stringContaining(f.live),
     });
     expect(await Bun.file(recordFile).text()).toBe("{");
     expect(await Bun.file(f.live).bytes()).toEqual(build(1));
@@ -65,5 +61,24 @@ posix(
     const recovery = join(f.root, "recovery");
     expect(await f.install(2, false, recovery)).toMatchObject({ path: join(recovery, "lando") });
     expect(await Bun.file(f.live).bytes()).toEqual(build(1));
+  },
+);
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "names the data root when it can't be synced",
+  async () => {
+    await using f = await fixture();
+    await mkdir(dirname(f.location.recordFile));
+    await writeFile(join(f.root, "download-1"), "");
+    await chmod(f.root, 0o300);
+    try {
+      await expect(f.install(1)).rejects.toMatchObject({
+        _tag: "UpdatePermissionError",
+        path: f.root,
+        remediation: expect.stringContaining(f.root),
+      });
+    } finally {
+      await chmod(f.root, 0o700);
+    }
   },
 );

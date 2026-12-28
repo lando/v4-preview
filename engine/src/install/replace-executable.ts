@@ -49,12 +49,7 @@ const replaceUnderLock = Effect.fn("Install.replaceUnderLock")(function* (
 ) {
   const { recordFile, platform, pluginsRoot, arch } = location;
   const executableName = landoExecutableName(platform);
-  const record = yield* readInstallRecord(
-    recordFile,
-    intent.kind === "install"
-      ? join(intent.directory ?? intent.defaultDirectory, executableName)
-      : process.execPath,
-  );
+  const record = yield* readInstallRecord(recordFile);
   const recorded = record?.data.executable;
   const fail = (path: string, message: string) => (cause: unknown) => replacementError(path, message, cause);
   const path =
@@ -239,7 +234,12 @@ export const replaceExecutable = (location: ReplacementLocation, intent: Replace
             cause,
           })
         : cause instanceof StateStoreError
-          ? replacementError(cause.path ?? location.recordFile, cause.message, cause)
+          ? new UpdatePermissionError({
+              path: cause.path ?? location.recordFile,
+              message: cause.message,
+              remediation: cause.remediation,
+              cause,
+            })
           : cause,
     ),
   );

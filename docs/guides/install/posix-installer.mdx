@@ -48,7 +48,7 @@ Set these variables on the `sh` side of the pipe, for example `curl -fsSL <url> 
 
 | Variable | Effect |
 | --- | --- |
-| `LANDO_INSTALL_DIR=<path>` | Install `lando` in this directory instead of the default. If the install record names a different directory and that `lando` still exists, the installer stops and names both paths. Uninstall the old one first. |
+| `LANDO_INSTALL_DIR=<path>` | Install `lando` in this directory instead of the default. It can't be inside Lando's own data, cache, or config directories, because uninstall deletes those. If the install record names a different directory and that `lando` still exists, the installer stops and names both paths. Uninstall the old one first. |
 | `LANDO_INSTALL_RUN_SETUP=1` | Run `lando setup --yes` after installing, without asking. |
 | `LANDO_INSTALL_SKIP_SETUP=1` | Don't run or offer `lando setup`. This wins over `LANDO_INSTALL_RUN_SETUP`. |
 | `LANDO_INSTALL_NONINTERACTIVE=1` | Never prompt. Setup runs only when `LANDO_INSTALL_RUN_SETUP=1` is also set. |

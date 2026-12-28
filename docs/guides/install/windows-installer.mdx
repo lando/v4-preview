@@ -40,7 +40,7 @@ Set these in PowerShell before you run the script, for example `$env:LANDO_INSTA
 
 | Variable | Effect |
 | --- | --- |
-| `LANDO_INSTALL_DIR=<path>` | Install `lando.exe` in this directory instead of the default. Don't use a semicolon in the directory path: Windows uses it to separate PATH entries. If the install record names a different directory and that `lando.exe` still exists, the installer stops and names both paths. Uninstall the old one first. |
+| `LANDO_INSTALL_DIR=<path>` | Install `lando.exe` in this directory instead of the default. It can't be inside Lando's own data, cache, or config directories, because uninstall deletes those. Don't use a semicolon in the directory path: Windows uses it to separate PATH entries. If the install record names a different directory and that `lando.exe` still exists, the installer stops and names both paths. Uninstall the old one first. |
 | `LANDO_INSTALL_RUN_SETUP=1` | Run `lando setup --yes` after installing, without asking. |
 | `LANDO_INSTALL_SKIP_SETUP=1` | Don't run or offer `lando setup`. This wins over `LANDO_INSTALL_RUN_SETUP`. |
 | `LANDO_INSTALL_NONINTERACTIVE=1` | Never prompt. Setup runs only when `LANDO_INSTALL_RUN_SETUP=1` is also set. |

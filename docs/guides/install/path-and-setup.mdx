@@ -24,7 +24,7 @@ On Windows, run this in PowerShell from the download directory. Use `lando-windo
 .\lando-windows-x64.exe meta:install
 ```
 
-To choose a different directory for a new installation, add `--dir <path>`. Lando refuses to replace a file it didn't install, including an existing Lando 3 executable. If you're moving a Lando 4 installation, uninstall it before changing directories.
+To choose a different directory for a new installation, add `--dir <path>`. The directory can't be inside Lando's own data, cache, or config directories, because uninstall deletes those. Lando refuses to replace a file it didn't install, including an existing Lando 3 executable. If you're moving a Lando 4 installation, uninstall it before changing directories.
 
 If `meta:install` prints a command to activate your shell, run it. Then check `lando --version`. If you have another Lando on PATH, use `command -v lando` on Linux or macOS, or `Get-Command lando` in PowerShell, to check that your shell selects the newly installed executable.
 
