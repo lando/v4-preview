@@ -93,8 +93,15 @@ when comparing changes. These numbers describe the earlier probe only.
 
 ### Native Windows x64 validation
 
-`ci/windows-x64.yml` is an inactive draft for `lando/v4-preview` on `blood`.
-After activation, only changes to the workflow itself or the marker
+[Run 52400736182](https://github.com/lando/v4-preview/actions/runs/52400736182)
+at `88483a3effa78a68086e8f40c4344c0cc7c59d16` passed on native Windows
+Server 2022 x64 with Blood 0.0.26 and Clang/LLD 19.1.5. It passed 78
+compiled path/process cases, repeated the probe hash and passed the
+integrated CLI checks below. The CLI measured 1,224,704 bytes, or
+1,255,654 with three Blood notices. This evidence covers that build only.
+
+The active `.github/workflows/blood-windows-x64.yml` runs on `blood`
+in `lando/v4-preview`. Only changes to the workflow itself or the marker
 `native/platform/ci/qualification-trigger` trigger a run. Once a candidate
 passes the product gate, intentionally replace the marker with its commit
 SHA in a marker-only commit on `blood`. Ordinary native changes skip this
@@ -104,14 +111,13 @@ The job checks out the triggering public SHA anonymously into a path with spaces
 uses an ephemeral Windows 2022 x64 runner. Its PowerShell entry point
 selects the preinstalled MSVC developer environment, Windows SDK, native
 Clang, lld-link and Node 24 for the duration of the step. It publishes
-nothing. Review the draft separately before any activation.
+nothing.
 
 The Windows installer checks the ZIP hash before extraction and restores
 the K2 proof timestamps in ZIP order using the packaged .NET tick table.
 Blood caps child working directories at 258 UTF-16 code units, even with
 long paths enabled. Keep test roots short. Windows process exit codes
 may map to a signal or an eight-bit value in Blood.
-
 
 Use a disposable native x64 Windows runner with the prerequisites above.
 Start PowerShell 7 in the x64 developer environment in a fresh LF checkout
@@ -134,7 +140,7 @@ if ($LASTEXITCODE) { throw "Qualification failed" }
 Record the exact commit and Windows runner version, executed `win32 x64`
 case count, file sizes and hashes. The probe covers literal argv, spaces,
 empty PWD, environment isolation, nonzero exit, timeout, byte thresholds
-and failure diagnostics. Keep the target unverified until this run passes.
+and failure diagnostics.
 
 ### Integrated CLI checks
 
@@ -158,15 +164,54 @@ Run `python3 native/platform/test_qualification.py` for portable fixture
 checks. The synthetic archive and simulated label checks cannot establish
 Windows compatibility.
 
-### Follow-on native checks
+### ARM64 qualification drafts
 
-Run the pinned host setup and `test.py --repeat --product` separately on
-Apple Silicon macOS 15 with Xcode tools and native ARM64 Linux with Clang.
-Confirm native OS and machine before recording each result. For Intel Mac
-and Windows ARM64, first build the corresponding target with the supported
-cross host and SDK. Native execution would require a separate runner and
-a staged probe harness because this driver has no pinned compiler for those
-two hosts. Keep all four runs distinct from QEMU and object compilation.
+`ci/darwin-arm64.yml` and `ci/linux-arm64.yml` are inactive. Each has
+empty permissions and one push path on `lando/v4-preview` branch `blood`.
+After separate activation review, copying a workflow alone leaves it idle.
+Change only its `native/platform/ci/<target>-trigger` marker in a later
+push to request that target. The job anonymously fetches and tests the
+triggering SHA. Marker contents never select code to execute.
+
+The [standard hosted runner table](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories)
+and [image inventory](https://github.com/actions/runner-images#available-images)
+list these routes. No ARM64 or Intel Mac native run has been recorded.
+
+| Target | Native execution label | Build and evidence required |
+| --- | --- | --- |
+| Apple Silicon | `macos-15` | Native Xcode Clang. Check compiler and CLI Mach-O `minos` with `vtool`. This project sets 15.0, the [Blood default](https://github.com/anomalyco/blood/blob/v0.0.26/docs/blood-defaults.md#macos-version). |
+| Linux ARM64 | `ubuntu-24.04-arm` | Native GNU/Linux Clang and glibc. Record host glibc and highest imported GLIBC version separately for compiler and CLI. |
+| Intel Mac | `macos-15-intel` | Cross-build on Apple Silicon with the 15.0 target. Execute the verified x64 binaries on Intel hardware without Rosetta. |
+| Windows ARM64 | `windows-11-arm` | Cross-build on Windows x64 with ARM64 MSVC libraries. Verify ARM64 PE and execute on ARM64 Windows without x64 emulation. |
+
+The last two routes need a separate verified handoff and execution harness.
+Blood 0.0.26 ships no host compilers for them. GitHub [plans to retire
+both macOS 15 labels](https://github.com/actions/runner-images/issues/15456)
+on November 29, 2027. A newer host cannot demonstrate minimum OS support.
+
+The pinned ARM64 compiler binaries report macOS 15.0 and, on Linux,
+`/lib/ld-linux-aarch64.so.1` with direct symbol versions through `GLIBC_2.27`.
+The linked CLI and its libraries can require newer glibc. Test the oldest
+supported image separately before promising a runtime minimum.
+
+Both drafts check native runner and tool architecture, use the pinned
+archives and notices in `toolchain.py`, run the repeated probe with the
+cached Node 24 oracle, then perform the integrated checks above. Run
+`python3 -B native/platform/ci/test_arm64.py` for simulated guard tests.
+
+### Shared provider acceptance
+
+| Scope | Required evidence | Status |
+| --- | --- | --- |
+| Windows provider transport | Exercise bounded read-only requests, cancellation, timeout and oversized replies against a private synthetic native Windows named-pipe peer. Exclude live daemons, endpoint changes, TCP and WSL. | Open. The Windows CLI/process run did not exercise provider transport. |
+
+[Docker defaults to a named pipe on Windows](https://docs.docker.com/reference/cli/docker/#specify-daemon-host--h---host).
+The [provider](../provider/README.md) currently excludes named pipes.
+For a provider-enabled product, report staged executable and notice bytes,
+required extra dependencies and base OS dependencies separately. The Linux
+[footprint script](../provider/footprint.py) counts the loader and resolved
+system files and misses later loads. Its total cannot measure added install
+size by itself.
 
 ## Target coverage
 
@@ -182,9 +227,9 @@ two hosts. Keep all four runs distinct from QEMU and object compilation.
 The [pinned release](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
 provides four host compilers. See the [target guide](https://github.com/anomalyco/blood/blob/v0.0.26/docs/targets.md)
 and [Windows prerequisites](https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md).
-WSL runs count as Linux. Native ARM hardware, both Mac and both Windows
-executions, release signatures, minimum OS/CPU checks and full product
-compatibility remain unverified.
+WSL runs count as Linux. The table describes Linux-hosted tests only.
+See the separate Windows x64 run above. Release signatures, minimum OS/CPU
+checks and full product compatibility remain unverified.
 
 `--cross` emits IR and compiles every foreign shard with a multi-target
 Clang. It requires no foreign SDK and performs no foreign linking.

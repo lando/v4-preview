@@ -124,7 +124,7 @@ def smoke(binary, cwd):
     print(f"Integrated root help and version platform matched {label}")
 
 
-def run():
+def run(inspect_binary=None):
     with tempfile.TemporaryDirectory(prefix="Lando product ") as tmp:
         root = Path(tmp).resolve()
         workspace = prepare(root / "source")
@@ -133,4 +133,6 @@ def run():
         binary = build(workspace, "lando.main", host(), root / "installed CLI", pkg_cache=cache)
         cwd = root / "empty app"
         cwd.mkdir()
+        if inspect_binary is not None:
+            inspect_binary(binary)
         smoke(binary, cwd)
