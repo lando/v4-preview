@@ -262,7 +262,7 @@ const lowerTask = (
   if (entry.cmd === undefined && !inheritsCommand) {
     report(
       "generated",
-      [...path, "cmd"],
+      path,
       `Lando 3 ran the task name as its command, so the task runs ${name}.`,
       "Review the generated cmd.",
     );

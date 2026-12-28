@@ -5,6 +5,31 @@ import { Effect, Schema } from "effect";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
 import { testTranslator } from "./fixtures/test-ports.ts";
 
+test("bare lifecycle events prefer appserver but task events follow their tooling", async () => {
+  const input = documentSet([
+    document(
+      ".lando.yml",
+      `services:
+  database: {type: mysql:8.0}
+  appserver: {type: php:8.3}
+tooling: {inspect: {service: database, cmd: id}}
+events:
+  post-start: [php script.php]
+  pre-inspect: [echo inspect]
+`,
+    ),
+  ]);
+
+  const { outputs } = await Effect.runPromise(testTranslator.translate(input));
+  expect(outputs[0]?.fragment).toMatchObject({
+    events: {
+      "post-start": [{ cmd: "php script.php", service: "appserver" }],
+      "pre-inspect": [{ cmd: "echo inspect" }],
+    },
+    tooling: { inspect: { service: "database" } },
+  });
+});
+
 test("a higher layer can clear a translated primary without changing legacy event defaults", async () => {
   const input = documentSet([
     document(

@@ -2,11 +2,11 @@ import { databaseClientEnvironment } from "@lando/sdk/database-creds";
 import { SqlSeedSourceError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
-import { secretTokens } from "./command-input.ts";
 import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
 import { currentAppliedDatabaseConnection, resolveSqlCreds } from "./creds.ts";
-import { dumpCommand } from "./families.ts";
+import { type SqlEnvironmentSession, protectSqlEnvironment } from "./environment.ts";
+import { serviceDump } from "./service-dump.ts";
 import { type SqlTarget, resolveSqlTarget, sqlCandidates } from "./target.ts";
 import { toSqlPlan } from "./views.ts";
 
@@ -126,20 +126,33 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
     providerId: deps.providerId,
   });
   const creds = resolveSqlCreds(connection);
-  const env = databaseClientEnvironment(service.family, creds);
-  const redactionTokens = secretTokens({ password: creds.password }, plan);
   return {
     plan,
-    endpoint: {
-      _tag: "serviceCmd" as const,
-      app: source.id,
-      service: ServiceName.make(service.name),
-      command: dumpCommand(service.family, creds),
-      env,
-      secrets: { substring: [], wholeToken: [] },
-    },
-    database: creds.database,
-    credentials: [creds.password],
-    redactionTokens,
+    applied: source,
+    service: ServiceName.make(service.name),
+    family: service.family,
+    creds,
+  };
+});
+
+export const prepareAppSeedDump = Effect.fn("Sql.prepareAppSeedDump")(function* (
+  deps: SqlCommandDeps,
+  source: Effect.Success<ReturnType<typeof resolveSeedSource>>,
+  session: SqlEnvironmentSession["Service"],
+) {
+  const environment = yield* protectSqlEnvironment(session, source.plan, [source.creds.password]);
+  return {
+    dump: serviceDump(deps, deps.execSource(source.applied), {
+      app: source.applied.id,
+      service: source.service,
+      family: source.family,
+      creds: source.creds,
+      env: databaseClientEnvironment(source.family, source.creds),
+      session: environment.session,
+      secrets: environment.secrets,
+      retry: "`lando db:seed`",
+    }),
+    database: source.creds.database,
+    tokens: environment.tokens,
   };
 });

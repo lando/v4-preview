@@ -873,21 +873,27 @@ test("preserves established Composer tasks and names them for review when a late
   expect(review?.message).toContain("create-project");
 });
 
-test.each(["wordpress", "lemp"])("keeps a %s Composer pin and flags PHP incompatibility", async (recipe) => {
-  const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
-  const fragment = outputs[0]?.fragment;
-  expect(fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
-  const result = await convertOverlay('config: {php: "8.5"}\n', [{ layerId: "canonical", fragment }]);
-  expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.5" } } });
-  expect(result.diagnostics).toContainEqual(
-    expect.objectContaining({
-      kind: "needs-review",
-      sourceId: "app:.lando.local.yml",
-      keyPath: ["config", "php"],
-      message: expect.stringMatching(/2\.7\.7.*8\.5/),
-    }),
-  );
-});
+test.each(["wordpress", "lemp"])(
+  "replaces a %s Composer pin that the new PHP version can't run",
+  async (recipe) => {
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    const fragment = outputs[0]?.fragment;
+    expect(fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
+    const result = await convertOverlay('config: {php: "8.5"}\n', [{ layerId: "canonical", fragment }]);
+    expect(result.outputs[0]?.fragment).toEqual({
+      recipe: { options: { php: "8.5" } },
+      services: { appserver: { composer: { version: "2" } } },
+    });
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        sourceId: "app:.lando.local.yml",
+        keyPath: ["config", "php"],
+        message: expect.stringMatching(/8\.5.*2\.7\.7/),
+      }),
+    );
+  },
+);
 
 test("brackets a task in established context but not a task from a higher layer", async () => {
   const { outputs } = await convertRecipe("wordpress", 'config: {php: "8.4"}\n');
@@ -968,7 +974,21 @@ test("warns once about a different producer digest without erasing established t
   ]);
   expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
   expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
-    expect.objectContaining({ sourceId: "app:.lando.local.yml", span: expect.any(Object) }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config"],
+      span: expect.any(Object),
+    }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "php"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 1, column: 10 }) }),
+      compatibility: expect.objectContaining({
+        service: "appserver",
+        phpVersion: "8.4",
+        missing: expect.arrayContaining(["soap"]),
+      }),
+    }),
   ]);
 });
 
@@ -1029,7 +1049,8 @@ test.each(["wordpress", "lemp"])(
 test.each(["wordpress", "lemp"])(
   "turns a pinned Composer off when a later layer asks for it in %s",
   async (recipe) => {
-    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    expect(outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
     const result = await convertOverlay("config: {composer_version: false}\n", [
       { layerId: "canonical", fragment: outputs[0]?.fragment },
     ]);
@@ -1263,6 +1284,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
 });
 
 import { serviceTypeFacts } from "@lando/service-lando";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import { emitConverted } from "../cli/lando3-corpus-fixture.ts";
 
@@ -1650,13 +1672,25 @@ test("a MEAN port an earlier file sets through PORT is kept", async () => {
 
 // Each row: the version Lando 3 ran and what the app runs now, as the note lists them.
 test.each([
-  ["lamp", { php: "8.4", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  [
+    "lamp",
+    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
+    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
+  ],
   ["lemp", { php: "8.3", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["laravel", { php: "8.3", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["symfony", { php: "8.2", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
-  ["wordpress", { php: "8.4", database: "mysql:8.0" }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  [
+    "wordpress",
+    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0" },
+    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
+  ],
   ["backdrop", { php: "8.2", database: "mariadb:11.4", webroot: "." }, ["MariaDB 10.6 to 11.4"]],
-  ["joomla", { php: "8.4", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.4", "MySQL 5.7 to 8.0"]],
+  [
+    "joomla",
+    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
+    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
+  ],
   ["drupal7", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
   ["drupal9", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 8.0 to 8.1", "MySQL 5.7 to 8.0"]],
   ["drupal10", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
@@ -1675,7 +1709,9 @@ test.each([
   const recipeOptions = Object(loadedSettings(outputs[0]?.fragment)).recipe.options;
   if (recipe !== "lemp" && recipe !== "wordpress" && recipe !== "mean")
     expect(recipeOptions).toHaveProperty("webroot", ".");
-  const notes = diagnostics.filter(({ message }) => message.includes("version"));
+  const notes = diagnostics.filter(
+    ({ message, compatibility }) => compatibility === undefined && message.includes("version"),
+  );
   expect(notes).toHaveLength(changes.length === 0 ? 0 : 1);
   for (const change of changes)
     expect(notes[0]).toMatchObject({
@@ -1918,6 +1954,23 @@ test.each([
   });
 });
 
+test("a later file cannot switch live Drupal variants to drupal7", async () => {
+  await expect(convertOver("recipe: drupal7\n")).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    remediation: expect.stringContaining("lando init --recipe lamp"),
+    diagnostics: [
+      expect.objectContaining({ kind: "unsupported", sourceId: "app:.lando.local.yml", keyPath: ["recipe"] }),
+    ],
+  });
+});
+
+test("a later file can name drupal7 over a non-recipe base", async () => {
+  const { outputs } = await convertOverlay("recipe: drupal7\n", [
+    { layerId: "canonical", fragment: { name: "legacy-app" } },
+  ]);
+  expect(outputs[0]?.fragment).toMatchObject({ recipe: { id: "lamp", options: { php: "8.1" } } });
+});
+
 /** Convert the selected files of an app whose other files are the given Lando 4 fragments. */
 const convertSelected = async (
   files: Readonly<Record<string, string>>,
@@ -1982,6 +2035,31 @@ test.each([
   expect(alone.outputs[0]?.fragment).toHaveProperty("variants");
   expect(beside.outputs).toEqual(alone.outputs);
 });
+
+// Everyone gets the converted file, and only some people have the local one.
+test.each([
+  ["another setting", { environment: { EXTRA: "yes" } }],
+  ["another PHP version", { type: "php:8.4" }],
+  ["a custom image", { image: "custom/php:8.3" }],
+  ["a replacement build context", { build: { context: "./php" } }],
+] as const)(
+  "reviews the PHP a converted file gives when a kept file above it has %s",
+  async (_label, appserver) => {
+    const { diagnostics } = Result.getOrThrow(
+      await convertSelected(
+        { ".lando.yml": "recipe: lamp\nconfig: {php: '8.3'}\n", ".lando.local.yml": "" },
+        [".lando.yml"],
+        { ".lando.local.yml": { services: { appserver } } },
+      ),
+    );
+    expect(diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual([
+      expect.objectContaining({
+        keyPath: ["config", "php"],
+        compatibility: expect.objectContaining({ service: "appserver", phpVersion: "8.3" }),
+      }),
+    ]);
+  },
+);
 
 const sections = [
   "compose",

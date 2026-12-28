@@ -15,7 +15,7 @@ cd drupal-cms-demo
 lando start
 ```
 
-Init creates `drupal-cms-demo/` and writes only `.lando.yml` there. `--yes` keeps PHP 8.4, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
+Init creates `drupal-cms-demo/` and writes only `.lando.yml` there. `--yes` keeps PHP 8.5, Apache, MariaDB 11.4, Composer 2, and webroot `web`.
 
 When the router serves HTTPS on a port other than 443, `lando info` includes that port in the URL, for example `:8443`. [Fallback ports](../subsystems/proxy-traefik.mdx#fallback-ports) explains when that happens.
 
@@ -63,11 +63,11 @@ Each prints `200`. Anything else means Drupal didn't render the page, so check `
 
 | Piece | What you get |
 | --- | --- |
-| `appserver` | `php:8.4`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, Git installed at build for the pinned SVG Image source |
+| `appserver` | `php:8.5`, webroot `web`, Composer `2`, Apache on port `80`, depends on `database`, Git installed at build for the pinned SVG Image source |
 | `database` | `type: mariadb:11.4` |
 | Tooling | `lando drush`, `lando dr`, `lando composer`, `lando phpcs`, `lando phpcbf`, `lando phpstan`, and `lando drupal-cms-install` on `appserver`, plus `lando mariadb` from the database service |
 
-Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.5`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:18` when you want those instead. The `database` option offers MariaDB 10.11, 11.4, and 11.8, MySQL 8.0, 8.4, and 9.7, and PostgreSQL 16 through 19. After init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change recipe options after init](./recipe-options.mdx).
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pass `--answer=php=8.6`, `--answer=webserver=nginx`, `--answer=database=mysql:8.0`, or `--answer=database=postgres:18` when you want those instead. The `database` option offers MariaDB 10.11, 11.4, and 11.8, MySQL 8.0, 8.4, and 9.7, and PostgreSQL 16 through 19. After init, set the same option under `recipe.options` in `.lando.yml` and restart; see [Change recipe options after init](./recipe-options.mdx).
 
 Nginx answers add an `edge` service in front of `appserver` (`via: fpm`). Both webserver choices set `uploadDirs: [sites/*/files]` on the service serving PHP to keep code out of Drupal's uploads. For MySQL, use `lando mysql` instead of `lando mariadb`. For a PostgreSQL choice, use `lando psql` instead of `lando mariadb`.
 
@@ -242,7 +242,7 @@ lando exec appserver -- php -v
     </Step>
     <Step name="confirm-defaults">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"drush\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"dr\":\\s*\\{[^}]*\"service\":\\s*\"appserver\"" } }} />
@@ -268,11 +268,11 @@ lando exec appserver -- php -v
   <Scenario id="nginx-postgres" render>
     <Step name="init">
       <Variable name="appName" value="drupal-cms-nginx" display="drupal-cms-nginx" />
-      <Run command="lando init --recipe drupal-cms --name={{appName}} --yes --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
+      <Run command="lando init --recipe drupal-cms --name={{appName}} --yes --answer=php=8.6 --answer=webserver=nginx --answer=database=postgres:18 --answer=composer=2 --answer=webroot=docroot" />
     </Step>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.6\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"fpm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"nginx\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />

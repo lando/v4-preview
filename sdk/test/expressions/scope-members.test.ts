@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { expressionScopeMembers, parseExpressionEither } from "@lando/sdk/expressions";
+import {
+  expressionScopeMemberPaths,
+  expressionScopeMembers,
+  parseExpressionEither,
+} from "@lando/sdk/expressions";
 import { Result } from "effect";
 
 const parse = (source: string) => {
@@ -81,4 +85,20 @@ test("accepts an expression node without a template", () => {
 
   // Then
   expect(result).toEqual({ members: new Set(["database"]), analyzable: true });
+});
+
+test("keeps first-read order through a long parsed pipeline", () => {
+  const ast = parse(`{{ services.first.url ${"| trim ".repeat(60000)} | default(services.last.port) }}`);
+  expect([...expressionScopeMembers(ast, "services").members]).toEqual(["first", "last"]);
+});
+
+test("default makes only the direct lookup optional, keeping key and fallback reads ordered", () => {
+  const ast = parse("{{ default(services[services.selector.key], services.fallback.port) }}");
+  expect(expressionScopeMemberPaths(ast, "services", "member", "required")).toEqual({
+    analyzable: true,
+    paths: [
+      ["selector", "key"],
+      ["fallback", "port"],
+    ],
+  });
 });

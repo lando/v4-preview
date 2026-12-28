@@ -122,7 +122,7 @@ These tooling commands run inside the `web` service. The Landofile declares the 
 | Command | What it runs |
 | --- | --- |
 | `lando next` | Your project's own `next` binary, through its package manager, so `lando next dev` and `lando next build` run in the container |
-| `lando nextjs-scaffold` | `create-next-app@16.4.0` into the app root, then `npm install` |
+| `lando nextjs-scaffold` | `create-next-app@16.4.6` into the app root, then `npm install` |
 | `lando npm`, `lando npx` | npm and npx, when `package.json` declares npm or no package manager |
 | `lando pnpm`, `lando pnpx` | pnpm, when `package.json` declares pnpm |
 | `lando yarn` | Yarn, when `package.json` declares Yarn |

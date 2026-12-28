@@ -5,8 +5,7 @@
  * effective tooling, so an event Lando 3 would never have fired is dropped
  * rather than emitted. Bracket steps inherit the task's service when possible;
  * otherwise bare Lando 3 commands explicitly name the app's
- * default service (first primary API-4 service, first API-3 service, first
- * Compose service, then `appserver`).
+ * default service, preferring an API-3 `appserver` to other authored services.
  */
 import { isLegacyTagged } from "@lando/sdk/landofile";
 import type { ClaimReporter } from "./claims.ts";
@@ -77,18 +76,22 @@ export interface EventLoweringInput {
 
 /** Where Lando 3 ran a command that names no service. */
 export const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
-  if (primary !== undefined) return primary;
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>
         hasPlainObjectPrototype(entry[1]),
       )
     : [];
-  const recipe = recipeServices.includes("appserver") ? "appserver" : recipeServices[0];
+  const api3Services = authored.filter(([, service]) => (service.api ?? 3) === 3);
+  const api3Appserver = api3Services.find(
+    ([name, service]) => name === "appserver" && service.type !== "compose",
+  );
+  if (api3Appserver !== undefined || recipeServices.includes("appserver")) return "appserver";
+  if (primary !== undefined) return primary;
+  const recipe = recipeServices[0];
   if (recipe !== undefined) return recipe;
-  const api3 = authored.find(([, service]) => (service.api ?? 3) === 3 && service.type !== "compose");
+  const api3 = api3Services.find(([, service]) => service.type !== "compose");
   if (api3 !== undefined) return api3[0];
-  const compose = authored.find(([, service]) => (service.api ?? 3) === 3 && service.type === "compose");
-  return compose?.[0] ?? "appserver";
+  return api3Services.find(([name]) => name === "appserver")?.[0] ?? api3Services[0]?.[0] ?? "appserver";
 };
 
 const commandText = (value: unknown, path: ReadonlyArray<string | number>, report: Report) =>

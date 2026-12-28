@@ -6,13 +6,14 @@ import { RenderEvent } from "@lando/sdk/events";
 import type { PublishRender } from "@lando/sdk/plugins";
 import type { EventService } from "@lando/sdk/services";
 import { type Context, Effect, Schema } from "effect";
+import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
 
 export const makePublishRender = (
   events: Context.Service.Shape<typeof EventService>,
   redaction: RedactionServiceShape,
 ): PublishRender =>
   Effect.fnUntraced(function* (event) {
-    const redactor = yield* redaction.forProfile("secrets", { hostEnv: process.env });
+    const redactor = yield* redaction.forProfile("secrets", yield* diagnosticRedactionOptions());
     const decoded = yield* Schema.decodeUnknownEffect(RenderEvent)(
       redactValueWithPolicy(redactor, structuralRedaction(RenderEvent, "type"), event),
     ).pipe(

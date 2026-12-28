@@ -200,6 +200,7 @@ describe("Landofile package seam", () => {
         "isLegacyTagged",
         "isMarkedLando4",
         "isMergeDirective",
+        "isOlderLando4ServiceApi",
         "isPlainRecord",
         "keyValueEntryPath",
         "landofileLayerRank",

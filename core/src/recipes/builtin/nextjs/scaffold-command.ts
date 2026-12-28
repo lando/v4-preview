@@ -19,7 +19,7 @@ export const NEXTJS_SCAFFOLD_COMMAND = [
   'case "$staging_parent/" in "$app_root/"*) fail "Next.js scaffold staging must be outside the app root. Set TMPDIR to a directory outside /app.";; esac',
   'staging_root=$(mktemp -d "$staging_parent/lando-nextjs.XXXXXX") || fail "Unable to create a Next.js scaffold staging directory."',
   'project="$staging_root/nextjs-app"',
-  'if ! npx --yes create-next-app@16.4.0 "$project" --yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias "@/*" --no-react-compiler --empty; then fail "Next.js generation failed; app files were not changed. Check network access and rerun lando nextjs-scaffold."; fi',
+  'if ! npx --yes create-next-app@16.4.6 "$project" --yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias "@/*" --no-react-compiler --empty; then fail "Next.js generation failed; app files were not changed. Check network access and rerun lando nextjs-scaffold."; fi',
   'test -f "$project/package.json" && test -d "$project/app" || fail "Next.js generation did not produce package.json and app/. App files were not changed."',
   "# Preflight every top-level publication target before copying anything.",
   'for source in "$project"/* "$project"/.[!.]* "$project"/..?*; do',

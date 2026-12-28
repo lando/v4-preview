@@ -6,11 +6,12 @@ import { isUsableExactRedactionValue } from "@lando/sdk/secrets";
 import { Effect, Match, type Stream } from "effect";
 import type { DbAction, DbCommandInput } from "./command-types.ts";
 import { type DumpCompression, compressionFromExportPath } from "./compression.ts";
-
+import type { SqlFamily } from "./families.ts";
 import type { SqlPlan } from "./views.ts";
 
-export const parseCount = (stdout: string): number | undefined => {
-  const match = stdout.trim().match(/\d+/u);
+export const parseCount = (family: SqlFamily, stdout: string): number | undefined => {
+  const binary = family === "mysql" || family === "mariadb" || family === "postgres";
+  const match = stdout.trim().match(binary ? /^[01]$/u : /\d+/u);
   if (match === null) return undefined;
   const value = Number(match[0]);
   return Number.isFinite(value) ? value : undefined;

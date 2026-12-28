@@ -6,9 +6,9 @@ import {
   type V4Wire,
   emptyPatch,
   hasPlainObjectPrototype,
-  mapping,
   mergePatches,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { serviceConfigTarget } from "./service-config-mount.ts";
 import { rewrittenServiceKey, serviceDiagnostic } from "./service-diagnostics.ts";
 import { type WebServer, isWebServerKey, webServerFile } from "./web-server-files.ts";

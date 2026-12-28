@@ -2,9 +2,11 @@
 import { expect, test } from "bun:test";
 import { rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { loadLandofileLayers } from "@lando/landofile/service";
+import { StateStoreError } from "@lando/sdk/errors";
 import { GlobalConfig, LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
-import { ConfigService } from "@lando/sdk/services";
+import { ConfigService, StateStore } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
 import {
   type AppConfigTranslateOptions,
@@ -21,6 +23,7 @@ const NOTHING = "Already Lando 4, nothing to convert";
 
 const MAIN = ".lando.yml";
 const LOCAL = ".lando.local.yml";
+const BASE = ".lando.base.yml";
 const DIST = ".lando.dist.yml";
 const UPSTREAM = ".lando.upstream.yml";
 const RECIPE = ".lando.recipe.yml";
@@ -123,6 +126,24 @@ test("a file valid in both versions converts unless another file is Lando 4", as
   expect(beside.outcomes[2]).toMatchObject({ changed: [], notes: [] });
 });
 
+test("the command for a file valid in both works when another such file loads below it", async () => {
+  const files = { [BASE]: 'lando: "^4"\n', [MAIN]: `${both}    api: 3\n`, [LOCAL]: both, [USER]: both };
+  const { notes } = await translate(files, []);
+  const note = notes.find((text) => text.startsWith(USER)) ?? "";
+  const commands = [...note.matchAll(/translate --from lando3((?: --file \S+)*) --write/gu)].map(([, args]) =>
+    (args ?? "").split(" --file ").slice(1),
+  );
+  const { outcomes } = await translate(files, ...commands);
+  expect(outcomes.map(({ changed }) => changed)).toEqual([[MAIN], [USER]]);
+});
+
+test("a .lando.recipe.yml with only comments doesn't replace a .lando.dist.yml that stays", async () => {
+  const files = { [DIST]: `name: a\n${both}`, [RECIPE]: "# About the recipe\n", [MAIN]: lando4 };
+  const { changed, after } = await translate(files, []);
+  expect(changed).toEqual([]);
+  expect(after).toEqual(files);
+});
+
 test.each<[string, Files, readonly string[]]>([
   ["a converted .lando.yml", { [MAIN]: lando3Recipe }, [LOCAL]],
   [
@@ -154,6 +175,31 @@ test("a file valid in both stays as written when converting it would not make th
     expect(changed).toEqual([]);
     expect(notes).toContainEqual(expect.stringContaining("The app doesn't pass lint"));
   }
+});
+
+test("conversion says so when it can't lint the app", async () => {
+  const unreadable = new StateStoreError({ reason: "decode", operation: "get", remediation: "Restore it." });
+  await withFixture(
+    async ({ root, run }) => {
+      const result = await Effect.runPromise(
+        run({ write: true }).pipe(
+          Effect.provideService(StateStore, {
+            ...makeTestStateStore().service,
+            open: () => Effect.fail(unreadable),
+          }),
+        ),
+      );
+      if (result.mode !== "write") throw new Error("Expected a write.");
+      expect((await snapshot(root))[MAIN]).toContain("id: lamp");
+      expect(result.diagnostics.filter(({ message }) => message.includes("couldn't lint"))).toEqual([
+        expect.objectContaining({
+          kind: "needs-review",
+          remediation: expect.stringContaining("lando app:config:lint"),
+        }),
+      ]);
+    },
+    { [MAIN]: lando3Recipe },
+  );
 });
 
 test("a service's healthcheck is Lando 3 unless it has the form only Lando 4 reads", async () => {
@@ -324,7 +370,7 @@ test("`lando: ^4` with a mistake is a broken Lando 4 file unless something in it
 });
 
 /** What loading the app says about its main file. */
-const loadError = async (content: string) => {
+const loadError = async (content: string, others: Files = {}) => {
   let text = "";
   await withFixture(
     async ({ root }) => {
@@ -333,7 +379,7 @@ const loadError = async (content: string) => {
       );
       if (Result.isFailure(result)) text = JSON.stringify(result.failure);
     },
-    { [MAIN]: content },
+    { [MAIN]: content, ...others },
   );
   return text;
 };
@@ -372,6 +418,15 @@ test.each([
     // Loading must not send the author to a conversion that refuses the file.
     expect(load).not.toContain(COMMAND);
   }
+});
+
+test("loading and converting agree that a failing .lando.yml beside .lando.recipe.yml is Lando 3", async () => {
+  const main = "name: a\nruntime: 4\nservices:\n  web:\n    type: nginx\n    working_dir: /app\n";
+  const others = { [RECIPE]: "# About the recipe\n" };
+  expect(await loadError(main, others)).toContain(COMMAND);
+  expect((await translate({ [MAIN]: main, ...others }, [])).changed).toContain(MAIN);
+  expect(await loadError(main)).not.toContain(COMMAND);
+  expect((await translate({ [MAIN]: main }, [])).changed).toEqual([]);
 });
 
 test("the refusal for a Lando 4 file with an error names the error, so fixing it is enough", async () => {
@@ -482,6 +537,28 @@ test("an include whose condition the converted recipe does not meet is not read"
   expect(changed, text).toEqual([MAIN]);
 });
 
+test.each([
+  [`includes: [${RECIPE}]\n`, "services: {cache: {type: redis}}\n"],
+  [`includes: [${RECIPE}]\n`, "recipe: lamp\n"],
+  [`includes: [${RECIPE}]\n`, "config: {php: '8.3'}\n"],
+  [
+    `includes: [{source: ${RECIPE}, kind: tooling, flatten: true}]\n`,
+    "tooling: {hello: {cmd: echo hi, service: appserver}}\n",
+  ],
+  ["includes: [layer.yml]\n", "services: {cache: {type: redis}}\n"],
+])("a kept include prevents deleting its source during conversion: %s", async (include, fragment) => {
+  const files = {
+    "layer.yml": `includes: [${RECIPE}]\n`,
+    [MAIN]: "name: example\nrecipe: lamp\n",
+    [RECIPE]: fragment,
+    [LOCAL]: `lando: ^4\n${include}`,
+  };
+  const { after, text, notes } = await translate(files, []);
+  expect(notes).toEqual(["failed"]);
+  expect(text).toContain(`includes ${RECIPE}, which this conversion removes`);
+  expect(after).toEqual(files);
+});
+
 const BIG = `${lando3Recipe}# ${"x".repeat(1_048_576)}\n`;
 test.each([
   ["the only file", { [MAIN]: BIG }],
@@ -495,15 +572,48 @@ test.each([
   await expect(detected(files)).rejects.toThrow("larger than 1 MiB");
 });
 
-test("a Landofile linked from outside the app stops the conversion", async () => {
+test.each([
+  [LOCAL, true, null],
+  [LOCAL, false, null],
+  [".lando.local.ts", true, null],
+  [LOCAL, false, "indirect.yml"],
+])(
+  "a Landofile linked outside the app stops conversion: %s, target exists: %s, through: %s",
+  async (file, exists, via) => {
+    await withFixture(
+      async ({ root, run }) => {
+        const outside = `${root}-outside${file.endsWith(".ts") ? ".ts" : ".yml"}`;
+        try {
+          if (exists)
+            await Bun.write(
+              outside,
+              file.endsWith(".ts") ? 'throw new Error("Do not run");\n' : lando3Recipe,
+            );
+          if (via !== null) await symlink(outside, join(root, via));
+          await symlink(via ?? outside, join(root, file));
+          const result = await Effect.runPromise(Effect.result(run({ write: true })));
+          if (Result.isSuccess(result))
+            throw new Error(`Conversion wrote through with ${file} linked outside.`);
+          expect(result.failure.message).toContain(`${file} is a link`);
+          expect(await Bun.file(join(root, MAIN)).text()).toBe(lando3Recipe);
+        } finally {
+          if (exists) await rm(outside);
+        }
+      },
+      { [MAIN]: lando3Recipe },
+    );
+  },
+);
+
+test("a kept TypeScript link inside the app and a non-Landofile link outside do not block conversion", async () => {
   await withFixture(
     async ({ root, run }) => {
-      const outside = `${root}-outside.yml`;
-      await Bun.write(outside, lando3Recipe);
-      await symlink(outside, join(root, LOCAL));
-      const result = await Effect.runPromise(Effect.result(run({ write: true })));
-      await rm(outside);
-      expect(String(Result.isFailure(result) && result.failure.message)).toContain(`${LOCAL} is a link`);
+      await Bun.write(join(root, "layer.ts"), 'throw new Error("Do not run");\n');
+      await symlink("layer.ts", join(root, ".lando.local.ts"));
+      await symlink("../absent.yml", join(root, "unrelated.yml"));
+      const result = await Effect.runPromise(run({ write: true }));
+      if (result.mode !== "write") throw new Error("Expected a write.");
+      expect(result.written).toEqual([join(root, MAIN)]);
     },
     { [MAIN]: lando3Recipe },
   );

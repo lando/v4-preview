@@ -4,18 +4,29 @@ import type { ClaimCursor } from "./claims.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
+  type V4Wire,
   asStringArray,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
+
+const LEGACY_CERT = "/etc/lando/certs/cert.crt";
+const LEGACY_KEY = "/etc/lando/certs/cert.key";
+const mentionsLegacyPath = (value: unknown): boolean =>
+  typeof value === "string"
+    ? value.includes(LEGACY_CERT) || value.includes(LEGACY_KEY)
+    : Array.isArray(value)
+      ? value.some(mentionsLegacyPath)
+      : hasPlainObjectPrototype(value) && Object.values(value).some(mentionsLegacyPath);
 
 export const lowerApi4Certs = (
   cursor: ClaimCursor,
   { serviceName, inherited }: Pick<ServiceLoweringContext, "serviceName" | "inherited">,
-  bare: boolean,
+  service: V4Wire,
 ): LoweringPatch => {
   const path = ["certs"];
   const value = cursor.take(path);
-  if (bare) {
+  if (service.type === "l337") {
     return {
       patch: {},
       diagnostics:
@@ -30,16 +41,25 @@ export const lowerApi4Certs = (
             ],
     };
   }
+  if (value === false) return { patch: { tls: { cert: false } }, diagnostics: [] };
   // The file that defines the service already holds the default, or the owner's change to it.
-  if (value === undefined)
-    return { patch: inherited === undefined ? { tls: { cert: true } } : {}, diagnostics: [] };
-  if (typeof value === "boolean") return { patch: { tls: { cert: value } }, diagnostics: [] };
+  const patch = value === undefined && inherited !== undefined ? {} : { tls: { cert: true } };
+  const reference = [
+    ...["command", "entrypoint", "environment", "build", "image"].map((key) => [key]),
+    ...["command", "entrypoint", "environment", "build"].map((key) => ["overrides", key]),
+  ].find(([key = "", setting]) =>
+    mentionsLegacyPath(setting === undefined ? service[key] : mapping(service[key])[setting]),
+  );
+  if (value === undefined && (reference === undefined || mapping(inherited?.tls).cert === false))
+    return { patch, diagnostics: [] };
+  const defaults = value === undefined || value === true;
   const object = hasPlainObjectPrototype(value) ? value : undefined;
   const authoredCert = typeof value === "string" ? value : object?.cert;
-  const certs = asStringArray(authoredCert);
+  const certs = defaults ? [LEGACY_CERT] : asStringArray(authoredCert);
   const authoredKey = object?.key;
-  const keys =
-    authoredKey === undefined && typeof authoredCert === "string"
+  const keys = defaults
+    ? [LEGACY_KEY]
+    : authoredKey === undefined && typeof authoredCert === "string"
       ? [posix.join(posix.dirname(authoredCert), "cert.key")]
       : asStringArray(authoredKey);
   if (!certs?.length || !keys?.length) {
@@ -57,10 +77,10 @@ export const lowerApi4Certs = (
   }
   const { certPath, keyPath } = serviceLeafCertificatePaths(serviceName);
   return {
-    patch: { tls: { cert: true } },
+    patch,
     diagnostics: [
       cursor.reviewTree(
-        path,
+        value === undefined ? (reference ?? path) : path,
         `Lando 3 mounted the generated certificate at ${certs.join(", ")} and key at ${keys.join(", ")} inside the container. Lando 4 uses ${certPath} and ${keyPath}.`,
         "Update the server configuration to use the new paths or read LANDO_SERVICE_CERT and LANDO_SERVICE_KEY.",
       ),

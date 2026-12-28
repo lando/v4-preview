@@ -1290,7 +1290,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "fb6d0e2fc86489a96bede7a08e4207fcc260ca0d777c8076aaeecaba6da10684"
+      "digest": "3befe42db05f22f5d43b018e3bf2bd330db5c449fa6de8a43302cace3e5bc681"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1806,7 +1806,7 @@
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "639d56a629e426a0dfabcb7dcaa428cdcd175090e1d4f5a2741c1780bf546a92"
+      "digest": "9e79a379d258e7625669d997634dd9d64f25018d812a0555148eca648832e152"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -1902,6 +1902,10 @@
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-demo",
       "digest": "a9c5d23d76c646f8f1c68d0663c3b8f9cb9a649b1d40fdbd2349946f0fde9e4c"
+    },
+    {
+      "fixture": "docs/guides/postgres/fixtures/postgres-image-command",
+      "digest": "6d1369664babdcd795b4bf2594b64db8713f456625fa47c22c358565da41806c"
     },
     {
       "fixture": "docs/guides/postgres/fixtures/postgres-port-url",
@@ -2340,7 +2344,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "3d2da56e8bcab7bb2c9897fd5dbe98b2b0b971815e275eb522539280ae4c7bcd"
+      "digest": "2caa805001c986093d2791ecc32637d47520e0d0e295c40f109ea84778eba8bd"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",
@@ -2535,7 +2539,7 @@
     },
     {
       "fixture": "docs/guides/wordpress-multisite/fixtures/wp-network",
-      "digest": "f5d3d384fc4943f27ab68f3e03469619fb0afae4f5e86ed42f6e7bbe4b9fcf30"
+      "digest": "10c1c736ba31bfdeb20d6d45d31de97338466512fcdfbd8e1aedd5b1f89d65bb"
     },
     {
       "fixture": "docs/guides/wordpress-vite/fixtures/wordpress-vite",

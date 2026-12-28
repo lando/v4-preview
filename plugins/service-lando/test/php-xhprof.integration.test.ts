@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { ServiceConfig, URL_CHECK_USER_AGENT } from "@lando/sdk/schema";
+import { ServiceConfig, ServiceName, URL_CHECK_USER_AGENT } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { php83ServiceType } from "../src/services/php.ts";
 import { type ProfiledApp, startProfiledApp } from "./support/php-xhprof-live.ts";
@@ -499,17 +499,26 @@ describe.skipIf(socket === undefined)("PHP profiling — live provider", () => {
   }, 60_000);
 
   test("XHGui's healthcheck page fails when its storage does", async () => {
-    const page = ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8142/"];
-    expect((await app.exec("profiles", page)).exitCode).toBe(0);
+    const healthcheck = app.plan.services[ServiceName.make("profiles")]?.healthcheck;
+    if (healthcheck?.kind !== "command" || !Array.isArray(healthcheck.command))
+      throw new Error("Expected a command healthcheck for XHGui");
+    const probe = healthcheck.command;
+    const inStorage = (command: string) =>
+      app.exec("profiles", ["sh", "-c", `cd /var/lib/xhgui && ${command}`]);
 
-    await app.exec("profiles", ["mv", "/var/lib/xhgui/xhgui.sqlite", "/var/lib/xhgui/saved"]);
-    await app.exec("profiles", ["mkdir", "/var/lib/xhgui/xhgui.sqlite"]);
+    expect(await app.exec("profiles", probe)).toMatchObject({ exitCode: 0 });
+    // Rename over the database so a scheduled probe never sees it missing.
+    expect(
+      await inStorage(
+        "printf 'invalid SQLite fixture\\n' > invalid && ln xhgui.sqlite saved && mv invalid xhgui.sqlite",
+      ),
+    ).toMatchObject({ exitCode: 0 });
     try {
-      expect((await app.exec("profiles", page)).exitCode).not.toBe(0);
+      expect((await app.exec("profiles", probe)).exitCode).not.toBe(0);
     } finally {
-      await app.exec("profiles", ["rmdir", "/var/lib/xhgui/xhgui.sqlite"]);
-      await app.exec("profiles", ["mv", "/var/lib/xhgui/saved", "/var/lib/xhgui/xhgui.sqlite"]);
+      expect(await inStorage("mv saved xhgui.sqlite")).toMatchObject({ exitCode: 0 });
     }
+    expect(await app.exec("profiles", probe)).toMatchObject({ exitCode: 0 });
   }, 30_000);
 
   test("PHP-FPM answers before the upload unless an open buffer has its own callback", async () => {

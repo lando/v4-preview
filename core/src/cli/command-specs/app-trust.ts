@@ -12,32 +12,61 @@ import {
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { itemsForReport } from "@lando/engine/project-approval/masking";
+import { makeHostApprovalStore } from "@lando/engine/project-approval/store";
 import { admitProjectTypeScript, revokeProjectHostApproval } from "@lando/engine/project-approval/typescript";
 import { layerDefault as landofileLayer, loadLandofileLayers } from "@lando/engine/services/landofile-live";
 import { type PendingApproval, typeScriptApproval } from "@lando/landofile/approval-text";
 import { presentLandofileLayers } from "@lando/landofile/layers";
 import { discoverForOperation } from "@lando/landofile/operation-discovery";
-import { HostApprovalRequest, LandofileNotFoundError } from "@lando/sdk/errors";
+import { CommandInputValidationError, HostApprovalRequest, LandofileNotFoundError } from "@lando/sdk/errors";
 import { hostApprovalItemLines, hostApprovalLimits, quoteProjectText } from "@lando/sdk/renderer";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { LandofileService, PathsService } from "@lando/sdk/services";
+import { LandofileService, PathsService, StateStore } from "@lando/sdk/services";
 import { uiCode, uiDocument, uiVerdict } from "@lando/sdk/ui";
 import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context.ts";
 import { builtInMeta } from "../built-in-command-meta.ts";
 import { uiDocumentResult } from "../renderer-boundary.ts";
 import type { LandoCommandSpec } from "../spec/command-spec.ts";
-import { booleanFlag, specFlagsOf } from "../spec/input-coercion.ts";
+import { booleanFlag, specArgsOf, specFlagsOf } from "../spec/input-coercion.ts";
 
-const AppTrustResult = Schema.Struct({
-  appRoot: Schema.String,
-  action: Schema.Literals(["approved", "revoked"]),
-  items: Schema.Array(HostApprovalRequest).annotate({
-    description: "Everything the approval lets the project do on this computer.",
+const AppTrustResult = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list"), roots: Schema.Array(Schema.String) }),
+  Schema.Struct({
+    appRoot: Schema.String,
+    action: Schema.Literals(["approved", "revoked"]),
+    items: Schema.Array(HostApprovalRequest).annotate({
+      description: "Everything the approval lets the project do on this computer.",
+    }),
   }),
-});
+]);
 
 const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
+  const { action } = specArgsOf(input);
+  const revoke = booleanFlag(specFlagsOf(input), "revoke");
+  if (action !== undefined && (revoke || (action !== "list" && action !== "revoke")))
+    return yield* new CommandInputValidationError({
+      target: "app:trust",
+      kind: "arg",
+      field: "action",
+      reason: revoke ? "conflict" : "invalid",
+      message: "Expected list or revoke without --revoke.",
+      remediation:
+        "Run `lando app:trust list` to audit approvals or `lando app:trust revoke` in the project to remove them.",
+    });
+  if (action === "list") {
+    if (typeof input !== "object" || input === null || !("hostIo" in input) || input.hostIo !== "cli")
+      return yield* new CommandInputValidationError({
+        target: "app:trust",
+        kind: "arg",
+        field: "action",
+        reason: "invalid",
+        message: "The project approval list is available only in the native CLI.",
+        remediation: "Run `lando app:trust list` in a terminal.",
+      });
+    const store = yield* makeHostApprovalStore(yield* StateStore);
+    return { action: "list" as const, roots: yield* store.listRoots };
+  }
   const { cwd } = yield* CliInvocation;
   const globalRoot = (yield* PathsService).globalAppRoot;
   const managedRoot = yield* Effect.tryPromise(async () => {
@@ -64,7 +93,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
     },
     catch: () => missingProjectApproval(appRoot, [{ kind: "project-root", file: appRoot, path: [] }]),
   });
-  if (booleanFlag(specFlagsOf(input), "revoke")) {
+  if (revoke || action === "revoke") {
     yield* revokeProjectHostApproval(root, pin);
     return { appRoot: root, action: "revoked" as const, items: [] };
   }
@@ -108,7 +137,20 @@ export const appTrustSpec = {
   ...builtInMeta("app:trust"),
   resultSchema: AppTrustResult,
   run,
-  render: ({ appRoot, action, items }) => {
+  render: (result) => {
+    if (result.action === "list") {
+      const lines = result.roots.map((path) => quoteProjectText(path));
+      const text = lines.length === 0 ? "No saved project host approvals." : lines.join("\n");
+      return uiDocumentResult(
+        uiDocument({
+          title: "Projects with saved host approvals",
+          tone: "info",
+          blocks: [uiCode(text, { language: "text" })],
+        }),
+        text,
+      );
+    }
+    const { appRoot, action, items } = result;
     const root = quoteProjectText(appRoot);
     if (action === "revoked") {
       return uiDocumentResult(

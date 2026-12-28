@@ -43,7 +43,6 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
   lando: {},
   memcached: { lando3Default: "1" },
   mailpit: { lando3Default: "1.31", movedFromPort80: true },
-  mailhog: { movedFromPort80: true },
   minio: {},
   localstack: {},
   valkey: {},
@@ -67,7 +66,7 @@ export const LANDO3_CREDS_MEMBERS: Readonly<Record<string, readonly string[]>> =
   mssql: ["password"],
 };
 
-export const LEGACY_TYPE_ALIASES: Readonly<Record<string, string>> = { mongo: "mongodb" };
+export const LEGACY_TYPE_ALIASES: Readonly<Record<string, string>> = { mongo: "mongodb", mailhog: "mailpit" };
 
 /**
  * Portable Lando 3 recipes ship `<recipe>-<type>` builders (`lamp-php`, `drupal-mysql`)
@@ -75,6 +74,10 @@ export const LEGACY_TYPE_ALIASES: Readonly<Record<string, string>> = { mongo: "m
  * recipe builders add platform behavior and stay unknown.
  */
 const RECIPE_TYPE_PREFIX = /^(?:lamp|lemp|drupal|wordpress|laravel|symfony|backdrop|joomla|mean)-(.+)$/;
+
+/** MailHog is Mailpit in Lando 4, whatever its version. */
+export const isMailHog = (type: unknown): boolean =>
+  typeof type === "string" && /^mailhog(?::|$)/u.test(type);
 
 export const catalogTypeId = (legacyId: string): string => {
   const base = RECIPE_TYPE_PREFIX.exec(legacyId)?.[1] ?? legacyId;
@@ -117,7 +120,7 @@ export const leavesPort = (
 export const isLando3Builder = (type: string): boolean => {
   const id = catalogTypeId(type.split(":")[0] ?? type);
   return (
-    ["compose", "lando", "mailhog"].includes(id) ||
+    ["compose", "lando"].includes(id) ||
     (Object.hasOwn(CATALOG, id) && CATALOG[id]?.lando3Default !== undefined)
   );
 };
@@ -174,6 +177,10 @@ export const resolveCatalogType = (
   const id = catalogTypeId(legacyId);
   const entry = Object.hasOwn(CATALOG, id) && Object.hasOwn(serviceFacts, id) ? serviceFacts[id] : undefined;
   if (entry === undefined) return { _tag: "unknown-type", id };
+  if (isMailHog(legacyType))
+    return source === "legacy"
+      ? { _tag: "resolved", id, v4Type: id, renamedFrom: legacyId }
+      : { _tag: "resolved", id, v4Type: legacyType };
   const authored = separator === -1 ? undefined : legacyType.slice(separator + 1);
   if (authored === undefined && hasImage) {
     const version = VERSION_REQUIRED.has(id) ? lando4Default(entry) : undefined;

@@ -238,9 +238,19 @@ export const applyQuestion = (
     );
   }
   cursor.take([...path, "default"]);
-  adoptDefault(kind, interactive, out, path, report);
+  if (!isSecretInputName(name)) adoptDefault(kind, interactive, out, path, report);
+  else if (interactive.default !== undefined) dropProtected("default", path, report);
   out.prompt = prompt;
 };
+
+/** Lando 4 refuses a default or choices on an input whose name looks like a secret's. */
+export const dropProtected = (key: "default" | "choices", path: Lando3Path, report: Report): void =>
+  report(
+    "dropped",
+    [...path, key],
+    `Lando 4 protects the value of an input with this name, which takes no ${key}.`,
+    "Remove it; pass the value when the task runs.",
+  );
 
 /**
  * The question's default answer becomes the flag default, which Lando 4 offers as the answer and a

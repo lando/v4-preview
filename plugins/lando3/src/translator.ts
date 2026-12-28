@@ -3,6 +3,7 @@ import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
   configTranslateOutputServices,
   decodeLandofileAuthoringLayer,
+  decodeLandofileSourceValue,
   isPlainRecord,
   landofileLayerRank,
   mergeLandofiles,
@@ -53,9 +54,10 @@ import { establishedAppRecipe } from "./lando3-defaults.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
-import { mapping } from "./lowering-contract.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
+import { phpExtensionReviews } from "./php-extension-review.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { namedRecipe } from "./recipe-options.ts";
@@ -123,12 +125,11 @@ const convertFiles = Effect.fnUntraced(function* (
   const merged = mergeLegacySources(sources);
   const prefixes = legacyPrefixViews(sources);
   const targets = foldToTargetLayers(prefixes);
-  const recipeBelow = establishedAppRecipe(lower, namedRecipe(targets));
-  const versioned = withLando3Versions(
-    targets,
-    { recipe: recipeBelow, settings: settingsNow(established.map(({ fragment }) => fragment)) },
-    ports,
-  );
+  const below = {
+    recipe: establishedAppRecipe(lower, namedRecipe(targets)),
+    settings: settingsNow(established.map(({ fragment }) => fragment)),
+  };
+  const versioned = withLando3Versions(targets, below, ports);
   const folded = versioned.views;
   const lowered = yield* lowerRecipeViews(ports, folded, established);
   const facts = new Map(
@@ -136,7 +137,7 @@ const convertFiles = Effect.fnUntraced(function* (
       (layer) => [layer, recipePrefixFacts(layer, established, lowered, ports.recipeOptions)] as const,
     ),
   );
-  const settled = withConfigSettings(folded, recipeBelow, ports.recipeOptions);
+  const settled = withConfigSettings(folded, below, ports.recipeOptions);
   const authored = lowerServiceViews(settled.views, ports.serviceFacts, facts);
   const decoded = decodeLando3Landofile(mergedToPlain(merged));
 
@@ -147,7 +148,7 @@ const convertFiles = Effect.fnUntraced(function* (
     established,
     authored.prefixes,
   );
-  const recipePresent = recipeBelow !== undefined || folded.some((view) => view.recipe !== undefined);
+  const recipePresent = below.recipe !== undefined || folded.some((view) => view.recipe !== undefined);
   const diagnostics = [
     ...topLevelDispositions(merged, fallback),
     ...legacyReferenceDiagnostics(merged, fallback),
@@ -171,6 +172,25 @@ const convertFiles = Effect.fnUntraced(function* (
   const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
   const legacy = mergedToPlain(merged);
   const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
+  const [onlyOutput] = outputs;
+  const extensionReviews = phpExtensionReviews({
+    phpExtensions: ports.serviceFacts.php?.phpExtensions,
+    merged,
+    layers: [...established, ...planned.written].map(({ fragment }) => fragment),
+    authored: authored.convertedServices,
+    recipeCandidates: lowered.phpCandidates,
+    legacyServices: authoredServices,
+    writableCanonical:
+      input.mode === "full" &&
+      sources.length === 1 &&
+      outputs.length === 1 &&
+      input.currentLowerV4Fragments.every(({ layerId }) => layerId === "canonical") &&
+      onlyOutput?.targetLayer === "canonical" &&
+      writable.has("canonical") &&
+      isPlainRecord(onlyOutput.fragment)
+        ? mapping(decodeLandofileSourceValue(onlyOutput.fragment))
+        : undefined,
+  });
   const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
   const expectations = [
     ...authored.expectations,
@@ -203,7 +223,7 @@ const convertFiles = Effect.fnUntraced(function* (
     }
   const moves: SourceMoves = {
     webServers,
-    configSetting: configSettingOf(folded, recipeBelow, ports.recipeOptions),
+    configSetting: configSettingOf(folded, below.recipe, ports.recipeOptions),
     renames: new Map(
       authored.prefixes.map(({ targetLayer, legacyNames }) => [
         targetLayer,
@@ -213,7 +233,10 @@ const convertFiles = Effect.fnUntraced(function* (
       ]),
     ),
   };
-  return { result: { outputs, diagnostics, deletions, expectations }, moves };
+  return {
+    result: { outputs, diagnostics: [...diagnostics, ...extensionReviews], deletions, expectations },
+    moves,
+  };
 });
 
 /** Lando 4's php type has no default version of its own. The recipes' default is the one Lando 4 suggests. */

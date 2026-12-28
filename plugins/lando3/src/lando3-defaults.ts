@@ -15,8 +15,9 @@ import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
-import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList } from "./lowering-contract.ts";
 import { list } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 /** The services every Lando 3 recipe had, under their Lando 4 names. MEAN calls its app server `api`. */
 export const LANDO3_RECIPE_SERVICES = ["appserver", "api", "database"] as const;
@@ -26,7 +27,7 @@ export const recipeServices = (recipe: string | undefined): readonly string[] =>
   recipe === undefined ? [] : [/^mean\d*$/u.test(recipe) ? "api" : "appserver", "database"];
 
 /** Whether the service catches the mail of the ones its `mailFrom` lists. */
-export const isMailServer = ({ type }: V4Wire): boolean => ["mailpit", "mailhog"].includes(typeId(type));
+export const isMailServer = ({ type }: V4Wire): boolean => typeId(type) === "mailpit";
 
 /** A PHP version Lando 4 doesn't have, and what the app runs instead where the recipe's default is too new. */
 interface PhpMove {
@@ -411,6 +412,7 @@ export const lando3LoginOf = (database: V4Wire, recipeId: unknown): Readonly<Rec
 /** Settings Lando 4 takes only on some types. Lando 3 ignored another type's. */
 const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   allowOverride: ["php", "apache"],
+  creds: [...Object.keys(DATABASE_FAMILY_ENV_KEYS), "redis", "phpmyadmin"],
   webroot: [...SERVES_FILES],
   uploadDirs: ["php"],
   via: ["php"],
@@ -420,7 +422,7 @@ const SETTING_OWNERS: Readonly<Record<string, readonly string[]>> = {
   extensions: ["php"],
   globals: ["node"],
   cores: ["solr"],
-  mailFrom: ["mailpit", "mailhog"],
+  mailFrom: ["mailpit"],
   maxMessages: ["mailpit"],
   hosts: ["phpmyadmin"],
   backend: ["varnish"],

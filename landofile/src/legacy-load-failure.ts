@@ -26,7 +26,7 @@ export const inspectLegacyFailure = Effect.fnUntraced(function* (file: string, c
   const parsed = yield* parseLegacyLandofile({ mode: "legacy", file, content }).pipe(Effect.option);
   // A file that says it is Lando 4 has an error in it, and conversion would refuse it.
   return Option.filter(parsed, (document) => !isMarkedLando4(content, document.value)).pipe(
-    Option.map(legacyLandofileSignals),
+    Option.map((document) => ({ ...legacyLandofileSignals(document), root: document.value })),
   );
 });
 
@@ -76,15 +76,21 @@ export const legacyLoadFailure = Effect.fnUntraced(function* (
   if (!isWholeApp && source.validCanonicalFile === undefined) return yield* Effect.fail(original);
   const inspected = yield* inspectLegacyFailure(source.sourceFile, content);
   if (Option.isNone(inspected)) return yield* Effect.fail(original);
-  const legacy =
-    inspected.value.signals.length > 0 ||
-    (canonical &&
+  if (inspected.value.signals.length === 0) {
+    const hasRecipeLayer =
+      canonical &&
       (yield* Effect.tryPromise({
         try: () => Bun.file(join(source.appRoot, ".lando.recipe.yml")).exists(),
         // A failed hint lookup must not replace the original native error.
         catch: () => original,
-      })));
-  if (!legacy) return yield* Effect.fail(original);
+      }));
+    if (!hasRecipeLayer) return yield* Effect.fail(original);
+    if (original._tag === "LandofileValidationError") {
+      const { isOlderLando4ServiceApi } = yield* Effect.promise(() => import("@lando/sdk/landofile"));
+      // Conversion refuses this file too.
+      if (isOlderLando4ServiceApi(inspected.value.root, original.issues)) return yield* Effect.fail(original);
+    }
+  }
   if (isWholeApp) return yield* Effect.fail(lando3Detected(source.appRoot, source.sourceFile));
   if (source.validCanonicalFile !== undefined)
     return yield* Effect.fail(dialectMixError(source.appRoot, source.validCanonicalFile, source.sourceFile));

@@ -43,10 +43,12 @@ The last command prints the hostname from the `web` URL that `lando start` shows
 
 ## Scaffold Nuxt
 
-`--force` lets the CLI write into a directory that already holds `.lando.yml`, and your Landofile stays put. The pinned `create-nuxt` release is the one this page ran; bump it when you want a newer scaffold.
+`--force` lets the CLI write into a directory that already holds `.lando.yml`, and your Landofile stays put. The command pins the `create-nuxt` release and a commit of Nuxt's [minimal starter](https://github.com/nuxt/starter/tree/8ab4b3999f2fced9cbaad9a9ac927c3ca23da66a).
 
 ```sh
-lando npx --yes create-nuxt@4.0.3 . --force --template minimal --packageManager npm --no-gitInit
+lando npx --yes create-nuxt@4.0.3 . --force \
+  --template https://codeload.github.com/nuxt/starter/tar.gz/8ab4b3999f2fced9cbaad9a9ac927c3ca23da66a \
+  --packageManager npm --no-gitInit
 lando npm ls --depth=0
 ```
 
@@ -204,7 +206,7 @@ expect(lastRun.stdout).toMatch(/"readiness":\s*\{[^}]*"kind":\s*"http"[^}]*"url"
       <Run command="lando start" />
       <Verify command="lando exec web -- node --version" expect={{ stdout: { regex: "^v22[.]" } }} />
       <Verify command="lando exec web -- printenv __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" expect={{ stdout: { regex: "^web[.]nuxt-demo[.][a-z0-9.-]+\\s*$" } }} />
-      <Run command="lando npx --yes create-nuxt@4.0.3 . --force --template minimal --packageManager npm --no-gitInit" />
+      <Run command="lando npx --yes create-nuxt@4.0.3 . --force --template https://codeload.github.com/nuxt/starter/tar.gz/8ab4b3999f2fced9cbaad9a9ac927c3ca23da66a --packageManager npm --no-gitInit" />
       <Verify command="lando npm ls --depth=0" expect={{ stdout: { regex: "^(?=[\\s\\S]*nuxt@)(?=[\\s\\S]*vue-router@)(?=[\\s\\S]*[+`]-- vue@)" } }} />
     </Step>
     <Hidden reason="Copy the page's config, route, test, and served Landofile from fixture files">

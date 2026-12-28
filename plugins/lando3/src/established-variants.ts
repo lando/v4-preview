@@ -15,9 +15,9 @@ import {
 } from "./conditional-settings.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal, sorted } from "./layer-delta-values.ts";
-import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, definesService } from "./lowering-contract.ts";
+import { mapping, recipeLayerChoices, recipeOptionsForLayers, recipeValue } from "./recipe-layer-choices.ts";
 import type { EstablishedLayer } from "./recipe-lowering.ts";
-import { recipeValue } from "./recipe-prefix-facts.ts";
 
 export interface ConvertedLayer {
   readonly layer: LandofileLayer;
@@ -33,7 +33,6 @@ const layerParts = ({ variants, ...own }: V4Wire) => {
     config: mapping(config),
   }));
   return {
-    entries,
     /** Settings no condition guards. */
     unconditional: [own, ...entries.flatMap(({ when, config }) => (when === undefined ? [config] : []))],
     conditional: entries.flatMap(({ when, config }) => (typeof when === "string" ? [{ when, config }] : [])),
@@ -55,18 +54,13 @@ const withCompleteServices = (fragment: V4Wire, authored: V4Wire, names: Readonl
 const mayApply = (when: unknown, options: V4Wire) =>
   when === undefined || recipeValue(when, options) !== false;
 
-const optionsOf = (fragments: readonly V4Wire[]): V4Wire =>
-  mapping(mapping(mergeLandofiles(fragments).recipe).options);
-
 /** What these files set at the current options. */
-export const settingsNow = (files: readonly V4Wire[], options: V4Wire = optionsOf(files)): V4Wire =>
+export const settingsNow = (
+  files: readonly V4Wire[],
+  options: V4Wire = recipeOptionsForLayers(files),
+): V4Wire =>
   mergeLandofiles(
-    files.flatMap(({ variants, ...own }) => [
-      own,
-      ...layerParts({ variants })
-        .entries.filter(({ when }) => mayApply(when, options))
-        .map(({ config }) => config),
-    ]),
+    files.flatMap((file) => [...recipeLayerChoices(file, options)].map(({ fragment }) => fragment)),
   );
 
 /**
@@ -121,7 +115,7 @@ export const followEstablishedVariants = (
   converted: readonly ConvertedLayer[],
 ): readonly ConvertedLayer[] => {
   const known = established.map(({ fragment }) => fragment);
-  const options = optionsOf([...known, ...converted.map(({ fragment }) => fragment)]);
+  const options = recipeOptionsForLayers([...known, ...converted.map(({ fragment }) => fragment)]);
   const layers = overVariants(known, converted, options);
   const resolve = (files: readonly ConvertedLayer[]) =>
     settingsNow([...known, ...files.map(({ fragment }) => fragment)], options);

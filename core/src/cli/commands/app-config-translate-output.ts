@@ -6,9 +6,7 @@ import {
 } from "@lando/sdk/schema";
 import {
   type UiKvItem,
-  type UiRow,
   type UiSection,
-  type UiTone,
   uiDocument,
   uiKv,
   uiList,
@@ -18,6 +16,7 @@ import {
 } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
+import { comment, translateDiagnosticReport } from "./app-config-translate-diagnostics.ts";
 
 export type AppConfigTranslateFormat = "yaml" | "table" | "json";
 
@@ -78,86 +77,17 @@ export const AppConfigTranslateResultSchema = Schema.Union([
 export type AppConfigTranslateResult = Schema.Schema.Type<typeof AppConfigTranslateResultSchema>;
 type AppConfigTranslateTarget = Schema.Schema.Type<typeof TranslateTargetSchema>;
 
-const DIAGNOSTIC_GLYPH = {
-  generated: "+",
-  dropped: "-",
-  rewritten: "~",
-  unsupported: "!",
-  "non-portable": "~",
-  "needs-review": "?",
-} as const;
-
-const DIAGNOSTIC_ORDER = [
-  "unsupported",
-  "non-portable",
-  "needs-review",
-  "dropped",
-  "rewritten",
-  "generated",
-] as const;
-
-// Comment every physical line, including multiline plugin messages and paths.
-const comment = (text: string): string =>
-  text
-    .split(/\r\n|[\n\r\u2028\u2029]/u)
-    .map((line) => `# ${line}`)
-    .join("\n");
-
-export const renderTranslateDiagnostics = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): string => {
-  if (diagnostics.length === 0) return "";
-  const groups = new Map<
-    string,
-    { readonly diagnostic: ConfigTranslateDiagnostic; readonly leaves: Array<string | number> }
-  >();
-  for (const diagnostic of diagnostics) {
-    const parent = diagnostic.keyPath.length === 0 ? null : diagnostic.keyPath.slice(0, -1);
-    const key = JSON.stringify([
-      diagnostic.kind,
-      diagnostic.sourceId,
-      parent,
-      diagnostic.message,
-      diagnostic.remediation,
-    ]);
-    const leaf = diagnostic.keyPath.at(-1);
-    const group = groups.get(key);
-    if (group === undefined) groups.set(key, { diagnostic, leaves: leaf === undefined ? [] : [leaf] });
-    else if (leaf !== undefined) group.leaves.push(leaf);
-  }
-  const summary = DIAGNOSTIC_ORDER.flatMap((kind) => {
-    const count = diagnostics.filter((diagnostic) => diagnostic.kind === kind).length;
-    if (count === 0) return [];
-    const blocking = kind === "unsupported" || kind === "non-portable";
-    return [`${count} ${kind}${blocking ? " (blocks --write)" : ""}`];
-  }).join(", ");
-  const grouped = [...groups.values()];
-  return [
-    comment(summary),
-    ...DIAGNOSTIC_ORDER.flatMap((kind) =>
-      grouped
-        .filter(({ diagnostic }) => diagnostic.kind === kind)
-        .map(({ diagnostic, leaves }) => {
-          const path =
-            leaves.length > 1
-              ? [...diagnostic.keyPath.slice(0, -1), `{${leaves.join(", ")}}`].join(".")
-              : diagnostic.keyPath.join(".");
-          const remediation =
-            kind === "generated" || kind === "rewritten" ? undefined : diagnostic.remediation;
-          return comment(
-            `${DIAGNOSTIC_GLYPH[kind]} [${kind}] ${diagnostic.message} (${diagnostic.sourceId}:${path})${remediation === undefined ? "" : `\n  Next: ${remediation}`}`,
-          );
-        }),
-    ),
-  ].join("\n");
-};
+export const renderTranslateDiagnostics = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): string =>
+  translateDiagnosticReport(diagnostics).comments;
 
 const renderAnnotated = (
   header: string,
-  diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>,
+  comments: string,
   deletions: ReadonlyArray<ConfigTranslateDeletion>,
 ): string =>
   [
     header,
-    renderTranslateDiagnostics(diagnostics),
+    comments,
     ...(deletions.length > 0
       ? [comment(`deletions: ${deletions.map((item) => item.sourceId).join(", ")}`)]
       : []),
@@ -176,31 +106,6 @@ export const renderTranslateTargets = (targets: ReadonlyArray<AppConfigTranslate
   if (targets.length === 1 && first !== undefined) return first.content;
   return targets.map((target) => `# ${target.path}\n${target.content.replace(/\n$/u, "")}`).join("\n\n");
 };
-
-const DIAGNOSTIC_TONE: Readonly<Record<ConfigTranslateDiagnostic["kind"], UiTone>> = {
-  generated: "ok",
-  rewritten: "info",
-  dropped: "warn",
-  "needs-review": "warn",
-  "non-portable": "error",
-  unsupported: "error",
-};
-
-const diagnosticRows = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): ReadonlyArray<UiRow> =>
-  DIAGNOSTIC_ORDER.flatMap((kind) =>
-    diagnostics
-      .filter((diagnostic) => diagnostic.kind === kind)
-      .map((diagnostic): UiRow => {
-        const path = diagnostic.keyPath.join(".");
-        const remediation = kind === "generated" || kind === "rewritten" ? undefined : diagnostic.remediation;
-        return {
-          label: `${diagnostic.sourceId}:${path}`,
-          tone: DIAGNOSTIC_TONE[kind],
-          value: `[${kind}] ${diagnostic.message}`,
-          ...(remediation === undefined ? {} : { remedy: remediation }),
-        };
-      }),
-  );
 
 const isBlocked = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): boolean =>
   diagnostics.some(({ kind }) => kind === "unsupported" || kind === "non-portable");
@@ -274,14 +179,22 @@ export const renderConfigTranslateResult = (
       );
     case "preview":
       if (result.targets.length === 0 && result.deletions.length === 0 && !isBlocked(result.diagnostics))
-        return renderAnnotated(comment(nothingConverted(result.diagnostics)), result.diagnostics, []);
+        return renderAnnotated(
+          comment(nothingConverted(result.diagnostics)),
+          renderTranslateDiagnostics(result.diagnostics),
+          [],
+        );
       return result.diagnostics.length === 0 && result.deletions.length === 0
         ? result.content
-        : renderAnnotated(result.content.replace(/\n$/u, ""), result.diagnostics, result.deletions);
+        : renderAnnotated(
+            result.content.replace(/\n$/u, ""),
+            renderTranslateDiagnostics(result.diagnostics),
+            result.deletions,
+          );
     case "write": {
+      const { rows, comments } = translateDiagnosticReport(result.diagnostics);
       if (result.written.length === 0 && result.removed.length === 0) {
         const title = nothingConverted(result.diagnostics);
-        const rows = diagnosticRows(result.diagnostics);
         return renderUiResult(
           uiDocument({
             title,
@@ -289,7 +202,7 @@ export const renderConfigTranslateResult = (
             blocks: rows.length > 0 ? [uiRows(rows)] : [],
           }),
           ctx,
-          () => renderAnnotated(comment(title), result.diagnostics, []),
+          () => renderAnnotated(comment(title), comments, []),
         );
       }
       const needsReview = result.diagnostics.filter((item) => item.kind === "needs-review").length;
@@ -314,7 +227,6 @@ export const renderConfigTranslateResult = (
       if (result.written.length > 0) sections.push(uiSection("Written", [uiList(result.written)]));
       if (result.removed.length > 0) sections.push(uiSection("Removed", [uiList(result.removed)]));
       if (result.backups.length > 0) sections.push(uiSection("Backups", [uiList(result.backups)]));
-      const rows = diagnosticRows(result.diagnostics);
       if (rows.length > 0) sections.push(uiSection("Diagnostics", [uiRows(rows)]));
       if (result.deletions.length > 0) {
         sections.push(uiSection("Deletions", [uiList(result.deletions.map((item) => item.sourceId))]));
@@ -334,7 +246,7 @@ export const renderConfigTranslateResult = (
             ...result.removed.map((path) => comment(`${path}: removed translated source.`)),
           ].join("\n");
           return [
-            renderAnnotated(header, result.diagnostics, result.deletions),
+            renderAnnotated(header, comments, result.deletions),
             comment(
               `Receipt: ${result.written.length} written, ${result.removed.length} removed, ${result.backups.length} backup${result.backups.length === 1 ? "" : "s"}`,
             ),

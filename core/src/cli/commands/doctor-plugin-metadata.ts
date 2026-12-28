@@ -30,7 +30,7 @@ export const installedPluginMetadataSelfChecks = (
     const inspection = await inspectInstalledPluginRegistry(pluginsRoot);
     const failures: Array<{ failure: InstalledPluginRegistryFailure; registry: boolean }> =
       inspection.failures
-        .filter((failure) => !disabled.has(failure.pluginId))
+        .filter((failure) => failure.wholeRegistry || !disabled.has(failure.pluginId))
         .map((failure) => ({ failure, registry: true }));
     for (const entry of Object.values(inspection.registry)) {
       if (disabled.has(entry.name)) continue;

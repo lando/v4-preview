@@ -740,6 +740,9 @@ const isNamed = (path: string, notes: readonly string[]): boolean => {
     return true;
   // It signs in to the database, whose type is a difference itself.
   if (path === "services.pma.creds.password" && isNamed("services.database.type", notes)) return true;
+  // A Composer that the PHP version of its file can't run, which a later file changes.
+  if (/\.composer$/u.test(path) && notes.some((note) => note.includes("; conversion selects major")))
+    return true;
   // Notes name a route by the service that has it now.
   if (section === "proxy" && isNamed(["services", name, "routes"].join("."), notes)) return true;
   // Lando 3 called a mean app's server appserver.
@@ -815,8 +818,9 @@ export const checkApp = async (
     }
 
     if (isRefused(full) || typeof full === "string") {
-      // A later file can take away what makes all of them together impossible, and then it has to work.
-      const errors = refusal === undefined ? (await evaluate(apart)).errors : [];
+      // A later file can take away what makes all of them together impossible. Then it has to work, or say so.
+      const isSaid = lastNotes.some((note) => note.includes("The app doesn't pass lint"));
+      const errors = refusal === undefined && !isSaid ? (await evaluate(apart)).errors : [];
       return {
         converts: false,
         problems: [...unclearRefusal(app, full), ...errors.map((error) => `lint file by file: ${error}`)],
@@ -893,6 +897,8 @@ export const checkApp = async (
                   )
                 ) &&
                 !(path.endsWith(".dbClient") && isSameClient(values, layered.document, whole.document)) &&
+                // Over a file already converted, nothing says that this Mailpit was MailHog.
+                !/^services\.hog\.(?:image|command|entrypoint)$/u.test(path) &&
                 // Tasks read the URL of the web server that a note says stays or goes.
                 !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&
                 // A step that a file dropped, with a note, needs no PATH.

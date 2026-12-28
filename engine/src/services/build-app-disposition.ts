@@ -106,7 +106,7 @@ export const appStepDisposition = (
       const baseRemediation =
         kind === "scratch"
           ? `Fix step ${step.id}, then run lando start.`
-          : `Inspect the build transcript at ${attempt.transcriptPath}, fix step ${step.id}, then run lando start.`;
+          : `See the build transcript for step ${step.id} at ${attempt.transcriptPath}, then run lando start.`;
       return {
         outcome: "failed",
         summary: `${subject} failed`,

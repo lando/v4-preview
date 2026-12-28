@@ -12,7 +12,7 @@ import { Effect, Predicate, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { uiDocumentResult } from "../renderer-boundary";
 import { type LandoCommandSpec, embeddingExemptErrorForMeta } from "../spec/command-spec";
-import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
 const Result = Schema.Struct({
   receipts: Schema.Array(TemplateConsent),
@@ -125,8 +125,25 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
     if (!Predicate.isObject(input) || !("hostIo" in input) || input.hostIo !== "cli")
       return yield* embeddingExemptErrorForMeta(META);
     const flags = specFlagsOf(input);
-    const selector = stringFlag(flags, "revoke");
+    const args = specArgsOf(input);
+    const action = stringFlag(args, "action");
+    const receipt = stringFlag(args, "receipt");
+    const legacy = stringFlag(flags, "revoke");
+    const selector = action === "revoke" ? receipt : legacy;
     const revokeAll = booleanFlag(flags, "revoke-all") === true;
+    if (
+      (action !== undefined && (legacy !== undefined || revokeAll)) ||
+      (action !== "revoke" && (receipt !== undefined || (action !== undefined && action !== "list"))) ||
+      (action === "revoke" && receipt === undefined)
+    )
+      return yield* new CommandInputValidationError({
+        target: "meta:templates:trust",
+        kind: "arg",
+        field: action === "revoke" ? "receipt" : "action",
+        reason: legacy !== undefined || revokeAll ? "conflict" : action === "revoke" ? "required" : "invalid",
+        message: "Expected list or revoke <receipt-id> without revocation flags.",
+        remediation: "Run `lando templates:trust list` or `lando templates:trust revoke <receipt-id>`.",
+      });
     if (selector !== undefined && revokeAll) {
       return yield* new CommandInputValidationError({
         target: "meta:templates:trust",
@@ -139,11 +156,14 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
     }
     if (revokeAll) return yield* revokeAllTemplateConsents();
     if (selector === undefined) return { receipts: yield* listTemplateConsents() };
+    const inputField =
+      action === "revoke"
+        ? ({ kind: "arg", field: "receipt" } as const)
+        : ({ kind: "flag", field: "revoke" } as const);
     if (!Schema.is(TemplateConsentSelector)(selector)) {
       return yield* new CommandInputValidationError({
         target: "meta:templates:trust",
-        kind: "flag",
-        field: "revoke",
+        ...inputField,
         reason: "invalid",
         message: "Expected a template approval receipt ID or an 8+ character lowercase hex prefix.",
         remediation: "Run `lando templates:trust` to see receipt IDs.",
@@ -154,8 +174,7 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
       case "ambiguous":
         return yield* new CommandInputValidationError({
           target: "meta:templates:trust",
-          kind: "flag",
-          field: "revoke",
+          ...inputField,
           reason: "ambiguous",
           message: `Receipt ID prefix "${escapeDiagnosticText(selector)}" matched ${outcome.matches.length} saved approvals.`,
           remediation: "Run `lando templates:trust` and pass a longer prefix or full receipt ID.",
@@ -163,7 +182,15 @@ export const templateTrustSpec: LandoCommandSpec<TemplateTrustResult> = {
       case "revoked":
         return { receipts: outcome.receipts, revoked: true, revokedId: outcome.id };
       case "not-found":
-        return { receipts: outcome.receipts, revoked: false };
+        // The original flag is idempotent when a saved approval is already absent.
+        if (action !== "revoke") return { receipts: outcome.receipts, revoked: false };
+        return yield* new CommandInputValidationError({
+          target: "meta:templates:trust",
+          ...inputField,
+          reason: "unknown",
+          message: "No saved template approval matches this receipt ID or prefix.",
+          remediation: "Run `lando templates:trust list` to see saved approvals.",
+        });
     }
   }),
   render: (result) =>

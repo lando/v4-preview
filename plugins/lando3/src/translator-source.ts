@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
-import { parseLegacyLandofile } from "@lando/sdk/landofile";
+import { legacyLandofileLayout, parseLegacyLandofile } from "@lando/sdk/landofile";
 import type { ConfigTranslateDocument } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { LANDO3_TRANSLATOR_ID, type Lando3Source, type Lando3TranslatorPorts } from "./contract.ts";
@@ -25,7 +25,16 @@ export const readSource = (document: ConfigTranslateDocument) => {
   return parseLegacyLandofile({ mode: "legacy", file, content }).pipe(
     Effect.map((parsed) => {
       const value = toMergedValue({ document: parsed, sourceId: document.sourceId, layer });
-      return { parsed, source: { sourceId: document.sourceId, layer, file, value } satisfies Lando3Source };
+      const hasComments =
+        layer === "recipe" &&
+        legacyLandofileLayout(content, parsed).some(
+          ({ above, inline, below }) =>
+            inline !== undefined || [...(above ?? []), ...(below ?? [])].some(Boolean),
+        );
+      return {
+        parsed,
+        source: { sourceId: document.sourceId, layer, file, value, hasComments } satisfies Lando3Source,
+      };
     }),
   );
 };

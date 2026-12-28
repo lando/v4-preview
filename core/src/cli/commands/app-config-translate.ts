@@ -1,12 +1,12 @@
 import { dirname } from "node:path";
+import { orderTranslateDiagnostics } from "@lando/engine/planner/home-expectations";
 import {
   detectConfigTranslators,
   resolveConfigTranslators,
   runConfigTranslator,
 } from "@lando/landofile/config-translate";
-import { findDiscoveredLandofilePath, withConsistentRootRead } from "@lando/landofile/service";
+import { findDiscoveredLandofilePath } from "@lando/landofile/service";
 import type { BatchOptions } from "@lando/managed-file/batch";
-import { mapFailures } from "@lando/sdk/command-result";
 import {
   type ConfigError,
   ConfigTranslateError,
@@ -21,7 +21,6 @@ import {
 } from "@lando/sdk/errors";
 import {
   type ConfigTranslateDiagnostic,
-  type ConfigTranslateLayerFragment,
   type ConfigTranslateResult,
   ConfigTranslateSourceId,
 } from "@lando/sdk/schema";
@@ -29,39 +28,27 @@ import { ConfigTranslatorRegistry, type ConfigTranslatorShape } from "@lando/sdk
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { invocationSnapshotBoundary } from "./app-config-migrate-write.ts";
-import {
-  buildDocumentSetShape,
-  orderSourcePaths,
-  readLando4Layers,
-} from "./app-config-translate-document-set.ts";
+import { buildDocumentSetShape, readLando4Layers } from "./app-config-translate-document-set.ts";
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
 import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
 import { maskOutputLayouts } from "./app-config-translate-layout.ts";
-import { settleLeftAloneFiles } from "./app-config-translate-left-alone.ts";
+import { lintTranslation } from "./app-config-translate-lint.ts";
 import { reservedTranslatedNameDiagnostics } from "./app-config-translate-name.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
-import { readTranslateDocuments, rejectUnreadLandofiles } from "./app-config-translate-read.ts";
-import { resolveSecretsRedactor } from "./secrets-redactor";
-
-export { CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES } from "./app-config-translate-read.ts";
-
-import { orderTranslateDiagnostics } from "@lando/engine/planner/home-expectations";
+import { reviewPhpExtensions } from "./app-config-translate-php.ts";
+import { captureTranslateSources } from "./app-config-translate-read.ts";
 import { selectTranslator } from "./app-config-translate-selection.ts";
-import {
-  discoverSourceFiles,
-  parseSourceFilePath,
-  rejectUndiscoveredSources,
-} from "./app-config-translate-sources.ts";
 import { writeTranslateTargets } from "./app-config-translate-write.ts";
+import { resolveSecretsRedactor } from "./secrets-redactor";
 
 export type { AppConfigTranslateFormat, AppConfigTranslateResult } from "./app-config-translate-output.ts";
 export {
   AppConfigTranslateResultSchema,
   renderConfigTranslateResult,
 } from "./app-config-translate-output.ts";
+export { CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES } from "./app-config-translate-read.ts";
 
 export interface AppConfigTranslateOptions {
   readonly cwd?: string;
@@ -136,41 +123,29 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   }
 
   const appRoot = dirname(inputPath);
-  const explicit = yield* Effect.all((options.files ?? []).map(parseSourceFilePath));
-  const snapshotBoundary = yield* invocationSnapshotBoundary(options.privateFileAccess);
-  const documents = yield* withConsistentRootRead(
-    appRoot,
-    { readOnly: options.write !== true, snapshotBoundary },
-    () =>
-      Effect.gen(function* () {
-        const discovered = yield* discoverSourceFiles(appRoot);
-        yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
-        const paths = orderSourcePaths(discovered);
-        const read = yield* readTranslateDocuments(appRoot, paths, explicit);
-        yield* rejectUnreadLandofiles(appRoot, read);
-        return read;
-      }),
-  ).pipe(
-    mapFailures((cause) =>
-      cause._tag === "ConfigTranslateError"
-        ? cause
-        : new ConfigTranslateError({
-            message: `Translation ${cause.phase}/${cause.reason}: ${cause.path}`,
-            cause: cause.cause,
-            remediation: cause.remediation,
-          }),
-    ),
-  );
-  const files = documents.map((document) => String(document.sourceId));
-
+  const { from } = options;
+  const lando3Review =
+    options.detect !== true &&
+    (from === "lando3" || (from === undefined && resolved.some((translator) => translator.id === "lando3")));
+  const {
+    documents: captured,
+    composer,
+    explicit,
+    canonicalOnly,
+  } = yield* captureTranslateSources(appRoot, {
+    files: options.files ?? [],
+    readOnly: options.write !== true,
+    privateFileAccess: options.privateFileAccess,
+    composer: lando3Review ? (from ?? "auto") : "default",
+  });
   if (options.detect === true) {
     const matches = yield* detectConfigTranslators(resolved, {
-      documents,
+      documents: captured,
     });
     return {
       mode: "detect",
       inputPath,
-      files,
+      files: captured.map((document) => String(document.sourceId)),
       matches,
     };
   }
@@ -188,7 +163,17 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       }),
     );
 
-  const selected = yield* selectTranslator(resolved, options.from, documents);
+  // An unreadable Composer document is optional only for Lando 3, not for another detected translator.
+  const composerError = composer?._tag === "failed" ? composer.error : undefined;
+  const selected = yield* selectTranslator(resolved, from, captured).pipe(
+    Effect.catch((error) => Effect.fail(composerError ?? error)),
+  );
+  if (composerError !== undefined && selected.id !== "lando3") return yield* Effect.fail(composerError);
+  const documents =
+    selected.id === "lando3" && composer?._tag === "omit"
+      ? captured.filter((document) => document !== composer.document)
+      : captured;
+  const files = documents.map((document) => String(document.sourceId));
 
   const { fragments: currentLowerV4Fragments, unreadable } = yield* readLando4Layers({ appRoot, documents });
   const translate = Effect.fnUntraced(function* (selectedFiles: readonly string[] | undefined) {
@@ -205,52 +190,51 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   });
   const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
   const { encode } = target;
-  const encodeResult = (
-    { outputs, expectations }: ConfigTranslateResult,
-    lando4Layers: readonly ConfigTranslateLayerFragment[],
-  ) =>
+  const encodeResult = ({ outputs, expectations }: ConfigTranslateResult) =>
     encodeTranslateOutputs(
       { appRoot, inputPath },
       {
         outputs: options.write === true ? outputs : maskOutputLayouts(outputs, redactor),
-        currentLowerV4Fragments: lando4Layers,
+        currentLowerV4Fragments,
         unreadable,
         ...(expectations === undefined ? {} : { expectations }),
       },
       encode,
     );
-  const {
-    shape,
-    result: { outputs, diagnostics: frontendDiagnostics, deletions, ...frontend },
-  } =
-    explicit.length > 0
-      ? yield* translate(explicit.map(String))
-      : yield* settleLeftAloneFiles(yield* translate(undefined), {
-          appRoot,
-          documents,
-          lando4Layers: currentLowerV4Fragments,
-          unreadable,
-          translate,
-          encode: (result, lando4Layers) =>
-            encodeResult(result, lando4Layers).pipe(
-              Effect.map((encoded) => new Map(encoded.map(({ target }) => [target.layer, target.content]))),
-            ),
-        });
-  const encoded =
-    outputs.length === 0 || frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
-      ? []
-      : yield* encodeResult(
-          { outputs, diagnostics: frontendDiagnostics, deletions, ...frontend },
-          currentLowerV4Fragments,
-        );
-  if (encoded.length > 0)
+  const { shape, result } = yield* lintTranslation(
+    yield* translate(explicit.length > 0 ? explicit.map(String) : undefined),
+    {
+      appRoot,
+      documents,
+      lando4Layers: currentLowerV4Fragments,
+      unreadable,
+      plainCommand: `lando app:config:translate --from ${selected.id} --write`,
+      translate,
+      encode: (candidate) =>
+        encodeResult(candidate).pipe(
+          Effect.map((encoded) => new Map(encoded.map(({ target }) => [target.layer, target.content]))),
+        ),
+    },
+  );
+  const { outputs, diagnostics: frontendDiagnostics, deletions } = result;
+  const isBlocked = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported");
+  const encoded = outputs.length === 0 || isBlocked ? [] : yield* encodeResult(result);
+  if (!isBlocked && outputs.length + deletions.length > 0)
     yield* checkKeptIncludes({
       appRoot,
       documents,
       lando4Layers: currentLowerV4Fragments,
       converted: new Map(encoded.map(({ target }) => [target.layer, target.content])),
+      deletions,
     });
-  const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
+  const reviewedDiagnostics =
+    selected.id === "lando3"
+      ? reviewPhpExtensions(frontendDiagnostics, {
+          composer: composer?._tag === "regular" ? composer.document : undefined,
+          allowAppend: canonicalOnly && targetId === "lando4",
+        })
+      : frontendDiagnostics;
+  const encodingDiagnostics = [...reviewedDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
   const nameDiagnostics = yield* reservedTranslatedNameDiagnostics(appRoot, { outputs, deletions });
   // Reading a TypeScript Landofile runs it, which conversion never does. One below the outputs is refused.

@@ -14,7 +14,7 @@ cd statamic-demo
 lando start
 ```
 
-`--answer=database=sqlite` matches the `DB_CONNECTION=sqlite` line in Statamic's `.env.example` and leaves the MariaDB service out. `--yes` keeps PHP 8.4. Statamic 6 needs PHP 8.3 or newer, so don't pass `--answer=php=8.1` or `--answer=php=8.2`. Keep the `recipe:` block in `.lando.yml`, because the `appserver` type and webroot read their values from it.
+`--answer=database=sqlite` matches the `DB_CONNECTION=sqlite` line in Statamic's `.env.example` and leaves the MariaDB service out. `--yes` keeps PHP 8.5. Statamic 6 needs PHP 8.3 or newer, so don't pass `--answer=php=8.1` or `--answer=php=8.2`. Keep the `recipe:` block in `.lando.yml`, because the `appserver` type and webroot read their values from it.
 
 ## Install Statamic
 
@@ -87,7 +87,7 @@ Open the URL `lando info` prints, then add `/cp` and sign in with an account fro
     </Step>
     <Step name="confirm-config">
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb)(?=[\\s\\S]*\"DB_CONNECTION\":\\s*\"sqlite\")(?=[\\s\\S]*\"type\":\\s*\"php:8\\.4\")(?=[\\s\\S]*\"webroot\":\\s*\"public\")(?=[\\s\\S]*\"artisan\":\\s*\\{)" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb)(?=[\\s\\S]*\"DB_CONNECTION\":\\s*\"sqlite\")(?=[\\s\\S]*\"type\":\\s*\"php:8\\.5\")(?=[\\s\\S]*\"webroot\":\\s*\"public\")(?=[\\s\\S]*\"artisan\":\\s*\\{)" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

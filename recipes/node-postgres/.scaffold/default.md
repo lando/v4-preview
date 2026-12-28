@@ -1,19 +1,21 @@
 # Node + Postgres
 
-Create and run a minimal Node.js HTTP server with PostgreSQL. This recipe
-includes the server files and has no options beyond the app name.
+Create and run a minimal Node.js HTTP server alongside PostgreSQL.
 
-Before you begin, install Lando and complete provider setup. For a new app,
-run the initialization command from the directory that will contain it. If this
-README is already in a generated app, skip the `lando init` and `cd` lines below. Run
-the remaining app commands from that directory.
+Install Lando, then run these commands from the parent directory for your new app.
+The create command writes the starter files before you need a container provider.
+Complete `lando setup` before running `lando start`. If you already have the
+generated files, start with `lando start` in the app directory.
 
 ```sh
-lando init --recipe node-postgres --name=my-node-pg --yes
+lando create node-postgres my-node-pg --yes
 cd my-node-pg
 lando start
 lando info
 ```
+
+For an existing project with a `server.js` entry point, run
+`lando init . --recipe node-postgres --yes` from its root.
 
 Open the `web` URL from `lando info` in your browser to see the welcome page.
 By default, `curl` gets `Hello from Lando` in plain text at the same URL.
@@ -45,27 +47,3 @@ install downloads your dependencies, so it does. See
 [Use your project's package manager](https://lando.github.io/v4-preview/guides/services/node/#use-your-projects-package-manager).
 
 To remove containers and networks but keep named data volumes, run `lando destroy --keep-data`. Without `--keep-data`, Lando deletes those volumes, including any databases stored there. See [Keep data across stop, restart, and destroy](https://lando.github.io/v4-preview/guides/tutorial/app-lifecycle/#keep-data-across-stop-restart-and-destroy).
-
-## 1. scaffold
-
-```bash
-lando init --recipe node-postgres --name=my-node-pg --yes
-```
-
-## 2. start
-
-```bash
-lando start
-```
-
-## 3. info
-
-```bash
-lando info
-```
-
-## Cleanup
-
-```bash
-lando destroy -y
-```

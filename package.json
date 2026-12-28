@@ -66,6 +66,7 @@
     "bench:dump-scan": "bun run scripts/bench-dump-scan.ts",
     "bench:opentui-startup": "bun run scripts/bench-opentui-startup.ts",
     "typecheck": "bun run scripts/heavy-command.ts typecheck -- bun check --no-script -b -i",
+    "typecheck:guides": "bun run scripts/typecheck-guides.ts",
     "typecheck:tsc": "bun run scripts/heavy-command.ts typecheck-tsc -- tsc -b --builders 1",
     "lint": "biome check . && bun lint --no-script -c scripts/async-assertions.oxlintrc.json",
     "audit": "bun audit --ignore=GHSA-ch52-4w7c-c8xp",

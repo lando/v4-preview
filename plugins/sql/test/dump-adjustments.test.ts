@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
-import { adjustDumpStream, makeMysqlDumpAdjuster } from "../src/dump-adjustments.ts";
+import { makeMysqlDumpAdjuster } from "../src/dump-adjustments.ts";
 import { load } from "./support/load-dump.ts";
 import { MARIADB_10_11, MYSQL_8_4 } from "./support/mysql-servers.ts";
 
@@ -182,19 +182,6 @@ describe("MySQL dump adjustments", () => {
       expect(insertRows(new TextDecoder().decode(output))).toEqual(insertRows(input));
     },
   );
-
-  test("emits adjusted bytes from both transform and flush", async () => {
-    const stream = new ReadableStream<Uint8Array>({
-      start: (controller) => {
-        controller.enqueue(encode(`${SANDBOX_M}\r\nSELECT 1;\r\nCRE`));
-        controller.enqueue(encode("ATE DEFINER=a@b PROCEDURE p()"));
-        controller.close();
-      },
-    }).pipeThrough(adjustDumpStream(makeMysqlDumpAdjuster("mariadb")));
-    expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(
-      encode("SELECT 1;\r\nCREATE PROCEDURE p()"),
-    );
-  });
 });
 
 const NO_ESCAPES = "SET sql_mode='NO_BACKSLASH_ESCAPES';\n";

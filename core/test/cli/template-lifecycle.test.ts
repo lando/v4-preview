@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { EventError } from "@lando/sdk/errors";
 import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { observeTemplateAcquire } from "../../src/cli/templates/lifecycle";
@@ -60,4 +61,68 @@ test("cancellation settles an observed acquisition while pre-publication is stil
     { _tag: "pre-template-acquire", scope: "template", sourceKind: "git" },
     { _tag: "post-template-acquire", scope: "template", sourceKind: "git", outcome: "interrupted" },
   ]);
+});
+
+test("a post-acquire subscriber can block continuation after successful acquisition", async () => {
+  const events: LandoEvent[] = [];
+  const service = makeTestEventService(events);
+  const blocked = new EventError({
+    event: "post-template-acquire",
+    message: "Fixture subscriber stopped acquisition.",
+    remediation: "Retry without the fixture subscriber.",
+  });
+  const result = await Effect.runPromise(
+    observeTemplateAcquire("local", Effect.succeed("loaded")).pipe(
+      Effect.flip,
+      Effect.provideService(EventService, {
+        ...service,
+        publish: (event) =>
+          service
+            .publish(event)
+            .pipe(
+              Effect.andThen(event._tag === "post-template-acquire" ? Effect.fail(blocked) : Effect.void),
+            ),
+      }),
+    ),
+  );
+  expect(result).toBe(blocked);
+  expect(events.at(-1)).toMatchObject({ _tag: "post-template-acquire", outcome: "success" });
+});
+
+test("a pre-acquire veto skips loading and survives a failing settlement", async () => {
+  const events: LandoEvent[] = [];
+  const service = makeTestEventService(events);
+  let loaded = false;
+  const result = await Effect.runPromise(
+    observeTemplateAcquire(
+      "index",
+      Effect.sync(() => {
+        loaded = true;
+      }),
+    ).pipe(
+      Effect.flip,
+      Effect.provideService(EventService, {
+        ...service,
+        publish: (event) =>
+          service.publish(event).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new EventError({
+                  event: event._tag,
+                  message: "Fixture subscriber failed.",
+                  remediation: "Inspect the fixture subscriber.",
+                }),
+              ),
+            ),
+          ),
+      }),
+    ),
+  );
+  expect(loaded).toBe(false);
+  expect(result).toMatchObject({ _tag: "EventError", event: "pre-template-acquire" });
+  expect(events.at(-1)).toMatchObject({ _tag: "post-template-acquire", outcome: "failure" });
+});
+
+test("acquisition needs no event service", async () => {
+  expect(await Effect.runPromise(observeTemplateAcquire("local", Effect.succeed("loaded")))).toBe("loaded");
 });

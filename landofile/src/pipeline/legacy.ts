@@ -47,7 +47,16 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
 > {
   if (isDuplicateKeyFailure(error)) return yield* Effect.fail(error);
   const { appRoot, documents } = context;
-  const file = error._tag === "LandofileValidationError" ? error.file : error.filePath;
+  // A recipe written as a name says more than the first error, which can be in another file.
+  const recipeOrigin =
+    error._tag === "LandofileValidationError"
+      ? error.issues.find(({ path }) => path.length === 1 && path[0] === "recipe")?.source
+      : undefined;
+  const named =
+    recipeOrigin !== undefined && "file" in recipeOrigin
+      ? yield* fileNamingRecipe(documents.filter(({ file }) => file === recipeOrigin.file))
+      : undefined;
+  const file = named?.file ?? (error._tag === "LandofileValidationError" ? error.file : error.filePath);
   const layer = landofileLayerPaths(appRoot).find(({ yamlPath }) => yamlPath === file);
   if (layer === undefined) return yield* Effect.fail(error);
   const retained = documents.find((source) => source.file === file);
@@ -58,10 +67,10 @@ export const classifyLoadFailure = Effect.fnUntraced(function* (
     // Lando 3 joined these, so one file can name the recipe that another configures.
     const needsRecipe =
       Option.isSome(inspected) && inspected.value.hasConfig && inspected.value.signals.length === 0;
-    const named = needsRecipe ? yield* fileNamingRecipe(documents) : undefined;
-    return yield* named === undefined
+    const recipeLayer = needsRecipe ? yield* fileNamingRecipe(documents) : undefined;
+    return yield* recipeLayer === undefined
       ? legacyLoadFailure(error, content, { appRoot, sourceFile: file })
-      : legacyLoadFailure(error, named.content, { ...wholeApp, sourceFile: named.file });
+      : legacyLoadFailure(error, recipeLayer.content, { ...wholeApp, sourceFile: recipeLayer.file });
   }
   if (Option.isNone(inspected)) return yield* Effect.fail(error);
   const { signals, hasConfig } = inspected.value;

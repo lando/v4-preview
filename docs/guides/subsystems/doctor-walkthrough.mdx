@@ -26,6 +26,10 @@ The terminal report starts with the Lando version. When doctor checks a provider
 
 Below the header, doctor groups non-passing checks by section and lists skipped entries with their reasons under **Skipped**. Plain text marks each skipped entry `SKIPPED`. A `doctor-self` entry means doctor could not finish one of its own checks; it carries the probe, the reason, and the message. Every `doctor-self` entry stays visible, as do deprecation findings when requested. Passing checks, including a valid global config, stay out of the default report, whether you read it in a terminal or pipe it to a file.
 
+If a plugin command is missing, run `lando doctor --section provider --all` in the project. Under `plugin-catalog`, a name in your global `disablePlugins` list passes when Lando found and excluded the plugin. A warning means the name matched nothing in this catalog. Check the spelling and whether the plugin belongs to another project before removing the entry.
+
+If you see `plugin-catalog-truncated`, a catalog check had more than 100 diagnostics. Fix the reported issues and rerun doctor to see what remains. The `--all` flag shows passing checks too, but it cannot recover omitted diagnostics.
+
 Repeated findings from the same contributor with the same check name and status appear as one entry with a count and up to three identifying paths or IDs. Long resource lists show a few items and the number left out. Identical remediation appears once; when the remedies differ, the report gives the number of variants and any command they share. The next steps collect distinct commands, with at most one per check name. `doctor-self` entries are never combined, so each failure of doctor's own checks stays readable.
 
 To see every record, including passing checks, full context, provider capabilities, and every remediation variant:

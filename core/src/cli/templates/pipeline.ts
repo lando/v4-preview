@@ -11,11 +11,12 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { TemplatePolicyError, TemplateSourceError, TemplateTargetError } from "@lando/sdk/errors";
 import type { PromptAnswer, PromptMode, TemplateDescription, TemplatePlanResult } from "@lando/sdk/schema";
-import { InteractionService } from "@lando/sdk/services";
+import { InteractionService, Renderer } from "@lando/sdk/services";
 import { parseGitLocator } from "@lando/source-acquisition/locator";
 import type { TemplatePublicationSource, TemplatePublicationStepKind } from "@lando/telemetry/events";
-import { Effect, Option } from "effect";
+import { Effect, Fiber, Option } from "effect";
 import type { AuthoringKitSource } from "../../plugins/authoring-kit";
+import { CliInvocation } from "../../runtime/invocation-context";
 import { PluginGraphRefresh } from "../plugin-graph-refresh";
 import { TEMPLATE_CAPABILITIES, type TemplateCaller } from "./capabilities";
 import {
@@ -176,21 +177,52 @@ interface AcquireRequest {
   readonly cwd: string;
   readonly home: string;
   readonly describing: boolean;
+  readonly humanOutput?: boolean;
 }
+
+// Use only the validated index name. The source URL and subdirectory can contain sensitive data.
+const withAcquisitionNotice = Effect.fnUntraced(function* <A, E, R>(
+  located: Located,
+  humanOutput: boolean,
+  acquireSource: Effect.Effect<A, E, R>,
+) {
+  if (
+    !humanOutput ||
+    located.caller !== "native-cli" ||
+    located.location.kind !== "index" ||
+    (yield* CliInvocation).io.isTTY !== true
+  )
+    return yield* acquireSource;
+  const renderer = yield* Effect.serviceOption(Renderer);
+  if (Option.isNone(renderer) || renderer.value.id === "json") return yield* acquireSource;
+  const { name } = located.location;
+  const label = name.length <= 80 ? `index:${name}` : `index:${name.slice(0, 80)}…`;
+  const notice = yield* Effect.forkChild(
+    Effect.sleep("1 second").pipe(
+      Effect.andThen(() => renderer.value.message.info(`Fetching reviewed template ${label}...`)),
+      Effect.ignore,
+    ),
+  );
+  return yield* acquireSource.pipe(Effect.ensuring(Fiber.interrupt(notice)));
+});
 
 /** Acquire a located template, check the Lando version, and describe its questions for the caller. */
 export const acquire = Effect.fnUntraced(function* (
   located: Located,
-  { cwd, home, describing }: AcquireRequest,
+  { cwd, home, describing, humanOutput = false }: AcquireRequest,
 ) {
   const template = yield* observeTemplateAcquire(
     located.location.kind,
-    acquireTemplate(located.location, {
-      cwd,
-      home,
-      indexUrl: located.indexUrl,
-      caller: located.caller,
-    }),
+    withAcquisitionNotice(
+      located,
+      humanOutput,
+      acquireTemplate(located.location, {
+        cwd,
+        home,
+        indexUrl: located.indexUrl,
+        caller: located.caller,
+      }),
+    ),
   );
   const { requires } = template.source;
   const landoCompatibility =

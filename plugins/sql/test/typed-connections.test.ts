@@ -88,7 +88,7 @@ test("shares one scoped memo across count, version, readiness retries and import
     environmentResolver,
     exec: (service: string, command: readonly string[], env?: Readonly<Record<string, string>>) => {
       commands.push({ command, ...(env === undefined ? {} : { env }) });
-      if (initialCount && command.some((argument) => argument.includes("COUNT(*)"))) {
+      if (initialCount && command.some((argument) => argument.includes("pg_catalog.pg_class"))) {
         initialCount = false;
         return sqlResult({ exitCode: 0, stdout: "0", stderr: "" });
       }
@@ -130,7 +130,7 @@ test("uses one resolver session for source and target bindings during cross-app 
     ),
   );
   const transfer = harness.transfers()[0];
-  expect(transfer?.from).toMatchObject({ env: { PGPASSWORD: "shared-source-target" } });
+  expect(harness.reads()[0]).toMatchObject({ env: { PGPASSWORD: "shared-source-target" } });
   expect(transfer?.to).toMatchObject({ env: { PGPASSWORD: "shared-source-target" } });
   expect(values.sessions()).toBe(1);
   expect(values.reads).toEqual(["DATABASE"]);

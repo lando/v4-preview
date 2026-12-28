@@ -9,7 +9,6 @@ import {
   type AppIdentity,
   type AppRef,
   type CurrentExecutableAppPlan,
-  LANDO_HOST_EVENT_ENV,
   type LoadScopedLandofile,
   type ServicePlan,
   defaultRouteHostname,
@@ -38,6 +37,7 @@ import { PluginContributionGraph, loadedPluginImplementations } from "../plugins
 import { FileSyncPolicy, fileSyncOrdinaryReason } from "../plugins/file-sync-policy.ts";
 import type { ExposureInput } from "../project-approval/exposure-facts.ts";
 import { planExposureGate } from "../project-approval/plan-exposure.ts";
+import { skipHostEventsForInvocation } from "../runtime/host-event-marker.ts";
 import { applyPreparedAppFeatures } from "../services/app-feature.ts";
 import { appFeatureCacheInput } from "../services/app-feature-preparation.ts";
 import { validateServiceDependencies } from "../services/dependency-validation.ts";
@@ -328,7 +328,7 @@ function* assemblePlan(
   const hostEvents = AppDefaults.isExcludedFromUserAppDefaults(appName, appRoot, pathsService)
     ? undefined
     : globalConfig?.hostEvents;
-  const skipHostEvents = process.env[LANDO_HOST_EVENT_ENV] === "1";
+  const skipHostEvents = yield* skipHostEventsForInvocation;
   if (hostEvents !== undefined && !skipHostEvents)
     yield* checkHostEventsShell(hostEvents, pathsService?.configFile ?? "config.yml");
   const executableSites = yield* compilePlanInvocationSites({

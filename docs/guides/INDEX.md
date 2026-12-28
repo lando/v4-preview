@@ -5,10 +5,11 @@ The sections below group guides without a PRD or User Story; they exist as capab
 documentation plus executable tests.
 
 `Status` is `Shipped` when the guide file exists on disk and `Planned` when the owning
-story has no guide on disk. `bun run check:guide-coverage` validates that every row names
-a valid status and an existing guide, and that every guide named as a feature's home in
-`scripts/guides/home-guides.ts` has a row here. The map also drives guide drift and
-affected-test selection, and a row needs a scenario that exercises its sources.
+story has no guide on disk. `bun run check:guide-coverage` checks the status of each
+five-column row and verifies that shipped guides exist. Each documentation or template
+home guide in `scripts/guides/home-guides.ts` needs a row here. Recipe rows are
+informational. The map also drives guide drift and affected-test selection. Each
+home guide needs a scenario that exercises its sources.
 
 | PRD | User Story | Feature | Guide Path | Status |
 |---|---|---|---|---|
@@ -88,9 +89,6 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | Templates | #2507 | Create project files from a bundled, local or files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
 | Templates | #2510 | [Add a template to an existing project](./cli/create-project.mdx#add-a-template-to-an-existing-project) | `docs/guides/cli/create-project.mdx` | Shipped |
-| Templates | #2512 | [Create a Hugo site and add the Hugo recipe](../../templates/hugo/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
-| Templates | #2512 | [Add Redis to your app](../../templates/redis/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
-| Templates | #2512 | [Catch your app's mail with Mailpit](../../templates/mailpit/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -170,16 +168,29 @@ End-to-end tutorials that exercise several capabilities at once.
 | PRD | User Story | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | - | - | everyday app lifecycle (start / inspect / exec / restart / destroy) | `docs/guides/tutorial/app-lifecycle.mdx` | Shipped |
-| - | - | Node + Postgres app scaffolded from a recipe | `docs/guides/node-postgres.mdx` | Shipped |
+| - | - | Create and run a Node + Postgres app | `docs/guides/node-postgres.mdx` | Shipped |
 | - | - | port a Compose service block and remediate rejected keys | `docs/guides/config/compose-service-block.mdx` | Shipped |
 | - | - | share tooling fragments through `includes:` with `kind: tooling` | `docs/guides/tooling/tooling-includes.mdx` | Shipped |
+
+## Bundled template guides
+
+| Template | Issue | Feature | Guide Path | Status |
+|---|---|---|---|---|
+| `drupal-module` | #2512 | Create a Drupal module | [`templates/drupal-module/README.mdx`](../../templates/drupal-module/README.mdx) | Shipped |
+| `hugo` | #2512 | Create a Hugo site and add the Hugo recipe | [`templates/hugo/README.mdx`](../../templates/hugo/README.mdx) | Shipped |
+| `mailpit` | #2512 | Catch your app's mail with Mailpit | [`templates/mailpit/README.mdx`](../../templates/mailpit/README.mdx) | Shipped |
+| `mean` | #2512 | Create a MEAN project | [`templates/mean/README.mdx`](../../templates/mean/README.mdx) | Shipped |
+| `node-postgres` | #2512 | Create a Node + Postgres project | [`templates/node-postgres/README.mdx`](../../templates/node-postgres/README.mdx) | Shipped |
+| `plugin` | #2512 | Create a Lando plugin | [`templates/plugin/README.mdx`](../../templates/plugin/README.mdx) | Shipped |
+| `rails` | #2512 | Create a Rails project | [`templates/rails/README.mdx`](../../templates/rails/README.mdx) | Shipped |
+| `redis` | #2512 | Add Redis to your app | [`templates/redis/README.mdx`](../../templates/redis/README.mdx) | Shipped |
 
 ## Recipe stacks (executable recipe READMEs, no PRD mapping)
 
 Each bundled application-stack recipe ships an executable `recipes/<id>/README.mdx`
-guide that scaffolds the stack with `lando init --recipe <id>`, starts it, and tears
-it down. These run on the same `provider: test` scenario harness; their paths are
-outside `docs/guides/` so they are not gate-validated here.
+guide for configuring and running the stack. Guides use `lando create` when a
+bundled starter provides the new-project path and `lando init` to configure a
+project through its recipe.
 
 | Recipe | Stack | Guide Path | Status |
 |---|---|---|---|
@@ -371,3 +382,4 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
 | - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |
 | - | - | deploy PHP apps with Deployer v8, local sshd rehearsal, atomic releases, and rollback | `docs/guides/tooling/php-deployer.mdx` | Shipped |
+| - | - | Storybook in its own Node service beside a Next.js app, with its own route and a static build | `docs/guides/services/node-storybook.mdx` | Shipped |

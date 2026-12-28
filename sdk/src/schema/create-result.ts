@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
-import { PromptAnswer } from "./prompt.ts";
+import { PromptAnswer, PromptSpec } from "./prompt.ts";
 import { TemplateQuestion, TemplateSource, TemplateTarget } from "./template-source.ts";
 
 export const TemplateConsentVia = Schema.Literals([
@@ -97,6 +97,7 @@ const PlannedTemplateApproval = Schema.Union([
 const DescribedTemplateQuestion = TemplateQuestion.mapFields(
   (fields) => ({
     ...fields,
+    constraints: PromptSpec.fields.constraints,
     flag: Schema.optionalKey(
       Schema.String.annotate({
         description: "Effective command-line flag. Absent for reserved names and nested questions.",

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
-import { Effect } from "effect";
+import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import { ClaimCursor, isResidualDiagnostic } from "../src/claims.ts";
 import { lowerApi4Service } from "../src/lower-api4.ts";
 import { document, documentSet } from "./fixtures/fake-decomposers.ts";
@@ -75,6 +76,34 @@ test("reports authored unknown keys even when a later layer disables the service
       keyPath: ["services", "web", "typo"],
     }),
   ]);
+});
+
+test("removes the empty credential mapping left by native login when a database becomes Apache", async () => {
+  const base = document(".lando.yml", `lando: "^4"`);
+  const local = {
+    ...document(".lando.local.yml", "services: {web: {type: apache}}"),
+    layerId: "local" as const,
+  };
+  const fragment = { services: { web: { type: "mariadb:10.6", creds: {} } } };
+
+  const result = await Effect.runPromise(
+    makeTestTranslator().translate({
+      ...documentSet([base, local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: [{ layerId: "canonical", fragment }],
+    }),
+  );
+
+  const converted = result.outputs.map(({ fragment }) =>
+    Schema.encodeSync(LandofileAuthoringFragmentNative)(
+      Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment),
+    ),
+  );
+  const effective = mergeLandofiles([fragment, ...converted.filter(isPlainRecord)]);
+  expect(effective).toHaveProperty("services.web.type", "apache");
+  expect(effective).not.toHaveProperty("services.web.creds");
 });
 
 test.each([

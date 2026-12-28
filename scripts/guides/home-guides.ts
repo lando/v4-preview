@@ -40,7 +40,7 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * lifecycle-lock.ts, plan.ts, registry.ts, scanner.ts, service.ts, and
  * teardown-evidence.ts; the remaining plugins/service-lando/src/services/php-*.ts files;
  * logs-input.ts; the remaining plugins/proxy-traefik sources; plugins/ca-mkcert, plugins/renderer-lando,
- * plugins/ssh-agent, plugins/lando3, and plugins/notify-lando; the remaining
+ * plugins/ssh-agent, the remaining plugins/lando3 sources, and plugins/notify-lando; the remaining
  * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
@@ -288,12 +288,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "plugins/sql/src/actions.ts",
+      "plugins/sql/src/checked-execution.ts",
+      "plugins/sql/src/command-failure.ts",
       "plugins/sql/src/command-input.ts",
       "plugins/sql/src/command-paths.ts",
       "plugins/sql/src/command-runtime.ts",
       "plugins/sql/src/command-types.ts",
       "plugins/sql/src/compression.ts",
       "plugins/sql/src/confirmation-questions.ts",
+      "plugins/sql/src/dispatch.ts",
       "plugins/sql/src/dump-adjustments.ts",
       "plugins/sql/src/dump-completeness.ts",
       "plugins/sql/src/dump-file.ts",
@@ -304,12 +308,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/execute.ts",
       "plugins/sql/src/families.ts",
       "plugins/sql/src/mysql-collations.ts",
+      "plugins/sql/src/mysql-dump-defaults.ts",
       "plugins/sql/src/mysql-sql-modes.ts",
       "plugins/sql/src/mysql-statement-scanner.ts",
       "plugins/sql/src/mysql-statement-tokens.ts",
       "plugins/sql/src/packet-limit.ts",
+      "plugins/sql/src/seed-eligibility.ts",
       "plugins/sql/src/seed-source.ts",
+      "plugins/sql/src/seed-state.ts",
       "plugins/sql/src/seed.ts",
+      "plugins/sql/src/service-dump.ts",
       "plugins/sql/src/snapshot-source.ts",
       "plugins/sql/src/commands/export.ts",
       "plugins/sql/src/commands/import.ts",
@@ -599,6 +607,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "lando3-php-extensions",
+    guide: "docs/guides/landofile/convert-from-lando-3.mdx",
+    sources: [
+      "core/src/cli/commands/app-config-translate-diagnostics.ts",
+      "core/src/cli/commands/app-config-translate-php.ts",
+      "plugins/lando3/src/php-extension-review.ts",
+      "plugins/lando3/src/php-extension-selection.ts",
+      "plugins/lando3/src/recipe-layer-choices.ts",
+      "plugins/lando3/src/recipe-php-candidates.ts",
+    ],
+  },
+  {
     feature: "landofile-author-packages",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["landofile/src/author-modules.ts", "landofile/src/ts-loader.ts"],
@@ -864,10 +884,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/recipes/compiled-decomposer.ts",
       "core/src/recipes/compile-diagnostics.ts",
       "core/src/recipes/compiled-source.ts",
+      "core/src/recipes/prompts/constraints.ts",
       "core/src/recipes/support-files.ts",
       "core/src/recipes/acquire.ts",
       "sdk/src/schema/recipe-source-compiler.ts",
       "sdk/src/schema/recipe-source-layers.ts",
+      "sdk/src/schema/recipe-source-options.ts",
       "landofile/src/expression-source.ts",
       "landofile/src/serializer.ts",
     ],
@@ -1361,6 +1383,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-mean",
     guide: "templates/mean/README.mdx",
     sources: ["templates/mean/template.yml", "templates/mean/files/**"],
+  },
+  {
+    feature: "template-node-postgres",
+    guide: "templates/node-postgres/README.mdx",
+    sources: ["templates/node-postgres/template.yml"],
   },
   {
     feature: "template-plugin",

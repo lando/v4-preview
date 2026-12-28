@@ -79,6 +79,50 @@ services:
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "root-flow-mappings",
+    reason: "An empty mapping loads as an empty layer and a populated root map gets private repair advice",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const canonical = Bun.file(join(context.testDir, ".lando.yml"));
+        const local = join(context.testDir, ".lando.local.yml");
+        yield* Effect.promise(() => Bun.write(canonical, "name: shop\nservices: {web: {type: nginx}}\n"));
+        yield* Effect.promise(() => Bun.write(local, "{} # no overrides\n"));
+
+        const valid = yield* context.runCli("lando app:config:lint --format=json");
+        expect(valid.exitCode, valid.stdout).toBe(0);
+        expect(JSON.parse(valid.stdout).result).toMatchObject({ app: "shop", valid: true });
+
+        const privateValue = "authored-privacy-probe";
+        yield* Effect.promise(() => Bun.write(local, `{name: ${privateValue}}\n`));
+        const invalid = yield* context.runCli("lando app:config:lint --format=json");
+        expect(invalid.exitCode, invalid.stdout).toBe(1);
+        expect(invalid.stdout + invalid.stderr).not.toContain(privateValue);
+        expect(JSON.parse(invalid.stdout).result).toMatchObject({
+          valid: false,
+          violations: [
+            {
+              rule: "landofile.load",
+              reason: "LandofileParseError",
+              source: { file: local, layer: "local", path: [] },
+              line: 1,
+              column: 1,
+              message: "A populated YAML document root must use a block mapping.",
+              suggestion:
+                "Replace the outer braces and separating commas with one top-level key: value pair per line.",
+            },
+          ],
+        });
+
+        yield* Effect.promise(() => Bun.write(local, "name: shop\n"));
+        yield* Effect.promise(() => Bun.write(canonical, "{} # keep\n"));
+        const edit = yield* context.runCli("lando app:config set x-mode local --format=json");
+        expect(edit.exitCode, edit.stderr || edit.stdout).toBe(0);
+        expect(yield* Effect.promise(() => canonical.text())).toBe("x-mode: local # keep\n");
+      }),
+  },
+  {
     id: "edit-under-translated-null-item",
     reason: "Translation preserves nested edits that replace a null list item with a mapping",
     tags: ["landofile"],
@@ -581,6 +625,9 @@ variants:
           image: nginx:stable
           environment:
             - API_TOKEN=inactive-example-value
+        worker:
+          from: web
+          command: bin/jobs
   - config:
       services:
         web:
@@ -600,12 +647,22 @@ variants:
           result: { key: selected, affectedPaths: [selected] },
           warnings: [{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector: selected } }],
         });
+        const worker = yield* context.runCli(
+          "lando app:config set services.worker.command bin/queue --format=json",
+          { env: { TRY_NGINX: "0" } },
+        );
+        expect(worker.exitCode, worker.stdout).toBe(0);
+        expect(JSON.parse(worker.stdout)).toMatchObject({
+          result: { key: "variants[0].config.services.worker.command" },
+          warnings: [{ code: "LANDO_CONFIG_VARIANT_TARGET" }],
+        });
         for (const TRY_NGINX of ["0", "1"]) {
           const read = yield* context.runCli("lando app:config --format=json", { env: { TRY_NGINX } });
           expect(read.exitCode, read.stdout).toBe(0);
           const { landofile } = JSON.parse(read.stdout).result;
           expect(landofile).not.toHaveProperty("variants");
           expect(landofile.services.edge?.image).toBe(TRY_NGINX === "1" ? "nginx:mainline" : undefined);
+          expect(landofile.services.worker?.command).toBe(TRY_NGINX === "1" ? "bin/queue" : undefined);
         }
         for (const command of [
           "lando app:config --source raw",

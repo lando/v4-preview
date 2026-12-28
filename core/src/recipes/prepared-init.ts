@@ -21,6 +21,11 @@ import type {
   RecipeInitPreview,
 } from "./prepared-init-types.ts";
 import { snapshotRecipeInitData } from "./prepared-init-types.ts";
+import {
+  constraintReferencedOptions,
+  evaluatePromptConstraints,
+  excludedAnswerMessage,
+} from "./prompts/constraints.ts";
 import { parseSecretBindingField } from "./secret-binding-field.ts";
 import { planRecipeSupportFiles, renderRecipeSupportFiles } from "./support-files";
 
@@ -90,9 +95,60 @@ export const prepareRecipeInit = Effect.fn("RecipeInit.prepare")(function* (
   const presentTypes = Object.fromEntries(
     Object.entries(snapshot.optionTypes).filter(([name]) => !missing.includes(name)),
   );
-  const answers = yield* Effect.fromResult(
+  const rawAnswers = yield* Effect.fromResult(
     validateOptionValues(presentTypes, snapshot.defaults, supplied),
   ).pipe(mapFailures(() => blocked("validate")));
+  const answers: Record<string, (typeof rawAnswers)[string]> = { ...rawAnswers };
+  const promptNames = new Set((manifest.prompts ?? []).map(({ name }) => name));
+  const missingSet = new Set(missing);
+  const unresolved = new Set(missing);
+  const resolved: Record<string, (typeof rawAnswers)[string]> = Object.fromEntries(
+    Object.entries(rawAnswers).filter(([name]) => !promptNames.has(name)),
+  );
+  for (const prompt of manifest.prompts ?? []) {
+    if (prompt.constraints !== undefined && prompt.constraints.length > 0 && unresolved.size > 0) {
+      let waitsOnUnresolved = false;
+      for (const referenced of constraintReferencedOptions(prompt)) {
+        if (unresolved.has(referenced)) {
+          waitsOnUnresolved = true;
+          break;
+        }
+      }
+      if (waitsOnUnresolved) {
+        unresolved.add(prompt.name);
+        continue;
+      }
+    }
+    const evaluated = evaluatePromptConstraints(prompt, resolved);
+    if (evaluated.kind === "empty" || evaluated.kind === "invalid") {
+      return yield* Effect.fail(blocked("validate"));
+    }
+    if (!Object.hasOwn(answers, prompt.name)) continue;
+    const current = answers[prompt.name];
+    if (current === undefined) continue;
+    const violation = excludedAnswerMessage(current, evaluated.excluded);
+    if (violation === undefined) {
+      resolved[prompt.name] = current;
+      continue;
+    }
+    if (Object.hasOwn(supplied, prompt.name)) return yield* Effect.fail(blocked("validate"));
+    const promoted = evaluated.prompt.default;
+    const descriptor = presentTypes[prompt.name];
+    if (promoted === undefined) {
+      delete answers[prompt.name];
+      if (descriptor === undefined || !optionValueMatchesDescriptor(descriptor, undefined)) {
+        missing.push(prompt.name);
+        missingSet.add(prompt.name);
+        unresolved.add(prompt.name);
+      }
+      continue;
+    }
+    if (descriptor !== undefined && !optionValueMatchesDescriptor(descriptor, promoted)) {
+      return yield* Effect.fail(blocked("validate"));
+    }
+    answers[prompt.name] = promoted;
+    resolved[prompt.name] = promoted;
+  }
   const existingPaths = (paths: readonly string[]) =>
     Effect.tryPromise({
       try: async () =>

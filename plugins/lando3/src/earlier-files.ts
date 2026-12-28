@@ -7,8 +7,9 @@
  */
 import { typeId } from "./catalog.ts";
 import { LANDO3_DEFAULT_PORT } from "./lower-listen-port.ts";
-import { type V4Wire, asList, definesService, isRecipeExpression, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService, isRecipeExpression } from "./lowering-contract.ts";
 import { type Report, list } from "./lowering-report.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
 
 /** The tasks and events that run in a service. */
@@ -50,6 +51,7 @@ export const reviewEarlierFiles = ({
   established,
   frontends,
   services,
+  removed,
   isRecipeName,
   isWritten,
   newName,
@@ -64,18 +66,20 @@ export const reviewEarlierFiles = ({
   readonly frontends: readonly string[];
   /** What the converted file writes about each service. */
   readonly services: ReadonlyMap<string, V4Wire>;
+  readonly removed: ReadonlySet<string>;
   readonly isRecipeName: (name: string) => boolean;
   readonly isWritten: (path: readonly string[]) => boolean;
   readonly newName: (legacy: string) => string;
   readonly report: Report;
 }): void => {
   if (established === undefined) return;
+  const surviving = new Map(established.services);
+  for (const [name, patch] of services) surviving.set(name, { ...surviving.get(name), ...patch });
+  for (const name of removed) surviving.delete(name);
   const frontendsOf = (name: string) =>
-    [...new Set([...established.services, ...services])].flatMap(([service, { backend }]) =>
-      backend === name ? [service] : [],
-    );
+    [...surviving].flatMap(([service, { backend }]) => (backend === name ? [service] : []));
   const adminsOf = () =>
-    [...established.services, ...services].flatMap(([service, { type }]) =>
+    [...surviving].flatMap(([service, { type }]) =>
       typeId(type) === "phpmyadmin" ? [`services.${service}`] : [],
     );
   const unique = (names: readonly string[]) => list([...new Set(names)]);

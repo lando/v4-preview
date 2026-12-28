@@ -1,6 +1,6 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
-import { translateComposerVersion } from "./composer-version.ts";
+import { incompatibleComposerPin, translateComposerVersion } from "./composer-version.ts";
 import { lowerXdebugObject, unknownXdebugModes, xdebugMode } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
@@ -9,6 +9,7 @@ import {
   asStringArray,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
+import { mapping, recipeValue } from "./recipe-layer-choices.ts";
 import {
   droppedServiceKey,
   generatedService,
@@ -91,18 +92,30 @@ export const lowerPhpOptions = (
 
   if (Object.hasOwn(service, "webroot")) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
 
+  const composerFacts = ctx.serviceFacts.php?.composer;
+  const inherited = mapping(ctx.inherited?.composer).version ?? ctx.inherited?.composer;
+  const pin = recipeValue(inherited, ctx.recipeOptions ?? {});
+  const fallback =
+    !Object.hasOwn(service, "composer_version") &&
+    typeof service.type === "string" &&
+    ctx.inherited?.type !== `php:${phpVersion}`
+      ? incompatibleComposerPin(pin, phpVersion, composerFacts)
+      : undefined;
   const composer = Object.hasOwn(service, "composer_version")
-    ? translateComposerVersion(service.composer_version, ctx.serviceFacts.php?.composer, {
+    ? translateComposerVersion(service.composer_version, composerFacts, {
         phpVersion,
         key: `services.${ctx.serviceName}.composer.version`,
       })
-    : undefined;
+    : fallback;
   if (composer?.diagnostic !== undefined) {
     diagnostics.push(
       serviceDiagnostic(composer.diagnostic.kind, {
         ctx,
-        relative: ["composer_version"],
-        message: composer.diagnostic.message,
+        relative: [fallback === undefined ? "composer_version" : "type"],
+        message:
+          fallback === undefined || pin === inherited
+            ? composer.diagnostic.message
+            : `${composer.diagnostic.message} services.${ctx.serviceName}.composer has it now, not recipe.options.composer.`,
         remediation: composer.diagnostic.remediation,
       }),
     );

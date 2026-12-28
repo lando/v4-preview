@@ -6,6 +6,7 @@
  * legacy document here, under what the author wrote, and convert like any other setting. The merged
  * values keep their authored locations, so diagnostics point at `config`.
  */
+import { posix } from "node:path";
 import { landofileLayerRank } from "@lando/sdk/landofile";
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { isServer } from "./catalog.ts";
@@ -15,11 +16,13 @@ import { recipeSetting } from "./diagnostics.ts";
 import type { LegacyPrefixView } from "./effective-views.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { type AppRecipe, LANDO3_RECIPES, UNKNOWN_LAMP } from "./lando3-defaults.ts";
+import { equal } from "./layer-delta-values.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
-import { type V4Wire, hasOwnImage, mapping } from "./lowering-contract.ts";
+import { type V4Wire, hasOwnImage } from "./lowering-contract.ts";
 import type { SourceMoves } from "./output-layout.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
 import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
 
@@ -423,10 +426,15 @@ const RECIPE_NOTES: Readonly<Record<string, readonly RecipeNote[]>> = {
   ],
 };
 
+interface EstablishedSettings {
+  readonly recipe: AppRecipe | undefined;
+  readonly settings: V4Wire;
+}
+
 /** Each view with the versions and the web root that its recipe's `config` left to Lando 3. */
 export const withLando3Versions = (
   folded: readonly LegacyPrefixView[],
-  below: { readonly recipe: AppRecipe | undefined; readonly settings: V4Wire },
+  below: EstablishedSettings,
   ports: Pick<Lando3TranslatorPorts, "recipeOptions" | "serviceFacts">,
 ): {
   readonly views: readonly LegacyPrefixView[];
@@ -615,17 +623,48 @@ export const configSettingOf =
       : undefined;
   };
 
+/** The PHP script these recipes give a task for. */
+const CONSOLES: Readonly<Record<string, { readonly task: string; readonly script: string }>> = {
+  laravel: { task: "artisan", script: "artisan" },
+  symfony: { task: "console", script: "bin/console" },
+};
+
+/** Lando 3 looked for the script beside the webroot. Lando 4 looks in the app root. */
+const consoleTask = (
+  { config }: LegacyPrefixView,
+  recipeId: string,
+  below: V4Wire,
+): MergedLegacyValue | undefined => {
+  const console = CONSOLES[recipeId];
+  const { webroot } = mapping(mergedToPlain(config));
+  const occurrence = occurrencesAt(config, ["webroot"]).at(-1);
+  if (console === undefined || typeof webroot !== "string" || occurrence === undefined) return undefined;
+  const { task, script } = console;
+  const commandFor = (root: string) => {
+    const folder = posix.resolve("/app", root, "..");
+    return `php ${posix.join(folder.startsWith("/app/") ? folder : "/app", script)}`;
+  };
+  const { cmd } = mapping(mapping(below.tooling)[task]);
+  if (cmd === undefined || equal(cmd, [":php-local", script])) {
+    if (commandFor(webroot) === `php /app/${script}`) return undefined;
+  } else if (cmd !== commandFor(String(mapping(mapping(below.recipe).options).webroot))) return undefined;
+  return mergeValue(
+    nested(["tooling", task, "service"], scalarAt("appserver", occurrence)),
+    nested(["tooling", task, "cmd"], scalarAt(commandFor(webroot), occurrence)),
+  );
+};
+
 /** Each view with its recipe's `config` settings merged under the sections the author wrote. */
 export const withConfigSettings = (
   folded: readonly LegacyPrefixView[],
-  established: AppRecipe | undefined,
+  below: EstablishedSettings,
   recipeOptions: Lando3TranslatorPorts["recipeOptions"],
 ): {
   readonly views: readonly LegacyPrefixView[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 } => {
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  const recipe = lastRecipe(folded, established);
+  const recipe = lastRecipe(folded, below.recipe);
   if (recipe === undefined) return { views: folded, diagnostics };
   const { recipeId, lando3Id } = recipe;
   const options = recipeOptions.get(recipeId)?.optionTypes ?? {};
@@ -634,9 +673,9 @@ export const withConfigSettings = (
       view.config === undefined ? undefined : settingsOf(view.config, { ...recipe, options }, diagnostics);
     const under = (above: LegacyPrefixView, added: MergedLegacyValue | undefined): LegacyPrefixView =>
       added === undefined ? above : { ...above, merged: withSettings(above.merged, added) };
-    const settled = under(view, settings);
+    const settled = under(under(view, consoleTask(view, recipeId, below.settings)), settings);
     // Over an app already on this recipe, its files hold all of this, whatever it is.
-    return lando3Id !== established?.lando3Id
+    return lando3Id !== below.recipe?.lando3Id
       ? under(settled, recipeDefaults(settled, lando3Id, diagnostics))
       : settled;
   });

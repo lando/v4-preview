@@ -6,8 +6,8 @@ import { requireDatabaseMount } from "./volume-target.ts";
 
 /**
  * Advisory checks before a seed reads its dump, so a refused seed of a large dump returns at once.
- * Reads state and counts tables only; any failed lookup defers to the authoritative check under
- * the volume lock, which repeats every check before it claims the volume.
+ * Any failed lookup defers to the authoritative check under the volume lock, which repeats
+ * every check before it claims the volume.
  */
 export const precheckSeedEligibility = Effect.fn("Sql.precheckSeedEligibility")(function* <R>(
   deps: Pick<SqlRecoveryDeps, "inspectVolume" | "initialization">,
@@ -15,7 +15,7 @@ export const precheckSeedEligibility = Effect.fn("Sql.precheckSeedEligibility")(
     readonly plan: SqlPlan;
     readonly service: SqlPlanService;
     readonly serviceName: string;
-    /** Table or collection count; fails when the database can't answer, as when it's stopped. */
+    /** Zero means empty; an inconclusive answer defers to the locked check. */
     readonly count: Effect.Effect<number | undefined, unknown, R>;
     readonly failedSeedResetTarget?: (store: string) => Effect.Effect<string | undefined>;
   },

@@ -80,7 +80,11 @@ export const projectLegacyTree = (input: {
         return resolve(target, [...stack, node.name], path);
       }
       case "scalar":
-        value = node.style === "plain" ? resolvePlainScalar(node.text) : node.text;
+        // An explicit tag receives text before implicit typing. A tag alone has no scalar.
+        value =
+          node.style === "plain" && (node.tag === undefined || node.text === "")
+            ? resolvePlainScalar(node.text)
+            : node.text;
         break;
       case "sequence":
         value = node.items.map((item, index) => resolve(item, stack, [...path, index]));

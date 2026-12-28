@@ -64,17 +64,19 @@ const bindsConflict = (attempt: HostAddress, listener: HostAddress): boolean => 
 };
 
 /**
- * Inodes of the `LISTEN` sockets in `/proc/net/tcp`-format tables that would refuse a bind to
- * `target`. A target address that is not an IP literal conflicts with nothing Lando can prove.
+ * Index conflicting listeners by inode so one process walk can identify several ports.
+ * A target address that is not an IP literal conflicts with nothing Lando can prove.
  */
-const conflictingListenInodes = (
-  tables: ReadonlyArray<string | undefined>,
-  target: ListenTarget,
-): ReadonlySet<string> => {
-  const attempt = parseHostAddress(target.address);
-  const inodes = new Set<string>();
-  if (attempt === undefined) return inodes;
-  const expectedPort = target.port.toString(16).toUpperCase().padStart(4, "0");
+export const listenPortsByInode = async (
+  walk: ProcWalk,
+  address: string,
+  ports: readonly number[],
+): Promise<ReadonlyMap<string, number>> => {
+  const attempt = parseHostAddress(address);
+  const inodes = new Map<string, number>();
+  if (attempt === undefined || ports.length === 0) return inodes;
+  const expected = new Map(ports.map((port) => [port.toString(16).toUpperCase().padStart(4, "0"), port]));
+  const tables = await Promise.all([walk.text("/proc/net/tcp"), walk.text("/proc/net/tcp6")]);
   for (const line of tables.flatMap((table) => table?.split(/\r?\n/u) ?? [])) {
     const fields = line.trim().split(/\s+/u);
     const local = fields[1];
@@ -82,9 +84,11 @@ const conflictingListenInodes = (
     const inode = fields[9];
     if (local === undefined || state !== TCP_LISTEN || inode === undefined || inode === "0") continue;
     const colon = local.lastIndexOf(":");
-    if (colon < 0 || local.slice(colon + 1).toUpperCase() !== expectedPort) continue;
+    if (colon < 0) continue;
+    const port = expected.get(local.slice(colon + 1).toUpperCase());
+    if (port === undefined) continue;
     const listener = procHostAddress(local.slice(0, colon));
-    if (listener !== undefined && bindsConflict(attempt, listener)) inodes.add(inode);
+    if (listener !== undefined && bindsConflict(attempt, listener)) inodes.set(inode, port);
   }
   return inodes;
 };
@@ -138,7 +142,4 @@ export const pastDeadline = (walk: ProcWalk, deadline: number): boolean =>
 
 /** Listening sockets in both TCP tables that would refuse a bind to `target`. */
 export const listenInodesFor = async (walk: ProcWalk, target: ListenTarget): Promise<ReadonlySet<string>> =>
-  conflictingListenInodes(
-    await Promise.all([walk.text("/proc/net/tcp"), walk.text("/proc/net/tcp6")]),
-    target,
-  );
+  new Set((await listenPortsByInode(walk, target.address, [target.port])).keys());

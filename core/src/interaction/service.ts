@@ -232,7 +232,7 @@ type InternalPromptBatchOptions = PromptBatchOptions & {
   readonly context?: CollectPromptsOptions["context"];
   /** Mark standalone confirmations as contextual so drivers that cannot paint inline decline them. */
   readonly contextualConfirm?: boolean;
-  readonly phpComposerCompat?: CollectPromptsOptions["phpComposerCompat"];
+  readonly initialResolved?: CollectPromptsOptions["initialResolved"];
   readonly reviewed?: ConfirmSpec["reviewed"];
 };
 
@@ -504,7 +504,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
     const header = internal?.header;
     const context = internal?.context;
     const contextualConfirm = internal?.contextualConfirm === true;
-    const phpComposerCompat = internal?.phpComposerCompat === true;
+    const initialResolved = internal?.initialResolved;
     const fromFile =
       answersFilePath === undefined
         ? {}
@@ -546,7 +546,7 @@ export const makeInteractionService = (deps: InteractionServiceDeps = {}): Inter
       ...(header === undefined ? {} : { header }),
       ...(context === undefined ? {} : { context }),
       ...(contextualConfirm ? { contextualConfirm: true } : {}),
-      ...(phpComposerCompat ? { phpComposerCompat: true } : {}),
+      ...(initialResolved === undefined ? {} : { initialResolved }),
       ...(driver === undefined ? {} : { interactiveDriver: driver }),
     };
     const canPaint =

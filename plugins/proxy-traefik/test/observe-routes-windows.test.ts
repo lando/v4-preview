@@ -83,3 +83,28 @@ test("does not acknowledge or restart a pending Windows generation during observ
   expect(evidence.observation).toEqual({ status: "unknown" });
   expect(fixture.mutations).toEqual([]);
 });
+
+test("preview accepts Windows fallback ports until the app excludes them", async () => {
+  const fixture = makeObserveFixture({ routers: {}, services: {} });
+  const paths = { ...fixture.paths, platform: "win32" as const };
+  fixture.files.set(defaultDomainFile(paths), "example.test");
+  fixture.files.set(
+    acquisitionStateFile(paths),
+    JSON.stringify({
+      mode: "fallback",
+      httpPort: 48081,
+      httpsPort: 48444,
+      fallbackReasons: { http: "occupied", https: "occupied" },
+      fingerprint: { bindAddress: "127.0.0.1", http: [80, 48081], https: [443, 48444] },
+    }),
+  );
+  const service = makeTraefikRouterService({ ...fixture.dependencies, paths });
+  const config = { defaultDomain: "example.test" };
+  const current = await Effect.runPromise(service.observeRoutes(app, [route], config));
+  expect(current.observation.status).toBe("missing");
+  const excluded = await Effect.runPromise(
+    service.observeRoutes(app, [route], { ...config, router: { httpFallbacks: [] } }),
+  );
+  expect(excluded.observation.status).toBe("unknown");
+  expect(fixture.mutations).toEqual([]);
+});

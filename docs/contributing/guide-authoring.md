@@ -242,13 +242,20 @@ the same matchers:
   [AppPlan schema reference](../reference/schemas/app-plan.mdx). This is a
   shape check only: it does not run the schema's transformations or the
   extra validation its decoder applies, so a value can pass this matcher and
-  still be rejected when Lando decodes it. A name that is not published does
-  not match, so the verification fails when the test runs.
+  still be rejected when Lando decodes it. An unpublished name fails guide lint for
+  command assertions and does not match at runtime for other targets.
 - `{ anyOf: [...] }` passes when any listed matcher passes.
 - `{ not: ... }` inverts one matcher.
 
 Those are the only operators. `exact`, `allOf`, and `oneOf` are rejected,
 and a partial object may not use any of those names as a key.
+
+A `<Verify command>` compares an object with two string fields, `stdout` and
+`stderr`. Match either or both, for example `expect={{ stdout: "ready" }}` or
+`expect={{ not: { stderr: { regex: "error" } } }}`. Apply `regex` to a stream. A
+stream schema checks the raw string without parsing JSON. Guide lint checks every
+branch, including nested `not` and `anyOf`. It rejects unknown keys such as
+`contains`, empty matcher objects, empty alternatives and invalid regex patterns.
 
 ## How a command runs
 
@@ -723,8 +730,10 @@ the in-process CLI. For the compiled CLI and a live provider, choose
 
 ## Register coverage
 
-A guide under `docs/guides/**` needs a `Shipped` row in
-[`docs/guides/INDEX.md`](../guides/INDEX.md). If the guide is a feature's
+Add a `Shipped` row to [`docs/guides/INDEX.md`](../guides/INDEX.md) for each
+guide under `docs/guides/**` and each bundled template README. In the
+[template table](../guides/INDEX.md#bundled-template-guides), use the template's
+own `templates/<id>/README.mdx` path. If the guide is a feature's
 home, it also needs an entry in
 [`scripts/guides/home-guides.ts`](../../scripts/guides/home-guides.ts):
 
@@ -750,8 +759,8 @@ bun run check:public-transcripts
 `check:guide-coverage` checks INDEX statuses and requires each `Shipped`
 guide to exist. The map must be nonempty. Each feature appears once, each
 source matches a Git-visible file, and no file has two owners. Every home
-guide must parse and contain an MDX scenario or a TypeScript case. Home guides under
-`docs/guides/` need an INDEX row; recipe READMEs do not.
+guide must parse and contain an MDX scenario or a TypeScript case. Recipe READMEs
+can serve as home guides without an INDEX row.
 
 ### Keep the home guide current
 

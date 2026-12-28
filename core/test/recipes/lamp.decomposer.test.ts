@@ -3,7 +3,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
-import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { DEFAULT_PHP_VERSION, createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
@@ -13,7 +13,7 @@ const {
   manifest,
 } = bundledRecipe("lamp");
 
-const defaults = { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." };
+const defaults = { php: DEFAULT_PHP_VERSION, database: "mariadb:11.4", composer: "2", webroot: "." };
 const alternatives = { php: "8.1", database: "mysql:8.0", composer: false, webroot: "/app/web" };
 const validInput: RecipeDecomposeInput = { producer: lampProducer, options: defaults, secrets: {} };
 const decomposer = lampDecomposer({

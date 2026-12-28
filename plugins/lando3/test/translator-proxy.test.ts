@@ -48,6 +48,47 @@ const route = (hostname: string, extra = {}) => ({ hostname, scheme: "both", ...
 const strip = (prefix: string) => ({ kind: "stripPrefix", prefix });
 
 describe("proxy lowering", () => {
+  test("does not add a recipe hostname to a standalone PHP command's routes", async () => {
+    const result = await translateFiles([
+      [
+        ".lando.yml",
+        `name: demo
+services: {appserver: {type: 'php:8.3', via: cli, command: 'php -S 0.0.0.0:8888'}}
+proxy: {appserver: ['my.demo:8888']}
+`,
+      ],
+    ]);
+    expect(routesOf(result.merged)).toEqual({ appserver: [route("my.demo", { endpoint: 8888 })] });
+  });
+
+  test("keeps different header settings of one legacy middleware", async () => {
+    const result = await translate(`{appserver: [{hostname: demo, middlewares: [
+      {name: branding, key: headers.customrequestheaders.X-One, value: first},
+      {name: branding, key: headers.customresponseheaders.X-Two, value: second}
+    ]}]}`);
+    expect(routesOf(result.merged)).toMatchObject({
+      appserver: [
+        route("demo", {
+          filters: [
+            { kind: "requestHeader", header: "X-One", value: "first" },
+            { kind: "responseHeader", header: "X-Two", value: "second" },
+          ],
+        }),
+      ],
+    });
+  });
+
+  test("gives every filter a name of its own, also when a middleware already has the longer name", async () => {
+    const result = await translate(`{appserver: [{hostname: demo, middlewares: [
+      {name: branding-responseHeader-X-Two, key: headers.customresponseheaders.X-One, value: first},
+      {name: branding, key: headers.customresponseheaders.X-Three, value: third},
+      {name: branding, key: headers.customresponseheaders.X-Two, value: second}
+    ]}]}`);
+    const [{ filters }] = (routesOf(result.merged) as { appserver: [{ filters: { name: string }[] }] })
+      .appserver;
+    expect(new Set(filters.map(({ name }) => name)).size).toBe(3);
+  });
+
   test("emits ordered objects when strings contain wildcards, ports and prefixes", async () => {
     // Given / When
     const result = await translate(
@@ -284,12 +325,12 @@ describe("proxy lowering", () => {
     expect(result.diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
   });
 
-  test("merges routes by hostname and middleware by name when higher layers override", async () => {
+  test("merges routes by hostname and middleware by name and key when higher layers override", async () => {
     // Given
     const base =
       "services: {appserver: {type: 'node:22'}}\nproxy:\n  appserver:\n    - hostname: demo:8080/api\n      middlewares:\n        - {name: change, key: headers.customrequestheaders.X-One, value: old}\n        - {name: keep, key: headers.customrequestheaders.X-Two, value: kept}\n    - stable.demo\n";
     const overlay =
-      "name: routes\nproxy:\n  appserver:\n    - hostname: demo\n      port: '8080'\n      pathname: api/\n      middlewares:\n        - {name: change, key: headers.customresponseheaders.X-New, value: new}\n        - {name: append, key: headers.customrequestheaders.X-Three, value: added}\n    - stable.demo\n    - added.demo\n";
+      "name: routes\nproxy:\n  appserver:\n    - hostname: demo\n      port: '8080'\n      pathname: api/\n      middlewares:\n        - {name: change, key: headers.customresponseheaders.X-New, value: new}\n        - {name: keep, key: headers.customrequestheaders.X-Two, value: newer}\n        - {name: append, key: headers.customrequestheaders.X-Three, value: added}\n    - stable.demo\n    - added.demo\n";
     // When
     const result = await translateFiles([
       [".lando.upstream.yml", base],
@@ -306,8 +347,9 @@ describe("proxy lowering", () => {
             pathPrefix: "/api",
             filters: [
               strip("/api"),
-              { kind: "responseHeader", name: "change", header: "X-New", value: "new" },
-              { kind: "requestHeader", name: "keep", header: "X-Two", value: "kept" },
+              { kind: "requestHeader", name: "change", header: "X-One", value: "old" },
+              { kind: "requestHeader", name: "keep", header: "X-Two", value: "newer" },
+              { kind: "responseHeader", name: "change-responseHeader-X-New", header: "X-New", value: "new" },
               { kind: "requestHeader", name: "append", header: "X-Three", value: "added" },
             ],
           }),

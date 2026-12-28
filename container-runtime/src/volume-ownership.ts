@@ -121,6 +121,16 @@ export const hasSharedCacheOwnership = (
   );
 };
 
+/** Diagnostic only. Docker records the provider in the selector without a separate provider label. */
+export const sharedCacheCreator = (labels: Readonly<Record<string, string>>): string | undefined => {
+  const provider = labels["dev.lando.provider"] ?? labels[VOLUME_SELECTOR_LABEL]?.split(":", 1)[0];
+  return provider &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider) &&
+    hasSharedCacheOwnership(labels, provider)
+    ? provider
+    : undefined;
+};
+
 export const coherentVolumeOwnership = (
   labels: Readonly<Record<string, string>>,
   providerId: string,

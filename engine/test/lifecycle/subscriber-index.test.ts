@@ -123,6 +123,8 @@ describe("symbolic subscriber index", () => {
       "cli-meta:missing-run",
       "cli-apps:missing-run",
       "cli-example:missing-run",
+      "pre-bun-self-exec",
+      "post-bun-self-exec",
       "invented-event",
     ];
 

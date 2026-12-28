@@ -155,7 +155,7 @@ describe("tooling", () => {
       php: false,
     });
     expect(summary(result)).toEqual([
-      "generated tooling.git.cmd",
+      "generated tooling.git",
       "generated tooling.git",
       "generated tooling.drush",
       "needs-review tooling.test.cmd",
@@ -290,6 +290,36 @@ describe("tooling", () => {
       "dropped tooling.deploy.options.api-token.interactive.default",
       "needs-review tooling.deploy.options.count.interactive.type",
       "generated tooling.deploy.options.plain.interactive",
+    ]);
+  });
+
+  test("drops the default and choices of an input that Lando 4 protects for its name", async () => {
+    const result = await translate(
+      [
+        "tooling:",
+        "  ask [secret]:",
+        "    service: web",
+        "    cmd: ask",
+        "    options:",
+        "      password: {default: hunter2}",
+        "      api-key: {choices: [a, b]}",
+        "      token: {boolean: true, default: false, interactive: {type: confirm, message: Use it?, default: true}}",
+        "    positionals: {secret: {default: hunter2}}",
+      ].join("\n"),
+    );
+    expect(fragment(result).tooling).toMatchObject({
+      ask: {
+        flags: { password: {}, "api-key": {}, token: { boolean: true, prompt: { message: "Use it?" } } },
+        args: { secret: { order: 0 } },
+      },
+    });
+    expect(JSON.stringify(fragment(result))).not.toMatch(/hunter2|default|choices/u);
+    expect(summary(result).filter((line) => !line.startsWith("needs-review"))).toEqual([
+      "dropped tooling.ask [secret].options.password.default",
+      "dropped tooling.ask [secret].options.api-key.choices",
+      "dropped tooling.ask [secret].options.token.default",
+      "dropped tooling.ask [secret].options.token.interactive.default",
+      "dropped tooling.ask [secret].positionals.secret.default",
     ]);
   });
 

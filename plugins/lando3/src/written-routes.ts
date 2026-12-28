@@ -1,7 +1,8 @@
 import { isLandofileOverride, isLandofileReset, override, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
 import { addressesOf } from "./frontend-move.ts";
-import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 /** Either part of the list, once this file wrote its part. */
 const settled = (written: unknown, held: unknown): readonly unknown[] => {

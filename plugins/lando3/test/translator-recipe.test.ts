@@ -3,7 +3,7 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { LandofileAuthoringFragment, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
-import { mapping } from "../src/lowering-contract.ts";
+import { mapping } from "../src/recipe-layer-choices.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
 import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
@@ -34,6 +34,37 @@ const setup = (nested = false) => {
     }),
   };
 };
+
+test.each([
+  ["laravel", "artisan", "php /app/site/artisan", [":php-local", "artisan"]],
+  ["symfony", "console", "php /app/site/bin/console", [":php-local", "bin/console"]],
+] as const)("keeps the %s command beside the webroot's parent", async (recipe, task, command, normal) => {
+  const fake = fakeDecomposers(false, false, undefined, [recipe]);
+  const snapshot = fake.recipeOptions.get("lamp");
+  if (snapshot === undefined) throw new Error("Expected PHP recipe options");
+  const translator = makeLando3ConfigTranslator({
+    decomposers: fake.decomposers,
+    recipeOptions: new Map([[recipe, snapshot]]),
+  });
+  const check = async (config: string, override = "") => {
+    const result = await Effect.runPromise(
+      translator.translate(
+        documentSet([
+          document(".lando.dist.yml", `config: {webroot: ${config}}\n`),
+          document(".lando.yml", `recipe: ${recipe}\n${override}`),
+        ]),
+      ),
+    );
+    return mergeLandofiles(result.outputs.map(({ fragment }) => asRecord(fragment)));
+  };
+  expect(await check("site/public")).toHaveProperty(`tooling.${task}.cmd`, command);
+  expect(await check("public")).toHaveProperty(`tooling.${task}.cmd`, normal);
+  expect(await check("site/public", `tooling: {${task}: {cmd: 'echo custom'}}`)).toHaveProperty(
+    `tooling.${task}.cmd`,
+    "echo custom",
+  );
+});
+
 /** The recipe over the database Lando 3 ran, which the fake recipe doesn't define. */
 const wordpressApp = (
   recipe: { readonly provenance: unknown; readonly fragment: unknown } | undefined,
@@ -55,7 +86,7 @@ const wordpressApp = (
   };
 };
 const versionsNote = expect.objectContaining({
-  message: expect.stringContaining("PHP 7.4 to 8.4 and MySQL 5.7 to 8.0"),
+  message: expect.stringContaining("PHP 7.4 to 8.5 and MySQL 5.7 to 8.0"),
 });
 const infoNote = expect.objectContaining({ message: expect.stringContaining("LANDO_INFO") });
 const loginNote = expect.objectContaining({
@@ -182,7 +213,7 @@ test("a later option change preserves complete provenance in the merged recipe",
     id: "wordpress",
     version: "1.0.0",
     producer: { recipeId: "wordpress", sourceKind: "bundled" },
-    options: { php: "8.4", redis: false },
+    options: { php: "8.5", redis: false },
   });
 });
 
@@ -298,6 +329,49 @@ test("reports config that has no recipe", async () => {
 
 /** Stands for the converted file whose fragment the request holds. */
 const LANDO4 = "recipe:\n  id: wordpress\n";
+
+test.each([
+  ["config: {php: '8.5'}\n", ["config", "php"]],
+  ["services: {appserver: {type: php}}\n", ["services", "appserver", "type"]],
+] as const)("single-layer conversion replaces an incompatible Composer pin for %s", async (yaml, keyPath) => {
+  const fake = fakeDecomposers(false, false, { type: "php:{{ recipe.php }}" });
+  const translator = makeLando3ConfigTranslator({ decomposers: fake.decomposers });
+  const { outputs } = await Effect.runPromise(
+    translator.translate(
+      documentSet([
+        document(
+          ".lando.yml",
+          "name: app\nrecipe: lamp\nconfig: {php: '8.3'}\nservices: {appserver: {composer_version: '2.7.7', composer: {vendor/tool: '^1'}}}\n",
+        ),
+      ]),
+    ),
+  );
+  const base = outputs[0]?.fragment;
+  expect(base).toHaveProperty("services.appserver.composer.version", "2.7.7");
+  if (base === undefined) throw new Error("expected canonical output");
+  const local = document(".lando.local.yml", yaml);
+  const result = await Effect.runPromise(
+    translator.translate({
+      ...documentSet([document(".lando.yml", "recipe:\n  id: lamp\n"), local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: [{ layerId: "canonical", fragment: base }],
+    }),
+  );
+  expect(result.outputs.map(({ targetLayer }) => targetLayer)).toEqual(["local"]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2");
+  expect(
+    mergeLandofiles([asRecord(base), ...result.outputs.map(({ fragment }) => asRecord(fragment))]),
+  ).toHaveProperty("services.appserver.composer", { version: "2", packages: { "vendor/tool": "^1" } });
+  const notes = result.diagnostics.filter(
+    ({ kind, message }) => kind === "needs-review" && message.includes("Composer"),
+  );
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({ sourceId: local.sourceId, keyPath });
+  expect(notes[0]?.message).toContain("2.7.7");
+  expect(notes[0]?.message).toContain("8.5");
+});
 
 test("single-layer conversion merges established deltas before applying a later option", async () => {
   const { fake, translator } = setup();

@@ -4,7 +4,7 @@ import {
   COMM_SCAN_BUDGET_MS,
   type ListenTarget,
   type ProcWalk,
-  listenInodesFor,
+  listenPortsByInode,
   pastDeadline,
   socketInodeOf,
   systemProcWalk,
@@ -22,32 +22,43 @@ const cmdlineFrom = (raw: string | undefined): string | undefined => {
   return cmdline.length === 0 ? undefined : cmdline;
 };
 
-const holderForSocketInodes = async (
-  inodes: ReadonlySet<string>,
+/** First visible listener per port, sharing one deadline and one walk of the process table. */
+export const identifyPortHolders = async (
+  address: string,
+  ports: readonly number[],
   walk: ProcWalk,
-  budgetMs: number,
-): Promise<PortHolder | undefined> => {
+  budgetMs: number = COMM_SCAN_BUDGET_MS,
+): Promise<ReadonlyMap<number, PortHolder>> => {
+  const holders = new Map<number, PortHolder>();
+  const inodes = await listenPortsByInode(walk, address, ports);
+  if (inodes.size === 0) return holders;
+  const listening = new Set(inodes.values());
   const deadline = (walk.now ?? Date.now)() + budgetMs;
   const pids = await walk.names("/proc");
-  if (pids === undefined) return undefined;
+  if (pids === undefined) return holders;
 
   for (const pid of pids) {
-    if (pastDeadline(walk, deadline)) return undefined;
+    if (pastDeadline(walk, deadline)) return holders;
     if (!/^\d+$/u.test(pid)) continue;
     const fds = await walk.names(`/proc/${pid}/fd`);
     if (fds === undefined) continue;
     for (const fd of fds) {
-      if (pastDeadline(walk, deadline)) return undefined;
+      if (pastDeadline(walk, deadline)) return holders;
       const inode = socketInodeOf(await walk.link(`/proc/${pid}/fd/${fd}`));
-      if (inode === undefined || !inodes.has(inode)) continue;
+      const port = inode === undefined ? undefined : inodes.get(inode);
+      if (port === undefined || holders.has(port)) continue;
       const comm = await walk.text(`/proc/${pid}/comm`);
       if (comm === undefined) continue;
-      const holder: PortHolder = { comm: comm.trim(), pid: Number(pid) };
       const cmdline = cmdlineFrom(await walk.text(`/proc/${pid}/cmdline`));
-      return cmdline === undefined ? holder : { ...holder, cmdline };
+      holders.set(port, {
+        comm: comm.trim(),
+        pid: Number(pid),
+        ...(cmdline === undefined ? {} : { cmdline }),
+      });
+      if (holders.size === listening.size) return holders;
     }
   }
-  return undefined;
+  return holders;
 };
 
 /** The process holding a listening socket that would refuse a bind to `target`. */
@@ -55,10 +66,8 @@ export const identifyAnyPortHolder = async (
   target: ListenTarget,
   walk: ProcWalk = systemProcWalk,
   budgetMs: number = COMM_SCAN_BUDGET_MS,
-): Promise<PortHolder | undefined> => {
-  const inodes = await listenInodesFor(walk, target);
-  return inodes.size === 0 ? undefined : holderForSocketInodes(inodes, walk, budgetMs);
-};
+): Promise<PortHolder | undefined> =>
+  (await identifyPortHolders(target.address, [target.port], walk, budgetMs)).get(target.port);
 
 export type PreferredHostPortHolderKind = "leftover-rootlessport" | "other-data-root-router";
 

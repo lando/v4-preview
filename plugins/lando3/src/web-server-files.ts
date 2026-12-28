@@ -3,7 +3,8 @@
  * of its own, so a file takes effect only where they still read it. Conversion does not see what is in the file.
  */
 import { serviceLeafCertificatePaths } from "@lando/sdk/certificates";
-import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 type WebServerKey = "server" | "vhosts";
 

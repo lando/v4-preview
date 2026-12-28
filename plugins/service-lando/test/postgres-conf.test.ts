@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceConfig, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { Schema } from "effect";
+import { postgresServiceType } from "../src/services/postgres.ts";
 import { planMysqlApp } from "./support/mysql-planner.ts";
 import { CHECKED_POSTGRES_LAUNCHER } from "./support/postgres-launcher.ts";
 import { refusedIssues } from "./support/refused-plan.ts";
@@ -19,6 +20,30 @@ const planDb = async (input: Readonly<Record<string, unknown>>): Promise<Service
 };
 
 const refusal = (input: Readonly<Record<string, unknown>>) => refusedIssues(planDb(input));
+
+describe("an inherited PostgreSQL image command during migration", () => {
+  test.each([
+    [
+      ["postgres", "-c", PRELOAD, "--cron.database-name=app"],
+      [PRELOAD, "cron.database_name=app"],
+    ],
+    [["-cwork_mem=8MB", "--help"], ["work_mem=8MB"]],
+    [["/bin/sh", "-c", "exec postgres -c work_mem=8MB -c port=$PORT # -c fake=yes"], ["work_mem=8MB"]],
+    [["/bin/sh", "-c", "postgres -c work_mem=8MB\necho -c fake=yes"], ["work_mem=8MB"]],
+    [["sh", "-c", "-c work_mem=8MB"], []],
+    [["sh", "-c", "exec docker-entrypoint.sh -c work_mem=8MB"], ["work_mem=8MB"]],
+    [["sh", "-c", "postgres -c work_mem=`printf 8MB`"], []],
+    [["postgres", "--", "-c", PRELOAD], []],
+    [["echo", "postgres", "-c", PRELOAD], []],
+    [["pg_ctl", "-c", PRELOAD], []],
+    [["postgres", "-c", "missing_assignment"], []],
+    [[], []],
+  ] as const)("reads only server settings from %j", (command, settings) => {
+    const migration = postgresServiceType.migrationForImageCommand?.(command);
+    expect(migration?.dump.command.slice(4) ?? []).toEqual([...settings]);
+    expect(migration?.load.command.slice(4) ?? []).toEqual([...settings]);
+  });
+});
 
 describe("postgres conf settings", () => {
   test("reach the server before the port and extraArgs", async () => {
@@ -57,6 +82,7 @@ describe("postgres conf settings", () => {
     [{}, []],
     [{ conf: { work_mem: "8MB" }, extraArgs: ["--shared-preload-libraries=b,c"] }, ["work_mem=8MB", PRELOAD]],
     [{ command: ["postgres", "-c", "Shared_Preload_Libraries=b,c"] }, [PRELOAD]],
+    [{ command: ["env", "LANG=C", "postgres", "-c", PRELOAD] }, [PRELOAD]],
     [{ command: ["-cshared_preload_libraries=b,c"] }, [PRELOAD]],
     [
       { command: "exec postgres -c 'log_line_prefix=%m ' -c port=$PORT -c shared_preload_libraries=b,c" },

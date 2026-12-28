@@ -22,7 +22,7 @@ test.each([
 
 test.each([
   ["", true, false],
-  [", certs: true", true, false],
+  [", certs: true", true, true],
   [", certs: false", false, false],
   [", certs: /tls/server.crt", true, true],
   [", certs: {cert: /tls/server.crt, key: /keys/server.key}", true, true],
@@ -46,7 +46,7 @@ test.each([
   ["persist", "true", "redis"],
   ["core", "search", "solr"],
   ["mailFrom", "[web]", "mailpit"],
-  ["hogfrom", "[web]", "mailhog"],
+  ["hogfrom", "[web]", "mailpit"],
   ["maxMessages", "100", "mailpit"],
   ["hosts", "[db]", "phpmyadmin"],
   ["backends", "[web]", "varnish"],

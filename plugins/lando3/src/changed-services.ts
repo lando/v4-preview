@@ -7,18 +7,19 @@
  * change with it, or Lando 4 refuses the whole app.
  */
 import { DATABASE_FAMILY_ENV_KEYS } from "@lando/sdk/database-creds";
-import { isMergeDirective, override, reset } from "@lando/sdk/landofile";
+import { isLandofileOverride, isMergeDirective, override, reset } from "@lando/sdk/landofile";
 import { CATALOG, isServer, typeId } from "./catalog.ts";
 import { isAppserverComposerTask } from "./composer-version.ts";
 import type { Lando3TranslatorPorts } from "./contract.ts";
-import { DEFAULT_HOSTNAME, addressesOf, followUrl, sharedAddress } from "./frontend-move.ts";
+import { DEFAULT_HOSTNAME, EXPRESSION, addressesOf, followUrl, sharedAddress } from "./frontend-move.ts";
 import { isMysql } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { LANDO3_DEFAULT_PORT, keptPort, lando3ReachedPort, numericPort } from "./lower-listen-port.ts";
 import { routedPorts, servedHttpPorts, sharedHttpPort, tcpListener } from "./lower-proxy.ts";
-import { type V4Wire, asList, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList } from "./lowering-contract.ts";
 import { type Report, list } from "./lowering-report.ts";
 import { withStartedBackend } from "./recipe-conflicts.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 type Tasks = Record<string, V4Wire | false>;
 
@@ -68,12 +69,11 @@ const LAUNCHERS: Readonly<Record<string, string>> = {
 
 const REFERENCE = /(?<![\w.])(?:services(?:\.([\w-]+)|\["([^"]+)"\])|service)\.(\w+)/gu;
 
-const textsOf = (value: unknown): readonly string[] =>
-  typeof value === "string"
-    ? value.includes("{{")
-      ? [value]
-      : []
-    : (Array.isArray(value) ? value : Object.values(mapping(value))).flatMap(textsOf);
+const expressionsIn = (value: unknown): readonly string[] => {
+  if (typeof value === "string") return value.match(EXPRESSION) ?? [];
+  if (isLandofileOverride(value)) return expressionsIn(value.value);
+  return (Array.isArray(value) ? value : Object.values(mapping(value))).flatMap(expressionsIn);
+};
 
 const launcherOf = (command: unknown): string | undefined => {
   const [head] = Array.isArray(command) ? command : String(command ?? "").split(/\s/u);
@@ -469,7 +469,7 @@ export const followChangedServices = (
   };
   /** The services that no longer have what the text reads. `self` is the one `service` means. */
   const lacks = (value: unknown, self = ""): readonly string[] =>
-    textsOf(value).flatMap((text) =>
+    expressionsIn(value).flatMap((text) =>
       [...text.matchAll(REFERENCE)].flatMap(([, plain, quoted, fact = ""]) => {
         const name = plain ?? quoted ?? self;
         const service = effective(name);

@@ -1,6 +1,7 @@
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import type {
   AppPlanBase,
+  ProxyConfig,
   RouteEvidence,
   ServiceContainerChange,
   ServiceState,
@@ -39,11 +40,14 @@ export type CollectedService = StartedService;
 export const serviceStateSummary = (row: ServiceAddressObservation): string =>
   `${row.name} (${row.state}${row.runtime?.parked === true ? ", parked" : ""})`;
 
-export const observePlanRoutes = Effect.fnUntraced(function* (plan: AppPlanBase) {
+export const observePlanRoutes = Effect.fnUntraced(function* (
+  plan: AppPlanBase,
+  previewConfig?: ProxyConfig,
+) {
   const router = yield* Effect.serviceOption(RouterService);
   return router._tag === "Some" && plan.routes.length > 0
     ? yield* router.value
-        .observeRoutes(routeOwnerFromPlan(plan), plan.routes)
+        .observeRoutes(routeOwnerFromPlan(plan), plan.routes, previewConfig)
         .pipe(Effect.catchTag("ProxyError", () => Effect.succeed(undefined)))
     : undefined;
 });

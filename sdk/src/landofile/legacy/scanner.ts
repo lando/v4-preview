@@ -16,18 +16,21 @@ export const isYamlBoundary = (char: string | undefined): boolean =>
   char === undefined || isYamlWhitespace(char);
 
 export class LegacyScanner {
-  offset = 0;
+  offset: number;
   aliasCount = 0;
   readonly anchors = new Map<string, LegacyNode>();
   readonly definedAnchors = new Set<string>();
-  private readonly starts = [0];
+  private readonly starts: number[];
 
   constructor(
     readonly content: string,
     readonly file: string,
     readonly limits: ResolvedLegacyLimits,
   ) {
-    for (let index = 0; index < content.length; index += 1) {
+    // Keep offsets in the original string, with column one after the stream marker.
+    this.offset = content.startsWith("\ufeff") ? 1 : 0;
+    this.starts = [this.offset];
+    for (let index = this.offset; index < content.length; index += 1) {
       if (content[index] === "\r") {
         if (content[index + 1] === "\n") index += 1;
         this.starts.push(index + 1);
@@ -47,7 +50,7 @@ export class LegacyScanner {
   get atDocumentMarker(): boolean {
     const previous = this.content[this.offset - 1];
     return (
-      (this.offset === 0 || previous === "\r" || previous === "\n") &&
+      (this.offset === this.starts[0] || previous === "\r" || previous === "\n") &&
       (this.content.startsWith("---", this.offset) || this.content.startsWith("...", this.offset)) &&
       isYamlBoundary(this.content[this.offset + 3])
     );

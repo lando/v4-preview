@@ -12,10 +12,13 @@ export const completeLando3CommitSet = (
   if (planned.length === 0 && isBlocked) return { outputs: [], deletions: [] };
 
   const outputs = [...planned];
-  for (const { layer, sourceId } of converted) {
+  for (const { layer, sourceId, hasComments } of converted) {
     const targetLayer = lando3TargetLayer(layer);
-    // Empty deltas still replace legacy bytes; the recipe file is removed instead.
-    if (layer !== "recipe" && !outputs.some((output) => output.targetLayer === targetLayer)) {
+    // An empty delta still replaces the Lando 3 file. The recipe file goes away, so it gets one only for its comments.
+    if (
+      (layer !== "recipe" || hasComments) &&
+      !outputs.some((output) => output.targetLayer === targetLayer)
+    ) {
       outputs.push({ targetLayer, fragment: {}, sourceIds: [sourceId] });
     }
   }
@@ -25,7 +28,9 @@ export const completeLando3CommitSet = (
       .filter(({ layer }) => layer === "recipe")
       .map(({ sourceId }) => ({
         sourceId,
-        reason: "Folded into .lando.dist.yml; the legacy recipe layer is no longer loaded.",
+        reason: outputs.some(({ targetLayer }) => targetLayer === "dist")
+          ? "Folded into .lando.dist.yml; the legacy recipe layer is no longer loaded."
+          : "The legacy recipe layer has no converted settings and is no longer loaded.",
       })),
   };
 };

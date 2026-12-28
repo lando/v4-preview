@@ -51,6 +51,7 @@ const declare = (target: MergeNode, rule: LayerMergeRule, path: ReadonlyArray<st
   if (
     previous !== undefined &&
     (previous.kind !== rule.kind ||
+      (previous.kind === "assignments" && rule.kind === "assignments" && previous.syntax !== rule.syntax) ||
       (previous.kind === "keyed" &&
         rule.kind === "keyed" &&
         (previous.identity !== rule.identity ||

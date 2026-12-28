@@ -13,7 +13,7 @@ const ctx: ServiceLoweringContext = {
   topLevel: { excludes: [], includes: [] },
 };
 
-type CredentialFinding = ["dropped" | "unsupported", Array<string | number>];
+type CredentialFinding = ["dropped" | "needs-review" | "unsupported", Array<string | number>];
 
 type CredentialCase = {
   readonly type: string;
@@ -94,10 +94,24 @@ describe("lowerCatalogCommon", () => {
     },
     {
       type: "redis:7",
-      creds: { password: 42 },
+      creds: { password: { nested: 42 } },
       emitted: undefined,
-      findings: [["unsupported", [...ctx.keyPath, "creds", "password"]]],
+      findings: [["dropped", [...ctx.keyPath, "creds", "password"]]],
     },
+    {
+      type: "mysql:8.0",
+      creds: { user: "app", password: 5566, database: null },
+      emitted: { user: "app", password: "5566" },
+      findings: [],
+    },
+    ...[null, ""].map(
+      (password): CredentialCase => ({
+        type: "mysql:8.0",
+        creds: { user: "app", password },
+        emitted: { user: "app", password: "lando" },
+        findings: [["needs-review", [...ctx.keyPath, "creds", "password"]]],
+      }),
+    ),
   ];
 
   test.each(credentialCases)(
@@ -131,7 +145,10 @@ describe("lowerCatalogCommon", () => {
       expect(result.patch).toEqual({ type: "tomcat:10", webroot: "webapps/ROOT" });
       expect(result.blocked).toBeUndefined();
       expect(result.diagnostics).toEqual([
-        expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "webroot"] }),
+        expect.objectContaining({
+          kind: "needs-review",
+          keyPath: [...ctx.keyPath, webroot === undefined ? "type" : "webroot"],
+        }),
       ]);
     },
   );
@@ -179,7 +196,7 @@ describe("lowerCatalogCommon", () => {
     },
     {
       name: "a malformed credential member keeps its diagnostic",
-      service: { type: "mysql:8.0", creds: { password: 42 } },
+      service: { type: "mysql:8.0", creds: { password: { nested: 42 } } },
       patch: { type: "mysql:8.0" },
       kinds: ["unsupported"],
     },

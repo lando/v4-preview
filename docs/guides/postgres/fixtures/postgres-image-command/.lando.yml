@@ -1,0 +1,4 @@
+name: postgres-image-command
+services:
+  db:
+    type: postgres:16

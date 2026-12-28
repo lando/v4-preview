@@ -1,7 +1,8 @@
 /** Settings a recipe or service type brings that the app's own services make Lando 4 refuse. */
 import { isLandofileOverride, isLandofileReset, isPlainRecord, override, reset } from "@lando/sdk/landofile";
 import { typeId } from "./catalog.ts";
-import { type V4Wire, asList, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, asList, definesService } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import { phpSettingsMount } from "./service-config-mount.ts";
 import { hasOwnApacheSite } from "./web-server-files.ts";
 

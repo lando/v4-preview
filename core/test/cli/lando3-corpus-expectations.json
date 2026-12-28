@@ -1536,12 +1536,6 @@
         {
           "sourceId": "mariadb/examples/custom/.lando.yml",
           "kind": "unsupported",
-          "keyPath": ["services", "customnopwd", "creds", "password"],
-          "message": "Credential member password must be literal text and cannot be converted."
-        },
-        {
-          "sourceId": "mariadb/examples/custom/.lando.yml",
-          "kind": "unsupported",
           "keyPath": ["services", "customimage", "type"],
           "message": "mariadb version custom is not available in Lando 4."
         }
@@ -1807,18 +1801,18 @@
   {
     "fixture": "mysql/examples/custom",
     "outcome": {
-      "stage": "unsupported",
-      "diagnostics": [
+      "stage": "lint",
+      "valid": false,
+      "violations": [
         {
-          "sourceId": "mysql/examples/custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "custom_no_password", "creds", "password"],
-          "message": "Credential member password must be literal text and cannot be converted."
+          "rule": "landofile.validation",
+          "path": ["services", "custom", "configFiles", "server"],
+          "message": "path my.cnf is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."
         }
       ]
     },
-    "category": "unsupported-diagnostics",
-    "reason": "Translation emitted the exact blocking diagnostics recorded here; lint is deliberately not attempted. Catalog-version rejections include known hand-copied catalog drift, not just genuine unavailable versions."
+    "category": "missing-external-context",
+    "reason": "The Landofile references a config file that is not part of the Landofile-only corpus. No missing file or include content is fabricated."
   },
   {
     "fixture": "nginx/examples/1.16",
@@ -3034,12 +3028,6 @@
           "kind": "unsupported",
           "keyPath": ["services", "cross", "type"],
           "message": "postgres version 14 is not available in Lando 4."
-        },
-        {
-          "sourceId": "postgres/examples/custom/.lando.yml",
-          "kind": "unsupported",
-          "keyPath": ["services", "blank_user", "creds", "user"],
-          "message": "Credential member user must be literal text and cannot be converted."
         }
       ]
     },

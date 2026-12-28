@@ -77,31 +77,37 @@ export const assessTranslateExpectations = Effect.fn("ConfigTranslate.assessExpe
   const services = isPlainRecord(context.services) ? context.services : {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const seen = new Set<string>();
-  for (const expectation of expectations) {
-    if (seen.has(expectation.service)) continue;
-    seen.add(expectation.service);
-    const raw = services[expectation.service];
-    const decoded = homeFields(raw, recipe);
+  for (const { service, sourceId, keyPath } of expectations) {
+    if (seen.has(service)) continue;
+    seen.add(service);
+    const authored = services[service];
+    // A derived service shares its ordinary parent's home intent and store.
+    const parent = isPlainRecord(authored) && typeof authored.from === "string" ? authored.from : undefined;
+    const homeOwner = parent ?? service;
+    const raw = services[homeOwner];
+    const invalidParent = parent !== undefined && (!isPlainRecord(raw) || raw.from !== undefined);
+    const decoded = invalidParent
+      ? Result.fail("the derived service has no ordinary parent")
+      : homeFields(raw, recipe);
     if (decoded === undefined) continue;
     const assessment =
       registry === undefined
         ? unresolved("the service catalog is unavailable")
         : Result.isFailure(decoded)
           ? unresolved(decoded.failure)
-          : yield* assessServiceHome(registry, expectation.service, decoded.success);
+          : yield* assessServiceHome(registry, homeOwner, decoded.success);
     const location = {
-      sourceId: expectation.sourceId,
-      keyPath: expectation.keyPath,
+      sourceId,
+      keyPath,
       kind: "needs-review" as const,
     };
-    const service = expectation.service;
-    const homeSetting = `services.${service}.home.path in the converted Landofile to the user's absolute home path`;
+    const homeSetting = `services.${homeOwner}.home.path in the converted Landofile to the user's absolute home path`;
     const backup = "Back up any files you need from the Lando 3 home before switching.";
     switch (assessment.kind) {
       case "persisted":
         break;
       case "not-persisted": {
-        const type = Result.isSuccess(decoded) ? (decoded.success.type ?? service) : service;
+        const type = Result.isSuccess(decoded) ? (decoded.success.type ?? homeOwner) : homeOwner;
         const reason =
           assessment.reason === "custom-image"
             ? "it uses a custom image"
@@ -120,7 +126,7 @@ export const assessTranslateExpectations = Effect.fn("ConfigTranslate.assessExpe
           ...location,
           message: `Lando 4 may not automatically keep files in the ${service} service's home directory across rebuilds: ${assessment.reason}.`,
           remediation:
-            raw === undefined
+            raw === undefined || invalidParent
               ? backup
               : `${backup} After lando start, check the home row in lando info. If the home isn't kept, set ${homeSetting}.`,
         });

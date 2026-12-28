@@ -138,3 +138,8 @@ describe("isServiceUrlInvocationPath", () => {
     expect(isServiceUrlInvocationPath(path)).toBe(admitted);
   });
 });
+
+test("classifies route facts below a long parsed pipeline", () => {
+  const ast = parse(`{{ services.web.url ${"| trim ".repeat(60000)} }}`);
+  expect(serviceUrlReads(ast).reads).toEqual([{ kind: "route", service: "web", fact: "url" }]);
+});

@@ -173,7 +173,7 @@ const ruleImplementation = (identity: Extract<LayerMergeRule, { kind: "keyed" }>
 /** Resolve a schema collection policy and its authored-value projection and identity. */
 export const resolveLayerMergeRule = (root: Schema.Top, path: ReadonlyArray<string | number> = []) => {
   const { rule: descriptor, replacesRecord } = layerMergeRuleAt(root, path);
-  return descriptor.kind === "replace"
+  return descriptor.kind !== "keyed"
     ? {
         descriptor,
         replacesRecord,

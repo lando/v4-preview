@@ -42,7 +42,7 @@ const PG_DUMP =
 
 const noPrivateAccess = { enforce: async () => undefined, verify: async () => undefined };
 
-type PrepareInput = Parameters<typeof prepareServiceDump>[1];
+type PrepareInput = Extract<Parameters<typeof prepareServiceDump>[1], { readonly file: string }>;
 
 describe("dump files", () => {
   let root = "";

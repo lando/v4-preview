@@ -70,8 +70,8 @@ describe("local service catalog", () => {
       configKeys: { database: "server" },
       lando3Default: "5.7",
     });
-    expect(LEGACY_TYPE_ALIASES).toEqual({ mongo: "mongodb" });
-    expect(Object.keys(CATALOG)).toHaveLength(31);
+    expect(LEGACY_TYPE_ALIASES).toEqual({ mongo: "mongodb", mailhog: "mailpit" });
+    expect(Object.keys(CATALOG)).toHaveLength(30);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import {
   CATALOG,
   type CatalogResolution,
@@ -29,6 +30,7 @@ import { lowerScannerAndHome } from "./lower-runtime-intent.ts";
 import { lowerServiceMemory } from "./lower-service-memory.ts";
 import { lowerLegacySsl } from "./lower-ssl.ts";
 import { lowerTomcatWebroot } from "./lower-tomcat-webroot.ts";
+import { isScalar } from "./lower-tooling-prompt.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
@@ -36,11 +38,12 @@ import {
   hasPlainObjectPrototype,
   isAppMountDisabled,
   isInheritedServiceOverlay,
-  mapping,
 } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 import {
   droppedMoreHttpPorts,
   generatedService,
+  needsReviewServiceKey,
   rewrittenMeUser,
   rewrittenServiceKey,
   unsupportedServiceKey,
@@ -96,7 +99,24 @@ export const lowerCatalogCommon = (
   switch (resolution._tag) {
     case "resolved":
       if (service.type !== undefined) patch.type = resolution.v4Type;
-      if (!overlay && resolution.renamedFrom !== undefined) {
+      if (!overlay && resolution.renamedFrom === "mailhog") {
+        // MailHog caught the mail of no service unless hogfrom named it. Mailpit catches every PHP service's.
+        if (
+          [service.hogfrom, service.mailFrom, service.sendFrom, ctx.inherited?.mailFrom].every(
+            (senders) => senders === undefined,
+          )
+        )
+          patch.mailFrom = false;
+        diagnostics.push(
+          needsReviewServiceKey({
+            ctx,
+            relative: ["type"],
+            message: "Lando 4 replaces MailHog with Mailpit. Both catch mail on SMTP port 1025.",
+            remediation:
+              "Switch scripts that call the MailHog API to Mailpit's API. Replace any MH_* settings with their Mailpit equivalents.",
+          }),
+        );
+      } else if (!overlay && resolution.renamedFrom !== undefined) {
         rewrite(["type"], `Renamed ${resolution.renamedFrom} to ${resolution.id}.`);
       }
       break;
@@ -192,18 +212,23 @@ export const lowerCatalogCommon = (
         ? LANDO3_CREDS_MEMBERS[resolution.id]
         : undefined;
       for (const [key, value] of Object.entries(creds)) {
-        if (value === undefined) {
-          cursor.acceptNoOp(["creds", key]);
+        const isEmpty = value === undefined || value === null || value === "";
+        if (isEmpty && key === "password" && legacyMembers?.includes(key)) {
+          cursor.take(["creds", key]);
+          // The images Lando 4 runs create no user without one.
+          lowered[key] = DEFAULT_PASSWORD;
+          diagnostics.push(
+            needsReviewServiceKey({
+              ctx,
+              relative: ["creds", key],
+              message: `This login had no password in Lando 3. Lando 4's databases always have one, so ${ctx.serviceName} gets ${DEFAULT_PASSWORD}.`,
+              remediation: `Add it to the app's connection to ${ctx.serviceName}. To use another one, change services.${ctx.serviceName}.creds.password.`,
+            }),
+          );
           continue;
         }
-        if (typeof value !== "string") {
-          diagnostics.push(
-            cursor.rejectTree(
-              ["creds", key],
-              `Credential member ${key} must be literal text and cannot be converted.`,
-              "Author this credential as literal text in the generated service.",
-            ),
-          );
+        if (value === undefined || value === null) {
+          cursor.acceptNoOp(["creds", key]);
           continue;
         }
         if (!legacyMembers?.includes(key)) {
@@ -214,7 +239,17 @@ export const lowerCatalogCommon = (
           );
           continue;
         }
-        lowered[key] = value;
+        if (!isScalar(value)) {
+          diagnostics.push(
+            cursor.rejectTree(
+              ["creds", key],
+              `Credential member ${key} must be literal text and cannot be converted.`,
+              "Author this credential as literal text in the generated service.",
+            ),
+          );
+          continue;
+        }
+        lowered[key] = String(value);
         cursor.take(["creds", key]);
       }
       if (Object.keys(lowered).length > 0) patch.creds = lowered;

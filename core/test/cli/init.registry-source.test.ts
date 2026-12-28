@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { parseInitSourceFlags } from "../../src/cli/commands/init-source.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -73,28 +74,24 @@ describe("lando init registry source entry", () => {
 });
 
 describe("lando init registry source direct dispatch", () => {
-  test("native dispatch reports the shared --source=registry missing --id message", async () => {
+  test.each([false, true])("$bunfs dispatch reports missing --id on stderr (isTTY=%s)", async (isTTY) => {
     const { runCli } = await import("../../src/cli/run.ts");
-    const writes: string[] = [];
-    const originalWrite = process.stderr.write.bind(process.stderr) as typeof process.stderr.write;
-    const previousExitCode = process.exitCode;
-    try {
-      (process.stderr as unknown as { write: typeof process.stderr.write }).write = ((
-        chunk: string | Uint8Array,
-      ) => {
-        writes.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-        return true;
-      }) as typeof process.stderr.write;
-      process.exitCode = undefined;
-      await runCli({
-        argv: ["init", "--source=registry", "--no-interactive"],
-        rootUrl: "file:///$bunfs/lando.ts",
-      });
-      expect(process.exitCode as number | undefined).toBe(1);
-      expect(writes.join("")).toContain("lando init --source=registry requires --id=<recipe-id>.");
-    } finally {
-      (process.stderr as unknown as { write: typeof process.stderr.write }).write = originalWrite;
-      process.exitCode = previousExitCode ?? 0;
-    }
+    const io = createBufferedRendererIO({ isTTY, stdoutIsTTY: isTTY });
+    let exitCode: number | undefined;
+    await runCli({
+      argv: ["init", "--source=registry", "--no-interactive"],
+      rootUrl: "file:///$bunfs/lando.ts",
+      context: {
+        cwd: process.cwd(),
+        env: process.env,
+        io,
+        setExitCode: (code) => {
+          exitCode = code;
+        },
+      },
+    });
+    expect(exitCode).toBe(1);
+    expect(io.stdout()).toBe("");
+    expect(io.stderr()).toContain("lando init --source=registry requires --id=<recipe-id>.");
   });
 });

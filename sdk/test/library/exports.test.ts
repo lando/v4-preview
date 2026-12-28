@@ -177,6 +177,7 @@ describe("@lando/sdk package exports", () => {
     expect(schema.PromptType).toBeDefined();
     expect(schema.PromptSpec).toBeDefined();
     expect(schema.PromptChoice).toBeDefined();
+    expect(schema.PromptChoiceConstraint).toBeDefined();
     expect(schema.PromptValidate).toBeDefined();
     expect(schema.PromptAnswer).toBeDefined();
     expect(schema.InteractionServiceContribution).toBeDefined();

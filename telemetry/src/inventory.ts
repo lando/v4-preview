@@ -29,6 +29,7 @@ export const BUNDLED_TELEMETRY_TEMPLATE_IDS = [
   "hugo",
   "mailpit",
   "mean",
+  "node-postgres",
   "plugin",
   "rails",
   "redis",

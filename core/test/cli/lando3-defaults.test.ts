@@ -9,6 +9,7 @@ import { isPlainRecord } from "@lando/sdk/landofile";
 import { type ConfigTranslateOutput, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Result } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import {
   convertedFileName,
@@ -554,8 +555,17 @@ test.each([
 });
 
 const LTS = serviceTypeFacts().node?.lts;
+// Lando 3 ran the newest Composer 2 on these PHP versions, so a new Lando 4 default needs a decision here.
+test.each(["lamp", "laravel", "symfony", "drupal11"])(
+  "a %s app that names no Composer keeps Lando 3's",
+  async (recipe) => {
+    const { services } = await convert({ ".lando.yml": `name: app\nrecipe: ${recipe}\n` });
+    expect(services.appserver).toHaveProperty("composer", "2");
+  },
+);
+
 test.each([
-  ["php", "php:8.4", "PHP 7.4 to 8.4"],
+  ["php", `php:${DEFAULT_PHP_VERSION}`, `PHP 7.4 to ${DEFAULT_PHP_VERSION}`],
   ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],
   ["python", "python:3.12", "Python 3.7 to 3.12"],
   ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
@@ -563,9 +573,14 @@ test.each([
   ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
   ["tomcat", "tomcat:11", "Tomcat 8 to 11"],
 ])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
-  const { type: written, notes } = await service(`services: {web: {type: ${type}}}`, "web");
-  expect(written).toBe(converted);
-  expect(notes.filter((note) => note.includes("version"))).toEqual([
+  const { services, diagnostics } = await convert({
+    ".lando.yml": `name: app\nservices: {web: {type: ${type}}}\n`,
+  });
+  expect(services.web).toHaveProperty("type", converted);
+  const notes = diagnostics
+    .filter(({ message, compatibility }) => compatibility === undefined && message.includes("version"))
+    .map(({ kind, message }) => `${kind}: ${message}`);
+  expect(notes).toEqual([
     `needs-review: Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${change}.`,
   ]);
 });
@@ -575,9 +590,11 @@ test("one note names every version an app's services move to, whichever file has
     ".lando.yml": "name: app\nrecipe: lamp\nservices: {worker: {type: php}, js: {type: node}}\n",
     ".lando.local.yml": "services: {db: {type: postgres}}\n",
   });
-  const about = diagnostics.filter(({ message }) => message.includes("version"));
+  const about = diagnostics.filter(
+    ({ message, compatibility }) => compatibility === undefined && message.includes("version"),
+  );
   expect(about.map(({ message }) => message)).toEqual([
-    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.4, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
+    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to ${DEFAULT_PHP_VERSION}, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
   ]);
   for (const setting of [
     "recipe.options.php",
@@ -639,7 +656,7 @@ test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides
   async (own) => {
     for (const [type, converted] of [
       // Lando 4 has no php type without a version, and reads project files for a bare node one.
-      ["php", "php:8.4"],
+      ["php", `php:${DEFAULT_PHP_VERSION}`],
       ["node", "node:lts"],
       ["mysql", "mysql"],
     ]) {
@@ -884,7 +901,7 @@ test.each([
 test("a later file can name another recipe that Lando 4 runs as lamp", async () => {
   for (const [below, above, stays] of [
     ["drupal9", "drupal10", undefined],
-    ["lamp", "drupal10", "PHP 8.4"],
+    ["lamp", "drupal10", `PHP ${DEFAULT_PHP_VERSION}`],
     ["drupal10", "lamp", "PHP 8.1"],
   ] as const) {
     const base = { ".lando.yml": `name: app\nrecipe: ${below}\n` };
@@ -914,7 +931,7 @@ test("a later file that names a recipe hears which PHP stays when the app doesn'
       expect(await stays(recipe)).toEqual([
         expect.objectContaining({
           kind: "needs-review",
-          message: expect.stringContaining("PHP 8.4, which stays"),
+          message: expect.stringContaining(`PHP ${DEFAULT_PHP_VERSION}, which stays`),
         }),
       ]);
     expect(await stays("lamp")).toEqual([]);
@@ -2107,13 +2124,14 @@ test("MailHog follows the rules of Mailpit", async () => {
   }).then(({ diagnostics, ...all }) => ({ ...all, notes: diagnostics.map(({ message }) => message) }));
   for (const name of ["php", "n"])
     expect(services[name]).toHaveProperty("environment", expect.objectContaining({ MAIL_HOST: "hog" }));
-  expect(services.pit).toMatchObject({ mailFrom: false });
+  expect(services.hog).toMatchObject({ type: "mailpit", mailFrom: ["php"] });
+  expect(services.pit).toMatchObject({ type: "mailpit", mailFrom: false });
   expect(notes).toContainEqual(expect.stringContaining("Two mail servers catch the mail of php."));
 });
 
 test("a removed mail server says whose mail nothing catches now", async () => {
   const { notes } = await oneByOne(
-    "name: app\nrecipe: lamp\nservices: {pit: {type: mailpit}, hog: {type: mailhog}}\n",
+    "name: app\nrecipe: lamp\nservices: {pit: {type: mailpit}, hog: {type: mailhog, hogfrom: [appserver]}}\n",
     "services: {hog: false}\n",
   );
   expect(notes).toContainEqual(

@@ -176,6 +176,139 @@ const load = async (files: Files): Promise<unknown> => {
   return JSON.parse(JSON.stringify(document));
 };
 
+test("keeps a literal service URL in a task when nginx takes over the routes", async () => {
+  const main = `name: app
+recipe: lamp
+config: {php: "8.3"}
+tooling:
+  say: {service: appserver, cmd: "echo 'services.appserver.url'"}
+`;
+  const before = await converted({ [MAIN]: main });
+  const after = await converted(
+    {
+      ...before.files,
+      ".lando.upstream.yml": `lando: "^4"
+tooling:
+  show:
+    service: appserver
+    cmd: "echo services.appserver.url {{ services.appserver.url }}"
+`,
+      ".lando.local.yml": "services: {appserver: {via: nginx}}\n",
+    },
+    [".lando.local.yml"],
+  );
+  const app = mapping(await load(after.files));
+  expect(mapping(mapping(app.services).appserver).via).toBe("fpm");
+  expect(mapping(mapping(app.tooling).say).cmd).toBe("echo 'services.appserver.url'");
+  expect(mapping(mapping(app.tooling).show).cmd).toBe(
+    'echo services.appserver.url {{ services["appserver-nginx"].url }}',
+  );
+});
+
+test("keeps a command with an escaped expression when the named service is removed", async () => {
+  const main = `name: app
+services: {one: {type: "node:22"}, side: {type: "node:22"}}
+tooling:
+  say: {service: one, cmd: "echo '{{ services.side.port }}'"}
+`;
+  const before = await converted({ [MAIN]: main });
+  const after = await converted({ ...before.files, ".lando.local.yml": "services: {side: false}\n" }, [
+    ".lando.local.yml",
+  ]);
+  const app = mapping(await load(after.files));
+  expect(mapping(app.services).side).toBeUndefined();
+  expect(mapping(mapping(app.tooling).say).cmd).toBe("echo '{{ services.side.port }}'");
+});
+
+test("moves comments from a comments-only recipe file to the distribution layer", async () => {
+  const after = await converted({
+    [MAIN]: "name: app\nrecipe: lamp\n",
+    [RECIPE]: "# keep this project note\n# and this one\n",
+  });
+  expect(after.files[RECIPE]).toBeUndefined();
+  expect(after.files[DIST]).toContain("# keep this project note\n# and this one\n");
+});
+
+test("keeps a deduplicated run list's comment with the service's build section", async () => {
+  const user = ".lando.user.yml";
+  const after = await converted({
+    [MAIN]: 'name: app\nservices: {web: {type: "node:24"}}\n',
+    ".lando.local.yml": 'services: {web: {run: ["make install"]}}\n',
+    [user]: `services:
+  web:
+    type: apache
+    # why these build steps run
+    run: ["make install"]
+    build: ["echo prepare"]
+`,
+  });
+  expect(after.files[user]).toContain("\n    # why these build steps run\n    build:");
+});
+
+test("keeps whose mail an earlier file caught when a later one names MailHog again", async () => {
+  const before = await converted({
+    [MAIN]: "name: app\nservices: {web: {type: 'php:8.3'}, hog: {type: mailhog, hogfrom: [web]}}\n",
+  });
+  const after = await converted(
+    { ...before.files, ".lando.local.yml": "services: {hog: {type: mailhog, portforward: 8026}}\n" },
+    [".lando.local.yml"],
+  );
+  const hog = mapping(mapping(mapping(await load(after.files)).services).hog);
+  expect(hog).toMatchObject({ type: "mailpit", mailFrom: ["web"] });
+});
+
+test.each([
+  ["other/public", "php /app/other/artisan"],
+  ["public", "php /app/artisan"],
+])("a later web root of %s moves the script that a converted task runs", async (webroot, command) => {
+  const files = {
+    [MAIN]: "name: a\nrecipe: laravel\nconfig: {webroot: site/public}\n",
+    ".lando.local.yml": `config: {webroot: ${webroot}}\n`,
+  };
+  const before = await converted(files, [MAIN]);
+  expect(Bun.YAML.parse(before.files[MAIN] ?? "")).toHaveProperty(
+    "tooling.artisan.cmd",
+    "php /app/site/artisan",
+  );
+  const after = await converted(before.files, [".lando.local.yml"]);
+  expect(Bun.YAML.parse(after.files[".lando.local.yml"] ?? "")).toHaveProperty(
+    "tooling.artisan.cmd",
+    command,
+  );
+});
+
+test("a later file's PHP version replaces the exact Composer in recipe.options that it can't run", async () => {
+  const before = await converted({
+    [MAIN]: "name: app\nrecipe: symfony\nconfig: {php: '8.2', composer_version: 2.7.7}\n",
+  });
+  const after = await converted(
+    { ...before.files, ".lando.local.yml": "services: {appserver: {type: php}}\n" },
+    [".lando.local.yml"],
+  );
+  const appserver = mapping(mapping(mapping(await load(after.files)).services).appserver);
+  expect(appserver).toMatchObject({ type: "php:8.5", composer: { version: "2" } });
+  const review = after.diagnostics.find(({ message }) => message.includes("2.7.7"));
+  expect(review).toMatchObject({ kind: "needs-review", keyPath: ["services", "appserver", "type"] });
+  expect(review?.message).toContain("not recipe.options.composer");
+});
+
+test("does not say a database reset keeps a phpMyAdmin service removed by the same file", async () => {
+  const before = await converted({
+    [MAIN]: "name: app\nrecipe: joomla\nservices: {pma: {type: phpmyadmin}}\n",
+  });
+  const after = await converted(
+    { ...before.files, ".lando.local.yml": "services: {pma: null, database: null, hog: {type: mailhog}}\n" },
+    [".lando.local.yml"],
+  );
+  const app = mapping(await load(after.files));
+  expect(mapping(app.services).pma).toBeUndefined();
+  const notes = after.diagnostics.filter(
+    ({ kind, keyPath }) => kind === "needs-review" && keyPath.join(".") === "services.database",
+  );
+  expect(notes.map(({ message }) => message).join("\n")).toContain("services.database");
+  expect(notes.map(({ message }) => message).join("\n")).not.toContain("services.pma");
+});
+
 /** One value for each condition of the recipe's variants that the converted files don't already meet. */
 const CHANGES = [undefined, ["webserver", "apache"], ["cron", "true"], ["testing", "true"]] as const;
 type Change = (typeof CHANGES)[number];

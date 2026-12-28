@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { AbsolutePath, AppId, type AppPlan, LANDO_DATA_ROOT_LABEL, appIdentityKey } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  LANDO_DATA_ROOT_LABEL,
+  ProviderId,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Deferred, Effect, Fiber } from "effect";
@@ -29,6 +36,7 @@ interface Recorded {
 const apiFor = (options: {
   readonly labels: boolean;
   readonly extra?: AppPlan["stores"];
+  readonly listed?: { name: string; labels: Readonly<Record<string, string>> };
 }): Recorded & {
   readonly api: {
     readonly request: (request: { method: string; path: string }) => Effect.Effect<EngineHttpResponse>;
@@ -41,6 +49,7 @@ const apiFor = (options: {
       podmanVolumeCreationLabels(plan, store),
     ]),
   );
+  if (options.listed) volumes.set(options.listed.name, options.listed.labels);
   return {
     requests,
     api: {
@@ -193,6 +202,55 @@ test.each([
     expect(retained).toBe(held);
     expect(result.skipped).toEqual(
       held ? [{ appId: consumer.id, kind: "volume", resource: store.name, reason: "in use" }] : undefined,
+    );
+  },
+);
+
+test.each([
+  { scenario: "class", provider: "lando", override: {}, verified: true },
+  { scenario: "creator-stamped", provider: "lando", override: {}, verified: true },
+  {
+    scenario: "conflicting provider",
+    provider: "lando",
+    override: { "dev.lando.provider": "other" },
+    verified: false,
+  },
+  {
+    scenario: "missing generation",
+    provider: "lando",
+    override: { "dev.lando.volume-instance": "" },
+    verified: false,
+  },
+  { scenario: "wrong store", provider: "lando", override: { "dev.lando.store": "other" }, verified: false },
+  { scenario: "unsafe name", provider: "bad\nname", override: {}, verified: false },
+])(
+  "retains a shared cache from another provider ($scenario)",
+  async ({ scenario, provider, override, verified }) => {
+    const store = { name: "lando-cache-node-packages", scope: "global", kind: "cache" } as const;
+    const creator = { ...plan, provider: ProviderId.make(provider) };
+    const createLabels =
+      scenario === "creator-stamped" ? creatorStampedCacheLabels : podmanVolumeCreationLabels;
+    const labels = { ...createLabels(creator, store), ...override };
+    const { api, requests } = apiFor({ labels: false, listed: { name: store.name, labels } });
+    const result = await Effect.runPromise(
+      bringDown(
+        { ...plan, stores: [store] },
+        {
+          ctx: { providerId: plan.provider, remediation: "Retry.", env: {} },
+          dialect: dockerLifecycleDialect,
+          purgeCaches: true,
+          endpointNamespace: "test-daemon",
+          api,
+        },
+      ).pipe(Effect.provide(makeTestStateStore().layer)),
+    );
+    expect(result.volumesRemoved.cache).toBe(0);
+    expect(requests).not.toContain(`GET /volumes/${store.name}`);
+    expect(requests).not.toContain(`DELETE /volumes/${store.name}`);
+    expect(result.skipped?.[0]?.reason).toBe(
+      verified
+        ? "shared cache was created by provider lando. Use that provider to purge it"
+        : "shared cache ownership could not be verified",
     );
   },
 );

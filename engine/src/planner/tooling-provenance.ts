@@ -2,13 +2,7 @@ import { getLandofileValueSource } from "@lando/landofile/validation";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { ValidationIssuePath, ValidationIssueSource } from "@lando/sdk/schema";
 import { Schema } from "effect";
-import {
-  type ToolingComposition,
-  compileEffectiveTooling,
-  connectionClientOwners,
-  toolingBeforeDefaults,
-  toolingContributors,
-} from "./tooling-composition.ts";
+import { type ToolingComposition, composeTooling, connectionClientOwners } from "./tooling-composition.ts";
 
 export const ToolingOrigin = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("Known"), source: ValidationIssueSource }),
@@ -29,9 +23,7 @@ export type ToolingProvenance = typeof ToolingProvenance.Type;
 /** Capture the winning physical locations once, while composition still has authored origins. */
 export const resolveEffectiveTooling = (input: ToolingComposition) => {
   const { landofile } = input;
-  const beforeDefaults = toolingBeforeDefaults(input);
-  const tasks = compileEffectiveTooling(input);
-  const contributors = toolingContributors(input);
+  const { tasks, beforeDefaults, collisions, contributors } = composeTooling(input);
   const originAt = (path: ValidationIssuePath): ToolingOrigin => {
     const source = getLandofileValueSource(input.provenance, path);
     return source === undefined ? UNKNOWN_TOOLING_ORIGIN : { _tag: "Known", source };
@@ -83,6 +75,7 @@ export const resolveEffectiveTooling = (input: ToolingComposition) => {
   }
   return {
     tasks,
+    collisions,
     launcherServices: Object.fromEntries(
       input.services.flatMap(({ name, serviceTypeId, launchers }) =>
         serviceTypeId === undefined
@@ -93,7 +86,7 @@ export const resolveEffectiveTooling = (input: ToolingComposition) => {
     beforeDefaults,
     provenance,
     internalNames: [...(input.provenance?.internalToolingTasks ?? [])],
-    connectionClients: connectionClientOwners(input),
+    connectionClients: connectionClientOwners(input, contributors),
   };
 };
 export type EffectiveToolingResolution = ReturnType<typeof resolveEffectiveTooling>;

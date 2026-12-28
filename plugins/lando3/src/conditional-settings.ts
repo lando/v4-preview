@@ -8,7 +8,8 @@
  */
 import { isLandofileOverride, isPlainRecord, override } from "@lando/sdk/landofile";
 import { equal } from "./layer-delta-values.ts";
-import { type V4Wire, definesService, mapping } from "./lowering-contract.ts";
+import { type V4Wire, definesService } from "./lowering-contract.ts";
+import { mapping } from "./recipe-layer-choices.ts";
 
 export interface ConditionalSettings {
   /** Settings that hold for every option. */

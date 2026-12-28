@@ -31,6 +31,8 @@ CLI discovery precedence, from earliest to latest, is bundled plugins, system pl
 
 App-local plugins are trusted host code and do not receive a separate execution prompt. Landofile `plugins:`/`pluginDirs:` do not exist yet: neither key is modeled, nothing installs into an app-scoped store, and `.lando.lock.yml` records includes only (§7.7.4).
 
+The [Workspaces commands](./workspaces-plugin.md) cross a machine trust boundary. Only the bundled owner may serve their canonical ids. Resolve them without app-local discovery and reject a replacement before importing it, including for help and MCP. Disabling the bundled plugin leaves those ids unavailable.
+
 An explicit source on a top-level native scratch fork selects the source app's local registry under the same policy as invoking a command inside that app (§21.4.1). The caller's app-local registry does not participate, even if the source is refused. This neither grants install trust nor authorizes retargeting a retained runtime.
 
 Library runtimes discover nothing by default and independently opt into bundled, system, user, and app sources (§16.4). Enabling all four produces CLI-equivalent discovery.

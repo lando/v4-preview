@@ -64,15 +64,16 @@ test("registers non-public literal password before first exec and transfer", asy
               return harness.deps.exec(service, command, env);
             }),
           ),
-        transfer: (spec) =>
+        prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
           safeDiagnostic([password]).pipe(
             Effect.andThen(
               Effect.sync(() => {
                 checkedTransfer = true;
               }),
             ),
-            Effect.andThen(harness.deps.transfer(spec)),
+            Effect.andThen(harness.deliver(spec)),
           ),
+        ),
       },
       { action: "import", file: "dump.sql" },
     ),
@@ -100,7 +101,9 @@ test.each(["export", "import"] as const)(
         {
           ...harness.deps,
           read: (from) => Stream.unwrap(Effect.as(checkEndpoint(from), harness.deps.read(from))),
-          transfer: (spec) => Effect.andThen(checkEndpoint(spec.to), harness.deps.transfer(spec)),
+          prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
+            Effect.andThen(checkEndpoint(spec.to), harness.deliver(spec)),
+          ),
         },
         { action, file: "dump.sql" },
       ),
@@ -302,15 +305,16 @@ test("registers source seed credentials independently before source payload tran
       {
         ...harness.deps,
         environmentResolver: valueResolver({ SOURCE: sourcePassword }).resolver,
-        transfer: (spec) =>
+        prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
           safeDiagnostic([sourcePassword, "target-password"]).pipe(
             Effect.andThen(
               Effect.sync(() => {
                 transferred = true;
               }),
             ),
-            Effect.andThen(harness.deps.transfer(spec)),
+            Effect.andThen(harness.deliver(spec)),
           ),
+        ),
       },
       { action: "seed", fromApp: "shop" },
     ),
@@ -459,7 +463,7 @@ test("direct export registers private password before the dump starts without ch
       { action: "export", file: "dump.sql" },
     ),
   );
-  expect(executions).toBe(0);
+  expect(executions).toBe(1);
   expect(dumps).toBe(1);
   expect(result.redactionTokens).toContain(password);
 });
@@ -577,7 +581,7 @@ test("stopped snapshot registers the target before readiness and reuses it for v
       { action: "snapshot" },
     ),
   );
-  expect(commands[0]?.join(" ")).toContain("SELECT COUNT(*)");
+  expect(commands[0]).toContain("SELECT 1");
   expect(commands[1]?.join(" ")).toContain("SELECT VERSION()");
   expect(values.reads).toEqual(["APP"]);
   expect(values.environments.filter((environment) => "credential0" in environment)).toHaveLength(1);

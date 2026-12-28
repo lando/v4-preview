@@ -53,8 +53,12 @@ lando npm run build
 `node_modules` lives in a volume private to the `node` service.
 
 `vendor` is part of your project directory, so your editor reads the same
-packages PHP does. With `--answer=worker=true`, the worker mounts that
-directory too and shares `vendor` with appserver.
+packages PHP does. With `--answer=worker=true`, the recipe adds a worker that
+runs `php artisan queue:work`. Its `from: appserver` setting shares the PHP
+build, environment, and project directory, including `vendor` and `.env`.
+Add extensions, packages, and environment variables to `appserver` once for both
+services.
+
 The worker uses `restart: unless-stopped`, so it comes back if it crashes later. Install Laravel before the first `lando start` when the worker is enabled. `lando create-project` starts `appserver` and the services it depends on, and leaves the worker down until that start. An exhausted healthcheck still fails start, even with this restart policy:
 
 ```sh
@@ -87,7 +91,7 @@ See [Run scheduled jobs](/guides/services/schedule/) for users, timezones, and l
 
 ## Choose stack options
 
-`--yes` uses PHP 8.4, MariaDB 11.4, Composer 2, webroot `public`, no Redis, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
+`--yes` uses PHP 8.5, MariaDB 11.4, Composer 2, webroot `public`, no Redis, no worker, and no scheduler. Pass `--answer` to change those. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). PHP 8.6 is a valid `--answer=php=8.6`.
 
 | Option | Values | Default |
 | --- | --- | --- |
@@ -148,7 +152,7 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
       <Run command="lando init --recipe laravel --name=laravel-database --yes --answer=database=mysql:8.4 --answer=worker=true" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"type":\\s*"mysql:8\\.4"' } }} />
       <Verify command="lando app:config get services.appserver.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
-      <Verify command="lando app:config get services.worker.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+      <Verify command="lando app:config --jq .result.landofile.services.worker.from" expect={{ stdout: "appserver\n" }} />
     </Step>
     <Step name="change-to-postgres">
       <Run command="lando app:config:set recipe.options.database postgres:19 --type=string" />
@@ -159,7 +163,7 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
       <Run command="lando app:config:set recipe.options.database mariadb:11.8 --type=string" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"type":\\s*"mariadb:11\\.8"' } }} />
       <Verify command="lando app:config get services.appserver.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
-      <Verify command="lando app:config get services.worker.dotenv.values.DB_CONNECTION --format=json" expect={{ stdout: { regex: '"mysql"' } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | .createConfig.environment[] | select(.name == "DB_PASSWORD") | .name'`} expect={{ stdout: "DB_PASSWORD\n" }} />
     </Step>
   </Scenario>
 
@@ -176,9 +180,9 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"postgres:18\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"composer\":\\s*\"2\\.7\\.7\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"public\"" } }} />
-      <Verify command={`lando app:config --jq '.result.landofile.services | [.cache.type, .appserver.extensions[0], .worker.extensions[0], .worker.dotenv.values.REDIS_HOST] | join(",")'`} expect={{ stdout: "redis,redis,redis,cache\n" }} />
+      <Verify command={`lando app:config --jq '.result.landofile.services | [.cache.type, .appserver.extensions[0], .appserver.dotenv.values.REDIS_HOST, .worker.from] | join(",")'`} expect={{ stdout: "redis,redis,cache,appserver\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"uploadDirs\":\\s*\\[\\s*\"storage\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"via\":\\s*\"cli\"" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | [.type, .createConfig.entrypoint[-1]] | join(",")'`} expect={{ stdout: "php:8.1,php artisan queue:work\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"restart\":\\s*\"unless-stopped\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"(includes|excludes)\":\\s*\\[\\s*\"vendor\"" } } }} />
       <Run command="lando schedule:list --format=json" />
@@ -193,6 +197,7 @@ For day-to-day tooling and DB/Redis hosts, see [Run the Laravel recipe](/guides/
     <Step name="inspect">
       <Verify command={`lando app:config --jq '.result.landofile.services | has("cache")'`} expect={{ stdout: "false\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"sqlite\":\\s*\\{\\s*\"path\":\\s*\"database/database.sqlite\"" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | [.createConfig.environment[].name | select(startswith("DB_"))]'`} expect={{ stdout: "[]\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "^(?![\\s\\S]*\"database\":\\s*\\{)[\\s\\S]*$" } }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>

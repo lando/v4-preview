@@ -72,6 +72,7 @@ export const conditionIssue = (
   when: string,
   path: readonly (string | number)[],
   scope: "recipe" | "options",
+  priorOptions?: ReadonlySet<string>,
 ): RecipeCompileIssue | undefined => {
   const fail = (message: string, suggestion?: string) =>
     recipeIssue("condition-invalid", path, message, suggestion);
@@ -111,6 +112,11 @@ export const conditionIssue = (
     if (!Object.hasOwn(source.options ?? {}, name) || option?.type === undefined)
       return fail(`Condition reads undeclared option '${name}'.`, recipeOptionSuggestion(source, name));
     if (option.type.kind === "secret") return fail(`Condition reads secret option '${name}'.`);
+    if (priorOptions !== undefined && !priorOptions.has(name))
+      return fail(
+        `Constraint condition must reference only earlier options, not '${name}'.`,
+        "Declare the referenced option before the constrained option.",
+      );
     if (
       option.type.kind === "optional" &&
       option.default === undefined &&
@@ -143,6 +149,77 @@ export const conditionIssue = (
     default:
       return reason satisfies never;
   }
+};
+
+export const constraintMessageIssue = (
+  source: RecipeSource,
+  message: string,
+  path: readonly (string | number)[],
+  priorOptions: ReadonlySet<string>,
+): RecipeCompileIssue | undefined => {
+  if (!message.includes("{{")) return undefined;
+  const fail = (detail: string, suggestion?: string) =>
+    recipeIssue("condition-invalid", path, detail, suggestion);
+  const parsed = parseExpressionEither(message, { filePath: `recipe:${source.id}` });
+  if (Result.isFailure(parsed)) return fail(parsed.failure.message);
+  const admission = admitExpression(parsed.success, {
+    knownScopes: CONDITION_SCOPES,
+    admittedScopes: ["options"],
+    helpers: "pure",
+    shellParameters: "reject",
+    secretReferences: "reject",
+  });
+  if (admission._tag === "Rejected") {
+    const { message: detail, suggestion } = expressionCauseText(admission.causes[0], {
+      knownScopes: CONDITION_SCOPES,
+    });
+    return fail(detail, suggestion);
+  }
+  for (const segment of parsed.success.segments) {
+    if (segment.kind !== "InterpolationSegment") continue;
+    const members = expressionScopeMembers(segment.expression, "options");
+    if (!members.analyzable) return fail("Constraint message must select options by static name.");
+    const required = expressionScopeMemberPaths(segment.expression, "options", "member", "required").paths;
+    for (const name of members.members) {
+      const option = source.options?.[name];
+      if (!Object.hasOwn(source.options ?? {}, name) || option?.type === undefined)
+        return fail(
+          `Constraint message reads undeclared option '${name}'.`,
+          recipeOptionSuggestion(source, name),
+        );
+      if (option.type.kind === "secret") return fail(`Constraint message reads secret option '${name}'.`);
+      if (!priorOptions.has(name))
+        return fail(
+          `Constraint message must reference only earlier options, not '${name}'.`,
+          "Declare the referenced option before the constrained option.",
+        );
+      if (
+        option.type.kind === "optional" &&
+        option.default === undefined &&
+        required.some(([key]) => key === name)
+      )
+        return fail(
+          `Constraint message reads optional option '${name}' without a default.`,
+          `Declare a default or use default(options.${name}, "").`,
+        );
+    }
+    const reason = collectSnapshotTemplateViolations(segment.expression)[0]?.reason;
+    switch (reason) {
+      case undefined:
+        break;
+      case "depth-exceeded":
+        return fail(
+          `Constraint message exceeds the snapshot expression depth limit of ${SNAPSHOT_RENDER_BUDGET.maxDepth}.`,
+        );
+      case "helper-forbidden":
+        return fail("Constraint message calls a helper not supported by snapshot templates.");
+      case "template-scope":
+        return fail("Constraint message reads a scope not supported by snapshot templates.");
+      default:
+        return reason satisfies never;
+    }
+  }
+  return undefined;
 };
 
 type Path = readonly (string | number)[];
