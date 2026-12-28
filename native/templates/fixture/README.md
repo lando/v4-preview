@@ -93,3 +93,42 @@ exercises no-replace semantics even for shapes that normally exchange.
 Identity checks and reversible renames cannot establish cross-process
 authority, race safety, durable journals or crash recovery. An unexpected
 failure relies on namespace teardown. No plan is authorized for a host project.
+
+### Pinned reference creates
+
+Run `python3 -B -m fixture.disk.compare` from `native/templates` with
+`LANDO_TEMPLATE_REFERENCE` set to the absolute path of the previously
+compiled Linux x86-64 TypeScript reference used at
+`75f8ba63a59282e02388ad3465c62710cfe76392`. The runner checks the copied
+executable's SHA-256 against
+`80f3adcf66fb9a8971cd01d6fd3caa59fa92f8d86e74fddb3b38ec5e0b58b348`.
+A different build or wrapper fails before launch. This local artifact is
+not distributed here. The test has no download or fallback.
+
+The fixed shop input comes from the Redis repeat and Mailpit node-app
+guide cases. The runner tests the default instance only, for all four
+masks above. It seeds the repair and repeat inputs with output from the
+first real reference create. A separate disposable tmpfs namespace holds
+the reference projects. The supervisor verifies isolation before using the
+shared fixture environment with fresh roots, disabled telemetry and provider.
+There is no command argument for a project, template or plugin.
+
+* **Plan.** Compare the full bundled `create <name> --add --no-interactive
+  --format=json --dry-run` result to the frozen native preview after checking
+  the two absolute project paths and reducing them to the basename. Check
+  both preconditions and unchanged input content and metadata.
+* **Reference disk.** Run the same reference command without `--dry-run`.
+  Require exempt consent, no start and the exact planned file receipts
+  excluding dry-run-only added lines. Compare the resulting file bytes and
+  modes with the preview, including unchanged leaf identity. Both starters
+  use declarative Lando and message steps. No executable steps are allowed.
+* **Native disk.** Run the unchanged, closed-input probe above in its own
+  namespace and match its successful receipts including added lines to
+  those plans. The probe checks bytes and modes against its own native
+  transaction model before cleanup. No reference output enters the writer.
+  Directory permissions are private fixture policy and are outside the
+  file-mode comparison.
+
+This covers eight reference creates and eight successful native fixture
+outcomes, including two no-ops. It does not enable production routing,
+authorize a project, or establish general consent or ownership parity.
