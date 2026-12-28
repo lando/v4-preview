@@ -100,12 +100,12 @@ services:
   });
 
   test.each([
-    ["healthcheck: curl localhost", "readiness", "curl localhost"],
+    ["healthcheck: curl localhost", "readiness", { command: "curl localhost", user: "root" }],
     ["healthcheck: false", "readiness", false],
     [
       "healthcheck: {cmd: ready, retry: 3, delay: 2000}",
       "readiness",
-      { command: "ready", retries: 3, intervalSeconds: 2 },
+      { command: "ready", user: "root", retries: 3, intervalSeconds: 2 },
     ],
     ["entrypoint: [/start, now]", "entrypoint", ["/start", "now"]],
     ["ports: ['3000:3000']", "ports", ["3000:3000"]],

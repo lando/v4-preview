@@ -8,7 +8,6 @@ import {
   type V4Wire,
   hasPlainObjectPrototype,
 } from "./lowering-contract.ts";
-import { mapping } from "./recipe-layer-choices.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 /** The words Lando 3 read as off. */
@@ -20,15 +19,6 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
   const diagnostics: LoweringPatch["diagnostics"][number][] = [];
   let blocked = false;
   const health = cursor.take(["healthcheck"]);
-  // Lando 3 ran the check as root, whatever user the service has.
-  const user =
-    mapping(service.overrides).user ??
-    service.meUser ??
-    service.user ??
-    mapping(service.services).user ??
-    ctx.inherited?.user ??
-    "root";
-  const defaultUser = /^(?:root|0)(?::|$)/u.test(String(user)) ? undefined : "root";
   if (isLegacyTagged(health)) {
     blocked = true;
     diagnostics.push(
@@ -58,7 +48,8 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
     patch.readiness = false;
   else if (typeof health === "string" || Array.isArray(health)) {
     cursor.mapTo(["healthcheck"]);
-    patch.readiness = defaultUser === undefined ? health : { command: health, user: defaultUser };
+    // Lando 3 ran the check as root even if a later file changed the service user.
+    patch.readiness = { command: health, user: "root" };
   } else if (hasPlainObjectPrototype(health)) {
     for (const key of ["command", "cmd", "user", "retry", "delay"]) cursor.mapTo(["healthcheck", key]);
     if (health.user !== undefined && !Schema.is(ContainerUser)(health.user)) {
@@ -73,7 +64,7 @@ export const lowerHealthcheck = (service: V4Wire, ctx: ServiceLoweringContext): 
       );
     }
     const command = health.command ?? health.cmd;
-    const checkUser = health.user ?? defaultUser;
+    const checkUser = health.user ?? (command === undefined ? undefined : "root");
     patch.readiness = {
       ...(command === undefined ? {} : { command }),
       ...(checkUser === undefined ? {} : { user: checkUser }),

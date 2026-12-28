@@ -1272,6 +1272,17 @@ test("keeps a previously converted app task when a later file introduces a recip
   expect(next.document.tooling?.composer).not.toHaveProperty("cmds");
 });
 
+test("a converted healthcheck still runs as root after a later file sets the service user", async () => {
+  const below = await convert({
+    [ONE]: 'name: app\nservices: {web: {type: "php:8.3", healthcheck: "id -u"}}\n',
+  });
+  const next = await convert({ [LOCAL]: "services: {web: {meUser: www-data}}\n" }, below.outputs);
+  expect(next.services.web).toMatchObject({
+    user: "www-data",
+    readiness: { command: "id -u", user: "root" },
+  });
+});
+
 test("a later command of a MEAN app without Node.js says that nothing installs its packages", async () => {
   const below = await convert({
     [ONE]: "name: app\nrecipe: mean\nservices: {appserver: {type: php:8.4}}\n",

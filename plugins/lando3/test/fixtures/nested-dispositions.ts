@@ -130,7 +130,7 @@ export const nestedDispositions: readonly DispositionEntry[] = [
     output(
       service("healthcheck: {command: echo ok, cmd: ignored, retry: 3, delay: 1000}"),
       ["services", "s", "readiness"],
-      { command: "echo ok", retries: 3, intervalSeconds: 1 },
+      { command: "echo ok", user: "root", retries: 3, intervalSeconds: 1 },
     ),
   ),
   ...rows(
