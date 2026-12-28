@@ -4,7 +4,7 @@ import { LandofileAuthoringFragment } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Result, Schema } from "effect";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
-import { LANDO3_NODE_PATH, LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
+import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator } from "./fixtures/test-ports.ts";
 
 const translate = (text: string) => {
@@ -424,7 +424,6 @@ test("sends root build hooks to the image and user build hooks to the prepare jo
       services: {
         node: {
           type: "node:22",
-          environment: { PATH: LANDO3_NODE_PATH },
           build: { artifact: [{ run: "mkdir /cache", user: "root" }], prepare: [{ run: "npm install" }] },
         },
       },

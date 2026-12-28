@@ -40,7 +40,6 @@ import {
 import {
   LANDO3_RECIPE_SERVICES,
   type Lando3World,
-  commandServices,
   isMailServer,
   isMysql,
   leftBehind,
@@ -52,7 +51,7 @@ import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
-import { type EventLoweringInput, defaultEventService, lowerEvents } from "./lower-events.ts";
+import { type EventLoweringInput, lowerEvents } from "./lower-events.ts";
 import { isPortNote, isUsedByOthers, lando3ReachedPort } from "./lower-listen-port.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
 import {
@@ -944,27 +943,6 @@ export const lowerServiceViews = (
         `To send it to ${from} instead, give ${target} another hostname under services.${target}.routes.`,
       );
     }
-    const defaultService = defaultEventService(eventInput);
-    // An event that only a later file's task gives a meaning runs its commands here too.
-    const droppedEvents = Object.fromEntries(
-      Object.entries(mapping(doc.events)).map(([event, steps]) => [
-        event,
-        asList(steps).flatMap((step) => {
-          const [service] = Object.keys(mapping(step));
-          return service === undefined ? [] : [{ service: renames.get(service) ?? service }];
-        }),
-      ]),
-    );
-    const runsIn = commandServices({
-      tasks: Object.keys(mapping(doc.tooling)).flatMap((key) => {
-        const task = tasks[key.split(/\s/u)[0] ?? key];
-        return !task || isLando3Default(provenance.occurrenceAt(["tooling", key])) ? [] : [task];
-      }),
-      events: { ...droppedEvents, ...events },
-      taskService: (task) => mapping(tasks[task]).service ?? (inherited ?? recipe)?.tasks.get(task)?.service,
-      fallback: renames.get(defaultService) ?? defaultService,
-      all: [...converted.keys()],
-    });
     const recipeNames = recipe?.recipeServices ?? new Set<string>();
     const listenerPort: Lando3World["listenerPort"] = (type) =>
       serviceFacts[type]?.listener?.port ?? serviceFacts[type]?.httpPort;
@@ -993,23 +971,12 @@ export const lowerServiceViews = (
     const worldBelow: Lando3World = {
       recipe: recipeBelow,
       services: new Map([...established].map((entry) => withSenders(entry))),
-      // Only what conversion wrote shows that something ran here.
-      runsCommands: (service) => mapping(established.get(service)?.environment).PATH !== undefined,
       setsPortforward: () => false,
       listenerPort,
       versionsOf,
     };
     const legacyOf = (service: string) =>
       [...appserver].find(([, renamed]) => renamed === service)?.[0] ?? service;
-    const runsOwnCommand = ({ build, command }: V4Wire = {}) => {
-      const { app, artifact, prepare } = mapping(build);
-      return command !== undefined || [app, artifact, prepare].some((steps) => asList(steps).length > 0);
-    };
-    /** Whether the files below had no reason to give the service a PATH, because its type gets none. */
-    const hadNoPath = (service: string) => {
-      const { type } = established.get(service) ?? {};
-      return type !== undefined && !["php", "node"].includes(typeId(type));
-    };
     const isRecipeName = (name: string) =>
       recipeNames.has(name) ||
       recipeServices(typeof recipeName === "string" ? recipeName : establishedBelow?.recipeId).includes(name);
@@ -1017,15 +984,6 @@ export const lowerServiceViews = (
       const legacy = authored[legacyOf(name)];
       return Object.hasOwn(authored, legacyOf(name)) && (legacy === null || legacy === false);
     };
-    const ranBelow = (service: string) =>
-      runsOwnCommand(established.get(service)) ||
-      commandServices({
-        tasks: [...(establishedBelow?.tasks.values() ?? []), ...renamedTasks.map(([, task]) => task)],
-        events: renameEvents(establishedBelow?.establishedEvents ?? {}, newNames),
-        taskService: (task) => establishedBelow?.tasks.get(task)?.service,
-        fallback: defaultService,
-        all: [service],
-      }).includes(service);
     for (const [name, patch] of affected()) {
       const oldType = kept.has(name) ? below(name).type : (established.get(name)?.type ?? below(name).type);
       const removed = leftBehind(
@@ -1050,11 +1008,6 @@ export const lowerServiceViews = (
             : [withSenders([name, mergeService(below(name), services.get(name) ?? {})], services.get(name))],
         ),
       ),
-      runsCommands: (service) =>
-        runsIn.includes(service) ||
-        runsOwnCommand(services.get(service)) ||
-        worldBelow.runsCommands(service) ||
-        ((!established.has(service) || hadNoPath(service)) && ranBelow(service)),
       setsPortforward: (service) => mapping(authored[legacyOf(service)]).portforward !== undefined,
       listenerPort,
       versionsOf,
@@ -1062,7 +1015,6 @@ export const lowerServiceViews = (
     for (const name of new Set([
       ...services.keys(),
       ...established.keys(),
-      ...[...converted.keys()].filter((name) => runsIn.includes(name) || ranBelow(name)),
       ...LANDO3_RECIPE_SERVICES.filter((name) => recipe?.recipeServices.has(name) === true),
       ...[...world.services.values()]
         .filter((server) => isMailServer(server))

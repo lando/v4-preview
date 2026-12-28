@@ -1100,8 +1100,6 @@ services:
     build:
       prepare:
         - run: "composer install" # vendor
-    environment:
-      PATH: /app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin
 
 tooling:
   reset:

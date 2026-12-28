@@ -48,6 +48,32 @@ fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`
     </Step>
   </Scenario>
 
+## Run project commands by name
+
+Stock PHP services append the app mount's `vendor/bin` and `bin`, in that
+order, to `PATH`. Image commands such as `composer` and `wp` win when both
+locations have the same name. After installing PHPUnit, run
+`lando ssh -- phpunit --version` from the app root or a subdirectory.
+The same lookup applies to `lando exec`, tooling, app build steps, and the
+service command. To select a project's copy explicitly, use its path or the
+[`:php-local` launcher](../tooling/php-command-resolution.mdx).
+
+With `appMount: /site`, Lando uses `/site/vendor/bin` and `/site/bin`. It adds
+neither directory when `appMount: false` or the target contains `:`.
+An authored `environment.PATH` wins. A custom `image:` or replacement
+`build.context` keeps its own `PATH`; additive build steps keep the stock behavior.
+
+  <Scenario id="project-command-path" render={false} reason="A stock PHP container gets a project PATH and a custom image keeps its own">
+    <Step name="stock-path">
+      <UseFixture name="php-demo" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[\"literal\"]\n" }} />
+    </Step>
+    <Step name="custom-image">
+      <Run command="lando app:config:set services.app.image php:8.3-apache-bullseye" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[]\n" }} />
+    </Step>
+  </Scenario>
+
 ## Pick a serving mode
 
 `via:` picks the image variant and process shape:
