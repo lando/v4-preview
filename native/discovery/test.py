@@ -1,8 +1,9 @@
 """Run against the compiled reference, never the user's configuration or cache."""
 import difflib
-import json
 import hashlib
+import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -35,11 +36,33 @@ def tab(cwd, *words, shell="bash"):
     compare(cwd, "__internal:complete", "1", shell, str(len(words)), "lando", *words)
 
 
+def compile_static():
+    status, stdout, stderr = run(native, nested, "refresh-static")
+    assert (status, stderr) == (0, b""), (status, stderr)
+    return json.loads(stdout)
+
+
 def refresh():
-    result = run(reference, app, "app:cache:refresh", "--format=json")
+    status, stdout, stderr = run(reference, app, "app:cache:refresh", "--format=json")
+    assert status == 0, (stdout, stderr)
+    manifest = compile_static()
+    version = run(reference, outside, "--version")[1].decode().strip()
+    oracle = Path(__file__).resolve().with_name("reference.ts")
+    result = run(shutil.which("bun"), app, "--define", f'__LANDO_CORE_VERSION__="{version}"', oracle, app)
     assert result[0] == 0, result
-    seed.write_text(json.dumps(manifest))
-    assert run(native, app, "seed", seed) == (0, b"", b"")
+    projected = json.loads(result[1])
+    for key in ["name", "aliases", "services"]:
+        assert manifest[key] == projected[key], (manifest[key], projected[key])
+    assert set(projected["files"]) <= set(manifest["dependencies"]["files"])
+    assert len(manifest["tasks"]) == len(projected["tasks"])
+    for got, expected in zip(manifest["tasks"], projected["tasks"], strict=True):
+        for key in ["name", "ready", "summary"]:
+            assert got[key] == expected[key], (got, expected)
+        target = got["target"]
+        assert target["tail"] == expected["tail"] and target["more"] == expected["more"]
+        for item, wanted in zip(target["inputs"], expected["inputs"], strict=True):
+            assert all(item[k] == v for k, v in wanted.items()), (item, wanted)
+    return manifest
 
 
 with TemporaryDirectory(prefix="lando discovery ") as tmp:
@@ -52,13 +75,6 @@ with TemporaryDirectory(prefix="lando discovery ") as tmp:
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_SYSTEM_PLUGIN_ROOT": str(home / "plugins")}
     for key in ["CONF", "CACHE", "DATA"]:
         env[f"LANDO_USER_{key}_ROOT"] = str(home / key.lower())
-    seed = root / "manifest.json"
-    manifest = {"name": "tab-demo", "services": ["web", "cache"],
-                "tasks": [{"name": "lint", "summary": "Run lint"},
-                          {"name": "npm", "summary": "Run npm inside the web service."},
-                          {"name": "npx", "summary": "Run npx inside the web service."},
-                          {"name": "redis-cli"}],
-                "dependencies": {"files": ["package.json", ".yarnrc.yml"]}}
     source = app / ".lando.yml"
     original = """name: tab-demo
 services:
@@ -116,7 +132,7 @@ tooling:
     refresh()
     named = next((home / "cache" / "apps").glob("tab-demo-*/commands.v1.json"))
     old_time = named.stat().st_mtime_ns
-    assert run(native, nested, "seed", seed) == (0, b"", b"")
+    compile_static()
     assert named.stat().st_mtime_ns == old_time
     assert named.stat().st_mode & 0o777 == 0o600
     for words in ["", "li", "app:lin", "exec ", "logs --service ", "logs -s w", "ssh --service=w",
@@ -129,13 +145,15 @@ tooling:
     source.write_text(original + "# changed\n")
     tab(app, "li")
     tab(app, "unknown", "")
+    source.write_text(original + "commandAliases:\n  enabled: false\n")
+    refresh()
+    for prefix in ["uninst", "star", "li"]:
+        tab(app, prefix)
     source.write_text(original + "commandAliases:\n  excludes: [uninstall]\n")
-    manifest["aliases"] = {"excludes": ["uninstall"]}
     refresh()
     tab(app, "uninst")
     tab(app, "meta:uninst")
     source.write_text(original + "commandAliases:\n  custom:\n    uninstall: app:lint\n")
-    manifest["aliases"] = {"custom": [{"name": "uninstall", "id": "app:lint"}]}
     refresh()
     tab(app, "uninst")
     tab(app, "uninstall", "--dry")
@@ -144,21 +162,20 @@ tooling:
     tab(app, "uninst")
     tab(app, "lint")
     index = next((home / "cache" / "apps").glob("tooling-*/commands.v1.json"))
-    manifest["dependencies"]["environment"] = ["FIXTURE_SETTING"]
-    seed.write_text(json.dumps(manifest))
-    assert run(native, app, "seed", seed) == (0, b"", b"")
+    compile_static()
     request = ["__internal:complete", "1", "bash", "2", "lando", "exec", ""]
     fresh = (0, b"lando-completion 1 files\ncache\nweb\n", b"")
     stale = (0, b"lando-completion 1 files\n", b"")
     assert run(native, nested, *request) == fresh
-    env["FIXTURE_SETTING"] = ""
+    env["LANDO_CONFIG__COMMAND_ALIASES"] = ""
     assert run(native, nested, *request) == stale
-    del env["FIXTURE_SETTING"]
+    assert run(native, nested, "refresh-static")[0] == 1
+    del env["LANDO_CONFIG__COMMAND_ALIASES"]
     assert run(native, nested, *request) == fresh
     source_ts = app / ".lando.ts"
     source_ts.touch()
     assert run(native, nested, *request) == stale
-    assert run(native, nested, "seed", seed)[0] == 1
+    assert run(native, nested, "refresh-static")[0] == 1
     source_ts.unlink()
     assert run(native, nested, *request) == fresh
     owner = hashlib.sha256(b"owner\0" + str(app).encode()).hexdigest()
@@ -166,22 +183,134 @@ tooling:
     identity.parent.mkdir(exist_ok=True)
     identity.write_text("{}")
     assert run(native, nested, *request) == stale
-    assert run(native, nested, "seed", seed)[0] == 1
+    assert run(native, nested, "refresh-static")[0] == 1
     for version in [1, 2]:
         identity.write_text(json.dumps({"version": version, "data": {"name": "old"}}))
         assert run(native, nested, *request) == stale
-        assert run(native, nested, "seed", seed) == (0, b"", b"")
+        compile_static()
         assert run(native, nested, *request) == fresh
     cache = env.pop("LANDO_USER_CACHE_ROOT")
     env["XDG_CACHE_HOME"] = str(home / "xdg")
     assert run(native, nested, *request) == stale
-    assert run(native, nested, "seed", seed) == (0, b"", b"")
+    compile_static()
     assert (home / "xdg" / "lando" / "apps" / index.parent.name / index.name).exists()
     assert run(native, nested, *request) == fresh
     env["LANDO_USER_CACHE_ROOT"] = cache
     env["LANDO_CONFIG__USER_CACHE_ROOT"] = str(home / "other")
     assert run(native, nested, *request) == stale
     del env["LANDO_CONFIG__USER_CACHE_ROOT"]
+    for version in ["24", "26"]:
+        source.write_text(original.replace("node:22", f"node:{version}"))
+        refresh()
+        tab(nested, "np")
+    source.write_text("name: tab-demo\ntooling:\n  probe: {cmd: echo, service: ':host'}\n")
+    refresh()
+    tab(nested, "prob")
+    # A real layer fold with service-contributed commands and authored inputs.
+    base = app / ".lando.base.yml"
+    base.write_text("""name: tab-demo
+services:
+  web:
+    type: node:22
+tooling:
+  deploy:
+    service: ":host"
+    cmd: touch SHOULD_NEVER_EXIST
+    summary: Old description
+    flags:
+      env:
+        alias: e
+        description: Select environment
+        choices: [dev, prod]
+      force:
+        boolean: true
+    args:
+      target:
+        choices: [web, db]
+  gone: false
+""")
+    local = app / ".lando.local.yml"
+    local.write_text("tooling:\n  deploy:\n    description: Deploy the target\n")
+    source.write_text(original)
+    layered = refresh()
+    assert "SHOULD_NEVER_EXIST" not in json.dumps(layered)
+    assert not list(root.rglob("SHOULD_NEVER_EXIST"))
+    for words in ["", "deploy --", "deploy --env ", "deploy --env=p", "deploy -e dev ",
+                  "deploy ", "deploy web ", "npm --", "redis-cli --", "gone ", "app:dep"]:
+        tab(nested, *words.split(" "))
+    local.write_text("tooling:\n  deploy:\n    description: Changed target\n")
+    tab(nested, "dep")
+    refresh()
+    tab(nested, "dep")
+    local.unlink()
+    tab(nested, "dep")
+    base.unlink()
+    compile_static()
+
+    def refusal():
+        cache_dir = Path(env["LANDO_USER_CACHE_ROOT"])
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in cache_dir.rglob("commands.v1.json")}
+
+        previous = snapshot()
+        assert previous
+        status, stdout, stderr = run(native, nested, "refresh-static")
+        assert status == 1 and stdout == b"" and stderr, (status, stdout[:200], stderr, source.read_text()[-100:])
+        assert previous == snapshot()
+        assert run(native, nested, *request) == stale
+
+    rejected = [
+        "recipe: wordpress", "includes: []", "lando: '>=4'", "name: duplicate",
+        "tooling:\n  lint: false", "commandAliases:\n  custom:\n    start: app:lint",
+        "commandAliases:\n  custom:\n    fake: app:unknown", "x-unknown: true",
+    ]
+    for extra in rejected:
+        source.write_text(original + extra + "\n")
+        refusal()
+    tasks = [
+        "  start: false", "  help: false", "  npm: false", "  app: false",
+        "  wrong: {cmd: echo, service: missing}", "  wrong: {cmd: echo, service: ':flag'}",
+        '  "bad\\tname": false', '  bad: {cmd: echo, service: web, description: "bad\\nrow"}',
+        '  bad: {cmd: echo, service: web, description: "bad\\u2028row"}',
+        '  bad: {cmd: echo, service: web, description: "bad\\u0000row"}',
+        '  bad: {cmd: echo, service: web, description: "${NAME}"}',
+        '  bad: {cmd: echo, service: web, description: "{{ env.NAME }}"}',
+        "  bad: {cmd: echo, service: web, flags: {token: {choices: [red]}}}",
+        "  bad: {cmd: echo, service: web, flags: {foo: {alias: f}, force: {alias: f}}}",
+        "  bad: {cmd: echo, service: web, args: {foo: {}, bar: {required: true}}}",
+        "  bad: {cmd: echo, service: web, flags: {foo: {default: unsafe}}}",
+        "  bad: {cmd: echo, service: web, vars: {key: {sh: touch SHOULD_NEVER_EXIST}}}",
+    ]
+    for task in tasks:
+        source.write_text(original + task + "\n")
+        refusal()
+    source.write_text(original)
+    compile_static()
+    dependencies = [app / path for path in ["package.json", ".yarnrc.yml", ".lando.lock.yml",
+                                            ".lando.user.ts", ".lando/plugins", ".lando/scripts"]]
+    dependencies += [home / "conf/config.yml", home / "conf/global.config.yml",
+                     home / "conf/config.d", home / "data/plugins", home / "plugins/plugins"]
+    for dependency in dependencies:
+        dependency.parent.mkdir(parents=True, exist_ok=True)
+        if dependency.name in ("scripts", "plugins", "config.d"):
+            dependency.mkdir()
+            marker = dependency / "task.bun.sh"
+            marker.write_text("touch SHOULD_NEVER_EXIST\n")
+            refusal()
+            marker.unlink()
+            dependency.rmdir()
+        else:
+            dependency.write_text("{}")
+            refusal()
+            dependency.unlink()
+        assert run(native, nested, *request) == fresh, (dependency, run(native, nested, *request), fresh)
+    link = app / "package.json"
+    link.symlink_to(source)
+    refusal()
+    link.unlink()
+    assert not list(root.rglob("SHOULD_NEVER_EXIST"))
+    print(f"{len(rejected)+len(tasks)+len(dependencies)+1} refusals with cache preserved")
     for contents in [b"{}", b"\xff", b"x" * 1048577]:
         index.write_bytes(contents)
         assert run(native, app, "__internal:complete", "1", "bash", "2", "lando", "exec", "") == (

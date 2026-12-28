@@ -1,0 +1,23 @@
+#!/bin/sh
+# The parent workspace doesn't include config and discovery yet. Stage the
+# two packages unchanged except for moving config's toolchain pin to the root.
+set -eu
+cd "$(dirname "$0")"
+out=$(mktemp -d)
+trap 'rm -rf -- "$out"' EXIT
+mkdir "$out/config" "$out/discovery"
+cp ../config/*.blood "$out/config/"
+sed '/^[[:space:]]*toolchain:/d' ../config/package.blood > "$out/config/package.blood"
+cp ./*.blood "$out/discovery/"
+cp ../config/package.lock "$out/"
+echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery"] }' > "$out/workspace.blood"
+cd "$out"
+if [ "$1" = fetch ]; then blood pkg fetch; exit; fi
+if [ "$1" = verify ]; then
+    blood --frozen check
+    blood --frozen lint discovery
+    blood --frozen test discovery
+    blood --frozen build discovery.main --release -o "$2"
+else
+    blood --frozen "$@"
+fi

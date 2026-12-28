@@ -56,24 +56,17 @@ pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.En
     output(answer(before, current, discover(".", version)))
 }
 
-// Standalone integration harness. Production compilation calls snapshot and publish directly.
-priv fn seed(path: str, version: str) -> bool needs { std.sys.Fs, std.sys.Env }
-    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let .Some(paths) = roots() else { return false }
-    let .Some(root) = find_app(".", paths.data)? else { return false }
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
-    let m = std.json.decode<Manifest>(bytes.to_str()?)?
-    let before = snapshot(paths, root, m.dependencies)?
-    publish(paths, root, version, m, before)?
-}
-
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
     let args = std.os.args()
-    let version = "discovery-fixture-1"
+    let version = "discovery-fixture-2"
     let head = at(args, 0)
-    if head == "seed" {
-        if (try seed(at(args, 1), version)).ok() ?? false { return 0 }
-        return invalid("Could not publish command index.")
+    if head == "refresh-static" {
+        let .Some(paths) = roots() else { return invalid("Invalid roots.") }
+        let result: Option<Manifest> = try refresh_static(paths, ".", version)
+        match result {
+            .Some(m) => return output("${std.json.encode(m)}\n"),
+            .None => return invalid("Could not prove a static command index."),
+        }
     }
     if head == "completion" || head == "meta:completion" {
         let requested = at(args, 1)

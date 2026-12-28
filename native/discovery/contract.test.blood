@@ -39,3 +39,20 @@ test "manifest defaults" {
     let .Ok(m) = try std.json.decode<Manifest>(r#"{"name":"demo"}"#) else { assert false; return }
     assert m.aliases.enabled
 }
+
+test "publisher detects a source change between observation and publication" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let paths = Roots { cache: "/cache", data: "/data", conf: "/conf" }
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.write("/app/.lando.yml", b"name: first")?
+        let capture = Capture { compiling: true }
+        let deps = Dependencies { profile: "static-1" }
+        let before = observe(paths, "/app", deps, mut capture)?
+        assert !before.is_empty()
+        let m = project_static(fold(capture.sources)?, deps)?
+        assert m.name == "first"
+        std.sys.Fs.write("/app/.lando.yml", b"name: other")?
+        assert !publish(paths, "/app", "test", m, before)?
+        assert !std.sys.Fs.exists("/cache")?
+    }
+}
