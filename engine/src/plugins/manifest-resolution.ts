@@ -20,7 +20,7 @@ export interface ManifestResolutionInput {
   readonly disable?: readonly string[];
 }
 
-export const resolvePluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
+const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
   const directories = [...input.directories];
   const appRoot = input.cwd === undefined ? undefined : yield* findAppRoot(input.cwd);
   if (appRoot !== undefined) directories.push({ source: "app", path: join(appRoot, ".lando", "plugins") });
@@ -28,6 +28,7 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
   const sources: PluginManifestEntry[][] = [[...input.bundled]];
   const diagnostics = new CatalogDiagnostics();
   const matchedDisables = new Set<string>();
+  let manifestFailed = false;
   for (const directory of directories) {
     const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
     for (const failure of inspection.failures) {
@@ -43,30 +44,34 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
       });
     }
     const plugins: PluginManifestEntry[] = [];
-    for (const entry of Object.values(inspection.registry)) {
-      if (disabled.has(entry.name)) {
-        matchedDisables.add(entry.name);
-        continue;
-      }
-      const result = yield* Effect.result(
+    const load = (path: string) =>
+      Effect.result(
         Effect.tryPromise({
           try: async () => {
             // Pin the package used to read the manifest and later import its implementation.
-            const packageRoot = await pinPluginPackageRoot(entry.path);
+            const packageRoot = await pinPluginPackageRoot(path);
             const manifest = await loadInstalledPluginManifest(packageRoot);
             return { manifest, source: directory.source, packageRoot };
           },
           catch: (cause) => cause,
         }),
       );
+    for (const entry of Object.values(inspection.registry)) {
+      if (disabled.has(entry.name)) {
+        matchedDisables.add(entry.name);
+        continue;
+      }
+      const result = yield* load(entry.path);
       if (result._tag === "Success") plugins.push(result.success);
-      else
+      else {
+        manifestFailed = true;
         diagnostics.push({
           _tag: "PluginManifestError",
           message: `Cannot read plugin ${entry.name}: ${String(result.failure)}`,
           remediation: "Repair the plugin manifest or reinstall the plugin.",
           loser: { pluginName: entry.name, source: directory.source },
         });
+      }
     }
     sources.push(plugins);
   }
@@ -88,8 +93,16 @@ export const resolvePluginManifests = Effect.fnUntraced(function* (input: Manife
     ...selected,
     globalPlugins,
     matchedDisables,
+    manifestFailed,
     ...diagnostics,
   };
+});
+
+export const resolvePluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
+  const refresh = () => inspectPluginManifests(input);
+  const selection = yield* refresh();
+  // A manifest that failed to load may belong to a plugin that was just removed or replaced.
+  return { ...(selection.manifestFailed ? yield* refresh() : selection), refresh };
 });
 
 export type ResolvedPluginManifests = Effect.Success<ReturnType<typeof resolvePluginManifests>>;
