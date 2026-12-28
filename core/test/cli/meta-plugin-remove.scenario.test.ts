@@ -5,26 +5,24 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
+import { GlobalConfig } from "@lando/sdk/schema";
 import { ConfigService, PluginTrustStore, ProcessRunner } from "@lando/sdk/services";
 import type { NpmPackument, NpmRegistryTransport } from "@lando/source-acquisition";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Effect, type Exit, Layer } from "effect";
+import { Cause, Effect, type Exit, Layer, Schema } from "effect";
 import { pluginAdd } from "../../src/cli/commands/plugin-add.ts";
 import { pluginRemove, renderPluginRemoveResult } from "../../src/cli/commands/plugin-remove.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
 
 let userDataRoot: string;
 
-const fakeConfigService = (dataRoot: string) =>
-  Layer.succeed(
-    ConfigService,
-    ConfigService.of({
-      load: Effect.succeed({}),
-      get: <K extends string>(key: K) =>
-        Effect.succeed(key === "userDataRoot" ? (dataRoot as never) : (undefined as never)),
-      getEffective: () => Effect.succeed({} as never),
-    } as never),
-  );
+const fakeConfigService = (dataRoot: string) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot: dataRoot });
+  return Layer.succeed(ConfigService, {
+    load: Effect.succeed(config),
+    get: (key) => Effect.succeed(config[key]),
+  });
+};
 
 const pluginAddLayer = (dataRoot: string) =>
   Layer.mergeAll(
