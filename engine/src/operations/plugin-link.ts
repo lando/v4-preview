@@ -67,7 +67,7 @@ const linkDirectory = async (target: string, path: string): Promise<void> => {
   } catch (cause) {
     // Windows allows junctions without Developer Mode or elevation, but only to local directories.
     const local = resolve(dirname(path), target);
-    if (process.platform !== "win32" || !isErrnoCode(cause, "EPERM") || local.startsWith("\\\\")) throw cause;
+    if (process.platform !== "win32" || local.startsWith("\\\\")) throw cause;
     await symlink(local, path, "junction");
   }
 };
