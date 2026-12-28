@@ -1,0 +1,14 @@
+namespace sdk
+
+test "inert command help cannot claim implementation validation" {
+    let spec = HelpSpecV1 { api: 1, id: "example:fetch", owner: "@example/db", provenance: "app",
+        version: "1.0.0", summary: "Read a snapshot.", manifest: "", policy: "unspecified",
+        streaming: false, flags: [], args: [], defaults: [] }
+    let output = project_help(spec, "4.0.0", true)?
+    assert output.contains(r#""implementation":"discovered""#)
+    assert !output.contains("validated")
+    assert project_help(spec, "4.0.0", false)?.contains("lando example:fetch")
+    spec.api = 2
+    assert (try project_help(spec, "4.0.0", true)).is_err()
+    assert (try project_help(spec, "4.0.0", false)).is_err()
+}

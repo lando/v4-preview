@@ -1,0 +1,103 @@
+namespace sdk
+
+// Only generated, independently selected descriptors can reach this renderer.
+// A discovery row does not establish inputs, defaults or validation.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct HelpSpecV1 {
+    api: u64, id: str, owner: str, provenance: str, version: str, summary: str
+    manifest: str, policy: str, streaming: bool
+    flags: Vec<Parameter>, args: Vec<Parameter>
+    defaults: Vec<FlagDefault>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FlagDefault { name: str, value: std.json.Value }
+
+@derive(std.Json)
+priv struct HelpField {
+    name: str
+    description: str
+    @std.Json(omit_empty) options: Vec<str>
+    required: bool
+    multiple: bool
+    @std.Json(omit_empty) type: str = ""
+    @std.Json(omit_empty) default: Option<std.json.Value> = .None
+    @std.Json(omit_empty) char: str = ""
+    @std.Json(omit_empty) stdio: str = ""
+}
+
+@derive(std.Json)
+priv struct HelpFields { flags: Vec<HelpField>, args: Vec<HelpField> }
+
+@derive(std.Json)
+priv struct Confirmation { asks: str, flag: str = "yes" }
+
+@derive(std.Json)
+priv struct Ownership { afterName: str = "until-separator", commandOwned: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct Resolution { typed: str, kind: str = "canonical", fixed: bool = false }
+
+@derive(std.Json)
+priv struct HelpTarget {
+    canonicalId: str, typeable: str, extras: Vec<str> = [], summary: str
+    advertisedFormats: Vec<str>, destructive: bool, source: str = "plugin"
+    input: HelpFields, plugin: str, provenance: str
+    // This projection describes metadata. No implementation was validated.
+    implementation: str = "discovered"
+    @std.Json(omit_empty) confirmation: Option<Confirmation>
+    landoFlags: Ownership = Ownership {}, resolution: Resolution
+}
+
+@derive(std.Json)
+priv struct HelpResult { version: str, platform: str = "linux", arch: str = "x64", target: HelpTarget }
+
+@derive(std.Json)
+priv struct HelpEnvelope {
+    apiVersion: str = "v4", command: str = "cli:help", ok: bool = true, result: HelpResult
+    warnings: Vec<str> = [], deprecations: Vec<str> = []
+}
+
+priv fn field_for(p: Parameter, flag: bool, defaults: Vec<FlagDefault>) -> HelpField {
+    let description = p.description.clone()
+    if p.stdio == "stdin" { description.push(" Use - to read from stdin.") }
+    if p.stdio == "stdout" { description.push(" Use - to write to stdout.") }
+    let value: Option<std.json.Value> = .None
+    for item in defaults { if item.name == p.name { value = .Some(item.value.clone()) } }
+    HelpField { name: p.name.clone(), description, options: p.options.clone(), required: p.required,
+        multiple: p.multiple, type: if !flag { "" } else if p.kind == "option" { "string" } else { p.kind.clone() }, default: value,
+        char: if flag && p.name == "yes" { "y" } else { "" }, stdio: p.stdio.clone() }
+}
+
+priv fn machine_help(spec: HelpSpecV1, version: str) -> str fails { DiscoveryError } {
+    let flags: Vec<HelpField> = []
+    let args: Vec<HelpField> = []
+    for f in spec.flags { flags.push(field_for(f, true, spec.defaults)) }
+    for a in spec.args { args.push(field_for(a, false, [])) }
+    let confirmation: Option<Confirmation> = match spec.policy {
+        "unspecified" => .None,
+        "when-needed" => .Some(Confirmation { asks: "when-needed" }),
+        "acknowledge-yes" => .Some(Confirmation { asks: "never" }),
+        _ => fail .Unavailable,
+    }
+    let formats: Vec<str> = ["text", "json", "yaml"]
+    if spec.streaming { formats.push("ndjson") }
+    let target = HelpTarget { canonicalId: spec.id.clone(), typeable: spec.id.clone(),
+        summary: spec.summary.clone(), advertisedFormats: formats, destructive: confirmation.is_some(),
+        input: HelpFields { flags, args }, plugin: spec.owner.clone(), provenance: spec.provenance.clone(),
+        confirmation, resolution: Resolution { typed: spec.id.clone() } }
+    std.json.encode(HelpEnvelope { result: HelpResult { version: version.clone(), target } })
+}
+
+priv fn project_help(spec: HelpSpecV1, version: str, json: bool) -> str fails { DiscoveryError } {
+    if spec.api != 1 || spec.id.is_empty() || version.is_empty() { fail .Unavailable }
+    if json { return machine_help(spec, version)? }
+    let flags = spec.flags.clone()
+    flags.sort_by { a, b => a.name.cmp(b.name) }
+    help_text(CommandDetails {
+        descriptor: CommandInfo { id: spec.id.clone(), summary: spec.summary.clone(), policy: spec.policy.clone(), mcp_eligible: false },
+        input: CommandInputs { owner: spec.owner.clone(), flags, args: spec.args.clone(),
+            streaming: spec.streaming, result_keys: [] } })?
+}
