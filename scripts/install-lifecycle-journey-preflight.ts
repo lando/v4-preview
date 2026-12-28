@@ -1,3 +1,4 @@
+import { landoLabels, purgeKinds } from "@lando/container-runtime/data-root-purge-candidates";
 import { UninstallResultSchema } from "@lando/engine/operations/uninstall";
 import { Schema } from "effect";
 import { LifecycleJourneyError } from "./install-lifecycle-journey-runner.ts";
@@ -43,17 +44,22 @@ export const assertFreshWindowsLifecycleHost = async (
   );
 };
 
+const listCommands = {
+  container: ["ps", "-aq"],
+  network: ["network", "ls", "-q"],
+  volume: ["volume", "ls", "-q"],
+} as const;
+
+/** The same resource labels uninstall sweeps. */
+const isolationQueries = purgeKinds.flatMap((kind) =>
+  landoLabels[kind].map((label) => [...listCommands[kind], "--filter", `label=${label}`]),
+);
+
 export const assertLifecycleRuntimeIsolation = async (
   runtime: string,
   command: LifecycleCommand,
 ): Promise<void> => {
-  const queries = [
-    ["ps", "-aq", "--filter", "label=dev.lando.app"],
-    ["ps", "-aq", "--filter", "label=com.lando.app"],
-    ["network", "ls", "-q", "--filter", "label=dev.lando.network=true"],
-    ["volume", "ls", "-q", "--filter", "label=dev.lando.volume=true"],
-  ] as const;
-  for (const [index, query] of queries.entries()) {
+  for (const [index, query] of isolationQueries.entries()) {
     const resources = await command(`${runtime}-isolation-${index}`, [runtime, ...query]);
     if (resources.trim() !== "") {
       throw new LifecycleJourneyError(

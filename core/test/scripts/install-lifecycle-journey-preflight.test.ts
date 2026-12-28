@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
@@ -51,17 +51,18 @@ test("rejects malformed uninstall safety evidence", () => {
   expect(check).toThrow();
 });
 
-test.each([0, 1, 2, 3])("refuses pre-existing runtime resources from query %d", async (foreignIndex) => {
-  // Given one protected resource family is nonempty.
-  let index = 0;
+test.each([
+  ["an app container", ["ps", "-aq"], "dev.lando.app"],
+  ["a Lando 3 container", ["ps", "-aq"], "com.lando.app"],
+  ["a shared network", ["network", "ls", "-q"], "dev.lando.network"],
+  ["an app volume", ["volume", "ls", "-q"], "dev.lando.data-root"],
+  ["a global cache volume", ["volume", "ls", "-q"], "dev.lando.volume-owner"],
+])("refuses a runtime that already has %s", async (_name, list, label) => {
   const calls: string[][] = [];
-  const run = async (_id: string, argv: readonly string[]) => {
+  const result = assertLifecycleRuntimeIsolation("docker", async (_id, argv) => {
     calls.push([...argv]);
-    return index++ === foreignIndex ? "foreign-resource\n" : "";
-  };
-  // When runtime preflight enumerates the same resource families uninstall sweeps.
-  const result = assertLifecycleRuntimeIsolation("docker", run);
-  // Then it refuses, using read-only queries only.
+    return Bun.deepEquals(argv, ["docker", ...list, "--filter", `label=${label}`]) ? "existing\n" : "";
+  });
   await expect(result).rejects.toThrow("Fresh runtime required");
   expect(calls.every((argv) => argv.includes("ls") || argv.includes("ps"))).toBe(true);
 });
@@ -141,3 +142,60 @@ test("CLI refuses an undeclared shared host before any Lando command", async () 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+  "preflight refuses a Lando volume in the host Podman store, not the journey's empty store",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lifecycle-host-storage-"));
+    try {
+      const source = join(root, "lando");
+      const hostData = join(root, "host-data");
+      const report = join(root, "report.json");
+      await mkdir(hostData);
+      await writeFile(join(hostData, "lando-volume"), "");
+      await writeFile(
+        source,
+        `#!/bin/sh\nprintf '%s\\n' '${plan("socket-proxy-helper:socket-proxy-helper", "skipped")}'\n`,
+        { mode: 0o700 },
+      );
+      await writeFile(
+        join(root, "podman"),
+        '#!/bin/sh\nif [ "$1" = volume ] && [ "$5" = label=dev.lando.data-root ] && [ -f "$XDG_DATA_HOME/lando-volume" ]; then\n  printf "host-volume\\n"\nfi\n',
+        { mode: 0o700 },
+      );
+
+      const proc = Bun.spawn({
+        cmd: [
+          process.execPath,
+          resolve(import.meta.dirname, "../../../scripts/install-lifecycle-journey.ts"),
+          "--binary",
+          source,
+          "--work-dir",
+          join(root, "run"),
+          "--report",
+          report,
+        ],
+        env: {
+          ...process.env,
+          PATH: root,
+          XDG_DATA_HOME: hostData,
+          LANDO_LIFECYCLE_FRESH_RUNNER: "1",
+        },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+
+      expect(await proc.exited).toBe(1);
+      const result = Schema.decodeUnknownSync(
+        Schema.fromJsonString(
+          Schema.Struct({
+            steps: Schema.Array(Schema.Struct({ id: Schema.String, exitCode: Schema.Number })),
+          }),
+        ),
+      )(await Bun.file(report).text());
+      expect(result.steps).toEqual([{ id: "preflight", exitCode: 1 }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
