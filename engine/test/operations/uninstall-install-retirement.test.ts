@@ -13,7 +13,7 @@ import { installLando, makeUninstallRoots, sandboxUninstallOptions } from "./uni
 const uninstall = (options: Parameters<typeof operation>[0]) =>
   Effect.runPromise(operation(options).pipe(Effect.provide(PrivateFileAccessService.layer)));
 
-test("purge also checks the data root commands will use when user config is gone", async () => {
+const configSelectedInstall = () => {
   const roots = makeUninstallRoots();
   const { binary, record } = installLando(roots);
   const env = {
@@ -33,6 +33,11 @@ test("purge also checks the data root commands will use when user config is gone
     env,
   });
   const fallback = makeLandoPaths({ ...options, sources: { user: false, env: true } }).roots.userDataRoot;
+  return { binary, record, conf, options, fallback };
+};
+
+test("purge also checks the data root commands will use when user config is gone", async () => {
+  const { binary, record, conf, options, fallback } = configSelectedInstall();
   const result = await Effect.runPromise(
     withLandoInUse(
       fallback,
@@ -45,6 +50,23 @@ test("purge also checks the data root commands will use when user config is gone
   });
   expect([binary, record, conf].every(existsSync)).toBe(true);
 });
+
+test.each(["absent", "populated"] as const)(
+  "purge leaves the %s fallback data root as it found it",
+  async (before) => {
+    const { options, fallback } = configSelectedInstall();
+    const unrelated = join(fallback, "another-installation");
+    if (before === "populated") {
+      mkdirSync(fallback, { recursive: true });
+      writeFileSync(unrelated, "leave me");
+    }
+
+    expect((await uninstall(options)).failed).toBe(false);
+
+    if (before === "absent") expect(existsSync(fallback)).toBe(false);
+    else expect(readFileSync(unrelated, "utf8")).toBe("leave me");
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "record removal leaves no executable stage in an external directory",

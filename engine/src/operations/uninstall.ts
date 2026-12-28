@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
 import { type ColdConfigSnapshot, makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
 import {
@@ -284,8 +285,9 @@ const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
     });
     if (canonicalRoot(fallback) !== canonicalRoot(paths.roots.userDataRoot)) {
       // Removing config.yml can send a concurrent command to the fallback root.
+      const fallbackExisted = existsSync(fallback);
       const fallbackLock = yield* holdExclusiveLandoUse(fallback);
-      fallbackLock.retireDataRoot(null);
+      fallbackLock.retireDataRoot(fallbackExisted ? null : fallback);
       fallbackSentinel = fallbackLock.sentinel;
     }
   }
