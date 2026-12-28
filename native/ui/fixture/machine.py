@@ -26,6 +26,17 @@ for i in range(0, 18, 3):
 assert len(json.loads(lines[9])["warnings"]) == 100
 assert json.loads(lines[12])["warnings"][-1]["context"] == {"omitted": "2"}
 print("Machine probe passed projected diagnostic, envelope, warning and frame checks")
+masked = subprocess.run([binary, "redact"], capture_output=True, env={}, timeout=5)
+assert masked.returncode == 0 and not masked.stderr
+for marker in ["faux-A", "faux-B", "é☃", "ababa", "babac", "123", "hidden words",
+               "demo-1", "demo-2", "demo-3", "private-fixture", "日本", "Ab7-xy"]:
+    assert marker.encode() not in masked.stdout, "synthetic marker escaped"
+redacted = masked.stdout.splitlines(keepends=True)
+assert len(redacted) == 20 + len('before faux-A after\npassword="hidden words"; done')
+assert len(set(redacted[19:])) == 1
+assert json.loads(redacted[19])["chunk"] == "before [redacted] after\npassword=[redacted]; done"
+print(f"Redaction probe passed {len(redacted)} synthetic checks")
+
 repo = Path(__file__).resolve().parents[3]
 modules = Path(os.environ.get("UI_SDK_MODULES", repo / "node_modules"))
 if "UI_SDK_MODULES" not in os.environ and not (modules / "effect").exists():
@@ -53,3 +64,12 @@ assert len(expected) == len(lines) - 1
 for index, (actual, reference) in enumerate(zip(lines, expected)):
     assert actual == reference, (index, actual[:800], reference[:800])
 print(f"Matched {len(expected)} live SDK outputs byte for byte")
+
+Path("redact.ts").write_bytes(Path(__file__).with_name("redact.ts").read_bytes())
+expected = subprocess.check_output(["bun", "--no-install", "redact.ts"],
+                                   env={"PATH": os.environ["PATH"], "HOME": os.getcwd()})
+reference = expected.splitlines(keepends=True)
+assert len(redacted) == len(reference)
+for index, (actual, wanted) in enumerate(zip(redacted, reference)):
+    assert actual == wanted, f"redaction mismatch at case {index}"
+print(f"Matched {len(reference)} SDK redaction cases byte for byte")

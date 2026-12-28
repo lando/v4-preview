@@ -1,0 +1,131 @@
+namespace ui
+
+// An explicit per-invocation service. Neither the service nor its inputs
+// implement Show or Json. A rejected registry never falls back to pass-through.
+priv struct Literal {
+    value: str,
+    prefix: Vec<u64>,
+    suppress: bool,
+}
+
+pub struct Redactor {
+    priv literals: Vec<Literal>,
+    priv rejected: bool,
+}
+
+priv fn suppress_detail(value: str) -> bool {
+    let trimmed = value.trim()
+    if trimmed.is_empty() { return true }
+    let separator = false
+    for c in trimmed.chars() {
+        if c == 59 { separator = true }
+        else if c < 48 || c > 57 { return false }
+    }
+    separator || trimmed.len() <= 4
+}
+
+// Prefix lengths allow a match to include a previous match's suffix without
+// restarting the search. Matching UTF-8 bytes keeps all endpoints scalar-aligned.
+priv fn literal(value: str) -> Literal {
+    let prefix: Vec<u64> = [0]
+    let j = 0u64
+    for i in 1..value.len() {
+        while j > 0 && value.byte(j) != value.byte(i) { j = prefix[j - 1] }
+        if value.byte(j) == value.byte(i) { j += 1 }
+        prefix.push(j)
+    }
+    Literal { value: value.clone(), prefix, suppress: suppress_detail(value) }
+}
+
+pub fn redactor(tokens: Vec<str>) -> Redactor {
+    let result = Redactor { literals: [], rejected: false }
+    let bytes = 0u64
+    for token in tokens {
+        if token.is_empty() { continue }
+        if token.len() > 65536 - bytes || result.literals.len() == 128 {
+            return Redactor { literals: [], rejected: true }
+        }
+        bytes += token.len()
+        result.literals.push(literal(token))
+    }
+    result
+}
+
+priv fn replace_literals(r: Redactor, input: str) -> str {
+    if input.is_empty() || r.literals.is_empty() { return input.clone() }
+    let ends = std.buf.filled(input.len(), 0u64)
+    let matched = false
+    for item in r.literals {
+        if item.value.len() > input.len() { continue }
+        let j = 0u64
+        for i in 0..input.len() {
+            while j > 0 && item.value.byte(j) != input.byte(i) { j = item.prefix[j - 1] }
+            if item.value.byte(j) == input.byte(i) { j += 1 }
+            if j == item.value.len() {
+                if item.suppress { return "[redacted]" }
+                matched = true
+                let start = i + 1 - j
+                ends[start] = std.num.max(ends[start], i + 1)
+                j = item.prefix[j - 1]
+            }
+        }
+    }
+    if !matched { return input.clone() }
+    let out = ""
+    let through = 0u64
+    for i in 0..input.len() {
+        if ends[i] == 0 { continue }
+        if i >= through {
+            out.push(input[through..i])
+            out.push("[redacted]")
+            if out.len() > 1048576 { return "[redacted]" }
+        }
+        through = std.num.max(through, ends[i])
+    }
+    out.push(input[through..input.len()])
+    out
+}
+
+// Literal replacements can hide an assignment name or delimiter. When both
+// mechanisms apply, suppress the line if their ordering changes the result.
+// A replacement can itself create a registered literal. Bound convergence.
+pub fn Redactor.text(r: Redactor, input: str) -> str {
+    if r.rejected || input.len() > 1048576 { return "[redacted]" }
+    let literals = replace_literals(r, input)
+    if literals.len() > 1048576 { return "[redacted]" }
+    let current = mask_patterns(literals)
+    if literals == input && current == input { return current }
+    if literals != input {
+        let patterns = mask_patterns(input)
+        if patterns.len() > 1048576 { return "[redacted]" }
+        if patterns != input && replace_literals(r, patterns) != current { return "[redacted]" }
+    }
+    for _ in 0..8 {
+        if current.len() > 1048576 { return "[redacted]" }
+        let next = replace_literals(r, current)
+        if next == current { return current }
+        current = next
+    }
+    "[redacted]"
+}
+
+test "overlaps form unions while adjacent literal matches stay distinct" {
+    let r = redactor(["abc", "bcd", "xyz", "abab", "☃ø", "ø☃"])
+    assert r.text("abcdxyz") == "[redacted][redacted]"
+    assert r.text("pre ababab post") == "pre [redacted] post"
+    assert r.text("☃ø☃") == "[redacted]"
+    assert redactor(["", "123"]).text("a123b") == "[redacted]"
+    assert redactor(["alpha", "pre[redacted]"]).text("prealpha!") == "[redacted]!"
+}
+
+test "registration overflow suppresses all output rather than matching a prefix" {
+    let r = redactor([std.text.repeat("a", 65537)])
+    assert r.text("other") == "[redacted]"
+}
+
+test "literal masking must not erase pattern context" {
+    assert redactor(["pass"]).text("password=exampleA1") == "[redacted]"
+    assert redactor(["Bearer"]).text("Bearer exampleA1") == "[redacted]"
+    assert redactor(["\""]).text("password=\"hidden suffix\"") == "[redacted]"
+    assert redactor([]).text("paſſword=exampleA1") == "paſſword=[redacted]"
+}

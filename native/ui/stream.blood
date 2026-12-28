@@ -1,0 +1,72 @@
+namespace ui
+
+pub const STREAM_LIMIT: u64 = 65536
+
+@derive(Copy, Eq, Show)
+pub enum StreamError { Overflow, Finished }
+
+// One logical channel of already decoded UTF-8. Hold all bytes until finish:
+// a later chunk may complete a secret that began in any earlier one.
+pub struct Stream {
+    priv pending: str,
+    priv closed: Option<StreamError>,
+}
+
+pub fn stream() -> Stream { Stream { pending: "", closed: .None } }
+
+pub fn Stream.append(mut s: Stream, chunk: str) fails { StreamError } {
+    if s.closed is .Some(reason) { fail reason }
+    if chunk.len() > STREAM_LIMIT - s.pending.len() {
+        s.pending = ""
+        s.closed = .Some(.Overflow)
+        fail .Overflow
+    }
+    s.pending.push(chunk)
+}
+
+pub fn Stream.finish(mut s: Stream, r: Redactor) -> str fails { StreamError } {
+    if s.closed is .Some(reason) { fail reason }
+    s.closed = .Some(.Finished)
+    let output = r.text(s.pending)
+    s.pending = ""
+    output
+}
+
+test "redact a split token only after the last chunk" {
+    let r = redactor(["synthetic-value"])
+    let s = stream()
+    s.append("first\nsynthe")?
+    s.append("")?
+    s.append("tic-va")?
+    s.append("lue\nlast")?
+    assert s.finish(r)? == "first\n[redacted]\nlast"
+    assert (try s.finish(r)) is .Err(.Finished)
+    assert (try s.append("more")) is .Err(.Finished)
+}
+
+test "exactly 64 KiB can finish, including multibyte text" {
+    let s = stream()
+    let prefix = std.text.repeat("a", 65534)
+    s.append(prefix)?
+    s.append("é")?
+    assert s.finish(redactor([]))? == "${prefix}é"
+}
+
+test "crossing the byte cap discards even earlier complete lines and never reopens" {
+    let s = stream()
+    s.append(std.text.repeat("a", 65534))?
+    s.append("\n")?
+    assert (try s.append("é")) is .Err(.Overflow)
+    assert s.pending.is_empty()
+    assert (try s.append("")) is .Err(.Overflow)
+    assert (try s.finish(redactor([]))) is .Err(.Overflow)
+    assert (try s.finish(redactor([]))) is .Err(.Overflow)
+}
+
+test "independent channels and a single oversized chunk" {
+    let a = stream()
+    let b = stream()
+    assert (try a.append(std.text.repeat("b", 65537))) is .Err(.Overflow)
+    assert (try a.finish(redactor([]))) is .Err(.Overflow)
+    assert b.finish(redactor([]))? == ""
+}

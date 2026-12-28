@@ -57,8 +57,8 @@ result frame. The caller owns status and streaming order.
   remediation fail explicitly. A command with additional typed fields needs
   its own projection. The machine encoder accepts schema-validated wire values
   in wire order, including trace, deprecations, issues and failure context.
-  It strips a direct result's private `redactionTokens` property. No secret
-  scanner, schema decoder or jq evaluator runs inside this package.
+  It strips a direct result's private `redactionTokens` property. These encoders do
+  no implicit scanning, schema decoding or jq evaluation.
 - Use `project_report` for a display diagnostic. Give it the primary error
   and nearest causes first. It considers four causes, deduplicates advice
   and distinguishes cleanup, peer and rollback details. The caller owns
@@ -71,6 +71,47 @@ result frame. The caller owns status and streaming order.
 - The warning budget is 100 entries and 65,536 UTF-8 bytes including array
   delimiters and any omission notice. The dropped-event notice follows it.
 
+## Opt-in redaction
+
+The dispatcher can create one pure `let r = ui.redactor(tokens)` per invocation
+with explicitly supplied authoritative UTF-8 literals. Register every value
+before producing output. The service reads no environment, files or logs.
+Neither masking a secret field nor stripping direct result metadata registers
+its contents for later matches.
+
+- Use `r.text(text)` on complete plain fields. The scanner covers literal
+  overlap, ordinary secret-name assignments with `=` and common Bearer
+  credentials. Ambiguous interactions may suppress the entire string.
+- Use `let envelope = r.success(command, result)?` on a schema-validated,
+  wire-ordered JSON value, then `ui.json_envelope(envelope)`,
+  `ui.yaml_envelope(envelope)?` or `ui.result_frame(envelope)`.
+  Use `r.selection_failure(command, error)?` for selection errors and
+  `r.event(event, payload)?` for event frames. For independent fields use
+  `r.value(value)?`. This masks dynamic keys, disambiguates collisions,
+  replaces inline mount strings with byte counts and masks structured
+  secret fields. Secret arrays retain their shape, booleans, nulls and
+  empty strings. Other envelope and frame metadata remains the caller's
+  responsibility. Adding raw fields afterward defeats this boundary.
+- Use one `let s = ui.stream()` per complete decoded channel. Call
+  `s.append(chunk)?` for each fragment and `s.finish(r)?` once before
+  constructing a chunk frame. Overflow discards the whole channel. Never
+  restart on overflow or split an ongoing stream into separate windows.
+  This buffers up to 65,536 bytes. It does not provide live output,
+  byte decoding, cross-channel matching or original chunk timing.
+- Reject output on any redaction error. Emit only a fixed safe diagnostic.
+  Text falls back to `[redacted]` for excessive input or registry size.
+  The registry accepts 128 nonempty entries totaling 65,536 bytes.
+  Projection limits are 64 levels below the root, 65,536 visited nodes
+  and 1 MiB of visited keys and scalar text per value. A masked name has
+  128 collision attempts. Individual text inputs are capped at 1 MiB.
+
+This subset cannot sanitize arbitrary raw logs, argv, errors or serialized
+documents. It lacks source discovery, encoded variants, URL and signed-query
+handling, flags, YAML and JSON text parsing, vendor patterns and full SDK
+profile exceptions. Some public defaults and references are overmasked.
+Only pass known supported projections and withhold unsupported data.
+No host is bound to this API by default.
+
 ## Verification and size
 
 Run `./test.sh` on Linux x86-64 with Blood 0.0.26, Clang 19, binutils,
@@ -81,7 +122,9 @@ TypeScript functions. With the repository dependencies installed, the
 machine probe also compares 29 complete outputs against this checkout's
 SDK and Effect 4.2.1. Those cover six sets of JSON, YAML and terminal frames,
 one event frame, nine message renderings and a structured log. A projected
-bug report has a fixed synthetic expectation. If dependencies are absent,
+bug report has a fixed synthetic expectation. Another 69 comparisons exercise
+13 text inputs, six machine outputs and all 50 two-way splits of one synthetic
+ASCII channel against the SDK's complete stdout frame. If dependencies are absent,
 that SDK comparison prints SKIP. To run it with an isolated install, set
 `UI_SDK_MODULES` to an absolute directory containing Effect 4.2.1 and semver
 7.8.6. The test stages the SDK source and disables Bun auto-install.
@@ -93,10 +136,11 @@ using `--release --opt z` linked only libc.
 | --- | ---: |
 | Minimal write | 76,104 |
 | Previous UI at 8fcdb34e1 | 280,984 |
-| New UI without the fixture's YAML calls | 354,712 |
-| New UI with YAML | 420,248 |
+| UI2 without the fixture's YAML calls | 354,712 |
+| UI2 with YAML | 420,248 |
+| UI3 with YAML and redaction | 453,016 |
 
-The increase of 139,264 bytes includes the fixture and test data. In a
+The UI3 increase of 32,768 bytes over UI2 includes synthetic test data. In a
 disposable build removing the two YAML lines in the machine probe saved
 65,536 bytes but dropped YAML output. Keep YAML reachable for a complete
 CLI. The script measures 50 fresh help processes with warm filesystem caches,

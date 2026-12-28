@@ -8,6 +8,7 @@ mkdir "$stage/ui" "$stage/probe"
 cp ./*.blood "$stage/ui/"
 cp fixture/main.blood.in "$stage/probe/main.blood"
 cp fixture/machine.blood.in "$stage/probe/machine.blood"
+cp fixture/redact.blood.in "$stage/probe/redact.blood"
 cp fixture/minimal.blood.in "$stage/probe/minimal.blood"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.26", members: ["ui", "probe"] }' > workspace.blood

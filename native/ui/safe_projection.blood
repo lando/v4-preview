@@ -1,0 +1,179 @@
+namespace ui
+
+// An opaque, JSON-only projection. No schema annotations are inferred from
+// the payload. Exceeding a limit rejects the document without a partial value.
+@derive(Copy, Eq, Show)
+pub enum RedactionError { RegistryLimit, ValueLimit, InvalidValue, KeyCollision }
+
+@derive(Copy)
+priv struct Budget {
+    nodes: u64 = 65536,
+    bytes: u64 = 1048576,
+}
+
+priv fn charge(mut budget: Budget, n: u64) fails { RedactionError } {
+    if n > budget.bytes { fail .ValueLimit }
+    budget.bytes -= n
+}
+
+priv fn visit(mut budget: Budget, depth: u64) fails { RedactionError } {
+    if depth > 64 || budget.nodes == 0 { fail .ValueLimit }
+    budget.nodes -= 1
+}
+
+priv fn inline_mount(value: std.json.Value) -> bool {
+    let .Some(kind) = value.get_view("type") else { return false }
+    let .Some(readonly) = value.get_view("readOnly") else { return false }
+    let .Some(target) = value.get_view("target") else { return false }
+    (kind.as_str_view() ?? "") == "inline" && (readonly.as_bool() ?? false) && target.is_str()
+}
+
+priv fn inline_label(text: str) -> str {
+    if text.starts_with("[inline content: ") && text.ends_with(" bytes]") && text.len() > 24 {
+        let valid = true
+        for i in 17..text.len() - 7 {
+            if !std.text.is_ascii_digit(text.byte(i)) { valid = false }
+        }
+        if valid { return text.clone() }
+    }
+    "[inline content: ${text.len()} bytes]"
+}
+
+// Reserve unmodified keys before assigning names. A masked key must never
+// overwrite a public one, even if the public one occurs later in wire order.
+priv fn masked_key(r: Redactor, candidate: str, mut taken: Set<str>, mut suffixes: Map<str, u64>) -> str fails { RedactionError } {
+    let start = suffixes.get(candidate) ?? 1
+    for i in start..start + 128 {
+        let key = if i == 1 { candidate.clone() } else { "$candidate ($i)" }
+        if taken.contains(key) || r.text(key) != key { continue }
+        taken.insert(key.clone())
+        suffixes.insert(candidate.clone(), i + 1)
+        return key
+    }
+    fail .KeyCollision
+}
+
+priv fn redact_node(r: Redactor, value: std.json.Value, secret: bool, depth: u64,
+    strip_private: bool, mut budget: Budget) -> std.json.Value fails { RedactionError } {
+    visit(mut budget, depth)?
+    match value {
+        .Str(s) => {
+            charge(mut budget, s.len())?
+            if secret && !s.is_empty() { return .Str("[redacted]") }
+            .Str(r.text(s))
+        },
+        .Null | .Bool(_) => value.clone(),
+        .Number(_) => {
+            let number = value.encode()
+            charge(mut budget, number.len())?
+            if secret || r.text(number) != number { return .Str("[redacted]") }
+            // The same envelope may later be emitted with decimal YAML spelling.
+            let decimal = try { yaml_decimal(value)? } catch { _ => fail .InvalidValue }
+            if decimal != number && r.text(decimal) != decimal { return .Str("[redacted]") }
+            value.clone()
+        },
+        .List(items) => {
+            if items.len() > budget.nodes { fail .ValueLimit }
+            let result = std.buf.new<std.json.Value>()
+            for i in 0..items.len() {
+                result.push(redact_node(r, items[i], secret, depth + 1, false, mut budget)?)
+            }
+            .List(result)
+        },
+        .Object { keys, values } => {
+            if secret { return .Str("[redacted]") }
+            if keys.len() != values.len() { fail .InvalidValue }
+            if keys.len() > budget.nodes { fail .ValueLimit }
+            let taken = Set.new<str>()
+            let names: Vec<str> = []
+            for i in 0..keys.len() {
+                let key = keys[i]
+                charge(mut budget, key.len())?
+                if taken.contains(key) { fail .InvalidValue }
+                taken.insert(key.clone())
+                names.push(r.text(key))
+            }
+            let suffixes = Map.new<str, u64>()
+            let output = std.json.object()
+            let inline = inline_mount(value)
+            for i in 0..keys.len() {
+                let key = keys[i]
+                if strip_private && key == "redactionTokens" { continue }
+                let name = if names[i] == key { key.clone() }
+                    else { masked_key(r, names[i], mut taken, mut suffixes)? }
+                if inline && key == "content" && values[i] is .Str(s) {
+                    visit(mut budget, depth + 1)?
+                    charge(mut budget, s.len())?
+                    output.push(name, .Str(r.text(inline_label(s))))
+                    continue
+                }
+                let sensitive = secret_field(key) || secret_field(name)
+                let child = redact_node(r, values[i], sensitive, depth + 1, false, mut budget)?
+                output.push(name, child)
+            }
+            output.finish()
+        },
+    }
+}
+
+priv fn project_value(r: Redactor, value: std.json.Value, strip_private: bool) -> std.json.Value fails { RedactionError } {
+    if r.rejected { fail .RegistryLimit }
+    let budget = Budget {}
+    redact_node(r, value, false, 0, strip_private, mut budget)?
+}
+
+pub fn Redactor.value(r: Redactor, value: std.json.Value) -> std.json.Value fails { RedactionError } {
+    project_value(r, value, false)?
+}
+
+// The host supplies an already schema-encoded result, never arbitrary argv
+// or an existing envelope. Private token metadata is not a registration API.
+pub fn Redactor.success(r: Redactor, command: str, result: std.json.Value) -> Envelope fails { RedactionError } {
+    let safe = project_value(r, result, true)?
+    Envelope { command: r.text(command), outcome: .Success(safe) }
+}
+
+pub fn Redactor.event(r: Redactor, event: str, payload: std.json.Value) -> str fails { RedactionError } {
+    event_frame(r.text(event), r.value(payload)?)
+}
+
+pub fn Redactor.selection_failure(r: Redactor, command: str, error: SelectionError) -> Envelope fails { RedactionError } {
+    if r.rejected { fail .RegistryLimit }
+    let err = TaggedError {
+        tag: r.text(error._tag), message: r.text(error.message), remediation: r.text(error.remediation),
+        value: .Some(r.text(error.value)), source: .Some(r.text(error.source)),
+    }
+    Envelope { command: r.text(command), outcome: .Failure(CommandFailure { error: err }) }
+}
+
+test "typed projection reserves existing keys and preserves public scalar sentinels" {
+    let r = redactor(["fakeA", "fakeB"])
+    let v = std.json.Value.parse(r#"{"fakeA":1,"fakeB":2,"[redacted]":3,"token":[true,null,"",55,{"inner":"x"}]}"#)?
+    let safe = r.value(v)?
+    assert safe.encode() == r#"{"[redacted] (2)":1,"[redacted] (3)":2,"[redacted]":3,"token":[true,null,"","[redacted]","[redacted]"]}"#
+    assert r.value(safe)?.encode() == safe.encode()
+}
+
+test "inline content charges UTF-8 input before projection" {
+    let r = redactor([])
+    let v = std.json.Value.parse(r#"{"type":"inline","target":"/test","readOnly":true,"content":"日本"}"#)?
+    let safe = r.value(v)?
+    assert safe.encode().contains("[inline content: 6 bytes]")
+    assert r.value(safe)?.encode() == safe.encode()
+    let budget = Budget { bytes: 32 }
+    assert (try redact_node(r, v, false, 0, false, mut budget)) is .Err(.ValueLimit)
+}
+
+test "whole document rejection on exhausted depth or registry" {
+    let nested = std.text.repeat("[", 65)
+    nested.push("0")
+    nested.push(std.text.repeat("]", 65))
+    let value = std.json.Value.parse(nested)?
+    assert (try redactor([]).value(value)) is .Err(.ValueLimit)
+    assert (try redactor([std.text.repeat("a", 65537)]).event("test", value)) is .Err(.RegistryLimit)
+}
+
+test "decimal YAML spelling cannot restore a registered numeric literal" {
+    let value = std.json.Value.parse("1.23e2")?
+    assert redactor(["123"]).value(value)?.encode() == "\"[redacted]\""
+}

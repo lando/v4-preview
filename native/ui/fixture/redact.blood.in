@@ -1,0 +1,43 @@
+namespace probe
+
+// All inputs are synthetic and local to this fixture.
+priv fn synthetic() -> Vec<ui.Write> fails { ui.RedactionError, ui.StreamError, std.json.Bad, ui.YamlError } {
+    let lines: Vec<ui.Write> = []
+    let r = ui.redactor(["faux-A", "faux-B", "é☃", "ababa", "babac", "123"])
+    for text in [
+        "before faux-A after", "ababacfaux-B", "é☃é☃", "trace 123 hidden",
+        "token=\"hidden words\"; done", "Authorization: Bearer Ab7-xy", "token=faux-A",
+        "password=lando", "api_key=\"open", "token=☃xyz, public", "ok Bearer token expected",
+        "one\npassword=hidden\nend", "not a sensitive line",
+    ] {
+        lines.push(ui.line(.Stdout, std.json.encode(r.text(text))))
+    }
+    let value = std.json.Value.parse(r#"{"token":"demo-1","password":{"note":"demo-2"},"apiKey":[1,false,null,"demo-3"],"faux-A":"hello","faux-B":"world","[redacted]":"marker","ids":["faux-A","user","é☃"],"mount":{"type":"inline","readOnly":true,"target":"/file","content":"日本"}}"#)?
+    let doc = r.success("info", value)?
+    lines.push(ui.line(.Stdout, ui.json_envelope(doc)))
+    lines.push(ui.line(.Stdout, ui.result_frame(doc)))
+    lines.push(ui.line(.Stdout, std.json.encode(ui.yaml_envelope(doc)?)))
+    lines.push(ui.line(.Stdout, r.event("demo", value)?))
+    let error = ui.SelectionError {
+        _tag: "ColorSelectionError", message: "Unsupported faux-A", value: "faux-A",
+        source: "flag", remediation: "Try faux-B.",
+    }
+    lines.push(ui.line(.Stdout, ui.json_envelope(r.selection_failure("cli:color-selection", error)?)))
+    let private_result = std.json.Value.parse(r#"{"redactionTokens":["private-fixture"],"name":"ok"}"#)?
+    lines.push(ui.line(.Stdout, ui.json_envelope(r.success("info", private_result)?)))
+    let body = "before faux-A after\npassword=\"hidden words\"; done"
+    for i in 0..=body.len() {
+        let stream = ui.stream()
+        stream.append(body[0..i])?
+        stream.append(body[i..body.len()])?
+        let chunk = ui.Chunk { channel: .Stdout, text: stream.finish(r)?, service: .Some("web") }
+        lines.push(ui.line(.Stdout, ui.chunk_frame(chunk)))
+    }
+    lines
+}
+
+fn redaction_probe() -> u8 needs { std.sys.Stdio } {
+    let lines = try { synthetic()? } catch { _ => return 1 }
+    let terminal = ui.committer()
+    terminal.commit(lines, 0)
+}

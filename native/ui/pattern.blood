@@ -1,0 +1,200 @@
+namespace ui
+
+// Complete plain text only. Never run separately on fragments of a stream.
+// The two passes consume maximal runs, never restarting inside a rejected name.
+priv fn pattern_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == 95 }
+
+priv fn pattern_space(b: u8) -> bool { b == 32 || b >= 9 && b <= 13 }
+
+// The SDK treats ECMAScript whitespace as a Bearer separator. This reader
+// starts immediately after an ASCII name, always at a scalar boundary.
+priv fn bearer_start(text: str, start: u64) -> u64 {
+    let i = start
+    while i < text.len() {
+        let ch = std.text.decode_char(text, i)
+        let c = ch.c
+        if !pattern_space(text.byte(i)) && c != 0xa0 && c != 0x1680 && !(c >= 0x2000 && c <= 0x200a) &&
+           c != 0x2028 && c != 0x2029 && c != 0x202f && c != 0x205f && c != 0x3000 && c != 0xfeff {
+            break
+        }
+        i += ch.len
+    }
+    i
+}
+
+priv fn skip_blanks(text: str, start: u64) -> u64 {
+    let i = start
+    while i < text.len() && (text.byte(i) == 32 || text.byte(i) == 9) { i += 1 }
+    i
+}
+
+priv fn pattern_marker(text: str, i: u64) -> bool {
+    text.byte(i) == 91 && text.matches_at(i, "[redacted]")
+}
+
+// A quote can occur in the middle of a shell word. Consume all touching
+// segments and any escaped delimiters. An unmatched quote owns the rest.
+priv fn assignment_end(text: str, start: u64) -> u64 {
+    let i = start
+    let quote = 0u8
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 92 && quote != 39 {
+            if i + 1 == text.len() { return text.len() }
+            // An encoded opening quote has no proven closer in this grammar.
+            if quote == 0 && (text.byte(i + 1) == 34 || text.byte(i + 1) == 39) { return text.len() }
+            i += 2
+            continue
+        }
+        if quote != 0 {
+            if b == quote { quote = 0 }
+        } else if b == 34 || b == 39 {
+            quote = b
+        } else if pattern_marker(text, i) {
+            i += 10
+            continue
+        } else if b == 36 && i + 1 < text.len() && text.byte(i + 1) == 123 {
+            i += 2
+            while i < text.len() && text.byte(i) != 125 { i += 1 }
+            if i == text.len() { return i }
+        } else if pattern_space(b) || b == 93 || b == 44 || b == 59 || b == 125 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+// Only a whole environment reference with a verified terminator is public.
+priv fn env_reference(s: str) -> bool {
+    if !s.starts_with("$") { return false }
+    let start = 1u64
+    let end = s.len()
+    if s.starts_with(r#"$${"#) || s.starts_with(r#"${"#) {
+        if !s.ends_with("}") { return false }
+        start = if s.byte(1) == 36 { 3u64 } else { 2u64 }
+        end -= 1
+        if s.byte(end - 1) == 63 { end -= 1 }
+    }
+    if start >= end || std.text.is_ascii_digit(s.byte(start)) { return false }
+    for i in start..end { if !pattern_word(s.byte(i)) { return false } }
+    true
+}
+
+priv fn keep_assignment(raw: str) -> bool {
+    match raw {
+        "" | "null" | "undefined" | "None" | "nil" | "true" | "false" | "NaN" | "[redacted]" => return true,
+        _ => {},
+    }
+    let quoted = raw.len() >= 2 && (raw.byte(0) == 34 || raw.byte(0) == 39) &&
+        raw.byte(raw.len() - 1) == raw.byte(0)
+    let value = if quoted { raw[1..raw.len() - 1].clone() } else { raw.clone() }
+    value.is_empty() || value == "lando" || value == "landolando" || value == "Landolando1" ||
+        ((!quoted || raw.byte(0) == 34) && env_reference(value))
+}
+
+priv fn mask_assignments(text: str) -> str {
+    let out = ""
+    let copied = 0u64
+    let i = 0u64
+    while i < text.len() {
+        let start = i
+        while i < text.len() {
+            let b = text.byte(i)
+            if b < 128 && !pattern_word(b) && b != 46 && b != 45 { break }
+            i += 1
+        }
+        if start == i { i += 1; continue }
+        let eq = skip_blanks(text, i)
+        if eq == text.len() || text.byte(eq) != 61 || !secret_field(text[start..i]) { continue }
+        let value = skip_blanks(text, eq + 1)
+        i = assignment_end(text, value)
+        let raw = text[value..i].clone()
+        if keep_assignment(raw) { continue }
+        if value == eq + 1 && (i == text.len() || pattern_space(text.byte(i))) &&
+            (raw == "=" || raw == "==" || raw == ">" || raw == "~") { continue }
+        // Do not leave a token behind when its introducer is itself assigned.
+        if std.text.ascii_lower_str(raw) == "bearer" && bearer_start(text, i) > i {
+            let second = bearer_start(text, i)
+            i = assignment_end(text, second)
+            if std.text.ascii_lower_str(text[second..i].clone()) == "bearer" { return "[redacted]" }
+        }
+        out.push(text[copied..value])
+        out.push("[redacted]")
+        copied = i
+    }
+    out.push(text[copied..text.len()])
+    out
+}
+
+priv fn bearer_credential(token: str) -> bool {
+    if token.len() >= 16 { return true }
+    let upper = false
+    let lower = false
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        if !std.text.is_ascii_alpha(b) { return true }
+        if b >= 97 { lower = true } else { upper = true }
+    }
+    upper && lower
+}
+
+priv fn mask_patterns(text: str) -> str {
+    let source = mask_assignments(text)
+    let out = ""
+    let copied = 0u64
+    let i = 0u64
+    while i < source.len() {
+        let start = i
+        while i < source.len() && pattern_word(source.byte(i)) { i += 1 }
+        if start == i { i += 1; continue }
+        if i - start != 6 || i == source.len() ||
+            std.text.ascii_lower_str(source[start..i].clone()) != "bearer" { continue }
+        let intro = i
+        i = bearer_start(source, intro)
+        if i == intro { continue }
+        let token = i
+        while i < source.len() {
+            let b = source.byte(i)
+            if pattern_marker(source, i) { i += 10; continue }
+            if !pattern_word(b) && b != 46 && b != 126 && b != 43 && b != 47 && b != 61 && b != 45 { break }
+            i += 1
+        }
+        if i - token == 6 && std.text.ascii_lower_str(source[token..i].clone()) == "bearer" &&
+            bearer_start(source, i) > i { return "[redacted]" }
+        if !bearer_credential(source[token..i]) { continue }
+        out.push(source[copied..intro])
+        out.push(" [redacted]")
+        copied = i
+    }
+    out.push(source[copied..source.len()])
+    out
+}
+
+test "plain assignments keep delimiters, mask quoted words and close malformed values" {
+    assert mask_patterns("api_key = \"hello world\"; done") == "api_key = [redacted]; done"
+    assert mask_patterns("token='one two'suffix, password=x") == "token=[redacted], password=[redacted]"
+    assert mask_patterns("é password=\"open value\nnext") == "é password=[redacted]"
+    assert mask_patterns("password='can''t stop' token=☀") == "password=[redacted] token=[redacted]"
+    assert mask_patterns("auth=Bearer abc123") == "auth=[redacted]"
+}
+
+test "complete references and public defaults remain legible" {
+    let safe = r#"user=fred password=lando password="" token=${TOKEN} api_key="$KEY" token=[redacted]"#
+    assert mask_patterns(safe) == safe
+    assert mask_patterns(r#"token=${TOKEN}suffix"#) == "token=[redacted]"
+    assert mask_patterns("token == token") == "token == token"
+}
+
+test "Bearer matches credentials at a word boundary without swallowing prose" {
+    assert mask_patterns("Bearer Bearer Ab7-xy") == "[redacted]"
+    assert mask_patterns("auth=Bearer Bearer Ab7-xy") == "[redacted]"
+    assert mask_patterns("Authorization: Bearer abc123") == "Authorization: Bearer [redacted]"
+    assert mask_patterns("BearEr  Aa-1+/== now") == "BearEr [redacted] now"
+    let nbsp = std.text.from_scalar(0xa0)
+    assert mask_patterns("Bearer${nbsp}abc123") == "Bearer [redacted]"
+    assert mask_patterns("Bearer token expected") == "Bearer token expected"
+    assert mask_patterns("Bearer token=abc") == "Bearer [redacted]"
+    assert mask_patterns("notBearer abc123") == "notBearer abc123"
+    assert mask_patterns("Bearer abcdefghijklmnop") == "Bearer [redacted]"
+}
