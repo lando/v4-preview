@@ -3,7 +3,12 @@ import { resolve } from "node:path";
 import { Schema } from "effect";
 import { SUPPORTED_PHP_VERSIONS } from "../plugins/service-lando/src/services/default-images.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
-import { githubRepository, resolveGitHubReleaseCommit, scanGitHubReleases } from "./github-releases.ts";
+import {
+  type GitHubRepository,
+  githubRepository,
+  resolveGitHubReleaseCommit,
+  scanGitHubReleases,
+} from "./github-releases.ts";
 import { type ReleaseFetch, makeTarballDownloader, releaseFetch, verifyPin } from "./pecl-release.ts";
 import {
   WP_CLI_PIN_PATH,
@@ -31,7 +36,6 @@ const Composer = Schema.Struct({
   name: Schema.String,
   require: Schema.Struct({ php: Schema.String }),
 });
-type GitHubRepository = ReturnType<typeof githubRepository>;
 
 const discoverStableRelease = async (github: GitHubRepository) => {
   const { releases, full } = await scanGitHubReleases(github, Schema.decodeUnknownSync(Releases));

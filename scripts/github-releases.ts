@@ -26,7 +26,7 @@ export const githubRepository = (options: {
   };
 };
 
-type GitHubRepository = ReturnType<typeof githubRepository>;
+export type GitHubRepository = ReturnType<typeof githubRepository>;
 
 export const scanGitHubReleases = async <Release>(
   github: GitHubRepository,

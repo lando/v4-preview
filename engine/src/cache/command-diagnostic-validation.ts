@@ -1,5 +1,8 @@
-import { ConfigLintRule, type ValidationIssueSource } from "@lando/sdk/schema";
+import type { ConfigLintRuleId, ValidationIssueSource } from "@lando/sdk/schema";
 import type { CommandLoadError } from "./command-index.ts";
+
+// Cold start cannot load `ConfigLintRule` from the SDK, so the type alone checks this id.
+const TOOLING_RULE = "landofile.tooling" satisfies ConfigLintRuleId;
 
 export const cacheMapping = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
@@ -83,7 +86,7 @@ const issue = (value: unknown): boolean =>
   path(value.path) &&
   typeof value.message === "string" &&
   ["suggestion", "reason"].every((key) => optionalText(value, key)) &&
-  (!Object.hasOwn(value, "rule") || value.rule === ConfigLintRule.LandofileTooling) &&
+  (!Object.hasOwn(value, "rule") || value.rule === TOOLING_RULE) &&
   (!Object.hasOwn(value, "kind") ||
     ["type", "value", "missing", "unexpected"].some((kind) => kind === value.kind)) &&
   (!Object.hasOwn(value, "source") || source(value.source)) &&
