@@ -1,0 +1,156 @@
+namespace validate
+
+@derive(Copy, Eq, Show)
+pub enum Kind { LandofileParseError, LandofileValidationError, Unsupported, InputError }
+
+@derive(Show)
+pub struct Diagnostic {
+    pub kind: Kind,
+    pub location: str,
+    pub remedy: str,
+}
+
+pub struct Field {
+    pub value: str,
+    pub location: str,
+}
+
+pub struct Document {
+    pub fields: Map<str, Field>,
+    pub services: Set<str>,
+    pub layers: u64,
+}
+
+pub fn empty() -> Document {
+    Document { fields: Map.new<str, Field>(), services: Set.new<str>(), layers: 0 }
+}
+
+fn problem(kind: Kind, location: str, remedy: str) -> Diagnostic {
+    Diagnostic { kind, location: location.clone(), remedy: remedy.clone() }
+}
+
+fn unsupported(location: str) -> Diagnostic {
+    problem(.Unsupported, location, "Use Lando for syntax or fields outside this subset")
+}
+
+fn identifier(s: str) -> bool {
+    if s.is_empty() || s.len() > 63 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 97 && c <= 122 { continue }
+        if i > 0 && ((c >= 48 && c <= 57) || c == 45) { continue }
+        return false
+    }
+    !s.ends_with("-")
+}
+
+fn leaf(doc: yaml.Doc, id: yaml.NodeId, key: str, at: str) -> str fails { Diagnostic } {
+    if doc.kind(id) != .Scalar { fail unsupported(at) }
+    let text = doc.as_str(id) ?? ""
+    if text.contains("$") || text.contains("{{") { fail unsupported(at) }
+    let plain = doc.scalar_style(id) == .Plain
+    if doc.scalar_style(id) == .Literal || doc.scalar_style(id) == .Folded { fail unsupported(at) }
+    if plain && (text.starts_with("0x") || text.starts_with("0o")) { fail unsupported(at) }
+    let number = doc.as_f64(id).is_some()
+    let other = doc.as_bool(id).is_some() || doc.is_null(id)
+    if plain && (number || other) {
+        if number {
+            if text.contains(".") || text.contains("e") || text.contains("E") || text.starts_with("+") {
+                fail unsupported(at)
+            }
+        } else if text != "true" && text != "false" && text != "null" {
+            fail unsupported(at)
+        }
+    }
+    if key == "port" {
+        let n = doc.as_u64(id) ?? 0
+        if !plain || n < 1 || n > 65535 {
+            fail problem(.LandofileValidationError, at, "Set port to an integer from 1 to 65535")
+        }
+    } else if (plain && (number || other)) || (key == "name" && text.trim().is_empty()) {
+        fail problem(.LandofileValidationError, at, "Use a nonblank string for name and a string for type")
+    }
+    text
+}
+
+// YAML exposes marks for errors but not for nodes. Match each block key in
+// preorder against its physical line. Reject syntax we cannot locate exactly.
+struct Source {
+    file: str,
+    lines: Vec<str>,
+    next: u64 = 0,
+}
+
+fn Source.skip(mut src: Source) {
+    while src.next < src.lines.len() {
+        let s = src.lines[src.next].trim()
+        if !s.is_empty() && !s.starts_with("#") { break }
+        src.next += 1
+    }
+}
+
+fn Source.mark(mut src: Source, key: str) -> str fails { Diagnostic } {
+    src.skip()
+    let line = src.next + 1
+    if src.next == src.lines.len() { fail unsupported("${src.file}:$line:1") }
+    let raw = src.lines[src.next]
+    let col = raw.find(key) ?? 0
+    let at = "${src.file}:$line:${col+1}"
+    if !raw.trim().starts_with("$key:") || key.is_empty() || raw.contains("\t") { fail unsupported(at) }
+    src.next += 1
+    at
+}
+
+fn walk(doc: yaml.Doc, node: yaml.NodeId, prefix: str, mut src: Source, mut out: Document, parent: str) fails { Diagnostic } {
+    if doc.kind(node) != .Map || doc.is_flow(node) || doc.tag(node).is_some() || doc.anchor(node).is_some() {
+        fail unsupported(parent)
+    }
+    let cur = doc.first_child(node)
+    while cur is .Some(k) {
+        let key = doc.as_str(k) ?? ""
+        let at = src.mark(key)?
+        let .Some(v) = doc.next_child(node, k) else { fail unsupported(at) }
+        if doc.tag(v).is_some() || doc.anchor(v).is_some() || doc.kind(v) == .Alias { fail unsupported(at) }
+        if prefix == "" && key == "services" {
+            walk(doc, v, "services.", mut src, mut out, at)?
+        } else if prefix == "services." {
+            if !identifier(key) || doc.as_bool(k).is_some() || doc.is_null(k) { fail unsupported(at) }
+            out.services.insert(key.clone())
+            walk(doc, v, "services.$key.", mut src, mut out, at)?
+        } else if (prefix == "" && key == "name") || (prefix != "" && (key == "type" || key == "port")) {
+            let value = leaf(doc, v, key, at)?
+            out.fields.insert("$prefix$key", Field { value: move value, location: move at })
+        } else if prefix != "" && key == "imgae" {
+            fail problem(.LandofileValidationError, at, "Did you mean image? Validate image with Lando")
+        } else if prefix == "" && key == "servcies" {
+            fail problem(.LandofileValidationError, at, "Did you mean services?")
+        } else {
+            fail unsupported(at)
+        }
+        cur = doc.next_child(node, v)
+    }
+}
+
+// Consume the accumulator so an invalid layer never returns a partially merged document.
+pub fn overlay(move base: Document, file: str, content: str) -> Document fails { Diagnostic } {
+    let doc = try {
+        yaml.Doc.parse_with(content, yaml.Options {
+            allow_duplicate_keys: false, max_depth: 12, max_nodes: 4096,
+            max_input_bytes: 65536, max_decoded_bytes: 65536,
+        })?
+    } catch {
+        yaml.Error { kind, line, col, .. } => {
+            let at = "$file:$line:$col"
+            if kind == .DuplicateKey { fail problem(.LandofileParseError, at, "Remove duplicate key") }
+            if kind == .DepthLimit || kind == .NodeLimit || kind == .DecodedLimit || kind == .InputTooLarge { fail unsupported(at) }
+            fail problem(.LandofileParseError, at, "Check YAML syntax ($kind)")
+        },
+    }
+    let .Some(root) = doc.root_id() else { fail unsupported("$file:1:1") }
+    let src = Source { file: file.clone(), lines: content.lines() }
+    walk(doc, root, "", mut src, mut base, "$file:1:1")?
+    src.skip()
+    if src.next != src.lines.len() { fail unsupported("$file:${src.next+1}:1") }
+    base.layers += 1
+    base
+}

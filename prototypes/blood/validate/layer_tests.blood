@@ -1,0 +1,38 @@
+namespace validate
+
+test "overlays replace only declared leaves" {
+    let base = overlay(empty(), "base", "name: demo\nservices:\n  web:\n    type: nginx\n    port: 80\n")?
+    let merged = overlay(move base, "local", "# comment\nservices:\n  web:\n    port: 443\n")?
+    assert merged.layers == 2
+    assert merged.services.len() == 1
+    assert merged.fields.get("services.web.port")?.value == "443"
+    assert merged.fields.get("services.web.port")?.location == "local:4:5"
+    assert merged.fields.get("services.web.type")?.value == "nginx"
+    assert merged.fields.get("name")?.location == "base:1:1"
+}
+
+test "reject unsupported YAML and executable extensions without rendering input" {
+    for input in [
+        "name: 0x10", "name: 1e2", "name: FALSE", "name: |\n  demo",
+        "services:\n  web:\n    port: 0o77", "name: &anchor demo",
+        "name: !load demo", "name: !import demo", "recipe: demo",
+        "services: {web: {type: demo}}", "include: demo", "name: {{ demo }}",
+    ] {
+        let result = try overlay(empty(), "fixture", input)
+        let .Err(err) = result else { assert false; return }
+        assert err.kind == .Unsupported
+        assert !err.remedy.contains("demo")
+    }
+}
+
+test "SDK duplicate key fixture" {
+    let result = try overlay(empty(), "fixture", "name: first\nname: second\n")
+    let .Err(err) = result else { assert false; return }
+    assert err.kind == .LandofileParseError
+    assert err.location == "fixture:2:1"
+}
+
+test "quoted booleans are strings" {
+    let doc = overlay(empty(), "fixture", "name: 'true'\n")?
+    assert doc.fields.get("name")?.value == "true"
+}

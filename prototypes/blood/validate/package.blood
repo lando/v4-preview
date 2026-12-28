@@ -1,0 +1,8 @@
+Package {
+    name: "validate"
+    version: "0.1.0"
+    toolchain: "0.0.26"
+    caps: [.Fs, .Stdio, .Env, .Process]
+    deps: [Dep { name: "yaml", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d", path: "pkg/yaml" } }]
+    entry: "validate.main"
+}
