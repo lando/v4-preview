@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { ftruncateSync, lstatSync, writeSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import type { StateLockOptions } from "@lando/sdk/services";
 import { Clock, Effect, Exit, Option, Scope } from "effect";
+import { attemptNativeLock } from "./lock-attempt.ts";
 import { lockGate } from "./lock-gate.ts";
 import { LockHolder } from "./lock-holder.ts";
-import { type AdvisoryLockRecord, encodeAdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
+import { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
 import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from "./lock-wait.ts";
-import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
+import { NativeLockLoader, UnsafeSentinelError } from "./native-lock.ts";
 import { ADVISORY_LOCK_SUFFIX } from "./path-resolution.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
 
@@ -32,6 +32,7 @@ interface NativeLockOptions extends StateLockOptions {
   readonly refuseOnContention?: (record: AdvisoryLockRecord) => Effect.Effect<boolean>;
   /** The lock stands for a whole app, so a waiter waits for its command to finish. */
   readonly appLock?: boolean;
+  readonly retainSentinel?: boolean;
 }
 
 type LockLocation = { readonly path: string; readonly kind: "sentinel" | "target" };
@@ -90,7 +91,6 @@ const acquire = Effect.fnUntraced(function* (
   const openNative = yield* Effect.tryPromise({ try: load, catch: (cause) => error(lockPath, cause) });
   const start = yield* Clock.monotonicTimeNanos;
   const deadline = start + BigInt(timeoutMs) * 1_000_000n;
-  const outer = yield* Effect.scope;
   const holder = yield* LockHolder;
   const wait = yield* makeLockWait(
     {
@@ -162,90 +162,22 @@ const acquire = Effect.fnUntraced(function* (
     return countAsSetup ? lockGate.trackSetup(lockPath, step) : step;
   };
 
-  const attempt = Effect.fnUntraced(function* () {
-    const scope = yield* Scope.fork(outer);
-    let acquired = false;
-    let recordStarted = false;
-    let current = false;
-    const probe = Effect.gen(function* () {
-      const handle = yield* Effect.acquireRelease(
-        Effect.try({
-          try: () => {
-            const named = lstatSync(lockPath, { throwIfNoEntry: false });
-            if (named !== undefined && !checkSentinel(named)) return undefined;
-            try {
-              return openNative(lockPath);
-            } catch (cause) {
-              if (isErrnoCode(cause, "ENOENT")) return undefined;
-              throw cause;
-            }
-          },
-          catch: (cause) => error(lockPath, cause),
-        }),
-        (held) =>
-          Effect.sync(() => {
-            if (held === undefined) return;
-            try {
-              if (acquired) {
-                try {
-                  if (recordStarted) held.withRecord((fd) => ftruncateSync(fd, 0));
-                  if (current && mode === "exclusive") held.unlinkIfCurrent?.();
-                } finally {
-                  held.unlock();
-                }
-              }
-            } finally {
-              held.close();
-            }
-          }),
-      );
-      if (handle === undefined) return "replaced" as const;
-      const enforce = runPermissionStep("enforce", () => options.privateFileAccess.enforce(lockPath));
-      if (handle.created && handle.unlinkIfCurrent === undefined) yield* enforce;
-      const createdAt = yield* Clock.currentTimeMillis;
-      const result = yield* Effect.try({
-        try: () => {
-          const outcome = handle.tryLock(mode);
-          acquired = outcome === "acquired";
-          if (acquired) current = handle.verifyIdentity();
-          return outcome;
-        },
-        catch: (cause) => error(lockPath, cause),
-      });
-      if (acquired && !current) return "replaced" as const;
-      if (handle.created && current && handle.unlinkIfCurrent !== undefined) yield* enforce;
-      // Verify on acquisition and on the first probe; skip redundant verify retries while contended.
-      if (acquired || !contentionObserved) {
-        yield* runPermissionStep("verify", () => options.privateFileAccess.verify(lockPath));
-      }
-      if (acquired && mode === "exclusive")
-        yield* Effect.try({
-          try: () =>
-            handle.withRecord((fd) => {
-              recordStarted = true;
-              const bytes = encodeAdvisoryLockRecord({
-                token,
-                pid: process.pid,
-                createdAt,
-                resource,
-                ...(holder.command === undefined ? {} : { command: holder.command }),
-                ...(holder.app === undefined ? {} : { app: holder.app }),
-              });
-              if (writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length)
-                throw new Error("Short advisory lock record write");
-              ftruncateSync(fd, bytes.length);
-            }),
-          catch: (cause) => error(lockPath, cause),
-        });
-      return result;
-    });
-    return yield* probe.pipe(
-      Effect.provideService(Scope.Scope, scope),
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit) && exit.value === "acquired" ? Effect.void : Scope.close(scope, exit),
-      ),
+  const owner = {
+    token,
+    resource,
+    ...(holder.command === undefined ? {} : { command: holder.command }),
+    ...(holder.app === undefined ? {} : { app: holder.app }),
+  };
+  const attempt = () =>
+    attemptNativeLock(
+      { path: lockPath, mode, retainSentinel: options.retainSentinel === true, owner },
+      { open: openNative, error: (cause) => error(lockPath, cause) },
+      {
+        enforce: () => runPermissionStep("enforce", () => options.privateFileAccess.enforce(lockPath)),
+        verify: () => runPermissionStep("verify", () => options.privateFileAccess.verify(lockPath)),
+        verifyContended: !contentionObserved,
+      },
     );
-  });
 
   // Brief holds are millisecond-scale; a 250ms sleep burns 1/8 of their budget.
   // Operation holds can last minutes, so keep their lower steady-state poll rate.

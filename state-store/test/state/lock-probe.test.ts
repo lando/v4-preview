@@ -3,8 +3,10 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Deferred, Effect, Fiber, Option } from "effect";
+import { acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { advisoryLockContended, tryWithExistingSharedLock } from "../../src/lock-probe.ts";
 import { NativeLockLoader, nativeLock } from "../../src/native-lock.ts";
+import { lockTestAccess } from "./lock-test-access.ts";
 import {
   acquireExclusive,
   acquireShared,
@@ -122,6 +124,26 @@ test("the shared probe propagates body failure and releases the lock", async () 
     const read = tryWithExistingSharedLock(path, Effect.fail("read failed"));
     expect(await Effect.runPromise(Effect.flip(read))).toBe("read failed");
     expect(await Effect.runPromise(advisoryLockContended(path, "exclusive"))).toBe(false);
+  } finally {
+    await removeDir(dir);
+  }
+});
+
+test("a failed retained advisory lock clears its diagnostics and releases the lock", async () => {
+  const dir = await tempLockDir();
+  const path = sentinelPath(dir);
+  try {
+    const acquire = Effect.scoped(
+      acquireAdvisoryLockAt(path, "withLock", {
+        privateFileAccess: lockTestAccess,
+        retainSentinel: true,
+      }).pipe(Effect.andThen(Effect.fail("operation failed"))),
+    );
+    expect(await Effect.runPromise(Effect.flip(acquire))).toBe("operation failed");
+    expect(await readFile(path, "utf8")).toBe("");
+    expect(await Effect.runPromise(tryWithExistingSharedLock(path, Effect.succeed("idle")))).toEqual(
+      Option.some("idle"),
+    );
   } finally {
     await removeDir(dir);
   }
