@@ -14,9 +14,20 @@ pub struct SelectionError {
     pub available: Vec<str>,
 }
 
-pub fn select(plan: Plan, op: Operation, requested: Vec<str>) -> Vec<str> fails { SelectionError } {
+pub fn select(plan: Plan, op: Operation, requested: Vec<str>) -> Vec<str> fails { Issue, SelectionError } {
     let available = Vec.new<str>()
-    for s in plan.services { available.push(s.config.name.clone()) }
+    // Plan is publicly constructible. Check the entire graph before any fast path.
+    validatePrimaryName(plan.primary)?
+    let indices = Map.new<str, u64>()
+    for s in plan.services {
+        indexService(mut indices, s.config.name)?
+        available.push(s.config.name.clone())
+    }
+    let primary = elect(plan.primary, indices)?
+    if primary != plan.primary {
+        fail invalid(["primary"], "Plan is missing its elected primary service.", "Set primary to $primary.")
+    }
+    validate(plan.services, indices)?
     if requested.is_empty() { return available }
     let unique = Vec.new<str>()
     for name in requested {
@@ -40,8 +51,6 @@ pub fn select(plan: Plan, op: Operation, requested: Vec<str>) -> Vec<str> fails 
     }
     // Close over prerequisites, skipping absent optional targets.
     let pending = Set.new<str>()
-    let indices = Map.new<str, u64>()
-    for i in 0..available.len() { indices.insert(available[i].clone(), i) }
     let queue = move unique
     let cursor = 0u64
     while cursor < queue.len() {
@@ -64,7 +73,9 @@ pub fn select(plan: Plan, op: Operation, requested: Vec<str>) -> Vec<str> fails 
                 ordered.push(s.config.name.clone())
             }
         }
-        if pending.len() == before { break }
+        if pending.len() == before {
+            fail invalid(["services"], "Cannot order all requested services.", "Check the plan for cyclic dependencies.")
+        }
     }
     ordered
 }

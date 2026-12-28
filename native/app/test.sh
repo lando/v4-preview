@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 blood --frozen check
 blood --frozen lint
-blood --frozen test
+blood --frozen test --engine native
 blood --frozen build app.main --release -o "$work/plan"
 wc -c "$work/plan"
 bun compare.mjs "$work/plan"

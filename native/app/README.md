@@ -18,8 +18,10 @@ in-process. The JSON executable is a test driver for those same functions.
   take precedence in this static registry. A readiness flag records whether
   the resolved type offers a probe.
 - `select(plan, operation, requested)` returns service names in execution
-  order. Pass a validated plan unchanged. Empty requests keep declaration
-  order. Info filters in plan order, Restart uses request order, and Start
+  order. Selection checks the full graph, service names and elected primary
+  even for caller-constructed plans. Handle `Issue` for invalid plans and
+  `SelectionError` for unknown targets. Empty requests keep declaration order.
+  Info filters in plan order, Restart uses request order, and Start
   and Rebuild include transitive dependencies. No provider actions occur.
 
 Inputs are borrowed and the returned model owns its data. Treat this model

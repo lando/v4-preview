@@ -29,3 +29,58 @@ test "version selector falls back to the last colon" {
     }])?
     assert result.services[0].artifact == "runtime:1"
 }
+
+fn fixtureService(name: str, edges: Vec<Dependency>) -> PlannedService {
+    PlannedService {
+        config: Service { name: name.clone(), reference: "postgres" },
+        typeId: "postgres", plannedPort: .Some(5432), artifact: "postgres:18",
+        readyProbe: true, dependsOn: edges.clone(),
+    }
+}
+
+test "rebuild never returns an acyclic prefix of a cyclic constructed plan" {
+    let cyclic = Plan {
+        name: "demo", primary: "web",
+        services: [
+            fixtureService("cache", []),
+            fixtureService("web", [Dependency { service: "db" }]),
+            fixtureService("db", [Dependency { service: "web" }]),
+        ],
+    }
+    expectPlanIssue(cyclic, .Rebuild, ["cache", "web"], "services.db.depends_on", "Dependency cycle detected")
+    expectPlanIssue(cyclic, .Start, ["cache"], "services.db.depends_on", "Dependency cycle detected")
+    expectPlanIssue(cyclic, .Info, [], "services.db.depends_on", "Dependency cycle detected")
+    expectPlanIssue(cyclic, .Restart, ["cache"], "services.db.depends_on", "Dependency cycle detected")
+}
+
+fn expectPlanIssue(input: Plan, op: Operation, requested: Vec<str>, location: str, reason: str) {
+    try {
+        let _ = select(input, op, requested)?
+        assert false
+    } catch {
+        Issue { path, message, .. } => {
+            assert std.text.join(path, ".") == location
+            assert message.contains(reason)
+        },
+        SelectionError { .. } => { assert false },
+    }
+}
+
+test "constructed plans cannot bypass name and primary validation" {
+    let web = fixtureService("web", [])
+    let duplicate = Plan { name: "demo", primary: "web", services: [web.clone(), web.clone()] }
+    expectPlanIssue(duplicate, .Info, [], "services", "Unsupported services")
+    let unknown = Plan { name: "demo", primary: "wrong", services: [web.clone()] }
+    expectPlanIssue(unknown, .Restart, ["web"], "primary", "is not defined")
+    let missing = Plan { name: "demo", primary: "", services: [web] }
+    expectPlanIssue(missing, .Start, [], "primary", "missing its elected primary")
+}
+
+test "constructed plans enforce required edges and allow absent optional targets" {
+    let required = fixtureService("web", [Dependency { service: "db" }])
+    let broken = Plan { name: "demo", primary: "web", services: [required] }
+    expectPlanIssue(broken, .Start, ["web"], "services.web.depends_on", "missing service db")
+    let optional = fixtureService("web", [Dependency { service: "db", required: false }])
+    let valid = Plan { name: "demo", primary: "web", services: [optional] }
+    assert std.text.join(select(valid, .Rebuild, ["web"])?, ",") == "web"
+}

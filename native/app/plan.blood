@@ -23,6 +23,10 @@ fn distance(a: str, b: str) -> u64 {
     prev[b.len()]
 }
 
+fn validatePrimaryName(explicit: str) fails { Issue } {
+    if !explicit.is_empty() && !staticName(explicit) { fail unsupported("primary", "Supply a normalized primary name.") }
+}
+
 fn elect(explicit: str, names: Map<str, u64>) -> str fails { Issue } {
     if explicit.is_empty() {
         if names.len() == 1 { return names.keys_view()[0].clone() }
@@ -64,22 +68,26 @@ fn staticName(name: str) -> bool {
     !numeric
 }
 
+fn indexService(mut names: Map<str, u64>, name: str) fails { Issue } {
+    if !staticName(name) || names.contains(name) {
+        fail unsupported("services", "Provide unique lowercase ASCII service names with a non-digit.")
+    }
+    let index = names.len()
+    names.insert(name.clone(), index)
+}
+
 pub fn plan(config: Config, registry: Vec<ServiceType>) -> Plan fails { Issue } {
     let ids = Set.new<str>()
     for entry in registry {
         if !ids.insert(entry.id.clone()) { fail unsupported("registry", "Provide unique service type IDs.") }
     }
-    if !config.primary.is_empty() && !staticName(config.primary) { fail unsupported("primary", "Supply a normalized primary name.") }
+    validatePrimaryName(config.primary)?
     let names = Map.new<str, u64>()
     for s in config.services {
         if !s.shell.is_empty() && !s.command.is_empty() {
             fail unsupported("command", "Provide either shell text or an argument list.")
         }
-        if !staticName(s.name) || names.contains(s.name) {
-            fail unsupported("services", "Provide unique lowercase ASCII service names with a non-digit.")
-        }
-        let index = names.len()
-        names.insert(s.name.clone(), index)
+        indexService(mut names, s.name)?
     }
     let primary = elect(config.primary, names)?
     let services = Vec.new<PlannedService>()
