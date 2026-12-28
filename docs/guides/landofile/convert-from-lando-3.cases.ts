@@ -968,7 +968,7 @@ name: orchard
   },
   {
     id: "php-extension-review-append-selector",
-    reason: "Appending with the offered selector keeps earlier entries and leaves the other service alone.",
+    reason: "Appending with the selector a review names must keep redis and every other setting.",
     tags: ["translate", "php"],
     layer: "scenario",
     run: appendOfferedExtension,

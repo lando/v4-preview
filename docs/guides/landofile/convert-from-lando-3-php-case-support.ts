@@ -38,7 +38,7 @@ const services = (context: ScenarioContext) =>
     ({ stdout }) => JSON.parse(stdout).result.landofile.services,
   );
 
-/** Both services own a build, but only the recipe's appserver gets Redis. */
+/** The example on the page: two PHP services that each own a build. Only appserver gets redis. */
 const legacyLaravel = `name: old-laravel
 recipe: laravel
 config: {php: "8.3", cache: redis}
@@ -51,18 +51,7 @@ const configured = { appserver: ["redis"], jobs: [] } as const;
 
 export const appendOfferedExtension = (context: ScenarioContext) =>
   Effect.gen(function* () {
-    yield* write(
-      context,
-      ".lando.yml",
-      `name: old-php
-services:
-  appserver:
-    type: php:8.3
-  jobs:
-    type: php:8.3
-    via: cli
-`,
-    );
+    yield* write(context, ".lando.yml", legacyLaravel);
     const shown = yield* convert(context);
     // The default output stays YAML that holds only the converted file.
     const human = yield* context.runCli("lando app:config:translate --from lando3");
@@ -74,12 +63,13 @@ services:
 
     for (const service of ["appserver", "jobs"] as const) {
       const before = yield* services(context);
-      expect(before[service].extensions ?? []).toEqual([]);
+      expect(before[service].extensions ?? []).toEqual(configured[service]);
       const { appendSelector, ...review } = reviewOf(written.reviews, service);
       expect(appendSelector).toBe(`services.${service}.extensions[+]`);
       if (appendSelector === undefined) throw new Error(`Expected an append selector for ${service}.`);
-      expect(review).toMatchObject({ phpVersion: "8.3", configured: [] });
-      expect(review.missing).toEqual(expect.arrayContaining(["ldap", "soap", "redis"]));
+      expect(review).toMatchObject({ phpVersion: "8.3", configured: configured[service] });
+      expect(review.missing).toEqual(expect.arrayContaining(["ldap", "soap"]));
+      expect(review.missing.includes("redis")).toBe(service === "jobs");
       expect(review.unavailable).toContain("oauth");
       expect(review).not.toHaveProperty("projectRequires");
 
@@ -90,10 +80,10 @@ services:
         const saved = yield* context.runCli(["app:config:set", appendSelector, extension]);
         expect(saved.exitCode, saved.stderr).toBe(0);
       }
-      // Appends land after the existing names, in order, and touch no other service or setting.
+      // Appends keep the names a variant adds, and touch no other service or setting.
       expect(yield* services(context)).toEqual({
         ...before,
-        [service]: { ...before[service], extensions: ["soap", "ldap"] },
+        [service]: { ...before[service], extensions: ["soap", "ldap", ...configured[service]] },
       });
     }
     const lint = yield* context.runCli("lando app:config:lint --format=json");
@@ -126,9 +116,6 @@ export const composerRequirementsReview = (context: ScenarioContext) =>
     expect(shown.targets).toEqual(plain.targets);
     for (const service of ["appserver", "jobs"] as const) {
       const { projectRequires, ...review } = reviewOf(shown.reviews, service);
-      expect(review).toMatchObject({ phpVersion: "8.3", configured: configured[service] });
-      expect(review.missing.includes("redis")).toBe(service === "jobs");
-      expect(review.appendSelector).toBeUndefined();
       // Every service gets the same names, whichever of its lists hold them. require-dev (imagick)
       // and an empty constraint (ldap) don't count.
       expect([...(projectRequires ?? [])].sort()).toEqual(["oauth", "redis", "soap"]);

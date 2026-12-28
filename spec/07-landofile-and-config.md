@@ -396,7 +396,7 @@ If a variant or expression changes only the selected extensions on the same stoc
 
 - The conversion is full, the canonical layer is the only Landofile layer in the source set, and it is the only output and writable. Non-Landofile documents such as `composer.json` do not count as layers.
 - The service name matches `^[a-z][a-z0-9_-]*$`.
-- The canonical output has no `includes` or `variants`, and defines the service with its own `type`, without `from`, and without a merge directive on the service or on `services`.
+- The canonical output has no `includes`, and defines the service with its own `type`, without `from`. Neither that definition nor a variant puts a merge directive on the service or on `services`, and no variant puts one on the service's `extensions`. Extension lists otherwise add up across variants (§7.2), so an append keeps what a variant selects.
 - The service's extension list is absent or holds only literal names.
 - `missing` is nonempty and `uncertain` is empty.
 

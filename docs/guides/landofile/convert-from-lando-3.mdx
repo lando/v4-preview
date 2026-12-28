@@ -436,22 +436,22 @@ A version your file does name, such as `php:7.4`, is `unsupported` when Lando 4 
 
 Check the PHP `needs-review` notes before you start the app. Lando 3's PHP images loaded extensions such as `soap`, `imagick`, and `apcu` by default. Lando 4's stock PHP image [loads a smaller set](../services/php-customization.mdx#see-what-php-already-loads). Your site can start normally and still fail the first time it calls a SOAP API.
 
-Conversion doesn't add that whole set back, because compiling every extension slows the first start. It keeps what your settings already select. A Laravel app with `cache: redis` keeps `redis` on `appserver` and reports it as already configured. Each converted service that builds on stock PHP gets a note about the gaps. Add only the extensions your app uses.
+Conversion doesn't add that whole set back, because compiling every extension slows the first start. It keeps what your settings already select: a Laravel app with `cache: redis` still converts with `redis` on `appserver`. For the rest, each PHP service on the stock image gets a note, and you add the names your app uses.
 
-For example, this Lando 3 app has two services that each use stock PHP:
+Take this Lando 3 file, a Laravel app with a second PHP service for queue jobs:
 
 ```yaml nolint
 # Lando 3 .lando.yml
-name: old-php
+name: old-laravel
+recipe: laravel
+config: {php: "8.3", cache: redis}
 services:
-  appserver:
-    type: php:8.3
   jobs:
     type: php:8.3
     via: cli
 ```
 
-After `--write`, the note offers an append command for each service. To add SOAP to `appserver`, preview the edit from the app directory on your host. Run it again without `--dry-run` to save it:
+After `--write`, add SOAP to `appserver` from the app directory on your host. Preview the change, then run it again without `--dry-run` to save it:
 
 ```sh
 lando app:config:set 'services.appserver.extensions[+]' soap --dry-run
@@ -459,7 +459,7 @@ lando app:config:set 'services.appserver.extensions[+]' soap
 lando app:config:lint
 ```
 
-`[+]` appends one entry to that service's list in `.lando.yml`. It doesn't change `jobs`. Run the saving command once, because [each run appends another entry](./your-landofile.mdx#change-one-entry-in-a-list). After the next `lando start`, [list what PHP loaded](../services/php-customization.mdx#add-a-php-extension).
+`[+]` appends one entry to that service's list in `.lando.yml`. `appserver` keeps `redis` and its other settings, and `jobs` doesn't change. Run the saving command once, because [each run appends another entry](./your-landofile.mdx#change-one-entry-in-a-list). After the next `lando start`, [list what PHP loaded](../services/php-customization.mdx#add-a-php-extension).
 
 Which service you change depends on how it's defined:
 
@@ -473,20 +473,21 @@ Which service you change depends on how it's defined:
 | Field | Holds |
 | --- | --- |
 | `service`, `phpVersion` | The converted service and its PHP version |
-| `configured` | Lando 3 extensions the converted service already selects |
+| `configured` | Lando 3 extensions the converted service already lists, such as `redis` on `appserver` above |
 | `missing` | Extensions the service doesn't load and `extensions:` can install on that PHP version |
 | `uncertain` | Installable extensions that a variant or expression may or may not select |
 | `unavailable` | Extensions that `extensions:` can't install on that PHP version |
 | `appendSelector` | The selector to pass to `lando app:config:set`, such as `services.appserver.extensions[+]` |
 | `projectRequires` | Names from these lists that your `composer.json` requires |
 
-The default output shows the same facts. It prints append commands only for a service that has an `appendSelector`. When your `composer.json` requires extensions, the commands cover the required names that are missing. Without that evidence you get one optional example, such as `soap`. Services share one entry only when their lists match. That entry names each service and its location, and the summary still counts one `needs-review` per service.
+The default output shows the same facts. It prints append commands only for a service that has an `appendSelector`. When your `composer.json` requires extensions, the commands cover the required names that are missing. Without that evidence you get one optional example, such as `soap`. Services share one entry only when their lists match. That entry names each service and its location, and the summary still counts one `needs-review` per service. Above, `appserver` already has `redis` and `jobs` doesn't, so they get separate entries.
 
 `appendSelector` appears only when appending to `.lando.yml` is known to be safe:
 
 - You converted the whole app, without `--file`, and `.lando.yml` is its only Landofile.
 - That file defines the service with its own `type`, under a plain name such as `appserver`.
-- The file has no includes or variants, and the service's extension list has no expressions.
+- The file has no includes, and the service's extension list has no expressions.
+- No variant replaces the service or its extension list with `!override` or `!reset`.
 
 Otherwise the note is review only. Run `lando app:config` in your environment to see what the service ends up with, and edit the list in the layer that owns it. To add an extension for yourself only, list it in [`.lando.local.yml`](../services/php-customization.mdx#add-an-extension-on-your-machine-only), which adds to the shared list.
 
