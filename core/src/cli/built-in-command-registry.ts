@@ -159,6 +159,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "meta:global:status": () => loadMetaGlobal().then((m) => m.metaGlobalStatusSpec),
   "meta:global:stop": () => loadMetaGlobal().then((m) => m.metaGlobalStopSpec),
   "meta:mcp": () => loadMetaMcp().then((m) => m.metaMcpSpec),
+  "meta:install": () => import("./command-specs/meta-install").then((m) => m.installSpec),
   "meta:plugin:add": () => loadMetaPlugin().then((m) => m.pluginAddSpec),
   "meta:plugin:build": () => loadMetaPlugin().then((m) => m.pluginBuildSpec),
   "meta:plugin:link": () => loadMetaPlugin().then((m) => m.pluginLinkSpec),

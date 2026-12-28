@@ -14,12 +14,8 @@ If a downloaded Linux or macOS binary will not execute, first check that it is t
 
 ## Fix a Linux or macOS permission failure
 
-Update reports `permission_failure` with the directory it could not write. Pick one:
-
-- Fix write permissions on that directory and rerun `lando update`.
-- Reinstall Lando into a user-writable directory with the [POSIX installer](../install/posix-installer.mdx) and `LANDO_INSTALL_DIR`.
-- Download the matching binary from the [GitHub release](../install/github-releases.mdx) and install it yourself: `sudo install -m 755 <downloaded-lando-binary> <executable-path>`.
+The error names the directory Lando could not write. Fix that directory's permissions and rerun `lando update`. If you can't make the directory writable, uninstall the old copy and [install into a directory you can write](../install/path-and-setup.mdx) with `meta:install --dir`.
 
 ## Fix a Windows permission failure
 
-On Windows, update stages the new binary and hands replacement to a helper after the running process exits. If Windows requires elevation for the install path, open PowerShell as Administrator and replace `lando.exe` by hand with the staged or downloaded binary, or reinstall into a user-writable directory. The failure message lists the exact moves to make and how to restore the backup if replacement fails.
+Update replaces `lando.exe` before it exits and preserves the installed executable's access rules. If it can't write the install directory, fix permissions there before retrying. For a directory that must stay administrator-owned, uninstall that copy and [install in a user-writable directory](../install/path-and-setup.mdx).

@@ -8,17 +8,11 @@
  * from disk. The dispatcher owns signal handling and Effect interruption.
  */
 
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureHostProxyNoProxy } from "@lando/engine/subsystems/host-proxy/proxy-bypass";
 import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
-import {
-  type ColdConfigSnapshot,
-  type PathInputs,
-  acquireColdConfig,
-  resolveLandoRoots,
-  updateHandoffDir,
-} from "@lando/paths";
+import { type ColdConfigSnapshot, acquireColdConfig, resolveLandoRoots } from "@lando/paths";
+import { PathEnvironmentError } from "@lando/paths/executable";
 
 import { isHelpColorMode } from "../src/cli/help-style";
 import { hasDiagnosticFlag, landoControlRole } from "../src/cli/lando-flags";
@@ -54,16 +48,6 @@ const writeLine = async (destination: "stdout" | "stderr", text: string): Promis
   writeStdioLine(destination, text);
 };
 const isCompiledEntry = Bun.isStandaloneExecutable;
-
-const deferredReceiptRoots = (inputs: PathInputs) => {
-  try {
-    const roots = resolveLandoRoots(inputs, ["userDataRoot"]);
-    return existsSync(updateHandoffDir(roots.userDataRoot)) ? roots : undefined;
-  } catch (error) {
-    if (isRootRefusal(error)) return undefined; // Leave receipts alone until config is repaired.
-    throw error;
-  }
-};
 
 const main = async (): Promise<void> => {
   const preservedSymlinks = isCompiledEntry
@@ -114,17 +98,6 @@ const main = async (): Promise<void> => {
     // The caller waits for this process, and a loaded plugin may hold a timer or socket open.
     process.exit(0);
   }
-  if (
-    argv[0] === "--lando-update-replacement" &&
-    argv.length === 3 &&
-    argv[1] !== undefined &&
-    argv[2] !== undefined
-  ) {
-    const { runWindowsReplacementProcess } = await import("@lando/engine/operations/update");
-    const Effect = await import("effect/Effect");
-    process.exitCode = (await Effect.runPromise(runWindowsReplacementProcess(argv[1], argv[2]))) ? 0 : 1;
-    return;
-  }
   // Every Tab press runs this: it answers before anything that could print, start Effect, or read the
   // completed words as Lando's own arguments.
   if (argv[0] === "__internal:complete") {
@@ -143,11 +116,6 @@ const main = async (): Promise<void> => {
   await runWithProcessSignalReraise(async (state) => {
     const coldConfig = config();
     const inputs = { env: capturedEnv, coldConfig };
-    const receiptRoots = deferredReceiptRoots(inputs);
-    if (receiptRoots !== undefined) {
-      const { surfaceDeferredUpdateReceipts } = await import("../src/cli/update-receipts.ts");
-      if (await surfaceDeferredUpdateReceipts(argv, receiptRoots, inputs)) return;
-    }
     // Freeze host entry once: cold diagnostic gate, discovery, and runCli share this snapshot.
     // Full CliInvocation (IO) is assembled only on the dispatcher path so cold paths stay Effect-free.
     const capturedCwd = process.cwd();
@@ -219,7 +187,7 @@ const main = async (): Promise<void> => {
         );
         return;
       } catch (error) {
-        if (!isRootRefusal(error)) throw error;
+        if (!isRootRefusal(error) && !(error instanceof PathEnvironmentError)) throw error;
         // Dispatch failures through the command's tagged error channel.
       }
     }

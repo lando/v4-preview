@@ -185,11 +185,12 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `meta:templates:list` | `templates`, `templates:list` | `plugins` | List bundled, plugin, and reviewed-index templates |
 | `meta:templates:trust` | `templates:trust` | `minimal` | List saved files-only source approvals with `list` or no arguments. Remove one with `revoke <id-or-prefix>` or `--revoke <id-or-prefix>`, or all with `--revoke-all`. Native CLI only (§23.11) |
 | `meta:templates:validate` | `templates:validate` | `plugins` | Resolve, compile, and plan a template read-only |
+| `meta:install` | none | `none` | Install the running compiled binary and record the installed build; `--dir <path>`, `--allow-downgrade`. Loads no plugins, uses no network, and refuses to run from source (§17.7) |
 | `meta:setup` | `setup` | `provider` | Configure provider, CA, router, shell integration and per-user Git excludes; `--dry-run` reports the planned host changes and needed credentials without changing anything (§10.8) |
 | `meta:completion` | `completion` | `none` | Print the completion script for a shell (§8.4.3) |
-| `meta:shellenv` | `shellenv` | `none` | Print embedded shell snippets |
+| `meta:shellenv` | `shellenv` | `none` | Print the shell snippet that puts the install directory on `PATH` (§10.8, §17.7) |
 | `meta:uninstall` | `uninstall` | `none` | Remove recorded Lando-owned files through a command-owned maintenance runtime that does not require valid global configuration; `--yes`, `--dry-run`, `--keep-data` (the default), `--purge`, and repeatable `--undo <id>` or `--undo all` (only with `--purge`) |
-| `meta:update` | `update` | `plugins` | Update core and plugins from their recorded sources (§9.6, §17.6) |
+| `meta:update` | `update` | `plugins` | Update core from its signed channel manifest and plugins from their recorded sources; `--rollback` restores the previous recorded build without the network (§9.6, §17.6) |
 | `meta:version` | `version` | `none` | Print embedded version |
 | `meta:x` | `x` | `minimal` | One-shot package execution (`bun x`) through the private Bun self-execution wrapper (§8.2.4) |
 

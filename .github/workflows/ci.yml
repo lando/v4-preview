@@ -853,6 +853,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-darwin-arm64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -908,6 +909,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-darwin-x64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -963,6 +965,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-linux-arm64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -1018,6 +1021,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-linux-x64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -1073,6 +1077,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-windows-x64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando-windows-x64.exe
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -1125,6 +1130,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-windows-arm64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando-windows-arm64.exe
           compile-all-os: 'true'
       - name: Check notices and smoke test binary

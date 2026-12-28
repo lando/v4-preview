@@ -200,6 +200,8 @@ export const TEST_SELECTIONS = [
       "core/test/build/plugin-authoring-compiled.integration.test.ts",
       "core/test/build/update-signature-compiled.integration.test.ts",
       "core/test/plugins/authoring-kit-validation.test.ts",
+      "core/test/scripts/install-windows-compiled.integration.test.ts",
+      "core/test/scripts/install-windows.test.ts",
       "paths/test/host-directory.test.ts",
     ],
     jobs: builds,

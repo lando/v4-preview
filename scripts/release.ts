@@ -320,8 +320,8 @@ const macosReleaseArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): Readon
     .sort((left, right) => (left.id === "darwin-x64" ? -1 : right.id === "darwin-x64" ? 1 : 0))
     .map(releaseBinaryPath);
 
-const checksumManifestArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
-  [...platforms].sort((left, right) => left.id.localeCompare(right.id)).map(releaseBinaryPath);
+const checksumManifestArtifactNames = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
+  [...platforms].sort((left, right) => left.id.localeCompare(right.id)).map(releaseBinaryFileName);
 
 const macosCodesignCommands = (
   env: ReleaseEnvironment,
@@ -439,14 +439,17 @@ const nonSigningManifestScript = (
   platforms: ReadonlyArray<CiPlatform>,
   env: ReleaseEnvironment = process.env,
 ): string => {
-  const checksumArtifacts = checksumManifestArtifactPaths(platforms);
+  const checksumArtifacts = checksumManifestArtifactNames(platforms);
   return [
     "mkdir -p dist",
-    ...checksumArtifacts.map((artifactPath) => `test -f "${artifactPath}"`),
-    ": > dist/SHA256SUMS",
-    ...checksumArtifacts.map((artifactPath) => `sha256sum "${artifactPath}" >> dist/SHA256SUMS`),
-    ": > dist/SHA512SUMS",
-    ...checksumArtifacts.map((artifactPath) => `sha512sum "${artifactPath}" >> dist/SHA512SUMS`),
+    "(",
+    "  cd dist",
+    ...checksumArtifacts.map((name) => `  test -f "${name}"`),
+    "  : > SHA256SUMS",
+    ...checksumArtifacts.map((name) => `  sha256sum "${name}" >> SHA256SUMS`),
+    "  : > SHA512SUMS",
+    ...checksumArtifacts.map((name) => `  sha512sum "${name}" >> SHA512SUMS`),
+    ")",
     ...(shouldSignUpdateManifest(platforms) ? [releaseUpdateManifestScript(platforms, env)] : []),
   ].join("\n");
 };
@@ -455,6 +458,7 @@ const CHECKSUM_PATH = "dist/SHA256SUMS";
 const UPDATE_MANIFEST_PATH = "dist/update-manifest.json";
 const releaseSbomScriptPath = new URL("./release-sbom.ts", import.meta.url).pathname;
 const releaseProvenanceScriptPath = new URL("./release-provenance.ts", import.meta.url).pathname;
+const renderInstallersScriptPath = resolve(import.meta.dirname, "render-installers.ts");
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 const markdownCommandQuote = (value: string): string => JSON.stringify(value);
@@ -489,71 +493,41 @@ const manifestSigningScript = (env: ReleaseEnvironment, platforms: ReadonlyArray
 const releaseBinaryPath = (platform: Pick<CiPlatform, "id">): string =>
   `./dist/${releaseBinaryFileName(platform)}`;
 
-interface ReleaseInstallerArtifact {
-  readonly sourcePath: string;
-  readonly publishedPath: string;
-  readonly stableUrl: string;
-}
-
-interface ReleaseTrustRootArtifact {
-  readonly sourcePath: string;
-  readonly publishedPath: string;
-}
-
 const normalizeReleaseArtifactPath = (path: string): string => path.replace(/^\.\//, "");
 
-const installerArtifacts: ReadonlyArray<ReleaseInstallerArtifact> = [
-  {
-    sourcePath: "scripts/install.sh",
-    publishedPath: "dist/install.sh",
-    stableUrl: "https://get.lando.dev/install.sh",
-  },
-  {
-    sourcePath: "scripts/install.ps1",
-    publishedPath: "dist/install.ps1",
-    stableUrl: "https://get.lando.dev/install.ps1",
-  },
-];
+const releaseBinaryPaths = (context: ReleaseStageContext): ReadonlyArray<string> =>
+  context.target === "library"
+    ? []
+    : releasePlatformsForContext(context).map((platform) =>
+        normalizeReleaseArtifactPath(releaseBinaryPath(platform)),
+      );
 
-const installerTrustRootArtifacts: ReadonlyArray<ReleaseTrustRootArtifact> = [
-  { sourcePath: "scripts/install/trust/lando-release-gpg.asc", publishedPath: "dist/lando-release-gpg.asc" },
-  {
-    sourcePath: "scripts/install/trust/lando-release-cosign.pub",
-    publishedPath: "dist/lando-release-cosign.pub",
-  },
-];
+const releaseInstallerPaths = (context: ReleaseStageContext): ReadonlyArray<string> =>
+  // A platform-specific run cannot publish an installer for the entire matrix.
+  context.target !== "library" && releasePlatformsForContext(context).length === CI_PLATFORMS.length
+    ? ["dist/install.sh", "dist/install.ps1"]
+    : [];
 
-const installerArtifactStagingScript = (): string =>
-  [
-    "mkdir -p dist",
-    ...installerArtifacts.flatMap((artifact) => [
-      `test -f ${shellQuote(artifact.sourcePath)}`,
-      `cp ${shellQuote(artifact.sourcePath)} ${shellQuote(artifact.publishedPath)}`,
-    ]),
-    ...installerTrustRootArtifacts.flatMap((artifact) => [
-      `test -f ${shellQuote(artifact.sourcePath)}`,
-      `cp ${shellQuote(artifact.sourcePath)} ${shellQuote(artifact.publishedPath)}`,
-    ]),
-  ].join("\n");
+const releaseAssetBaseUrl = (env: ReleaseEnvironment): string =>
+  `https://github.com/${envValue(env, "GITHUB_REPOSITORY") ?? RELEASE_REPOSITORY}/releases/download/${releaseTag(env)}`;
 
 const renderVerificationCommand = (env: ReleaseEnvironment, fileName: string): string =>
   cosignBlobCommands(fileName, cosignCertificateIdentityRegexp(env))
     .verify.map((argument) => shellArg(argument, "posix"))
     .join(" ");
 
-const renderInstallerVerificationCommand = (
-  env: ReleaseEnvironment,
-  artifact: ReleaseInstallerArtifact,
-): string => {
-  const fileName = basename(artifact.publishedPath);
-  return [
-    `curl -fsSLO ${markdownCommandQuote(artifact.stableUrl)}`,
-    `curl -fsSLO ${markdownCommandQuote(releaseBundlePath(artifact.stableUrl))}`,
-    renderVerificationCommand(env, fileName),
+const renderInstallerVerificationCommand = (env: ReleaseEnvironment, url: string): string =>
+  [
+    `curl -fsSLO ${markdownCommandQuote(url)}`,
+    `curl -fsSLO ${markdownCommandQuote(releaseBundlePath(url))}`,
+    renderVerificationCommand(env, basename(url)),
   ].join("\n");
-};
 
-const releaseBinaryVerificationNotes = (env: ReleaseEnvironment, binaries: ReadonlyArray<string>): string =>
+const releaseBinaryVerificationNotes = (
+  env: ReleaseEnvironment,
+  binaries: ReadonlyArray<string>,
+  installers: ReadonlyArray<string>,
+): string =>
   [
     "## Binary Verification",
     "",
@@ -572,31 +546,41 @@ const releaseBinaryVerificationNotes = (env: ReleaseEnvironment, binaries: Reado
         "",
       ];
     }),
-    "## Installer Script Verification",
-    "",
-    "The curl-pipe installer scripts and their Sigstore bundles are available at the stable get.lando.dev URLs.",
-    "",
-    ...installerArtifacts.flatMap((artifact) => [
-      `### ${basename(artifact.publishedPath)}`,
-      "",
-      `Stable URL: \`${artifact.stableUrl}\``,
-      `Sigstore bundle: \`${releaseBundlePath(artifact.stableUrl)}\``,
-      "",
-      "```bash",
-      renderInstallerVerificationCommand(env, artifact),
-      "```",
-      "",
-    ]),
+    ...(installers.length === 0
+      ? []
+      : [
+          "## Install",
+          "",
+          "```sh",
+          `curl -fsSL ${markdownCommandQuote(`${releaseAssetBaseUrl(env)}/install.sh`)} | sh`,
+          "```",
+          "",
+          "```powershell",
+          `Invoke-RestMethod '${releaseAssetBaseUrl(env)}/install.ps1' | Invoke-Expression`,
+          "```",
+          "",
+          "## Installer Script Verification",
+          "",
+          ...installers.flatMap((path) => [
+            `### ${basename(path)}`,
+            "",
+            "```bash",
+            renderInstallerVerificationCommand(env, `${releaseAssetBaseUrl(env)}/${basename(path)}`),
+            "```",
+            "",
+          ]),
+        ]),
   ].join("\n");
 
 const releaseBinaryVerificationNotesScript = (
   env: ReleaseEnvironment,
   binaries: ReadonlyArray<string>,
+  installers: ReadonlyArray<string>,
 ): string =>
   [
     "mkdir -p dist",
     "cat > dist/release-notes.md <<'LANDO_RELEASE_NOTES'",
-    releaseBinaryVerificationNotes(env, binaries),
+    releaseBinaryVerificationNotes(env, binaries, installers),
     "LANDO_RELEASE_NOTES",
   ].join("\n");
 
@@ -612,7 +596,7 @@ const releaseVersion = (env: ReleaseEnvironment): string =>
 
 const releaseLibraryArchivePath = (version: string): string => `./dist/lando-library-${version}.tgz`;
 
-type ReleaseManifestArtifactKind = "binary" | "library" | "installer" | "trust-root";
+type ReleaseManifestArtifactKind = "binary" | "library" | "installer";
 
 interface ReleaseManifestFileEntry {
   readonly path: string;
@@ -651,7 +635,7 @@ const releaseManifestFileEntry = (value: unknown, label: string): ReleaseManifes
 };
 
 const isReleaseManifestArtifactKind = (value: unknown): value is ReleaseManifestArtifactKind =>
-  value === "binary" || value === "library" || value === "installer" || value === "trust-root";
+  value === "binary" || value === "library" || value === "installer";
 
 const readReleaseManifest = async (
   manifestPath = "dist/release-artifacts.json",
@@ -745,6 +729,13 @@ export const releaseGitHubAssetPaths = async (
       assets.push(entry.path, releaseBundlePath(entry.path), sbom.path, provenance.path);
       assets.push(releaseBundlePath(provenance.path));
     }
+    for (const path of releaseInstallerPaths(context)) {
+      const [name, entry] = requireReleaseManifestArtifact(manifest, path, "installer");
+      const sbom = requireReleaseManifestLinkedFile(name, entry, "sbom");
+      const provenance = requireReleaseManifestLinkedFile(name, entry, "provenance");
+      assets.push(entry.path, releaseBundlePath(entry.path), sbom.path, provenance.path);
+      assets.push(releaseBundlePath(provenance.path));
+    }
   }
 
   if (context.target !== "binary") {
@@ -832,8 +823,7 @@ const releaseSbomArtifacts = (context: ReleaseStageContext, version: string): Re
   if (context.target !== "library") {
     artifacts.push(
       ...releasePlatformsForContext(context).map((platform) => `binary:${releaseBinaryPath(platform)}`),
-      ...installerArtifacts.map((artifact) => `installer:${artifact.publishedPath}`),
-      ...installerTrustRootArtifacts.map((artifact) => `trust-root:${artifact.publishedPath}`),
+      ...releaseInstallerPaths(context).map((path) => `installer:${path}`),
     );
   }
   if (context.target !== "binary") artifacts.push(`library:${releaseLibraryArchivePath(version)}`);
@@ -1232,12 +1222,8 @@ const provenanceSbomStage: ReleaseStage = {
       return;
 
     const artifactFamily = artifactFamilyForStage(provenanceSbomStage, context.target);
-    const binaries =
-      context.target === "library"
-        ? []
-        : releasePlatformsForContext(context).map((platform) =>
-            normalizeReleaseArtifactPath(releaseBinaryPath(platform)),
-          );
+    const binaries = releaseBinaryPaths(context);
+    const installers = releaseInstallerPaths(context);
 
     await spawnCommands(
       context.runner,
@@ -1265,16 +1251,23 @@ const provenanceSbomStage: ReleaseStage = {
         artifactFamily,
         summary: "write release-note binary verification commands",
         remediation: provenanceSbomStage.remediation,
-        script: releaseBinaryVerificationNotesScript(context.env, binaries),
+        script: releaseBinaryVerificationNotesScript(context.env, binaries, installers),
       });
     }
-    if (context.target !== "library") {
+    if (installers.length > 0) {
       await context.runner.shell({
         stageId: "13-provenance-sbom",
         artifactFamily,
-        summary: "stage installer scripts and trust roots",
+        summary: "render release installer scripts",
         remediation: provenanceSbomStage.remediation,
-        script: installerArtifactStagingScript(),
+        script: renderShellCommand([
+          "bun",
+          renderInstallersScriptPath,
+          releaseVersion(context.env),
+          "dist",
+          releaseAssetBaseUrl(context.env),
+          "dist",
+        ]),
       });
       await spawnCommands(
         context.runner,
@@ -1284,10 +1277,7 @@ const provenanceSbomStage: ReleaseStage = {
           summary: "cosign-sign and verify installer scripts",
           remediation: provenanceSbomStage.remediation,
         },
-        cosignSignAndVerifyBlobCommands(
-          context.env,
-          installerArtifacts.map(({ publishedPath }) => publishedPath),
-        ),
+        cosignSignAndVerifyBlobCommands(context.env, installers),
       );
     }
     await context.runner.shell({

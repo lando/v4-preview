@@ -8,7 +8,7 @@ import { compiledBinaryInventory } from "./compiled-binary-inventory.ts";
 import { readPackageMetadata } from "./compiled-binary-licenses.ts";
 import { releasePackageWorkspaces } from "./prepare-npm-dev-packages.ts";
 
-export type ReleaseSbomArtifactKind = "binary" | "library" | "installer" | "trust-root";
+export type ReleaseSbomArtifactKind = "binary" | "library" | "installer";
 
 export interface ReleaseSbomArtifactInput {
   readonly kind: ReleaseSbomArtifactKind;
@@ -86,7 +86,7 @@ const readManifest = async (manifestPath: string): Promise<ReleaseManifest> => {
       const path = entry.path;
       const sha256 = entry.sha256;
       if (
-        (kind !== "binary" && kind !== "library" && kind !== "installer" && kind !== "trust-root") ||
+        (kind !== "binary" && kind !== "library" && kind !== "installer") ||
         typeof path !== "string" ||
         typeof sha256 !== "string"
       ) {
@@ -138,7 +138,7 @@ const readPackageComponents = async (
   version: string,
   bytes: Buffer,
 ): Promise<ReadonlyArray<Record<string, unknown>>> => {
-  if (kind === "installer" || kind === "trust-root") return [];
+  if (kind === "installer") return [];
   if (kind === "library")
     return ["@lando/core", "@lando/sdk"].map((name) => ({ type: "library", name, version }));
 
@@ -321,10 +321,7 @@ const parseArtifact = (value: string): ReleaseSbomArtifactInput => {
   if (separator === -1) throw new Error(artifactFormatError);
   const kind = value.slice(0, separator);
   const path = value.slice(separator + 1);
-  if (
-    (kind !== "binary" && kind !== "library" && kind !== "installer" && kind !== "trust-root") ||
-    path === ""
-  ) {
+  if ((kind !== "binary" && kind !== "library" && kind !== "installer") || path === "") {
     throw new Error(artifactFormatError);
   }
   return { kind, path };

@@ -87,7 +87,7 @@
     "./host/root-privacy-repair": "./src/host/root-privacy-repair.ts",
     "./host/shell-profile": "./src/host/shell-profile.ts",
     "./http/local-ca-trust": "./src/http/local-ca-trust.ts",
-    "./install/owned-executable": "./src/install/owned-executable.ts",
+    "./install/operation": "./src/install/operation.ts",
     "./install/record": "./src/install/record.ts",
     "./install/uninstall-discovery": "./src/install/uninstall-discovery.ts",
     "./landofile/app-resolution": "./src/landofile/app-resolution.ts",

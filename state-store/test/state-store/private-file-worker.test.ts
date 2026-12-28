@@ -26,12 +26,15 @@ const settlesAsRejected = async (operation: Promise<void>): Promise<boolean> =>
 describe("private-file ACL worker lifecycle", () => {
   test("selects native pwsh on Windows ARM", () => {
     expect(
-      privateFileAclExecutable({
-        systemRoot: "D:\\Windows",
-        env: { ProgramFiles: "D:\\Program Files" },
-        arch: "arm64",
-        platform: "win32",
-      }),
+      privateFileAclExecutable(
+        {
+          systemRoot: "D:\\Windows",
+          env: { ProgramFiles: "D:\\Program Files" },
+          arch: "arm64",
+          platform: "win32",
+        },
+        () => true,
+      ),
     ).toBe(win32.join("D:\\Program Files", "PowerShell", "7", "pwsh.exe"));
   });
 
@@ -46,15 +49,18 @@ describe("private-file ACL worker lifecycle", () => {
     ).toBe(win32.join("D:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
   });
 
-  test("refuses Windows ARM when Program Files is missing", () => {
+  test("selects Windows PowerShell when native pwsh is absent on Windows ARM", () => {
     expect(
-      privateFileAclExecutable({
-        systemRoot: "D:\\Windows",
-        env: { SystemRoot: "D:\\Windows" },
-        arch: "arm64",
-        platform: "win32",
-      }),
-    ).toBeUndefined();
+      privateFileAclExecutable(
+        {
+          systemRoot: "D:\\Windows",
+          env: { ProgramFiles: "D:\\Program Files" },
+          arch: "arm64",
+          platform: "win32",
+        },
+        () => false,
+      ),
+    ).toBe(win32.join("D:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
   });
 
   test.each(["write", "flush"] as const)("bounds a stalled stdin %s", async (method) => {

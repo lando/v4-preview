@@ -109,6 +109,8 @@ test.skipIf(process.platform === "win32" && !process.env.LANDO_TEST_BASH)(
       await mkdir(join(root, "dist"));
       for (const name of [
         ...CI_PLATFORMS.map(releaseBinaryFileName),
+        "install.sh",
+        "install.ps1",
         "SHA256SUMS",
         "THIRD_PARTY_NOTICES.md",
       ]) {

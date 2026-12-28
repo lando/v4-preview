@@ -1,6 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, join, posix, win32 } from "node:path";
-import { isLandoExecutableName } from "@lando/engine/install/owned-executable";
 import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import * as EngineLandofileServiceLayer from "@lando/engine/services/landofile-live";
 import { CORE_VERSION } from "@lando/engine/version";
@@ -80,9 +79,7 @@ export const makeDoctorExecutableLocator = (options: {
   const windows = options.platform === "win32";
   const rawBasename = windows ? win32.basename(options.execPath) : basename(options.execPath);
   const runningBasename =
-    windows &&
-    (isLandoExecutableName(options.execPath, options.platform) ||
-      ["lando", "lando4"].includes(rawBasename.toLowerCase()))
+    windows && /^lando4?(?:\.exe)?$/iu.test(rawBasename)
       ? rawBasename.toLowerCase().replace(/\.exe$/u, "")
       : rawBasename;
   const envValue = (key: string) =>

@@ -207,12 +207,7 @@ export const runtimeLayoutPaths = (
 export const configEditRecoveryDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
   joinFor(platform)(userDataRoot, "config-recovery");
 
-export const UPDATE_HANDOFF_NAMESPACE = "update-handoff";
 export const PLUGIN_STATE_DIR_NAME = "plugin-state";
-
-/** Durable deferred update receipts, discoverable before loading the runtime. */
-export const updateHandoffDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
-  joinFor(platform)(userDataRoot, UPDATE_HANDOFF_NAMESPACE);
 
 /**
  * Cache directory for immutable digest-named network-trust CA bundles used by

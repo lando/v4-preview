@@ -83,11 +83,13 @@ describe("record-backed uninstall", () => {
                 data: {
                   executable: {
                     path: binary,
-                    sha256: createHash("sha256").update(bytes).digest("hex"),
-                    size: bytes.length,
-                    channel: "stable",
-                    platform: "linux-x64",
-                    releaseVersion: "4.2.0",
+                    builds: [
+                      {
+                        sha256: createHash("sha256").update(bytes).digest("hex"),
+                        size: bytes.length,
+                        version: "4.2.0",
+                      },
+                    ],
                   },
                   shellProfiles: [],
                 },
@@ -1032,7 +1034,7 @@ describe("uninstall shellenv profile strip", () => {
 
   test("purge strips readable profiles when another recorded profile is unreadable", async () => {
     const roots = makeUninstallRoots("lando-uninstall-shellenv-partial-");
-    const binary = join(roots.root, "external", "lando4");
+    const binary = join(roots.root, "external", "lando");
     const record = join(roots.userDataRoot, "install", "record.json");
     const unreadable = join(roots.root, "unreadable.rc");
     const block = [
@@ -1055,11 +1057,13 @@ describe("uninstall shellenv profile strip", () => {
           data: {
             executable: {
               path: binary,
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              size: bytes.length,
-              channel: "stable",
-              platform: "linux-x64",
-              releaseVersion: "4.2.0",
+              builds: [
+                {
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  size: bytes.length,
+                  version: "4.2.0",
+                },
+              ],
             },
             shellProfiles: [
               { path: roots.shellProfilePath, blockSha256: "a".repeat(64) },
@@ -1102,11 +1106,11 @@ describe("uninstall shellenv profile strip", () => {
     }
   });
 
-  test("purge removes the data root when the recorded binary lives in its bin directory", async () => {
+  test("purge does not delete a foreign lando.bak in the data root's bin directory", async () => {
     const roots = makeUninstallRoots("lando-uninstall-purge-bin-");
-    const binary = join(roots.userDataRoot, "bin", "lando4");
+    const binary = join(roots.userDataRoot, "bin", "lando");
     const record = join(roots.userDataRoot, "install", "record.json");
-    const sentinel = join(roots.userDataRoot, "bin", "lando4.bak");
+    const sentinel = join(roots.userDataRoot, "bin", "lando.bak");
     const legacy = join(roots.root, "lando");
     try {
       mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
@@ -1122,11 +1126,13 @@ describe("uninstall shellenv profile strip", () => {
           data: {
             executable: {
               path: binary,
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              size: bytes.length,
-              channel: "stable",
-              platform: "linux-x64",
-              releaseVersion: "4.2.0",
+              builds: [
+                {
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  size: bytes.length,
+                  version: "4.2.0",
+                },
+              ],
             },
             shellProfiles: [],
           },
@@ -1146,11 +1152,11 @@ describe("uninstall shellenv profile strip", () => {
       expect(result.failed).toBe(false);
       expect(existsSync(binary)).toBe(false);
       expect(existsSync(record)).toBe(false);
-      expect(existsSync(roots.userDataRoot)).toBe(false);
+      expect(readFileSync(sentinel, "utf8")).toBe("previous binary");
       expect(readFileSync(legacy, "utf8")).toBe("legacy executable");
       expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
         status: "owned",
-        outcome: "completed",
+        outcome: "manual",
       });
       expect(result.steps.filter((step) => step.outcome === "completed").at(-1)?.id).toBe("install-record");
     } finally {
@@ -1192,7 +1198,7 @@ describe("uninstall shellenv profile strip", () => {
 
   test("keep-data retires the install record while leaving the shellenv block", async () => {
     const roots = makeUninstallRoots("lando-uninstall-shellenv-record-");
-    const binary = join(roots.root, "external", "lando4");
+    const binary = join(roots.root, "external", "lando");
     const record = join(roots.userDataRoot, "install", "record.json");
     const block = [
       "export USER_LINE=keep-me",
@@ -1214,11 +1220,13 @@ describe("uninstall shellenv profile strip", () => {
           data: {
             executable: {
               path: binary,
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              size: bytes.length,
-              channel: "stable",
-              platform: "linux-x64",
-              releaseVersion: "4.2.0",
+              builds: [
+                {
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  size: bytes.length,
+                  version: "4.2.0",
+                },
+              ],
             },
             shellProfiles: [{ path: roots.shellProfilePath, blockSha256: "a".repeat(64) }],
           },

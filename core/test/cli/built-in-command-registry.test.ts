@@ -64,6 +64,7 @@ describe("built-in command registry contract", () => {
     ).toEqual([
       "apps:create",
       "apps:init",
+      "meta:install",
       "meta:setup",
       "meta:shellenv",
       "meta:templates:trust",

@@ -137,7 +137,7 @@ PRs that change what starting an app on Windows needs also run `runtime-bundle-w
 
 Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, the native libc binding module `engine/src/runtime/libc.ts`, the Time Machine exclusion that uses it, `engine/src/scratch-app/backup-exclusion.ts`, and `managed-file/src/staged-create.ts`, which moves a new project into place, with its tests. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
 
-First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
+First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. The prerelease takes its number from that CI run, so `v4.0.0-dev.N` matches what `lando --version` prints and a later build always has a higher number. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
 
 For pushes to `main`, the `report-failure` job in `ci.yml` waits for every job the `ci` check validates, plus `ci` and `deploy-docs`. It reports any result other than `success` or `skipped`, including a runner lost before its first step, even though CI reruns that attempt automatically. It comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. When every job passes, it closes the open issue with a link to the green run, so the next failure starts a new one. It leaves the issue open if a newer push to `main` has already failed, and a failed close only logs a warning, so the green run still gets its dev prerelease. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report.
 
@@ -773,7 +773,7 @@ Broad `main` and manual CI runs build and smoke all six binaries. A PR that sele
 - `build-linux-arm64` on `ubuntu-24.04-arm` → `lando-linux-arm64`
 - `build-linux-x64` on `ubuntu-24.04` → `lando-linux-x64`
 - `build-windows-x64` on `windows-2022` → `lando-windows-x64`
-- `build-windows-arm64` on `windows-11-arm` → `lando-windows-arm64` (`lando update` on win-arm64 still maps to the published `windows-x64` update-manifest key; the 5-key schema is unchanged)
+- `build-windows-arm64` on `windows-11-arm` → `lando-windows-arm64`
 
 ```bash
 bun run build
@@ -1390,11 +1390,23 @@ Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_RO
 
 The `install-lifecycle` workflow runs on Ubuntu 24.04 (`linux-x64`). Scheduled runs use `main`. To test a change before merging, dispatch the workflow from a branch of this repository. It does not run on pull requests. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
-The scenario installs the current compiled payload outside the checkout through the real installer, checks checksum and installer ownership, runs setup, starts nginx, checks its HTTP response through `lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies removal of the executable, install record, runtime directory, and Windows machine registration. Each run uploads its JSON evidence, including failures.
+The scenario renders the release installer against a local mirror and installs
+the current compiled binary outside the checkout. It checks the embedded
+checksum and install ownership. Before setup, it builds a newer binary,
+terminates replacement after the install record is written, checks that the
+old executable still runs, retries, rolls back with `lando update --rollback`,
+then reapplies the update.
+
+The scenario runs setup, starts nginx, checks its HTTP response through
+`lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies
+removal of the executable, install record, runtime directory, and, on Windows,
+machine registration. Each run uploads its JSON evidence, including failures.
 
 Only scheduled runs open, update, or close the `install-lifecycle automation failure` issue. Manual runs upload the same evidence.
 
-Distribution signatures use an explicitly labeled test-only verifier fixture. This checks installer publication and ownership with real SHA256, not release-signature validity. Signature trust remains covered independently by installer tests.
+The update step supplies local compiled bytes at the executable replacement
+boundary. It does not fetch a remote manifest or prove release-signature trust;
+the signature verification tests cover that separately.
 
 Do not run this purge scenario on a workstation or shared runtime. Isolated Lando roots keep their managed runtime, private runtime directory, and pause process apart, but the socket-proxy helper under `/etc` and cgroups delegation are host-global, and the scenario checks that no other Lando owns them. The script requires `LANDO_LIFECYCLE_FRESH_RUNNER=1` and rejects existing host integration and Lando resources before installation. Inspect the command and prerequisites with `bun run scripts/install-lifecycle-journey.ts --help`.
 

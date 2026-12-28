@@ -20,7 +20,12 @@ export const assertLifecycleHostIsolation = (dryRun: string): void => {
   }
 };
 
-export type LifecycleCommand = (id: string, argv: readonly string[]) => Promise<string>;
+type LifecycleCommandContext = { readonly env: NodeJS.ProcessEnv; readonly cwd: string };
+type LifecycleCommand = (
+  id: string,
+  argv: readonly string[],
+  context?: LifecycleCommandContext,
+) => Promise<string>;
 
 export const assertLifecycleWindowsMachineAbsent = (listing: string): void => {
   if (/podman-lando/iu.test(listing.replaceAll("\0", ""))) {
@@ -30,7 +35,7 @@ export const assertLifecycleWindowsMachineAbsent = (listing: string): void => {
   }
 };
 
-export const assertFreshWindowsLifecycleHost = async (
+const assertFreshWindowsLifecycleHost = async (
   provider: string,
   command: LifecycleCommand,
 ): Promise<void> => {
@@ -67,4 +72,34 @@ export const assertLifecycleRuntimeIsolation = async (
       );
     }
   }
+};
+
+export const assertLifecyclePreflight = async (
+  command: LifecycleCommand,
+  options: { readonly source: string; readonly provider: "lando" | "docker" },
+  sandbox: LifecycleCommandContext,
+) => {
+  const windows = process.platform === "win32";
+  if (process.arch !== "x64" || (process.platform !== "linux" && !windows)) {
+    throw new LifecycleJourneyError("This journey supports Linux x64 and Windows x64 only.");
+  }
+  if (process.env.LANDO_LIFECYCLE_FRESH_RUNNER !== "1") {
+    throw new LifecycleJourneyError(
+      "Set LANDO_LIFECYCLE_FRESH_RUNNER=1 only on a dedicated fresh host/runtime. Purge can sweep host-global Lando resources despite isolated roots.",
+    );
+  }
+  const preview = [options.source, "uninstall", "--dry-run", "--purge", "--format=json"];
+  assertLifecycleHostIsolation(await command("uninstall-safety-preflight", preview));
+  const inspect = async (runtime: string, context: LifecycleCommandContext) => {
+    if (Bun.which(runtime)) {
+      await assertLifecycleRuntimeIsolation(runtime, (id, argv) => command(id, argv, context));
+    }
+  };
+  // Inspect the host's real engine stores, not the empty HOME/XDG roots of the test install.
+  const host = { env: process.env, cwd: process.cwd() };
+  await inspect("podman", host);
+  await inspect("docker", host);
+  // The test install doesn't see the host's Docker context, so it may reach another daemon.
+  await inspect("docker", sandbox);
+  if (windows) await assertFreshWindowsLifecycleHost(options.provider, command);
 };

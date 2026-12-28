@@ -1,53 +1,15 @@
-/**
- * The single authority for "which executable may Lando 4 replace or remove".
- *
- * Ownership itself stays the four-condition predicate in `./record.ts`. This
- * module adds the one extra operation policy destructive commands need — the
- * target must carry a Lando executable name — and it resolves the target
- * from the install record instead of from the running process, so a foreign
- * executable can never be renamed, replaced, or deleted without matching proof.
- */
-import { lstatSync, readFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
-import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
-import type { StateStoreError } from "@lando/sdk/errors";
-
+import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { resolve } from "node:path";
+import { isLandoExecutableName } from "@lando/paths/executable";
 import { Effect, Result, Schema } from "effect";
-
-import { writeFileAtomicViaRename } from "../cache/atomic";
-import {
-  type InstallRecord,
-  decodeInstallRecord,
-  installRecordOwnsDestination,
-  withInstallRecordLock,
-} from "./record";
-
-// Earlier persisted install records used lando4. Keep those copies manageable
-// while every new install publishes the canonical lando command.
-const POSIX_EXECUTABLE_NAMES = new Set(["lando", "lando4"]);
-const WINDOWS_EXECUTABLE_NAMES = new Set(["lando.exe", "lando4.exe"]);
-
-// Windows paths must split on both separators even when this runs on a POSIX
-// host, so a win32 verdict does not depend on which machine evaluates it.
-const executableName = (path: string, platform: string): string =>
-  platform === "win32" ? (path.split(/[\\/]/u).pop() ?? path) : basename(path);
-
-/** Windows compares case-insensitively; every other host requires the exact name. */
-export const isLandoExecutableName = (path: string, platform: string): boolean =>
-  platform === "win32"
-    ? WINDOWS_EXECUTABLE_NAMES.has(executableName(path, platform).toLowerCase())
-    : POSIX_EXECUTABLE_NAMES.has(executableName(path, platform));
-
-const INSTALL_OWNERSHIP_REMEDIATION =
-  "Lando 4 replaces and removes only the executable recorded in its own install record. Rerun the Lando 4 installer to repair the record, or update through the package manager that installed this copy. Lando never adopts an executable it did not install.";
+import { type InstallBuild, type InstallRecord, readInstallRecord } from "./record";
+import { isReparsePoint } from "./windows-file";
 
 export class InstallOwnershipError extends Schema.TaggedError<InstallOwnershipError>()(
   "InstallOwnershipError",
   {
     reason: Schema.Literals([
       "no-record",
-      "record-unreadable",
       "record-invalid",
       "foreign-basename",
       "path-mismatch",
@@ -63,196 +25,148 @@ export class InstallOwnershipError extends Schema.TaggedError<InstallOwnershipEr
   },
 ) {}
 
-const refuse = (
-  reason: InstallOwnershipError["reason"],
+export const installOwnershipError = (
   recordFile: string,
-  detail: string,
+  reason: InstallOwnershipError["reason"],
+  message: string,
   destination?: string,
-): InstallOwnershipError =>
+) =>
   new InstallOwnershipError({
     reason,
     recordFile,
     ...(destination === undefined ? {} : { destination }),
-    message: detail,
-    remediation: INSTALL_OWNERSHIP_REMEDIATION,
+    message,
+    remediation:
+      reason === "path-mismatch"
+        ? "Uninstall the existing Lando 4 installation first, then install into the new directory."
+        : "Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.",
   });
+
+export const sameExecutablePath = (left: string, right: string, platform: string): boolean =>
+  platform === "win32"
+    ? resolve(left).toLowerCase() === resolve(right).toLowerCase()
+    : resolve(left) === resolve(right);
+
+export const isRegularExecutableFile = (path: string, stat: Stats): boolean =>
+  stat.isFile() && (process.platform !== "win32" || !isReparsePoint(path));
+
+export const sameExecutableFile = (left: Stats, right: Stats): boolean =>
+  left.dev === right.dev &&
+  left.ino === right.ino &&
+  left.size === right.size &&
+  left.mtimeMs === right.mtimeMs;
+
+export const hashExecutable = (path: string, expected: Stats): string | undefined => {
+  const descriptor = openSync(
+    path,
+    constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW),
+  );
+  try {
+    if (!sameExecutableFile(expected, fstatSync(descriptor))) return undefined;
+    const buffer = Buffer.allocUnsafe(256 * 1024);
+    const hash = new Bun.CryptoHasher("sha256");
+    while (true) {
+      const count = readSync(descriptor, buffer);
+      if (count === 0) break;
+      hash.update(buffer.subarray(0, count));
+    }
+    const current = lstatSync(path, { throwIfNoEntry: false });
+    if (
+      current === undefined ||
+      !isRegularExecutableFile(path, current) ||
+      !sameExecutableFile(expected, current)
+    ) {
+      return undefined;
+    }
+    return hash.digest("hex");
+  } finally {
+    closeSync(descriptor);
+  }
+};
 
 export interface OwnedExecutable {
   readonly path: string;
-  readonly record: InstallRecord;
-  readonly sha256: string;
-  readonly size: number;
+  readonly build: InstallBuild;
+  readonly stat: Stats;
 }
 
-export interface ResolveOwnedExecutableOptions {
+interface ExecutableLocation {
   readonly recordFile: string;
   readonly platform: string;
-  /** When supplied, the caller's intended target must be the recorded path. */
-  readonly destination?: string;
+  readonly destination: string;
 }
 
-const readRecord = (recordFile: string): Result.Result<InstallRecord, InstallOwnershipError> => {
-  const recordStat = lstatSync(recordFile, { throwIfNoEntry: false });
-  if (recordStat === undefined)
-    return Result.fail(refuse("no-record", recordFile, "Lando 4 has no install record."));
-  if (!recordStat.isFile() || recordStat.isSymbolicLink() || recordStat.isDirectory())
-    return Result.fail(refuse("record-invalid", recordFile, "Install record must be a regular file."));
-  let json: string;
-  try {
-    json = readFileSync(recordFile, "utf8");
-  } catch {
-    return Result.fail(refuse("record-unreadable", recordFile, "Cannot read the install record."));
-  }
-  const decoded = Effect.runSync(Effect.result(decodeInstallRecord(json, recordFile)));
-  return Result.isFailure(decoded)
-    ? Result.fail(refuse("record-invalid", recordFile, decoded.failure.detail))
-    : Result.succeed(decoded.success);
-};
-
-const hashFile = (path: string): Result.Result<string, "unreadable"> => {
-  try {
-    return Result.succeed(sha256Hex(readFileSync(path)));
-  } catch {
-    return Result.fail("unreadable");
-  }
-};
-
-const inspect = (
-  options: ResolveOwnedExecutableOptions,
-): Result.Result<OwnedExecutable, InstallOwnershipError> => {
-  const { recordFile, platform } = options;
-  const record = readRecord(recordFile);
-  if (Result.isFailure(record)) return Result.fail(record.failure);
-  const destination = record.success.data.executable.path;
-  if (options.destination !== undefined && resolve(options.destination) !== resolve(destination)) {
-    return Result.fail(
-      refuse(
-        "path-mismatch",
-        recordFile,
-        `${options.destination} is not the executable recorded by Lando 4.`,
-        options.destination,
-      ),
-    );
-  }
+/** Missing is not foreign; publication must still guard against a new arrival. */
+export const inspectInstallDestination = (
+  { recordFile, platform, destination }: ExecutableLocation,
+  record: InstallRecord | undefined,
+): Result.Result<OwnedExecutable | undefined, InstallOwnershipError> => {
+  const fail = (reason: InstallOwnershipError["reason"], detail: string) =>
+    Result.fail(installOwnershipError(recordFile, reason, detail, destination));
   if (!isLandoExecutableName(destination, platform)) {
-    return Result.fail(
-      refuse(
-        "foreign-basename",
-        recordFile,
-        `${destination} does not carry Lando 4's executable name.`,
-        destination,
-      ),
-    );
+    return fail("foreign-basename", `${destination} does not carry Lando 4's executable name.`);
   }
-  const stat = lstatSync(destination, { throwIfNoEntry: false });
-  if (stat === undefined)
-    return Result.fail(
-      refuse("destination-unreadable", recordFile, `${destination} no longer exists.`, destination),
-    );
-  const digest = stat.isFile() && !stat.isSymbolicLink() ? hashFile(destination) : Result.succeed("");
-  if (Result.isFailure(digest))
-    return Result.fail(
-      refuse("destination-unreadable", recordFile, `Cannot read ${destination}.`, destination),
-    );
-  const ownership = installRecordOwnsDestination(
-    record.success,
-    destination,
-    {
-      isFile: stat.isFile(),
-      isSymbolicLink: stat.isSymbolicLink(),
-      isDirectory: stat.isDirectory(),
-      size: stat.size,
-    },
-    digest.success,
-  );
-  if (!ownership.owned) {
-    return Result.fail(
-      refuse(
-        ownership.reason === "no-record" ? "record-invalid" : ownership.reason,
-        recordFile,
-        `${destination} does not match Lando 4's install record (${ownership.reason}).`,
-        destination,
-      ),
-    );
+  try {
+    const stat = lstatSync(destination, { throwIfNoEntry: false });
+    if (stat === undefined) return Result.succeed(undefined);
+    if (record === undefined)
+      return fail("no-record", `${destination} already exists without an install record.`);
+    if (!sameExecutablePath(record.data.executable.path, destination, platform)) {
+      return fail(
+        "path-mismatch",
+        `${destination} is not the executable recorded at ${record.data.executable.path}.`,
+      );
+    }
+    if (!isRegularExecutableFile(destination, stat)) {
+      return fail("not-regular-file", `${destination} is not a regular file.`);
+    }
+    const builds = record.data.executable.builds.filter(({ size }) => size === stat.size);
+    if (builds.length === 0) return fail("size-mismatch", `${destination} does not match the recorded size.`);
+    const digest = hashExecutable(destination, stat);
+    const build = builds.find(({ sha256 }) => digest === sha256);
+    if (build === undefined)
+      return fail("digest-mismatch", `${destination} does not match a recorded build.`);
+    return Result.succeed({ path: destination, build, stat });
+  } catch (cause) {
+    if (!(cause instanceof Error)) throw cause;
+    return fail("destination-unreadable", `Cannot inspect ${destination}: ${cause.message}`);
   }
-  return Result.succeed({
-    path: destination,
-    record: record.success,
-    sha256: digest.success,
-    size: stat.size,
-  });
 };
 
-/**
- * Synchronous verdict for callers that cannot suspend (the uninstall planner is
- * a plain async function). `resolveOwnedExecutable` is the same rule as an Effect.
- */
-export const inspectOwnedExecutable = inspect;
-
-export const resolveOwnedExecutable = (
-  options: ResolveOwnedExecutableOptions,
-): Effect.Effect<OwnedExecutable, InstallOwnershipError> =>
-  Effect.suspend(() => {
-    const verdict = inspect(options);
-    return Result.isFailure(verdict) ? Effect.fail(verdict.failure) : Effect.succeed(verdict.success);
-  });
-
-export interface RefreshInstallRecordOptions {
-  readonly recordFile: string;
-  readonly record: InstallRecord;
-  readonly sha256: string;
-  readonly size: number;
-  readonly releaseVersion: string;
-}
-
-/**
- * Re-point the record at the bytes now on disk. Without this an update leaves
- * the record describing the binary it just replaced, and the next update or
- * uninstall refuses to touch the copy Lando itself installed. The rewrite holds
- * the record's lock and keeps the shell profiles the record lists by then, so a
- * setup that recorded one since `options.record` was read keeps it.
- */
-export const refreshInstallRecord = (
-  options: RefreshInstallRecordOptions,
-): Effect.Effect<void, InstallOwnershipError> => {
-  const write = Effect.suspend(() => {
-    const current = readRecord(options.recordFile);
-    const data = options.record.data;
-    const next: InstallRecord = {
-      version: 1,
-      data: {
-        ...data,
-        executable: {
-          ...data.executable,
-          sha256: options.sha256,
-          size: options.size,
-          releaseVersion: options.releaseVersion,
-        },
-        shellProfiles: Result.isSuccess(current) ? current.success.data.shellProfiles : data.shellProfiles,
-      },
-    };
-    return Effect.tryPromise({
-      try: () =>
-        writeFileAtomicViaRename(options.recordFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 }),
-      catch: () =>
-        refuse(
-          "record-unreadable",
-          options.recordFile,
-          "Cannot rewrite the install record for the installed executable.",
-          options.record.data.executable.path,
-        ),
-    });
-  });
-  return withInstallRecordLock(options.recordFile, "refresh-install-record", write).pipe(
-    mapFailures((cause: InstallOwnershipError | StateStoreError) =>
-      cause instanceof InstallOwnershipError
-        ? cause
-        : refuse(
-            "record-unreadable",
-            options.recordFile,
-            "Cannot lock the install record to rewrite it.",
-            options.record.data.executable.path,
-          ),
-    ),
-  );
+export const inspectOwnedExecutable = ({
+  recordFile,
+  platform,
+  destination: intended,
+}: Omit<ExecutableLocation, "destination"> & { readonly destination?: string }) => {
+  const decoded = Effect.runSync(Effect.result(readInstallRecord(recordFile)));
+  if (Result.isFailure(decoded)) {
+    return Result.fail(installOwnershipError(recordFile, "record-invalid", decoded.failure.message));
+  }
+  const record = decoded.success;
+  if (record === undefined)
+    return Result.fail(installOwnershipError(recordFile, "no-record", "Lando 4 has no install record."));
+  const destination = record.data.executable.path;
+  if (intended !== undefined && !sameExecutablePath(intended, destination, platform)) {
+    return Result.fail(
+      installOwnershipError(
+        recordFile,
+        "path-mismatch",
+        `${intended} is not the executable recorded at ${destination}.`,
+        intended,
+      ),
+    );
+  }
+  const verdict = inspectInstallDestination({ recordFile, platform, destination }, record);
+  if (Result.isFailure(verdict)) return verdict;
+  if (verdict.success === undefined) {
+    return Result.fail(
+      installOwnershipError(
+        recordFile,
+        "destination-unreadable",
+        `${destination} no longer exists.`,
+        destination,
+      ),
+    );
+  }
+  return Result.succeed(verdict.success);
 };

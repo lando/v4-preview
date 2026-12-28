@@ -189,7 +189,9 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/build/fixtures/plugin-authoring-project.ts",
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
+  "core/test/mcp/stdio-session.ts",
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
+  "core/test/scripts/fixtures/installer.ts",
   "managed-file/test/batch-crash-child.ts",
   "managed-file/test/batch-fixture.ts",
   "managed-file/test/staged-create-child.ts",
@@ -204,6 +206,9 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
 const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$/;
 
 const affectsPlatformBuild = (path: string): boolean =>
+  path.startsWith("engine/src/install/") ||
+  /^scripts\/install\.(?:ps1|sh)$/u.test(path) ||
+  path === "scripts/render-installers.ts" ||
   path === "engine/src/runtime/libc.ts" ||
   path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||

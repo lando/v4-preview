@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
-import { dirname, win32 } from "node:path";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, win32 } from "node:path";
 import { type PathInputs, makeLandoPaths, resolveLandoRoots } from "@lando/paths";
+import { PathEnvironmentError, canRepresentOnPath, isLandoExecutableName } from "@lando/paths/executable";
 import { FISH_COMPLETION_STUB, POSIX_COMPLETION_STUB, POWERSHELL_COMPLETION_STUB } from "../completion/stubs";
 
 /** A snippet syntax. `posix` covers sh, bash, zsh, and ksh; `csh` covers csh and tcsh. */
@@ -45,13 +45,36 @@ export const shellProfileShellenvShell = (
 
 const posixQuote = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
 
-const powerShellQuote = (value: string): string => `'${value.replaceAll("'", "''")}'`;
+const powerShellQuote = (value: string): string => {
+  const quoted = `'${value.replaceAll("'", "''")}'`;
+  const ascii = quoted.replace(/\P{ASCII}+/gu, (run) => {
+    const units = run
+      .split("")
+      .map((unit) => `[char]0x${unit.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+    return `' + ${units.join(" + ")} + '`;
+  });
+  return ascii === quoted ? quoted : `(${ascii})`;
+};
 
 const fishQuote = (value: string): string => `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
 // csh and tcsh expand `!` history references inside single quotes, in scripts too.
 const cshQuote = (value: string): string =>
   `'${value.replaceAll("'", "'\\''").replaceAll("!", "\\!").replaceAll("\n", "\\\n")}'`;
+
+export const shellenvActivation = (shell: ShellenvShell, executable: string): string => {
+  if (shell === "powershell")
+    return `& ${powerShellQuote(executable)} shellenv | Out-String | Invoke-Expression`;
+  const path = process.platform === "win32" ? executable.replaceAll("\\", "/") : executable;
+  switch (shell) {
+    case "fish":
+      return `${fishQuote(path)} shellenv | source`;
+    case "csh":
+      return `eval "\`${cshQuote(path)} shellenv\`"`;
+    case "posix":
+      return `eval "$(${posixQuote(path)} shellenv)"`;
+  }
+};
 
 export const normalizeShellenvShell = (
   value: string | undefined,
@@ -77,81 +100,6 @@ export const normalizeShellenvShell = (
   }
 };
 
-// Cold-path counterpart of the engine schema/error; parity is pinned in shellenv.test.ts.
-export class ShellenvInstallRecordError extends Error {
-  readonly _tag = "InstallRecordError";
-  readonly remediation =
-    "Check the install record and executable permissions; rerun the Lando 4 installer to repair the record. Do not adopt an unrecognized executable.";
-
-  constructor(
-    readonly reason: "invalid-json" | "schema" | "unsupported-version" | "not-regular-file" | "io",
-    readonly file: string,
-    readonly detail: string,
-  ) {
-    super(detail);
-    this.name = this._tag;
-    this.message = `${detail} ${this.remediation}`;
-  }
-}
-
-const objectValue = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const onlyKeys = (value: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean =>
-  Object.keys(value).every((key) => keys.includes(key));
-const sha256Value = (value: unknown): value is string =>
-  typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
-
-const parseExecutable = (json: string, file: string) => {
-  let value: unknown;
-  try {
-    value = JSON.parse(json);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new ShellenvInstallRecordError("invalid-json", file, "Install record is not valid JSON.");
-  }
-  if (objectValue(value) && "version" in value && value.version !== 1) {
-    throw new ShellenvInstallRecordError(
-      "unsupported-version",
-      file,
-      "Only install record version 1 is supported.",
-    );
-  }
-  const data = objectValue(value) ? value.data : undefined;
-  const executable = objectValue(data) ? data.executable : undefined;
-  if (
-    !objectValue(value) ||
-    value.version !== 1 ||
-    !onlyKeys(value, ["version", "data"]) ||
-    !objectValue(data) ||
-    !onlyKeys(data, ["executable", "shellProfiles"]) ||
-    !Array.isArray(data.shellProfiles) ||
-    !data.shellProfiles.every(
-      (profile: unknown) =>
-        objectValue(profile) &&
-        onlyKeys(profile, ["path", "blockSha256"]) &&
-        typeof profile.path === "string" &&
-        sha256Value(profile.blockSha256),
-    ) ||
-    !objectValue(executable) ||
-    !onlyKeys(executable, ["path", "sha256", "size", "channel", "platform", "releaseVersion"]) ||
-    typeof executable.path !== "string" ||
-    !sha256Value(executable.sha256) ||
-    typeof executable.size !== "number" ||
-    !Number.isInteger(executable.size) ||
-    executable.size < 0 ||
-    typeof executable.channel !== "string" ||
-    typeof executable.platform !== "string" ||
-    ("releaseVersion" in executable && typeof executable.releaseVersion !== "string")
-  ) {
-    throw new ShellenvInstallRecordError(
-      "schema",
-      file,
-      "Install record does not match the version 1 schema.",
-    );
-  }
-  return { path: executable.path, sha256: executable.sha256, size: executable.size };
-};
-
 export const shellenvCurrentExecutablePath = (
   execPath = process.execPath,
   argv: ReadonlyArray<string> = process.argv,
@@ -172,47 +120,44 @@ export const shellenvBinDir = (
   currentExecutablePath = shellenvCurrentExecutablePath(),
 ): string => {
   const paths = makeLandoPaths({ userDataRoot, sources: { user: false, env: false } });
-  const file = paths.installRecordFile;
+  const recorded = recordedExecutable(paths.installRecordFile);
+  const executablePlatform = (path: string) => (/^[a-z]:[\\/]|^\\\\|^\/\//iu.test(path) ? "win32" : "linux");
+  const current =
+    currentExecutablePath !== undefined &&
+    isLandoExecutableName(currentExecutablePath, executablePlatform(currentExecutablePath))
+      ? currentExecutablePath
+      : undefined;
+  const executable = recorded ?? current;
+  const platform = executablePlatform(executable ?? paths.binDir);
+  const directory =
+    executable === undefined
+      ? paths.binDir
+      : platform === "win32"
+        ? win32.dirname(executable)
+        : dirname(executable);
+  if (!canRepresentOnPath(directory, platform)) throw new PathEnvironmentError(directory);
+  return directory;
+};
+
+const recordedExecutable = (file: string): string | undefined => {
+  // PATH discovery is advisory. It must not open the executable or prove ownership.
   try {
-    const recordStat = lstatSync(file, { throwIfNoEntry: false });
-    if (recordStat === undefined) {
-      // PATH discovery does not grant update/uninstall ownership or write an install record.
-      if (currentExecutablePath === undefined) return paths.binDir;
-      return /^[a-z]:/iu.test(currentExecutablePath) || currentExecutablePath.startsWith("\\\\")
-        ? win32.dirname(currentExecutablePath)
-        : dirname(currentExecutablePath);
-    }
-    if (!recordStat.isFile() || recordStat.isSymbolicLink() || recordStat.isDirectory()) {
-      throw new ShellenvInstallRecordError(
-        "not-regular-file",
-        file,
-        "Install record must be a regular file.",
-      );
-    }
-    const executable = parseExecutable(readFileSync(file, "utf8"), file);
-    const target = executable.path;
-    const stat = lstatSync(target);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.isDirectory()) {
-      throw new ShellenvInstallRecordError(
-        "not-regular-file",
-        file,
-        "Executable ownership failed: not-regular-file.",
-      );
-    }
-    const digest = createHash("sha256").update(readFileSync(target)).digest("hex");
-    if (digest !== executable.sha256) {
-      throw new ShellenvInstallRecordError("schema", file, "Executable ownership failed: digest-mismatch.");
-    }
-    if (stat.size !== executable.size) {
-      throw new ShellenvInstallRecordError("schema", file, "Executable ownership failed: size-mismatch.");
-    }
-    return dirname(executable.path);
+    if (lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
+    const record: unknown = JSON.parse(readFileSync(file, "utf8"));
+    const data = field(record, "version") === 1 ? field(record, "data") : undefined;
+    const target = field(field(data, "executable"), "path");
+    const pathApi = process.platform === "win32" ? win32 : { isAbsolute };
+    return typeof target === "string" && pathApi.isAbsolute(target) && existsSync(target)
+      ? target
+      : undefined;
   } catch (error) {
-    if (error instanceof ShellenvInstallRecordError) throw error;
     if (!(error instanceof Error)) throw error;
-    throw new ShellenvInstallRecordError("io", file, "Cannot read install record or installed executable.");
+    return undefined;
   }
 };
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null && key in value ? Reflect.get(value, key) : undefined;
 
 export const renderPosixShellenv = (
   userDataRoot = shellenvDataRoot(),

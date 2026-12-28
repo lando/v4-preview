@@ -264,7 +264,7 @@ export const runCompiledCommand = <A, E, R, RE>(
       );
       return customFormatError === undefined
         ? message
-        : customFormatError(message, failure, redactor, rendererMode);
+        : customFormatError(message, failure, redactor, rendererMode, options.context);
     },
     formatErrorAlreadyRedacted: true,
   });
