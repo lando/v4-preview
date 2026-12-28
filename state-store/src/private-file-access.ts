@@ -31,7 +31,7 @@ export class PrivateFileAccessError extends Error {
   readonly reason: "failed" | "timeout";
 
   constructor(path: string, cause?: unknown) {
-    super(`Failed to verify private file access: ${path}`);
+    super(`Failed to verify private file access: ${path}`, cause === undefined ? undefined : { cause });
     this.name = "PrivateFileAccessError";
     this.path = path;
     this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";

@@ -16,7 +16,7 @@ const WorkerFrame = Schema.Struct({
 
 export type WorkerRequest = typeof WorkerRequest.Type;
 export type WorkerOutcome =
-  | { readonly kind: "response"; readonly line?: string; readonly ok?: boolean }
+  | { readonly kind: "response"; readonly line?: string; readonly ok?: boolean; readonly error?: string }
   | { readonly kind: "exit"; readonly code: number };
 
 export interface RecordingWorkerSpawn {
@@ -122,7 +122,13 @@ export const makeRecordingWorkerSpawn = (
                 finish(outcome.code);
                 return;
               }
-              const response = outcome.line ?? JSON.stringify({ id: request.id, ok: outcome.ok ?? true });
+              const response =
+                outcome.line ??
+                JSON.stringify({
+                  id: request.id,
+                  ok: outcome.ok ?? true,
+                  ...(outcome.error === undefined ? {} : { error: outcome.error }),
+                });
               accepted.end(`${response}\n`);
             },
             () => {

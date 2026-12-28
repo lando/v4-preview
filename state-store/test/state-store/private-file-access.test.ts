@@ -30,7 +30,21 @@ const runWithAccess = <A>(
         return yield* Effect.promise(() => use(access));
       }).pipe(Effect.provide(PrivateFileAccessService.layerWithOptions(options))),
     ),
-  );
+  ).catch((cause: unknown) => {
+    // TEMPORARY value-file diagnostic (PR #4403): native tests run with
+    // tracing on, but CI annotations show only the wrapped error message,
+    // so surface the worker cause (kind and script exception type, never
+    // a path beyond the one already named) in the failure itself.
+    const debug = options.env?.LANDO_VALUE_FILE_DEBUG;
+    if (
+      (debug === "1" || debug === "worker") &&
+      cause instanceof PrivateFileAccessError &&
+      cause.cause instanceof Error
+    ) {
+      throw new Error(`${cause.message} [worker cause: ${cause.cause.message}]`);
+    }
+    throw cause;
+  });
 
 // TEMPORARY value-file diagnostic (PR #4295): native DACL tests run the
 // worker with stage tracing on, so a CI failure annotation shows the
@@ -94,6 +108,16 @@ describe("owner-only private file access", () => {
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[IO.MemoryStream]");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("BeginAcceptTcpClient");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_PARENT_PID");
+    // The security module loads before the port announcement so the first
+    // operation does not pay autoload inside its deadline; a refusal
+    // carries the script exception type name (never its message, which can
+    // carry the path), and each connection shuts its send side down so the
+    // flushed response is followed by a FIN, not a reset.
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("Import-Module Microsoft.PowerShell.Security");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("error = $errorType");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "$client.Client.Shutdown([Net.Sockets.SocketShutdown]::Send)",
+    );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
@@ -268,6 +292,30 @@ describe("owner-only private file access", () => {
     ).rejects.toThrow(new PrivateFileAccessError(path).message);
   });
 
+  test("names the worker exception type when PowerShell refuses", async () => {
+    // Given a Windows ACL runner that refuses with an exception type name
+    const path = "C:\\tmp\\private.json";
+    const worker = makeRecordingWorkerSpawn(() => ({
+      kind: "response",
+      ok: false,
+      error: "UnauthorizedAccessException",
+    }));
+
+    // When access restriction fails, then the cause names the type, not a path-bearing message
+    const failure = await runWithAccess(
+      { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
+      (access) => access.enforce(path),
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(PrivateFileAccessError);
+    expect((failure as PrivateFileAccessError).cause).toBeInstanceOf(Error);
+    expect(((failure as PrivateFileAccessError).cause as Error).message).toBe(
+      "Private file ACL worker rejected the request (UnauthorizedAccessException).",
+    );
+  });
+
   test("fails closed when the Windows system root is unavailable", async () => {
     // Given a Windows process environment without an absolute system root
     const worker = makeRecordingWorkerSpawn();
@@ -323,7 +371,7 @@ describe("owner-only private file access", () => {
       { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
       async (access) => {
         const missing = "D:\\tmp\\missing.json";
-        await expect(access.verify(missing)).rejects.toEqual(new PrivateFileAccessError(missing));
+        await expect(access.verify(missing)).rejects.toThrow(new PrivateFileAccessError(missing).message);
         await access.verify("D:\\tmp\\private.json");
       },
     );
@@ -346,7 +394,9 @@ describe("owner-only private file access", () => {
     await runWithAccess(
       { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
       async (access) => {
-        await expect(access.enforce(failedPath)).rejects.toEqual(new PrivateFileAccessError(failedPath));
+        await expect(access.enforce(failedPath)).rejects.toThrow(
+          new PrivateFileAccessError(failedPath).message,
+        );
         await access.verify(recoveredPath);
       },
     );
@@ -435,7 +485,7 @@ describe("owner-only private file access", () => {
           expect(tamper.exitCode).toBe(0);
 
           // When the production verifier inspects the widened DACL, then it fails closed
-          await expect(access.verify(path)).rejects.toEqual(new PrivateFileAccessError(path));
+          await expect(access.verify(path)).rejects.toThrow(new PrivateFileAccessError(path).message);
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -457,7 +507,9 @@ test.skipIf(process.platform !== "win32")(
     try {
       await mkdir(dir);
       await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
-        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        await expect(access.verify(dir, "directory")).rejects.toThrow(
+          new PrivateFileAccessError(dir).message,
+        );
         await access.enforce(dir, "directory");
         await access.verify(dir, "directory");
         await mkdir(objects);
@@ -493,7 +545,9 @@ test.skipIf(process.platform !== "win32")(
           }),
         );
         expect(widened.exitCode).toBe(0);
-        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        await expect(access.verify(dir, "directory")).rejects.toThrow(
+          new PrivateFileAccessError(dir).message,
+        );
       });
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -517,7 +571,9 @@ test.skipIf(process.platform !== "win32")(
         const before = rules();
         // Then it still counts as private, but not as a directory whose entries are.
         await access.verify(dir);
-        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
+        await expect(access.verify(dir, "directory")).rejects.toThrow(
+          new PrivateFileAccessError(dir).message,
+        );
         // When it is enforced, and enforced again.
         await access.enforce(dir);
         await access.enforce(dir);

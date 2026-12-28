@@ -177,6 +177,21 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 Write-WorkerDebugStage 'identity-done'
 ${FILE_ACL_OPERATIONS}
 Write-WorkerDebugStage 'operations-defined'
+# Load the security module before announcing the port, so the first
+# operation does not pay module autoload inside its deadline and a load
+# failure is staged here rather than surfacing as a first-request refusal.
+# Native CI (PR #4403) failed enforce as the first operation on both
+# Windows arches while enforce after a successful verify passed; whether
+# cold autoload is the cause is unproven, so the refusal response below
+# also carries the script exception type for the parent to surface.
+try {
+  Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+  Write-WorkerDebugStage 'security-module-loaded'
+} catch {
+  $moduleErrorType = 'unknown'
+  try { $moduleErrorType = $_.Exception.GetType().Name } catch { }
+  Write-WorkerDebugStage "security-module-failed error-type=$moduleErrorType"
+}
 # The protocol runs over loopback TCP connections, not the standard
 # handles: on Windows x64, PowerShell 5.1 never answered its first request
 # after the parent consumed its own stdin pipe to EOF (PR #4295), through
@@ -291,13 +306,27 @@ while ($true) {
       try { $errorType = $_.Exception.GetType().Name } catch { }
       Write-WorkerDebugStage "request-error error-type=$errorType"
       try {
-        $workerWriter.WriteLine((@{ id = $id; ok = $false } | ConvertTo-Json -Compress))
+        # The exception type name (never the message, which can carry the
+        # path) travels with the refusal so the parent can name it in its
+        # error instead of an opaque rejection.
+        $workerWriter.WriteLine((@{ id = $id; ok = $false; error = $errorType } | ConvertTo-Json -Compress))
         $workerWriter.Flush()
         Write-WorkerDebugStage "response-written id=$id ok=false"
       } catch { }
     }
+  } catch {
+    # A connection-level failure (reset while reading, dispose racing the
+    # parent) must not kill the listening worker; the next operation gets
+    # a fresh connection. TEMPORARY stage: type name only.
+    $connectionErrorType = 'unknown'
+    try { $connectionErrorType = $_.Exception.GetType().Name } catch { }
+    Write-WorkerDebugStage "connection-error error-type=$connectionErrorType"
   } finally {
-    $client.Dispose()
+    # Shut the send side down before disposing so the response already
+    # flushed is followed by a FIN, never a reset that could discard it
+    # in the parent's receive buffer.
+    try { $client.Client.Shutdown([Net.Sockets.SocketShutdown]::Send) } catch { }
+    try { $client.Dispose() } catch { }
   }
 }
 `.trim();
@@ -361,7 +390,13 @@ interface ByteReader {
   readonly read: () => Promise<{ readonly done: boolean; readonly value: Uint8Array | undefined }>;
 }
 
-const WorkerResponse = Schema.Struct({ id: Schema.String, ok: Schema.Boolean });
+const WorkerResponse = Schema.Struct({
+  id: Schema.String,
+  ok: Schema.Boolean,
+  // Script exception type name on refusal; never a message, which can
+  // carry the path.
+  error: Schema.optionalKey(Schema.String),
+});
 const decodeResponse = Schema.decodeUnknownSync(WorkerResponse, { onExcessProperty: "error" });
 const encodedCommand = Buffer.from(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT, "utf16le").toString("base64");
 
@@ -582,6 +617,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     sequence += 1;
     const id = String(sequence);
     let ok: boolean;
+    let refusalError: string | undefined;
     // TEMPORARY value-file diagnostic (see privateFileDebug): the heartbeat
     // separates a slow cold start (response eventually lands) from a spawn
     // or write that never settles, within one scenario timeout window.
@@ -642,6 +678,7 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
       );
       if (response.id !== id) throw new TypeError("Private file ACL worker answered another request.");
       ok = response.ok;
+      refusalError = response.error;
     } catch (cause) {
       // TEMPORARY value-file diagnostic (see privateFileDebug).
       privateFileDebug(
@@ -657,7 +694,11 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     if (!ok) {
       // TEMPORARY value-file diagnostic (see privateFileDebug).
       privateFileDebug("worker-request-rejected", `operation=${operation} id=${id}`);
-      throw new TypeError("Private file ACL worker rejected the request.");
+      throw new TypeError(
+        refusalError === undefined
+          ? "Private file ACL worker rejected the request."
+          : `Private file ACL worker rejected the request (${refusalError}).`,
+      );
     }
   };
 
