@@ -235,16 +235,16 @@ test.each(["{B: two}", "!override {B: two}"])(
 );
 
 test.each([
-  ["42", "=empty"],
-  ["__proto__", "__proto__=bad"],
-  ["42", '"{{ env.MISSING }}"'],
-  ['"__proto__=${HOME}"', '"=${HOME}"'],
-  ['""', "=empty"],
-  ['"=x"', "=empty"],
-  ['"={{ env.MISSING }}"', "=empty"],
+  ["42", "=empty", false],
+  ["__proto__", "__proto__=bad", false],
+  ["42", '"{{ env.MISSING }}"', false],
+  ['"__proto__=${HOME}"', '"=${HOME}"', true],
+  ['""', "=empty", false],
+  ['"=x"', "=empty", false],
+  ['"={{ env.MISSING }}"', "=empty", false],
 ])(
-  "lint reports malformed labels (%s) and arguments (%s) once at their authored index",
-  async (label, arg) => {
+  "lint reports each defect in labels (%s) and arguments (%s) once at its authored index",
+  async (label, arg, hasValueRefusals) => {
     await write(
       ".lando.yml",
       `name: forms\nservices:\n  web:\n    image: alpine\n    labels: [tier=web, ${label}]\n    build:\n      args: [A=1, ${arg}]\n`,
@@ -254,21 +254,28 @@ test.each([
       "services:\n  web:\n    labels: [other]\n    build:\n      args: [B=2]\n",
     );
     const lint = await Effect.runPromise(lintLandofile({ cwd: root }, inputs()));
-    expect(lint.violations).toHaveLength(2);
+    expect(lint.violations).toHaveLength(hasValueRefusals ? 4 : 2);
     for (const [field, line, column] of [
       [["labels"], 5, 24],
       [["build", "args"], 7, 19],
     ] as const) {
       const path = ["services", "web", ...field, 1];
-      expect(lint.violations).toContainEqual(
-        expect.objectContaining({
-          path,
-          line,
-          column,
-          source: { path, file: join(root, ".lando.yml"), layer: "canonical" },
-          scopes: ["fragment", "effective"],
-        }),
-      );
+      const location = {
+        path,
+        line,
+        column,
+        source: { path, file: join(root, ".lando.yml"), layer: "canonical" },
+        scopes: ["fragment", "effective"],
+      };
+      expect(lint.violations).toContainEqual(expect.objectContaining(location));
+      if (hasValueRefusals) {
+        expect(lint.violations).toContainEqual(
+          expect.objectContaining({ ...location, rule: "landofile.validation" }),
+        );
+        expect(lint.violations).toContainEqual(
+          expect.objectContaining({ ...location, rule: "landofile.load", reason: "unsupported-expression" }),
+        );
+      }
     }
   },
 );

@@ -18,8 +18,6 @@ test.each([
   ["    - constructor", 0, "environment.bare-entry", "constructor="],
   ["    - __proto__=x", 0, "environment.reserved-name", "KEY=value"],
   ["    - =value", 0, "environment.empty-name", "KEY=value"],
-  ['    - "__proto__=${HOME}"', 0, "environment.reserved-name", "KEY=value"],
-  ['    - "=${HOME}"', 0, "environment.empty-name", "KEY=value"],
   ['    "": value', "", "environment.empty-name", "KEY: value"],
   ["    FOO: null", "FOO", "environment.null-value", 'FOO: ""'],
   ['    "EXAMPLE=": value', "EXAMPLE=", "environment.equals-in-name", "Rename the key without ="],

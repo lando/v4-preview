@@ -4,20 +4,13 @@ import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/exec
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeDispositions, analyzeComposeRejections } from "./compose/rejections.ts";
-import { authoredStrings } from "./lint-authored-literals.ts";
+import { deferredExpressions } from "./lint-deferred-expressions.ts";
 import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { loadIssueFinding } from "./lint-load-findings.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
-import {
-  acceptsImport,
-  assignmentAt,
-  containsContextPath,
-  templateExpression,
-} from "./load-expression-shape.ts";
-import { assignmentNameIssue } from "./normalize-environment-sites.ts";
 import type { SourceDocument } from "./provenance.ts";
 import { isOctalMode } from "./source-coordinates.ts";
 import {
@@ -135,63 +128,6 @@ const expressionFinding = (
   return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
 };
 
-// Selection skips variant payloads and can discard unkeyable assignments. Check those
-// expressions in the fragment without executing them or relying on a schema failure.
-const deferredExpressions = (source: SourceDocument): ConfigLintViolation[] => {
-  const issues: ConfigLintViolation[] = [];
-  for (const { path, value } of authoredStrings(source.document)) {
-    if (!containsExpressionOpener(value)) continue;
-    const variant = path[0] === "variants" && typeof path[1] === "number" && path[2] === "config";
-    const assignment = assignmentAt(value, path);
-    if (assignment?.entry.kind === "invalid") {
-      issues.push({ ...assignmentNameIssue(assignment.syntax, value), path, severity: "error" });
-      continue;
-    }
-    if (!variant && assignment?.entry.kind !== "bare") continue;
-    const decision = decideAuthoredValue(value, path, {
-      filePath: source.file,
-      loads: true,
-      document: source.document,
-    });
-    if (decision._tag !== "Refused") continue;
-    const { refusal, parsed } = decision;
-    if (!variant && refusal.reason !== "key-expression") continue;
-    if (refusal.reason === "expression" && parsed && refusal.causes.every(refusesOnlyLoadHelpers)) {
-      const expression = templateExpression(parsed.template);
-      if (expression && !containsContextPath(expression)) {
-        if (expression.kind === "Call" && expression.callee === "import" && !acceptsImport(path))
-          issues.push({
-            path,
-            rule: "landofile.load",
-            severity: "error",
-            reason: "LandofileImportRefMisuseError",
-            message: "import() is not accepted here.",
-            suggestion:
-              "Use load() for plain values, or move import() into the services.<name>.tls.ca.certs list.",
-          });
-        continue;
-      }
-    }
-    if (refusal.reason === "deferred-scope") {
-      issues.push({
-        path,
-        rule: "landofile.load",
-        reason: "NotImplementedError",
-        severity: "error",
-        message: refusal.message,
-        suggestion: refusal.suggestion,
-      });
-      continue;
-    }
-    const [issue] = refusedValueError({ sourcePath: source.file, layer: source.layer }, path, refusal).issues;
-    if (issue) {
-      const finding = loadIssueFinding(issue);
-      issues.push({ ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" });
-    }
-  }
-  return issues;
-};
-
 const AMBIGUOUS_DECIMAL_MODES: ReadonlySet<number> = new Set([
   400, 440, 444, 500, 550, 555, 600, 640, 644, 660, 664, 700, 750, 755, 770, 775, 777,
 ]);
@@ -251,7 +187,7 @@ const withoutComposeOnlyKeys = ({ document, include }: SourceDocument): unknown 
   return rest;
 };
 
-export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
+export const fragmentIssues = (source: SourceDocument) => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(withoutComposeOnlyKeys(source), rejections);
   const decoded = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative)(pruned.document, {
@@ -259,7 +195,13 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
-  const expressions = deferredExpressions(source);
+  const { issues: expressions, assignmentValueFindings } = deferredExpressions(source);
+  const attribute = (issue: ConfigLintViolation) =>
+    attributeLintIssue(
+      { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
+      "fragment",
+      [source],
+    );
   const issues = [
     ...expressions,
     ...rejections.map(rejectionViolation),
@@ -280,15 +222,12 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
           .flatMap((issue) => expressionFinding(issue, source) ?? [])),
     ...unsupported.map(refusalViolation),
   ];
-  return [
-    ...issues.map((issue) =>
-      attributeLintIssue(
-        { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
-        "fragment",
-        [source],
-      ),
-    ),
-    ...literalShellParameterWarnings(source, issues),
-    ...decimalModeWarnings(source),
-  ];
+  return {
+    issues: [
+      ...issues.map(attribute),
+      ...literalShellParameterWarnings(source, issues),
+      ...decimalModeWarnings(source),
+    ],
+    assignmentValueFindings: assignmentValueFindings.map(attribute),
+  };
 };
