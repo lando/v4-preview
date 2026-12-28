@@ -556,6 +556,15 @@ lando app:config set --local x-option -- -1
 
 After a change, Lando lints the app as it does for any saved write. Git ignores `.lando.local.yml` only if an ignore rule covers it. If Git tracks the file or doesn't ignore it, the warning says which and how to fix it. See [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git).
 
+For a value that is long, multiline, or awkward to quote, read it from a file instead of the argument. `--value-file <path>` reads that file, and `--value-file -` reads stdin:
+
+```sh
+printf 'name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n' | lando app:config:set 'services.web.schedule[0]' --type yaml --value-file -
+lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml
+```
+
+The content goes through the same `--type` reading and the same refusals as an argument. One trailing newline is dropped, so a file written by `echo` or a heredoc means the same as the argument without it. End the file with a blank line when the value itself must end in a newline. Relative paths resolve against the directory you run the command from, and a path naming stdin itself, such as `/dev/stdin`, reads stdin just like `-`. Pass either the argument or `--value-file`, not both. The same flag works on `lando config set` and `lando global:config set`.
+
 ### Check and edit remotes
 
 Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings.

@@ -13,6 +13,8 @@ import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from 
 import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
 import { ADVISORY_LOCK_SUFFIX } from "./path-resolution.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
+// TEMPORARY value-file diagnostic (see privateFileDebug in private-file-worker.ts).
+import { privateFileDebug } from "./private-file-worker.ts";
 
 export { LockHolder } from "./lock-holder.ts";
 export {
@@ -134,6 +136,8 @@ const acquire = Effect.fnUntraced(function* (
     wait.recordPhase("gate", (yield* Clock.monotonicTimeNanos) - gateStart);
   }
 
+  // TEMPORARY value-file diagnostic (see privateFileDebug).
+  privateFileDebug("lock-acquire-start", `operation=${operation} wait=${options.wait ?? "brief"}`);
   if (timeoutMs > 0 && (yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
   const token = randomUUID();
   let contentionObserved = false;
@@ -200,7 +204,14 @@ const acquire = Effect.fnUntraced(function* (
           }),
       );
       if (handle === undefined) return "replaced" as const;
-      const enforce = runPermissionStep("enforce", () => options.privateFileAccess.enforce(lockPath));
+      // TEMPORARY value-file diagnostic (see privateFileDebug).
+      privateFileDebug("lock-probe-open", `operation=${operation} created=${handle.created ? "yes" : "no"}`);
+      const enforce = runPermissionStep("enforce", async () => {
+        // TEMPORARY value-file diagnostic (see privateFileDebug).
+        privateFileDebug("lock-enforce-start", `operation=${operation}`);
+        await options.privateFileAccess.enforce(lockPath);
+        privateFileDebug("lock-enforce-end", `operation=${operation}`);
+      });
       if (handle.created && handle.unlinkIfCurrent === undefined) yield* enforce;
       const createdAt = yield* Clock.currentTimeMillis;
       const result = yield* Effect.try({
@@ -208,6 +219,11 @@ const acquire = Effect.fnUntraced(function* (
           const outcome = handle.tryLock(mode);
           acquired = outcome === "acquired";
           if (acquired) current = handle.verifyIdentity();
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug(
+            "lock-trylock",
+            `operation=${operation} outcome=${outcome} current=${current ? "yes" : "no"}`,
+          );
           return outcome;
         },
         catch: (cause) => error(lockPath, cause),
@@ -216,7 +232,10 @@ const acquire = Effect.fnUntraced(function* (
       if (handle.created && current && handle.unlinkIfCurrent !== undefined) yield* enforce;
       // Verify on acquisition and on the first probe; skip redundant verify retries while contended.
       if (acquired || !contentionObserved) {
+        // TEMPORARY value-file diagnostic (see privateFileDebug).
+        privateFileDebug("lock-verify-start", `operation=${operation}`);
         yield* runPermissionStep("verify", () => options.privateFileAccess.verify(lockPath));
+        privateFileDebug("lock-verify-end", `operation=${operation}`);
       }
       if (acquired && mode === "exclusive")
         yield* Effect.try({
@@ -253,7 +272,11 @@ const acquire = Effect.fnUntraced(function* (
   let delay = 5;
   while (true) {
     const outcome = yield* attempt();
-    if (outcome === "acquired") return { token };
+    if (outcome === "acquired") {
+      // TEMPORARY value-file diagnostic (see privateFileDebug).
+      privateFileDebug("lock-acquired", `operation=${operation}`);
+      return { token };
+    }
     if (outcome === "contended") {
       contentionObserved = true;
       const record = options.refuseOnContention === undefined ? null : peekAdvisoryLockRecord(lockPath);

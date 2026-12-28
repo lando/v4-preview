@@ -6,7 +6,8 @@ import { checkedOption } from "../../cli/commands/init-option-answers.ts";
 import { finiteValues } from "../variant-answers.ts";
 import { lookupRecipeSnapshot } from "./snapshots.ts";
 
-export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, name, input, mode) => {
+export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, name, input, mode, options) => {
+  const redactValue = options?.redactValue === true;
   const snapshot = lookupRecipeSnapshot(producer.recipeId);
   if (!snapshot || !sameRecipeFamily(producer, snapshot.identity)) return Effect.succeed(undefined);
   const descriptor = Object.hasOwn(snapshot.optionTypes, name) ? snapshot.optionTypes[name] : undefined;
@@ -48,9 +49,11 @@ export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, nam
     const text = String(input);
     return Effect.succeed({
       accepted: false,
-      message: `Lando read the number ${input} for ${option}, but this option takes text.`,
+      message: redactValue
+        ? `Lando read a number for ${option}, but this option takes text.`
+        : `Lando read the number ${input} for ${option}, but this option takes text.`,
       suggestion:
-        checkedOption(descriptor, text, "authored") === undefined
+        redactValue || checkedOption(descriptor, text, "authored") === undefined
           ? `Put the value in quotes. ${expected}`
           : `Put the value in quotes: ${name}: "${text}"`,
     });
@@ -59,7 +62,9 @@ export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, nam
     return Effect.succeed({
       accepted: false,
       message: `Lando read text for ${option}, but this option takes a boolean.`,
-      suggestion: `${expected} Remove the quotes: ${name}: ${input}`,
+      suggestion: redactValue
+        ? `${expected} Remove the quotes.`
+        : `${expected} Remove the quotes: ${name}: ${input}`,
     });
   return Effect.succeed({
     accepted: false,
