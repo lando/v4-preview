@@ -19,13 +19,17 @@ export interface LoadFailureRecorder {
   readonly effectiveChecks: Effect.Effect<unknown, ComposeKeyRejectedError | NotImplementedError>[];
   readonly deferredRefusals: DeferredLoadRefusal[];
   readonly failures: LandofileLoadFailure[];
+  /** Count rejected contributions even when their findings were already recorded. */
+  readonly failureAttempts: number;
   readonly blocked: ValidationIssueSource[];
   readonly prerequisites: Set<string>;
   recipeAvailable: boolean;
   readonly record: (error: LandofileLoadFailure, site?: LoadFailureSite) => void;
+  readonly recordAssignments: <Finding extends { readonly id: string }>(
+    findings: readonly Finding[],
+    publish: (first: Finding, fresh: readonly Finding[]) => void,
+  ) => void;
   readonly deferRefusal: (error: NotImplementedError, source: ValidationIssueSource) => void;
-  /** Skips later load work under `source` without recording another failure. */
-  readonly block: (source: ValidationIssueSource) => void;
   /**
    * What this load refused because it lies outside the candidate it reads: resolved paths of
    * `load()` reads the host's policy permits, and normalized `user:` include targets. A failure
@@ -40,7 +44,7 @@ type LoadFailureSite =
   | {
       readonly kind: "local";
       readonly source: ValidationIssueSource;
-      readonly normalizedContainer?: ValidationIssueSource;
+      readonly assignment?: true;
       readonly block?: false;
     };
 
@@ -56,12 +60,17 @@ export const createLoadFailureRecorder = (): LoadFailureRecorder => {
   const blocked: ValidationIssueSource[] = [];
   const effectiveChecks: LoadFailureRecorder["effectiveChecks"] = [];
   const deferredRefusals: DeferredLoadRefusal[] = [];
+  const reportedAssignments = new Set<string>();
+  let failureAttempts = 0;
   return {
     diagnostic: false,
     entries,
     effectiveChecks,
     deferredRefusals,
     failures,
+    get failureAttempts() {
+      return failureAttempts;
+    },
     blocked,
     prerequisites: new Set(),
     refusedReads: new Set(),
@@ -71,13 +80,21 @@ export const createLoadFailureRecorder = (): LoadFailureRecorder => {
       effectiveChecks.push(Effect.fail(error));
     },
     record: (error, site = { kind: "unpositioned" }) => {
+      failureAttempts++;
       failures.push(error);
       entries.push({ ...site, error });
       if (site.kind === "unpositioned" || (site.kind === "local" && site.block === false)) return;
       if (site.source !== undefined) blocked.push(site.source);
     },
-    block: (source) => {
-      blocked.push(source);
+    recordAssignments: (findings, publish) => {
+      const fresh = findings.filter(({ id }) => {
+        if (reportedAssignments.has(id)) return false;
+        reportedAssignments.add(id);
+        return true;
+      });
+      const first = fresh[0];
+      if (first !== undefined) publish(first, fresh);
+      else if (findings.length > 0) failureAttempts++;
     },
   };
 };
@@ -97,7 +114,14 @@ export const loadPathBlocked = (
   );
 };
 
-export const finishLoadStage = (file: string, { failures }: Pick<LoadFailureRecorder, "failures">) => {
+export const finishLoadStage = (file: string, { entries }: Pick<LoadFailureRecorder, "entries">) => {
+  // Report authored assignment failures before acquisition errors, even though only
+  // the final composition can tell which of those authored entries survive.
+  const assignments: LandofileLoadFailure[] = [];
+  const remaining: LandofileLoadFailure[] = [];
+  for (const entry of entries)
+    (entry.kind === "local" && entry.assignment ? assignments : remaining).push(entry.error);
+  const failures = [...assignments, ...remaining];
   const [first, ...rest] = failures;
   if (first === undefined) return Effect.void;
   if (rest.length === 0) return Effect.fail(first);

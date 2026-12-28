@@ -569,7 +569,7 @@ checks:
 
 `landofileReadable()` is false when the project uses a `.lando.ts` file, a `template:` directive or a Git include, because Lando doesn't run or download configuration to add a template. Test it first: reading `project.landofile` from such a project stops the run.
 
-If the project has a `web` service, `keys(default(project.landofile.services.web.environment, {}))` lists its variable names [across Landofile layers](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer), even when a file uses a `KEY=value` list.
+If the project has a `web` service, `keys(default(project.landofile.services.web.environment, {}))` lists its variable names [across Landofile layers](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer), even when a file uses a `KEY=value` list. If a layer clears the environment with `[]`, the template sees an empty mapping, so `keys(...)` returns no names.
 
 `project.landofile` leaves out the fragments this template and the templates it applies added earlier under the same names. The check above therefore passes when someone repeats the command, and still catches a service that came from anywhere else. A step's `when` does see that step's own fragment, so `when: '{{ !contains(keys(project.landofile.services), "cache") }}'` leaves alone a `cache` the project already has.
 

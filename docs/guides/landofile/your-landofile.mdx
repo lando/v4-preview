@@ -356,6 +356,8 @@ Lando applies settings in this order:
 
 Matching variants and included fragments follow the same [merge rules](#override-a-list-in-a-local-layer) as files. If the file sets `A=1` and a variant sets `B=2` in the same environment field, you get both, whether you use lists or maps.
 
+If a variant lists `DEBUG` without a value, adding `DEBUG=true` in another layer doesn't fix that entry. Edit it in the variant. If a higher layer replaces the whole list with `!override`, the app uses the replacement, but `lando app:config:lint` still points to the original `DEBUG`.
+
 Keep `name`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
 
 Lando skips `load()` and `import()` in a `config` that doesn't apply. [Lint](./config-lint.mdx) still checks its fields and where expressions appear.
@@ -1946,6 +1948,13 @@ expect(yield* Effect.promise(() => file.text())).toBe(
     </Step>
     <Step name="cleanup-assignment-layers">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="replaced-variant-assignment" render={false} reason="Replacing a variant's environment removes its load failure but preserves the original lint location">
+    <Step name="replace-the-list">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: guide\\nservices:\\n  web:\\n    image: alpine\\n    environment: [A=1]\\nvariants:\\n  - config:\\n      services:\\n        web:\\n          environment: [B=2, DEBUG]\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: !override [C=3]\\n")'`} />
+      <Verify command="lando app:config get services.web.environment --format=json --jq '.result.value'" expect={{ stdout: "{\"C\":\"3\"}\n" }} />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.reason == "environment.bare-entry") | [.path, .scopes]'`} expectExit={1} expect={{ stdout: "[[\"variants\",0,\"config\",\"services\",\"web\",\"environment\",1],[\"fragment\"]]\n" }} />
     </Step>
   </Scenario>
   <Scenario id="settings-and-extension-layers" render={false} reason="A local layer merges cnf by option name and PHP extensions by extension name">

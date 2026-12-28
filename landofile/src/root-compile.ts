@@ -20,6 +20,11 @@ import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
+import {
+  checkInvalidAssignments,
+  normalizeAssignmentDocument,
+  recordInvalidAssignments,
+} from "./normalize-environment-sites.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { type LandofileFinalizeOverrides, generatedLayerAt } from "./pipeline/finalize-overrides.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
@@ -373,6 +378,7 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
     ...(inputs === undefined ? {} : { inputs }),
   });
   if (evaluated.runtime.recorder !== undefined) {
+    recordInvalidAssignments(evaluated.merged, evaluated.runtime.recorder, "merged");
     yield* finishClassifiedLoadStage(join(appRoot, ".lando.yml"), evaluated.runtime.recorder, {
       appRoot,
       documents: evaluated.rootDocuments,
@@ -416,5 +422,9 @@ export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
     projectFiles,
     ...(onSkipNonLocalInclude === undefined ? {} : { onSkipNonLocalInclude }),
   });
+  // Only the gap-aware --add comparison can use an intact assignment list as-is.
+  yield* onSkipNonLocalInclude === undefined
+    ? checkInvalidAssignments(normalizeAssignmentDocument(document))
+    : checkInvalidAssignments(document, undefined, "merged");
   return document;
 }, Effect.scoped);

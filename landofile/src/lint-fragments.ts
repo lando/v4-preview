@@ -11,7 +11,13 @@ import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
-import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
+import {
+  acceptsImport,
+  assignmentAt,
+  containsContextPath,
+  templateExpression,
+} from "./load-expression-shape.ts";
+import { assignmentNameIssue } from "./normalize-environment-sites.ts";
 import type { SourceDocument } from "./provenance.ts";
 import { isOctalMode } from "./source-coordinates.ts";
 import {
@@ -129,13 +135,19 @@ const expressionFinding = (
   return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
 };
 
-// Selection can skip a whole subtree. Check admission without executing helpers,
-// even when an unrelated schema error prevented the tree-wide scope check.
-const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
-  if (!isPlainRecord(source.document) || !Array.isArray(source.document.variants)) return [];
+// Selection skips variant payloads and can discard unkeyable assignments. Check those
+// expressions in the fragment without executing them or relying on a schema failure.
+const deferredExpressions = (source: SourceDocument): ConfigLintViolation[] => {
   const issues: ConfigLintViolation[] = [];
-  for (const { path, value } of authoredStrings(source.document.variants, ["variants"])) {
-    if (path[2] !== "config" || !containsExpressionOpener(value)) continue;
+  for (const { path, value } of authoredStrings(source.document)) {
+    if (!containsExpressionOpener(value)) continue;
+    const variant = path[0] === "variants" && typeof path[1] === "number" && path[2] === "config";
+    const assignment = assignmentAt(value, path);
+    if (assignment?.entry.kind === "invalid") {
+      issues.push({ ...assignmentNameIssue(assignment.syntax, value), path, severity: "error" });
+      continue;
+    }
+    if (!variant && assignment?.entry.kind !== "bare") continue;
     const decision = decideAuthoredValue(value, path, {
       filePath: source.file,
       loads: true,
@@ -143,6 +155,7 @@ const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
     });
     if (decision._tag !== "Refused") continue;
     const { refusal, parsed } = decision;
+    if (!variant && refusal.reason !== "key-expression") continue;
     if (refusal.reason === "expression" && parsed && refusal.causes.every(refusesOnlyLoadHelpers)) {
       const expression = templateExpression(parsed.template);
       if (expression && !containsContextPath(expression)) {
@@ -246,7 +259,7 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
-  const expressions = variantExpressions(source);
+  const expressions = deferredExpressions(source);
   const issues = [
     ...expressions,
     ...rejections.map(rejectionViolation),

@@ -18,6 +18,8 @@ test.each([
   ["    - constructor", 0, "environment.bare-entry", "constructor="],
   ["    - __proto__=x", 0, "environment.reserved-name", "KEY=value"],
   ["    - =value", 0, "environment.empty-name", "KEY=value"],
+  ['    - "__proto__=${HOME}"', 0, "environment.reserved-name", "KEY=value"],
+  ['    - "=${HOME}"', 0, "environment.empty-name", "KEY=value"],
   ['    "": value', "", "environment.empty-name", "KEY: value"],
   ["    FOO: null", "FOO", "environment.null-value", 'FOO: ""'],
   ['    "EXAMPLE=": value', "EXAMPLE=", "environment.equals-in-name", "Rename the key without ="],
@@ -39,6 +41,29 @@ test.each([
   }
 });
 
+test.each([
+  ["environment", "__proto__", "environment.reserved-name"],
+  ["environment", "", "environment.empty-name"],
+  ["labels", "", "labels.empty-name"],
+])(
+  "lint keeps the bad %s name %j when its expression-valued assignment is replaced",
+  async (field, key, reason) => {
+    const { result } = await lintLayers({
+      ".lando.yml": `name: lint-parity\nservices:\n  web:\n    image: alpine\n    ${field}: ["${key}={{ env.MISSING }}"]\n`,
+      ".lando.local.yml": `services:\n  web:\n    ${field}: !override [B=2]\n`,
+    });
+    expect(result.violations).toMatchObject([
+      {
+        path: ["services", "web", field, 0],
+        reason,
+        line: 5,
+        column: field === "labels" ? 14 : 19,
+        scopes: ["fragment"],
+      },
+    ]);
+  },
+);
+
 test("merges a null environment defect through an authored override", async () => {
   const { result } = await lintLayers({
     ".lando.yml": "name: lint-parity\nservices:\n  web:\n    environment: !override\n      FOO: null\n",
@@ -52,6 +77,31 @@ test("merges a null environment defect through an authored override", async () =
     }),
   ]);
 });
+
+test.each([
+  ["    environment:", ["environment"], "{{ default(env.X, 'A=1') }}"],
+  ["    build:\n      args:", ["build", "args"], "{{ default(env.X, 'A=1') }}"],
+  ["    environment:", ["environment"], "{{ 'A=B' }}"],
+] as const)(
+  "only a literal separator makes an assignment name at %s in %j",
+  async (field, path, expression) => {
+    const base = "name: lint-parity\nservices:\n  web:\n    image: alpine\n";
+    const replacement = `services:\n  web:\n${field} !override [B=2]\n`;
+    for (const [suffix, overlay, scopes] of [
+      ["", {}, ["fragment", "effective"]],
+      ["", { ".lando.local.yml": replacement }, ["fragment"]],
+      ["=value", { ".lando.local.yml": replacement }, expect.arrayContaining(["effective"])],
+    ] as const) {
+      const { result } = await lintLayers({
+        ...overlay,
+        ".lando.yml": `${base}${field} ["${expression}${suffix}"]\n`,
+      });
+      expect(result.violations).toMatchObject([
+        { path: ["services", "web", ...path, 0], reason: "unsupported-expression", scopes },
+      ]);
+    }
+  },
+);
 
 test("reports dockerfileInline as one key.renamed finding", async () => {
   const { result } = await lintLayers({
@@ -226,6 +276,43 @@ test("keeps an independent sibling failure next to an invalid environment entry"
       path: ["tooling", "task", "env", "GOOD"],
     }),
   ]);
+});
+
+test("malformed entries do not suppress independent failures in surviving assignments", async () => {
+  const { result } = await lintLayers({
+    ".lando.yml":
+      'name: forms\nservices:\n  web:\n    environment: [BARE, "A={{ env.LANDO_TEST_UNSET_VALUE }}", BAD]\n',
+    ".lando.local.yml": "services:\n  web:\n    environment: {B: two}\n",
+  });
+  const path = ["services", "web", "environment"];
+  expect(result.violations).toMatchObject([
+    { path: [...path, 0], scopes: ["fragment", "effective"] },
+    { path: [...path, 2], scopes: ["fragment", "effective"] },
+    { path: [...path, "A"], source: { path: [...path, 1] }, reason: "ConfigExpressionError" },
+  ]);
+});
+
+test("overwriting a valid assignment retains malformed findings from both lists", async () => {
+  const path = ["services", "web", "environment"];
+  const { cwd, result } = await lintLayers({
+    ".lando.yml":
+      'name: forms\nservices:\n  web:\n    image: alpine\n    environment: ["A={{ env.LANDO_TEST_UNSET_VALUE }}", LOWER]\n',
+    ".lando.local.yml": "services:\n  web:\n    environment: [A=two, UPPER]\n",
+  });
+  expect(result.violations).toHaveLength(2);
+  for (const [file, layer, line] of [
+    [".lando.yml", "canonical", 5],
+    [".lando.local.yml", "local", 3],
+  ] as const) {
+    expect(result.violations).toContainEqual(
+      expect.objectContaining({
+        source: { file: join(cwd, file), layer, path: [...path, 1] },
+        line,
+        reason: "environment.bare-entry",
+        scopes: ["fragment", "effective"],
+      }),
+    );
+  }
 });
 
 test("reports a nested deprecation notice defect once in both scopes", async () => {

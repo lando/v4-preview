@@ -4030,6 +4030,9 @@ lando:
         const template = join(context.testDir, "queue");
         const listed = join(context.testDir, "listed");
         const layered = join(context.testDir, "layered");
+        const overridden = join(context.testDir, "overridden");
+        const cleared = join(context.testDir, "cleared");
+        const bare = join(context.testDir, "bare");
         const typescript = join(context.testDir, "typescript");
         yield* Effect.promise(async () => {
           for (const dir of [template, listed, typescript, join(listed, ".lando")])
@@ -4083,6 +4086,27 @@ services:
             join(layered, ".lando.local.yml"),
             "services:\n  web:\n    environment: [TRACE=1]\n",
           );
+          await mkdir(overridden);
+          await writeFile(
+            join(overridden, ".lando.yml"),
+            `name: authored-app-name
+services:
+  web:
+    type: node:22
+    environment: ["{{ env.MISSING }}"]
+`,
+          );
+          await writeFile(
+            join(overridden, ".lando.local.yml"),
+            "services:\n  web:\n    environment: !override [OK=ok]\n",
+          );
+          await cp(listed, cleared, { recursive: true });
+          await writeFile(join(cleared, ".lando.local.yml"), "services:\n  web:\n    environment: []\n");
+          await cp(listed, bare, { recursive: true });
+          await writeFile(
+            join(bare, ".lando.yml"),
+            "name: bare\nservices:\n  web:\n    type: node:22\n    environment: [DEBUG, MODE=dev]\n",
+          );
           await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed" };\n');
         });
         const stack = join(context.testDir, "stack");
@@ -4128,6 +4152,15 @@ steps:
           "services.web.environment.SEEN",
           '["MODE","TRACE"]',
         );
+
+        const preview = yield* runJson(0, ["create", template, "--add", "--dry-run"], overridden);
+        expect(preview.result.lando.app).toBe("authored-app-name");
+        yield* runJson(0, ["create", template, "--add"], cleared);
+        expect(yield* services(cleared, "queue")).toHaveProperty("services.web.environment.SEEN", "[]");
+
+        // Offline comparison can inspect an intact list, but templates must not see a partial map.
+        yield* runJson(0, ["create", template, "--add", "--service", "worker"], bare);
+        expect(yield* services(bare, "queue")).toHaveProperty("services.worker.environment.SEEN", "[]");
 
         const unknown = yield* runJson(
           1,
@@ -4184,6 +4217,7 @@ steps:
 services:
   appserver:
     image: alpine
+    environment: [DEBUG, MODE=dev]
     mounts:
       - source: ../shared
         target: /shared
@@ -4233,6 +4267,21 @@ ${fragmentYaml}`,
         );
         const safeRes = yield* runJson(0, ["create", safeTpl, "--add", "--name", "safe"], project);
         expect(safeRes.result.lando.fragments).toEqual([{ path: ".lando/safe.yml", included: true }]);
+
+        // An event invoking a container task needs offline comparison, not a service-only shortcut.
+        const eventTpl = yield* Effect.promise(() =>
+          makeFragTpl("container-task-event", "    events:\n      post-start:\n        - task: lint\n"),
+        );
+        const preview = yield* runJson(0, ["create", eventTpl, "--add", "--dry-run"], project);
+        expect(preview.result.lando.fragments).toEqual([
+          { path: ".lando/container-task-event.yml", included: true },
+        ]);
+
+        const envTpl = yield* Effect.promise(() =>
+          makeFragTpl("extend-env", "    services:\n      appserver:\n        environment: {TRACE: yes}\n"),
+        );
+        const invalid = yield* runJson(1, ["create", envTpl, "--add", "--dry-run"], project);
+        expect(invalid.error._tag).toBe("TemplateManifestError");
 
         // A fragment can't change an existing host task or run one from an event, and the error names it.
         const hostileFragments = [
