@@ -41,23 +41,17 @@ const validManifest = {
       size: 1,
     },
   },
-  checksums: {
-    url: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS",
-    signature: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS.sig",
-  },
   notes: "https://github.com/lando/lando/releases/tag/v4.2.0",
 };
 
 describe("UpdateManifestSchema", () => {
-  test("validates channel, latest version, minimum, artifact URLs, checksums, signatures, and platform entries", () => {
+  test("decodes a manifest with per-platform digests and sizes", () => {
     const decoded = decodeManifest(validManifest);
 
-    expect(Result.isSuccess(decoded)).toBe(true);
-    if (Result.isSuccess(decoded)) {
-      expect(decoded.success.channel).toBe("next");
-      expect(decoded.success.binaries["linux-x64"].sha256).toBe(hex);
-      expect(decoded.success.checksums.signature.endsWith("SHA256SUMS.sig")).toBe(true);
-    }
+    expect(decoded).toMatchObject({
+      _tag: "Success",
+      success: { channel: "next", binaries: { "linux-x64": { sha256: hex, size: 1 } } },
+    });
   });
 
   test("rejects an unsupported channel", () => {

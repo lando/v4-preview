@@ -5,7 +5,6 @@ import { type UpdateChannel, UpdateManifestSchema } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { CI_PLATFORMS, releaseBinaryFileName } from "./ci-platforms.ts";
 import { RELEASE_REPOSITORY } from "./release-repository.ts";
-import { releaseBundlePath } from "./release-signatures.ts";
 
 type UpdateManifest = typeof UpdateManifestSchema.Encoded;
 
@@ -94,10 +93,6 @@ export const buildUpdateManifest = async ({
     released,
     minimum: normalizeVersion(minimum),
     binaries,
-    checksums: {
-      url: releaseUrl(repository, tag, "SHA256SUMS"),
-      signature: releaseUrl(repository, tag, releaseBundlePath("SHA256SUMS")),
-    },
     notes: `https://github.com/${repository}/releases/tag/${tag}`,
   };
 

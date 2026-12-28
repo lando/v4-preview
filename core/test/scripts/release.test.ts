@@ -566,11 +566,6 @@ describe("release orchestrator", () => {
         });
         expect(decoded.binaries["windows-x64"].sha256).toBe("0".repeat(64));
         expect(decoded.binaries["windows-x64"].size).toBe(0);
-        expect(decoded.checksums).toEqual({
-          url: "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS",
-          signature:
-            "https://github.com/lando/v4-preview/releases/download/v4.0.0-next.2/SHA256SUMS.sigstore.json",
-        });
         expect(decoded.notes).toBe("https://github.com/lando/v4-preview/releases/tag/v4.0.0-next.2");
       });
     });

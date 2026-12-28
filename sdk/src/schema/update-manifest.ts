@@ -46,19 +46,12 @@ export const UpdateManifestBinaries = Schema.Struct({
 });
 export type UpdateManifestBinaries = typeof UpdateManifestBinaries.Type;
 
-export const UpdateManifestChecksums = Schema.Struct({
-  url: UpdateManifestHttpsUrl,
-  signature: UpdateManifestHttpsUrl,
-});
-export type UpdateManifestChecksums = typeof UpdateManifestChecksums.Type;
-
 export const UpdateManifestSchema = Schema.Struct({
   channel: UpdateChannel,
   latest: UpdateManifestSemver,
   released: Schema.DateTimeUtcFromString,
   minimum: UpdateManifestSemver,
   binaries: UpdateManifestBinaries,
-  checksums: UpdateManifestChecksums,
   notes: UpdateManifestHttpsUrl,
 });
 export type UpdateManifestSchema = typeof UpdateManifestSchema.Type;
