@@ -800,13 +800,13 @@ test("only an app that had Lando 3's own Drush hears about it, once, with the ve
       remediation: expect.stringContaining("lando composer require --no-security-blocking drush/drush:~8.5"),
     }),
   ]);
-  // Composer refuses what Drush 10 and older need, and Drush before 8.3.3 doesn't run on PHP 8.
+  // Composer refuses what Drush 10 and older need, and most releases before 8.5 don't run on PHP 8.
   for (const [version, command] of [
-    ["8.4.12", "--no-security-blocking drush/drush:8.4.12"],
     ["8", "--no-security-blocking drush/drush:~8.5"],
     ["8.0.5", "--no-security-blocking drush/drush:~8.5"],
+    ["~8.0.0", "--no-security-blocking drush/drush:~8.5"],
+    ["7.*", "--no-security-blocking drush/drush:~8.5"],
     ["true", "--no-security-blocking drush/drush:~8.5"],
-    ["^8", '--no-security-blocking "drush/drush:^8"'],
     ["^10", '--no-security-blocking "drush/drush:^10"'],
     ["^12", '"drush/drush:^12"'],
     ["12.5.3", "drush/drush:12.5.3"],
@@ -967,6 +967,17 @@ test.each([
   expect(local.notes).toContainEqual(
     expect.stringContaining("lamp recipe did nothing with config.drush_uri"),
   );
+});
+
+test("a lamp app with its own login gets no Drush task for a database called drupal10", async () => {
+  const base = {
+    ".lando.yml":
+      "name: app\nrecipe: lamp\nservices: {database: {creds: {user: me, password: pass, database: drupal10}}}\n",
+  };
+  const local = { ".lando.local.yml": "config: {xdebug: true}\n" };
+  const { document } = await convert(local, (await convert(base)).outputs);
+  expect(document).not.toHaveProperty("tooling.drush");
+  expect(document).toEqual((await convert({ ...base, ...local })).document);
 });
 
 test("only another Lando 4 recipe is a change a converted app can't make", async () => {
