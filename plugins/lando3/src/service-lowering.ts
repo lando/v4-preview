@@ -740,6 +740,18 @@ export const lowerServiceViews = (
               `The earlier upload directories of ${serviceName} were cleared before nginx was added. They were not moved to services.${name}.uploadDirs.`,
               `If nginx should serve those directories, set services.${name}.uploadDirs.`,
             );
+          const priorType = establishedBelow?.services.get(serviceName)?.type;
+          if (priorType !== undefined && typeId(priorType) !== "php" && Object.keys(moved.tasks).length > 0)
+            report(
+              "needs-review",
+              ["services", legacyName, "via"],
+              `Now that ${serviceName} runs PHP behind nginx, these tasks read the new frontend: ${Object.keys(
+                moved.tasks,
+              )
+                .map((task) => `tooling.${task}`)
+                .join(", ")}.`,
+              "Check whether the tasks should be enabled and that they use the address nginx serves.",
+            );
         }
       }
     }

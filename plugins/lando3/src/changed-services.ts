@@ -646,8 +646,8 @@ export const followChangedServices = (
     report(
       "needs-review",
       settingOf(name, "type"),
-      `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which the recipe made for another kind of ${name}.`,
-      "Add a task under tooling for what the app still needs.",
+      `Turned off ${list(gone.map((task) => `tooling.${task}`))}, which cannot use ${name} as configured here.`,
+      "Check the task's service, command, and any service values it reads before turning it on again.",
     );
   return { routes: routed, removed };
 };
