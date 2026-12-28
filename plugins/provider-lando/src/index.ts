@@ -47,6 +47,7 @@ import {
   providerHostInputs,
 } from "@lando/container-runtime/provider-assembly";
 import { runtimeDiagnosticContext, withApiReason } from "@lando/container-runtime/redact";
+import { inspectPodmanSnapshot } from "@lando/container-runtime/snapshot-images";
 import { runtimeLayoutPaths } from "@lando/paths";
 import {
   type AppliedStateVersionError,
@@ -923,6 +924,9 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
           ),
         ),
         ...assembled.operations,
+        ...(podmanApi && socketPath
+          ? { inspectVolumeSnapshot: (snapshot) => inspectPodmanSnapshot(podmanApi, socketPath, snapshot) }
+          : {}),
         bringDown: (target, bringDownOptions) =>
           assembled.operations
             .bringDown(target, bringDownOptions)

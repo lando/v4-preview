@@ -75,3 +75,31 @@ test("returns no snapshot artifacts for a non-native provider without HTTP", asy
   });
   expect(await Effect.runPromise(plane.listVolumeSnapshots())).toEqual([]);
 });
+
+test.each(["before", "during"])("snapshot GC protects an image retagged %s deletion", async (when) => {
+  const engine = new FakeEngine();
+  const digest = `sha256:${"a".repeat(64)}`;
+  const tag = "localhost/lando-volume-snapshot:approved";
+  const original = { Id: digest, Size: 7, RepoTags: [tag] };
+  const replacement = { ...original, Id: `sha256:${"b".repeat(64)}` };
+  engine.assets.images.set(digest, original);
+  engine.assets.images.set(tag, when === "before" ? replacement : original);
+  engine.observers.set("image.delete", () => engine.assets.images.set(tag, replacement));
+  const plane = makeProviderDataPlane({
+    providerId: "lando",
+    capabilities: { volumeSnapshot: "native" },
+    redactor: passthroughRedactor,
+    api: engine.api,
+  });
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      plane.removeVolumeSnapshot(
+        { provider: "lando", id: "approved", digest, sizeBytes: 7, format: "native" },
+        { startRuntime: false },
+      ),
+    ).pipe(Effect.result),
+  );
+  expect(result._tag).toBe(when === "before" ? "Failure" : "Success");
+  expect(engine.assets.images.get(tag)?.Id).toBe(`sha256:${"b".repeat(64)}`);
+  expect(engine.assets.images.has(digest)).toBe(when === "before");
+});

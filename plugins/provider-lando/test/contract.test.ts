@@ -31,6 +31,7 @@ import {
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError, ServiceCopyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
@@ -746,14 +747,16 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             : {
                 status: 200,
                 body: JSON.stringify({
-                  Id: ref,
+                  Id: `sha256:${sha256Hex(ref)}`,
+                  RepoTags: [ref],
                   Size: payload.files.byteLength + payload.archives.byteLength,
                 }),
               };
         }
         if (request.path.startsWith("/images/") && request.method === "DELETE") {
-          const ref = decodeURIComponent(request.path.slice("/images/".length));
-          return { status: snapshots.delete(ref) ? 204 : 404, body: "" };
+          const ref = decodeURIComponent(request.path.slice("/images/".length).split("?")[0] ?? "");
+          const tag = [...snapshots.keys()].find((tag) => ref === `sha256:${sha256Hex(tag)}`);
+          return { status: snapshots.delete(tag ?? ref) ? 204 : 404, body: "" };
         }
         if (request.path === "/volumes/create" && request.method === "POST") {
           const body = request.body as {

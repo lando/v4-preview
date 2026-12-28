@@ -43,7 +43,13 @@ import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
-import { listNativeSnapshots } from "./snapshot-images.ts";
+import {
+  inspectSnapshotImage,
+  listNativeSnapshots,
+  nativeSnapshotImage,
+  nativeSnapshotRepo,
+  nativeSnapshotTag,
+} from "./snapshot-images.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
 import { makeAttachDecoder } from "./streams.ts";
 import { UstarHeaderError, encodeUstarHeader, padToBlock, TAR_BLOCK_SIZE as tarBlockSize } from "./tar.ts";
@@ -315,10 +321,6 @@ const archiveMount = (nativeName: string) => ({
   target: archiveMountTarget,
   readOnly: false,
 });
-const nativeSnapshotRepo = "localhost/lando-volume-snapshot";
-
-const nativeSnapshotImage = (id: string): string => `${nativeSnapshotRepo}:${sanitize(id).toLowerCase()}`;
-
 const volumeError = (
   options: ProviderDataPlaneOptions,
   operation: string,
@@ -1242,7 +1244,7 @@ const commitNativeSnapshot = (
   snapshotId: string,
   spec: { readonly store: string; readonly labels: Readonly<Record<string, string>> },
 ) => {
-  const tag = sanitize(snapshotId).toLowerCase();
+  const tag = nativeSnapshotTag(snapshotId);
   return request(options, "snapshotVolume", {
     method: "POST",
     path: `/commit?container=${encodeURIComponent(containerName)}&repo=${encodeURIComponent(nativeSnapshotRepo)}&tag=${encodeURIComponent(tag)}`,
@@ -2126,7 +2128,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     listVolumeSnapshots: () => listNativeSnapshots(options),
     removeVolumeSnapshot: Effect.fn("ProviderDataPlane.removeVolumeSnapshot")(function* (
       snapshot: VolumeSnapshotRef,
-      _options?: Parameters<RuntimeProviderShape["removeVolumeSnapshot"]>[1],
+      callOptions?: Parameters<RuntimeProviderShape["removeVolumeSnapshot"]>[1],
     ): Effect.fn.Return<void, ProviderError, Scope.Scope> {
       if (options.capabilities.volumeSnapshot !== "native") {
         return yield* Effect.fail(unsupportedSnapshot("removeVolumeSnapshot"));
@@ -2143,9 +2145,20 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       }
       switch (snapshot.format) {
         case "native": {
+          const gc = callOptions?.startRuntime === false;
+          if (
+            gc &&
+            (yield* inspectSnapshotImage(options.api, snapshot, "removeVolumeSnapshot").pipe(
+              redactFailures(options.redactor),
+            )) === "absent"
+          )
+            return;
+          // The tag can move after inspection. GC may remove only the verified image, not its parents.
           const response = yield* request(options, "removeVolumeSnapshot", {
             method: "DELETE",
-            path: `/images/${encodeURIComponent(nativeSnapshotImage(snapshot.id))}`,
+            path: gc
+              ? `/images/${encodeURIComponent(snapshot.digest)}?noprune=true`
+              : `/images/${encodeURIComponent(nativeSnapshotImage(snapshot.id))}`,
           });
           if (response.status !== 404) yield* ensure2xx(options, "removeVolumeSnapshot", response);
           return;

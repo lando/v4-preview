@@ -1104,6 +1104,13 @@ export class RuntimeProvider extends Context.Service<
     ) => Effect.Effect<void, ProviderError, Scope.Scope>;
     /** List native snapshot images without consulting a host snapshot index. */
     readonly listVolumeSnapshots?: () => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>, ProviderError>;
+    /** Probe the exact native reference on one running engine. Fail on a replacement or uncertain absence. */
+    readonly inspectVolumeSnapshot?: (
+      snapshot: VolumeSnapshotRef,
+    ) => Effect.Effect<
+      { readonly engine: EngineIdentity; readonly status: "present" | "absent" },
+      ProviderError
+    >;
     /**
      * Restore a native snapshot into a target volume. `beforeCommit`, when given, runs
      * after staging and target verification and immediately before publication. `onCommit` is

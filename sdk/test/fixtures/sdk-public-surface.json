@@ -454,6 +454,7 @@
       "inspectAppliedFileSync?:(plan:AppPlanBase) => Effect.Effect<AppliedFileSyncInspection,ProviderError>",
       "inspectReclaimableStorage?:(options:{ detail:\"summary\"|\"full\";sizes:boolean;}) => Effect.Effect<ReclaimableStorageInventory,ProviderError>",
       "inspectResourceNames?:(query:DoctorResourceNameQuery) => Effect.Effect<ReadonlyArray<string>,ProviderError>",
+      "inspectVolumeSnapshot?:(snapshot:VolumeSnapshotRef) => Effect.Effect<{ engine:EngineIdentity;status:\"present\"|\"absent\" },ProviderError>",
       "isAvailable:Effect.Effect<boolean,ProviderUnavailableError>",
       "list:(filter:ListFilter) => Effect.Effect<ReadonlyArray<ServiceRuntimeInfo>,ProviderError>",
       "listArtifacts:(selector:ArtifactSelector) => Effect.Effect<ReadonlyArray<ArtifactListing>,ProviderUnavailableError|ProviderInternalError>",
