@@ -130,12 +130,7 @@ export const holdExclusiveLandoUse = Effect.fnUntraced(function* (root: string) 
   return {
     sentinel,
     retireDataRoot: (through: string | null = root) => {
-      if (
-        retireThrough === undefined ||
-        (through !== null && (retireThrough === null || isPathWithin(through, retireThrough)))
-      ) {
-        retireThrough = through;
-      }
+      retireThrough = through;
     },
   };
 });

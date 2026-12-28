@@ -259,10 +259,6 @@ export const buildUninstallPlanWithContributions = async (
     read: checkProtectedPaths,
     targets: recursiveTargets,
     storage: join(paths.runtimeDir, "storage"),
-    installFiles:
-      binaryStep.status === "owned"
-        ? [paths.installRecordFile, binaryStep.target]
-        : [paths.installRecordFile],
   });
   return {
     steps: withMode,

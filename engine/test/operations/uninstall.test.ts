@@ -144,6 +144,11 @@ describe("record-backed uninstall", () => {
             );
             if (scenario === "foreign-basename" || scenario === "digest-mismatch")
               expect(step?.detail).toContain(scenario);
+            if (!dryRun && scenario === "changed-before-remove") {
+              const { reportPath } = result;
+              if (reportPath === undefined) throw new Error("Expected an incomplete uninstall report.");
+              expect(JSON.parse(readFileSync(reportPath, "utf8"))).toMatchObject({ status: "failed" });
+            }
             expect(result.steps.at(-1)?.id).toBe(purge ? "user-conf-root" : "install-record");
             if (dryRun) {
               expect(removals).toEqual([]);
