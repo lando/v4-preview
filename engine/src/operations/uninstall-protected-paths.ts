@@ -97,8 +97,12 @@ export const removeExcept = async (
 export const makePurgePathGuard = (
   registry: HostMaintenanceRegistryShape | undefined,
   input: HostUninstallInput,
-  gitProtection?: { readonly path: string; readonly kind: "file" | "unknown" },
+  options: {
+    readonly gitProtection: { readonly path: string; readonly kind: "file" | "unknown" } | undefined;
+    readonly preservedPaths: readonly string[];
+  },
 ) => {
+  const { gitProtection, preservedPaths } = options;
   const sources = (registry?.maintainers ?? []).flatMap((maintainer) => {
     const read = maintainer.uninstall?.protectedPaths;
     return read === undefined
@@ -114,11 +118,15 @@ export const makePurgePathGuard = (
           },
         ];
   });
-  if (sources.length === 0 && gitProtection === undefined) return undefined;
+  if (sources.length === 0 && gitProtection === undefined && preservedPaths.length === 0) return undefined;
 
   return async (): Promise<PurgeProtection> => {
     try {
       const holes: ResolvedProtectedPath[] = [];
+      for (const path of new Set(preservedPaths)) {
+        const canonical = await resolvePath(path);
+        if (canonical !== undefined) holes.push({ path, canonical });
+      }
       if (gitProtection !== undefined) {
         const canonical = await resolvePath(gitProtection.path);
         if (canonical !== undefined) {

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
+import { dirname, join } from "node:path";
+import { makeLandoPaths, networkCaCertificatePath } from "@lando/paths";
 import { withLandoInUse } from "@lando/state-store/in-use-lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
@@ -13,7 +13,7 @@ import { installLando, makeUninstallRoots, sandboxUninstallOptions } from "./uni
 const uninstall = (options: Parameters<typeof operation>[0]) =>
   Effect.runPromise(operation(options).pipe(Effect.provide(PrivateFileAccessService.layer)));
 
-const configSelectedInstall = () => {
+const configSelectedInstall = (configRoot?: (fallback: string) => string) => {
   const roots = makeUninstallRoots();
   const { binary, record } = installLando(roots);
   const env = {
@@ -26,17 +26,94 @@ const configSelectedInstall = () => {
     XDG_DATA_HOME: join(roots.root, "xdg"),
     GIT_CONFIG_GLOBAL: join(roots.root, ".gitconfig"),
   };
-  const conf = join(roots.userConfRoot, "config.yml");
-  mkdirSync(roots.userConfRoot);
-  writeFileSync(conf, `userDataRoot: ${JSON.stringify(roots.userDataRoot)}\n`);
-  const { userDataRoot: _explicit, ...options } = sandboxUninstallOptions(roots, {
+  const { userDataRoot: _explicit, ...base } = sandboxUninstallOptions(roots, {
     yes: true,
     purge: true,
     env,
   });
-  const fallback = makeLandoPaths({ ...options, sources: { user: false, env: true } }).roots.userDataRoot;
+  const fallback = makeLandoPaths({ ...base, sources: { user: false, env: true } }).roots.userDataRoot;
+  const userConfRoot = configRoot?.(fallback) ?? roots.userConfRoot;
+  const options = { ...base, userConfRoot };
+  const conf = join(userConfRoot, "config.yml");
+  mkdirSync(userConfRoot, { recursive: true });
+  writeFileSync(conf, `userDataRoot: ${JSON.stringify(roots.userDataRoot)}\n`);
   return { binary, record, conf, options, fallback };
 };
+
+test.each([
+  ["is", (fallback: string) => fallback],
+  ["holds", dirname],
+  ["is inside", (fallback: string) => join(fallback, "config")],
+] as const)("purge keeps a config folder that %s another installation's data root", async (_, configRoot) => {
+  const { binary, record, conf, options, fallback } = configSelectedInstall(configRoot);
+  const other = installLando({ ...makeUninstallRoots(), userDataRoot: fallback });
+  const appData = join(fallback, "old-app-data");
+  writeFileSync(appData, "another installation's data");
+  const kept = [other.binary, other.record, appData, conf];
+  const original = kept.map((path) => readFileSync(path));
+
+  const preview = await uninstall({ ...options, dryRun: true });
+  const result = await uninstall(options);
+
+  expect(kept.filter(existsSync)).toEqual(kept);
+  expect(kept.map((path) => readFileSync(path))).toEqual(original);
+  expect([binary, record].filter(existsSync)).toEqual([]);
+  expect(result.failed).toBe(false);
+  expect(preview.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({
+    status: "manual",
+    detail: expect.stringContaining(conf),
+  });
+  expect(result.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({
+    status: "manual",
+    outcome: "manual",
+  });
+});
+
+test.each([
+  ["shared with", (fallback: string) => fallback],
+  ["containing", dirname],
+] as const)("purge fully removes a config-only folder %s the fallback data root", async (_, configRoot) => {
+  const { conf, options, fallback } = configSelectedInstall(configRoot);
+  const ca = networkCaCertificatePath(dirname(conf), "fixture");
+  mkdirSync(dirname(ca), { recursive: true });
+  writeFileSync(ca, "configuration certificate");
+
+  const preview = await uninstall({ ...options, dryRun: true });
+  const result = await uninstall(options);
+
+  expect([fallback, dirname(conf)].filter(existsSync)).toEqual([]);
+  expect(preview.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({ status: "owned" });
+  expect(result.steps.find(({ id }) => id === "user-conf-root")).toMatchObject({ outcome: "completed" });
+  expect(result.failed).toBe(false);
+});
+
+test("purge protects fallback runtime state even when the cache root aliases it", async () => {
+  const { conf, options, fallback } = configSelectedInstall((path) => join(path, "config"));
+  const runtimeState = join(makeLandoPaths({ userDataRoot: fallback }).runtimeDir, "state");
+  mkdirSync(dirname(runtimeState), { recursive: true });
+  writeFileSync(runtimeState, "other runtime state");
+
+  const result = await uninstall({ ...options, userCacheRoot: fallback });
+
+  expect(result.failed).toBe(false);
+  expect(result.steps.find(({ id }) => id === "user-conf-root")?.outcome).toBe("manual");
+  expect(readFileSync(runtimeState, "utf8")).toBe("other runtime state");
+  expect(existsSync(conf)).toBe(true);
+});
+
+test("purge can remove the selected data root nested inside the other installation", async () => {
+  const { conf, options, fallback } = configSelectedInstall((path) => path);
+  const other = installLando({ ...makeUninstallRoots(), userDataRoot: fallback });
+  const selected = { ...makeUninstallRoots(), userDataRoot: join(fallback, "selected") };
+  const { binary } = installLando(selected);
+  writeFileSync(conf, `userDataRoot: ${JSON.stringify(selected.userDataRoot)}\n`);
+
+  const result = await uninstall({ ...options, userCacheRoot: fallback });
+
+  expect(result.failed).toBe(false);
+  expect(existsSync(binary)).toBe(false);
+  expect([other.binary, other.record, conf].filter(existsSync)).toEqual([other.binary, other.record, conf]);
+});
 
 test("purge also checks the data root commands will use when user config is gone", async () => {
   const { binary, record, conf, options, fallback } = configSelectedInstall();

@@ -19,6 +19,7 @@ import type {
   UninstallPlanStep,
 } from "./uninstall";
 import { planHostUninstallContributions } from "./uninstall-contributions";
+import { occupiedFallbackConfig } from "./uninstall-fallback";
 import { gitIgnoreUninstallStep } from "./uninstall-git-ignore.ts";
 import {
   type UnreadableReceipts,
@@ -117,6 +118,7 @@ export const buildUninstallPlanWithContributions = async (
       : nestedIgnore && typeof gitIgnorePath === "string"
         ? { kind: "file" as const, path: gitIgnorePath }
         : undefined;
+  const fallbackConfig = mode === "purge" ? occupiedFallbackConfig(options) : undefined;
   const checkProtectedPaths =
     mode === "purge"
       ? makePurgePathGuard(
@@ -126,11 +128,24 @@ export const buildUninstallPlanWithContributions = async (
             userDataRoot,
             receipts,
           },
-          gitProtection,
+          { gitProtection, preservedPaths: fallbackConfig?.paths ?? [] },
         )
       : undefined;
   const recursiveTargets = new Map<string, readonly string[]>();
   const removalStep = (step: UninstallPlanStep, additionalTarget?: string): UninstallPlanStep => {
+    if (step.id === "user-conf-root" && fallbackConfig !== undefined)
+      return { ...step, status: "manual", destructive: false, detail: fallbackConfig.detail };
+    if (
+      step.status === "owned" &&
+      (fallbackConfig?.blocksOuterRemoval(step.target) ||
+        (additionalTarget !== undefined && fallbackConfig?.blocksOuterRemoval(additionalTarget)))
+    )
+      return {
+        ...step,
+        status: "manual",
+        destructive: false,
+        detail: "Keep this folder because it overlaps another Lando installation's data.",
+      };
     recursiveTargets.set(
       step.id,
       additionalTarget === undefined ? [step.target] : [step.target, additionalTarget],

@@ -119,7 +119,7 @@ interface UninstallExecution {
   readonly runner?: Context.Service.Shape<typeof ProcessRunner>;
   readonly planBuild?: UninstallPlanBuild;
   readonly lock?: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>>;
-  readonly fallbackSentinel?: string;
+  readonly fallbackLock?: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>>;
   readonly signal: AbortSignal;
 }
 
@@ -210,7 +210,7 @@ export const executeUninstall = async (
   let unresolvedContainment: UninstallProtectedPathError | undefined;
   // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
   let keptStorage: ResolvedProtectedPath | undefined;
-  const lockHoles = [execution.lock?.sentinel, execution.fallbackSentinel].flatMap((path) =>
+  const lockHoles = [execution.lock?.sentinel, execution.fallbackLock?.sentinel].flatMap((path) =>
     path === undefined ? [] : [literalHole(path)],
   );
   const binaryStep = steps.find((step) => step.id === "installed-binary");
@@ -259,6 +259,14 @@ export const executeUninstall = async (
     if (state?._tag === "open" || overlappingHoles(canonical, holes).length > 0) {
       const retained = await removeExcept(target, holes);
       const remaining = retained.filter((path) => !retirementHoles.some((hole) => hole.path === path));
+      const fallback = execution.fallbackLock;
+      if (
+        target === paths.roots.userConfRoot &&
+        fallback !== undefined &&
+        remaining.length === 0 &&
+        retained.includes(fallback.sentinel)
+      )
+        fallback.retireDataRoot(canonical);
       if (holdsDataRoot && (purgedThrough === undefined || isPathWithin(canonical, purgedThrough))) {
         purgedThrough = canonical;
       }
