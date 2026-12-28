@@ -9,12 +9,13 @@ const translate = (config: string) =>
   );
 
 test.each([
+  ["1", "2", "needs-review"],
   ["2-latest", "2", "rewritten"],
   ["2.0.7", "2", "needs-review"],
   ["2.2", "2", "needs-review"],
   ["2.7.7", "2", "needs-review"],
 ])("translates recipe Composer %s to %s with %s", async (requested, selected, kind) => {
-  const result = await translate(`recipe: lamp\nconfig: {composer_version: ${requested}}\n`);
+  const result = await translate(`recipe: lamp\nconfig: {php: '8.5', composer_version: ${requested}}\n`);
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.composer", selected);
   expect(result.diagnostics).toContainEqual(
     expect.objectContaining({
@@ -40,21 +41,27 @@ test("translates recipe Composer 2.7.7 to 2.7.7 with rewritten when PHP is 8.4",
 });
 
 test.each([
-  ["recipe: lamp\nconfig: {composer_version: 1}\n", ["config", "composer_version"]],
-  ["recipe: wordpress\nconfig: {composer_version: 1-latest}\n", ["config", "composer_version"]],
+  ["recipe: wordpress\nconfig: {composer_version: 1-latest}\n", ["config", "composer_version"], undefined],
   [
     "services: {appserver: {type: 'php:8.4', composer_version: 1.10.x}}\n",
     ["services", "appserver", "composer_version"],
+    { version: "2" },
   ],
-])("reports a located blocker for Composer 1 in %s", async (config, keyPath) => {
+] as const)("upgrades Composer 1 with one located review in %s", async (config, keyPath, composer) => {
   const result = await translate(config);
-  expect(result.diagnostics).toContainEqual(
-    expect.objectContaining({
-      kind: "unsupported",
-      sourceId: ".lando.yml",
-      keyPath,
-      span: expect.any(Object),
-    }),
+  expect(result.outputs).toHaveLength(1);
+  if (composer === undefined)
+    expect(result.outputs[0]?.fragment).not.toHaveProperty("services.appserver.composer");
+  else expect(result.outputs[0]?.fragment).toHaveProperty("services.appserver.composer", composer);
+  expect(result.diagnostics.filter((diagnostic) => diagnostic.keyPath.at(-1) === "composer_version")).toEqual(
+    [
+      expect.objectContaining({
+        kind: "needs-review",
+        sourceId: ".lando.yml",
+        keyPath,
+        span: expect.any(Object),
+      }),
+    ],
   );
 });
 

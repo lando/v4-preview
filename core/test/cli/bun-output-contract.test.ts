@@ -285,8 +285,8 @@ test("package diagnostics prioritize stderr within one redacted UTF-8 budget", a
   const error = await Effect.runPromise(
     redactPluginPackageError(
       new PluginPackageOperationError({
-        commandId: "meta:plugin:remove",
-        operation: "remove",
+        commandId: "meta:plugin:add",
+        operation: "postinstall",
         packageSpec: "fixture",
         cwd: process.cwd(),
         message: "child failed",

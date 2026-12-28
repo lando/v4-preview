@@ -28,7 +28,7 @@ lando info
 
 `lando start` scaffolds Drupal CMS on first start and prints the app's HTTPS URL. `lando info` repeats it. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
-The scaffold installs Git in `appserver` and pins the upstream SVG Image security patch from [merge request 65](https://git.drupalcode.org/project/svg_image/-/merge_requests/65) at commit `c788b1e2f2be29f62c9812b2b0558472afa61d6d`. This is a `3.x-dev` development build, not a tagged release. It lets Drupal CMS use the fixed `enshrined/svg-sanitize` 1.0 release without ignoring security advisories. The source pin and its package metadata stay in your `composer.json` and `composer.lock`; a mismatch or failed audit stops scaffolding before it touches your app.
+The scaffold installs Git in `appserver` and pins the upstream SVG Image security patch from [merge request 65](https://git.drupalcode.org/project/svg_image/-/merge_requests/65) at commit `c788b1e2f2be29f62c9812b2b0558472afa61d6d`. This is a `3.x-dev` development build, not a tagged release. It lets Drupal CMS use the fixed `enshrined/svg-sanitize` 1.0 release without ignoring security advisories. The source pin and its package metadata stay in your `composer.json` and `composer.lock`; a mismatch or failed audit stops scaffolding before it touches your app. The audit follows Composer's own `COMPOSER_POLICY_ADVISORIES_BLOCK` setting: with `"0"` in the `appserver` environment, it ignores advisories and still stops on malware.
 
 After start, install the site:
 
@@ -82,7 +82,7 @@ writes to the Windows bind mount faster.
 
 `--yes` uses PHP 8.5, Apache, MariaDB 11.4, Composer 2, and webroot `web`. Pass `--answer=webroot=docroot` to use `docroot/` instead. A new scaffold needs one directory name. Pass `--answer=testing=true` to set up PHPUnit and Chrome. After init, change an answer under `recipe.options` in `.lando.yml` and run `lando restart`. See [Change recipe options after init](https://lando.github.io/v4-preview/guides/recipes/recipe-options/). To use PHP 8.6, pass `--answer=php=8.6`.
 
-Lando's stock PHP baseline (`10-lando-baseline.ini`) sets a 512M memory limit for Drush and web requests and accepts 100 MB uploads. Set them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 1G`, then run `lando restart`.
+Lando's stock PHP baseline (`10-lando-baseline.ini`) sets a 1G memory limit for Drush and web requests and accepts 100 MB uploads. Set them under `ini:` on `appserver`, for example `lando app:config:set services.appserver.ini.memory_limit 2G`, then run `lando restart`.
 
 To choose a different stack, use this initialization command instead of the
 default one above. Run it from the parent directory, not inside the app:

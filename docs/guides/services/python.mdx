@@ -7,7 +7,7 @@ tags: [docs, python, service, runtime, fastapi]
 
 # Add Python
 
-Add `type: python:3.12` to your primary service in `.lando.yml`. Python has no bare `type: python` alias, so pin a version. Lando supports `python:3.12`. The default image is `python:3.12-slim`. Your repo mounts read-write at `/app`.
+Add a versioned type such as `type: python:3.12` to your primary service in `.lando.yml`. Lando supports Python 3.11 through 3.15 and uses the matching slim image, for example `python:3.12-slim`. Lando mounts your repository read-write at `/app`.
 
 ```yaml
 name: python-demo

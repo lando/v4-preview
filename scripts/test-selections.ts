@@ -617,6 +617,17 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "node-releases-bump.yml", job: "bump" }],
   },
   {
+    id: "wp-cli-bump",
+    paths: [
+      "core/test/recipes/wordpress.decomposer.test.ts",
+      "core/test/recipes/wordpress-plugin.tooling.test.ts",
+      "core/test/scripts/wp-cli-update.test.ts",
+      "plugins/service-lando/test/php-prerequisites.test.ts",
+      "plugins/service-lando/test/php-file-acquisition.test.ts",
+    ],
+    jobs: [{ workflow: "wp-cli-bump.yml", job: "bump" }],
+  },
+  {
     id: "xdebug-bump",
     paths: ["core/test/scripts/xdebug-update.test.ts", "plugins/service-lando/test/php-xdebug.test.ts"],
     jobs: [{ workflow: "xdebug-bump.yml", job: "bump" }],

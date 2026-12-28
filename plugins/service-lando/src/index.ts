@@ -1,5 +1,6 @@
 import { definePlugin } from "@lando/sdk/plugins";
 import { PluginManifest, type ServiceConfig } from "@lando/sdk/schema";
+import { DOTNET_SERVICE_VERSIONS } from "@lando/sdk/schema/services/dotnet";
 import type { ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { type Effect, Layer, Schema } from "effect";
 import packageJson from "../package.json";
@@ -12,9 +13,9 @@ import { adminer6ServiceType, adminerServiceType } from "./services/adminer.ts";
 import { apacheServiceType } from "./services/apache.ts";
 import { composeServiceType } from "./services/compose.ts";
 import { desktopServiceType } from "./services/desktop.ts";
-import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./services/dotnet.ts";
+import { dotnetServiceType, makeDotnetServiceType } from "./services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "./services/elasticsearch.ts";
-import { go122ServiceType, go123ServiceType } from "./services/go.ts";
+import { SUPPORTED_GO_VERSIONS, makeGoServiceType } from "./services/go.ts";
 import { landoServiceType } from "./services/lando.ts";
 import { localstackServiceType } from "./services/localstack.ts";
 import { mailhogServiceType } from "./services/mailhog.ts";
@@ -49,10 +50,10 @@ import {
   phpmyadminServiceType,
 } from "./services/phpmyadmin.ts";
 import { postgresServiceType } from "./services/postgres.ts";
-import { python312ServiceType } from "./services/python.ts";
+import { SUPPORTED_PYTHON_VERSIONS, makePythonServiceType } from "./services/python.ts";
 import { rabbitmq3ServiceType, rabbitmq4ServiceType, rabbitmqServiceType } from "./services/rabbitmq.ts";
 import { redisServiceType } from "./services/redis.ts";
-import { ruby33ServiceType } from "./services/ruby.ts";
+import { SUPPORTED_RUBY_VERSIONS, makeRubyServiceType } from "./services/ruby.ts";
 import { solr9ServiceType, solrServiceType } from "./services/solr.ts";
 import { staticCaddyServiceType, staticNginxServiceType } from "./services/static.ts";
 import {
@@ -69,17 +70,17 @@ export const PLUGIN_NAME = "@lando/service-lando" as const;
 
 export * from "./services/index.ts";
 
+const catalogEntry = (type: ServiceType) => [type.id, type] as const;
+
 export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, ServiceType>([
   ["apache", apacheServiceType],
   ["compose", composeServiceType],
   ["desktop", desktopServiceType],
   ["dotnet", dotnetServiceType],
-  ["dotnet:8.0", dotnet80ServiceType],
-  ["dotnet:9.0", dotnet90ServiceType],
+  ...DOTNET_SERVICE_VERSIONS.map((version) => catalogEntry(makeDotnetServiceType(version))),
   ["elasticsearch", elasticsearchServiceType],
   ["elasticsearch:8", elasticsearch8ServiceType],
-  ["go:1.22", go122ServiceType],
-  ["go:1.23", go123ServiceType],
+  ...SUPPORTED_GO_VERSIONS.map((version) => catalogEntry(makeGoServiceType(version))),
   ["lando", landoServiceType],
   ["localstack", localstackServiceType],
   ["mailhog", mailhogServiceType],
@@ -114,12 +115,12 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["phpmyadmin:5", phpmyadmin5ServiceType],
   ["phpmyadmin:latest", phpmyadminLatestServiceType],
   ["postgres", postgresServiceType],
-  ["python:3.12", python312ServiceType],
+  ...SUPPORTED_PYTHON_VERSIONS.map((version) => catalogEntry(makePythonServiceType(version))),
   ["rabbitmq", rabbitmqServiceType],
   ["rabbitmq:3", rabbitmq3ServiceType],
   ["rabbitmq:4", rabbitmq4ServiceType],
   ["redis", redisServiceType],
-  ["ruby:3.3", ruby33ServiceType],
+  ...SUPPORTED_RUBY_VERSIONS.map((version) => catalogEntry(makeRubyServiceType(version))),
   ["solr", solrServiceType],
   ["solr:9", solr9ServiceType],
   ["static", staticNginxServiceType],

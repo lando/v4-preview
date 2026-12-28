@@ -104,7 +104,7 @@ describe("catalog service config schemas", () => {
     expect(result._tag).toBe("Failure");
   });
 
-  test.each(["dotnet", "dotnet:8.0", "dotnet:9.0"] as const)(
+  test.each(["dotnet", "dotnet:8.0", "dotnet:9.0", "dotnet:10.0", "dotnet:11.0"] as const)(
     "Given .NET type %s, when decoding shared service fields, then it succeeds",
     (type) => {
       // Given

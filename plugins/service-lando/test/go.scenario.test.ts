@@ -209,17 +209,17 @@ const makeToolingLayer = (options: {
 };
 
 describe("go service type — scenario: minimal HTTP server + lando go version tooling", () => {
-  test("AppPlanner produces a go:1.22 plan exposing an HTTP endpoint and bind-mounted source", async () => {
+  test("AppPlanner produces a go:1.26 plan exposing an HTTP endpoint and bind-mounted source", async () => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      services: { web: { type: "go:1.22" } },
+      services: { web: { type: "go:1.26" } },
     });
 
     const appPlan = await planLandofile(landofile);
     const web = appPlan.services[ServiceName.make("web")];
     if (web === undefined) throw new Error("web service missing from go plan");
 
-    expect(web.type).toBe("go:1.22");
+    expect(web.type).toBe("go:1.26");
     expect(web.endpoints).toEqual([
       {
         kind: "internal",
@@ -245,7 +245,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
         target: "/etc/lando/certs/lando-local-ca.pem",
       }),
     ]);
-    expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.22");
+    expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.26");
     expect(web.environment.LANDO_APP_ROOT).toBe("/app");
     expect(web.environment.GOPATH).toBe("/go");
     expect(web.environment.CGO_ENABLED).toBe("0");
@@ -254,7 +254,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
   test("AppPlanner exposes the go web service as primary so lando go ... resolves to it without service: in tooling", async () => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      services: { web: { type: "go:1.22" } },
+      services: { web: { type: "go:1.26" } },
     });
     const appPlan = await planLandofile(landofile);
     const web = appPlan.services[ServiceName.make("web")];
@@ -265,12 +265,12 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
   test("`lando go version` tooling alias routes through provider.exec to the go service", async () => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      services: { web: { type: "go:1.22" } },
+      services: { web: { type: "go:1.26" } },
       tooling: { go: { service: "web", cmd: "go" } },
     });
     const appPlan = await planLandofile(landofile);
 
-    const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "go version go1.22.0 linux/amd64\n" }]);
+    const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "go version go1.26.0 linux/amd64\n" }]);
     const layer = makeToolingLayer({ landofile, plan: appPlan, provider });
 
     const result = await Effect.runPromise(
@@ -280,7 +280,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     expect(result.tool).toBe("go");
     expect(result.service).toBe("web");
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toBe("go version go1.22.0 linux/amd64\n");
+    expect(result.stdout).toBe("go version go1.26.0 linux/amd64\n");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.service).toBe("web");
     expect(calls[0]?.command).toEqual(["sh", "-c", 'go "$@"', "lando-tooling", "version"]);
@@ -289,7 +289,7 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
   test("`lando go build ./...` passes through args while keeping the go service target", async () => {
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
-      services: { web: { type: "go:1.23" } },
+      services: { web: { type: "go:1.27" } },
       tooling: { go: { service: "web", cmd: ["go"] } },
     });
     const appPlan = await planLandofile(landofile);
@@ -313,18 +313,18 @@ describe("go service type — scenario: minimal HTTP server + lando go version t
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
       agentEnv: { enabled: !enabled },
-      services: { web: { type: "go:1.22" } },
+      services: { web: { type: "go:1.26" } },
       tooling: { go: { service: "web", cmd: "go" } },
     });
     const capturedLandofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "myapp",
       ...(enabled ? {} : { agentEnv: { enabled: false } }),
-      services: { web: { type: "go:1.22" } },
+      services: { web: { type: "go:1.26" } },
       tooling: { go: { service: "web", cmd: "go" } },
     });
     const appPlan = await planLandofile(landofile);
 
-    const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "go version go1.22.0 linux/amd64\n" }]);
+    const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "go version go1.26.0 linux/amd64\n" }]);
     let discoveries = 0;
     const layer = makeToolingLayer({
       landofile,

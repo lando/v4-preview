@@ -120,7 +120,6 @@ export const makeCompiledRecipeDecomposer = (
           ...(input.services === undefined ? {} : { services: input.services }),
         }),
       ).pipe(mapFailures(() => fail("recipe")));
-      if (typeof provenance === "string") return yield* Effect.fail(fail("recipe"));
       const invalidSecret = (path: string) =>
         new RecipeDecomposeError({
           recipeId: manifest.id,

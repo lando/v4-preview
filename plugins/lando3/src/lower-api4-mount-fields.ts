@@ -141,14 +141,7 @@ export const lowerApi4AppMount = (
         remediation: "Keep only appMount in the converted service to avoid conflicting app-mount aliases.",
       }),
     );
-  if (winner === undefined)
-    return {
-      ...(ctx.topLevel.excludes.length > 0 || ctx.topLevel.includes.length > 0
-        ? { mount: { target: "/app" } }
-        : {}),
-      relative,
-      diagnostics,
-    };
+  if (winner === undefined) return { relative, diagnostics };
   const app = service[winner];
   if (
     app === null ||

@@ -253,7 +253,7 @@ If you are looking for a public surface or policy:
 | Shared CLI cancellation tag, signal status, and cleanup failure preservation | 08 | §8.4.1 |
 | `ToolingEngine` and compilation pipeline | 08 | §8.6 + §8.7 |
 | Recipe catalog, sources, prompts, option choice constraints, compilation, and diagnostics | 08 | §8.8 + §8.8.3 + §8.8.5 + §8.8.6 + §8.8.14 + §8.8.15 |
-| Live recipe options, ordered overlays, fresh-init equivalence, and Lando 3 translation (static when new, live over an init app) | 07 + 08 + 13 + 14 | §7.2 + §7.4.1 + §8.8.3 + §8.8.10 + §13.1 + §15.C |
+| Live recipe options in initialized and converted apps, ordered overlays, fresh-init equivalence, and Lando 3 translation | 07 + 08 + 13 + 14 | §7.2 + §7.4.1 + §8.8.3 + §8.8.10 + §13.1 + §15.C |
 | One-time recipe files and messages | 08 | §8.8.2 + §8.8.8 |
 | Bundled recipe stacks, tasks, web servers, cron switching, and the `redis` option, including WordPress and Bedrock | 08 | §8.8.10 |
 | Generated Landofiles, candidate validation, immutable review, and unattended init | 08 | §8.8.7 + §8.8.9 |
@@ -340,7 +340,7 @@ If you are looking for a public surface or policy:
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |
 | Release pipeline, codegen ownership, and embedded assets | 15 | §17.1 + §17.3 |
-| Paired Tomcat image/config maintenance, offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
+| Paired Tomcat image/config maintenance, WP-CLI pin maintenance, Renovate-managed recipe and guide pins, offline catalog generation, stock freshness canary, and automation and main CI failure reporting | 15 | §17.2 |
 | Signing, supply chain, self-update, and installation | 15 | §17.4–§17.7 |
 | Install record, `meta:install`, executable ownership, shared replacement and `lando update --rollback`, the shellenv directory, and uninstall ownership | 08 + 11 + 12 + 15 | §8.2 + §10.8 + §12.4 + §17.6.2 + §17.7 |
 | Uninstall exclusion: the in-use lock and `LandoInUseError` | 08 + 12 + 15 | §8.2 + §12.7 + §17.7 |

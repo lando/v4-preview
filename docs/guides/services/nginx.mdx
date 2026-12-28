@@ -240,7 +240,9 @@ If startup fails with this override, Lando includes a hint naming the required
 
 The generated launcher writes its main configuration to `/tmp/lando-nginx.conf`
 and keeps the image's `include /etc/nginx/conf.d/*.conf;` line, so your own
-`conf.d` drop-ins still load. Lando turns off only the image's default site, by
+`conf.d` drop-ins still load. After you edit one, run
+`lando exec web --user root -- nginx -s reload`, or restart. The reload needs a root
+master, so with `user: nginx`, restart. Lando turns off only the image's default site, by
 mounting a comment-only `/etc/nginx/conf.d/default.conf` read-only, and mounts
 its shared 403 and 404 pages read-only under `/usr/share/lando/errors`. Changing
 `port:` or `webroot` recreates the container without rebuilding an image. To
@@ -273,7 +275,7 @@ services:
     </Step>
   </Scenario>
 
-  <Scenario id="default-conf-dropin-and-override" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="Lando replaces only default.conf with a comment-only inline mount, another conf.d drop-in still loads, and an authored mount at default.conf replaces Lando's file">
+  <Scenario id="default-conf-dropin-and-override" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="Lando replaces only default.conf with a comment-only inline mount, another conf.d drop-in still loads and reloads after an edit, and an authored mount at default.conf replaces Lando's file">
     <Step name="start-stock">
       <UseFixture name="nginx-demo" />
       <Run command="lando start" />
@@ -289,6 +291,11 @@ services:
       <Run command="lando start" />
       <Verify command="lando exec web -- wget -qO- http://127.0.0.1:8080/" expect={{ stdout: { regex: "nginx dropin ok" } }} />
       <Verify command="lando exec web -- wget -qO- http://127.0.0.1:8081/" expect={{ stdout: { regex: "nginx default override" } }} />
+    </Step>
+    <Step name="reload-an-edited-dropin">
+      <Run command={`lando bun -e 'const file = Bun.file("config/extra.conf"); await Bun.write(file, (await file.text()).replace("dropin ok", "dropin reloaded"))'`} />
+      <Run command="lando exec web --user root -- nginx -s reload" />
+      <Verify command="lando exec web -- sh -c 'for try in 1 2 3 4 5; do wget -qO- http://127.0.0.1:8080/ | grep reloaded && exit; sleep 1; done; exit 1'" expect={{ stdout: { regex: "nginx dropin reloaded" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

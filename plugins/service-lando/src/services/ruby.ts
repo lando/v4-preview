@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { type LanguageFrameworkPreset, makeLanguageRuntime } from "./_language-runtime.ts";
 import { rubyServiceLaunchers } from "./ruby-local-launcher.ts";
 
-export const SUPPORTED_RUBY_VERSIONS = ["3.3"] as const;
+export const SUPPORTED_RUBY_VERSIONS = ["3.3", "3.4", "4.0", "4.1"] as const;
 const RUBY_ARTIFACTS = Object.fromEntries(
   SUPPORTED_RUBY_VERSIONS.map((version) => [version, `ruby:${version}-slim`]),
 );

@@ -60,8 +60,7 @@ cleans its staging directory on failure, but doesn't undo side effects a
 `postinstall` script already made outside staging. Fix the cause the message
 points at
 (a bad spec, a registry problem, or the package's own script), then run
-`lando plugin:add` again. `lando plugin:remove` reports its failures the same
-way with operation `remove`. The full field list and the `--format=json` shape
+`lando plugin:add` again. The full field list and the `--format=json` shape
 are in [Script Lando with JSON](../scripting-with-json.mdx#capture-bun-backed-commands).
 
 `lando plugin:add` is the top-level alias of `meta:plugin:add`.
@@ -411,6 +410,20 @@ expect(afterRevoke.exitCode, afterRevoke.stdout + afterRevoke.stderr).toBe(0);
 expect(JSON.parse(afterRevoke.stdout).result.trustedPlugins).toContain(name);
 expect(JSON.parse(afterRevoke.stdout).result.trustedPlugins).not.toContain(postinstallName);
 `} />
+    </Step>
+  </Scenario>
+  <Scenario id="plugin-remove-cleanup-recovery" render={false} reason="Verify the next plugin change clears an interrupted removal">
+    <Step name="sweep-retired-package">
+      <Run runtime="library" displayCode="lando plugin:remove @guide/already-unregistered --yes --format=json" code={`const { mkdir, readdir, writeFile } = yield* Effect.promise(() => import("node:fs/promises"));
+const { join } = yield* Effect.promise(() => import("node:path"));
+const pluginsRoot = join(context.testDir, "host", "data", "plugins");
+const retired = ".removing-2fd56910-3ca2-4fe5-82bd-6d9da4245469";
+const directory = join(pluginsRoot, retired);
+yield* Effect.promise(() => mkdir(directory, { recursive: true }));
+yield* Effect.promise(() => writeFile(join(directory, "index.js"), "export {};"));
+const result = yield* context.runCli(["plugin:remove", "@guide/already-unregistered", "--yes", "--format=json"]);
+expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+expect(yield* Effect.promise(() => readdir(pluginsRoot))).not.toContain(retired);`} />
     </Step>
   </Scenario>
 </Guide>

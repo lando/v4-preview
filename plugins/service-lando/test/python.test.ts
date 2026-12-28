@@ -80,8 +80,8 @@ const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp):
 };
 
 describe("python ServiceType — supported versions and frameworks", () => {
-  test("exposes 3.12 as the supported python version", () => {
-    expect([...SUPPORTED_PYTHON_VERSIONS]).toEqual(["3.12"]);
+  test("exposes the supported Python versions", () => {
+    expect([...SUPPORTED_PYTHON_VERSIONS]).toEqual(["3.11", "3.12", "3.13", "3.14", "3.15"]);
   });
 
   test("exposes django, fastapi, flask, none as supported frameworks", () => {
@@ -238,13 +238,13 @@ describe("python:3.12 ServiceType", () => {
 
   test("rejects unsupported Python versions with remediation", async () => {
     await expectRejectsToThrow(
-      composePythonPlan(python312ServiceType, { type: "python:3.11" }),
-      /Unsupported Python version "3.11"\./,
+      composePythonPlan(python312ServiceType, { type: "python:3.10" }),
+      /Unsupported Python version "3\.10"\./,
     );
 
     await expectRejectsToThrow(
-      composePythonPlan(python312ServiceType, { type: "python:3.11" }),
-      /Set type to one of: python:3.12/,
+      composePythonPlan(python312ServiceType, { type: "python:3.10" }),
+      /Set type to one of: python:3\.11.*python:3\.15/,
     );
   });
 

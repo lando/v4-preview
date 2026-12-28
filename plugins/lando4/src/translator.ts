@@ -1,3 +1,4 @@
+import { LANDOFILE_LAYER_POSITIONS } from "@lando/landofile/layers";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ConfigTranslateError } from "@lando/sdk/errors";
 import {
@@ -49,6 +50,14 @@ const YAML_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "text/x-yaml",
 ]);
 
+const LAYER_PATHS: ReadonlySet<string> = new Set(
+  LANDOFILE_LAYER_POSITIONS.flatMap(({ basename }) => [
+    `${basename}.yml`,
+    `${basename}.yaml`,
+    `${basename}.ts`,
+  ]),
+);
+
 type AuthoringFragmentWire = ConfigTranslateOutput["fragment"];
 
 const isLandofileLayer = Schema.is(LandofileLayer);
@@ -87,6 +96,10 @@ const rootDiagnostic = (
 });
 
 const describe = (document: ConfigTranslateDocument): string => document.path ?? String(document.sourceId);
+
+/** A pathless SDK snapshot identifies its layer directly. On disk, only root Landofiles belong here. */
+const isLayerDocument = (document: ConfigTranslateDocument): boolean =>
+  document.path === undefined ? isLandofileLayer(document.layerId) : LAYER_PATHS.has(document.path);
 
 /** Decode bounded raw bytes as UTF-8; the translator never touches the filesystem. */
 const readText = (document: ConfigTranslateDocument): Result.Result<string, string> => {
@@ -136,7 +149,7 @@ interface DecodedDocument {
 const detect = Effect.fn("Lando4ConfigTranslator.detect")(function* (
   input: ConfigTranslateDetectInput,
 ): Effect.fn.Return<ReadonlyArray<ConfigTranslateMatch>, ConfigTranslateError, never> {
-  const candidates = input.documents.filter((document) => YAML_MEDIA_TYPES.has(document.mediaType));
+  const candidates = input.documents.filter(isLayerDocument);
   if (candidates.length === 0) return [];
   let marked = false;
   for (const document of candidates) {
@@ -172,13 +185,22 @@ const translate = Effect.fn("Lando4ConfigTranslator.translate")(function* (
   const selectedIds = new Set<string>(input.selectedSourceIds);
   // Non-selected documents in single-layer mode are validation context, not
   // omitted input, so they yield neither an output nor a diagnostic.
-  const selected = input.documents.filter(
-    (document) => input.mode === "full" || selectedIds.has(document.sourceId),
-  );
-
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const decoded: DecodedDocument[] = [];
-  for (const document of selected) {
+  for (const document of input.documents) {
+    if (input.mode === "single-layer" && !selectedIds.has(document.sourceId)) continue;
+    if (!isLayerDocument(document)) {
+      if (input.mode === "single-layer")
+        diagnostics.push(
+          rootDiagnostic(
+            document,
+            "unsupported",
+            `${describe(document)} is not an app-root Lando 4 Landofile layer.`,
+            "Select a Lando 4 Landofile, such as .lando.yml or .lando.local.yml.",
+          ),
+        );
+      continue;
+    }
     const parsed = yield* parseDocument(document);
     if (Result.isFailure(parsed)) {
       diagnostics.push(rootDiagnostic(document, "unsupported", parsed.failure));

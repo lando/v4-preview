@@ -8,7 +8,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "example"],
   fallbackSourceId: "primary",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 const diagnostic = (kind: string, key: string) =>
@@ -73,7 +72,7 @@ describe("lowerTypeOptions", () => {
     },
     {
       name: "MailHog alias",
-      id: "mailhog",
+      id: "mailpit",
       service: { hogfrom: ["appserver"] },
       patch: { mailFrom: ["appserver"] },
       diagnostics: [diagnostic("rewritten", "hogfrom")],
@@ -101,7 +100,7 @@ describe("lowerTypeOptions", () => {
     },
     {
       name: "disabled alias",
-      id: "mailhog",
+      id: "mailpit",
       service: { hogfrom: false },
       patch: { mailFrom: false },
       diagnostics: [diagnostic("rewritten", "hogfrom")],
@@ -227,7 +226,6 @@ describe("lowerTypeOptions", () => {
     "mariadb",
     "solr",
     "mailpit",
-    "mailhog",
     "redis",
     "node",
     "phpmyadmin",
