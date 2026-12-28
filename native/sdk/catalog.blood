@@ -1,0 +1,20 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct CommandInfo {
+    id: str
+    summary: str
+    policy: str
+    mcp_eligible: bool
+}
+
+@derive(std.Json)
+pub struct Group { kind: str, ids: Vec<str> }
+
+@derive(std.Json)
+pub struct Builtin {
+    name: str
+    version: str
+    commands: Vec<CommandInfo>
+    groups: Vec<Group>
+}

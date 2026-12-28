@@ -1,0 +1,19 @@
+namespace sdk
+
+test "builtin inventory matches the ship list" {
+    let rows = builtins()
+    assert rows.len() == 17
+    let count = 0u64
+    for row in rows { count = count + row.commands.len() }
+    assert count == 15
+}
+
+test "no activation from an empty policy" {
+    let host = register([], [])?
+    assert (try invoke(host, "db:import", [])).is_err()
+    assert (try register(["@lando/sql"], [])).is_err()
+}
+
+test "all packaged declarations pass the native contract" {
+    for wire in approved() { assert (try inspect(wire)).is_ok() }
+}

@@ -1,0 +1,1 @@
+{"api":1,"name":"greeting","capabilities":[],"commands":[{"id":"demo:greet","summary":"Greet someone.","prefix":"Hello, ","argument":"name","suffix":"!"},{"id":"demo:about","summary":"Describe this example.","prefix":"Lando SDK","argument":"none","suffix":""}]}
