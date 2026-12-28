@@ -1,8 +1,20 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { Effect } from "effect";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { Effect, Exit } from "effect";
 import { makeWorkspaceTransients } from "../../src/workspaces/transients.ts";
 
 const id = "ws_01JD8Z4K6M";
@@ -27,8 +39,10 @@ const withFixture = async (run: Scenario) => {
   }
 };
 
-// Multiple operations may each start a Windows ACL worker.
-const workspaceTest = (name: string, run: Scenario) => test(name, () => withFixture(run), 30_000);
+// The holder starts two Windows ACL workers before signaling. Each can take 60s to start.
+const windows = process.platform === "win32";
+const workspaceTest = (name: string, run: Scenario) =>
+  test(name, () => withFixture(run), windows ? 240_000 : 30_000);
 
 test("listing absent workspaces or reconciling a clean installation creates nothing", () =>
   withFixture(async (f) => {
@@ -36,6 +50,21 @@ test("listing absent workspaces or reconciling a clean installation creates noth
     await Effect.runPromise(f.sweep);
     expect(await readdir(f.root)).toEqual([]);
   }));
+
+if (windows) {
+  workspaceTest("counts and sweep tolerate a creator killed before protecting its directories", async (f) => {
+    await mkdir(dirname(f.uses), { recursive: true });
+    await mkdir(f.staging);
+    expect(await Effect.runPromise(f.counts(id))).toEqual({});
+    await Effect.runPromise(f.sweep);
+
+    await Effect.runPromise(Effect.scoped(f.mark("ws_other", "run")));
+    await mkdir(f.uses);
+    expect(await Effect.runPromise(f.counts(id))).toEqual({});
+    await Effect.runPromise(f.sweep);
+    expect(await readdir(f.uses)).toEqual([]);
+  });
+}
 
 workspaceTest("concurrent scoped uses count by kind and workspace across reconciliation", async (f) => {
   await Effect.runPromise(
@@ -94,7 +123,9 @@ workspaceTest("a killed process stops counting before the next sweep collects on
     stderr: "inherit",
   });
   try {
-    const ready = Effect.promise(() => child.stdout.getReader().read()).pipe(Effect.timeout("15 seconds"));
+    const ready = Effect.promise(() => child.stdout.getReader().read()).pipe(
+      Effect.timeout(windows ? "135 seconds" : "15 seconds"),
+    );
     expect((await Effect.runPromise(ready)).done).toBe(false);
     await Effect.runPromise(
       Effect.scoped(
@@ -136,6 +167,26 @@ workspaceTest("status ignores stale PIDs and neither creates nor rewrites a clai
   expect(await readFile(join(f.uses, `${claimed}.lck`), "utf8")).toBe(record);
   await Effect.runPromise(f.sweep);
   expect((await readdir(f.uses)).sort()).toEqual([unclaimed, unknown]);
+});
+
+workspaceTest("sweep reports unsafe directories but still collects independent use markers", async (f) => {
+  await Effect.runPromise(Effect.scoped(f.mark(id, "exec")));
+  const marker = join(f.uses, "exec-22222222-2222-4222-8222-222222222222");
+  await writeFile(marker, "", { mode: 0o600 });
+  await writeFile(`${marker}.lck`, "", { mode: 0o600 });
+  await writeFile(f.staging, "unrelated");
+  const unsafe = join(dirname(f.uses), "another");
+  await mkdir(unsafe);
+  if (process.platform !== "win32") await chmod(unsafe, 0o755);
+  await writeFile(join(unsafe, "unrelated"), "");
+
+  const exit = await Effect.runPromiseExit(f.sweep);
+  expect(Exit.isFailure(exit) ? failureOutcomeFromCause(exit.cause) : undefined).toMatchObject({
+    error: { reason: "path", path: f.staging },
+    additionalErrors: [{ role: "peer", error: { reason: "path", path: unsafe } }],
+  });
+  expect(await readdir(f.uses)).toEqual([]);
+  expect(await readFile(f.staging, "utf8")).toBe("unrelated");
 });
 
 test.each(["", ".", "..", "../../other", "a/b", "a\\b", "a:b", "x\0y", "NUL"])(

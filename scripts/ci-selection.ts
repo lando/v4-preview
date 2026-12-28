@@ -194,6 +194,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "managed-file/test/batch-crash-child.ts",
   "managed-file/test/batch-fixture.ts",
   "managed-file/test/staged-create-child.ts",
+  "state-store/test/private-file-worker.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
@@ -216,12 +217,15 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  path === "engine/src/lifecycle/failure-compensation.ts" ||
   path === "engine/src/workspaces/transients.ts" ||
   path === "state-store/src/stage-claims.ts" ||
   path === "state-store/src/stage-directory.ts" ||
   path === "state-store/src/path-resolution.ts" ||
   // Windows access lists: only the Windows runners exercise them.
-  /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
+  /^state-store\/src\/(?:private-file-(?:access|worker(?:-deadline|-script)?)|replaced-access)\.ts$/.test(
+    path,
+  ) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
   /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|compiled-binary-source-receipt|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(

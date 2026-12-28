@@ -1,6 +1,10 @@
-import { chmod, lstat, mkdir } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir } from "node:fs/promises";
 import { isErrnoCode } from "@lando/sdk/errors";
-import { type PrivateFileAccess, PrivateFileAccessError } from "./private-file-access.ts";
+import {
+  InheritedDirectoryAccessError,
+  type PrivateFileAccess,
+  PrivateFileAccessError,
+} from "./private-file-access.ts";
 
 export interface StageDirectory {
   readonly path: string;
@@ -19,11 +23,10 @@ const ownedDirectory = async (path: string) => {
 };
 
 /** Recheck the directory identity before cleanup, which can run long after publication. */
-const verifyDirectory = async (access: PrivateFileAccess, path: string): Promise<StageDirectory> => {
+const stageDirectory = async (path: string): Promise<StageDirectory> => {
   const identity = await ownedDirectory(path);
   if (process.platform !== "win32" && (identity.mode & 0o777) !== 0o700)
     throw new PrivateFileAccessError(path);
-  await access.verify(path, "directory");
   return {
     path,
     assertCurrent: async () => {
@@ -36,12 +39,24 @@ const verifyDirectory = async (access: PrivateFileAccess, path: string): Promise
 
 /** Inspect without creating a directory or changing its permissions. */
 export const existingStageDirectory = async (access: PrivateFileAccess, path: string) => {
-  try {
-    return await verifyDirectory(access, path);
-  } catch (cause) {
+  const directory = await stageDirectory(path).catch((cause: unknown) => {
     if (isErrnoCode(cause, "ENOENT")) return undefined;
     throw cause;
+  });
+  if (!directory) return undefined;
+  try {
+    await access.verify(path, "directory");
+  } catch (cause) {
+    // A Windows creator can stop between mkdir and protecting the ACL. No claim can exist yet.
+    if (!(cause instanceof InheritedDirectoryAccessError) || cause.path !== path) throw cause;
+    await directory.assertCurrent();
+    const empty = (await readdir(path)).length === 0;
+    await directory.assertCurrent();
+    if (empty) return undefined;
+    // A concurrent creator may have finished while we were checking.
+    await access.verify(path, "directory");
   }
+  return directory;
 };
 
 /** Only tighten a real staging directory belonging to the current user, never a link target. */
@@ -50,5 +65,7 @@ export const prepareStageDirectory = async (access: PrivateFileAccess, path: str
   await ownedDirectory(path);
   await chmod(path, 0o700);
   await access.enforce(path, "directory");
-  return verifyDirectory(access, path);
+  const directory = await stageDirectory(path);
+  await access.verify(path, "directory");
+  return directory;
 };

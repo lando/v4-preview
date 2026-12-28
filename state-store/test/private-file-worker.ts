@@ -1,14 +1,15 @@
 import { Schema } from "effect";
 import type { PrivateFileAccessProcess, PrivateFileAccessSpawn } from "../src/private-file-worker.ts";
 
+const operation = Schema.Literals(["enforce", "verify", "enforce-directory", "verify-directory"]);
 const WorkerRequest = Schema.Struct({
   id: Schema.String,
-  operation: Schema.Literals(["enforce", "verify"]),
+  operation,
   path: Schema.String,
 });
 const WorkerFrame = Schema.Struct({
   id: Schema.String,
-  operation: Schema.Literals(["enforce", "verify"]),
+  operation,
   pathBase64: Schema.String,
 });
 

@@ -1,6 +1,7 @@
 import { win32 } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import {
+  InheritedDirectoryAclError,
   type PrivateFileAccessSpawn,
   bunPrivateFileAccessSpawn,
   makePrivateFileAccessWorker,
@@ -37,6 +38,9 @@ export class PrivateFileAccessError extends Error {
     this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";
   }
 }
+
+/** A directory with the token's user or default owner and only inherited rules. It is not private yet. */
+export class InheritedDirectoryAccessError extends PrivateFileAccessError {}
 
 export class PrivateFileAccessService extends Context.Service<PrivateFileAccessService, PrivateFileAccess>()(
   "@lando/state-store/PrivateFileAccess",
@@ -110,6 +114,7 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
           try {
             await worker.verify(path, kind);
           } catch (cause) {
+            if (cause instanceof InheritedDirectoryAclError) throw new InheritedDirectoryAccessError(path);
             throw new PrivateFileAccessError(path, cause);
           }
         },

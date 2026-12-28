@@ -12,6 +12,7 @@ import {
   stagePrefix,
 } from "@lando/state-store/stage-claims";
 import { Effect, type Scope } from "effect";
+import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 
 const kinds = ["run", "exec", "attach", "fetch", "preview"] as const;
 type UseKind = (typeof kinds)[number];
@@ -134,16 +135,20 @@ export const makeWorkspaceTransients = (directory: string) => {
   const sweep = Effect.gen(function* () {
     if (!(yield* workspaceRoot(directory, false))) return;
     const access = yield* PrivateFileAccessService;
-    const bundles = yield* io(staging, () => existingStageDirectory(access, staging));
-    if (bundles) yield* bundleClaims.sweep(bundles);
-    const root = yield* io(uses, () => existingStageDirectory(access, uses));
-    if (!root) return;
-    for (const entry of yield* entries(root)) {
-      if (!entry.isDirectory() || !validId(entry.name)) continue;
-      const path = join(uses, entry.name);
-      const markers = yield* io(path, () => existingStageDirectory(access, path));
-      if (markers) yield* useClaims.sweep(markers);
-    }
+    const sweepDirectory = (path: string, claims: typeof useClaims) =>
+      io(path, () => existingStageDirectory(access, path)).pipe(
+        Effect.flatMap((stage) => (stage ? claims.sweep(stage) : Effect.void)),
+      );
+    const sweepUses = Effect.gen(function* () {
+      const root = yield* io(uses, () => existingStageDirectory(access, uses));
+      if (!root) return;
+      yield* runAllAndMergeFailures(
+        (yield* entries(root))
+          .filter((entry) => entry.isDirectory() && validId(entry.name))
+          .map((entry) => sweepDirectory(join(uses, entry.name), useClaims)),
+      );
+    });
+    yield* runAllAndMergeFailures([sweepDirectory(staging, bundleClaims), sweepUses]);
   }).pipe(Effect.provide(PrivateFileAccessService.layer));
 
   return { mark, counts, stage, sweep };
