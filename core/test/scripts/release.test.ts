@@ -20,6 +20,10 @@ import { generateReleaseSboms } from "../../../scripts/release-sbom";
 import { kitAssetNames } from "../../src/plugins/authoring-kit/catalog.ts";
 import { loadWorkspaceAuthoringKit } from "../../src/plugins/authoring-kit/plan-source.ts";
 import { stubContainerHelperDir } from "../build/fixtures/container-helper-stubs.ts";
+import {
+  fixtureReleaseIdentityRegexp,
+  writeSignedUpdateManifestFixture,
+} from "./fixtures/signed-update-manifest.ts";
 
 type ReleaseStage = (typeof RELEASE_STAGES)[number];
 
@@ -2045,7 +2049,7 @@ describe("release orchestrator", () => {
     ).rejects.toThrow("Missing Windows signing credentials");
   });
 
-  test("binary GitHub Release publishing skips npm package publication", async () => {
+  test.each(["current", "legacy"] as const)("binary publication: %s manifest bundle", async (format) => {
     const publishStage = releaseStage("14-publish");
     const shellStages: Array<{
       readonly stageId: string;
@@ -2064,17 +2068,19 @@ describe("release orchestrator", () => {
         sbomPath,
         provenancePath,
         `${provenancePath}.sigstore.json`,
+        "dist/THIRD_PARTY_NOTICES.md",
         "dist/SHA256SUMS",
         "dist/SHA256SUMS.asc",
         "dist/SHA256SUMS.sigstore.json",
         "dist/SHA512SUMS",
         "dist/SHA512SUMS.asc",
-        "dist/update-manifest.json",
-        "dist/update-manifest.json.sigstore.json",
         "dist/release-notes.md",
+        "plugins/service-lando/tomcat/LICENSE",
+        "plugins/service-lando/tomcat/NOTICE",
       ]) {
         await writeFixtureFile(root, path, path);
       }
+      await writeSignedUpdateManifestFixture(join(root, "dist"), format);
       await writeFixtureFile(
         root,
         "dist/release-artifacts.json",
@@ -2097,12 +2103,13 @@ describe("release orchestrator", () => {
       );
 
       await withFixtureCwd(root, async () => {
-        await publishStage.run({
+        const publish = publishStage.run({
           target: "binary",
           env: {
             GH_TOKEN: "github-token",
             LANDO_RELEASE_PLATFORM: "linux-x64",
             LANDO_RELEASE_VERSION: "4.0.0-beta.1",
+            LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP: fixtureReleaseIdentityRegexp,
           },
           localRehearsal: false,
           runner: {
@@ -2113,14 +2120,24 @@ describe("release orchestrator", () => {
                 script,
                 ...(prepareNpmDevPackages === undefined ? {} : { prepareNpmDevPackages }),
               });
+              if (script.includes("'gh' 'release' 'create'")) {
+                await Bun.$`${process.env.LANDO_TEST_BASH ?? "sh"} -euc ${`gh() { touch published; }\n${script}`}`.quiet();
+              }
             },
           },
           logger: (line) => logs.push(line),
           now: () => 0,
         });
+        if (format === "legacy") {
+          await expect(publish).rejects.toThrow();
+        } else {
+          await publish;
+        }
       });
+      expect(await Bun.file(join(root, "published")).exists()).toBe(format === "current");
     });
 
+    if (format === "legacy") return;
     expect(
       shellStages.some(
         ({ stageId, script }) => stageId === "14-publish" && script.includes("'gh' 'release' 'create'"),

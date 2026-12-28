@@ -807,8 +807,19 @@ const githubReleaseScript = (env: ReleaseEnvironment, assets: ReadonlyArray<stri
     ...(assets.includes("dist/release-notes.md") ? ["--notes-file", "dist/release-notes.md"] : []),
     ...(targetSha === undefined ? [] : ["--target", targetSha]),
   ];
+  const identityRegexp = envValue(env, "LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP");
   return [
     ...assets.map((asset) => `test -f ${shellQuote(asset)}`),
+    ...(assets.includes(UPDATE_MANIFEST_PATH)
+      ? [
+          renderShellCommand([
+            "bun",
+            resolve(import.meta.dirname, "release-signatures.ts"),
+            UPDATE_MANIFEST_PATH,
+            ...(identityRegexp === undefined ? [] : [identityRegexp]),
+          ]),
+        ]
+      : []),
     createArgs.map(shellQuote).join(" "),
   ].join("\n");
 };

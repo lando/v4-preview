@@ -80,6 +80,8 @@ Credential ownership (Apple notarization, Windows certificate, cosign/OIDC ident
 
 ## Verification
 
+Before publishing a signed update manifest, the release pipeline checks its bundle with the same verifier and embedded trust root that `lando update` uses.
+
 A successful orchestrator exit is not enough: verify the published artifacts as well. In the checks below, replace `<platform>` with the CI/release platform id, such as `linux-x64`, and use a host that can run that binary. Confirm, per stage output and on disk:
 
 1. Checksums: `dist/SHA256SUMS` and `dist/SHA512SUMS` exist and match the built binaries (`sha256sum -c dist/SHA256SUMS`).
