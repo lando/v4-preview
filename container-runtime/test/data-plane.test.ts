@@ -878,6 +878,31 @@ describe("provider data plane", () => {
     },
   );
 
+  test.each([
+    [libpodLifecycleDialect, { "net.ipv4.ip_unprivileged_port_start": "0" }],
+    [dockerLifecycleDialect, undefined],
+  ] as const)(
+    "applies the dialect's listen-port default to a generic ephemeral run (%j)",
+    async (dialect, sysctls) => {
+      const bodies: unknown[] = [];
+      const engine = new FakeEngine();
+      engine.observers.set("container.create", (request) => bodies.push(request.body));
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        dialect,
+        api: engine.api,
+        capabilities: { volumeSnapshot: "none" },
+        redactor: passthroughRedactor,
+      });
+
+      await Effect.runPromise(Effect.scoped(provider.run({ image: "alpine:3.20", command: ["true"] })));
+
+      expect(bodies).toHaveLength(1);
+      if (sysctls === undefined) expect(bodies[0]).not.toHaveProperty("HostConfig.Sysctls");
+      else expect(bodies[0]).toHaveProperty("HostConfig.Sysctls", sysctls);
+    },
+  );
+
   test("adopts an existing ephemeral volume without treating submitted labels as observed", async () => {
     // Given: the daemon reports that the declared volume already exists.
     const requests: Array<{ readonly path: string; readonly body?: unknown }> = [];
