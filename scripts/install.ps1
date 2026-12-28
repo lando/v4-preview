@@ -84,14 +84,16 @@
         if ($LASTEXITCODE -ne 0) { throw 'Lando was installed, but shellenv failed. Run lando shellenv from the installed path to retry.' }
         Invoke-Expression $shellenv
         if ($env:LANDO_INSTALL_SKIP_SETUP -eq '1') { return }
-        $runSetup = $env:LANDO_INSTALL_RUN_SETUP -eq '1'
-        if (-not $runSetup -and $env:LANDO_INSTALL_NONINTERACTIVE -ne '1' -and -not [Console]::IsInputRedirected) {
-            $runSetup = (Read-Host 'Run lando setup now? [y/N]') -match '^y(es)?$'
+        $setupArgs = @('setup')
+        if ($env:LANDO_INSTALL_RUN_SETUP -eq '1') {
+            $setupArgs += '--yes'
+        } elseif ($env:LANDO_INSTALL_NONINTERACTIVE -eq '1' -or [Console]::IsInputRedirected) {
+            return
+        } elseif ((Read-Host 'Run lando setup now? [y/N]') -notmatch '^y(es)?$') {
+            return
         }
-        if ($runSetup) {
-            & (Get-Command lando.exe -CommandType Application) setup --yes
-            if ($LASTEXITCODE -ne 0) { throw "Lando was installed, but setup failed (exit $LASTEXITCODE). Run lando setup to retry." }
-        }
+        & (Get-Command lando.exe -CommandType Application) @setupArgs
+        if ($LASTEXITCODE -ne 0) { throw "Lando was installed, but setup failed (exit $LASTEXITCODE). Run lando setup to retry." }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force
     }

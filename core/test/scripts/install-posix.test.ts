@@ -167,7 +167,7 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
   });
 
   test.each([
-    ["tty accepts", "y", "", ["meta:install", "shellenv", "setup"], "unused"],
+    ["tty accepts interactive setup", "y", "", ["meta:install", "shellenv", "setup"], "unused"],
     ["tty defaults to no", "", "", ["meta:install"], "unused"],
     ["noninteractive suppresses the tty prompt", "y", "1", ["meta:install"], "y"],
   ] as const)(
@@ -216,7 +216,11 @@ describe.skipIf(process.platform === "win32")("POSIX release bootstrap", () => {
         );
 
         expect(result.code, result.output).toBe(0);
-        expect((await fixture.calls()).map(([, , command]) => command)).toEqual([...commands]);
+        const calls = await fixture.calls();
+        expect(calls.map(([, , command]) => command)).toEqual([...commands]);
+        if (commands.some((command) => command === "setup")) {
+          expect(calls.at(-1)?.slice(1)).toEqual([join(fixture.workspace, "default bin", "lando"), "setup"]);
+        }
         expect(await readFile(join(fixture.workspace, "tty-remainder"), "utf8")).toBe(unread);
       });
     },

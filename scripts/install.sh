@@ -94,11 +94,11 @@ lando_install() (
     shellenv=$("$binary" shellenv --shell=posix) || exit "$?"
     set +eu
     eval "$shellenv" || exit "$?"
-    command lando setup --yes
+    command lando setup "$@"
   )
   [ "${LANDO_INSTALL_SKIP_SETUP:-}" != 1 ] || exit 0
   if [ "${LANDO_INSTALL_RUN_SETUP:-}" = 1 ]; then
-    setup_installed
+    setup_installed --yes
   elif [ "${LANDO_INSTALL_NONINTERACTIVE:-}" != 1 ] && ( : < /dev/tty ) 2>/dev/null; then
     printf 'Run lando setup now? [y/N] ' > /dev/tty
     read -r answer < /dev/tty || answer=
