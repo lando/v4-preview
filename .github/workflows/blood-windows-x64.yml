@@ -1,0 +1,34 @@
+# Inactive draft. If reviewed and activated, use the workflow path below.
+name: Blood Windows x64 qualification
+permissions: {}
+on:
+  push:
+    branches: [blood]
+    paths:
+      - .github/workflows/blood-windows-x64.yml
+      - native/platform/ci/qualification-trigger
+
+jobs:
+  windows-x64:
+    if: github.repository == 'lando/v4-preview' && github.ref == 'refs/heads/blood'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Check out the triggering public commit anonymously
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GIT_TERMINAL_PROMPT = '0'
+          git init --quiet 'Lando test'
+          if ($LASTEXITCODE) { throw 'Workspace creation failed' }
+          Set-Location 'Lando test'
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/lando/v4-preview.git $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'Public fetch failed' }
+          git -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'Checkout failed' }
+      - name: Verify native tools and run installed executables
+        working-directory: Lando test
+        env:
+          QUALIFICATION_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: ./native/platform/ci/windows-x64.ps1
