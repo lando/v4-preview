@@ -1,8 +1,8 @@
 // Direct upstream fixtures. The command healthcheck is a value only.
 import assert from "node:assert/strict";
-import { AbsolutePath, AppId, ProviderId, ServiceName, type ServiceDependencyCondition } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, CurrentExecutableAppPlan, ProviderId, ServiceName, type ServiceDependencyCondition } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Result } from "effect";
+import { Cause, Effect, Exit, Result, Schema } from "effect";
 import { selectRebuildPlan } from "../../../engine/src/operations/service-selection.ts";
 import { commonContainerLabels } from "../../../container-runtime/src/service-create-request.ts";
 import { runServiceStartSchedule } from "../../../container-runtime/src/service-start-schedule.ts";
@@ -11,6 +11,22 @@ const provider = ProviderId.make("docker");
 const db = ServiceName.make("db");
 const web = ServiceName.make("web");
 
+function fixture(condition: ServiceDependencyCondition, required: boolean) {
+  const artifact = { kind: "ref", ref: "busybox:1.37" } as const;
+  const healthcheck = {
+    kind: "command", command: ["pg_isready"], intervalSeconds: 0, timeoutSeconds: 5, retries: 1,
+  } as const;
+  return makeExecutableAppPlanFixture({
+    id: AppId.make("demo"), name: "demo", slug: "demo", root: AbsolutePath.make("/synthetic"), provider,
+    services: {
+      web: makeServicePlanFixture({ name: web, type: "fixture", provider, artifact, dependsOn: [{ service: db, condition, required }] }),
+      db: makeServicePlanFixture({
+        name: db, type: "fixture", provider, artifact, ...(condition === "service_healthy" ? { healthcheck } : {}),
+      }),
+    },
+  });
+}
+
 async function observe(
   target: ServiceName,
   condition: ServiceDependencyCondition,
@@ -18,19 +34,7 @@ async function observe(
   exitCode: number,
   cancel = false,
 ) {
-  const artifact = { kind: "ref", ref: "busybox:1.37" } as const;
-  const healthcheck = {
-    kind: "command", command: ["pg_isready"], intervalSeconds: 0, timeoutSeconds: 5, retries: 1,
-  } as const;
-  const full = makeExecutableAppPlanFixture({
-    id: AppId.make("demo"), slug: "demo", root: AbsolutePath.make("/synthetic"), provider,
-    services: {
-      web: makeServicePlanFixture({ name: web, provider, artifact, dependsOn: [{ service: db, condition, required }] }),
-      db: makeServicePlanFixture({
-        name: db, provider, artifact, ...(condition === "service_healthy" ? { healthcheck } : {}),
-      }),
-    },
-  });
+  const full = fixture(condition, required);
   // The existing app oracle also uses this closure for targeted Start.
   const plan = await Effect.runPromise(selectRebuildPlan(full, [target]));
   if (condition === "service_completed_successfully" && required) {
@@ -97,3 +101,19 @@ assert.equal(child.exitCode, 0);
 assert.equal(child.stderr.length, 0);
 assert.deepEqual(JSON.parse(child.stdout.toString()), expected);
 console.log("PASS", expected.length, "selection and scheduler comparisons");
+
+// Drive the same compiled caller that passed the app's exact request oracle.
+const completion = "service_completed_successfully";
+const document = JSON.stringify(Schema.encodeSync(CurrentExecutableAppPlan)(fixture(completion, true)));
+for (const target of [db, web]) {
+  const rows = [await observe(target, completion, true, 0)];
+  if (target === web) {
+    rows.push(await observe(web, completion, true, 7), await observe(web, completion, true, 0, true));
+  }
+  const stdin = Buffer.from(JSON.stringify({ document, requested: [target], traces: true }));
+  const run = Bun.spawnSync([Bun.argv[3]!], { env: {}, stdin, timeout: 5000 });
+  assert.equal(run.exitCode, 0);
+  assert.equal(run.stderr.length, 0);
+  assert.deepEqual(JSON.parse(run.stdout.toString()), rows);
+}
+console.log("PASS 4 composed scheduler comparisons, lost confirmation and projection refusals");

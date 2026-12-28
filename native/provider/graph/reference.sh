@@ -5,7 +5,9 @@ cd -- "$(dirname -- "$0")"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 blood --frozen build traces.main --release --offline -o "$stage/traces"
-mkdir -p "$stage/native/provider/graph"
+bash joint/build.sh "$stage/joint"
+mkdir -p "$stage/native/provider/graph" "$stage/native/app/trial"
+cp ../../app/trial/reference.mjs "$stage/native/app/trial/"
 cp reference.ts "$stage/native/provider/graph/"
 readelf -dW "$stage/traces" > "$stage/elf"
 if grep -q 'NEEDED.*libcurl' "$stage/elf"; then
@@ -33,4 +35,8 @@ mkdir -p node_modules/@lando
 for package in sdk paths state-store redaction container-runtime; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
-bun --no-install native/provider/graph/reference.ts "$stage/traces"
+# Only the unused SDK import-boundary helper needs TypeScript.
+bun build --compile --external @typescript/typescript6 native/app/trial/reference.mjs --outfile "$stage/lowering"
+bun build --compile --external @typescript/typescript6 native/provider/graph/reference.ts --outfile "$stage/scheduler"
+env -i "$stage/lowering" "$stage/joint"
+env -i "$stage/scheduler" "$stage/traces" "$stage/joint"

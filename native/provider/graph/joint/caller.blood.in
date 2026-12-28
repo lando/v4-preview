@@ -1,0 +1,20 @@
+namespace caller
+
+@derive(std.Json)
+struct Input { document: str, requested: Vec<str>, traces: bool = false }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let input = std.json.decode<Input>(std.sys.Stdio.read_all_bytes(131072)?.to_str()?)?
+        let state = apptrial.lowerSynthetic(input.document, input.requested)?
+        let rows = joint.verify(state) ?? return 3
+        let output = if input.traces { std.json.encode(rows) } else { std.json.encode(state.evidence()) }
+        std.sys.Stdio.write_out(output)?
+        0u8
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln(std.json.encode("Unsupported"))
+            2u8
+        },
+    }
+}

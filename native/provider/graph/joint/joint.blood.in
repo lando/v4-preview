@@ -1,0 +1,71 @@
+namespace joint
+
+// Detached request bodies never reach the peer.
+fn project(move evidence: apptrial.Evidence) -> disposable.App {
+    let services = Vec.new<disposable.Service>()
+    for step in evidence.steps {
+        let dependencies = Vec.new<str>()
+        for edge in step.dependencies { dependencies.push(edge.service.clone()) }
+        let gate: disposable.Gate = match step.gate { .Running => .Running, .Completed => .Completed }
+        services.push(disposable.Service {
+            name: step.service.clone(), fingerprint: step.fingerprint.clone(), gate, dependencies,
+        })
+    }
+    disposable.App { id: evidence.id, root: evidence.root, services }
+}
+
+@derive(std.Json)
+pub struct Trace {
+    pub selected: Vec<str>
+    pub attempted: Vec<str>
+    pub checks: Vec<str>
+    pub blocked: Vec<str>
+    pub cancelled: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Projection, Settlement, Tamper }
+
+pub fn verify(state: apptrial.Lowered) -> Vec<Trace> fails { Failure } {
+    let evidence = state.evidence()
+    let web = evidence.requested[0] == "web"
+    let app = project(move evidence)
+    let plan = handoff.admit(app) ?? fail .Projection
+    let selected = Vec.new<str>()
+    for spec in app.services { selected.push(spec.name.clone()) }
+    let expected = if web { r#"["db","web"]"# } else { r#"["db"]"# }
+    if std.json.encode(selected) != expected { fail .Projection }
+    let success = pair.simulate(plan, 0, .None)
+    if success.outcome != .Settled || std.json.encode(success.confirmed) != expected { fail .Settlement }
+    let rows = Vec.new<Trace>()
+    rows.push(Trace {
+        selected: selected.clone(), attempted: success.attempted, checks: success.checks, blocked: [], cancelled: false,
+    })
+    if !web { return rows }
+
+    let blocked = pair.simulate(plan, 7, .None)
+    if blocked.outcome != (pair.Outcome.Blocked { gate: .Completed, exitCode: 7 }) ||
+        std.json.encode(blocked.confirmed) != r#"["db"]"# { fail .Settlement }
+    rows.push(Trace {
+        selected: selected.clone(), attempted: blocked.attempted, checks: blocked.checks,
+        blocked: ["db:completed"], cancelled: false,
+    })
+    let cancel = pair.simulate(plan, 0, .During { step: .Exit, cause: .Cancelled })
+    if cancel.outcome != (pair.Outcome.Interrupted { cause: .Cancelled }) ||
+        std.json.encode(cancel.confirmed) != r#"["db"]"# { fail .Settlement }
+    rows.push(Trace {
+        selected, attempted: cancel.attempted, checks: cancel.checks, blocked: [], cancelled: true,
+    })
+
+    let lost = pair.simulate(plan, 0, .During { step: .VerifyWeb, cause: .LostReply })
+    if lost.outcome != (pair.Outcome.Unconfirmed { service: .Web, cause: .LostReply }) ||
+        std.json.encode(lost.attempted) != expected || std.json.encode(lost.confirmed) != r#"["db"]"# ||
+        std.json.encode(lost.checks) != r#"["exit"]"# { fail .Settlement }
+
+    let changed = app.clone()
+    changed.services[0].fingerprint = app.services[1].fingerprint.clone()
+    if handoff.admit(changed) is .Some(_) { fail .Tamper }
+    app.services[1].dependencies.clear()
+    if handoff.admit(app) is .Some(_) { fail .Tamper }
+    rows
+}

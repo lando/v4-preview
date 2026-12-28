@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work"/{app,apptrial,caller,joint,lib}
+# disposable needs the pure ordering function only. Exclude the entire transport.
+cp ../lib/lifecycle.blood "$work/lib/"
+echo 'Package { name: "provider", caps: [] }' > "$work/lib/package.blood"
+cp -R ../disposable pair handoff "$work/"
+cp ../../app/*.blood "$work/app/"
+mv "$work/app/main.blood" "$work/omitted"
+sed '/entry:/d; s/caps: \[.Stdio\]/caps: []/' ../../app/package.blood > "$work/app/package.blood"
+grep -Fq 'caps: []' "$work/app/package.blood"
+cp ../../app/trial/*.blood "$work/apptrial/"
+for name in joint caller; do cp "joint/$name.blood.in" "$work/$name/main.blood"; done
+cat > "$work/joint/package.blood" <<'BLOOD'
+Package {
+    name: "joint"
+    caps: []
+    deps: [Dep { name: "apptrial" }, Dep { name: "disposable" }, Dep { name: "handoff" }, Dep { name: "pair" }]
+}
+BLOOD
+echo 'Package { name: "caller", caps: [.Stdio], deps: [Dep { name: "apptrial" }, Dep { name: "joint" }], entry: "caller.main" }' > "$work/caller/package.blood"
+echo 'Workspace { toolchain: "0.0.26", members: ["app", "apptrial", "lib", "disposable", "pair", "handoff", "joint", "caller"] }' > "$work/workspace.blood"
+cd "$work"
+blood --frozen check
+blood --frozen lint
+blood --frozen build caller.main --offline --release -o "$1"
+readelf -dW "$1" > elf
+if grep -q 'NEEDED.*libcurl' elf; then
+    echo "Unexpected transport dependency in joint caller" >&2
+    exit 1
+fi

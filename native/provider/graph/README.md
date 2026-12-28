@@ -1,17 +1,19 @@
 # Selected start fixture
 
-This workspace member tests one in-memory activation of db and optionally web. It has no CLI input, endpoint, image lookup or production routing. The compiled trace writer emits fixed cases to stdout. The upstream TypeScript harness constructs plans and injects in-memory effects. It never executes the fixture command.
+This workspace member tests one in-memory activation of db and optionally web. There is no endpoint, image lookup or production routing. The compiled trace writer emits fixed cases to stdout. The upstream TypeScript harness constructs plans and injects in-memory effects. It never executes the fixture command.
 
 ## Integration with the app trial
 
-The future composition test should keep the original typed request evidence detached in apptrial. Verify provider docker, primary web, both busybox:1.37 references, exact container names lando-demo--db and lando-demo--web when selected, request identities and the required service_completed_successfully edge there. Project only id demo, root /synthetic and ordered service name, v5 fingerprint, gate and dependency names into disposable.App. Call handoff.admit(app) and require Some(plan).
+The separate stdio caller accepts an SDK fixture and selection. It passes the opaque result of apptrial.lowerSynthetic to a capability-free check. Only id, root, service names, fingerprints, gates and dependency names enter disposable.App. The compiled app reference compares detached request evidence for both service declaration orders. The compiled scheduler reference compares selected order, attempts, checks, blocked gate and interruption for four cases.
 
 | Request | Ordered projection | Expected checks |
 |---|---|---|
 | db | db Running with no dependencies | none |
 | web | db Completed, then web Running depending on db | db exit |
 
-The handoff checks the projection only. It cannot reconstruct omitted request evidence or authorize a write. Test both projections with pair.simulate(plan, 0, .None). A nonzero exit for web selection should confirm db's start and block web. Compare successful starts with disposable.open and disposable.execute as in handoff/contracts.blood. That transactional fake rolls back failed attempts. The trace model deliberately retains the confirmed prefix and never infers rollback. No dependency on the unpublished apptrial package.
+The six cases cover both successful selections, db exit 7 blocking web, cancellation during the completion wait, a lost web confirmation, and rejection of either a substituted db fingerprint or a removed dependency. The last two are native-only checks. A lost confirmation preserves the confirmed db start and leaves web unconfirmed. The handoff checks only the projection. It cannot authorize a write. The separate disposable.execute tests model transactional rollback.
+
+The harness stages the app library without its CLI, as in app/trial/test.sh. It uses only the pure lifecycle planner from provider/lib. No transport source or FFI enters the staged workspace. The compiled Bun oracles leave the SDK test barrel’s unused TypeScript import-boundary helper external.
 
 ## Semantics and evidence
 
@@ -19,4 +21,4 @@ pair.lower also accepts started, healthy and optional edges for scheduler compar
 
 From native/provider run blood --frozen check, blood lint, blood test --release and bash graph/reference.sh. The comparison needs cached effect and semver versions from bun.lock, the pinned Bun and Blood versions and Linux readelf. It compares selected order, attempted services, checks, gate IDs and cancellation with selectRebuildPlan and runServiceStartSchedule. It checks upstream exit evidence and commonContainerLabels fingerprints separately. The 24 ordinary cases cover two selections, three conditions, two required flags and exits 0 and 7. Four more inject Effect interruption at health or completion gates. Ambiguous replies, identity replacement and pre-dispatch cancellation are synthetic contract tests only.
 
-No live readiness, timers, retries, parallel graph, app integration, create/stop or transport coverage is claimed by this fixture. The existing single-service HTTP trial remains separate.
+No live readiness, timers, retries, parallel graph, production app integration, create/stop or transport coverage is claimed by this fixture. The existing single-service HTTP trial remains separate.
