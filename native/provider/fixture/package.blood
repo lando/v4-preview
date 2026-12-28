@@ -1,0 +1,6 @@
+Package {
+    name: "fixture"
+    entry: "fixture.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "provider" }]
+}

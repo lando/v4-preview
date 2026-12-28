@@ -1,0 +1,124 @@
+namespace fixture
+
+fn consistent(state: State) -> bool {
+    if state.Paused || state.Dead || state.Restarting { return false }
+    if state.Status == "running" { return state.Running != .Some(false) }
+    (state.Status == "created" || state.Status == "exited") && state.Running != .Some(true)
+}
+
+fn ready(gate: Gate, state: State) -> bool {
+    if !consistent(state) { return false }
+    if gate == .Completed { return state.Status == "exited" && state.ExitCode == .Some(0) }
+    if state.Status != "running" { return false }
+    if gate == .Running { return true }
+    if state.Health is .Some(check) { return std.text.ascii_lower_str(check.Status.trim()) == "healthy" }
+    false
+}
+
+// Three synthetic observation ticks. No real-time waits or daemon polling.
+fn await_gate(app: Instance, target: Desired, id: str) needs { std.sys.Stdio } fails { Refusal } {
+    for _ in 0..3 {
+        let item = checked(app, target, target.name, id)?
+        if ready(target.gate, item.State) { return }
+        if !consistent(item.State) || item.State.Status == "exited" { fail .NotReady }
+    }
+    fail .NotReady
+}
+
+fn stop(app: Instance, target: Desired, item: Record) -> bool needs { std.sys.Stdio } fails { Refusal } {
+    if item.State.Status != "running" { return false }
+    let id = item.Id
+    let reply = exchange(Request { method: "POST", path: "/containers/$id/stop" })?
+    if reply.status == 404 {
+        // Synthetic peer must actually have discarded the missing resource.
+        if observe(app, target, target.name)? is .Some(_) { fail .StopFailed }
+        return false
+    }
+    let after = checked(app, target, id, id)?
+    // An error can still settle when inspection proves this instance exited.
+    if !consistent(after.State) || after.State.Status != "exited" { fail .StopFailed }
+    reply.status != 304
+}
+
+fn check_dependencies(plan: Plan, target: Desired, identities: Map<str, str>) needs { std.sys.Stdio } fails { Refusal } {
+    for dependency in target.dependencies {
+        let id = identities.get(dependency) ?? fail .InvalidPlan
+        for parent in plan.steps {
+            if parent.service != dependency { continue }
+            let item = checked(plan.instance, parent, parent.name, id)?
+            if !ready(parent.gate, item.State) { fail .NotReady }
+        }
+    }
+}
+
+fn pin(service: str, id: str, mut identities: Map<str, str>, mut used: Set<str>) fails { Refusal } {
+    if used.contains(id) { fail .Replaced }
+    used.insert(id.clone())
+    identities.insert(service.clone(), id.clone())
+}
+
+fn apply_service(plan: Plan, target: Desired, mut identities: Map<str, str>,
+    mut used: Set<str>) -> bool needs { std.sys.Stdio } fails { Refusal } {
+    let app = plan.instance
+    let action = plan.action
+    let before: Option<str> = match try identities.get(target.service) {
+        .Ok(id) => .Some(id), .Err(_) => .None,
+    }
+    let current = observe(app, target, target.name)?
+    let created = false
+    let item = match current {
+        .Some(existing) => {
+            if before != .Some(existing.Id.clone()) { fail .Replaced }
+            existing
+        },
+        .None => {
+            if before != .None { fail .Replaced }
+            if action == .Stop { return false }
+            let reply = exchange(create_request(app, target))?
+            if reply.status == 409 {
+                observe(app, target, target.name)? ?? fail .CreateFailed
+            } else {
+                if reply.status != 200 && reply.status != 201 { fail .CreateFailed }
+                let id = create_id(reply.body)?
+                created = true
+                checked(app, target, target.name, id)?
+            }
+        },
+    }
+    if !consistent(item.State) { fail .NotReady }
+    if action == .Stop { return stop(app, target, item)? }
+    if before == .None { pin(target.service, item.Id, mut identities, mut used)? }
+    if action == .Create { return created }
+    check_dependencies(plan, target, identities)?
+    let changed = created
+    // An exit code from a previous job run cannot open this start gate.
+    if item.State.Status != "running" {
+        let reference = if target.gate == .Running { target.name } else { item.Id }
+        let reply = exchange(Request { method: "POST", path: "/containers/$reference/start" })?
+        if reply.status != 204 && reply.status != 304 { fail .StartFailed }
+        if reply.status == 304 && target.gate == .Completed && ready(target.gate, item.State) {
+            fail .NotReady
+        }
+        if reply.status == 204 { changed = true }
+    }
+    await_gate(app, target, item.Id)?
+    check_dependencies(plan, target, identities)?
+    changed
+}
+
+// Snapshot all targets before any staged write. Revalidate both identity and
+// ownership immediately before each action, even when the first check passed.
+fn execute(desired: Plan) -> u64 needs { std.sys.Stdio } fails { Refusal } {
+    let identities = Map.new<str, str>()
+    let used = Set.new<str>()
+    for step in desired.steps {
+        if observe(desired.instance, step, step.name)? is .Some(item) {
+            pin(step.service, item.Id, mut identities, mut used)?
+        }
+    }
+    let changed = 0u64
+    for step in desired.steps {
+        if apply_service(desired, step, mut identities, mut used)? { changed += 1 }
+    }
+    changed
+}

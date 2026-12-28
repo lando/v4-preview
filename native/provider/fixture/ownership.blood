@@ -1,0 +1,45 @@
+namespace fixture
+
+fn full_id(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+fn create_id(body: std.json.Value) -> str fails { Refusal } {
+    for key in ["Id", "ID", "id"] {
+        let field = body.get(key) ?? std.json.Value.Null
+        let value = field.as_str() ?? ""
+        if value.is_empty() { continue }
+        if !full_id(value) { fail .CreateFailed }
+        return value
+    }
+    fail .CreateFailed
+}
+
+fn verify(app: Instance, target: Desired, item: Record) fails { Refusal } {
+    let labels = item.Config.Labels
+    let root = app.root
+    if !root.starts_with("/") || app.id.is_empty() || target.service.is_empty() { fail .Foreign }
+    for part in root.replace("\\", "/").split("/") {
+        if part == "." || part == ".." { fail .Foreign }
+    }
+    let owner = std.enc.hex_str(std.crypto.sha256("owner\0$root"))
+    let acting = provider.id(app.backend)
+    if !full_id(item.Id) || item.Name != "/${target.name}" ||
+        (labels.get("dev.lando.app") ?? "") != app.id ||
+        (labels.get("dev.lando.app-root") ?? "") != root ||
+        (labels.get("dev.lando.service") ?? "") != target.service ||
+        (labels.get("com.lando.app") ?? app.id) != app.id ||
+        (labels.get("dev.lando.provider") ?? acting) != acting ||
+        (labels.get("dev.lando.owner") ?? owner) != owner ||
+        labels.contains("dev.lando.role") || labels.contains("dev.lando.scratch") ||
+        labels.contains("dev.lando.scratch-id") { fail .Foreign }
+    if app.data_root is .Some(data) {
+        if data.is_empty() || (labels.get("dev.lando.data-root") ?? "") != data { fail .Foreign }
+    } else if labels.contains("dev.lando.data-root") { fail .Foreign }
+    if labels.contains("dev.lando.parked") { fail .Drift }
+    if (labels.get("dev.lando.create-config") ?? "") != target.fingerprint { fail .Drift }
+}

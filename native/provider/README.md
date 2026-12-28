@@ -33,3 +33,22 @@ Each HTTP attempt has a 5-second timeout, a URL shorter than 8192 bytes and a 4 
 ## Coverage boundary
 
 Tests use synthetic peers and pure plans on Linux x86-64. No live acceptance cells ran (0 of 12). Other architectures, macOS and Windows remain unverified. This implements portions of capabilities, list and inspect, with zero complete operations out of the 64 runtime operations. It excludes managed machines, endpoint discovery, named pipes, SSH, TCP/TLS, registry access, exec, logs, uploads, volumes, mutations and the full SDK diagnostic and remediation context.
+
+## Synthetic lifecycle executable
+
+`fixture.main` is a separate test program. The production-facing probe and libcurl transport still permit GET only. The fixture package uses the pure dependency scheduler without an FFI grant and receives only argument and standard I/O capabilities. It has no socket argument, Docker context, host target or real mutation executor. Its POST records are JSON messages to the test peer.
+
+Run `./test.sh` on Linux with `readelf` to build both executables and run their suites. To run only the lifecycle peer, build with `blood --frozen build fixture.main --release -o /tmp/provider-fixture` and run `python3 test_fixture.py /tmp/provider-fixture`. Use `./reference.sh` for the additional comparison with the repository TypeScript implementation.
+
+### What the fixture models
+
+- `fixture/plan.blood` constructs a closed Docker plan for app `demo` at `/synthetic`, with no data-root label. The fixed profiles are `single` (web), `pair` (healthy db before web) and `job` (db exits successfully before web). Each accepts `create`, `start` or `stop`. No caller-provided path, image, service name, mount or command is accepted. The two v5 create fingerprints are fixture inputs. The TypeScript comparison recomputes them with the reference request builder. The 1.48 feature floor is request metadata for gateway priority. It does not change the real transport's negotiated API.
+- `fixture/ownership.blood` checks app, absolute root, service, optional owner, provider and legacy labels, exact data-root presence, full native ID, physical name and create fingerprint. Helpers, scratch and parked records are refused. These checks provide evidence within a synthetic snapshot only. They cannot authorize real actions.
+- `fixture/execute.blood` preflights all targets, pins distinct IDs and rechecks observations. A create conflict requires fresh matching ownership. Start waits for up to three synthetic observations and rechecks dependencies around consumer startup. Stop runs in reverse dependency order. The fixture requires evidence of exit or confirms that a 404 really means absence. This extra check is stricter than the ordinary TypeScript stop response contract.
+- `fixture/peer.blood` exchanges one request and response at a time over pipes. Replies are capped at 64 KiB, including the newline. Cancellation is a synthetic reply. The parent test process enforces a five-second watchdog. A final commit decision counts changed services. The Python peer publishes its private copy only after validating that decision and a successful process exit. Failure, malformed input, cancellation or peer interruption discards the copy. No compensating engine requests are sent.
+
+### Reference boundary
+
+`lifecycle-reference.ts` compares the prepared Docker create request, status handling in `bringUp` with an in-memory engine, ownership checks, and the common start and stop operations. It checks selected request fields through full JSON object equality for shared POSTs and verifies fixture-only reads separately. Helper delivery and network setup in the reference are simulated. A synthetic transaction discards partial work on failure. Real Lando can retain partial resources and diagnostics. This fixture does not implement that recovery policy, real timers, optional dependency edges, helper delivery, persisted ownership receipts or authorization. None of the fixture tests add live matrix coverage.
+
+See [HTTP transport footprint](HTTP.md) for the resolved Linux library accounting and candidate alternatives. The test executable is not shipped.

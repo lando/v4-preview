@@ -1,0 +1,126 @@
+namespace fixture
+
+@derive(Copy, Eq)
+enum Action { Create, Start, Stop }
+
+@derive(Copy, Eq)
+enum Gate { Running, Healthy, Completed }
+
+@derive(Copy, Eq, Show)
+enum Refusal {
+    InvalidPlan, Protocol, Foreign, Replaced, Drift, InspectFailed,
+    CreateFailed, StartFailed, StopFailed, NotReady, Cancelled
+}
+
+struct Instance {
+    id: str
+    root: str
+    backend: provider.Backend
+    data_root: Option<str>
+}
+
+struct Desired {
+    service: str
+    name: str
+    image: str
+    fingerprint: str
+    gate: Gate
+    dependencies: Vec<str>
+}
+
+struct Plan {
+    instance: Instance
+    action: Action
+    steps: Vec<Desired>
+}
+
+// These are pre-lowered fixture inputs. lifecycle-reference.ts recomputes the
+// v5 fingerprints from the corresponding SDK plans, including the image ref.
+fn plan(action: Action, scenario: str) -> Plan fails { Refusal } {
+    let app = Instance { id: "demo", root: "/synthetic", backend: .Docker, data_root: .None }
+    let services = Vec.new<Desired>()
+    let deps = Vec.new<str>()
+    if scenario != "single" {
+        let gate: Gate = match scenario {
+            "pair" => .Healthy,
+            "job" => .Completed,
+            _ => fail .InvalidPlan,
+        }
+        services.push(Desired {
+            service: "db", name: "lando-demo--db", image: "busybox:1.37",
+            fingerprint: "v5:b5ce9185a64e75c7c688ebe4939717285cf8776c3f10d34e499f9a5eb9f178c4",
+            gate, dependencies: [],
+        })
+        deps.push("db")
+    }
+    services.push(Desired {
+        service: "web", name: "lando-demo--web", image: "busybox:1.37",
+        fingerprint: "v5:c1ded333c3c84a8d061549108b139bbb5c6076645f407529907869bdf806ddc8",
+        gate: .Running, dependencies: deps,
+    })
+    let graph = Vec.new<provider.PlannedService>()
+    for service in services {
+        graph.push(provider.PlannedService {
+            name: service.service.clone(), dependencies: service.dependencies.clone(),
+        })
+    }
+    let phase: provider.Lifecycle = if action == .Stop { .Stop } else { .Start }
+    let schedule = provider.plan_lifecycle(phase, graph) ?? fail .InvalidPlan
+    let steps = Vec.new<Desired>()
+    for name in schedule.order {
+        for service in services {
+            if service.service == name { steps.push(service.clone()) }
+        }
+    }
+    Plan { instance: app, action, steps }
+}
+
+@derive(std.Json)
+struct Endpoint { Aliases: Vec<str>, GwPriority: u64 = 1 }
+@derive(std.Json)
+struct Network { EndpointsConfig: Map<str, Endpoint> }
+@derive(std.Json)
+struct Log { Type: str = "json-file", Config: Map<str, str> }
+@derive(std.Json)
+struct Host { LogConfig: Log }
+@derive(std.Json)
+struct CreateBody {
+    name: str
+    Image: str
+    Hostname: str
+    Env: Vec<str> = []
+    Labels: Map<str, str>
+    HostConfig: Host
+    NetworkingConfig: Network
+}
+
+@derive(std.Json)
+struct Request {
+    method: str
+    path: str
+    @std.Json(omit_empty) body: Option<CreateBody> = .None
+    @std.Json(omit_empty) minimumApiVersions: Vec<str> = []
+}
+
+fn create_request(app: Instance, target: Desired) -> Request {
+    let labels = Map.new<str, str>()
+    labels.insert("dev.lando.app", app.id.clone())
+    labels.insert("dev.lando.app-root", app.root.clone())
+    labels.insert("dev.lando.service", target.service.clone())
+    if app.data_root is .Some(data) { labels.insert("dev.lando.data-root", data.clone()) }
+    labels.insert("dev.lando.create-config", target.fingerprint.clone())
+    let log = Map.new<str, str>()
+    log.insert("max-size", "10m")
+    log.insert("max-file", "3")
+    let networks = Map.new<str, Endpoint>()
+    networks.insert("lando-${app.id}", Endpoint { Aliases: [target.service.clone()] })
+    Request {
+        method: "POST", path: "/containers/create?name=${target.name}",
+        body: .Some(CreateBody {
+            name: target.name.clone(), Image: target.image.clone(), Hostname: target.name.clone(),
+            Labels: labels, HostConfig: Host { LogConfig: Log { Config: log } },
+            NetworkingConfig: Network { EndpointsConfig: networks },
+        }),
+        minimumApiVersions: ["1.48"],
+    }
+}

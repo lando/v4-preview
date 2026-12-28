@@ -1,0 +1,47 @@
+namespace fixture
+
+test "fixture dependency order is independent of the observed world" {
+    let start = plan(.Start, "pair")?
+    let stop = plan(.Stop, "pair")?
+    assert start.steps[0].service == "db" && start.steps[0].gate == .Healthy
+    assert start.steps[1].service == "web" && start.steps[1].dependencies[0] == "db"
+    assert stop.steps[0].service == "web" && stop.steps[1].service == "db"
+    assert plan(.Start, "job")?.steps[0].gate == .Completed
+    assert (try plan(.Create, "unrecognized")).is_err()
+}
+
+test "create response aliases retain only full IDs" {
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    for key in ["Id", "ID", "id"] {
+        let body = std.json.decode<std.json.Value>("{\"$key\":\"$id\"}")?
+        assert create_id(body)? == id
+    }
+    assert (try create_id(.Null)) == .Err(Refusal.CreateFailed)
+}
+
+test "contradictory or incomplete observations cannot satisfy readiness" {
+    assert !ready(.Running, State { Status: "running", Running: .Some(false) })
+    assert !ready(.Healthy, State { Status: "running", Paused: true, Health: .Some(Health { Status: "healthy" }) })
+    assert ready(.Healthy, State { Status: "running", Health: .Some(Health { Status: " Healthy " }) })
+    assert !ready(.Completed, State { Status: "exited", ExitCode: .Some(0), Running: .Some(true) })
+    assert !ready(.Completed, State { Status: "exited" })
+    assert ready(.Completed, State { Status: "exited", ExitCode: .Some(0) })
+}
+
+test "optional ownership labels must agree and an ordinary app cannot claim scratch" {
+    let desired = plan(.Create, "single")?
+    let app = desired.instance
+    let web = desired.steps[0]
+    let body = create_request(app, web).body ?? fail Refusal.InvalidPlan
+    let labels = body.Labels
+    labels.insert("dev.lando.provider", "docker")
+    labels.insert("dev.lando.owner", "2cf3872184cb12e56449ec4b7f1df8c3153b00edabf82628f50a4fde004e5203")
+    let item = Record {
+        Id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        Name: "/lando-demo--web", Config: Config { Labels: labels }, State: State { Status: "created" },
+    }
+    verify(app, web, item)?
+    item.Config.Labels.insert("dev.lando.scratch", "TRUE")
+    item.Config.Labels.insert("dev.lando.scratch-id", "demo")
+    assert (try verify(app, web, item)) == .Err(Refusal.Foreign)
+}

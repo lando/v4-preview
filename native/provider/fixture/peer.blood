@@ -1,0 +1,63 @@
+namespace fixture
+
+// Lockstep synthetic peer. No socket, engine address or Transport capability.
+// The peer keeps a private copy until a commit record AND successful process exit.
+@derive(std.Json)
+struct Reply {
+    status: u64
+    body: std.json.Value = std.json.Value.Null
+    cancelled: bool = false
+}
+
+fn exchange(request: Request) -> Reply needs { std.sys.Stdio } fails { Refusal } {
+    let line = std.json.encode(request)
+    if (try std.sys.Stdio.write_out_no_sigpipe("$line\n")).is_err() { fail .Protocol }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 65536 {
+        let count = std.sys.Stdio.read_in_max(mut bytes, 65536 - bytes.len()) ?? fail .Protocol
+        if count == 0 { fail .Protocol }
+        for i in (bytes.len() - count)..(bytes.len() - 1) {
+            if bytes.view_of()[i] == 10 { fail .Protocol }
+        }
+        if bytes.view_of()[bytes.len() - 1] == 10 {
+            let text = bytes.to_str() ?? fail .Protocol
+            let reply = std.json.decode<Reply>(text) ?? fail .Protocol
+            if reply.cancelled { fail .Cancelled }
+            if reply.status < 100 || reply.status > 599 { fail .Protocol }
+            return reply
+        }
+    }
+    fail .Protocol
+}
+
+@derive(std.Json)
+struct Health { Status: str = "" }
+@derive(std.Json)
+struct State {
+    Status: str
+    Running: Option<bool> = .None
+    Paused: bool = false
+    Restarting: bool = false
+    Dead: bool = false
+    Health: Option<Health> = .None
+    ExitCode: Option<i64> = .None
+}
+@derive(std.Json)
+struct Config { Labels: Map<str, str> }
+@derive(std.Json)
+struct Record { Id: str, Name: str, Config: Config, State: State }
+
+fn observe(app: Instance, target: Desired, reference: str) -> Option<Record> needs { std.sys.Stdio } fails { Refusal } {
+    let reply = exchange(Request { method: "GET", path: "/containers/$reference/json" })?
+    if reply.status == 404 { return .None }
+    if reply.status != 200 { fail .InspectFailed }
+    let item = std.json.decode<Record>(std.json.encode(reply.body)) ?? fail .InspectFailed
+    verify(app, target, item)?
+    .Some(item)
+}
+
+fn checked(app: Instance, target: Desired, reference: str, expected: str) -> Record needs { std.sys.Stdio } fails { Refusal } {
+    let item = observe(app, target, reference)? ?? fail .Replaced
+    if item.Id != expected { fail .Replaced }
+    item
+}

@@ -11,10 +11,13 @@ if [[ $# == 0 ]]; then
     blood --frozen build probe.main --release -o "$probe"
 fi
 
+fixture=$stage/fixture
+blood --frozen build fixture.main --release -o "$fixture"
+
 # Resolve the two external dependencies from the repository lock without
 # installing the rest of the monorepo or writing to the source checkout.
 mkdir -p "$stage/native/provider"
-cp reference.ts "$stage/native/provider/"
+cp reference.ts lifecycle-reference.ts "$stage/native/provider/"
 cp ../../bun.lock "$stage/source.lock"
 for package in sdk paths state-store redaction container-runtime; do
     mkdir -p "$stage/$package"
@@ -37,3 +40,4 @@ for package in sdk paths state-store redaction; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
 bun --no-install native/provider/reference.ts "$probe"
+bun --no-install native/provider/lifecycle-reference.ts "$fixture"
