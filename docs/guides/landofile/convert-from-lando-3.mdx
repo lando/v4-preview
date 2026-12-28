@@ -46,6 +46,8 @@ lando app:config:translate --detect --format=json
 
 The match lists the files `--from lando3` would convert. It leaves out a file that's valid in both versions beside a Lando 4 one, which conversion takes only when the app needs it to pass lint. A Lando 3 file that is also valid Lando 4 (a `name`, a couple of services with only `type`) matches `lando3` as `possible` at most, and the bare command round-trips it as Lando 4. Pass `--from lando3` when you know where the file came from.
 
+The `lando4` translator only handles the app's own Landofile layers. Other JSON and YAML files, such as `composer.json`, don't affect detection or conversion. Selecting one with `--file` doesn't turn it into a Landofile.
+
 ## Preview the layers
 
 ```sh

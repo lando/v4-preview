@@ -23,6 +23,7 @@
     "manifest": "./plugin.yaml"
   },
   "dependencies": {
+    "@lando/landofile": "workspace:*",
     "@lando/sdk": "workspace:*",
     "effect": "catalog:"
   },
