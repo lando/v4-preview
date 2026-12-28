@@ -1352,6 +1352,22 @@ test.each([
   }
 });
 
+test("a mail catcher that names a web server the app no longer has still converts", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "backdrop",
+    "services: {mail: {type: mailpit, mailFrom: [appserver_nginx, appserver]}}\n",
+  );
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "mail"],
+      message: expect.stringContaining("the mail of appserver_nginx"),
+    }),
+  );
+  expect(outputs.at(-1)?.fragment).toHaveProperty("services.mail.mailFrom", ["appserver"]);
+});
+
 test("an established service that keeps a companion's old name can still be customized", async () => {
   const { diagnostics, outputs } = await convertOverlay(
     "services: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}\nproxy: {appserver_nginx: [mine.lndo.site]}\n",

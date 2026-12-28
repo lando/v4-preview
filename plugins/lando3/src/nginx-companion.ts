@@ -24,6 +24,7 @@ export interface CompanionDecisions {
 }
 
 const COMPANION = /^(.+)_nginx$/u;
+const MAIL_SENDERS = ["hogfrom", "mailFrom", "sendFrom"];
 
 interface ServiceUse {
   readonly name: string;
@@ -54,8 +55,7 @@ const serviceUses = (doc: V4Wire): readonly ServiceUse[] => {
     list(service.depends_on, [...path, "depends_on"]);
     for (const nested of ["overrides", "services"])
       list(mapping(service[nested]).depends_on, [...path, nested, "depends_on"]);
-    for (const key of ["backend", "backends", "hogfrom", "mailFrom", "sendFrom"])
-      list(service[key], [...path, key]);
+    for (const key of ["backend", "backends", ...MAIL_SENDERS]) list(service[key], [...path, key]);
   }
   for (const name of Object.keys(mapping(doc.proxy))) at(["proxy", name], name);
   for (const [name, value] of Object.entries(mapping(doc.tooling))) {
@@ -167,6 +167,8 @@ export const nginxCompanions = (
         }
         continue;
       }
+      // An app runs without a sender that isn't there, and lowering says which one that was.
+      if (uses.every((use) => use.name !== legacy || MAIL_SENDERS.includes(String(use.path[2])))) continue;
       const instead = `use ${base} instead of ${legacy}, or define a service named ${legacy} with its own type, then convert again.`;
       report(
         "unsupported",
