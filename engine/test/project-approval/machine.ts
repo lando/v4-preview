@@ -40,6 +40,7 @@ import { HOST_APPROVAL_VERSION, HostApprovals } from "../../src/project-approval
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import * as BunFileSystem from "../../src/services/file-system.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -92,6 +93,7 @@ const realShell = BunShellRunner.layer(() => {
 
 const capabilities = {
   ...TestRuntimeProvider.capabilities,
+  artifactBuild: true,
   privilegedServices: true,
   agentSocket: { delivery: "bind-directory" },
   composeKnobs: { supported: ["cap_add", "devices", "privileged"] },
@@ -154,6 +156,7 @@ export const makeMachine = (
         }
       : working;
   const base = Layer.mergeAll(
+    BunFileSystem.layer,
     Layer.succeed(
       PluginRegistry,
       broken === "plugin list"

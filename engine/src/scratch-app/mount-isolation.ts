@@ -14,7 +14,7 @@ import {
   orderMounts,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { physicalBind } from "../project-approval/exposure-facts.ts";
+import { physicalBind } from "../project-approval/host-files.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 const rootPathApi = (root: string) =>

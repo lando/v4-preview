@@ -50,7 +50,7 @@ import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
 import { readEventCommandInputs } from "../planner/event-command-inputs.ts";
 import { eventHostChoiceIssues } from "../planner/event-host-choices.ts";
-import { invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
+import { type ResolvedLandofile, invocationSitesOf, resolveLandofileForLint } from "../planner/event-set.ts";
 import { pathNeverRuns } from "../planner/event-step-reach.ts";
 import { attributePlanningFailure } from "../planner/failure-attribution.ts";
 import { hostShellIssues } from "../planner/host-shell-issues.ts";
@@ -71,7 +71,7 @@ import { toolingAndEventIssues } from "../planner/tooling-event-issues.ts";
 import { toolingNameShadowIssues } from "../planner/tooling-name-shadows.ts";
 import { wildcardRouteTieIssues } from "../planner/wildcard-route-ties.ts";
 import { FileSyncPolicy, fileSyncMetadata, makeFileSyncPolicy } from "../plugins/file-sync-policy.ts";
-import { lintProjectHostAccess } from "../project-approval/exposure.ts";
+import { lintProjectHostAccess, lintProjectInputs } from "../project-approval/exposure.ts";
 import { lintProjectHostCode } from "../project-approval/host-code-lint.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
@@ -223,6 +223,22 @@ const lintConfig = Effect.fnUntraced(function* (
     snapshot.resolved === undefined
       ? Effect.succeed([])
       : lintProjectHostCode(snapshot.resolved, snapshot.landofilePath, planned);
+  const inputFindings = (settled?: ResolvedLandofile) =>
+    snapshot.resolved === undefined
+      ? Effect.succeed([])
+      : lintProjectInputs(
+          settled === undefined
+            ? { landofile: snapshot.resolved }
+            : {
+                landofile: {
+                  ...snapshot.resolved,
+                  document: settled.landofile,
+                  provenance: settled.provenance,
+                },
+                unfilled: settled.compiled.pendingSites.map(({ path }) => path),
+              },
+          snapshot.landofilePath,
+        );
   const survivingTypeFindings: ConfigLintViolation[] = [];
   if (snapshot.survivingServiceTypes?.length) {
     const registry = yield* PluginRegistry;
@@ -397,6 +413,7 @@ const lintConfig = Effect.fnUntraced(function* (
     const abortedViolations = mergeLintFindings([
       ...result.violations,
       ...(yield* hostCodeFindings()),
+      ...(yield* inputFindings()),
       ...envFindings,
       ...resolved.issues
         .filter((issue) => !overlapsUnavailable(issue.path, unavailable))
@@ -487,7 +504,13 @@ const lintConfig = Effect.fnUntraced(function* (
       Option.getOrElse(compiledSites, () => []),
     ),
   );
-  const earlier = [...result.violations, ...hostCode, ...envFindings, ...evaluated];
+  const earlier = [
+    ...result.violations,
+    ...hostCode,
+    ...(yield* inputFindings(resolution)),
+    ...envFindings,
+    ...evaluated,
+  ];
   const planningFindings: ConfigLintViolation[] = [];
   let skip: ConfigLintSkip | undefined;
   let plan: AppPlanBase | undefined;

@@ -402,10 +402,12 @@ services:
         },
         PluginRegistryLayer.layer,
       );
-      return [{ landofile }, { landofile, plan }].map((input) => {
-        const [first, ...rest] = collectConfigurationExposures(input, file).map(exposureItem);
-        return first && writeApprovals([first, ...rest]).map(({ detail }) => detail?.[1]);
-      });
+      return yield* Effect.forEach([{ landofile }, { landofile, plan }], (input) =>
+        Effect.map(collectConfigurationExposures(input, file), (exposures) => {
+          const [first, ...rest] = exposures.map(exposureItem);
+          return first && writeApprovals([first, ...rest]).map(({ detail }) => detail?.[1]);
+        }),
+      );
     }).pipe(Effect.provide(PluginRegistryLayer.layer)),
   );
   const powers = '    cap_add: ["{{ env.MY_SHOWN_VALUE }}-fast-shop","{{ services.db.creds.password }}"]';

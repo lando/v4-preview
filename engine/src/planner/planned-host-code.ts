@@ -71,7 +71,12 @@ interface ResolvedHostCode {
   /** Event steps that Lando refuses to run, so nobody can approve them. */
   readonly refused: readonly PlannerIssue[];
   /** The whole project as planning reads it, unless its content stops that. */
-  readonly planned?: { readonly landofile: LoadScopedLandofile; readonly services: ServiceCredsScope };
+  readonly planned?: {
+    readonly landofile: LoadScopedLandofile;
+    readonly services: ServiceCredsScope;
+    /** The paths whose expressions are still there. */
+    readonly unfilled: readonly ValidationIssuePath[];
+  };
   readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
 }
 
@@ -122,6 +127,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   const planned = {
     landofile: { ...landofile, document: resolution.landofile, provenance: resolution.provenance },
     services: resolution.serviceCredsScope,
+    unfilled: resolution.compiled.pendingSites.map(({ path }) => path),
   };
   if (outcome._tag === "Resolved") return { document, refused, planned } satisfies ResolvedHostCode;
   const known = new Set(resolution.services.map(({ name }) => name));

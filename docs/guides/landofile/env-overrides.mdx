@@ -62,6 +62,8 @@ services:
 
 Lando fails with the resolved path and a fix when a declared file is missing, instead of starting services with a half-loaded environment.
 
+A path starts at the app root, and `~/` means your home folder. In an included Compose file, a path starts at that file's folder. Before a service gets values from a file outside the project, such as `../shared/creds.env`, Lando [asks for your approval](../config/project-approval.mdx). The approval covers the file, not its values, so changing a value doesn't ask again.
+
 `env_file` only reads. Lando loads the file into each container's process environment and never changes it. To go the other way and have Lando write values into your app's `.env` for the framework to load, use a service's `dotenv:` key. See [Write service settings to a dotenv file](../services/dotenv-files.mdx).
 
 ## Quote env file values

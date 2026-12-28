@@ -3,6 +3,7 @@ import type { ApprovalDetail, ApprovalText } from "@lando/landofile/approval-tex
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
 import { commandText, filled, folderLine, written } from "@lando/landofile/host-code-text";
 import type { BuildSecretPlan, SecretFilePlan, ValidationIssuePath } from "@lando/sdk/schema";
+import { seccompProfile } from "../planner/seccomp-profiles.ts";
 import type { OutsideApproval } from "./outside-files.ts";
 
 const serviceList = (text: ApprovalText, names: readonly string[]) =>
@@ -86,28 +87,74 @@ const securityEffect = (service: string, setting: string): string => {
       return `Give service ${service} almost full control of this computer`;
     case "cap_add":
       return `Give service ${service} extra system powers on this computer`;
-    case "cap_drop":
-      return `Take system powers away from service ${service}`;
     case "security_opt":
       return `Change the limits that keep service ${service} apart from this computer`;
     case "gpus":
       return `Let service ${service} use this computer's graphics cards`;
+    case "logging":
+      return `Let the container engine on this computer send the output of service ${service} to another place`;
     default:
       return `Let service ${service} use devices of this computer`;
   }
 };
 
 /** `path` is `services.<name>.<setting>`. */
+export interface SecuritySetting {
+  readonly path: ValidationIssuePath;
+  readonly value: unknown;
+}
+
+/** A setting that needs an approval, then those that change what it gives. */
+export type SecuritySettings = readonly [SecuritySetting, ...SecuritySetting[]];
+
 export const containerSecurityDetail = (
   text: ApprovalText,
-  path: ValidationIssuePath,
-  value: unknown,
+  settings: SecuritySettings,
   sites: InvocationProgram,
 ): ApprovalDetail => {
-  const [, service, ...setting] = path;
+  const [{ path, value }] = settings;
+  const [, service, setting] = path;
+  const options: readonly unknown[] = setting === "security_opt" && Array.isArray(value) ? value : [];
   return [
-    securityEffect(text.quoted(String(service)), String(setting[0])),
-    ...text.lines(`${setting.join(".")}: ${written(filled(value, path, sites))}`),
+    securityEffect(text.quoted(String(service)), String(setting)),
+    ...settings.flatMap((shown) =>
+      text.lines(`${shown.path.slice(2).join(".")}: ${written(filled(shown.value, shown.path, sites))}`),
+    ),
+    ...options.flatMap((option) => {
+      const profile = seccompProfile(option);
+      return profile?.kind === "file"
+        ? [`  Lando asks again when ${text.quoted(profile.path)} changes.`]
+        : [];
+    }),
+  ];
+};
+
+/** Without a `service`, every service of the app gets the values. */
+export const envFileDetail = (
+  text: ApprovalText,
+  service: string | undefined,
+  source: string,
+  outside?: OutsideApproval,
+): ApprovalDetail => {
+  const { place, writtenAs } = hostPlace(text, source, outside);
+  return [
+    `Let ${service === undefined ? "every service of the app" : `service ${text.quoted(service)}`} read ${text.quoted(place)}`,
+    "  Its values become environment variables in the container.",
+    ...writtenAs,
+  ];
+};
+
+export const buildContextDetail = (
+  text: ApprovalText,
+  service: string,
+  source: string,
+  outside?: OutsideApproval,
+): ApprovalDetail => {
+  const { place, writtenAs } = hostPlace(text, source, outside);
+  return [
+    `Build the image of service ${text.quoted(service)} from ${text.quoted(place)}`,
+    "  The image can get every file in that folder.",
+    ...writtenAs,
   ];
 };
 

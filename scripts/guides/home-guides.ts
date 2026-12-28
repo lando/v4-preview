@@ -32,6 +32,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
  *   that the doctor-walkthrough guide cannot select; its unit test covers the
  *   branch with socket fakes.
+ * - `container-runtime/src/podman/seccomp.ts`: writes a private profile copy for the engine to
+ *   read, and the in-memory scenario provider has no engine; its unit test covers the file.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
@@ -619,6 +621,19 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "landofile/src/event-commands.ts",
       "landofile/src/event-host-data.ts",
       "landofile/src/host-code.ts",
+    ],
+  },
+  {
+    feature: "host-exposure-approval",
+    guide: "docs/guides/config/project-approval.mdx",
+    sources: [
+      "engine/src/planner/seccomp-profiles.ts",
+      "engine/src/project-approval/exposure.ts",
+      "engine/src/project-approval/exposure-facts.ts",
+      "engine/src/project-approval/exposure-text.ts",
+      "engine/src/project-approval/host-files.ts",
+      "engine/src/project-approval/input-exposure.ts",
+      "landofile/src/project-host-inventory.ts",
     ],
   },
   {

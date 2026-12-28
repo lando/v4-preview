@@ -46,7 +46,7 @@ Each key takes one entry or an ordered array. Lando runs the list top to bottom 
 
 ## Add steps to a Dockerfile build
 
-There is no service-level `artifact:` key. Use `image:` for an existing image, or set `build.context`, `build.dockerfile`, or `build.dockerfile_inline` to build from a Dockerfile. One `build:` block can name a Dockerfile and list steps: the Dockerfile makes the image, `build.artifact` steps layer on top of it, `build.prepare` steps run once before the service starts, and `build.app` steps run in the container made from it with your project mounted:
+There is no service-level `artifact:` key. Use `image:` for an existing image, or set `build.context`, `build.dockerfile`, or `build.dockerfile_inline` to build from a Dockerfile. `build.context` starts at the app root, and `~/` means your home folder. For a folder outside the project, Lando [asks for your approval](../config/project-approval.mdx), because the image can get every file in it. One `build:` block can name a Dockerfile and list steps: the Dockerfile makes the image, `build.artifact` steps layer on top of it, `build.prepare` steps run once before the service starts, and `build.app` steps run in the container made from it with your project mounted:
 
 ```yaml
 services:

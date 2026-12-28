@@ -24,6 +24,7 @@ import {
 import type { AppPlanPurpose } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { effectiveToolingForPlan, toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
+import type { ReadEnvFile } from "../planner/env-files.ts";
 import { eventHasData } from "../planner/event-names.ts";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { invocationAuthorityForPlan, shownSitesForPlan } from "../planner/invocation-authority.ts";
@@ -44,6 +45,7 @@ import {
 import type { ExposureInput } from "./exposure-facts.ts";
 import { retainGeneratedGlobalDefaults } from "./global-defaults.ts";
 import { type HostCode, eventGrant, projectRequest, taskGrant } from "./host-code.ts";
+import { locateEnvFiles } from "./input-exposure.ts";
 import { findOutsideFiles } from "./outside-files.ts";
 import { CurrentScratchApproval } from "./scratch-approval.ts";
 import { reviewProjectScript } from "./scripts.ts";
@@ -292,6 +294,7 @@ export const planExposureGate = Effect.fnUntraced(function* (
     provenance,
     globalConfig,
   }: Pick<KnownEventSetResolution, "landofile" | "provenance" | "globalConfig">,
+  readEnvFiles: readonly ReadEnvFile[],
 ) {
   if (input.mode === "validate") return (_plan: CurrentExecutableAppPlan) => Effect.void;
   const create = input.purpose === "create";
@@ -304,10 +307,12 @@ export const planExposureGate = Effect.fnUntraced(function* (
     document: landofile,
     provenance,
   });
+  const envFiles = yield* locateEnvFiles(readEnvFiles);
   return Effect.fnUntraced(function* (plan: CurrentExecutableAppPlan) {
     const inputs = {
       landofile: compiled,
       plan,
+      envFiles,
       ...(input.scratchOwner === undefined ? {} : { scratchOwner: input.scratchOwner }),
       ...(globalConfig === undefined ? {} : { globalConfig }),
       ...(scratch === undefined ? {} : { scratch }),
