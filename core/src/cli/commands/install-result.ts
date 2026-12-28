@@ -1,4 +1,4 @@
-import { delimiter, dirname, relative, resolve } from "node:path";
+import { sameRealpath } from "@lando/paths";
 import { Schema } from "effect";
 import type { CliInvocationContext } from "../../runtime/invocation-context";
 import { defaultShellenvShell, shellenvActivation } from "./shellenv";
@@ -28,13 +28,13 @@ export const installResult = (
     process.platform === "win32"
       ? Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1]
       : env.PATH;
-  const onPath = searchPath
-    ?.split(delimiter)
-    .some((entry) => relative(dirname(path), resolve(cwd, entry)) === "");
+  const resolved = Bun.which("lando", { PATH: searchPath ?? "", cwd });
   return {
     ...change,
     nextCommands: [
-      ...(onPath ? [] : [shellenvActivation(defaultShellenvShell(process.platform, env), path)]),
+      ...(resolved !== null && sameRealpath(resolved, path)
+        ? []
+        : [shellenvActivation(defaultShellenvShell(process.platform, env), path)]),
       ...(status === "installed" ? [setupCommand] : []),
     ],
   };
