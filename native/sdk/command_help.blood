@@ -1,0 +1,71 @@
+namespace sdk
+
+priv fn flag_term(field: Parameter) -> str {
+    if field.name == "yes" { return "--yes, -y" }
+    if field.kind == "boolean" { return "--${field.name}" }
+    if field.kind == "integer" { return "--${field.name} <integer>" }
+    "--${field.name} <value>"
+}
+
+priv fn help_parameters(fields: Vec<Parameter>, flags: bool) -> str {
+    if fields.is_empty() { return "" }
+    let text = if flags { "\n\nFLAGS" } else { "\n\nARGUMENTS" }
+    let terms: Vec<str> = []
+    let width = 0u64
+    for field in fields {
+        let term = if flags { flag_term(field) } else { field.name.clone() }
+        if term.len() <= 28 && term.len() > width { width = term.len() }
+        terms.push(move term)
+    }
+    for i in 0..fields.len() {
+        let field = fields[i]
+        text.push("\n  ${terms[i]}")
+        if terms[i].len() < width {
+            for _ in terms[i].len()..width { text.push(" ") }
+        }
+        text.push("  ${field.description}")
+        if field.stdio == "stdin" { text.push(" Use - to read from stdin.") }
+        if field.stdio == "stdout" { text.push(" Use - to write to stdout.") }
+        if !field.options.is_empty() {
+            text.push(" (")
+            for n in 0..field.options.len() {
+                if n > 0 { text.push(", ") }
+                text.push(field.options[n])
+            }
+            text.push(")")
+        }
+        if !flags && field.required { text.push(" [required]") }
+    }
+    text
+}
+
+priv fn help_text(detail: CommandDetails) -> str fails { DiscoveryError } {
+    let command = detail.descriptor
+    let text = command.summary.clone()
+    if command.policy == "when-needed" {
+        text.push("\n\nDestructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.")
+    } else if command.policy == "acknowledge-yes" {
+        text.push("\n\nDestructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.")
+    } else if command.policy != "unspecified" { fail .Unavailable }
+    text.push("\n\nUSAGE\n  lando ${command.id}")
+    if !detail.input.flags.is_empty() { text.push(" [flags]") }
+    for arg in detail.input.args {
+        let name = arg.name.upper()
+        text.push(if arg.required { " <$name>" } else { " [$name]" })
+    }
+    text.push(help_parameters(detail.input.flags, true))
+    text.push(help_parameters(detail.input.args, false))
+    let extra = if detail.input.streaming { ", ndjson" } else { "" }
+    text.push("\n\nGlobal flags (--format (text, json, yaml$extra), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.")
+    text
+}
+
+// Exact metadata requests only. In particular -j and --json=fields would
+// request the command result and must never enter this read-only path.
+pub fn command_metadata(snapshot: Metadata, args: Vec<str>) -> str fails { DiscoveryError } {
+    if args.len() != 2 || args[0].len() > 256 || args[1].len() > 256 { fail .UnsupportedRequest }
+    if args[0] == "help" { return help_text(describe_command(snapshot, args[1])?)? }
+    if args[1] == "--help" || args[1] == "-h" { return help_text(describe_command(snapshot, args[0])?)? }
+    if args[1] == "--json" { return std.json.encode(describe_command(snapshot, args[0])?.input.result_keys) }
+    fail .UnsupportedRequest
+}

@@ -1,0 +1,58 @@
+namespace sdk
+
+test "metadata requires an exclusive compiled default scope and a free route" {
+    for source in [MetadataSource.UserInstalled, MetadataSource.System, MetadataSource.App,
+                   MetadataSource.Authored, MetadataSource.SavedPolicy, MetadataSource.RuntimeOverride,
+                   MetadataSource.Mixed, MetadataSource.Unavailable] {
+        match try register_metadata(1, source, []) {
+            .Err(e) => assert e == DiscoveryError.Unavailable,
+            .Ok(_) => assert false,
+        }
+    }
+    assert (try register_metadata(2, .CompiledLinuxDefaults, [])).is_err()
+    assert (try register_metadata(1, .CompiledLinuxDefaults, ["global:list"])).is_err()
+    match try register_metadata(1, .CompiledLinuxDefaults, ["db:reset"]) {
+        .Err(e) => assert e == DiscoveryError.Conflict,
+        .Ok(_) => assert false,
+    }
+}
+
+test "compiled metadata resolves by exact owner and contribution kind" {
+    let snapshot = register_metadata(1, .CompiledLinuxDefaults, ["meta:version"])?
+    let plugins = list_bundled(snapshot)
+    assert plugins.len() == 17
+    let commands = 0u64
+    let contributions = 0u64
+    for plugin in plugins {
+        assert describe_bundled(snapshot, plugin.name)?.version == plugin.version
+        for command in plugin.commands {
+            let details = describe_command(snapshot, command.id)?
+            assert details.input.owner == plugin.name && details.descriptor.summary == command.summary
+            assert !details.input.result_keys.is_empty()
+            commands += 1
+        }
+        for group in plugin.groups {
+            for id in group.ids {
+                assert contribution_owner(snapshot, group.kind, id)? == plugin.name
+                contributions += 1
+            }
+        }
+    }
+    assert commands == 15 && contributions == 143
+    assert (try describe_bundled(snapshot, "sql")).is_err()
+    assert (try contribution_owner(snapshot, "commands", "traefik")).is_err()
+    assert (try namespace_commands(snapshot, "unknown")).is_err()
+    assert (try namespace_commands(snapshot, "")).is_err()
+    assert namespace_commands(snapshot, "db")?.len() == 9
+}
+
+test "help does not accept a command invocation or result selector" {
+    let snapshot = register_metadata(1, .CompiledLinuxDefaults, [])?
+    let text = command_metadata(snapshot, ["help", "db:reset"])?
+    assert text.contains("Destructive.") && text == command_metadata(snapshot, ["db:reset", "--help"])?
+    for arg in ["-j", "--yes", "--json=path", "--", "run"] {
+        assert (try command_metadata(snapshot, ["db:reset", arg.clone()])).is_err()
+    }
+    assert (try command_metadata(snapshot, ["db:reset", "--json", "path"])).is_err()
+    assert (try command_metadata(snapshot, ["unlisted", "--help"])).is_err()
+}

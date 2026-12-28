@@ -1,0 +1,92 @@
+namespace sdk
+
+// Default Linux bundled resolution only. The host must rule out saved policy,
+// authored configuration, runtime capability overrides and external owners.
+@derive(std.Json)
+priv struct GlobalRow {
+    id: str
+    plugin: str
+    source: str = "default"
+    capabilitySource: str = "declared"
+    reasons: Vec<str> = []
+    requiredServices: Vec<str> = []
+    dependencyEvidence: str = "resolved"
+    summary: str
+    commands: Vec<str> = []
+    enabled: bool = true
+    state: str = "enabled"
+}
+
+priv fn default_globals(plugins: Vec<Builtin>) -> Vec<GlobalRow> fails { DiscoveryError } {
+    // The published index.ts descriptors carry the summaries. Traefik's
+    // service config also requires the diagnostics sidecar via depends_on.
+    let rows: Vec<GlobalRow> = [
+        GlobalRow { id: "mailpit", plugin: "@lando/service-lando", summary: "Global Mailpit SMTP capture server with web UI" },
+        GlobalRow { id: "ssh-agent", plugin: "@lando/ssh-agent", summary: "Global SSH agent sidecar" },
+        GlobalRow { id: "traefik", plugin: "@lando/proxy-traefik", summary: "Global Traefik router", requiredServices: ["traefik-diagnostics"] },
+        GlobalRow { id: "traefik-diagnostics", plugin: "@lando/proxy-traefik", summary: "Unmatched route diagnostics" },
+    ]
+    // Fail closed if the compiled contribution set has drifted in either direction.
+    let seen: Vec<str> = []
+    for plugin in plugins {
+        for group in plugin.groups {
+            if group.kind != "globalServices" { continue }
+            for id in group.ids {
+                if seen.contains(id) { fail .Conflict }
+                let known = false
+                for row in rows {
+                    if row.id == id && row.plugin == plugin.name { known = true }
+                }
+                if !known { fail .Unavailable }
+                seen.push(id.clone())
+            }
+        }
+    }
+    if seen.len() != rows.len() { fail .Unavailable }
+    rows
+}
+
+priv fn global_format(args: Vec<str>) -> str fails { DiscoveryError } {
+    if args.len() > 5 { fail .UnsupportedRequest }
+    for arg in args { if arg.len() > 256 { fail .UnsupportedRequest } }
+    let command = false
+    let format = ""
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg == "global:list" || arg == "meta:global:list" {
+            if command { fail .UnsupportedRequest }
+            command = true
+            continue
+        }
+        if arg == "--renderer=plain" || arg == "--color=never" { continue }
+        if !format.is_empty() { fail .UnsupportedRequest }
+        if arg == "--json" { format = "keys"; continue }
+        if arg == "-j" { format = "json"; continue }
+        if arg.starts_with("--format=") && arg.len() <= 14 {
+            format = arg[9..].clone()
+        } else if arg == "--format" && i < args.len() && args[i].len() <= 5 {
+            format = args[i].clone()
+            i += 1
+        } else { fail .UnsupportedRequest }
+        if format != "text" && format != "table" && format != "json" { fail .UnsupportedRequest }
+    }
+    if !command { fail .UnsupportedRequest }
+    format
+}
+
+pub fn global_list(snapshot: Metadata, args: Vec<str>) -> str fails { DiscoveryError } {
+    let format = global_format(args)?
+    let rows = default_globals(snapshot.plugins)?
+    if format == "keys" { return r#"["revision","diagnostics","services","retainedPolicies"]"# }
+    if format == "json" {
+        let result = "{\"revision\":0,\"diagnostics\":[],\"services\":${std.json.encode(rows)},\"retainedPolicies\":[]}"
+        return "{\"apiVersion\":\"v4\",\"command\":\"meta:global:list\",\"ok\":true,\"result\":$result,\"warnings\":[],\"deprecations\":[]}"
+    }
+    let out = "Policy revision: 0\nservice\tstate\tplugin\tpolicy\treason\tcommands"
+    for row in rows {
+        out.push("\n${row.id}\t${row.state}\t${row.plugin}\t${row.source}\t-\t-")
+    }
+    out
+}

@@ -1,0 +1,119 @@
+namespace sdk
+
+// The host selects the scope after discovery. An unknown scope is never empty.
+@derive(Copy, Eq, Show)
+pub enum MetadataSource { CompiledLinuxDefaults, UserInstalled, System, App, Authored, SavedPolicy, RuntimeOverride, Mixed, Unavailable }
+
+@derive(Copy, Eq, Show)
+pub enum DiscoveryError {
+    UnsupportedApi, Unavailable, Conflict, UnknownPlugin, UnknownContribution, UnsupportedRequest
+}
+
+pub struct Metadata {
+    priv plugins: Vec<Builtin>
+}
+
+// Only this constructor selects data. No manifest, path or trust assertion
+// supplied by a plugin can introduce an owner into this registry.
+pub fn register_metadata(api: u64, source: MetadataSource, occupied: Vec<str>) -> Metadata fails { DiscoveryError } {
+    if api != 1 { fail .UnsupportedApi }
+    if source != .CompiledLinuxDefaults { fail .Unavailable }
+    if occupied.len() > 4096 { fail .UnsupportedRequest }
+    for token in occupied { if token.len() > 256 { fail .UnsupportedRequest } }
+    if occupied.contains("global:list") || occupied.contains("meta:global:list") { fail .Conflict }
+    let plugins = builtins()
+    let owners: Vec<str> = []
+    let ids: Vec<str> = []
+    for plugin in plugins {
+        if owners.contains(plugin.name) { fail .Conflict }
+        owners.push(plugin.name.clone())
+        for command in plugin.commands {
+            if occupied.contains(command.id) || ids.contains(command.id) { fail .Conflict }
+            ids.push(command.id.clone())
+        }
+    }
+    Metadata { plugins: move plugins }
+}
+
+pub fn list_bundled(snapshot: Metadata) -> Vec<Builtin> { snapshot.plugins.clone() }
+
+pub fn describe_bundled(snapshot: Metadata, name: str) -> Builtin fails { DiscoveryError } {
+    for plugin in snapshot.plugins {
+        if plugin.name == name { return plugin.clone() }
+    }
+    fail .UnknownPlugin
+}
+
+// A contribution ID is scoped by kind. Multiple owners require a separate
+// resolution policy, so no arbitrary first or last match wins.
+pub fn contribution_owner(snapshot: Metadata, kind: str, id: str) -> str fails { DiscoveryError } {
+    let owner = ""
+    for plugin in snapshot.plugins {
+        let found = false
+        if kind == "commands" {
+            for command in plugin.commands { if command.id == id { found = true } }
+        } else {
+            for group in plugin.groups {
+                if group.kind == kind && group.ids.contains(id) { found = true }
+            }
+        }
+        if found {
+            if !owner.is_empty() { fail .Conflict }
+            owner = plugin.name.clone()
+        }
+    }
+    if owner.is_empty() { fail .UnknownContribution }
+    owner
+}
+
+@derive(std.Json)
+pub struct Parameter {
+    pub name: str
+    pub kind: str
+    pub description: str
+    pub options: Vec<str> = []
+    pub required: bool = false
+    pub multiple: bool = false
+    pub stdio: str = ""
+}
+
+@derive(std.Json)
+pub struct CommandInputs {
+    pub owner: str
+    pub flags: Vec<Parameter>
+    pub args: Vec<Parameter>
+    pub result_keys: Vec<str>
+    pub streaming: bool
+}
+
+@derive(std.Json)
+pub struct CommandDetails {
+    pub descriptor: CommandInfo
+    pub input: CommandInputs
+}
+
+pub fn describe_command(snapshot: Metadata, id: str) -> CommandDetails fails { DiscoveryError } {
+    let owner = contribution_owner(snapshot, "commands", id)?
+    let input = inputs(id)?
+    if input.owner != owner { fail .Conflict }
+    for plugin in snapshot.plugins {
+        if plugin.name != owner { continue }
+        for command in plugin.commands {
+            if command.id == id { return CommandDetails { descriptor: command.clone(), input: move input } }
+        }
+    }
+    fail .UnknownContribution
+}
+
+pub fn namespace_commands(snapshot: Metadata, topic: str) -> Vec<str> fails { DiscoveryError } {
+    if topic.len() > 64 || !token(topic) { fail .UnsupportedRequest }
+    let ids: Vec<str> = []
+    for plugin in snapshot.plugins {
+        for command in plugin.commands {
+            if command.id.starts_with("$topic:") { ids.push(command.id.clone()) }
+        }
+    }
+    if ids.is_empty() { fail .UnknownContribution }
+    ids.sort()
+    ids
+}

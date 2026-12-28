@@ -1,0 +1,46 @@
+namespace sdk
+
+test "global list checks owner, service uniqueness and completeness" {
+    let plugins = builtins()
+    let rows = default_globals(plugins)?
+    assert rows.len() == 4 && rows[0].id == "mailpit" && rows[1].id == "ssh-agent"
+    assert rows[2].requiredServices == ["traefik-diagnostics"] && rows[3].id == "traefik-diagnostics"
+    assert (try default_globals([])).is_err()
+    let extra = Builtin {
+        name: "@lando/other"
+        version: "1.0.0"
+        commands: []
+        groups: [Group { kind: "globalServices", ids: ["mailpit"] }]
+    }
+    let mixed: Vec<Builtin> = [move extra]
+    for plugin in plugins { mixed.push(plugin.clone()) }
+    match try default_globals(mixed) {
+        .Err(e) => assert e == DiscoveryError.Unavailable,
+        .Ok(_) => assert false,
+    }
+    for plugin in builtins() { plugins.push(plugin.clone()) }
+    match try default_globals(plugins) {
+        .Err(e) => assert e == DiscoveryError.Conflict,
+        .Ok(_) => assert false,
+    }
+}
+
+test "global list accepts only the explicit read-only route" {
+    assert global_format(["--format", "json", "global:list"])? == "json"
+    assert global_format(["meta:global:list", "--json"])? == "keys"
+    for invalid in ["global:enable", "global:disable", "--help", "--format=yaml", "--", "--service"] {
+        assert (try global_format(["global:list", invalid.clone()])).is_err()
+    }
+    assert (try global_format(["global:list", "global:list"])).is_err()
+    assert (try global_format(["--format=json"])).is_err()
+}
+
+test "canonical and alias queries see the same resolved services" {
+    let snapshot = register_metadata(1, .CompiledLinuxDefaults, [])?
+    let text = global_list(snapshot, ["global:list"])?
+    assert text == global_list(snapshot, ["meta:global:list", "--format=table"])?
+    assert text.contains("ssh-agent\tenabled\t@lando/ssh-agent\tdefault\t-\t-")
+    let json = global_list(snapshot, ["global:list", "-j"])?
+    assert json.contains(r#""requiredServices":["traefik-diagnostics"]"#)
+    assert json == global_list(snapshot, ["--format=json", "meta:global:list"])?
+}

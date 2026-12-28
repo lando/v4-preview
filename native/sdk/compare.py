@@ -12,7 +12,7 @@ sys.path.insert(0, str(NATIVE))
 from fixtures import environment
 
 
-def build(root):
+def build(root, commands=("meta:plugin:trust",), adapter="inspection", measure=False):
     workspace = root / "native"
     workspace.mkdir()
     shutil.copy(NATIVE.parent / ".bun-version", root)
@@ -20,14 +20,20 @@ def build(root):
         shutil.copy(NATIVE / path, workspace)
     for package in ("cli", "support"):
         shutil.copytree(NATIVE / package, workspace / package)
+    if measure:
+        subprocess.run([sys.executable, "-B", "configure.py"], cwd=workspace, check=True)
+        (workspace / "workspace.blood").write_text(
+            'Workspace { toolchain: "0.0.26", members: ["cli", "support"] }')
+        subprocess.run(["blood", "--frozen", "build", "lando.main", "--release", "-o", "control"],
+                       cwd=workspace, check=True)
     sdk = workspace / "sdk"
     sdk.mkdir()
     for path in HERE.glob("*.blood"):
         shutil.copy(path, sdk)
     handler = workspace / "inspection"
     handler.mkdir()
-    (handler / "commands.txt").write_text("meta:plugin:trust\n")
-    shutil.copy(HERE / "test/inspection.blood.in", handler / "run.blood")
+    (handler / "commands.txt").write_text("\n".join(commands) + "\n")
+    shutil.copy(HERE / f"test/{adapter}.blood.in", handler / "run.blood")
     (handler / "package.blood").write_text(
         'Package { name: "inspection", caps: [.Stdio], deps: [Dep { name: "sdk", caps: [] }, '
         'Dep { name: "support", caps: [.Stdio] }] }')

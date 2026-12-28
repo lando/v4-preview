@@ -150,3 +150,68 @@ arbitrary flag combinations, full diagnostic context for invalid arguments
 and malformed stores, redaction, and production filesystem access. Unavailable
 and unsupported documents fail without a partial report. This display parser
 must never be used to make authorization decisions.
+
+## Bundled metadata v1
+
+`sdk.register_metadata(1, .CompiledLinuxDefaults, occupied)` returns an opaque
+snapshot. Pass occupied commands and aliases (up to 4,096 strings of 256
+bytes each). It reserves the bundled command names and the global list
+canonical name and alias for inspection. The constructor only reads the
+compiled catalog. It cannot accept a package supplied by the caller. The
+host must independently establish a clean Linux x64 default Lando provider
+context, including absence of saved global policy, authored inputs, external
+sources and runtime overrides. Otherwise select the corresponding unavailable
+scope. A matching package name on disk proves nothing. Never expose this
+scope selection to an end user or use discovery as authorization.
+
+* `list_bundled(snapshot)` and `describe_bundled(snapshot, name)` return copies
+  of package metadata. Use exact names such as `@lando/sql`.
+  `contribution_owner(snapshot, kind, id)` requires a unique owner.
+  `namespace_commands(snapshot, topic)` returns sorted command IDs.
+* `describe_command(snapshot, id)` joins the command descriptor with its
+  projected arguments, flags, output keys and streaming indicator. The
+  projection is for help only and excludes executable parsers.
+  `command_metadata(snapshot, argv)` renders plain `ID --help`, `ID -h`,
+  `help ID` or the field list for `ID --json`. A result invocation such
+  as `ID -j` is refused.
+* `global_list(snapshot, argv)` projects the four default services and the
+  Traefik diagnostics dependency. Summaries and dependencies are hand
+  transcribed from the service descriptors. The ownership set must match
+  the catalog. Only revision zero with declared capabilities is modeled.
+  Both spellings of `global:list` support plain text, table, JSON and
+  field listing. No policy reads, provider probes or service actions occur.
+
+Write successful text with one final newline. Handle `DiscoveryError` at the
+host boundary without echoing arbitrary input. No production route is wired.
+There is no standalone plugin list/describe/inspect verb in the reference.
+The test-only `__internal:sdk` adapter exposes inventory and namespace
+queries and forwards `help ID` to the SDK. The foundation owns `help` and
+currently refuses these 15 topics. Production integration must also account
+for redaction, renderer negotiation, dynamic ownership and policy changes.
+Interactive, styled and structured command help, other flag combinations,
+external plugins, nondefault global resolution and other platforms are
+unverified or unsupported.
+
+### Offline verification
+
+Use the trusted, already generated source and compiled reference from
+[acceptance](../acceptance/README.md) at
+`48d4e918701ed311fcef13826167c09619fdc4f2`. Run here with the tools above.
+
+```sh
+python3 -B command_inputs.py "$lab/source" --check
+python3 -B compare_metadata.py --source "$lab/source" --baseline "$lab/reference/lando"
+```
+
+The first gate checks the pinned descriptor digest, owners, summaries,
+destructive policies and MCP flags against the manifests. It recovers
+result key order from nine schema declarations and checks the property
+sets against generated schemas. Omit `--check` only to refresh the reviewed
+`inputs.blood`. Neither generator evaluates TypeScript. The second gate
+checks the pinned source digest and both executable hashes against the trusted
+build receipt, repeats the projection check and compiles a control and a temporary routed host, checks 17 packages against
+the projection and 15 commands against compiled JSON help, then compares
+63 identical argument lists and 15 direct help queries for exact status
+and streams. It also checks seven refusals and the 15 foundation gaps.
+The binary delta includes the adapter and its test routes. Both builds
+share the existing notice obligations and require no additional payload.

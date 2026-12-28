@@ -2,19 +2,19 @@ namespace sdk
 
 @derive(std.Json)
 pub struct CommandInfo {
-    id: str
-    summary: str
-    policy: str
-    mcp_eligible: bool
+    pub id: str
+    pub summary: str
+    pub policy: str
+    pub mcp_eligible: bool
 }
 
 @derive(std.Json)
-pub struct Group { kind: str, ids: Vec<str> }
+pub struct Group { pub kind: str, pub ids: Vec<str> }
 
 @derive(std.Json)
 pub struct Builtin {
-    name: str
-    version: str
-    commands: Vec<CommandInfo>
-    groups: Vec<Group>
+    pub name: str
+    pub version: str
+    pub commands: Vec<CommandInfo>
+    pub groups: Vec<Group>
 }
