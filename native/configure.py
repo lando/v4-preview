@@ -33,7 +33,8 @@ def stage_member(name, source=None):
         if manifest != header + entry + "}\n":
             raise SystemExit("Review app inspector manifest")
         del files["main.blood"]
-        files["package.blood"] = header + "    caps: []\n}\n"
+        files["input.blood"] = (source / "input.blood.in").read_text()
+        files["package.blood"] = header + '    caps: []\n    deps: [Dep { name: "config", caps: [] }]\n}\n'
     if name == "config":
         pin = '    toolchain: "0.0.26"\n'
         manifest = files["package.blood"]

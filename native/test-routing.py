@@ -46,8 +46,10 @@ pub fn run(args: Vec<str>) -> support.Response {
 
     app = workspace / ".local/app"
     if (app / "main.blood").exists() or (app / "package.blood").read_text() != (
-            'Package {\n    name: "app"\n    version: "0.1.0"\n    caps: []\n}\n'):
+            'Package {\n    name: "app"\n    version: "0.1.0"\n    caps: []\n    deps: [Dep { name: "config", caps: [] }]\n}\n'):
         raise SystemExit("App staging must grant no host access")
+    if (app / "input.blood").read_text() != (workspace / "app/input.blood.in").read_text():
+        raise SystemExit("App must use the pure config adapter")
     manifest = workspace / "app/package.blood"
     manifest.write_text(manifest.read_text().replace(".Stdio", ".Env"))
     reject_stage(b"Review app inspector manifest")
