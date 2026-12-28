@@ -1,15 +1,28 @@
 import { lstatSync } from "node:fs";
 import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
-import { Effect } from "effect";
-import { NativeLockError, NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
+import { Effect, Option } from "effect";
+import {
+  NativeLockError,
+  type NativeLockHandle,
+  NativeLockLoader,
+  UnsafeSentinelError,
+  checkSentinel,
+} from "./native-lock.ts";
 
-/**
- * Would taking this lock contend? A shared probe detects only exclusive holders, not other probes.
- * Never join the local queue, create a sentinel, or touch its record, even on the holding fiber.
- */
-export const advisoryLockContended = Effect.fnUntraced(function* (
+type ProbeResult = "absent" | "contended" | NativeLockHandle;
+
+const releaseProbe = (handle: NativeLockHandle, locked: boolean) => {
+  try {
+    if (locked) handle.unlock();
+  } finally {
+    handle.close();
+  }
+};
+
+const withLockProbe = Effect.fnUntraced(function* <A, E, R>(
   path: string,
   mode: "shared" | "exclusive",
+  use: (result: ProbeResult) => Effect.Effect<A, E, R>,
 ) {
   const failure = (cause: unknown) =>
     new StateStoreError({
@@ -21,32 +34,58 @@ export const advisoryLockContended = Effect.fnUntraced(function* (
     });
   const load = yield* NativeLockLoader;
   const open = yield* Effect.tryPromise({ try: load, catch: failure });
-  return yield* Effect.try({
-    try: () => {
-      const named = lstatSync(path, { throwIfNoEntry: false });
-      if (named === undefined || !checkSentinel(named)) return false;
-      let handle: ReturnType<typeof open>;
-      try {
-        handle = open(path, "probe");
-      } catch (cause) {
-        if (isErrnoCode(cause, "ENOENT")) return false;
-        throw cause;
-      }
-      try {
-        const attempt = handle.tryLock(mode);
+  return yield* Effect.acquireUseRelease(
+    Effect.try({
+      try: (): ProbeResult => {
+        const named = lstatSync(path, { throwIfNoEntry: false });
+        if (named === undefined || !checkSentinel(named)) return "absent";
+        let handle: NativeLockHandle;
         try {
-          if (attempt === "interrupted") throw new NativeLockError("Advisory lock probe interrupted");
-          if (handle.verifyIdentity()) return attempt === "contended";
-          // POSIX releases unlink before unlocking. A different inode, unlike absence, proves nothing.
-          if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return false;
-          throw new NativeLockError("Advisory lock replaced during probe");
-        } finally {
-          if (attempt === "acquired") handle.unlock();
+          handle = open(path, "probe");
+        } catch (cause) {
+          if (isErrnoCode(cause, "ENOENT")) return "absent";
+          throw cause;
         }
-      } finally {
-        handle.close();
-      }
-    },
-    catch: failure,
-  });
+        let locked = false;
+        let retained = false;
+        try {
+          const attempt = handle.tryLock(mode);
+          locked = attempt === "acquired";
+          if (attempt === "interrupted") throw new NativeLockError("Advisory lock probe interrupted");
+          if (!handle.verifyIdentity()) {
+            // POSIX releases unlink before unlocking. A different inode, unlike absence, proves nothing.
+            if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return "absent";
+            throw new NativeLockError("Advisory lock replaced during probe");
+          }
+          if (attempt === "contended") return "contended";
+          retained = true;
+          return handle;
+        } finally {
+          if (!retained) releaseProbe(handle, locked);
+        }
+      },
+      catch: failure,
+    }),
+    use,
+    (result) =>
+      typeof result === "string"
+        ? Effect.void
+        : Effect.try({ try: () => releaseProbe(result, true), catch: failure }),
+  );
 });
+
+/**
+ * Would taking this lock contend? A shared probe detects only exclusive holders, not other probes.
+ * Never join the local queue, create a sentinel, or touch its record, even on the holding fiber.
+ */
+export const advisoryLockContended = (path: string, mode: "shared" | "exclusive") =>
+  withLockProbe(path, mode, (result) => Effect.succeed(result === "contended"));
+
+/** Run a body under an existing shared lock, or return None without waiting if absent or contended. */
+export const tryWithExistingSharedLock = <A, E, R>(
+  path: string,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<Option.Option<A>, StateStoreError | E, R> =>
+  withLockProbe(path, "shared", (result) =>
+    typeof result === "string" ? Effect.succeed(Option.none<A>()) : Effect.map(body, Option.some),
+  );
