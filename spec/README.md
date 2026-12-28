@@ -232,6 +232,7 @@ If you are looking for a public surface or policy:
 | Event-step and tooling targets and command input a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`, `unknown-input`, `missing-input`, `input-type`, `input-option`, `raw-input`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
+| Config verb inputs, supported flags, positional arguments, and duplicate selectors for `config`, `global:config`, and `app:config` | 08 | §8.2.1 + §8.2.2 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
 | App and global config commands, write remediation for invalid key names and values, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |

@@ -1,6 +1,7 @@
 import { type ConfigDescribeResult, ConfigDescribeResultSchema } from "@lando/engine/config-write/key-schema";
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
 import { RedactionService } from "@lando/redaction/service";
+import type { CommandInputValidationError } from "@lando/sdk/errors";
 import { ConfigLintResult } from "@lando/sdk/schema";
 import { type PluginRegistry, Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -47,7 +48,7 @@ import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
 import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { isUnattendedRun } from "../unattended-run";
-import { configWriteOptionsFromInput } from "./shared";
+import { configSelectorConflict, configWriteOptionsFromInput, validateConfigInput } from "./shared";
 
 export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
   const opts = configWriteOptionsFromInput(input, { formats: ["json", "yaml", "table"] });
@@ -61,6 +62,7 @@ export const appConfigOptionsFromInput = (input: unknown): AppConfigOptions => {
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
+  validateInput: (input) => validateConfigInput("app:config", input),
   run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
   documentOutput: {
     format: "yaml",
@@ -91,14 +93,18 @@ const appConfigMcpMeta = (id: "app:config:get" | "app:config:view") => {
 const unmaskedMcpSpecs: ReadonlyArray<
   LandoCommandSpec<
     AppConfigResult,
-    Effect.Error<ReturnType<typeof appConfig>>,
+    Effect.Error<ReturnType<typeof appConfig>> | CommandInputValidationError,
     Effect.Services<ReturnType<typeof appConfig>>
   >
 > = [
   {
     ...appConfigMcpMeta("app:config:get"),
     resultSchema: AppConfigResultSchema,
-    run: (input) => appConfig({ ...appConfigOptionsFromInput(input), subcommand: "get" }),
+    run: (input) => {
+      const options = appConfigOptionsFromInput(input);
+      const conflict = configSelectorConflict("app:config:get", options);
+      return conflict === undefined ? appConfig({ ...options, subcommand: "get" }) : Effect.fail(conflict);
+    },
     redactionTokens: appConfigRedactionTokens,
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
