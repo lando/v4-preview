@@ -1,14 +1,18 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 
 import { ManualClock, createTestRenderer } from "@opentui/core/testing";
 
 import { createLiveRegionController } from "../src/opentui/live-region-controller.ts";
+import { resetLiveRegionModuleCacheForTests } from "../src/opentui/live-region-substrate.ts";
 import { createCapturingStdout } from "./live-region-test-kit.ts";
 
 const ESC = String.fromCharCode(27);
 const CUP_ROW_24 = new RegExp(`${ESC}\\[24;|${ESC}\\[24H`);
 const REWIND = new RegExp(`${ESC}\\[[0-9;]*[AJ]`);
 const CSI_A = new RegExp(`${ESC}\\[[0-9;]*A`);
+
+// An earlier file can leave a cached OpenTUI module whose classes the test renderer rejects.
+beforeEach(resetLiveRegionModuleCacheForTests);
 
 const createInlineFixture = async (width = 80, height = 24) => {
   const writes: string[] = [];
