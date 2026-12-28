@@ -7,7 +7,8 @@ import type * as HttpClient from "effect/http/HttpClient";
 
 import type { EventError, StateStoreError } from "../errors/index.ts";
 import type { LandoEvent, RenderEvent } from "../events/index.ts";
-import type { PluginManifest, PluginStateLockOptions } from "../schema/plugin.ts";
+import type { PluginManifest } from "../schema/plugin.ts";
+import type { PluginStateLockOptions } from "../schema/plugin-state-lock.ts";
 import type { SubscriberManifestEntry } from "../schema/subscriber.ts";
 import type { StateBucket, StateBucketSpec } from "../services/state-store.ts";
 
@@ -54,11 +55,12 @@ export type PluginStateBucketSpec<A, I> = Omit<StateBucketSpec<A, I>, "root">;
 
 export interface PluginStateStore {
   readonly open: <A, I>(spec: PluginStateBucketSpec<A, I>) => Effect.Effect<StateBucket<A>, StateStoreError>;
-  readonly withLock: <A, E>(
+  /** Hold a lock in this plugin's namespace for the duration of the body. */
+  readonly withLock: <A, E, R>(
     key: string,
-    body: Effect.Effect<A, E>,
+    body: Effect.Effect<A, E, R>,
     options?: PluginStateLockOptions,
-  ) => Effect.Effect<A, E | StateStoreError>;
+  ) => Effect.Effect<A, E | StateStoreError, R>;
 }
 
 /**

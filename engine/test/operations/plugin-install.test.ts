@@ -217,3 +217,105 @@ test("validatePluginManifest allows a missing entry inside a symlinked packageDi
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("finalizePluginInstall refuses symlinked and non-directory parent components as unsafe-destination", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-plugin-install-unsafe-parent-"));
+  const pluginsRoot = join(root, "plugins");
+  const outside = join(root, "outside");
+  const staged = join(root, "staged");
+  try {
+    await mkdir(pluginsRoot, { recursive: true });
+    await mkdir(join(outside, "pkg", "1.0.0"), { recursive: true });
+    await mkdir(staged, { recursive: true });
+    await symlink(outside, join(pluginsRoot, "@acme"), "dir");
+
+    const symlinkFailure = await Effect.runPromise(
+      Effect.flip(
+        finalizePluginInstall({
+          pluginsRoot,
+          cacheRoot: join(root, "cache"),
+          stagedPath: staged,
+          entry: { name: "@acme/pkg", version: "1.0.0", path: join(pluginsRoot, "@acme", "pkg", "1.0.0") },
+        }),
+      ),
+    );
+    expect(symlinkFailure).toMatchObject({
+      _tag: "PluginOperationError",
+      pluginName: "@acme/pkg",
+      reason: "unsafe-destination",
+    });
+
+    await rm(join(pluginsRoot, "@acme"));
+    await writeFile(join(pluginsRoot, "@acme"), "not-a-directory");
+    const fileFailure = await Effect.runPromise(
+      Effect.flip(
+        finalizePluginInstall({
+          pluginsRoot,
+          cacheRoot: join(root, "cache"),
+          stagedPath: staged,
+          entry: { name: "@acme/pkg", version: "1.0.0", path: join(pluginsRoot, "@acme", "pkg", "1.0.0") },
+        }),
+      ),
+    );
+    expect(fileFailure).toMatchObject({
+      _tag: "PluginOperationError",
+      pluginName: "@acme/pkg",
+      reason: "unsafe-destination",
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("finalizePluginInstall migrates legacy state-only directories and restores them if registry commit fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-plugin-install-legacy-state-"));
+  const pluginsRoot = join(root, "plugins");
+  const legacyDir = join(pluginsRoot, "@acme", "pkg");
+  const staged = join(root, "staged");
+  const payload = JSON.stringify({ version: 1, data: { kept: true } });
+  try {
+    await mkdir(legacyDir, { recursive: true });
+    await writeFile(join(legacyDir, "state.json"), payload);
+    await mkdir(staged, { recursive: true });
+    await writeFile(join(staged, "index.js"), "export {};\n");
+
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        finalizePluginInstall(
+          {
+            pluginsRoot,
+            cacheRoot: join(root, "cache"),
+            stagedPath: staged,
+            entry: { name: "@acme/pkg", version: "1.0.0", path: join(pluginsRoot, "@acme", "pkg", "1.0.0") },
+          },
+          {
+            writeFileAtomic: async () => {
+              throw new Error("injected registry failure");
+            },
+          },
+        ),
+      ),
+    );
+    expect(failure).toMatchObject({ _tag: "PluginOperationError", reason: "io" });
+    expect(await Bun.file(join(legacyDir, "state.json")).text()).toBe(payload);
+    expect(await Bun.file(join(root, "plugin-state", "@acme", "pkg", "state.json")).exists()).toBe(false);
+
+    // Retry with working registry commit: legacy state migrates cleanly to plugin-state/.
+    await mkdir(staged, { recursive: true });
+    await writeFile(join(staged, "index.js"), "export {};\n");
+    await Effect.runPromise(
+      finalizePluginInstall({
+        pluginsRoot,
+        cacheRoot: join(root, "cache"),
+        stagedPath: staged,
+        entry: { name: "@acme/pkg", version: "1.0.0", path: join(pluginsRoot, "@acme", "pkg", "1.0.0") },
+      }),
+    );
+    expect(await Bun.file(join(root, "plugin-state", "@acme", "pkg", "state.json")).text()).toBe(payload);
+    expect(await Bun.file(join(pluginsRoot, "@acme", "pkg", "1.0.0", "index.js")).text()).toBe(
+      "export {};\n",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -50,15 +50,21 @@ Git works at `/app` in the worktree's containers, as it does in the main checkou
 
 Skip this section if your Landofile has no `name:`.
 
-With `name: shop` in the committed `.lando.yml`, the worktree claims `shop` too. Start it like that and Lando stops with `AppIdCollisionError` before it changes anything, because the main checkout already uses the name. The error suggests a free name and the file to put it in. Two checkouts don't get to fight over one database.
+With `name: shop` in the committed `.lando.yml`, the worktree claims `shop` too. Start it like that and Lando stops with `AppIdCollisionError` before it changes anything, because the main checkout already uses the name. The error prints the command that gives this checkout a free name. Two checkouts don't get to fight over one database.
 
-Save the name as `.lando.local.yml` in the worktree. The committed Landofile stays untouched:
+Run it in the worktree. `--local` writes the name to `.lando.local.yml`, creating the file, and leaves the committed Landofile untouched:
+
+```sh
+lando app:config set name shop-feature --local
+```
+
+The worktree's `.lando.local.yml` now holds one line:
 
 ```yaml fixture="shop-feature-named/.lando.local.yml"
 name: shop-feature
 ```
 
-Ignore that file once, in the main checkout's `.gitignore`. Every worktree shares it:
+If Git doesn't ignore the file yet, the command saves the name and then warns you. Add the file to `.gitignore` and commit that. A worktree picks the rule up once its branch has the commit:
 
 ```text
 .lando.local.yml
@@ -180,6 +186,12 @@ Lando keeps the newest image it built for each service for up to seven days. For
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"shop-feature\"" } }} />
     </Step>
+    <Hidden reason="The page's command targets the local file: the name is already there, and the committed name stays">
+      <Step name="local-flag-reads-the-local-file">
+        <Verify command="lando app:config set name shop-feature --local --format=json" expect={{ stdout: { regex: "\"changed\":\\s*false" } }} />
+        <Verify file="shop-feature-named/.lando.yml" expect={{ regex: "^name: shop\\n" }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />

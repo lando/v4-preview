@@ -50,6 +50,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "landofile/src/app-name.ts",
       "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/app-id-collision-name.ts",
       "engine/src/operations/renamed-folder-warning.ts",
     ],
   },
@@ -642,6 +643,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-config-writes",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
+      "engine/src/operations/app-config-effective.ts",
       "engine/src/operations/app-config-write.ts",
       "engine/src/operations/app-config-write-document.ts",
       "engine/src/operations/app-config-write-findings.ts",
@@ -800,6 +802,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/plugin-build.ts",
       "core/src/cli/commands/plugin-publish.ts",
       "core/src/cli/commands/plugin-test.ts",
+      "core/src/cli/plugin-command-state.ts",
       "core/src/cli/plugin-invocation-consent.ts",
       "core/src/cli/run-output-machine.ts",
       "core/src/cli/run-output.ts",
@@ -824,6 +827,18 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/plugins/authoring-kit/source.ts",
       "core/src/plugins/authoring-kit/tarball.ts",
       "engine/src/operations/plugin-scaffold.ts",
+      "sdk/src/schema/plugin-state-lock.ts",
+      "sdk/src/services/plugin-state.ts",
+      "state-store/src/plugin.ts",
+    ],
+  },
+  {
+    feature: "plugin-link",
+    guide: "docs/guides/plugins/link-local-plugin.mdx",
+    sources: [
+      "core/src/cli/commands/plugin-link.ts",
+      "core/src/cli/commands/plugin-unlink.ts",
+      "engine/src/operations/plugin-link.ts",
     ],
   },
   {

@@ -362,6 +362,10 @@
       "loadServiceType:(id:string) => Effect.Effect<ServiceType,PluginLoadError|PluginManifestError|ServiceTypeCollisionError>"
     ],
     "PluginSource": ["id:string"],
+    "PluginState": [
+      "open:<A,I>(spec:PluginStateBucketSpec<A,I>) => Effect.Effect<StateBucket<A>,StateStoreError>",
+      "withLock:<A,E,R>(key:string,body:Effect.Effect<A,E,R>,options?:PluginStateLockOptions) => Effect.Effect<A,E|StateStoreError,R>"
+    ],
     "PluginTrustStore": [
       "isAuthoringRootTrusted:(path:string) => Effect.Effect<boolean,ConfigError>",
       "isPluginTrusted:(name:string) => Effect.Effect<boolean,ConfigError>",
@@ -2680,6 +2684,7 @@
       "PathsService",
       "PluginRegistry",
       "PluginSource",
+      "PluginState",
       "PluginTrustStore",
       "PrivilegeService",
       "ProcessRunner",
