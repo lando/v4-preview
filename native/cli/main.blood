@@ -23,7 +23,7 @@ fn canonical(token: str) -> str {
     ""
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -102,7 +102,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
     if !args.is_empty() && args[0] == "__internal:complete" { return discovery.run(args, version()) }
     let host = ui.host()
     if cold(args, host) { host.settings.renderer = "" }
-    let response = dispatch(args, host)
+    let response = provide { EnvironmentNames } { dispatch(args, host) }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }
     let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }

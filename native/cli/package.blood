@@ -2,6 +2,10 @@ Package {
     name: "lando"
     entry: "lando.main"
     caps: [.Stdio, .Env, .Fs]
+    ffi: Ffi {
+        symbols: ["lando_environment_names_v1"]
+        common: Link { c_sources: ["names.c"] }
+    }
     deps: [
         Dep { name: "sdk", caps: [] }
         Dep { name: "support", caps: [] }

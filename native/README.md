@@ -74,8 +74,14 @@ requires an observed regular `.lando.stop` boundary. No plan, jq, app
 mutation or trust override is implemented.
 
 JSON lint has a narrower scope. It accepts one canonical YAML layer with
-only optional README.md and LICENSE siblings. The user config and data
-roots and explicit `LANDO_SYSTEM_PLUGIN_ROOT` must be absolute and absent.
+only optional README.md and LICENSE siblings. Use a disposable, isolated
+environment such as [the test fixture](fixtures.py). All four explicit
+installation roots must be absent leaves under canonical, existing
+directories. The telemetry opt-out must be `0` or `false`. The CLI refuses
+all environment names outside the closed list in [lint_host.blood](cli/lint_host.blood),
+including proxy settings, plugin overrides, aliases and unknown options.
+Most interactive shell environments therefore refuse effective lint.
+This profile assumes a stable filesystem during the call.
 Supported records include a named empty app and selected static Node 22,
 PostgreSQL and Adminer configurations. The adapter checks references and
 rejects ambiguous database selection before returning a valid result. Only
@@ -135,6 +141,13 @@ It never treats the remainder of that protocol as global flags.
   selection validation and global help/version checks. Unsupported jq filters
   stop dispatch. Multiword command ownership, consent, passthrough and app
   aliases remain open before handlers with side effects can be added.
+- Lint alone collects environment names with the single FFI symbol
+  `lando_environment_names_v1`. The [name reader](cli/names.c) is a verbatim
+  copy of `native/discovery/host/names.c` at `1463c0df`, for use until the
+  discovery host and CLI share one link target. It stops at each equals sign
+  and refuses partial buffers. The CLI reads only the required roots and
+  telemetry setting for this check. An unavailable host observation refuses
+  lint. No platform without the name reader gains a fallback.
 - The CLI grants UI Env and Stdio, and discovery and config Fs, Env and
   Stdio. Blood requires each dependency's declared set including the standalone
   config entry's Env and Stdio. The fold adapter uses only Fs. Blood refuses

@@ -60,6 +60,25 @@ Separately track 72 `core/container-helper/**/*_test.go` files and 50 `*.cases.t
 
 Of [six release targets](../scripts/ci-platforms.ts), only Linux x64 is targeted for this development build. Linux arm64, Darwin arm64 and x64, and Windows arm64 are unsupported. The separate Windows x64 workflow [run 52400736182](https://github.com/lando/v4-preview/actions/runs/52400736182) qualified the size-optimized package at `88483a3e` (1.26 MB installed). This candidate has no Windows qualification. Other targets are outside the reference matrix. Linux x64 still needs portable glibc, installation, offline first launch, update and uninstall checks. Track executable, detached libraries, helper binaries, required data and notices together, with optional assets separate. Report fresh-process timing only for cases with matching behavior. A helper-stub reference or a partial command set cannot establish full release savings.
 
+## Effective lint host correction
+
+The correction after `f9ce1d58` requires a complete names-only installation
+observation. The reference applies generic and friendly environment overlays
+in `paths/src/overlay.ts`, reads disabled plugins in
+`engine/src/runtime/cli-options.ts`, and calls the planner in
+`engine/src/operations/app-config-lint.ts`. Proxy and CA settings can also
+affect planning through `sdk/src/network-trust/index.ts`. An absent config
+file alone cannot establish default settings. See [host controls](test-lint.py).
+
+With the harness from `2f8a060845607d0e15c5ecddd884a0dff81c5be4` and the
+pinned Linux x64 reference, the corrected executable matched 22/68 selected
+functional cases, with 46 explicit refusals and zero executed mismatches.
+The 36 full guide selector cases remain outside the safe projection and
+all ten strict inputs refused, including five valid inputs. The run excluded
+356 other functional cases and all 668 marker probes. The selected gate
+remains blocked. The corrected executable measured 2,124,216 bytes and the
+installation measured 2,155,166 bytes including notices.
+
 ## Lint, version help and static config checkpoint
 
 The Linux x64 build from this change used the suite published at

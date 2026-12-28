@@ -1,0 +1,73 @@
+namespace lando
+
+// Synchronous CLI only. The process has not started threads or mutated its
+// environment. Borrow names through the first '=' and never import values.
+extern service EnvironmentNames {
+    fn collect(mut out: [u8]) -> u64 = "lando_environment_names_v1"
+}
+
+priv fn lint_environment(text: str) -> bool {
+    let required: Vec<str> = [
+        "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT",
+        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED",
+    ]
+    // Planning can observe non-Lando variables too, including proxy settings.
+    let optional: Vec<str> = [
+        "HOME", "PATH", "LANG", "TZ", "NO_COLOR", "TMPDIR", "XDG_CONFIG_HOME",
+        "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "LANDO_SHELL_PROFILE",
+    ]
+    let seen = Set.new<str>()
+    for name in text.lines() {
+        if name.is_empty() || name.contains("=") || !seen.insert(name.clone()) { return false }
+        if !required.contains(name) && !optional.contains(name) { return false }
+    }
+    for key in required {
+        if !seen.contains(key) { return false }
+    }
+    true
+}
+
+priv fn observe_lint() -> bool needs { EnvironmentNames } {
+    let bytes = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut bytes)
+    if size == 0 || size > bytes.len() || bytes[size-1] != 10 { return false }
+    let .Ok(text) = try std.bytes.to_str(bytes[..size]) else { return false }
+    lint_environment(text)
+}
+
+// Require a missing final component under a real canonical directory.
+// ENOENT from a missing parent or a dangling symlink cannot prove absence.
+priv fn absent_root(path: str) -> bool needs { std.sys.Fs } {
+    if !path.starts_with("/") || path != std.path.normalize(path) || path.ends_with("/") { return false }
+    for c in path.chars() { if c < 32 || c == 127 { return false } }
+    let .Ok(parent) = try std.path.parent(path) else { return false }
+    let .Ok(actual) = try std.sys.Fs.resolve(parent) else { return false }
+    if actual != parent { return false }
+    let .Ok(info) = try std.sys.Fs.lstat(parent) else { return false }
+    if !(info.kind is .Dir) { return false }
+    match try std.sys.Fs.lstat(path) {
+        .Err(e) => e.kind is .NotFound,
+        .Ok(_) => false,
+    }
+}
+
+fn lint_paths() -> Option<discovery.Roots> needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    if !observe_lint() { return .None }
+    let .Ok(.Some(telemetry)) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    if telemetry != "0" && telemetry != "false" { return .None }
+    for name in ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
+        let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
+        if !absent_root(path) { return .None }
+    }
+    discovery.roots()
+}
+
+test "lint requires an unambiguous complete installation profile" {
+    let names = "LANDO_USER_CONF_ROOT\nLANDO_USER_DATA_ROOT\nLANDO_USER_CACHE_ROOT\nLANDO_SYSTEM_PLUGIN_ROOT\nLANDO_CONFIG__TELEMETRY__ENABLED\n"
+    assert lint_environment(names)
+    assert !lint_environment("")
+    assert !lint_environment(names.replace("LANDO_USER_DATA_ROOT\n", ""))
+    for extra in ["LANDO_USER_CACHE_ROOT", "HTTP_PROXY", "LANDO_CONFIG__DISABLE_PLUGINS", "UNKNOWN"] {
+        assert !lint_environment("$names$extra\n")
+    }
+}
