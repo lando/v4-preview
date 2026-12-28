@@ -112,7 +112,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `app:storage:list` | `storage:list` | `app` | Read-only inventory of planned stores, reset eligibility, and unused volumes (§6.15); MCP default-allowed. |
 | `app:storage:prune` | `storage:prune` | `app` | Remove approved unused volumes and their listed leftover containers (§6.15). Prompts unless `--yes` or repeatable `--approve <token>` supplies consent. If any token matches no candidate, report it in `unmatchedApprovals` and exit 1, preserving the results for matching candidates. |
 | `app:storage:reset` | `storage:reset` | `app` | Delete selected volumes and run one selected start (§6.5.2, §6.15); required repeatable `-s`/`--service`, repeatable `--path`, confirmation unless `--yes`. |
-| `app:trust` | `trust` | `plugins` | Approve project host access (§7.9) and return each approved item as `items`; `--revoke` removes the approval and returns none |
+| `app:trust` | `trust` | `plugins` | Approve project host access (§7.9) and return the approved `items`. Use `revoke` or `--revoke` to remove approvals for this project. Native CLI `list` returns the distinct sorted saved project `roots` without loading any of them |
 | `app:worktree:create` | `worktree:create` | `app` | Create or adopt (`--adopt`) a git worktree as an isolated Lando app with managed `.lando.local.yml`, optional `--seed-data` / `--from-checkpoint`, and optional `--start` / `--profile` (§24.8) |
 | `app:worktree:destroy` | `worktree:destroy` | `app` | Destroy a worktree's Lando app and optionally remove the git worktree (`--remove-git-worktree`, refusing dirty/unmerged trees without `--force` and always refusing the main checkout, §24.8) |
 | `app:worktree:list` | `worktree:list` | `app` | List repository git worktrees paired with Lando app identity, status, routes, and connections (§24.8); MCP default-allowed |
@@ -163,7 +163,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `meta:recipes:validate` | none | `plugins` (app plugin discovery off) | Validate a recipe and lint candidates prepared with default and alternative answers (§8.8.7) |
 | `meta:templates:describe` | `templates:describe` | `plugins` | Print a template's questions, steps, environments, and consent items (§23.2) |
 | `meta:templates:list` | `templates`, `templates:list` | `plugins` | List bundled, plugin, and reviewed-index templates |
-| `meta:templates:trust` | `templates:trust` | `minimal` | List and revoke (`--revoke <id-or-prefix>`, `--revoke-all`) saved files-only source-trust receipts; native CLI only (§23.11) |
+| `meta:templates:trust` | `templates:trust` | `minimal` | List saved files-only source approvals with `list` or no arguments. Remove one with `revoke <id-or-prefix>` or `--revoke <id-or-prefix>`, or all with `--revoke-all`. Native CLI only (§23.11) |
 | `meta:templates:validate` | `templates:validate` | `plugins` | Resolve, compile, and plan a template read-only |
 | `meta:setup` | `setup` | `provider` | Configure provider, CA, router, shell integration and per-user Git excludes; `--dry-run` reports the planned host changes and needed credentials without changing anything (§10.8) |
 | `meta:completion` | `completion` | `none` | Print the completion script for a shell (§8.4.3) |
