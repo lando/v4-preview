@@ -30,3 +30,16 @@ test "provider label does not override the listing engine" {
     assert rows[0].labels.get("dev.lando.provider")? == "docker"
     assert rows[0].status == "unknown"
 }
+
+test "FFI length is checked before slicing" {
+    assert decode_body("[]", 2, .InvalidJson)? == "[]"
+    assert (try decode_body("[]", 3, .InvalidJson)) == .Err(Failure.InvalidLength)
+    assert (try decode_body("", std.u64.MAX, .InvalidInfo)) == .Err(Failure.InvalidLength)
+}
+
+test "invalid cancellation descriptor fails before connecting" {
+    let engine = Engine { backend: .Docker, socket: "/unused", cancel_fd: 2147483647 }
+    provide { Transport } {
+        assert (try info(engine)) == .Err(Failure.CancelError)
+    }
+}

@@ -28,16 +28,16 @@ priv struct Diagnostic {
     providerId: str
     operation: str
     message: str
-    remediation: str = "Check the engine and its Unix socket."
+    remediation: str
 }
 
 fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure) -> str {
     let name = provider.id(backend)
     let tag = match error {
-        .InvalidJson | .InvalidList | .TooLarge => "ProviderInternalError",
+        .Unavailable | .Timeout | .Http(_) => "ProviderUnavailableError",
         .InvalidInfo => "ProviderCapabilityError",
         .Cancelled => "Cancelled",
-        _ => "ProviderUnavailableError",
+        _ => "ProviderInternalError",
     }
     let message = match error {
         .InvalidJson => "provider-$name API returned invalid JSON.",
@@ -47,12 +47,21 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
             else if backend == .Docker { "Docker info failed with HTTP $code." }
             else { "Podman API info request failed with HTTP $code." },
         .Cancelled => "Request cancelled.",
+        .CancelError => "Cannot monitor the cancellation descriptor.",
+        .InvalidRequest => "Invalid or oversized engine socket path or request target.",
+        .InvalidLength => "Engine transport reported an invalid response length.",
         .TooLarge => "Engine response exceeded 4 MiB.",
         .Timeout => "Engine request timed out.",
         .Unavailable => "Engine request failed.",
     }
+    let remediation = match error {
+        .CancelError => "Provide an open cancellation pipe or disable cancellation.",
+        .InvalidRequest => "Check the local socket path and shorten the app filter.",
+        .InvalidLength => "Check the provider transport implementation.",
+        _ => "Check the engine and its Unix socket.",
+    }
     std.json.encode(Diagnostic {
-        _tag: tag, providerId: name, operation: if operation == "info" { "capabilities" } else { "list" }, message,
+        _tag: tag, providerId: name, operation: if operation == "info" { "capabilities" } else { "list" }, message, remediation,
     })
 }
 

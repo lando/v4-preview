@@ -11,7 +11,7 @@ provider [--cancel-stdin] docker|podman|lando /absolute/socket info
 provider [--cancel-stdin] docker|podman|lando /absolute/socket list [APP]
 ```
 
-This probe is a contract harness, not a Lando CLI command. It emits one JSON document, showing only the version for info and clearing labels for list. It does expose app and service identities and paths. It writes diagnostics to stderr and exits 1 for failures, 2 for usage and 130 on cancellation. With `--cancel-stdin`, data or EOF on stdin cancels the transfer.
+This probe is a contract harness, not a Lando CLI command. It emits one JSON document, showing only the version for info and clearing labels for list. It does expose app and service identities and paths. It writes diagnostics to stderr and exits 1 for failures, 2 for usage and 130 on cancellation. With `--cancel-stdin`, supply a read-only pipe. Data or EOF cancels the transfer. A missing pipe or invalid descriptor is a provider error.
 
 ## Integration
 
@@ -24,7 +24,7 @@ Add `native/provider/lib` as a member of the consuming Blood 0.0.26 workspace. T
 
 ## Coverage boundary
 
-The 3 Blood tests include exact discovery JSON from the TypeScript orphan fixture. The 8 executable tests use only disposable Unix peers, including a synthetic create/run/pause/resume/exit/remove observation sequence. Those state changes are fixture inputs. No test creates or controls a real container.
+The 5 Blood tests include exact discovery JSON from the TypeScript orphan fixture. The 10 executable tests use only disposable Unix peers, including a synthetic create/run/pause/resume/exit/remove observation sequence. Those state changes are fixture inputs. No test creates or controls a real container.
 
 This is part of one of 64 runtime operations (35 required, 29 optional) in `sdk/src/services/provider.ts`. **Zero complete SDK operations**. Info is below that interface. Of the 12 live provider matrix cells, 0 are exercised. Only the Linux x86-64 synthetic path was tested. Other architectures, macOS, Windows and other hosts are unverified.
 

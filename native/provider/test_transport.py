@@ -1,5 +1,6 @@
 """Drive the release executable against a single-use synthetic Unix HTTP peer."""
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -131,6 +132,38 @@ class Transport(unittest.TestCase):
                                (["other", path, "list"], 2)]:
                 p = subprocess.run([PROBE, *args], input=b"", capture_output=True, timeout=2)
                 self.assertEqual((p.returncode, p.stdout), (code, b""))
+            server.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                server.accept()
+
+    def test_invalid_cancel_descriptor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "engine.sock")
+            p = subprocess.run([PROBE, "--cancel-stdin", "docker", path, "info"],
+                               preexec_fn=lambda: os.close(0), stdin=subprocess.PIPE,
+                               capture_output=True, timeout=2)
+            self.assertEqual((p.returncode, p.stdout), (1, b""))
+            error = json.loads(p.stderr)
+            self.assertEqual(error["_tag"], "ProviderInternalError")
+            self.assertEqual(error["message"], "Cannot monitor the cancellation descriptor.")
+
+    def test_encoded_target_limit(self):
+        prefix = "/v1.43" + LIST.replace("lando.app", "lando.app%3D")
+        room = 8191 - len("http://localhost") - len(prefix)
+        app = "x" * room
+        route = prefix.replace("%3D", "%3D" + app)
+        self.assertEqual(self.response(["docker", "list", app], route, b"[]"), [])
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as server:
+            path = str(Path(directory) / "engine.sock")
+            server.bind(path)
+            server.listen()
+            for name in (app + "x", "PRIVATE" + "é" * (room // 6)):
+                p = subprocess.run([PROBE, "docker", path, "list", name], capture_output=True, timeout=2)
+                self.assertEqual((p.returncode, p.stdout), (1, b""))
+                self.assertNotIn(b"PRIVATE", p.stderr)
+                error = json.loads(p.stderr)
+                self.assertEqual(error["_tag"], "ProviderInternalError")
+                self.assertEqual(error["message"], "Invalid or oversized engine socket path or request target.")
             server.setblocking(False)
             with self.assertRaises(BlockingIOError):
                 server.accept()

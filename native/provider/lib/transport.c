@@ -1,8 +1,10 @@
 #include <curl/curl.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 
 struct response {
@@ -23,35 +25,49 @@ static size_t receive(char *data, size_t size, size_t count, void *ctx) {
     return n;
 }
 
-static int cancelled(int fd) {
-    if (fd < 0) return 0;
+// Values below HTTP status codes are shared with provider.read.
+enum {
+    TRANSPORT_ERROR = 0, CANCELLED = 1, TOO_LARGE = 2,
+    TIMEOUT = 3, CANCEL_ERROR = 4, INVALID_REQUEST = 5
+};
+
+static int cancellation_status(int fd) {
+    if (fd == -1) return 0;
     struct pollfd stop = {.fd = fd, .events = POLLIN};
     int ready;
     do {
         ready = poll(&stop, 1, 0);
     } while (ready < 0 && errno == EINTR);
-    return ready != 0;
+    if (ready < 0 || (stop.revents & (POLLNVAL | POLLERR))) return CANCEL_ERROR;
+    return (stop.revents & (POLLIN | POLLHUP)) ? CANCELLED : 0;
 }
 
-// Only synchronous borrows. Return HTTP status, or 0 transport, 1 cancelled,
-// 2 oversized, 3 timeout. The caller never decodes a partial response.
+// Only synchronous borrows. The caller never decodes a partial response.
 uint64_t lando_provider_get(const uint8_t *path, size_t plen,
                             const uint8_t *target, size_t tlen, int32_t cancel,
                             uint8_t *out, size_t capacity, uint64_t *length, size_t slots) {
     char socket[sizeof(((struct sockaddr_un *)0)->sun_path)] = {0};
     char url[8192] = "http://localhost";
     size_t base = strlen(url);
-    if (slots != 1 || !plen || plen >= sizeof(socket) || path[0] != '/' ||
+    if (slots != 1) return TRANSPORT_ERROR;
+    if (!plen || plen >= sizeof(socket) || path[0] != '/' ||
         memchr(path, 0, plen) || !tlen || tlen >= sizeof(url) - base ||
-        target[0] != '/' || memchr(target, 0, tlen)) return 0;
+        target[0] != '/' || memchr(target, 0, tlen)) return INVALID_REQUEST;
     memcpy(socket, path, plen);
     memcpy(url + base, target, tlen);
-    if (cancelled(cancel)) return 1;
+    // Blood replaces a closed stdin with /dev/null, which also polls readable.
+    if (cancel != -1) {
+        struct stat st;
+        int flags = fcntl(cancel, F_GETFL);
+        if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY ||
+            fstat(cancel, &st) != 0 || !S_ISFIFO(st.st_mode)) return CANCEL_ERROR;
+    }
+    long status = cancellation_status(cancel);
+    if (status) return status;
 
     struct response body = {.bytes = out, .capacity = capacity};
     CURL *easy = curl_easy_init();
     CURLM *multi = curl_multi_init();
-    long status = 0;
     int attached = 0;
     if (!easy || !multi) goto done;
 #define SET(key, value) if (curl_easy_setopt(easy, CURLOPT_##key, value) != CURLE_OK) goto done
@@ -71,16 +87,14 @@ uint64_t lando_provider_get(const uint8_t *path, size_t plen,
         if (!active) break;
         struct curl_waitfd fd = {.fd = cancel, .events = CURL_WAIT_POLLIN};
         if (curl_multi_poll(multi, &fd, cancel >= 0, 5000, NULL) != CURLM_OK) goto done;
-        if (cancelled(cancel)) {
-            status = 1;
-            goto done;
-        }
+        status = cancellation_status(cancel);
+        if (status) goto done;
     }
     int remaining;
     CURLMsg *msg = curl_multi_info_read(multi, &remaining);
     if (!msg || msg->msg != CURLMSG_DONE) goto done;
-    if (body.overflow) status = 2;
-    else if (msg->data.result == CURLE_OPERATION_TIMEDOUT) status = 3;
+    if (body.overflow) status = TOO_LARGE;
+    else if (msg->data.result == CURLE_OPERATION_TIMEDOUT) status = TIMEOUT;
     else if (msg->data.result == CURLE_OK) {
         curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
         *length = body.used;
