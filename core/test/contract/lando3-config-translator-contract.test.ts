@@ -139,8 +139,7 @@ test("uses options changed by the conversion to find tooling in init variants", 
   ]);
   expect(local).not.toHaveProperty("events");
   expect(local).not.toHaveProperty("tooling");
-  // The event runs a command in the PHP service, which finds the project's own by name.
-  expect(local).toHaveProperty("services", { appserver: { environment: { PATH: expect.any(String) } } });
+  expect(local).not.toHaveProperty("services");
 });
 
 test("counts tooling in a variant that needs environment input", async () => {
@@ -162,7 +161,6 @@ test("counts tooling in a variant that needs environment input", async () => {
     [{ layerId: "canonical", fragment }],
   );
   expect(result.outputs[0]?.fragment).toEqual({
-    services: { appserver: { environment: { PATH: expect.any(String) } } },
     variants: [
       {
         when: '{{ eq(env.ENABLE_PERSONAL_TOOL, "yes") }}',
@@ -1609,7 +1607,7 @@ test.each([
   expect(diagnostics.filter(({ kind }) => kind === "rewritten")).toHaveLength(config === "" ? 0 : 1);
 });
 
-test("a later MEAN file adds only the PATH its command needs to an app already converted", async () => {
+test("a later MEAN file adds its command without changing the service environment", async () => {
   // As lando init writes it: the app listens on the recipe's own port.
   const lower = [
     {
@@ -1620,10 +1618,7 @@ test("a later MEAN file adds only the PATH its command needs to an app already c
   for (const recipe of ["", "recipe: mean\n"]) {
     const { diagnostics, outputs } = await convertOverlay(`${recipe}config: {command: npm run dev}\n`, lower);
     expect(outputs[0]?.fragment).toHaveProperty("services", {
-      api: {
-        command: "npm run dev",
-        environment: { PATH: expect.stringContaining("/app/node_modules/.bin") },
-      },
+      api: { command: "npm run dev" },
     });
     expect(diagnostics.filter(({ message }) => message.startsWith("Kept "))).toEqual([]);
   }
@@ -2086,7 +2081,6 @@ const convertSelected = async (
 };
 
 const NAMED = "recipe: drupal11\n";
-// In appserver, it would need the PATH Lando 3 ran commands with.
 const TASK = { tooling: { hi: { service: "database", cmd: "echo hi" } } };
 const EXTRA = { services: { extra: { type: "node:24" } } };
 // The recipe's composer task sets cmds, which has to go for this cmd to run.

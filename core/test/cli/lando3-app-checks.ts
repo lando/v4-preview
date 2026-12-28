@@ -900,16 +900,7 @@ export const checkApp = async (
                 // Over a file already converted, nothing says that this Mailpit was MailHog.
                 !/^services\.hog\.(?:image|command|entrypoint)$/u.test(path) &&
                 // Tasks read the URL of the web server that a note says stays or goes.
-                !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)) &&
-                // A step that a file dropped, with a note, needs no PATH.
-                !(
-                  path.includes(".environment") &&
-                  values.includes('"/app/') &&
-                  notes.some((note) => note.includes("brackets no tooling task"))
-                ) &&
-                // Where nothing runs a command, a PATH too many changes nothing.
-                !(path.endsWith(".environment.PATH") && values.endsWith("instead of undefined")) &&
-                !/^\{"PATH":"[^"]*"\} instead of undefined$/u.test(values),
+                !(notes.some((note) => note.includes("services.appserver-nginx")) && isSameUrl(values)),
             )
             .map((difference) => `file by file: ${difference.join(": ")}`),
         );

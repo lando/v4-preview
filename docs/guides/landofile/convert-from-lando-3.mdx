@@ -112,8 +112,6 @@ services:
     build:
       prepare:
         - run: "composer install" # also runs in CI
-    environment:
-      PATH: /app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin
 
 tooling:
   refresh:
@@ -124,7 +122,7 @@ tooling:
       vendor/bin/drush cache:rebuild
 ```
 
-Settings that conversion adds go next to yours. Here `allowOverride` and `wrapper` keep what Lando 3 did for every PHP service and task, and `PATH` what it did where your tasks, events, or commands run. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
+Settings that conversion adds go next to yours. Here `allowOverride` and `wrapper` keep what Lando 3 did for the PHP service and task. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
 
 Two kinds of comments need a look before you delete the backups:
 
@@ -182,8 +180,8 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | --- | --- |
 | `ports` on a recipe's `database` | Database apps on your computer can still connect |
 | `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
+| `PATH` on PHP and Node.js services with a custom image or Dockerfile build | Project directories still come first, without Lando 3's `/helpers`. An authored `path:` or `PATH` takes precedence |
 | `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
-| `PATH` on PHP and Node.js services your tasks, events, `command`, or build steps run in | Commands your project installs, such as `phpunit` or `gulp`, still run there by name |
 | `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 sent traffic to port 80 when your file named none. Written when something reaches the service. See [Service ports](#service-ports) |
 | `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
 | `lando php`, and `lando yarn` for `mean` | Tasks the Lando 4 recipe leaves out |
@@ -553,10 +551,10 @@ A converted app starts on Lando 4's terms in a few places. Most need nothing fro
 | --- | --- |
 | `lando db-import` and `lando db-export` | `lando db:import` and `lando db:export`. No event runs around them, so commands from `pre-db-import` and the like are `dropped`; put them in a tooling task |
 | `lando mysql` logged in as `root` | It logs in as the app's user |
+| On stock PHP and Node.js, project directories came first on `PATH` | Image commands such as `composer`, `wp`, and `npm` win. Project commands are still on `PATH`; use the executable's path to select the project's copy when names collide |
 | An app's `http://` address served pages | It redirects to `https://` |
 | `lando drush` in a `backdrop` app | Gone. Use `lando bee` |
 | A web root with no index file listed its files | It returns an error |
-| `lando ssh` found commands from `vendor/bin` and `node_modules/.bin` by name | Type the path, such as `vendor/bin/phpunit`, unless the converted service has a `PATH` |
 | `php.ini` hid PHP's deprecation notices | They show in a plain PHP app. Set [`ini.error_reporting`](../services/php-settings.mdx) to hide them |
 | `php.ini` threw away mail from PHP | Lando 4 leaves mail to your app. Add a [mail catcher](../services/mailpit.mdx) to read it |
 

@@ -48,9 +48,9 @@ const ignoredByBuilder = (type: string, key: string): boolean =>
   READ_BY[key]?.includes(catalogTypeId(type.split(":")[0] ?? type)) === false;
 
 const SYSTEM_PATH = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
-/** The PATH each builder set. An authored `path` replaced its entries by position. */
+/** Builder PATH defaults, omitting PHP's final `/helpers` entry, which Lando 4 no longer mounts. */
 export const LANDO3_PATH: Readonly<Record<string, readonly string[]>> = {
-  php: ["/app/vendor/bin", "/app/bin", ...SYSTEM_PATH, "/var/www/.composer/vendor/bin", "/helpers"],
+  php: ["/app/vendor/bin", "/app/bin", ...SYSTEM_PATH, "/var/www/.composer/vendor/bin"],
   node: ["/app/node_modules/.bin", "/var/www/.npm-global/bin", ...SYSTEM_PATH],
   python: ["/var/www/.local/bin", ...SYSTEM_PATH],
   ruby: [...SYSTEM_PATH.slice(0, 2), "/usr/local/bundle/bin", ...SYSTEM_PATH.slice(2)],

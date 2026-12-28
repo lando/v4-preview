@@ -75,7 +75,7 @@ export interface EventLoweringInput {
 }
 
 /** Where Lando 3 ran a command that names no service. */
-export const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
+const defaultEventService = ({ services, primary, recipeServices }: EventLoweringInput): string => {
   const authored = hasPlainObjectPrototype(services)
     ? Object.entries(services).filter((entry): entry is [string, Record<string, unknown>] =>
         hasPlainObjectPrototype(entry[1]),

@@ -249,10 +249,6 @@ interface Fixture {
 
 /** An app's own PHP settings file decides, so Lando 3's settings are not written over it. */
 const OWN_PHP_INI = { configFiles: { php: "conf/php.ini" }, environment: { PHP_MEMORY_LIMIT: "1G" } };
-const PHP_PATH =
-  "/app/vendor/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin";
-const NODE_PATH =
-  "/app/node_modules/.bin:/var/www/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 const NODE_WORKER = { type: "node:24" };
 const D11 = 'recipe: drupal11\nconfig: {webroot: web, php: "8.3"}\n';
 // The databases Lando 3 ran, for the recipes with no option for one.
@@ -473,8 +469,6 @@ services: {chrome: {overrides: {environment: {FOO: bar}}}}
 `,
     },
     authored: ({ testing }) => [
-      // Unlike the event it serves, this stays when testing goes.
-      { services: { appserver: { environment: { PATH: PHP_PATH } } } },
       when(testing === true, {
         tooling: { phpunit: { description: "Mine" } },
         events: { "post-phpunit": [{ cmd: "echo done" }] },
@@ -700,27 +694,6 @@ const lando3Defaults = (name: string, app: Mapping): Mapping => {
   };
 };
 
-/** The PATH of each service the app's own tasks, events, hooks and command run in. */
-const commandPaths = (app: Mapping, authored: readonly Mapping[]): Mapping => {
-  const own = JSON.stringify(authored.map(({ tooling, events }) => [tooling, events]));
-  const services = Object.entries(mapping(app.services)).flatMap(([name, value]) => {
-    const { type } = mapping(value);
-    const path = /^php\b/u.test(String(type))
-      ? PHP_PATH
-      : /^node\b/u.test(String(type))
-        ? NODE_PATH
-        : undefined;
-    const runs =
-      own.includes(`"service":"${name}"`) ||
-      authored.some((entry) => {
-        const { build, command } = mapping(mapping(entry.services)[name]);
-        return build !== undefined || command !== undefined;
-      });
-    return path !== undefined && runs ? [[name, { environment: { PATH: path } }]] : [];
-  });
-  return { services: Object.fromEntries(services) };
-};
-
 /** Change every option in the converted files and compare the loaded app with the recipe plus hand-written settings. */
 const expectFollowsOptions = async (
   outputs: readonly ConfigTranslateOutput[],
@@ -751,9 +724,7 @@ const expectFollowsOptions = async (
     const services = appserver === undefined ? others : { ...others, appserver: existing };
     const base = { name: "app", ...selected, services, recipe: generated.provenance };
     const settings = authored(options);
-    const whole = mergeLandofiles([base, ...settings]);
-    const paths = commandPaths(mapping(whole), settings);
-    const expected = mergeLandofiles([base, lando3Defaults(named, base), paths, ...settings]);
+    const expected = mergeLandofiles([base, lando3Defaults(named, base), ...settings]);
     expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
       changed,
       app: await load({ ".lando.yml": Result.getOrThrow(emitConverted(expected)) }),
@@ -840,8 +811,6 @@ events: {post-phpunit: [echo done]}
 services: {chrome: {overrides: {environment: {FOO: bar}}}}
 `,
     authored: ({ testing }) => [
-      // Unlike the event it serves, this stays when testing goes.
-      { services: { appserver: { environment: { PATH: PHP_PATH } } } },
       when(testing === true, {
         tooling: { phpunit: { description: "Mine" } },
         events: { "post-phpunit": [{ cmd: "echo done" }] },

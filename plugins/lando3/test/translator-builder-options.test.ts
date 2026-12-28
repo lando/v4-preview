@@ -134,6 +134,36 @@ services:
     });
   });
 
+  test("replaces PHP PATH entries by position without adding the retired helpers directory", async () => {
+    const { web } = await translate('services: {web: {type: "php:8.3", image: acme/php:1, path: [/my/bin]}}');
+    expect(web).toMatchObject({
+      environment: {
+        PATH: "/my/bin:/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/var/www/.composer/vendor/bin",
+      },
+    });
+  });
+
+  const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+  const phpPath = `/app/vendor/bin:/app/bin:${systemPath}:/var/www/.composer/vendor/bin`;
+  const nodePath = `/app/node_modules/.bin:/var/www/.npm-global/bin:${systemPath}`;
+
+  test.each([
+    ['type: "php:8.3", image: acme/php:1', phpPath],
+    ['type: "node:22", overrides: {image: acme/node:1}', nodePath],
+    ['type: "php:8.3", overrides: {build: ./php}', phpPath],
+    ['type: "node:22", overrides: {build: ./node}', nodePath],
+  ])("preserves the legacy project PATH for %s without any tooling", async (config, path) => {
+    const { web } = await translate(`services: {web: {${config}}}`);
+    expect(web).toMatchObject({ environment: { PATH: path } });
+  });
+
+  test("preserves an authored PATH instead of setting the custom image default", async () => {
+    const { web } = await translate(
+      'services: {web: {type: "php:8.3", overrides: {image: acme/php:1, environment: {PATH: /my/bin}}}}',
+    );
+    expect(web).toMatchObject({ environment: { PATH: "/my/bin" } });
+  });
+
   test.each([
     ["scripts: [boot.sh]", "scripts", "every time the container started"],
     ["dataHome: shared_home", "dataHome", "/var/www"],
