@@ -73,3 +73,15 @@ assert len(redacted) == len(reference)
 for index, (actual, wanted) in enumerate(zip(redacted, reference)):
     assert actual == wanted, f"redaction mismatch at case {index}"
 print(f"Matched {len(reference)} SDK redaction cases byte for byte")
+
+Path("tasks.ts").write_bytes(Path(__file__).with_name("tasks.ts").read_bytes())
+scenarios = json.loads(subprocess.check_output(
+    ["bun", "--no-install", "tasks.ts", repo], env={"PATH": os.environ["PATH"], "HOME": os.getcwd()}))
+snapshot = subprocess.run([binary, "task-snapshot"], capture_output=True, check=True, env={}, timeout=5)
+assert not snapshot.stderr
+actual = [json.loads(line) for line in snapshot.stdout.splitlines()]
+expected = [[line, frame] for case in scenarios for line, frame in zip(case["plain"], case["frames"], strict=True)]
+assert len(actual) == len(expected) == 14
+for index, (observed, wanted) in enumerate(zip(actual, expected)):
+    assert observed == wanted, (index, observed, wanted)
+print("Matched 14 plain deltas and 14 task frames against the SDK and renderer-lando")

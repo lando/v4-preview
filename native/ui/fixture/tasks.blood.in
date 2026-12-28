@@ -1,0 +1,51 @@
+namespace probe
+
+priv fn scenario(number: u64) -> Vec<ui.TaskEvent> {
+    let children: Vec<ui.TaskSpec> = [ui.TaskSpec { id: "web", label: "Web" }]
+    if number != 2 { children.push(ui.TaskSpec { id: "db", label: "DB" }) }
+    let events: Vec<ui.TaskEvent> = [
+        .Open { label: "Build", children }, .Start { index: 0, label: "Web" },
+    ]
+    if number == 0 {
+        events.push(.Detail { index: 0, channel: .Stdout, line: "50%" })
+        events.push(.Complete { index: 0, kind: .Done, summary: .Some("Ready"), duration: .Some(1250) })
+        events.push(.Start { index: 1, label: "DB" })
+        events.push(.Fail { index: 1, summary: .Some("Offline"), exit_code: .Some(2),
+            duration: .Some(40), remediation: .Some("Retry") })
+        events.push(.Close { outcome: .Failure, summary: .None, succeeded: 1, failed: 1, duration: .Some(1300) })
+    } else if number == 1 {
+        events.push(.Close { outcome: .Interrupted, summary: .None, succeeded: 0, failed: 0, duration: .Some(100) })
+    } else {
+        events.push(.Complete { index: 0, kind: .Cached, summary: .None, duration: .Some(2) })
+        events.push(.Close { outcome: .Success, summary: .None, succeeded: 1, failed: 0, duration: .Some(5) })
+    }
+    events
+}
+
+priv fn play_tasks(snapshot: bool) needs { std.sys.Stdio } fails { ui.TaskError, std.sys.IoError } {
+    let tty = std.sys.Stdio.is_tty(2)
+    for number in 0..3 {
+        let display = ui.task_display()
+        let painter = ui.task_painter(80, 24)
+        for event in scenario(number) {
+            let plain = display.consume(event)?
+            if snapshot {
+                let line = "[${std.json.encode(plain)},${std.json.encode(display.frame(0))}]\n"
+                std.sys.Stdio.write_out_no_sigpipe(line)?
+            } else {
+                let next = if tty { painter.paint(display, 0)? } else { plain }
+                if !next.is_empty() { std.sys.Stdio.write_err_bytes_no_sigpipe(next)? }
+            }
+        }
+    }
+}
+
+fn task_probe(snapshot: bool) -> u8 needs { std.sys.Stdio } {
+    try {
+        play_tasks(snapshot)?
+        0u8
+    } catch {
+        std.sys.IoError { kind: .BrokenPipe, .. } => 141u8,
+        _ => 1u8,
+    }
+}

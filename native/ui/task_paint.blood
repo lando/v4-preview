@@ -1,0 +1,55 @@
+namespace ui
+
+// A caller-owned, fixed viewport starting on a fresh line. Only consume
+// another patch after the previous one was written in full.
+pub struct TaskPainter {
+    priv columns: u64,
+    priv rows: u64,
+    priv previous: Vec<str> = [],
+    priv finished: bool = false,
+}
+
+pub fn task_painter(columns: u64, rows: u64) -> TaskPainter {
+    TaskPainter { columns, rows }
+}
+
+// Keep the cursor at column zero immediately below the painted block. Require
+// a spare row and column so a terminal cannot scroll or wrap within a patch.
+pub fn TaskPainter.paint(mut p: TaskPainter, d: TaskDisplay, tick: u64) -> str fails { TaskError } {
+    if p.finished || !d.opened { fail .InvalidEvent }
+    if !d.visible {
+        p.finished = d.done
+        return ""
+    }
+    let lines = d.frame(tick)
+    if lines.len() >= p.rows { fail .Viewport }
+    for line in lines {
+        if std.text.str_width(line) >= p.columns { fail .Viewport }
+    }
+    p.finished = d.done
+    repaint(mut p, lines)
+}
+
+// Clear an unfinished block before falling back to plain narration. Only
+// valid if the cursor and viewport are still owned and every write succeeded.
+pub fn TaskPainter.clear(mut p: TaskPainter) -> str {
+    if p.finished { return "" }
+    p.finished = true
+    repaint(mut p, [])
+}
+
+priv fn repaint(mut p: TaskPainter, move lines: Vec<str>) -> str {
+    let same = 0u64
+    while same < lines.len() && same < p.previous.len() && lines[same] == p.previous[same] { same += 1 }
+    let old = p.previous.len()
+    let out = ""
+    if old > same { out.push("\x1b[${old - same}A") }
+    for i in same..std.num.max(old, lines.len()) {
+        out.push("\r\x1b[2K")
+        if i < lines.len() { out.push(lines[i]) }
+        out.push("\r\n")
+    }
+    if old > lines.len() { out.push("\x1b[${old - lines.len()}A") }
+    p.previous = lines
+    out
+}

@@ -112,10 +112,51 @@ profile exceptions. Some public defaults and references are overmasked.
 Only pass known supported projections and withhold unsupported data.
 No host is bound to this API by default.
 
+## Task narration and fixed terminal frames
+
+Use one `ui.task_display()` per declared tree on a human narration route.
+Map child IDs to declaration indices in the host. Send `display.consume(event)?`
+an `Open` followed by `Start`, zero or more `Detail` events, and `Complete`
+or `Fail` per child. Concurrent children within this tree are fine. Supply
+`Close` with actual settled counts. Interrupted and failed trees may end
+early. Success requires every child to have finished successfully. Invalid
+transitions fail before changing the display. Limits are 128 children and
+4,096 UTF-8 bytes per input field.
+
+Only pass complete, already projected and redacted fields, including IDs,
+labels and remediation. The display escapes terminal controls. It has no
+live redactor. Withhold arbitrary logs, partial tokens and unsupported input.
+If using the bounded channel above, wait for successful finish before
+considering any output for display. Never split sensitive text into events.
+
+- For plain output, write the returned delta to the narration channel as is.
+  It includes newlines. Send `Elapsed { ms }` from a monotonic clock measured
+  from Open at 1,000 ms. Fast cached or skipped work can stay silent.
+  `Release` flushes an open tree before a notice or early scope exit.
+- For a monochrome TTY, discard plain deltas and call
+  `painter.paint(display, tick)?` after each event or animation tick. Create
+  one `ui.task_painter(columns, rows)` per tree. Tick zero selects the dot,
+  positive ticks cycle the spinner for all running rows. Only the newest
+  four detail lines appear per running task. `display.frame(tick)` returns
+  the logical rows even while quiet narration holds back painting.
+- Require an exclusively owned fixed viewport on a cursor-capable terminal,
+  starting on a fresh line. Reserve a spare column and row. The host must
+  gate on renderer, TTY and terminal capabilities. On `Viewport`, write
+  `painter.clear()` only if the cursor and geometry are still known, then
+  fall back to plain narration. Never mix other writes into a live block.
+  Stop after a short or failed write. Patches assume full, ordered delivery.
+  Cancellation of blocked writes and resize recovery are unsupported.
+  Use the existing one-shot committer separately for the final document.
+
+This model covers one fixed tree without restarts, dynamic children,
+nested upkeep, expanded tails, wrapping, colored typography or prompt
+input. The host supplies timing and owns signal handling and exit status.
+The fixture writes synthetic events directly to stderr and reads no input.
+
 ## Verification and size
 
 Run `./test.sh` on Linux x86-64 with Blood 0.0.26, Clang 19, binutils,
-Bash, Python 3 and Bun 1.5.0 on PATH. It builds a temporary workspace
+Bash, Python 3.10+ and Bun 1.5.0 on PATH. It builds a temporary workspace
 offline. Only the test oracle uses Bun. The runner compares 320 routing
 decisions, 16 help layouts and an eight-block document against the checkout's
 TypeScript functions. With the repository dependencies installed, the
@@ -124,8 +165,10 @@ SDK and Effect 4.2.1. Those cover six sets of JSON, YAML and terminal frames,
 one event frame, nine message renderings and a structured log. A projected
 bug report has a fixed synthetic expectation. Another 69 comparisons exercise
 13 text inputs, six machine outputs and all 50 two-way splits of one synthetic
-ASCII channel against the SDK's complete stdout frame. If dependencies are absent,
-that SDK comparison prints SKIP. To run it with an isolated install, set
+ASCII channel against the SDK's complete stdout frame. The task oracle
+compares 14 plain deltas and 14 logical frames with LineNarration and
+renderTreeFrame. Native cursor patches have separate raw PTY snapshots.
+If dependencies are absent, the SDK comparisons print SKIP. To run it with an isolated install, set
 `UI_SDK_MODULES` to an absolute directory containing Effect 4.2.1 and semver
 7.8.6. The test stages the SDK source and disables Bun auto-install.
 
@@ -139,6 +182,14 @@ using `--release --opt z` linked only libc.
 | UI2 without the fixture's YAML calls | 354,712 |
 | UI2 with YAML | 420,248 |
 | UI3 with YAML and redaction | 453,016 |
+| UI4 with task rendering and fixtures | 473,496 |
+
+The task probe adds 20,480 bytes over UI3, including synthetic events.
+For comparison, the Linux x64 shared library in the lockfile-pinned
+`@opentui/core-linux-x64` 0.8.0 archive is 5,210,768 bytes. The existing
+build embeds one target library (see `scripts/build-opentui-native-stubs.ts`).
+OpenTUI also supports prompts and other features outside this slice. The
+size difference cannot predict full CLI savings.
 
 The UI3 increase of 32,768 bytes over UI2 includes synthetic test data. In a
 disposable build removing the two YAML lines in the machine probe saved
@@ -158,10 +209,10 @@ size or startup time of the integrated CLI.
   the default scalar style and up to 256 nested levels. It preserves integer
   tokens, including values beyond JavaScript's safe integer range. Inputs
   with different numeric lexemes or key ordering can differ from Bun.
-- Interactive coverage ends at gating and quiet interruption output. Prompt
+- Interactive coverage includes fixed monochrome task patches. Prompt
   delivery, leases, raw input, resize handling and cancellation of blocked
   writes remain open. No global quiet switch was found in the reference.
-- Keep the task tree, decorated rail and pretty TTY logger independently
+- Keep the decorated rail and pretty TTY logger independently
   buildable when ported. A plain-only build lacks cursor updates, keybindings,
   progress tails, rich links, terminal styling of summaries and pretty logs.
   A full distribution still needs all those behaviors.

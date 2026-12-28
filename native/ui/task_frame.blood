@@ -1,0 +1,116 @@
+namespace ui
+
+priv fn task_duration(ms: Option<u64>) -> str {
+    let .Some(value) = ms else { return "" }
+    if value < 1000 { return "  ${value}ms" }
+
+    // JS toFixed(1) rounds the binary seconds, so 1.15 rounds down and
+    // 1.25 rounds up. Multiplying by 10 in floating point can lose that
+    // distinction. Above one second the fraction fits in 52 binary places.
+    let seconds = value.to_f64() / 1000.0
+    let whole = seconds.to_u64()
+    let scale = 1u64 << 52
+    let fraction = ((seconds - whole.to_f64()) * scale.to_f64()).to_u64()
+    let tenths = (fraction * 10 + scale / 2) / scale
+    "  ${whole + tenths / 10}.${tenths % 10}s"
+}
+
+priv fn task_glyph(status: TaskStatus, tick: u64) -> str {
+    match status {
+        .Pending => "◌",
+        .Running => {
+            if tick == 0 { return "·" }
+            let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            frames[(tick - 1) % frames.len()].clone()
+        },
+        .Done | .Cached => "✓",
+        .Warn => "!",
+        .Info => "•",
+        .Skipped => "–",
+        .Failed => "✗",
+    }
+}
+
+priv fn task_footer(state: TaskDisplay, running: u64) -> str {
+    if !state.done { return "╰─ $running/${state.tasks.len()} running" }
+    let duration = task_duration(state.duration)
+    if state.failed > 0 {
+        let ok = if state.succeeded == 0 { "" } else { "${state.succeeded} ok · " }
+        return "╰─ $ok${state.failed} failed$duration"
+    }
+    let result = match state.outcome {
+        .Success => "done",
+        .Failure => "failed",
+        .Interrupted => "interrupted",
+    }
+    "╰─ $result$duration"
+}
+
+priv fn task_frame(state: TaskDisplay, tick: u64) -> Vec<str> {
+    let lines: Vec<str> = ["╭─ ${state.label.trim()}"]
+    let running = 0u64
+    for task in state.tasks {
+        if state.done && task.status == .Pending { continue }
+        let row = "│ ${task_glyph(task.status, tick)} ${task.label}"
+        match task.status {
+            .Pending => lines.push(row),
+            .Running => {
+                running += 1
+                lines.push(row)
+                for detail in task.details { lines.push("│   ${std.text.trim_start(detail)}") }
+            },
+            .Failed => {
+                if task.exit_code is .Some(code) { row.push(" (exit $code)") }
+                row.push(task_duration(task.duration))
+                lines.push(row)
+                if task.remediation is .Some(hint) { lines.push("│   ↳ $hint") }
+            },
+            _ => {
+                row.push(task_duration(task.duration))
+                lines.push(row)
+            },
+        }
+    }
+    lines.push(task_footer(state, running))
+    lines
+}
+
+test "quiet durations preserve JS rounding and roll over at ten tenths" {
+    assert task_duration(.None) == ""
+    assert task_duration(.Some(0)) == "  0ms"
+    assert task_duration(.Some(999)) == "  999ms"
+    assert task_duration(.Some(1000)) == "  1.0s"
+    assert task_duration(.Some(1150)) == "  1.1s"
+    assert task_duration(.Some(1250)) == "  1.3s"
+    assert task_duration(.Some(1950)) == "  1.9s"
+    assert task_duration(.Some(2950)) == "  3.0s"
+}
+
+test "quiet task markers distinguish completion outcomes and cycle spinner frames" {
+    assert task_glyph(.Pending, 0) == "◌"
+    assert task_glyph(.Running, 0) == "·"
+    assert task_glyph(.Running, 1) == "⠋"
+    assert task_glyph(.Running, 10) == "⠏"
+    assert task_glyph(.Running, 11) == "⠋"
+    assert task_glyph(.Warn, 1) == "!"
+    assert task_glyph(.Info, 1) == "•"
+    assert task_glyph(.Skipped, 1) == "–"
+    assert task_glyph(.Cached, 1) == task_glyph(.Done, 1)
+}
+
+test "logical rows normalize detail indentation and hide pending children after close" {
+    let state = TaskDisplay {
+        label: "  Check  ", opened: true,
+        tasks: [
+            TaskRow { id: "a", label: "First", status: .Running, details: ["   trace"] },
+            TaskRow { id: "b", label: "Second" },
+        ],
+    }
+    assert task_frame(state, 0) == ["╭─ Check", "│ · First", "│   trace", "│ ◌ Second", "╰─ 1/2 running"]
+    state.tasks[0].status = .Failed
+    state.tasks[0].exit_code = .Some(2)
+    state.tasks[0].remediation = .Some("Retry.")
+    state.failed = 1
+    state.done = true
+    assert task_frame(state, 0) == ["╭─ Check", "│ ✗ First (exit 2)", "│   ↳ Retry.", "╰─ 1 failed"]
+}

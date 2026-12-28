@@ -9,6 +9,7 @@ cp ./*.blood "$stage/ui/"
 cp fixture/main.blood.in "$stage/probe/main.blood"
 cp fixture/machine.blood.in "$stage/probe/machine.blood"
 cp fixture/redact.blood.in "$stage/probe/redact.blood"
+cp fixture/tasks.blood.in "$stage/probe/tasks.blood"
 cp fixture/minimal.blood.in "$stage/probe/minimal.blood"
 cd "$stage"
 echo 'Workspace { toolchain: "0.0.26", members: ["ui", "probe"] }' > workspace.blood
@@ -21,4 +22,5 @@ strip minimal ui-probe
 wc -c minimal ui-probe
 readelf -d ui-probe | grep NEEDED
 python3 "$root/fixture/snapshots.py" "$stage/ui-probe"
+python3 "$root/fixture/terminal.py" "$stage/ui-probe"
 python3 "$root/fixture/machine.py" "$stage/ui-probe"

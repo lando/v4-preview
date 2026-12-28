@@ -1,0 +1,243 @@
+namespace ui
+
+// One declared task tree. The host routes events to their tree and maps
+// stable child IDs to declaration indices before crossing this boundary.
+pub struct TaskSpec { pub id: str, pub label: str }
+
+@derive(Copy, Eq)
+pub enum TreeOutcome { Success, Failure, Interrupted }
+
+@derive(Copy, Eq)
+pub enum Completion { Done, Warn, Info, Cached, Skipped }
+
+pub enum TaskEvent {
+    Open { label: str, children: Vec<TaskSpec> },
+    Start { index: u64, label: str },
+    Detail { index: u64, channel: Channel, line: str },
+    Complete { index: u64, kind: Completion, summary: Option<str>, duration: Option<u64> },
+    Fail { index: u64, summary: Option<str>, duration: Option<u64>, exit_code: Option<i64>, remediation: Option<str> },
+    Close { outcome: TreeOutcome, summary: Option<str>, duration: Option<u64>, succeeded: u64, failed: u64 },
+    Elapsed { ms: u64 },
+    Release,
+}
+
+@derive(Copy, Eq, Show)
+pub enum TaskError { InvalidEvent, Limit, Viewport }
+
+@derive(Copy, Eq)
+priv enum TaskStatus { Pending, Running, Done, Warn, Info, Skipped, Cached, Failed }
+
+priv struct TaskRow {
+    id: str,
+    label: str,
+    status: TaskStatus = .Pending,
+    duration: Option<u64> = .None,
+    exit_code: Option<i64> = .None,
+    remediation: Option<str> = .None,
+    details: Vec<str> = [],
+}
+
+pub struct TaskDisplay {
+    priv label: str = "",
+    priv tasks: Vec<TaskRow> = [],
+    priv opened: bool = false,
+    priv done: bool = false,
+    priv outcome: TreeOutcome = .Success,
+    priv succeeded: u64 = 0,
+    priv failed: u64 = 0,
+    priv duration: Option<u64> = .None,
+    priv visible: bool = false,
+    priv held: str = "",
+}
+
+pub fn task_display() -> TaskDisplay { TaskDisplay {} }
+
+// Accept complete, previously redacted fields only. Escaping is for terminal
+// controls and cannot make arbitrary transcripts safe for incremental display.
+priv fn task_text(s: str) -> str fails { TaskError } {
+    if s.len() > 4096 { fail .Limit }
+    escape_diagnostic(s)
+}
+
+priv fn task_suffix(ms: Option<u64>) -> str {
+    let .Some(_) = ms else { return "" }
+    let duration = task_duration(ms)
+    " (${duration[2..duration.len()]})"
+}
+
+priv fn task_summary(mut row: TaskRow, summary: Option<str>) -> str fails { TaskError } {
+    let .Some(s) = summary else { return "" }
+    row.label = task_text(s)?
+    ": ${row.label}"
+}
+
+priv fn announce(mut d: TaskDisplay, line: str, release: bool) -> str {
+    d.held.push(line)
+    d.visible = d.visible || release
+    if !d.visible { return "" }
+    std.mem.replace(mut d.held, "")
+}
+
+priv fn active(d: TaskDisplay, index: u64) fails { TaskError } {
+    if index >= d.tasks.len() || d.tasks[index].status != .Running { fail .InvalidEvent }
+}
+
+// Returns only the newly released plain lines, with LF terminators.
+// Supply elapsed time from Open, or Release before another writer takes over.
+pub fn TaskDisplay.consume(mut d: TaskDisplay, event: TaskEvent) -> str fails { TaskError } {
+    if d.done || !d.opened && !(event is .Open { .. }) { fail .InvalidEvent }
+    match event {
+        .Open { label, children } => {
+            if d.opened { fail .InvalidEvent }
+            if children.len() > 128 { fail .Limit }
+            let tasks: Vec<TaskRow> = []
+            let ids = Set.new<str>()
+            for child in children {
+                let id = task_text(child.id)?
+                if id.is_empty() || ids.contains(id) { fail .InvalidEvent }
+                ids.insert(id.clone())
+                tasks.push(TaskRow { id, label: task_text(child.label)? })
+            }
+            d.label = task_text(label)?
+            d.tasks = tasks
+            d.opened = true
+            let noun = if children.len() == 1 { "step" } else { "steps" }
+            announce(mut d, "▼ ${d.label} (${children.len()} $noun)\n", false)
+        },
+        .Start { index, label } => {
+            if index >= d.tasks.len() || d.tasks[index].status != .Pending { fail .InvalidEvent }
+            let name = task_text(label)?
+            let line = "[${d.tasks[index].id}] start: $name\n"
+            d.tasks[index].label = name
+            d.tasks[index].status = .Running
+            announce(mut d, line, false)
+        },
+        .Detail { index, channel, line } => {
+            active(d, index)?
+            let prefix = if channel == .Stderr { "! " } else { "" }
+            let detail = "$prefix${task_text(line)?}"
+            let plain = "[${d.tasks[index].id}] $detail\n"
+            if d.tasks[index].details.len() == 4 { let _ = d.tasks[index].details.try_remove(0) }
+            d.tasks[index].details.push(detail)
+            announce(mut d, plain, true)
+        },
+        .Complete { index, kind, summary, duration } => {
+            active(d, index)?
+            let tail = task_summary(mut d.tasks[index], summary)?
+            let glyph = match kind { .Warn => "⚠", .Info => "•", _ => "✓" }
+            d.tasks[index].status = match kind {
+                .Done => .Done, .Warn => .Warn, .Info => .Info, .Skipped => .Skipped, .Cached => .Cached,
+            }
+            d.tasks[index].duration = duration
+            d.succeeded += 1
+            let plain = "[${d.tasks[index].id}] $glyph complete$tail${task_suffix(duration)}\n"
+            announce(mut d, plain, kind != .Cached && kind != .Skipped)
+        },
+        .Fail { index, summary, duration, exit_code, remediation } => {
+            active(d, index)?
+            let hint: Option<str> = match remediation { .Some(s) => Option.Some(task_text(s)?), .None => .None }
+            let tail = task_summary(mut d.tasks[index], summary)?
+            let exit = match exit_code { .Some(n) => " (exit $n)", .None => "" }
+            let id = d.tasks[index].id.clone()
+            let plain = "[$id] ✗ fail$tail$exit${task_suffix(duration)}\n"
+            if hint is .Some(s) { plain.push("[$id]   ↳ $s\n") }
+            d.failed += 1
+            d.tasks[index].status = .Failed
+            d.tasks[index].duration = duration
+            d.tasks[index].exit_code = exit_code
+            d.tasks[index].remediation = hint
+            announce(mut d, plain, true)
+        },
+        .Close { outcome, summary, duration, succeeded, failed } => {
+            if succeeded != d.succeeded || failed != d.failed { fail .InvalidEvent }
+            if outcome == .Success && (failed > 0 || succeeded != d.tasks.len()) { fail .InvalidEvent }
+            let name = match outcome { .Success => "complete", .Failure => "failed", .Interrupted => "interrupted" }
+            if summary is .Some(s) {
+                d.label = task_text(s)?
+                name = d.label.clone()
+            }
+            d.done = true
+            d.outcome = outcome
+            d.duration = duration
+            if !d.visible && succeeded > 0 && outcome == .Success && failed == 0 && (duration ?? 1000) < 1000 {
+                d.held = ""
+                return ""
+            }
+            announce(mut d, "▶ $name ($succeeded ✓ · $failed ✗)${task_suffix(duration)}\n", true)
+        },
+        .Elapsed { ms } => announce(mut d, "", ms >= 1000),
+        .Release => announce(mut d, "", true),
+    }
+}
+
+pub fn TaskDisplay.frame(d: TaskDisplay, tick: u64) -> Vec<str> {
+    if !d.opened { return [] }
+    task_frame(d, tick)
+}
+
+priv fn sample_tree() -> TaskEvent {
+    .Open { label: "Build", children: [TaskSpec { id: "web", label: "Web" }] }
+}
+
+test "fast idle work becomes visible at one second and stays visible" {
+    let d = task_display()
+    assert d.consume(sample_tree())? == ""
+    assert d.consume(.Start { index: 0, label: "Web" })? == ""
+    assert d.consume(.Elapsed { ms: 999 })? == ""
+    assert d.consume(.Elapsed { ms: 1000 })? == "▼ Build (1 step)\n[web] start: Web\n"
+    assert d.consume(.Release)? == ""
+    assert d.consume(.Complete { index: 0, kind: .Skipped, summary: .None, duration: .None })? ==
+        "[web] ✓ complete\n"
+    assert d.consume(.Close { outcome: .Success, succeeded: 1, failed: 0, duration: .Some(5), summary: .None })? ==
+        "▶ complete (1 ✓ · 0 ✗) (5ms)\n"
+    assert (try d.consume(.Release)) is .Err(.InvalidEvent)
+}
+
+test "reject inconsistent events before changing the display" {
+    let d = task_display()
+    let start = TaskEvent.Start { index: 0, label: "Web" }
+    let close = TaskEvent.Close { outcome: .Success, succeeded: 1, failed: 0, duration: .None, summary: .None }
+    assert (try d.consume(start)) is .Err(.InvalidEvent)
+    let _ = d.consume(sample_tree())?
+    let _ = d.consume(start)?
+    assert (try d.consume(start)) is .Err(.InvalidEvent)
+    assert (try d.consume(close)) is .Err(.InvalidEvent)
+    assert (try d.consume(.Complete { index: 0, kind: .Done, summary: .Some(std.text.repeat("z", 4097)),
+        duration: .None })) is .Err(.Limit)
+    let _ = d.consume(.Fail { index: 0, summary: .None, duration: .None, remediation: .None, exit_code: .None })?
+    assert (try d.consume(close)) is .Err(.InvalidEvent)
+    assert (try d.consume(.Detail { index: 0, channel: .Stdout, line: "late" })) is .Err(.InvalidEvent)
+    let failure = TaskEvent.Close { outcome: .Failure, succeeded: 0, failed: 1, duration: .None, summary: .None }
+    assert d.consume(failure)? == "▶ failed (0 ✓ · 1 ✗)\n"
+    assert (try d.consume(failure)) is .Err(.InvalidEvent)
+}
+
+test "the tail keeps four escaped lines and distinguishes stderr" {
+    let d = task_display()
+    let _ = d.consume(sample_tree())?
+    let _ = d.consume(.Start { index: 0, label: "Web\x1b]0;title\x07\r" })?
+    for i in 0..5 {
+        let plain = d.consume(.Detail { index: 0, channel: .Stderr, line: "step $i\n" })?
+        assert !plain.contains("\x1b") && !plain.contains("\r")
+    }
+    let lines = d.frame(1)
+    assert lines.len() == 7
+    assert lines[1] == "│ ⠋ Web\\u001b]0;title\\u0007\\u000d"
+    assert lines[2] == "│   ! step 1\\u000a"
+    assert lines[5] == "│   ! step 4\\u000a"
+}
+
+test "viewport failure preserves the old frame for cleanup" {
+    let d = task_display()
+    let p = task_painter(16, 4)
+    let _ = d.consume(sample_tree())?
+    assert p.paint(d, 0)? == ""
+    let _ = d.consume(.Release)?
+    assert !p.paint(d, 0)?.is_empty()
+    assert p.paint(d, 0)? == ""
+    let _ = d.consume(.Start { index: 0, label: "this row will wrap" })?
+    assert (try p.paint(d, 0)) is .Err(.Viewport)
+    assert p.clear() == "\x1b[3A\r\x1b[2K\r\n\r\x1b[2K\r\n\r\x1b[2K\r\n\x1b[3A"
+    assert p.clear() == ""
+    assert (try p.paint(d, 0)) is .Err(.InvalidEvent)
+}
