@@ -51,6 +51,7 @@ import { equal } from "./layer-delta-values.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { lowerApi4Service } from "./lower-api4.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
+import type { LocatedVersionChange } from "./lower-catalog-version.ts";
 import { type EventLoweringInput, lowerEvents } from "./lower-events.ts";
 import { isPortNote, isUsedByOthers, lando3ReachedPort } from "./lower-listen-port.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
@@ -104,7 +105,12 @@ import {
 import { mapping } from "./recipe-layer-choices.ts";
 import { type RecipePrefixFacts, isDefaultRoute } from "./recipe-prefix-facts.ts";
 import { phpSettingsMount, replacesImage } from "./service-config-mount.ts";
-import { droppedServiceKey, needsReviewServiceKey, unsupportedServiceKey } from "./service-diagnostics.ts";
+import {
+  droppedServiceKey,
+  needsReviewServiceKey,
+  spanOf,
+  unsupportedServiceKey,
+} from "./service-diagnostics.ts";
 import { lando4Text } from "./source-text.ts";
 import { absoluteWebroot, keepsAppInContainer, refusesWebroot, unmountedWebroot } from "./unmounted-app.ts";
 import { withRoutes, withoutCliRoutes } from "./written-routes.ts";
@@ -115,6 +121,7 @@ export interface LoweredServicePrefix {
   readonly fragment: V4Wire;
   /** The Lando 3 names of services that Lando 4 calls something else. */
   readonly legacyNames: ReadonlyMap<string, readonly string[]>;
+  readonly versionChanges: readonly LocatedVersionChange[];
 }
 export interface LoweredServices {
   readonly prefixes: ReadonlyArray<LoweredServicePrefix>;
@@ -374,6 +381,7 @@ export const lowerServiceViews = (
   // A later file can replace the image, so only the last view decides.
   const finalServices = mapping(mapping(mergedToPlain(finalView?.merged)).services);
   for (const view of folded) {
+    const versionChanges = new Map<string, LocatedVersionChange>();
     const legacy = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
     if (!hasPlainObjectPrototype(legacy) || fallbackSourceId === undefined) continue;
@@ -609,7 +617,19 @@ export const lowerServiceViews = (
         location,
       );
       const cursor = new ClaimCursor(service, location);
-      const ctx: ServiceLoweringContext = { ...location, cursor };
+      const ctx: ServiceLoweringContext = {
+        ...location,
+        cursor,
+        recordVersionChange: (change) => {
+          const occurrence = location.occurrenceAt(["type"]);
+          versionChanges.set(serviceName, {
+            ...change,
+            sourceId: occurrence?.sourceId ?? fallbackSourceId,
+            keyPath: occurrence?.keyPath ?? [...location.keyPath, "type"],
+            ...spanOf(occurrence),
+          });
+        },
+      };
       const key = decodeServiceKey({ services: { [serviceName]: {} } });
       if (Result.isFailure(key)) {
         diagnostics.push(
@@ -643,7 +663,10 @@ export const lowerServiceViews = (
       diagnostics.push(...cursor.residuals(lowered.diagnostics, unknownRoots));
       expectations.delete(serviceName);
       for (const expectation of lowered.expectations ?? []) expectations.set(serviceName, expectation);
-      if (lowered.blocked === true) continue;
+      if (lowered.blocked === true) {
+        versionChanges.delete(serviceName);
+        continue;
+      }
       const known = source ?? recipe;
       // Lando 4 keeps the version and the packages in one setting, so packages alone would replace the version.
       const version = known?.services.get(serviceName)?.composer;
@@ -1265,6 +1288,11 @@ export const lowerServiceViews = (
     }
     if (view === finalView && serviceFacts.php?.phpExtensions !== undefined) convertedServices = services;
     prefixes.push({
+      versionChanges: [...versionChanges].flatMap(([name, change]) =>
+        followed.removed.has(name) || services.get(name)?.type !== `${change.id}:${change.to}`
+          ? []
+          : [change],
+      ),
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
       legacyNames: new Map(

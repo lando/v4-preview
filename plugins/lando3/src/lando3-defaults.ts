@@ -29,15 +29,9 @@ export const recipeServices = (recipe: string | undefined): readonly string[] =>
 /** Whether the service catches the mail of the ones its `mailFrom` lists. */
 export const isMailServer = ({ type }: V4Wire): boolean => typeId(type) === "mailpit";
 
-/** A PHP version Lando 4 doesn't have, and what the app runs instead where the recipe's default is too new. */
-interface PhpMove {
-  readonly to: string;
-  /** What the app needs for it. */
-  readonly needs: string;
-}
 interface RecipeDefaults {
   readonly php?: string;
-  readonly phpMove?: PhpMove;
+  readonly phpUpgrade?: string;
   /** Why an app can't move to the PHP versions Lando 4 has. */
   readonly phpRefusal?: { readonly message: string; readonly remediation: string };
   readonly node?: string;
@@ -67,7 +61,7 @@ export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
   },
   drupal7: {
     php: "7.4",
-    phpMove: { to: "8.1", needs: "Drupal 7 supports PHP 8.1 since 7.92, so update an older site first." },
+    phpUpgrade: "Drupal 7 supports PHP 8.1 since 7.92, so update an older site first.",
     database: "mysql",
   },
   drupal8: {
@@ -81,7 +75,7 @@ export const LANDO3_RECIPES: Readonly<Record<string, RecipeDefaults>> = {
   },
   drupal9: {
     php: "8.0",
-    phpMove: { to: "8.1", needs: "Drupal 9 recommends PHP 8.1 since 9.4, so update an older site first." },
+    phpUpgrade: "Drupal 9 recommends PHP 8.1 since 9.4, so update an older site first.",
     database: "mysql",
   },
   drupal10: { php: "8.1", database: "mysql", bare: { postgres: "12" } },

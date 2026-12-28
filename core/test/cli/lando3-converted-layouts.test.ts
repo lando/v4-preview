@@ -282,7 +282,7 @@ test("a later file's PHP version replaces the exact Composer in recipe.options t
     [MAIN]: "name: app\nrecipe: symfony\nconfig: {php: '8.2', composer_version: 2.7.7}\n",
   });
   const after = await converted(
-    { ...before.files, ".lando.local.yml": "services: {appserver: {type: php}}\n" },
+    { ...before.files, ".lando.local.yml": 'services: {appserver: {type: "php:8.5"}}\n' },
     [".lando.local.yml"],
   );
   const appserver = mapping(mapping(mapping(await load(after.files)).services).appserver);

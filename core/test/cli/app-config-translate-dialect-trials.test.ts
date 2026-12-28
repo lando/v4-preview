@@ -56,7 +56,7 @@ test(
 test(
   "a file valid in both versions that conversion refuses stays, without the command that would fail",
   async () => {
-    const local = "services: {job: {type: node:20}}\n";
+    const local = "services: {job: {type: unknown-job}}\n";
     await withFiles({ [MAIN]: NATIVE, [LOCAL]: local }, async (fixture) => {
       const result = await translate(fixture);
       if (result.mode !== "preview") throw new Error("Expected a preview.");
@@ -69,7 +69,7 @@ test(
           keyPath: ["services", "job", "type"],
         }),
       );
-      expect(advice.join("\n")).toContain("node:20");
+      expect(advice.join("\n")).toContain("unknown-job");
       expect(result.targets).toEqual([]);
       expect(await Bun.file(join(fixture.root, LOCAL)).text()).toBe(local);
     });

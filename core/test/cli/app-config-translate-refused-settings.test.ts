@@ -132,8 +132,8 @@ test.each([
 });
 
 test.each([
-  ["", "recipe: lamp\n"],
-  [" behind nginx", "recipe: lamp\nconfig: {via: nginx}\n"],
+  ["", 'recipe: lamp\nconfig: {php: "8.3"}\n'],
+  [" behind nginx", 'recipe: lamp\nconfig: {php: "8.3", via: nginx}\n'],
 ])("a cache on the app's default address takes it from the web server%s", async (_name, config) => {
   const { converted, notes, violations } = await convert(
     `${config}services: {cache: {type: 'varnish:6'}}\nproxy: {cache: [example.lndo.site]}\n`,

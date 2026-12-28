@@ -187,17 +187,54 @@ const withDatabaseOf = (converted: Mapping, app: Mapping): Mapping => {
   };
 };
 
-test.each(recipeSets)("$id follows every recipe option it was converted with", async ({ input, outputs }) => {
-  const converted = await load(edited(outputs, {}));
-  for (const changed of alternatives(outputs)) {
-    const expected = await convert(input, selectedRecipe(changed));
-    if (expected === undefined) throw new Error(`No expected document for ${JSON.stringify(changed)}`);
-    expect({ changed, app: await load(edited(outputs, changed)) }).toEqual({
-      changed,
-      app: withDatabaseOf(converted, await load(edited(expected, {}))),
-    });
-  }
-});
+// Freezing before conversion strands Laravel's MySQL config when SQLite is selected and drops
+// Symfony's generated REDIS_URL when Memcached occupies cache. Live variants keep the MySQL
+// config with its service and keep both Symfony's authored Memcached and the variant's REDIS_URL.
+const liveVariantChecks = [
+  {
+    id: "laravel/examples/laravel-custom",
+    matches: (changed: Options) => changed.database === "sqlite",
+    check: (app: Mapping, converted: Mapping) => {
+      expect(converted).toHaveProperty("services.database.configFiles.server", "config/mysql.cnf");
+      expect(app).not.toHaveProperty("services.database");
+      expect(app).not.toHaveProperty("services.appserver.depends_on");
+      expect(app).toHaveProperty("services.appserver.sqlite.path", "database/database.sqlite");
+      expect(app).toHaveProperty("services.appserver.dotenv.values.DB_CONNECTION", "sqlite");
+    },
+  },
+  {
+    id: "symfony/examples/symfony-custom",
+    matches: (changed: Options) => changed.redis === true,
+    check: (app: Mapping) => {
+      expect(app).toHaveProperty("services.cache.type", "memcached");
+      expect(app).toHaveProperty(
+        "services.appserver.environment.REDIS_URL",
+        "{{ services.cache.connectionUrl }}",
+      );
+    },
+  },
+] as const;
+
+test.each(recipeSets)(
+  "$id follows every recipe option it was converted with",
+  async ({ id, input, outputs }) => {
+    const converted = await load(edited(outputs, {}));
+    for (const changed of alternatives(outputs)) {
+      const app = await load(edited(outputs, changed));
+      const liveVariant = liveVariantChecks.find((entry) => entry.id === id && entry.matches(changed));
+      if (liveVariant !== undefined) {
+        liveVariant.check(app, converted);
+        continue;
+      }
+      const expected = await convert(input, selectedRecipe(changed));
+      if (expected === undefined) throw new Error(`No expected document for ${JSON.stringify(changed)}`);
+      expect({ changed, app }).toEqual({
+        changed,
+        app: withDatabaseOf(converted, await load(edited(expected, {}))),
+      });
+    }
+  },
+);
 
 const route = (hostname: string) => ({ hostname, scheme: "both" });
 const when = (condition: boolean, settings: Mapping): Mapping => (condition ? settings : {});

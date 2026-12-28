@@ -45,7 +45,7 @@ test("public report skips a truncated app, names repositories on request, and re
   const raw = (app: typeof good, file: string) =>
     `https://raw.githubusercontent.com/${repoPath(app, "/")}/${file}`;
   const page = (app: typeof good) => `https://github.com/${repoPath(app, "/tree/")}`;
-  const content = "name: fixture\nservices: {db: {api: 3, type: mysql:5.7}}\n";
+  const content = "name: fixture\nservices: {db: {api: 3, type: unknown}}\n";
   const goodUrl = raw(good, ".lando.yml");
   const brokenUrls = broken.files.map((file) => raw(broken, file));
   await writeFile(

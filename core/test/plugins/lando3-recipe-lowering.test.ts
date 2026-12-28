@@ -10,7 +10,6 @@ import {
 import { Effect, Schema } from "effect";
 
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
-import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -76,7 +75,8 @@ describe("bundled lando3 recipe lowering", () => {
     expect(overlaid.services).not.toHaveProperty("cache");
     expect(overlaid.services?.[ServiceName.make("appserver")]?.depends_on).toEqual([{ service: "database" }]);
     expect(overlaid.services?.[ServiceName.make("database")]?.type).toBe("mysql:8.0");
-    expect(overlaid.recipe).toMatchObject({ options: { redis: false, php: DEFAULT_PHP_VERSION } });
+    // Lando 3 ran this recipe on PHP 7.4, and 8.1 is the closest version Lando 4 has.
+    expect(overlaid.recipe).toMatchObject({ options: { redis: false, php: "8.1" } });
     expect(result.outputs.find(({ targetLayer }) => targetLayer === "local")?.fragment).toEqual({
       recipe: { options: { redis: false } },
     });

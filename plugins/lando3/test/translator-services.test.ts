@@ -353,15 +353,15 @@ test("blocks a service when a Compose override is rejected", async () => {
   ]);
 });
 
-test("blocks an unavailable version without manufacturing an image", async () => {
+test("drops the suffix for a type with no versions without manufacturing an image", async () => {
   // Given / When
   const result = await translate('services: {cache: {type: "memcached:1.6"}}');
   // Then
-  expect(result.outputs).toEqual([]);
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.cache.type", "memcached");
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.cache.image");
   expect(result.diagnostics.map(({ kind, keyPath }) => ({ kind, keyPath }))).toEqual([
-    { kind: "unsupported", keyPath: ["services", "cache", "type"] },
+    { kind: "rewritten", keyPath: ["services", "cache", "type"] },
   ]);
-  expect(result.diagnostics[0]?.message).toContain("1.6");
 });
 
 test("flattens a raw service when nested Compose fields are authored", async () => {

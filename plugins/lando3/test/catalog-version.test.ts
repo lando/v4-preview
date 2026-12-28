@@ -41,7 +41,6 @@ test("narrows the Lando 3 default when only its release line ships", () => {
   expect(result.diagnostics).toEqual([
     expect.objectContaining({ kind: "needs-review", keyPath: [...ctx.keyPath, "type"] }),
   ]);
-  expect(result.diagnostics[0]?.message).toContain("Lando 3 used phpmyadmin 5.1");
   expect(result.blocked).toBeUndefined();
 });
 
@@ -71,8 +70,102 @@ test.each([
   ]);
 });
 
+test.each([
+  ["mysql:8.1", "mysql:8.4"],
+  ["mysql:99", "mysql:9.7"],
+  ["mysql:latest", "mysql:8.0"],
+  ["mysql:custom", "mysql:8.0"],
+  ["mssql:2017-latest", "mssql:2019"],
+  ["mssql", "mssql:2019"],
+  ["node", "node:22"],
+  ["node:18-alpine", "node:22"],
+  ["php", "php:8.1"],
+  ["php:8", "php:8.1"],
+  ["php:5.6", "php:8.1"],
+  ["tomcat", "tomcat:9"],
+] as const)("converts legacy %s to %s with one version review", async (type, selected) => {
+  const result = await Effect.runPromise(
+    makeTestTranslator().translate(
+      documentSet([document(".lando.yml", `services: { app: { type: '${type}' } }`)]),
+    ),
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.app.type", selected);
+  const reviews = result.diagnostics.filter(
+    ({ kind, keyPath, remediation }) =>
+      kind === "needs-review" && keyPath.at(-1) === "type" && remediation?.includes("services.app.type"),
+  );
+  expect(reviews).toHaveLength(1);
+  if (type === "php:5.6") expect(reviews[0]?.remediation).toMatch(/check.*PHP 8\.1/i);
+});
+
+test("groups version changes across files separately from exact release narrowing", async () => {
+  const result = await Effect.runPromise(
+    makeTestTranslator().translate(
+      documentSet([
+        document(".lando.yml", "services: {db: {type: 'mysql:8.1'}}"),
+        {
+          ...document(".lando.local.yml", "services: {worker: {type: node}, web: {type: 'php:8.2.10'}}"),
+          layerId: "local",
+        },
+      ]),
+    ),
+  );
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.db.type", "mysql:8.4");
+  expect(result.outputs[1]?.fragment).toMatchObject({
+    services: { worker: { type: "node:22" }, web: { type: "php:8.2" } },
+  });
+  const reviews = result.diagnostics.filter(
+    ({ kind, keyPath, compatibility }) =>
+      kind === "needs-review" && !compatibility && keyPath.at(-1) === "type",
+  );
+  expect(reviews).toHaveLength(2);
+  expect(reviews).toContainEqual(expect.objectContaining({ keyPath: ["services", "web", "type"] }));
+  expect(reviews).toContainEqual(
+    expect.objectContaining({
+      remediation: expect.stringMatching(/(?=.*services\.db\.type)(?=.*services\.worker\.type)/u),
+    }),
+  );
+});
+
+test.each([
+  ["mysql:5.6", "mysql", "overrides: {image: 'example/custom:1'}", undefined],
+  ["php:7.4", "php:8.1", "overrides: {image: 'example/custom:1'}", undefined],
+  ["php:7.4", "php:8.1", "api: 3, image: 'example/custom:1'", undefined],
+  ["node:23", "node:24", "overrides: {image: 'example/custom:1'}", undefined],
+  ["go:1.20", "go:1.26", "overrides: {image: 'example/custom:1'}", undefined],
+  ["python:2.7", "python:3.11", "overrides: {image: 'example/custom:1'}", undefined],
+  ["ruby:custom", "ruby:4.1", "overrides: {image: 'example/custom:1'}", undefined],
+  ["solr:custom", "solr", "overrides: {image: 'example/custom:1'}", undefined],
+  ["node:18", "node:22", "api: 3, image: 'example/custom:1'", "Node.js 18 to 22"],
+] as const)("translates %s to %s with the image the builder read", async (type, selected, image, move) => {
+  const result = await Effect.runPromise(
+    makeTestTranslator().translate(
+      documentSet([document(".lando.yml", `services: {app: {type: '${type}', ${image}}}`)]),
+    ),
+  );
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.app.type", selected);
+  const reviews = result.diagnostics.filter(
+    ({ kind, keyPath, compatibility }) =>
+      kind === "needs-review" && !compatibility && (keyPath.at(-1) === "type" || keyPath.length === 0),
+  );
+  if (move === undefined) {
+    expect(fragment).toHaveProperty("services.app.image", "example/custom:1");
+    expect(reviews).toEqual([]);
+  } else {
+    expect(fragment).not.toHaveProperty("services.app.image");
+    expect(reviews).toEqual([expect.objectContaining({ message: expect.stringContaining(move) })]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "dropped",
+        keyPath: ["services", "app", "image"],
+      }),
+    );
+  }
+});
+
 test("strictly decodes every translated layer with version notes and no residual diagnostics", async () => {
-  // Given defaults, exact releases, an unsupported default, and a local layer.
+  // Given defaults, exact releases, and a local layer.
   const input = documentSet([
     document(
       ".lando.yml",

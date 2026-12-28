@@ -8,7 +8,7 @@
  */
 import { posix } from "node:path";
 import { landofileLayerRank } from "@lando/sdk/landofile";
-import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
+import type { ConfigTranslateDiagnostic, LandofileLayer } from "@lando/sdk/schema";
 import { isServer } from "./catalog.ts";
 import { recipePhpVersion } from "./composer-version.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
@@ -18,13 +18,15 @@ import { establishedRecipe } from "./established-recipe.ts";
 import { type AppRecipe, LANDO3_RECIPES, UNKNOWN_LAMP } from "./lando3-defaults.ts";
 import { equal } from "./layer-delta-values.ts";
 import { mergeValue, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
+import { type LocatedVersionChange, narrowedVersionNote } from "./lower-catalog-version.ts";
 import { keptPort, lando3ReachedPort } from "./lower-listen-port.ts";
 import { routedPorts } from "./lower-proxy.ts";
 import { type V4Wire, hasOwnImage } from "./lowering-contract.ts";
 import type { SourceMoves } from "./output-layout.ts";
 import { mapping } from "./recipe-layer-choices.ts";
 import { classifyRecipe, configOption } from "./recipe-options.ts";
-import { type VersionChange, serviceVersionChanges, settleVersions, versionNote } from "./recipe-versions.ts";
+import { settleVersions } from "./recipe-versions.ts";
+import { spanOf } from "./service-diagnostics.ts";
 
 interface Setting {
   readonly path: readonly string[];
@@ -430,6 +432,13 @@ interface EstablishedSettings {
   readonly settings: V4Wire;
 }
 
+const versionServices = (view: LegacyPrefixView): V4Wire => {
+  const services = view.config?.kind === "mapping" ? view.config.entries.get("services") : undefined;
+  const merged =
+    services === undefined ? view.merged : withSettings(view.merged, nested(["services"], services));
+  return mapping(mapping(mergedToPlain(merged)).services);
+};
+
 /** Each view with the versions and the web root that its recipe's `config` left to Lando 3. */
 export const withLando3Versions = (
   folded: readonly LegacyPrefixView[],
@@ -438,52 +447,44 @@ export const withLando3Versions = (
 ): {
   readonly views: readonly LegacyPrefixView[];
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
+  readonly versionChanges: readonly LocatedVersionChange[];
+  readonly effectiveLayers: ReadonlySet<LandofileLayer>;
+  readonly phpUpgrade: string | undefined;
 } => {
   const recipe = lastRecipe(folded, below.recipe);
   const recipeId = recipe?.recipeId;
   const databaseType = mapping(mapping(below.settings.services).database).type;
   const snapshot = recipeId === undefined ? undefined : ports.recipeOptions.get(recipeId);
-  const changes = new Map<string, VersionChange>();
-  let noteAt: LegacyOccurrence | undefined;
+  const versionChanges: LocatedVersionChange[] = [];
+  const narrowed = new Map<string, ConfigTranslateDiagnostic>();
   let refusal: ConfigTranslateDiagnostic | undefined;
   // A later file can pick the version, but a local one does so for one person only.
   const shared = folded.findLast(
     ({ targetLayer }) => landofileLayerRank(targetLayer) <= landofileLayerRank("canonical"),
   );
+  const effectiveLayers = new Set(
+    [shared, folded.at(-1)].flatMap((view) => (view === undefined ? [] : [view.targetLayer])),
+  );
   const lando3Id = recipe?.lando3Id === UNKNOWN_LAMP ? recipe.recipeId : (recipe?.lando3Id ?? "");
+  const established = mapping(below.settings.services);
   const isNewApp = recipeId !== below.recipe?.recipeId;
   let stays: readonly Note[] = [];
   let optionBelow: string | undefined;
   const views = folded.map((view) => {
-    const isEffective = view === shared || view === folded.at(-1);
-    const note = (change: VersionChange, at: LegacyOccurrence | undefined) => {
-      if (!isEffective) return;
-      changes.set(`${change.setting} ${change.text}`, change);
-      noteAt ??= at;
-    };
-    const noteServices = () => {
-      const { services } = mapping(mergedToPlain(view.merged));
-      for (const change of serviceVersionChanges(mapping(services), ports.serviceFacts))
-        note(change, occurrencesAt(view.merged, ["services", change.service, "type"]).at(-1));
-    };
-    if (recipe === undefined || snapshot === undefined) {
-      noteServices();
-      return view;
-    }
+    const isEffective = effectiveLayers.has(view.targetLayer);
+    if (recipe === undefined || snapshot === undefined) return view;
     const fallback =
       occurrencesAt(view.recipe, []).at(-1) ??
       occurrencesAt(view.config, []).at(-1) ??
       occurrencesAt(view.merged, ["services", "database", "type"]).at(-1);
-    if (fallback === undefined || view.config?.kind === "tagged") {
-      noteServices();
-      return view;
-    }
+    if (fallback === undefined || view.config?.kind === "tagged") return view;
     const authored = view.config?.kind === "mapping" ? view.config : undefined;
-    const services = mapping(mapping(mergedToPlain(view.merged)).services);
+    const services = versionServices(view);
     const settled = settleVersions(
       lando3Id,
       {
         config: mapping(mergedToPlain(authored)),
+        established,
         services:
           below.recipe === undefined && typeof databaseType === "string"
             ? { ...services, database: { type: databaseType, ...mapping(services.database) } }
@@ -500,12 +501,33 @@ export const withLando3Versions = (
       { snapshot, serviceFacts: ports.serviceFacts },
     );
     optionBelow = settled.config.database;
-    for (const change of settled.changes) note(change, fallback);
+    const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
+    if (isEffective)
+      for (const review of settled.reviews) {
+        const occurrence = at(review.key);
+        if (review.kind === "changed") {
+          versionChanges.push({
+            ...review,
+            sourceId: occurrence.sourceId,
+            keyPath: occurrence.keyPath,
+            ...spanOf(occurrence),
+          });
+          continue;
+        }
+        const key = `${review.setting} ${review.id} ${review.from} ${review.to}`;
+        if (!narrowed.has(key))
+          narrowed.set(
+            key,
+            recipeSetting({
+              kind: "needs-review",
+              ...narrowedVersionNote(review.id, review.from, review.to),
+              occurrence,
+            }),
+          );
+      }
     if (isEffective && settled.refusal !== undefined)
       refusal ??= recipeSetting({ kind: "unsupported", ...settled.refusal, occurrence: fallback });
-    noteServices();
     const entries = new Map(authored?.entries);
-    const at = (key: string) => occurrencesAt(view.config, [key]).at(-1) ?? fallback;
     const database = at("database");
     for (const [key, value] of Object.entries(settled.config)) {
       if (value === undefined) entries.delete(key);
@@ -540,7 +562,8 @@ export const withLando3Versions = (
   if (namedAt !== undefined && recipe !== undefined && snapshot !== undefined && !isNewApp) {
     // The app stays on its Lando 4 recipe, and which of its versions the author picked no longer shows.
     const config = mapping(mergedToPlain(setKeys));
-    const services = mapping(mapping(mergedToPlain(folded.at(-1)?.merged)).services);
+    const last = folded.at(-1);
+    const services = last === undefined ? {} : versionServices(last);
     const alone = settleVersions(
       lando3Id,
       { config, services, isNamed: true, databaseBelow: undefined },
@@ -580,17 +603,12 @@ export const withLando3Versions = (
   ];
   return {
     views,
+    versionChanges,
+    effectiveLayers,
+    phpUpgrade: LANDO3_RECIPES[lando3Id]?.phpUpgrade,
     diagnostics: [
       ...(refusal === undefined ? [] : [refusal]),
-      ...(noteAt === undefined
-        ? []
-        : [
-            recipeSetting({
-              kind: "needs-review",
-              ...versionNote([...changes.values()]),
-              occurrence: noteAt,
-            }),
-          ]),
+      ...narrowed.values(),
       ...(namedAt === undefined
         ? []
         : notes.map(({ message, remediation }) =>

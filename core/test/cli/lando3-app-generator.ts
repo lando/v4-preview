@@ -41,7 +41,7 @@ export const RECIPES = [
   "mean",
 ] as const;
 
-/** Each Lando 3 service type with the versions an app can name. The first one is what a file wrote without any. */
+/** The usual picks for each service type, starting with the unversioned spelling. */
 const TYPES = {
   php: ["php", "php:8.1", "php:8.3", "php:8.4"],
   node: ["node", "node:22", "node:24"],
@@ -71,6 +71,15 @@ type Typed = keyof typeof TYPES;
 type Kind = Typed | "compose";
 const KINDS = Object.keys(TYPES) as [Typed, ...Typed[]];
 const DATABASES = ["mysql", "mariadb", "postgres", "mongo"] as const;
+
+/** Extra Lando 3 picks, kept out of the small overlays meant to work in both versions. */
+const LEGACY_TYPES: Readonly<Partial<Record<Typed, readonly string[]>>> = {
+  php: ["php:7.4", "php:custom"],
+  node: ["node:18"],
+  mysql: ["mysql:5.7"],
+  mariadb: ["mariadb:10.6"],
+  postgres: ["postgres:13"],
+};
 
 /** Text a shell reads and Lando 4's own syntax could be mistaken for. */
 const SHELL = [
@@ -268,7 +277,15 @@ const composeService: Mapping = {
 const newService = (random: Random, name: string, names: readonly string[]): readonly [Kind, Mapping] => {
   const kind = kindFor(random, name);
   if (random.chance(0.04)) return ["compose", composeService];
-  const service: Mapping = { type: random.pick(TYPES[kind]), ...settingsOf(random, kind, names, 0) };
+  const type = random.pick([...TYPES[kind], ...(LEGACY_TYPES[kind] ?? [])]);
+  const settings = settingsOf(random, kind, names, 0);
+  const service: Mapping = {
+    type,
+    ...settings,
+    ...(type === "php:custom"
+      ? { overrides: { ...mapping(settings.overrides), image: "my/php:custom" } }
+      : {}),
+  };
   // Varnish waits for its backend, and for these, which wait for nothing.
   const [first, ...rest] = names.filter((other) => ["mail", "hog", "database"].includes(other));
   return kind === "varnish" && first !== undefined && random.chance(0.6)
@@ -283,8 +300,8 @@ const configOf = ({ chance, pick }: Random, recipe: string): Mapping => {
   const isMean = recipe === "mean";
   const entries: readonly [readonly [string, unknown], ...(readonly [string, unknown])[]] = isMean
     ? [
-        ["node", pick(["22", "24"])],
-        ["database", pick(["mongo:7.0", "postgres:16", "mysql"])],
+        ["node", pick(["22", "24", "18"])],
+        ["database", pick(["mongo:7.0", "mongo:4.2", "postgres:16", "mysql"])],
         ["command", "npm run dev"],
         ["port", pick([80, 3000])],
         ["build", ["npm ci"]],
@@ -292,11 +309,20 @@ const configOf = ({ chance, pick }: Random, recipe: string): Mapping => {
     : [
         ["via", pick(["apache", "nginx", "cli"])],
         ["via", pick(["apache", "nginx", "cli"])],
-        ["php", pick(["8.2", "8.3"])],
+        ["php", pick(["8.2", "8.3", "7.4"])],
         ["webroot", pick(["web", "."])],
         [
           "database",
-          pick(["mysql", "mysql:8.0", "mariadb", "mariadb:11.4", "postgres", "postgres:16", "mongodb"]),
+          pick([
+            "mysql",
+            "mysql:8.0",
+            "mysql:5.7",
+            "mariadb",
+            "mariadb:11.4",
+            "postgres",
+            "postgres:16",
+            "mongodb",
+          ]),
         ],
         ["composer_version", pick<unknown>(["2.7.7", false])],
         ["xdebug", pick([true, false])],

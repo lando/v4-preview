@@ -72,23 +72,6 @@ export const rewrittenMeUser = (args: Pick<ServiceLocation, "ctx">): ConfigTrans
     remediation: "Review user in the generated service.",
   });
 
-export const unsupportedVersion = (
-  args: ServiceLocation & {
-    readonly type: string;
-    readonly version: string;
-    readonly supported: ReadonlyArray<string>;
-  },
-): ConfigTranslateDiagnostic =>
-  unsupportedServiceKey({
-    ...args,
-    message: `${args.type} version ${args.version === "" ? "(unspecified)" : args.version} is not available in Lando 4.`,
-    remediation: `${
-      args.supported.length === 0
-        ? `${args.type} publishes no versions; use its bare type or add an image.`
-        : `Choose a supported ${args.type} version: ${args.supported.join(", ")}.`
-    } Lando will not build an image for an unavailable version.`,
-  });
-
 export const missingImage = (args: { readonly ctx: ServiceLoweringContext }): ConfigTranslateDiagnostic =>
   unsupportedServiceKey({
     ...args,

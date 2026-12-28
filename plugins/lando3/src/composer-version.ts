@@ -28,7 +28,9 @@ export const translateComposerVersion = (
   if (input === null || input === true || input === "") return { value: undefined };
   const requested = typeof input === "number" || typeof input === "string" ? String(input) : undefined;
   // Lando 3 also accepted a floating minor line such as 2.2-latest.
-  const [, major, suffix] = requested?.match(/^(\d+)(\.\d+(?:\.(?:\d+|x))?)?(?:-latest)?$/) ?? [];
+  const [, requestedMajor, suffix] = requested?.match(/^(\d+)(\.\d+(?:\.(?:\d+|x))?)?(?:-latest)?$/) ?? [];
+  const upgrade = requestedMajor === "1" && facts?.majors["1"] === undefined && accepts("2");
+  const major = upgrade ? "2" : requestedMajor;
   const majors = Object.keys(facts?.majors ?? {}).filter(accepts);
   if (facts === undefined || requested === undefined || major === undefined || !majors.includes(major)) {
     const defaultMajor = majors.find((item) => facts?.majors[item] === facts?.defaultVersion);
@@ -50,7 +52,7 @@ export const translateComposerVersion = (
     !pins.includes(requested) &&
     accepts(requested) &&
     facts.exactVersionsFor(undefined).includes(requested);
-  const narrowed = suffix !== undefined && !pins.includes(requested);
+  const narrowed = upgrade || (suffix !== undefined && !pins.includes(requested));
   const value = suffix === undefined || narrowed ? major : requested;
   const keepCurrent =
     target.recipeService !== undefined &&
@@ -61,9 +63,11 @@ export const translateComposerVersion = (
       value: keepCurrent ? undefined : value,
       diagnostic: {
         kind: "needs-review",
-        message: blockedByPhp
-          ? `Composer "${requested}" isn't available for PHP ${target.phpVersion}; conversion selects major "${major}" instead.`
-          : `Composer was pinned to "${requested}"; conversion selects major "${major}" instead.`,
+        message: upgrade
+          ? `Lando 4 doesn't ship Composer "${requested}"; conversion selects major "2" instead.`
+          : blockedByPhp
+            ? `Composer "${requested}" isn't available for PHP ${target.phpVersion}; conversion selects major "${major}" instead.`
+            : `Composer was pinned to "${requested}"; conversion selects major "${major}" instead.`,
         remediation:
           pins.length === 0
             ? "Review the Composer version before starting the app."

@@ -97,7 +97,7 @@ test("does not decompose a name-only later layer", async () => {
 
 test.each([
   ["recipe: pantheon\n", "hoster"],
-  ["recipe: lamp\nconfig: {php: 7.4}\n", "invalid-option"],
+  ["recipe: lamp\nconfig: {php: null}\n", "invalid-option"],
 ])("fails closed for %s", async (content, reason) => {
   const folded = await views([["dist", content]]);
   const result = await Effect.runPromise(

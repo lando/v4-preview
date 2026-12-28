@@ -198,11 +198,11 @@ test.each([
 });
 
 test.each([
-  ["laravel", "redis", true, ["rewritten"]],
-  ["symfony", "redis:6", true, ["unsupported", "rewritten"]],
+  ["laravel", "redis", true, ["needs-review", "rewritten"]],
+  ["symfony", "redis:6", true, ["needs-review", "rewritten"]],
   ["laravel", "none", false, ["dropped"]],
   ["symfony", "false", false, ["dropped"]],
-  ["laravel", "memcached:1.5.12", false, ["unsupported", "rewritten"]],
+  ["laravel", "memcached:1.5.12", false, ["rewritten", "rewritten"]],
 ])("converts %p cache %p to redis %p with %p notes", async (recipe, cache, redis, kinds) => {
   const result = await convertRecipe(recipe, `config: {cache: "${cache}"}\n`);
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.redis", redis);
@@ -1282,7 +1282,6 @@ describe("ConfigTranslator contract — bundled lando3", () => {
 });
 
 import { serviceTypeFacts } from "@lando/service-lando";
-import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 import { emitConverted } from "../cli/lando3-corpus-fixture.ts";
 
@@ -1440,7 +1439,7 @@ test.each(["laravel", "symfony"])(
     expect(loadedSettings(outputs[0]?.fragment)).toMatchObject({
       services: {
         appserver: { extensions: ["redis"], depends_on: expect.arrayContaining(["cache"]) },
-        cache: { type: "redis:8", ports: ["6379"], persist: true },
+        cache: { type: "redis:7", ports: ["6379"], persist: true },
       },
     });
   },
@@ -1494,14 +1493,16 @@ test("settings under services win over the recipe config, key by key", async () 
   });
 });
 
-test("a problem in a config setting is reported where it was written", async () => {
+test("an explicit database version change is reported where it was written", async () => {
   const { diagnostics } = await convertRecipe("lemp", 'config: {database: "mysql:5.5"}\n');
-  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([
+  expect(diagnostics).toContainEqual(
     expect.objectContaining({
+      kind: "needs-review",
       keyPath: ["config", "database"],
+      remediation: expect.stringContaining("services.database.type"),
       span: expect.objectContaining({ start: expect.objectContaining({ line: 3 }) }),
     }),
-  ]);
+  );
 });
 
 test.each([
@@ -1683,30 +1684,18 @@ test("a MEAN port an earlier file sets through PORT is kept", async () => {
 
 // Each row: the version Lando 3 ran and what the app runs now, as the note lists them.
 test.each([
-  [
-    "lamp",
-    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
-    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
-  ],
+  ["lamp", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
   ["lemp", { php: "8.3", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["laravel", { php: "8.3", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["symfony", { php: "8.2", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
-  [
-    "wordpress",
-    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0" },
-    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
-  ],
-  ["backdrop", { php: "8.2", database: "mariadb:11.4", webroot: "." }, ["MariaDB 10.6 to 11.4"]],
-  [
-    "joomla",
-    { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
-    [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
-  ],
+  ["wordpress", { php: "8.1", database: "mysql:8.0" }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
+  ["backdrop", { php: "8.2", database: "mariadb:10.11", webroot: "." }, ["MariaDB 10.6 to 10.11"]],
+  ["joomla", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
   ["drupal7", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
   ["drupal9", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 8.0 to 8.1", "MySQL 5.7 to 8.0"]],
   ["drupal10", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["drupal11", { php: "8.3", database: "mysql:8.0", webroot: "." }, []],
-  ["mean", { node: "lts", database: "mongodb:7" }, ["Node.js 18 to 26 (lts)"]],
+  ["mean", { node: "22", database: "mongodb:7" }, ["Node.js 18 to 22"]],
 ] as const)("a bare %s app keeps what Lando 3 ran, or says what changes", async (recipe, runs, changes) => {
   const { diagnostics, outputs } = await convertRecipe(recipe);
   const services = Object.values(loadedSettings(outputs[0]?.fragment).services ?? {}).filter(isPlainRecord);
@@ -1734,21 +1723,32 @@ test.each([
     expect(notes[0]?.remediation?.includes("Export the database")).toBe(
       changes.some((text) => !text.startsWith("Node")),
     );
+  // Only a release the author wrote narrows to its line with a note.
+  expect(diagnostics.filter(({ message }) => message.includes("became"))).toEqual([]);
+  const advice = notes[0]?.remediation ?? "";
+  if (recipe === "drupal7" || recipe === "drupal9") {
+    expect(advice).toContain(recipe === "drupal7" ? "7.92" : "9.4");
+    expect(advice).not.toMatch(/check.*app.*PHP/i);
+  } else if (changes.some((change) => change.startsWith("PHP 7.4"))) {
+    expect(advice).toMatch(/check.*PHP 8\.1/i);
+  }
 });
 
 test.each([
   ["lamp", "mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
-  ["lamp", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
-  ["lamp", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
-  ["wordpress", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
-  ["laravel", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
-  ["drupal7", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
-  ["drupal9", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
-  ["drupal10", "postgres", "postgres:18", "PostgreSQL 12 to 18"],
+  ["lamp", "mariadb", "mariadb:10.11", "MariaDB 10.3 to 10.11"],
+  ["lamp", "postgres", "postgres:15", "PostgreSQL 10 to 15"],
+  ["wordpress", "mariadb", "mariadb:10.11", "MariaDB 10.3 to 10.11"],
+  ["laravel", "postgres", "postgres:15", "PostgreSQL 10 to 15"],
+  ["drupal7", "postgres", "postgres:15", "PostgreSQL 10 to 15"],
+  ["drupal9", "mariadb", "mariadb:10.11", "MariaDB 10.3 to 10.11"],
+  ["drupal10", "postgres", "postgres:15", "PostgreSQL 12 to 15"],
   ["drupal11", "mysql", "mysql:8.0", undefined],
-  ["drupal11", "mariadb", "mariadb:11.4", "MariaDB 10.6 to 11.4"],
+  ["drupal11", "mariadb", "mariadb:10.11", "MariaDB 10.6 to 10.11"],
   ["drupal11", "postgres", "postgres:16", undefined],
   ["symfony", "mysql:8.4", "mysql:8.4", undefined],
+  ["lamp", "mysql:5.7", "mysql:8.0", "MySQL 5.7 to 8.0"],
+  ["laravel", "mysql:5.7", "mysql:8.0", "MySQL 5.7 to 8.0"],
   ["drupal11", "mysql:8.4", "mysql:8.4", undefined],
   // Lando 4 ships this one, and the recipe's option doesn't offer it.
   ["drupal11", "postgres:15", "postgres:15", undefined],
@@ -1774,6 +1774,7 @@ test.each([
 
 test.each([
   ["mysql:8.4", "mysql:8.4", "{{ recipe.database }}"],
+  ["postgres:14", "postgres:16", "{{ recipe.database }}"],
   ["postgres:15", "postgres:18", "postgres:15"],
 ])(
   "a Drupal database on %s keeps the connection settings of its own software",
@@ -1802,14 +1803,6 @@ test("a converted Symfony app connects to MySQL as MySQL", async () => {
   ).toBe("mysql://u:p@database:3306/d?serverVersion=8.0.0&charset=utf8mb4");
 });
 
-test("a database version Lando 4 does not have is refused", async () => {
-  for (const recipe of ["lamp", "laravel"])
-    expect(
-      (await Effect.runPromise(Effect.flip(convertRecipeEffect(recipe, 'config: {database: "mysql:5.7"}\n'))))
-        .message,
-    ).toContain("config.database");
-});
-
 test("the app's own service decides its version", async () => {
   const { diagnostics, outputs } = await convertRecipe(
     "lamp",
@@ -1819,6 +1812,80 @@ test("the app's own service decides its version", async () => {
   expect(services).toMatchObject({ appserver: { type: "php:8.2" }, database: { type: "mariadb:10.11" } });
   expect(diagnostics.filter(({ message }) => message.includes("every version"))).toEqual([]);
 });
+
+test("reviews every version moved by a service under config.services", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "lamp",
+    `config:
+  php: "8.3"
+  database: mysql:8.0
+  services:
+    worker: {type: "node:18"}
+    warehouse: {type: "mysql:5.7"}
+    legacy-php: {type: "lamp-php:7.4"}
+    custom: {api: 4, type: lando, image: "node:18"}
+`,
+  );
+  expect(serviceTypes(outputs[0]?.fragment)).toMatchObject({
+    worker: "node:22",
+    warehouse: "mysql:8.0",
+    "legacy-php": "php:8.1",
+    custom: "lando",
+  });
+  const notes = diagnostics.filter(({ message }) => message.includes("every version this app ran"));
+  expect(notes).toEqual([
+    expect.objectContaining({
+      keyPath: ["config", "services", "worker", "type"],
+    }),
+  ]);
+  for (const move of ["Node.js 18 to 22", "MySQL 5.7 to 8.0", "PHP 7.4 to 8.1"])
+    expect(notes[0]?.message).toContain(move);
+  for (const setting of [
+    "services.worker.type",
+    "services.warehouse.type",
+    "services.legacy-php.type",
+    "Export the database",
+  ])
+    expect(notes[0]?.remediation).toContain(setting);
+  expect(notes[0]?.remediation).not.toContain("services.custom.type");
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.custom.image", "node:18");
+});
+
+test.each([
+  ["appserver", 'type: "php:8.3"', 'php: "7.4"', "type", "php:8.3"],
+  ["appserver", 'overrides: {image: "custom/php:7.4"}', 'php: "7.4"', "image", "custom/php:7.4"],
+  ["database", 'overrides: {image: "mysql:5.7"}', 'database: "mysql:5.7"', "image", "mysql:5.7"],
+] as const)(
+  "does not review a recipe version shadowed by the %s's %s",
+  async (service, own, option, key, value) => {
+    const setup = `services: {${service}: {${own}}}\n`;
+    const overlay = `config: {${option}}\n`;
+    const base = (await convertRecipe("lamp", setup)).outputs[0]?.fragment;
+    const incremental = await convertOverlay(overlay, [{ layerId: "canonical", fragment: base }]);
+    const together = await convertRecipe("lamp", `${setup}${overlay}`);
+    const moved = ({ message }: { readonly message: string }) =>
+      message.includes("every version this app ran") &&
+      message.includes(service === "database" ? "MySQL" : "PHP");
+    expect(together.diagnostics.filter(moved)).toEqual([]);
+    expect(incremental.diagnostics.filter(moved)).toEqual([]);
+    const merged = Result.getOrThrow(
+      mergeRecipeLayers(
+        [base, ...incremental.outputs.map(({ fragment }) => fragment)].map((fragment) => {
+          const decoded = decodeLandofileSourceValue(fragment);
+          if (!isPlainRecord(decoded)) throw new Error("Expected a converted fragment.");
+          return decoded;
+        }),
+      ),
+    );
+    expect(merged).toHaveProperty(`services.${service}.${key}`, value);
+    const combined = loadedSettings(together.outputs[0]?.fragment);
+    const runtime = (fragment: typeof merged) => {
+      const entry = isPlainRecord(fragment.services) ? fragment.services[service] : undefined;
+      return isPlainRecord(entry) ? { type: entry.type, image: entry.image } : undefined;
+    };
+    expect(runtime(merged)).toEqual(runtime(combined));
+  },
+);
 
 test("a database image the app picked keeps its own version", async () => {
   for (const recipe of ["lamp", "wordpress"]) {
@@ -1837,8 +1904,8 @@ test("a database image the app picked keeps its own version", async () => {
 
 test("Laravel's bare redis cache moves from Redis 5", async () => {
   const { diagnostics, outputs } = await convertRecipe("laravel", "config: {cache: redis}\n");
-  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.cache.type", "redis:8");
-  expect(diagnostics.filter(({ message }) => message.includes("Redis 5 to 8"))).toHaveLength(1);
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.cache.type", "redis:7");
+  expect(diagnostics.filter(({ message }) => message.includes("Redis 5 to 7"))).toHaveLength(1);
   expect(diagnostics.filter(({ message }) => message.includes("redis 7.4"))).toEqual([]);
 });
 
@@ -1945,7 +2012,7 @@ const convertOver = async (config: string, recipe = "drupal11") =>
   ]);
 
 test.each([
-  ['config: {php: "7.4"}\n', /^config\.php is not a supported value/u],
+  ["config: {php: null}\n", /^config\.php is not a supported value/u],
   ["config: {via: bogus}\n", /^config\.via is not a supported value/u],
   ["config: !load recipe.yml\n", /^config is a tagged file reference/u],
 ])("a later file is refused for the settings a full conversion refuses: %s", async (config, message) => {
@@ -2107,12 +2174,12 @@ test.each(sections.flatMap((section) => ["null", "[]", "{}"].map((value) => [sec
   },
 );
 
-test("a later file reports a Composer version Lando 4 can't run", async () => {
+test("a later file reports when it moves an unshipped Composer version to 2", async () => {
   const kinds = async (version: string) =>
     (await convertOver(`config: {composer_version: ${version}}\n`)).diagnostics
       .filter(({ kind }) => kind !== "generated")
       .map(({ kind, keyPath }) => [kind, keyPath]);
-  expect(await kinds("1")).toEqual([["unsupported", ["config", "composer_version"]]]);
+  expect(await kinds("1")).toEqual([["needs-review", ["config", "composer_version"]]]);
   expect(await kinds("2.0.7")).toEqual([["needs-review", ["config", "composer_version"]]]);
 });
 

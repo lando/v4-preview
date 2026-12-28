@@ -530,7 +530,6 @@ test.each([
   expect(published).toEqual(ports);
 });
 
-const LTS = serviceTypeFacts().node?.lts;
 // Lando 3 ran the newest Composer 2 on these PHP versions, so a new Lando 4 default needs a decision here.
 test.each(["lamp", "laravel", "symfony", "drupal11"])(
   "a %s app that names no Composer keeps Lando 3's",
@@ -541,12 +540,12 @@ test.each(["lamp", "laravel", "symfony", "drupal11"])(
 );
 
 test.each([
-  ["php", `php:${DEFAULT_PHP_VERSION}`, `PHP 7.4 to ${DEFAULT_PHP_VERSION}`],
-  ["node", "node:lts", `Node.js 14 to ${LTS} (lts)`],
-  ["python", "python:3.15", "Python 3.7 to 3.15"],
-  ["ruby", "ruby:4.1", "Ruby 2.7 to 4.1"],
+  ["php", "php:8.1", "PHP 7.4 to 8.1"],
+  ["node", "node:22", "Node.js 14 to 22"],
+  ["python", "python:3.11", "Python 3.7 to 3.11"],
+  ["ruby", "ruby:3.3", "Ruby 2.7 to 3.3"],
   ["mysql", "mysql:8.0", "MySQL 5.7 to 8.0"],
-  ["tomcat", "tomcat:11", "Tomcat 8 to 11"],
+  ["tomcat", "tomcat:9", "Tomcat 8 to 9"],
 ])("type: %s without a version moves to %s and says so", async (type, converted, change) => {
   const { services, diagnostics } = await convert({
     ".lando.yml": `name: app\nservices: {web: {type: ${type}}}\n`,
@@ -569,7 +568,7 @@ test("one note names every version an app's services move to, whichever file has
     ({ message, compatibility }) => compatibility === undefined && message.includes("version"),
   );
   expect(about.map(({ message }) => message)).toEqual([
-    `Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to ${DEFAULT_PHP_VERSION}, MySQL 5.7 to 8.0, Node.js 14 to ${LTS} (lts), and PostgreSQL 10 to 18.`,
+    "Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.1, MySQL 5.7 to 8.0, Node.js 14 to 22, and PostgreSQL 10 to 15.",
   ]);
   for (const setting of [
     "recipe.options.php",
@@ -579,6 +578,24 @@ test("one note names every version an app's services move to, whichever file has
   ])
     expect(about[0]?.remediation).toContain(setting);
 });
+
+test.each([
+  ["8.2.10", [".lando.yml"]],
+  ["8.2.11", [".lando.yml", ".lando.local.yml"]],
+])(
+  "a recipe's PHP patch narrowing is noted once per change when the local file asks for %s",
+  async (php, sources) => {
+    const { diagnostics } = await convert({
+      ".lando.yml": "name: app\nrecipe: lamp\nconfig: {php: '8.2.10', database: 'mysql:8.0'}\n",
+      ".lando.local.yml": `config: {php: '${php}'}\n`,
+    });
+    const reviews = diagnostics.filter(
+      ({ kind, keyPath, compatibility }) =>
+        kind === "needs-review" && compatibility === undefined && keyPath.join(".") === "config.php",
+    );
+    expect(reviews.map(({ sourceId }) => String(sourceId))).toEqual(sources);
+  },
+);
 
 /** What Lando 3 ran for a database that names no version: its own default, or the one a recipe's config read. */
 const BARE = { mysql: "5.7", mariadb: "10.3", postgres: "10", mongodb: "4.2" };
@@ -626,14 +643,18 @@ test.each(
   },
 );
 
-test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides: {build: ./docker}"])(
-  "an app's own image decides the version, so nothing is said about one: %s",
-  async (own) => {
+test.each([
+  ["image: 'my/image:1'", "node:22", "mysql:8.0", false],
+  ["overrides: {image: 'my/image:1'}", "node:lts", "mysql", true],
+  ["overrides: {build: ./docker}", "node:lts", "mysql", true],
+] as const)(
+  "only an image the builder read decides the version: %s",
+  async (own, node, mysql, allReadImage) => {
     for (const [type, converted] of [
       // Lando 4 has no php type without a version, and reads project files for a bare node one.
       ["php", `php:${DEFAULT_PHP_VERSION}`],
-      ["node", "node:lts"],
-      ["mysql", "mysql"],
+      ["node", node],
+      ["mysql", mysql],
     ]) {
       // With excludes, no file here is one that Lando 4 could read as it is.
       const { type: written, notes } = await service(
@@ -641,7 +662,12 @@ test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides
         "web",
       );
       expect(written).toBe(converted);
-      expect(notes.filter((note) => /version|Lando 3 used/u.test(note))).toEqual([]);
+      const versionNotes = notes.filter((note) => /version|Lando 3 used/u.test(note));
+      if (allReadImage || type === "php") expect(versionNotes).toEqual([]);
+      else
+        expect(versionNotes).toEqual([
+          expect.stringContaining(type === "node" ? "Node.js 14 to 22" : "MySQL 5.7 to 8.0"),
+        ]);
     }
   },
 );
@@ -874,10 +900,10 @@ test.each([
 );
 
 test("a later file can name another recipe that Lando 4 runs as lamp", async () => {
-  for (const [below, above, stays] of [
-    ["drupal9", "drupal10", undefined],
-    ["lamp", "drupal10", `PHP ${DEFAULT_PHP_VERSION}`],
-    ["drupal10", "lamp", "PHP 8.1"],
+  for (const [below, above] of [
+    ["drupal9", "drupal10"],
+    ["lamp", "drupal10"],
+    ["drupal10", "lamp"],
   ] as const) {
     const base = { ".lando.yml": `name: app\nrecipe: ${below}\n` };
     const local = { ".lando.local.yml": `recipe: ${above}\n` };
@@ -890,26 +916,25 @@ test("a later file can name another recipe that Lando 4 runs as lamp", async () 
     expect(later.document.tooling).toEqual(together.document.tooling);
     expect(mapping(later.document.tooling).drush === undefined).toBe(above === "lamp");
     const about = later.notes.filter((note) => note.includes("stays"));
-    expect(about).toEqual(stays === undefined ? [] : [expect.stringContaining(stays)]);
-    if (stays === undefined) expect(later.document).toEqual(together.document);
+    expect(about).toEqual([]);
+    expect(later.document).toEqual(together.document);
   }
 });
 
-test("a later file that names a recipe hears which PHP stays when the app doesn't show what it was", async () => {
+test("a later file hears which PHP stays only if the newly named recipe would run another version", async () => {
   for (const drush of [OWN_DRUSH, "tooling: {drush: false}\n"]) {
     const { outputs } = await convert({ ".lando.yml": `name: app\nrecipe: lamp\n${OWN_LOGIN}${drush}` });
     const stays = async (recipe: string) =>
       (await convert({ ".lando.local.yml": `recipe: ${recipe}\n` }, outputs)).diagnostics.filter(
         ({ kind, message }) => kind === "unsupported" || message.includes("stays"),
       );
-    for (const recipe of ["drupal7", "drupal8", "drupal10"])
-      expect(await stays(recipe)).toEqual([
-        expect.objectContaining({
-          kind: "needs-review",
-          message: expect.stringContaining(`PHP ${DEFAULT_PHP_VERSION}, which stays`),
-        }),
-      ]);
-    expect(await stays("lamp")).toEqual([]);
+    for (const recipe of ["lamp", "drupal7", "drupal10"]) expect(await stays(recipe)).toEqual([]);
+    expect(await stays("drupal8")).toEqual([
+      expect.objectContaining({
+        kind: "needs-review",
+        message: expect.stringContaining("PHP 8.1, which stays"),
+      }),
+    ]);
   }
 });
 
@@ -1282,7 +1307,7 @@ test.each([
     ...(await bothWays(`name: app\nrecipe: laravel\n${cache}`, image)),
     ...(await bothWays(`name: app\nrecipe: laravel\n${image}`, cache)),
   ]) {
-    expect(services.cache).toMatchObject({ type: "redis:8" });
+    expect(services.cache).toMatchObject({ type: "redis:7" });
     expect(services.appserver).not.toHaveProperty("extensions");
   }
 });

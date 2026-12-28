@@ -86,7 +86,7 @@ const wordpressApp = (
   };
 };
 const versionsNote = expect.objectContaining({
-  message: expect.stringContaining("PHP 7.4 to 8.5 and MySQL 5.7 to 8.0"),
+  message: expect.stringContaining("PHP 7.4 to 8.1 and MySQL 5.7 to 8.0"),
 });
 const infoNote = expect.objectContaining({ message: expect.stringContaining("LANDO_INFO") });
 const loginNote = expect.objectContaining({
@@ -213,7 +213,7 @@ test("a later option change preserves complete provenance in the merged recipe",
     id: "wordpress",
     version: "1.0.0",
     producer: { recipeId: "wordpress", sourceKind: "bundled" },
-    options: { php: "8.5", redis: false },
+    options: { php: "8.1", redis: false },
   });
 });
 
@@ -332,7 +332,7 @@ const LANDO4 = "recipe:\n  id: wordpress\n";
 
 test.each([
   ["config: {php: '8.5'}\n", ["config", "php"]],
-  ["services: {appserver: {type: php}}\n", ["services", "appserver", "type"]],
+  ["services: {appserver: {type: 'php:8.5'}}\n", ["services", "appserver", "type"]],
 ] as const)("single-layer conversion replaces an incompatible Composer pin for %s", async (yaml, keyPath) => {
   const fake = fakeDecomposers(false, false, { type: "php:{{ recipe.php }}" });
   const translator = makeLando3ConfigTranslator({ decomposers: fake.decomposers });

@@ -88,6 +88,12 @@ export const catalogTypeId = (legacyId: string): string => {
 export const typeId = (type: unknown): string =>
   typeof type === "string" ? catalogTypeId(type.split(":")[0] ?? type) : "";
 
+/** Of the legacy catalog builders, only PHP read `image` outside `overrides`. */
+export const readsLegacyTopLevelImage = (type: unknown): boolean => {
+  const id = typeId(type);
+  return id === "php" || id === "compose" || id === "lando" || !Object.hasOwn(CATALOG, id);
+};
+
 /** Whether a service of the type reads this slot of `configFiles`. */
 export const readsConfigFile = (id: string, slot: string): boolean =>
   Object.hasOwn(CATALOG, id) &&
@@ -132,38 +138,52 @@ export type CatalogResolution =
       readonly version?: string;
       readonly v4Type: string;
       readonly renamedFrom?: string;
-      /** The authored exact release, when Lando 4 ships only its release line. */
-      readonly narrowedFrom?: string;
-      /** Lando 3's default version, used because the Landofile named none. */
-      readonly lando3Default?: string;
-    }
-  | {
-      readonly _tag: "unsupported-version";
-      readonly id: string;
-      readonly version: string;
-      readonly supported: readonly string[];
+      readonly versionChange?: {
+        readonly from: string;
+        readonly kind: "changed" | "narrowed" | "pinned" | "removed";
+      };
     }
   | { readonly _tag: "unknown-type"; readonly id: string };
 
 /** The types Lando 4 needs a version for, also beside an image that decides it. */
 export const VERSION_REQUIRED: ReadonlySet<string> = new Set(["php", "node", "go", "python", "ruby"]);
 
-/** What Lando 4 runs where a file leaves the version out: the default it declares, or its newest. */
-const lando4Default = ({ defaultVersion, lts, versions }: Lando3ServiceFacts): string | undefined =>
-  lts === undefined
-    ? (defaultVersion ??
-      versions.toSorted((left, right) => left.localeCompare(right, "en", { numeric: true })).at(-1))
-    : "lts";
+const numericPrefix = (version: string): string | undefined => /^\d+(?:\.\d+)*/u.exec(version)?.[0];
+const compareVersions = (left: string, right: string): number =>
+  left.localeCompare(right, "en", { numeric: true });
 
-/** Whether an app has to run another version than the one Lando 3 used for a type that named none. */
-export const isVersionChange = (
-  resolution: CatalogResolution,
-): resolution is Extract<CatalogResolution, { _tag: "resolved" }> &
-  Required<Pick<Extract<CatalogResolution, { _tag: "resolved" }>, "version" | "lando3Default">> =>
-  resolution._tag === "resolved" &&
-  resolution.version !== undefined &&
-  resolution.lando3Default !== undefined &&
-  `${resolution.lando3Default}.`.startsWith(`${resolution.version}.`) === false;
+/** Keep a shipped version or release line, else pick the next shipped number up (capped at newest). */
+export const closestVersion = (
+  id: string,
+  requested: string,
+  { defaultVersion, versions }: Pick<Lando3ServiceFacts, "defaultVersion" | "versions">,
+): { readonly version: string; readonly kind: "kept" | "narrowed" | "changed" } | undefined => {
+  if (versions.includes(requested)) return { version: requested, kind: "kept" };
+  const line = versions
+    .filter((version) => requested.startsWith(`${version}.`) && numericPrefix(requested) === requested)
+    .toSorted((left, right) => right.length - left.length)[0];
+  if (line !== undefined) return { version: line, kind: "narrowed" };
+
+  // Lando 3's MySQL 8 alias used the same 8.4 image as mysql:8.4.
+  const number = numericPrefix(id === "mysql" && requested === "8" ? "8.4" : requested);
+  const numeric = versions
+    .flatMap((version) => {
+      const prefix = numericPrefix(version);
+      return prefix === undefined ? [] : [{ version, prefix }];
+    })
+    .sort((left, right) => compareVersions(left.prefix, right.prefix));
+  const nearest =
+    number === undefined
+      ? undefined
+      : (numeric.find(({ prefix }) => compareVersions(prefix, number) >= 0) ?? numeric.at(-1))?.version;
+  const version =
+    nearest ??
+    (defaultVersion !== undefined && versions.includes(defaultVersion) ? defaultVersion : undefined) ??
+    (versions.includes("lts") ? "lts" : undefined) ??
+    numeric.at(-1)?.version ??
+    versions[0];
+  return version === undefined ? undefined : { version, kind: "changed" };
+};
 
 export const resolveCatalogType = (
   legacyType: string,
@@ -182,43 +202,38 @@ export const resolveCatalogType = (
       ? { _tag: "resolved", id, v4Type: id, renamedFrom: legacyId }
       : { _tag: "resolved", id, v4Type: legacyType };
   const authored = separator === -1 ? undefined : legacyType.slice(separator + 1);
-  if (authored === undefined && hasImage) {
-    const version = VERSION_REQUIRED.has(id) ? lando4Default(entry) : undefined;
+  if (source === "established")
     return {
       _tag: "resolved",
       id,
-      v4Type: version === undefined ? id : `${id}:${version}`,
-      ...(version === undefined ? {} : { version }),
-      ...(id === legacyId ? {} : { renamedFrom: legacyId }),
+      v4Type: legacyType,
+      ...(authored === undefined ? {} : { version: authored }),
     };
-  }
-  const lando3Default =
-    source === "legacy" && authored === undefined && entry.versions.length > 0
-      ? CATALOG[id]?.lando3Default
-      : undefined;
-  const requested = authored ?? lando3Default;
-  // An exact Lando 3 release such as 24.7.0 maps to the longest shipped line it belongs to.
-  const shipped =
-    requested === undefined || entry.versions.includes(requested)
-      ? requested
-      : source === "established"
+  const requested = authored ?? (hasImage ? undefined : CATALOG[id]?.lando3Default);
+  const selected =
+    requested === undefined && !(hasImage && VERSION_REQUIRED.has(id))
+      ? undefined
+      : closestVersion(id, requested ?? "", entry);
+  const version =
+    hasImage && !VERSION_REQUIRED.has(id) && selected?.kind !== "kept" ? undefined : selected?.version;
+  const kind =
+    selected === undefined
+      ? authored === undefined
         ? undefined
-        : entry.versions
-            .filter(
-              (line) =>
-                requested.startsWith(`${line}.`) && /^\d+(?:\.\d+)*$/.test(requested.slice(line.length + 1)),
-            )
-            .sort((left, right) => right.length - left.length)[0];
-  if (shipped === undefined && authored !== undefined)
-    return { _tag: "unsupported-version", id, version: authored, supported: entry.versions };
-  const version = shipped ?? (lando3Default === undefined ? undefined : lando4Default(entry));
+        : "removed"
+      : selected.kind === "kept"
+        ? authored === undefined
+          ? "pinned"
+          : undefined
+        : selected.kind;
   return {
     _tag: "resolved",
     id,
     ...(version === undefined ? {} : { version }),
     v4Type: version === undefined ? id : `${id}:${version}`,
     ...(id === legacyId ? {} : { renamedFrom: legacyId }),
-    ...(authored === undefined || authored === version ? {} : { narrowedFrom: authored }),
-    ...(lando3Default === undefined ? {} : { lando3Default }),
+    ...(hasImage || requested === undefined || kind === undefined
+      ? {}
+      : { versionChange: { from: requested, kind } }),
   };
 };
