@@ -46,7 +46,8 @@ const acquire = (sentinel: string, mode: "shared" | "exclusive") =>
     timeoutMs: mode === "exclusive" ? 0 : 250,
     privateFileAccess: lockOnlyAccess,
     retiringParent: true,
-  });
+    // Every command takes this lock, so it would add a step to every command's trace.
+  }).pipe(Effect.withTracerEnabled(false));
 
 export const withLandoInUse = <A, E, R>(root: string, body: Effect.Effect<A, E, R>) =>
   Effect.flatMap(SharedUseRoots, (roots) =>

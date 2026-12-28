@@ -423,7 +423,6 @@ const dispatchPluginOwnedCommand = async (
     return "dispatched";
   }
   if (await emitJsonListModeIfRequested(selections, spec.resultSchema, catalog.context)) return "dispatched";
-  await catalog.recordInputs(spec);
   const notice = commandDescriptorNotice(row.descriptor, token);
   await runPluginOwnedCommand(spec, tokens, {
     pluginName: row.pluginName,

@@ -32,7 +32,8 @@ const otherThanConfig = (dataRoot: string, purged: readonly string[]): readonly 
   };
   return list(dataRoot).filter((name) => {
     const path = join(dataRoot, name);
-    if (name === "certs") return list(path).some((file) => !file.startsWith("network-ca-"));
+    if (name === "certs")
+      return list(path).some((file) => !file.startsWith("network-ca-") && file !== ".DS_Store");
     return (
       !purged.includes(canonicalRoot(path)) &&
       // Backups and quarantined copies add a suffix.

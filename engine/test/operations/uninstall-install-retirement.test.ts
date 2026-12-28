@@ -94,6 +94,7 @@ test.each([
   const ca = networkCaCertificatePath(dirname(conf), "fixture");
   mkdirSync(dirname(ca), { recursive: true });
   writeFileSync(ca, "configuration certificate");
+  writeFileSync(join(dirname(ca), ".DS_Store"), "");
   for (const name of ["config.d", "includes", "operation-locks"]) mkdirSync(join(dirname(conf), name));
   for (const name of [
     "global.config.yml",
