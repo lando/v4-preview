@@ -18,25 +18,38 @@ PowerShell 7 is not a POSIX shell. For sections that need POSIX syntax or shell 
 
 ## Run the installer
 
-The PowerShell installer at `https://get.lando.dev/install.ps1` downloads `lando-windows-x64.exe`, verifies its signed checksum, installs it, and offers to run `lando setup`. It needs `cosign` on PATH for signature verification. Download the script and run it:
+New GitHub releases carry their own `install.ps1`. The script downloads that release's `lando.exe` build for your host, checks it against a SHA-256 written into the script, installs it, and offers to run `lando setup`.
+
+Open the release you want on the [Releases page](https://github.com/lando/v4-preview/releases) and copy the PowerShell install command from its notes. It has this shape, with the release tag in place of `<tag>`:
 
 ```powershell
-Invoke-WebRequest https://get.lando.dev/install.ps1 -OutFile install.ps1
-powershell -ExecutionPolicy Bypass -File install.ps1
+Invoke-RestMethod 'https://github.com/lando/v4-preview/releases/download/<tag>/install.ps1' | Invoke-Expression
 ```
 
-If your execution policy blocks the script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or keep the `-ExecutionPolicy Bypass` form above.
+To download and check the script before running it, use [Verify the installer scripts](./verify-installer-scripts.mdx).
 
-The installer maps an AMD64 host to `windows-x64` and fails on any other architecture before downloading anything. On ARM64 Windows, download `lando-windows-arm64.exe` from the [GitHub release](./github-releases.mdx) and install it by hand.
+There is no "latest" or "stable" installer URL, and `get.lando.dev` does not serve Lando 4. Current releases are unsigned `v4.0.0-dev.N` prereleases. [Verify the installer scripts](./verify-installer-scripts.mdx) explains what you can check on those and how to verify a signed release's script.
 
-The installer reads the channel manifest (`stable` by default; set `LANDO_CHANNEL=next` or `LANDO_CHANNEL=dev` for another channel), then downloads the binary, `SHA256SUMS`, `SHA256SUMS.sig`, and `SHA256SUMS.crt`. It verifies the keyless cosign signature against the release workflow identity, checks the binary against the verified manifest, and installs it at `$env:LANDO_INSTALL_DIR\lando.exe`, defaulting to `%LOCALAPPDATA%\Lando\Data\bin\lando.exe`. It refuses to replace a `lando.exe` it did not install unless the install record still matches the file on disk.
+The script is built for one release. It reads no channel or manifest and doesn't need `cosign`. It downloads the binary to a temporary directory, compares its SHA-256 with the embedded one, and stops without installing on a mismatch. It picks `lando-windows-x64.exe` on x64 Windows and `lando-windows-arm64.exe` on ARM64 Windows, and stops before downloading on any other architecture.
 
-When it finishes, the installer prints the PowerShell commands that put the install directory on PATH for this session and in `$PROFILE`. The same commands turn on [Tab completion](../cli/shell-completion.mdx#turn-it-on-in-powershell). It then asks `Run lando.exe setup now? [y/N]`. Set `LANDO_INSTALL_RUN_SETUP=1` to run setup without the prompt or `LANDO_INSTALL_SKIP_SETUP=1` to skip it.
+The script then hands the checked binary to its own install command, `lando meta:install`, which copies it into place as `lando.exe`. The default location is `%LOCALAPPDATA%\Lando\Data\bin\lando.exe`, or the directory of the Lando 4 install you already have. Lando replaces an existing `lando.exe` only when it installed that file and the install record still matches it. A Lando 3 executable or any other file stays untouched and stops the install.
+
+The installer announces the download, then adds `lando` to PATH in the PowerShell session where you ran the release command, even if you skip setup. It prints how to keep Lando on PATH in new sessions. On a terminal, it also asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes` from the installed copy.
+
+Set these in PowerShell before you run the script, for example `$env:LANDO_INSTALL_SKIP_SETUP = "1"`:
+
+| Variable | Effect |
+| --- | --- |
+| `LANDO_INSTALL_DIR=<path>` | Install `lando.exe` in this directory instead of the default. Don't use a semicolon in the directory path: Windows uses it to separate PATH entries. If the install record names a different directory and that `lando.exe` still exists, the installer stops and names both paths. Uninstall the old one first. |
+| `LANDO_INSTALL_RUN_SETUP=1` | Run `lando setup --yes` after installing, without asking. |
+| `LANDO_INSTALL_SKIP_SETUP=1` | Don't run or offer `lando setup`. This wins over `LANDO_INSTALL_RUN_SETUP`. |
+| `LANDO_INSTALL_NONINTERACTIVE=1` | Never prompt. Setup runs only when `LANDO_INSTALL_RUN_SETUP=1` is also set. |
+| `LANDO_INSTALL_BASE_URL=<url>` | Download the binary from this directory instead of the GitHub release. It takes an `https://`, `http://`, or `file://` URL. Point it at a mirror that holds the release's artifacts under their release names, such as `lando-windows-x64.exe`. The embedded SHA-256 still applies. |
+| `LANDO_INSTALL_ALLOW_DOWNGRADE=1` | Install this release over a newer Lando. Without it, the installer refuses an older release. |
 
 ## Install by hand
 
-1. Download `lando-windows-x64.exe` (or `lando-windows-arm64.exe` on ARM64) and `SHA256SUMS` from the same [GitHub release](https://github.com/lando/v4-preview/releases). Check the asset against `SHA256SUMS` as [Install from a GitHub release](./github-releases.mdx) describes before renaming the binary.
-2. Follow [Put lando on PATH and run setup](./path-and-setup.mdx) to rename it to `lando.exe`, add its directory to PATH, and save the PATH entry in your PowerShell profile.
+To install a binary you downloaded yourself, follow [Install from a GitHub release](./github-releases.mdx).
 
 ## Verify and set up
 

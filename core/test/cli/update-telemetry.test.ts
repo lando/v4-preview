@@ -78,7 +78,6 @@ describe("update telemetry", () => {
   test("maps update failure categories without leaking raw error details", async () => {
     const failures: ReadonlyArray<readonly [string, Exclude<UpdateOutcome, "success">]> = [
       ["UpdateSignatureVerificationError", "signature_failure"],
-      ["UpdateChecksumSignatureVerificationError", "signature_failure"],
       ["UpdateChecksumVerificationError", "signature_failure"],
       ["UpdateLaunchProbeError", "launch_probe_failure"],
       ["UpdatePermissionError", "permission_failure"],

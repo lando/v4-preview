@@ -63,6 +63,11 @@ const derivedTypeScriptPolicies = [
     trackingPath: "container-runtime/src/generated/provider-images.ts",
   },
   {
+    ids: ["sigstore-trusted-root"],
+    ignoreProbe: "engine/src/update/generated/sigstore-trusted-root.ts",
+    trackingPath: "engine/src/update/generated/sigstore-trusted-root.ts",
+  },
+  {
     ids: ["bundled-plugins"],
     ignoreProbe: "core/src/plugins/generated/bundled.ts",
     trackingPath: "core/src/plugins/generated",

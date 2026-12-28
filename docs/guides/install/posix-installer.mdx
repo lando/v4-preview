@@ -8,13 +8,17 @@ tags: [docs, installer]
 
 # Install with the POSIX installer
 
-The POSIX installer downloads the Lando binary for your host, verifies its signed checksum, installs it under your Lando data directory, and offers to run `lando setup`. Run it in a Linux, macOS, or WSL shell:
+New GitHub releases carry their own `install.sh`. The script downloads that release's Lando binary for your host, checks it against a SHA-256 written into the script, installs it, and offers to run `lando setup`.
+
+Open the release you want on the [Releases page](https://github.com/lando/v4-preview/releases) and copy the install command from its notes into a Linux, macOS, or WSL shell. It has this shape, with the release tag in place of `<tag>`:
 
 ```sh
-curl -fsSL https://get.lando.dev/install.sh | sh
+curl -fsSL https://github.com/lando/v4-preview/releases/download/<tag>/install.sh | sh
 ```
 
-The script needs `curl` or `wget`, `gpg`, and `sha256sum` (`shasum` on macOS). It fails before downloading anything when one of them is missing.
+There is no "latest" or "stable" installer URL. `get.lando.dev` does not serve Lando 4, so always start from a release's notes. Current releases are unsigned `v4.0.0-dev.N` prereleases; [Verify the installer scripts](./verify-installer-scripts.mdx) explains what you can and can't check on those.
+
+The script needs `curl` or `wget`, and `sha256sum` (`shasum` on macOS). It fails before downloading anything when one of them is missing.
 
 The installer maps your host to a release artifact:
 
@@ -23,34 +27,45 @@ The installer maps your host to a release artifact:
 | Linux x86_64, glibc | `linux-x64` |
 | Linux arm64, glibc | `linux-arm64` |
 | macOS Intel | `darwin-x64` |
-| macOS Apple silicon | `darwin-arm64` |
+| macOS Apple silicon, including terminals running under Rosetta | `darwin-arm64` |
 | Linux, musl libc | unsupported; fails before any binary downloads |
 
-## Pick a channel
+## What the script checks
 
-`stable` is the default channel, resolved from `https://update.lando.dev/v4/stable.json`. Set `LANDO_CHANNEL=next` or `LANDO_CHANNEL=dev` to install from another channel. Any other value fails before download. [Update channels and manifests](../update/channels-and-manifests.mdx) explains what each channel carries.
+A release script is built for one release. Its version, the URL of that release's binaries, and the SHA-256 of each supported platform's binary are written into the script when the release is built. The script reads no channel or manifest at install time, and it needs neither `gpg` nor `cosign`.
 
-## Verify and install
+It downloads your platform's binary to a temporary directory and compares its SHA-256 with the embedded one. On a mismatch it stops and installs nothing. This means the script is the thing to trust: the binary can only be the one the script names. To check the script itself before running it, follow [Verify the installer scripts](./verify-installer-scripts.mdx).
 
-The installer reads the channel manifest, then downloads the binary for your platform, the `SHA256SUMS` checksum manifest, and `SHA256SUMS.asc`, its detached GPG signature. It verifies the signature against the GPG trust root embedded in the script, then checks the binary against the verified manifest:
+## Where Lando is installed
 
-```sh
-gpg --homedir <installer-trust-root> --verify SHA256SUMS.asc SHA256SUMS
-```
+The script hands the checked binary to its own install command, `lando meta:install`, which copies it into place as `lando`. The default directory is `<userDataRoot>/bin`, or the directory of the Lando 4 install you already have. The data root is `~/.local/share/lando` on Linux (or `$XDG_DATA_HOME/lando`) and `~/Library/Application Support/Lando` on macOS.
 
-Only a verified binary gets installed. It lands at `${LANDO_INSTALL_DIR:-<userDataRoot>/bin}/lando`, creating the directory if it does not exist. The data root is `~/.local/share/lando` on Linux (or `$XDG_DATA_HOME/lando`) and `~/Library/Application Support/Lando` on macOS.
+Lando replaces an existing `lando` only when it installed that file. The install record at `<userDataRoot>/install/record.json` must name the path, and the file must still match a build listed there. A symlink, a Lando 3 executable, or any other file Lando didn't install stops the install and stays untouched. Running the script for the release you already have changes nothing.
 
-The installer refuses to overwrite a `lando` it did not install. It replaces an existing file only when the install record at `<userDataRoot>/install/record.json` names that path and the file still matches the recorded size and SHA-256. A symlink or an unrecorded binary at the destination stops the install with a message asking you to back it up or set `LANDO_INSTALL_DIR`.
+## Change what the installer does
+
+Set these variables on the `sh` side of the pipe, for example `curl -fsSL <url> | LANDO_INSTALL_DIR="$HOME/bin" sh`.
+
+| Variable | Effect |
+| --- | --- |
+| `LANDO_INSTALL_DIR=<path>` | Install `lando` in this directory instead of the default. If the install record names a different directory and that `lando` still exists, the installer stops and names both paths. Uninstall the old one first. |
+| `LANDO_INSTALL_RUN_SETUP=1` | Run `lando setup --yes` after installing, without asking. |
+| `LANDO_INSTALL_SKIP_SETUP=1` | Don't run or offer `lando setup`. This wins over `LANDO_INSTALL_RUN_SETUP`. |
+| `LANDO_INSTALL_NONINTERACTIVE=1` | Never prompt. Setup runs only when `LANDO_INSTALL_RUN_SETUP=1` is also set. |
+| `LANDO_INSTALL_BASE_URL=<url>` | Download the binary from this directory instead of the GitHub release. It takes an `https://`, `http://`, or `file://` URL. Point it at a mirror that holds the release's artifacts under their release names, such as `lando-linux-x64`. The embedded SHA-256 still applies, so a mirror can only serve the same bytes. |
+| `LANDO_INSTALL_ALLOW_DOWNGRADE=1` | Install this release over a newer Lando. Without it, the installer refuses an older release and leaves the newer one in place. |
 
 ## Finish on PATH and run setup
 
-After installing, the script prints the channel, platform, and installed path, then the command that puts the install directory on PATH:
+After installing, the script prints the installed path and version, then the command that puts the install directory on PATH:
 
 ```sh
 eval "$(<installed-path> shellenv)"
 ```
 
-Add that line to your shell profile to keep `lando` available in new terminals. In bash and zsh it also turns on [Tab completion](../cli/shell-completion.mdx). It is written for sh, bash, zsh, and ksh; [Keep lando on PATH in new terminals](./path-and-setup.mdx#keep-lando-on-path-in-new-terminals) has the line for fish, csh, and tcsh. On a terminal, the installer then asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes`, or run `lando setup` later yourself. Set `LANDO_INSTALL_RUN_SETUP=1` to run setup without the prompt, or `LANDO_INSTALL_SKIP_SETUP=1` to skip it. Without a terminal, the installer skips setup and prints the command to run.
+Add that line to your shell profile to keep `lando` available in new terminals. In bash and zsh it also turns on [Tab completion](../cli/shell-completion.mdx). It is written for sh, bash, zsh, and ksh; [Keep lando on PATH in new terminals](./path-and-setup.mdx#keep-lando-on-path-in-new-terminals) has the line for fish, csh, and tcsh.
+
+On a terminal, the installer then asks `Run lando setup now? [y/N]`. Answer `y` to run `lando setup --yes` from the installed copy, or run `lando setup` later yourself. Without a terminal, which includes most CI jobs, the installer skips setup unless you explicitly request it.
 
 Verify the result:
 
