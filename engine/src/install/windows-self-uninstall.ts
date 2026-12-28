@@ -12,29 +12,34 @@ const launchCleanup = (temporary: string, directories: readonly string[]): void 
   if (systemRoot === undefined || !win32.isAbsolute(systemRoot)) {
     throw new Error("Windows did not provide its system directory.");
   }
-  const powershell = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const payload = Buffer.from(JSON.stringify({ temporary, directories }), "utf16le").toString("base64");
-  const cleanup = [
-    `$p = Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue`,
-    "if ($null -ne $p) { $p.WaitForExit() }",
-    `$cleanup = ConvertFrom-Json ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${payload}')))`,
-    // Do not walk through a junction installed after the purge released its lock.
-    "foreach ($dir in $cleanup.directories) { if ([System.IO.Directory]::Exists($dir) -and " +
-      "([System.IO.File]::GetAttributes($dir) -band [System.IO.FileAttributes]::ReparsePoint)) { return } }",
-    "[System.IO.File]::Delete($cleanup.temporary)",
-    "foreach ($dir in $cleanup.directories) { " +
-      "try { if ([System.IO.Directory]::Exists($dir)) { [System.IO.Directory]::Delete($dir, $false) } } " +
-      "catch { break } }",
-  ].join("; ");
+  const system32 = win32.join(systemRoot, "System32");
+  const powershell = win32.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe");
+  const text = (value: string) =>
+    `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(value, "utf16le").toString("base64")}'))`;
+  // Call .NET only. Finding a cmdlet searches every installed module, which can take over 20 seconds.
+  const cleanup = `
+    $temporary = ${text(temporary)}
+    $directories = @(${directories.map(text).join(", ")})
+    for ($attempt = 0; $attempt -lt 600; $attempt++) {
+      # Do not walk through a junction installed after the purge released its lock.
+      foreach ($dir in $directories) {
+        if ([IO.Directory]::Exists($dir) -and
+          ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint)) { exit }
+      }
+      # Windows refuses until the uninstaller exits, or while a virus scanner reads the file.
+      try { [IO.File]::Delete($temporary); break } catch { [Threading.Thread]::Sleep(100) }
+    }
+    foreach ($dir in $directories) {
+      try { if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir, $false) } } catch { break }
+    }
+  `;
   const script = Buffer.from(cleanup, "utf16le").toString("base64");
-  const application = Buffer.from(`${powershell}\0`, "utf16le");
-  const command = Buffer.from(
-    `"${powershell}" -NoProfile -NonInteractive -EncodedCommand ${script}\0`,
-    "utf16le",
-  );
+  const wide = (value: string) => Buffer.from(`${value}\0`, "utf16le");
+  const application = wide(powershell);
+  const command = wide(`"${powershell}" -NoProfile -NonInteractive -EncodedCommand ${script}`);
+  // The helper would otherwise keep the caller's directory from being deleted.
+  const directory = wide(system32);
 
-  // PowerShell needs a console even with -NonInteractive. Create it without
-  // a window and outside Bun's child job so it survives the uninstaller.
   const startup = Buffer.alloc(104); // STARTUPINFOW, Win64
   startup.writeUInt32LE(startup.length, 0);
   const child = Buffer.alloc(24); // PROCESS_INFORMATION, Win64
@@ -48,20 +53,26 @@ const launchCleanup = (temporary: string, directories: readonly string[]): void 
   });
   try {
     const { CreateProcessW, CloseHandle, GetLastError } = kernel.symbols;
+    const start = (flags: number): boolean =>
+      CreateProcessW(
+        ptr(application),
+        ptr(command),
+        null,
+        null,
+        0,
+        flags,
+        null,
+        ptr(directory),
+        ptr(startup),
+        ptr(child),
+      ) !== 0;
+    // PowerShell needs a console even with -NonInteractive. Create it without a window.
     const CREATE_NO_WINDOW = 0x08000000;
-    const started = CreateProcessW(
-      ptr(application),
-      ptr(command),
-      null,
-      null,
-      0,
-      CREATE_NO_WINDOW,
-      null,
-      null,
-      ptr(startup),
-      ptr(child),
-    );
-    if (started === 0) throw new Error(`CreateProcessW failed (Win32 ${GetLastError()}).`);
+    // An SSH session or CI runner can kill its whole job on exit. Not every job lets a process leave.
+    const CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    if (!start(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB) && !start(CREATE_NO_WINDOW)) {
+      throw new Error(`CreateProcessW failed (Win32 ${GetLastError()}).`);
+    }
     CloseHandle(child.readBigUInt64LE(0));
     CloseHandle(child.readBigUInt64LE(8));
   } finally {
