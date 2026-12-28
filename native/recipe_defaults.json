@@ -1,0 +1,173 @@
+[
+  {
+    "id": "node-postgres",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nrecipe:\n  id: node-postgres\n  options: {}\n  producer:\n    contentDigest: sha256:8fe0a4244a42a30a39c870d96e110f29a96c60b49455efe5e5093c70df013f11\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-node-postgres\"\n    recipeId: node-postgres\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  database:\n    type: postgres\n  web:\n    command: [node, /app/server.js]\n    depends_on: [database]\n    ports: [3000:3000]\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: node:lts\n    volumes: [./:/app]\n",
+    "outputs": [
+      {
+        "destination": "package.json",
+        "mode": 420,
+        "digest": "",
+        "bytes": 0,
+        "content": "{\n  \"name\": \"__NATIVE_NAME__\",\n  \"scripts\": {\n    \"start\": \"node server.js\"\n  }\n}\n"
+      },
+      {
+        "destination": "server.js",
+        "mode": 420,
+        "digest": "sha256:5a049f4c5e837e659db1b9bad61895573fb5312df52215371ed18e5bd418a236",
+        "bytes": 7376
+      }
+    ],
+    "messages": [
+      "Run 'lando start' inside the new app directory to bring it up."
+    ]
+  },
+  {
+    "id": "toolbox",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: toolbox\nrecipe:\n  id: toolbox\n  options: {}\n  producer:\n    contentDigest: sha256:210160dd7968a1235e8582bc55fad9537d785168b7afa4cdfd9d1fce0fe70c5c\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-toolbox\"\n    recipeId: toolbox\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  toolbox:\n    command: \"sleep infinity\"\n    image: debian:12.15-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c\n    type: lando\n",
+    "outputs": [],
+    "messages": [
+      "Run `lando start` to boot the toolbox service, or run one-shot tools against it."
+    ]
+  },
+  {
+    "id": "empty",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nrecipe:\n  id: empty\n  options: {}\n  producer:\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-empty\"\n    recipeId: empty\n    sourceKind: bundled\n  version: 0.1.0\n",
+    "outputs": [],
+    "messages": [
+      "Edit the generated .lando.yml to declare services for your stack."
+    ]
+  },
+  {
+    "id": "astro",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nrecipe:\n  id: astro\n  options:\n    database: none # none, postgres or mariadb\n    node: lts # lts, \"22\", \"24\" or \"26\"\n  producer:\n    contentDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-astro\"\n    recipeId: astro\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      ASTRO_TELEMETRY_DISABLED: \"1\"\n    port: 4321\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  astro:\n    cmd: [\":node-local\", astro]\n    description: \"Run the Astro CLI inside the web service.\"\n    service: web\n    wrapper: true\n  dev:\n    cmd:\n      - :node-local\n      - astro\n      - dev\n      - --host\n      - 0.0.0.0\n      - --port\n      - \"4321\"\n      - --allowed-hosts\n      - \"{{ services.web.hostname }}\"\n    description: \"Run the Astro dev server on the address Lando publishes.\"\n    service: web\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n        web:\n          depends_on: [database]\n",
+    "outputs": [],
+    "messages": [
+      "Run 'lando start' inside the new app directory to bring Astro up."
+    ]
+  },
+  {
+    "id": "sveltekit",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nrecipe:\n  id: sveltekit\n  options:\n    adapter: node # node or auto\n    database: none # none, postgres or mariadb\n    node: lts # lts, \"22\", \"24\" or \"26\"\n  producer:\n    contentDigest: sha256:20c13b9d7756862cc928b8ecbb82e488c5a98e2ad378eaafadf8db66589db52a\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-sveltekit\"\n    recipeId: sveltekit\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      SVELTEKIT_ADAPTER: \"{{ recipe.adapter }}\"\n    port: 5173\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  dev:\n    cmd:\n      - :node-local\n      - vite\n      - dev\n      - --host\n      - 0.0.0.0\n      - --port\n      - \"5173\"\n      - --strictPort\n    description: \"Run the Vite dev server on the address Lando publishes.\"\n    service: web\n    wrapper: true\n  svelte:\n    cmd: [\":node-local\", svelte-kit]\n    description: \"Run the Svelte CLI inside the web service.\"\n    service: web\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n        web:\n          depends_on: [database]\n",
+    "outputs": [],
+    "messages": [
+      "Run 'lando start' inside the new app directory to bring SvelteKit up."
+    ]
+  },
+  {
+    "id": "nextjs",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nrecipe:\n  id: nextjs\n  options:\n    auth: none # none, nextauth or clerk\n    database: postgres # none, postgres or mariadb\n    node: lts # lts, \"22\", \"24\" or \"26\"\n  producer:\n    contentDigest: sha256:ec82589862d0e27dca604e670f19966561588e2bbba9b7e5856e669f41329226\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-nextjs\"\n    recipeId: nextjs\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      NEXTAUTH_PROVIDER: \"{{ recipe.auth }}\"\n    port: 3000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  next:\n    cmd: [\":node-local\", next]\n    description: \"Run the Next.js CLI inside the web service.\"\n    service: web\n    wrapper: true\n  nextjs-scaffold:\n    arguments: false\n    cmd: |-\n      set -eu\n      fail() { echo \"$1\" >&2; exit 1; }\n      app_root=/app\n      if printenv LANDO_NEXTJS_APP_ROOT >/dev/null 2>&1; then app_root=$(printenv LANDO_NEXTJS_APP_ROOT); fi\n      app_root=$(cd \"$app_root\" && pwd -P) || fail \"Next.js scaffold requires an existing app root.\"\n      lock_dir=\"$app_root/.lando-nextjs-scaffold-lock\"\n      lock_owned=0\n      staging_root=\n      cleanup() { if test -n \"$staging_root\"; then rm -rf -- \"$staging_root\"; fi; if test \"$lock_owned\" -eq 1; then rmdir -- \"$lock_dir\"; fi; }\n      trap cleanup EXIT\n      trap 'exit 1' HUP INT TERM\n      mkdir -- \"$lock_dir\" 2>/dev/null || fail \"Next.js scaffold cannot acquire $lock_dir; another invocation may be running. Wait for it to finish. If a previous invocation was interrupted, remove the empty lock directory yourself before retrying.\"\n      lock_owned=1\n      if test -e \"$app_root/package.json\" || test -L \"$app_root/package.json\"; then fail \"Next.js scaffold refuses an existing package.json. Install its dependencies through the package manager it declares instead, for example lando npm install, lando pnpm install, or lando yarn install.\"; fi\n      staging_parent=$(printenv TMPDIR 2>/dev/null || true); if test -z \"$staging_parent\"; then staging_parent=/tmp; fi\n      if printenv LANDO_NEXTJS_STAGING_ROOT >/dev/null 2>&1; then staging_parent=$(printenv LANDO_NEXTJS_STAGING_ROOT); fi\n      staging_parent=$(cd \"$staging_parent\" && pwd -P) || fail \"Next.js scaffold requires an existing temporary directory.\"\n      case \"$staging_parent/\" in \"$app_root/\"*) fail \"Next.js scaffold staging must be outside the app root. Set TMPDIR to a directory outside /app.\";; esac\n      staging_root=$(mktemp -d \"$staging_parent/lando-nextjs.XXXXXX\") || fail \"Unable to create a Next.js scaffold staging directory.\"\n      project=\"$staging_root/nextjs-app\"\n      if ! npx --yes create-next-app@16.4.6 \"$project\" --yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias \"@/*\" --no-react-compiler --empty; then fail \"Next.js generation failed; app files were not changed. Check network access and rerun lando nextjs-scaffold.\"; fi\n      test -f \"$project/package.json\" && test -d \"$project/app\" || fail \"Next.js generation did not produce package.json and app/. App files were not changed.\"\n      # Preflight every top-level publication target before copying anything.\n      for source in \"$project\"/* \"$project\"/.[!.]* \"$project\"/..?*; do\n        if ! test -e \"$source\" && ! test -L \"$source\"; then continue; fi\n        entry=$(basename -- \"$source\")\n        case \"$entry\" in .git|node_modules) continue;; .lando.yml|vendor|tmp) fail \"Next.js generator produced protected path $entry. App files were not changed.\";; esac\n        target=\"$app_root/$entry\"\n        if test -e \"$target\" || test -L \"$target\"; then fail \"Next.js scaffold cannot publish $entry because $target already exists. Move the conflicting path yourself or use a fresh app directory, then rerun lando nextjs-scaffold. App files were not changed.\"; fi\n      done\n      for source in \"$project\"/* \"$project\"/.[!.]* \"$project\"/..?*; do\n        if ! test -e \"$source\" && ! test -L \"$source\"; then continue; fi\n        entry=$(basename -- \"$source\")\n        case \"$entry\" in .git|node_modules) continue;; esac\n        target=\"$app_root/$entry\"\n        if test -e \"$target\" || test -L \"$target\"; then fail \"Next.js scaffold stopped because $target appeared during publication. Partial sources were retained; inspect the conflicting path before retrying. Dependency installation was not started.\"; fi\n        if ! cp -R -T --no-clobber -- \"$source\" \"$target\"; then fail \"Next.js scaffold copy failed at $entry; partial sources were retained. Inspect the app directory before retrying; no existing files were overwritten.\"; fi\n      done\n      # Install only in the real app root, preserving the node_modules volume.\n      cd \"$app_root\"\n      if ! npm install; then fail \"Next.js sources were created, but dependency installation failed. Fix the npm error and rerun lando npm install.\"; fi\n      echo \"Next.js sources and dependencies are ready. Run lando next dev.\"\n    description: \"Scaffold a Next.js app and install dependencies in the mounted app root.\"\n    service: web\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n        web:\n          depends_on: [database]\n",
+    "outputs": [],
+    "messages": [
+      "This recipe creates Lando configuration only. Inside the new app directory, run 'lando start', then 'lando nextjs-scaffold' to create Next.js sources and install dependencies, then 'lando next dev' to run the dev server."
+    ]
+  },
+  {
+    "id": "lamp",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: appserver\nrecipe:\n  id: lamp\n  options:\n    composer: \"2\" # \"2\", 2.7.7 or false\n    database: mariadb:11.4 # mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4 or mysql:9.7\n    php: \"8.5\" # \"8.1\", \"8.2\", \"8.3\", \"8.4\", \"8.5\" or \"8.6\"\n    webroot: \".\"\n  producer:\n    contentDigest: sha256:185404f1609acb6fc2855bad6a4a23a55172109d046e4afd7be59e658cdad951\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-lamp\"\n    recipeId: lamp\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ ne(recipe.composer, false) }}\"\n    config:\n      tooling:\n        create-project:\n          args:\n            package:\n              description: \"Composer package to create, for example laravel/laravel.\"\n              required: true\n            version:\n              description: \"Optional Composer version or constraint.\"\n          cmd: lando-create-project\n          description: \"Create a Composer project in the mounted app root.\"\n          flags:\n            no-scripts:\n              boolean: true\n              description: \"Skip the project's Composer hooks and install scripts.\"\n          service: appserver\n",
+    "outputs": [],
+    "messages": [
+      "Run 'lando start' inside the new app directory to bring the LAMP stack up."
+    ]
+  },
+  {
+    "id": "lemp",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: appserver\nrecipe:\n  id: lemp\n  options:\n    php: \"8.5\" # \"8.1\", \"8.2\", \"8.3\", \"8.4\", \"8.5\" or \"8.6\"\n  producer:\n    contentDigest: sha256:69d9c05669bb0d5ba5b3c8d211f05c9f70b821453202d357be420b5c79f175b2\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-lemp\"\n    recipeId: lemp\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    depends_on: [database]\n    type: \"php:{{ recipe.php }}\"\n    via: fpm\n    webroot: \".\"\n  database:\n    type: mariadb\n  web:\n    backend: appserver\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: nginx\n    webroot: \".\"\ntooling:\n  create-project:\n    args:\n      package:\n        description: \"Composer package to create, for example laravel/laravel.\"\n        required: true\n      version:\n        description: \"Optional Composer version or constraint.\"\n    cmd: lando-create-project\n    description: \"Create a Composer project in the mounted app root.\"\n    flags:\n      no-scripts:\n        boolean: true\n        description: \"Skip the project's Composer hooks and install scripts.\"\n    service: appserver\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n",
+    "outputs": [],
+    "messages": [
+      "Run 'lando start' inside the new app directory to bring the LEMP stack up."
+    ]
+  },
+  {
+    "id": "joomla",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: appserver\nrecipe:\n  id: joomla\n  options:\n    composer: \"2\" # \"2\", 2.7.7 or false\n    database: mariadb:11.4 # mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4 or mysql:9.7\n    php: \"8.5\" # \"8.1\", \"8.2\", \"8.3\", \"8.4\", \"8.5\" or \"8.6\"\n    webroot: \".\"\n  producer:\n    contentDigest: sha256:9359b8803d05a195524fc31a5ee36f0d499c859cd13c828190799e3e57351c3a\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-joomla\"\n    recipeId: joomla\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [images]\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  joomla:\n    cmd: [\":php-local\", cli/joomla.php]\n    description: \"Run the Joomla CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ ne(recipe.composer, false) }}\"\n    config:\n      tooling:\n        create-project:\n          args:\n            package:\n              description: \"Composer package to create, for example laravel/laravel.\"\n              required: true\n            version:\n              description: \"Optional Composer version or constraint.\"\n          cmd: lando-create-project\n          description: \"Create a Composer project in the mounted app root.\"\n          flags:\n            no-scripts:\n              boolean: true\n              description: \"Skip the project's Composer hooks and install scripts.\"\n          service: appserver\n",
+    "outputs": [],
+    "messages": [
+      "Run 'lando start' inside the new app directory to bring the LAMP stack up.",
+      "Run 'lando start' inside the new app directory to bring Joomla up."
+    ]
+  },
+  {
+    "id": "drupal",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: appserver\nrecipe:\n  id: drupal\n  options:\n    composer: \"2\" # \"2\" or 2.7.7\n    cron: false # true or false\n    database: mariadb:11.4\n    drupal: \"11\" # \"11\" or \"12\"\n    php: \"8.5\" # \"8.1\", \"8.2\", \"8.3\", \"8.4\", \"8.5\" or \"8.6\"\n    testing: false # true or false\n    webroot: web\n    webserver: apache # apache or nginx\n  producer:\n    contentDigest: sha256:3832debbf9e90f1b0d75ae96e9787fcef23f88a3cf925f3769c95a8d30f79455\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-drupal\"\n    recipeId: drupal\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    build:\n      app:\n        - run: 'lando-drupal-scaffold {{ recipe.drupal }} \"$LANDO_WEBROOT\" --testing={{ recipe.testing }}'\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  composer:\n    cmds: [composer]\n    description: \"Run Composer inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  dr:\n    cmd: [\":drupal-local\", dr]\n    description: \"Run dr inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  drush:\n    cmd: [\":drupal-local\", drush]\n    description: \"Run Drush inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpcbf:\n    cmd: [\":drupal-local\", phpcbf]\n    description: \"Run phpcbf inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpcs:\n    cmd: [\":drupal-local\", phpcs]\n    description: \"Run PHP_CodeSniffer inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpstan:\n    cmd: [\":drupal-local\", phpstan]\n    description: \"Run PHPStan inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ eq(recipe.webserver, \"apache\") }}'\n    config:\n      services:\n        appserver:\n          allowOverride: true\n          port: 80\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          uploadDirs: [\"sites/*/files\"]\n  - when: '{{ eq(recipe.webserver, \"nginx\") }}'\n    config:\n      services:\n        appserver:\n          via: fpm\n        edge:\n          backend: appserver\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          type: nginx\n          uploadDirs: [\"sites/*/files\"]\n          webroot: \"{{ recipe.webroot }}\"\n  - when: \"{{ recipe.cron }}\"\n    config:\n      services:\n        appserver:\n          environment:\n            DRUSH_OPTIONS_URI: '{{ eq(recipe.webserver, \"nginx\") ? services.edge.url : services.appserver.url }}'\n          schedule:\n            - every: \"@hourly\"\n              name: drupal-cron\n              run: \"cd /app && exec vendor/bin/drush cron\"\n              user: www-data\n  - when: \"{{ recipe.testing }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [database, chrome]\n          environment:\n            BROWSERTEST_OUTPUT_DIRECTORY: '{{ path.resolve(\"/app\", recipe.webroot) }}/sites/simpletest/browser_output'\n            MINK_DRIVER_ARGS_WEBDRIVER: '[\"chrome\", {\"browserName\":\"chrome\",\"goog:chromeOptions\":{\"w3c\":true,\"args\":[\"--headless=new\",\"--disable-gpu\",\"--no-sandbox\"]}}, \"http://chrome:4444\"]'\n            SIMPLETEST_BASE_URL: '{{ eq(recipe.webserver, \"nginx\") ? \"http://edge\" : \"http://appserver\" }}:{{ eq(recipe.webserver, \"nginx\") ? services.edge.port : service.port }}'\n            SIMPLETEST_DB: '{{ startsWith(recipe.database, \"postgres\") ? \"pgsql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}'\n        chrome:\n          appMount: false\n          healthcheck:\n            command: [/opt/bin/check-grid.sh]\n            intervalSeconds: 5\n            kind: command\n            retries: 24\n          home: false\n          image: selenium/standalone-chromium:155.0-20261010\n          shm_size: 2gb\n          type: compose\n      tooling:\n        phpunit:\n          cmd:\n            - /app/vendor/bin/phpunit\n            - -c\n            - '{{ path.resolve(\"/app\", recipe.webroot) }}/core'\n          description: \"Run Drupal PHPUnit tests as the web server user, from your current directory.\"\n          service: appserver\n          user: www-data\n          wrapper: true\n",
+    "outputs": [],
+    "messages": [
+      "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush."
+    ]
+  },
+  {
+    "id": "eleventy",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: builder\nrecipe:\n  id: eleventy\n  options: {}\n  producer:\n    contentDigest: sha256:67c417552c044d61b0f56ab1ad21ba7c4b0ca21ed28332c67c21c6541853bc7d\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-eleventy\"\n    recipeId: eleventy\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  builder:\n    command: [\":node-install-run\", start]\n    port: 8080\n    type: node:lts\n  web:\n    appMount:\n      target: /app\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: static:nginx\n    webroot: _site\ntooling:\n  eleventy:\n    cmd: [\":node-local\", eleventy]\n    description: \"Run the Eleventy CLI inside the builder service.\"\n    service: builder\n    wrapper: true\n",
+    "outputs": [
+      {
+        "destination": "package.json",
+        "mode": 420,
+        "digest": "",
+        "bytes": 0,
+        "content": "{\n  \"name\": \"__NATIVE_NAME__\",\n  \"private\": true,\n  \"scripts\": {\n    \"start\": \"eleventy --serve --port 8080\",\n    \"build\": \"eleventy\"\n  },\n  \"devDependencies\": {\n    \"@11ty/eleventy\": \"^3.1.2\"\n  }\n}\n"
+      }
+    ],
+    "messages": [
+      "Run 'lando start' inside the new app directory to serve the Eleventy site."
+    ]
+  },
+  {
+    "id": "jekyll",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: builder\nrecipe:\n  id: jekyll\n  options: {}\n  producer:\n    contentDigest: sha256:1297f69ec979999a118e9e5ca2e7c83741d8c95fd6f5e6f975f2a8ea5a68cd44\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-jekyll\"\n    recipeId: jekyll\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  builder:\n    build:\n      artifact:\n        - \"apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev\"\n    command: \"bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}\"\n    framework: none\n    port: 4000\n    type: ruby:3.3\n  web:\n    appMount:\n      target: /app\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: static:nginx\n    webroot: _site\ntooling:\n  bundle:\n    cmds: [bundle]\n    description: \"Run Bundler inside the builder service.\"\n    service: builder\n    whenStopped: park\n    wrapper: true\n  jekyll:\n    cmds:\n      - \"bundle exec jekyll\"\n    description: \"Run the Jekyll CLI inside the builder service.\"\n    service: builder\n    whenStopped: park\n    wrapper: true\n",
+    "outputs": [],
+    "messages": [
+      "Inside the new app directory, create the site and install its gems with 'lando bundle' and 'lando jekyll', which work before the first start, then run 'lando start' to serve the Jekyll site."
+    ]
+  },
+  {
+    "id": "hugo",
+    "landofile": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: __NATIVE_NAME__\nprimary: builder\nrecipe:\n  id: hugo\n  options: {}\n  producer:\n    contentDigest: sha256:537ca547413144ee5021fa7ac01731482b0a75ea289a3b22403530acbae750c7\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-hugo\"\n    recipeId: hugo\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  builder:\n    build:\n      artifact:\n        - \"apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar gzip && rm -rf /var/lib/apt/lists/*\"\n        - \"set -eu; case \\\"$(dpkg --print-architecture)\\\" in amd64) arch=amd64; checksum=0163f5c3deddac1f494a1629ddc40c65d18de9d5794facd98f7f96ac2c7d8957 ;; arm64) arch=arm64; checksum=c73eaba13738754b50de4d07606670d5c0cd2eaaf2057af657cec9efd3b01876 ;; *) printf '%s\\\\n' 'Unsupported Hugo Linux architecture' >&2; exit 1 ;; esac; archive=\\\"hugo_extended_0.167.0_linux-$arch.tar.gz\\\"; work=\\\"$(mktemp -d)\\\"; trap 'rm -rf \\\"$work\\\"' EXIT; curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 \\\"https://github.com/gohugoio/hugo/releases/download/v0.167.0/$archive\\\" -o \\\"$work/$archive\\\"; printf '%s  %s\\\\n' \\\"$checksum\\\" \\\"$work/$archive\\\" | sha256sum --check --strict -; tar -xzf \\\"$work/$archive\\\" -C \\\"$work\\\" hugo; install -m 0755 \\\"$work/hugo\\\" /usr/local/bin/hugo; hugo version\"\n    command: \"hugo server --bind 0.0.0.0 --port {{ service.port }}\"\n    port: 1313\n    type: node:lts\n  web:\n    appMount:\n      target: /app\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: static:nginx\n    webroot: public\ntooling:\n  hugo:\n    cmds: [hugo]\n    description: \"Run the Hugo CLI inside the builder service.\"\n    service: builder\n    wrapper: true\n",
+    "outputs": [
+      {
+        "destination": "hugo.toml",
+        "mode": 420,
+        "digest": "",
+        "bytes": 0,
+        "content": "baseURL = '/'\nlocale = 'en-us'\ntitle = '__NATIVE_NAME__'\n"
+      },
+      {
+        "destination": "archetypes/default.md",
+        "mode": 420,
+        "digest": "sha256:c78209decb618c9f0b524c66995449a163ae0d1d3f927fff6af141899c5f0821",
+        "bytes": 105
+      },
+      {
+        "destination": "content/_index.md",
+        "mode": 420,
+        "digest": "sha256:219cee088e2fc0196f68c7c4d76cb95feea92248987e217a11cd22f3eaf3cc09",
+        "bytes": 114
+      },
+      {
+        "destination": "layouts/baseof.html",
+        "mode": 420,
+        "digest": "sha256:9585224c304fe84a2a8b26f54a97492156b70ebdf7a101578e1a004df4f302c5",
+        "bytes": 364
+      },
+      {
+        "destination": "layouts/home.html",
+        "mode": 420,
+        "digest": "sha256:bcf5559d19460a30e9762244abfe521ccbf66f79fd165f410ee895ed6aaacd0d",
+        "bytes": 5849
+      },
+      {
+        "destination": "layouts/single.html",
+        "mode": 420,
+        "digest": "sha256:1fe36015540869e211b39b3d6f94a0edf43216ec293fcebeee725de4162a1202",
+        "bytes": 92
+      },
+      {
+        "destination": "layouts/list.html",
+        "mode": 420,
+        "digest": "sha256:4366001fc30f64988b9250fb917f4b786ecf89bca6a7286ca91e07c31e5d09ad",
+        "bytes": 165
+      }
+    ],
+    "messages": [
+      "Run 'lando start' inside the new app directory to serve the Hugo site."
+    ]
+  }
+]

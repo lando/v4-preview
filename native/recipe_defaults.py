@@ -1,0 +1,100 @@
+"""Generate from a trusted, bootstrapped 48d4e9187 checkout with
+python3 recipe_defaults.py CHECKOUT > recipe_defaults.json
+Review the result and update the digest before building. No runtime Bun.
+"""
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+CATALOG = Path(__file__).with_suffix(".json")
+REVIEWED = "d7bc8e1d81f77e51ed363c92c1cfd002738786173878997a1872fee6b264bf2d"
+IDS = ("node-postgres", "toolbox", "empty", "astro", "sveltekit", "nextjs",
+       "lamp", "lemp", "joomla", "drupal", "eleventy", "jekyll", "hugo")
+TOKEN = "__NATIVE_NAME__"
+
+# Same bundled resolution and preparation as core/src/recipes/recipe-fixture.ts.
+# Keep only output descriptors, except where rendering depends on the app name.
+EXTRACT = """
+import { createHash } from "node:crypto";
+import { Effect } from "effect";
+import { BUNDLED_RECIPE_SOURCES } from "./core/src/recipes/builtin/source-catalog.ts";
+import { resolveBundledRecipeSource } from "./core/src/recipes/bundled-resolution.ts";
+import { compileResolvedRecipe } from "./core/src/recipes/compiled-source.ts";
+import { prepareRecipeInit } from "./core/src/recipes/prepared-init.ts";
+import { loadRecipeEncoder } from "./core/src/cli/commands/init-preparation.ts";
+const encoder = await loadRecipeEncoder();
+const rows = [];
+for (const id of JSON.parse(process.env.IDS)) {
+  const source = await Effect.runPromise(resolveBundledRecipeSource(BUNDLED_RECIPE_SOURCES, id));
+  const compiled = await Effect.runPromise(compileResolvedRecipe(source));
+  if (!compiled.historyEligible) throw Error(id + ": requires non-declarative evaluation");
+  for (const appName of ["ocean-blue", "second-fixture-869"]) {
+    const appRoot = process.env.TMPDIR + "/" + appName;
+    const prepared = await Effect.runPromise(prepareRecipeInit({compiled, appName, appRoot, answers: {}, encoder}));
+    if (prepared.status !== "ready" || prepared.conflicts.length || prepared.skippedScaffold.length)
+      throw Error(id + ": incomplete preparation");
+    const {landofile, outputs, messages} = prepared.preview;
+    const files = outputs.map((descriptor, i) => {
+      const content = prepared.outputs[i].content;
+      const digest = "sha256:" + createHash("sha256").update(content).digest("hex");
+      if (descriptor.bytes !== content.length || descriptor.digest !== digest)
+        throw Error(id + ": output descriptor mismatch");
+      return {...descriptor, content: new TextDecoder("utf-8", {fatal:true}).decode(content)};
+    });
+    rows.push({id, appName, landofile, files, messages});
+  }
+}
+console.log(JSON.stringify(rows));
+"""
+
+
+def template(value, name):
+    if TOKEN in value or value.count(name) != 1:
+        raise ValueError("Expected one app name substitution")
+    return value.replace(name, TOKEN)
+
+
+def project(row):
+    name = row["appName"]
+    main, *outputs = row["files"]
+    if (main["destination"] != ".lando.yml" or main["mode"] != 0o644
+            or main["content"] != row["landofile"] or f"\nname: {name}\n" not in main["content"]):
+        raise ValueError("Expected a plain top-level name in the unredacted Landofile")
+    for item in outputs:
+        content = item.pop("content")
+        if name in content:
+            item.update(digest="", bytes=0, content=template(content, name))
+    return dict(id=row["id"], landofile=template(main["content"], name),
+                outputs=outputs, messages=row["messages"])
+
+
+def generate(checkout):
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(PATH=os.environ["PATH"], TMPDIR=tmp, HOME=tmp, IDS=json.dumps(IDS))
+        rows = json.loads(subprocess.check_output(["bun", "-e", EXTRACT], cwd=checkout, env=env))
+    for recipe, left, right in zip(IDS, rows[::2], rows[1::2], strict=True):
+        item = project(left)
+        if item["id"] != recipe or left["appName"] == right["appName"] or item != project(right):
+            raise ValueError(f"Review name-dependent defaults for {recipe}")
+        yield item
+
+
+def emit(out):
+    metadata = CATALOG.with_name("recipe_catalog.json").read_text(encoding="utf-8")
+    if hashlib.sha256(metadata.encode()).hexdigest() != "1c78522dcc4c47a0ba0b580d9661315b1bfb8caf6efba0f53b733462a5debb11":
+        raise ValueError("Review bundled metadata alongside recipe defaults")
+    rows = json.loads(CATALOG.read_text(encoding="utf-8"))
+    data = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+    if hashlib.sha256(data.encode()).hexdigest() != REVIEWED or '"####' in data:
+        raise ValueError("Review changed bundled recipe defaults")
+    print(f'fn recipe_defaults() -> str {{ r####"{data}"#### }}', file=out)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path)
+    print(json.dumps(list(generate(parser.parse_args().checkout)), ensure_ascii=False, indent=2))

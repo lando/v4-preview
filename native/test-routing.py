@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace.mkdir()
     shutil.copy(ROOT.parent / ".bun-version", tmp)
     for file in ["catalog.json", "configure.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
+                 "recipe_defaults.py", "recipe_defaults.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
     for package in ["cli", "support", "ui", "sdk", "discovery", "config", "app"]:
@@ -54,6 +55,14 @@ pub fn run(args: Vec<str>) -> support.Response {
     manifest.write_text(manifest.read_text().replace(".Stdio", ".Env"))
     reject_stage(b"Review app inspector manifest")
     shutil.copy(ROOT / "app/package.blood", manifest)
+    for file, reason in [("recipe_catalog.json", b"Review bundled metadata"),
+                         ("recipe_defaults.json", b"Review changed bundled recipe defaults")]:
+        target = workspace / file
+        rows = json.loads(target.read_text())
+        rows[0]["id"] = "unreviewed"
+        target.write_text(json.dumps(rows))
+        reject_stage(reason)
+        shutil.copy(ROOT / file, target)
     metadata = workspace / "template_metadata.json"
     changed = json.loads(metadata.read_text())
     changed[0]["template"]["title"] = "Unreviewed"

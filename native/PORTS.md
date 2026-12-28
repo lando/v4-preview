@@ -4,7 +4,18 @@ Reference tree [48d4e918701ed311fcef13826167c09619fdc4f2](https://github.com/lan
 
 The integrated CLI covers selected global flags, static text help, machine-readable version help, version, completion, static metadata, bounded config views, validation and lint. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
 
-## Bundled recipe inspection
+## Stock descriptions on the pure config workspace
+
+On the `9badcd7a` base the linked Linux x64 release measured 2,464,184
+executable bytes and 2,495,134 installed bytes with notices. Full descriptions
+add 73,728 bytes over the linked inspection build. The 13 reviewed recipes
+use pinned preparation data, a conservative directory check and recomputed
+name-dependent output descriptors. [Compiled tests](test-recipes.py) compare
+JSON and redirected text in isolated projects and verify no writes. Remaining
+gaps include 15 recipes, ordinary shell profiles, nonempty project layers,
+runtime projections, YAML, interactive formatting and initialization.
+
+## Earlier bundled recipe inspection
 
 Linux x64 release on the `c8dd0b42` base, Blood 0.0.26, measured 2,357,688
 executable bytes and 2,388,638 installed bytes with notices (+233,472).

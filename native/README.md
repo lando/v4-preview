@@ -102,12 +102,31 @@ results and unrecognized diagnostics refuse. Error rendering is partial.
 Validation grants no permission to execute a plan.
 
 The static catalogs list bundled recipes, expose selected fields of recipe
-descriptions and describe the eight bundled templates. A full recipe preview,
-directory conflict or readiness assessment, remote or local template lookup,
-creation and publication remain unavailable. Regeneration requires a trusted
+descriptions and describe the eight bundled templates. Remote or local
+template lookup, creation and publication remain unavailable. Regeneration requires a trusted
 bootstrapped reference checkout for `python3 recipe_catalog.py CHECKOUT` and
 PyYAML 6 for `python3 template_catalog.py` (review stdout against
 `template_metadata.json`). Normal builds consume only the checked-in data.
+
+### Describe a stock recipe
+
+In the isolated lint profile above, `recipes:describe ID -j` and redirected
+plain text support default answers for node-postgres, toolbox, empty, astro,
+sveltekit, nextjs, lamp, lemp, joomla, drupal, eleventy, jekyll and hugo.
+The working directory needs a safe ASCII basename, a regular `.lando.stop`
+in its parent and no Landofile layers in that parent. Only stock scaffold
+destinations and an empty regular `.lando.yml` may be present at the top
+level. The latter reports a conflict. One existing scaffold destination
+skips the entire scaffold. Link traversal, other project inputs, additional
+options and ambiguous names refuse.
+
+Readiness describes initialization with default answers only. The CLI
+does not read project file contents, write files or authorize execution.
+It recomputes the output sizes and SHA-256 digests for generated content.
+The trusted generator uses the pinned source's preparation APIs with two
+distinct app names. Regenerate with
+`python3 recipe_defaults.py CHECKOUT > recipe_defaults.json`, review
+the templates and metadata together, then update their pins in the generator.
 
 ### Inspect bundled defaults
 
@@ -181,7 +200,8 @@ It never treats the remainder of that protocol as global flags.
   lint. No platform without the name reader gains a fallback.
 - The staged app library has zero capabilities. Configuration checks the
   standalone manifest and excludes its stdin inspector and Stdio grant.
-  The CLI uses only bundled recipe metadata and service projections.
+  The staged input adapter imports the pure config package with an empty
+  grant. The CLI uses only bundled recipe metadata and service projections.
 - The CLI grants UI Env and Stdio, and discovery and configcli Fs, Env
   and Stdio. The SDK and config parser receive empty grants. Authored views
   and discovery pass captured bytes to the pure config API. Only the

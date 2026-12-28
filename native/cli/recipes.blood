@@ -7,9 +7,20 @@ priv struct RecipeMetadata {
     description: str,
     version: str,
     source: str,
-    tags: std.json.Value,
-    prompts: std.json.Value,
-    files: std.json.Value,
+    tags: Vec<str>,
+    prompts: Vec<std.json.Value>,
+    files: Vec<str>,
+}
+
+priv fn recipe_fields(mut out: std.json.Writer, row: RecipeMetadata) {
+    out.field_str("id", row.id)
+    out.field_str("title", row.title)
+    out.field_str("description", row.description)
+    out.field_str("version", row.version)
+    out.field_str("source", row.source)
+    out.field("tags", row.tags)
+    out.field("prompts", row.prompts)
+    out.field("files", row.files)
 }
 
 priv fn recipe_result(command: str, result: str, inv: Invocation) -> support.Response {
@@ -80,7 +91,7 @@ priv fn list_recipes(rows: Vec<RecipeMetadata>, inv: Invocation) -> support.Resp
     support.line(text)
 }
 
-fn recipes(id: str, inv: Invocation) -> support.Response {
+fn recipes(id: str, inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
     if inv.help { return unsupported(inv) }
     let args = inv.rest.clone()
     let describe = id == "meta:recipes:describe"
@@ -110,17 +121,23 @@ fn recipes(id: str, inv: Invocation) -> support.Response {
         seen.push(key.clone())
     }
     if args.len() == 1 {
-        for row in rows { if row.id == args[0] { return describe_metadata(row, inv) } }
+        for row in rows {
+            if row.id != args[0] { continue }
+            if !inv.fields.is_empty() { return describe_metadata(row, inv) }
+            return stock_description(row, inv)
+        }
     }
     unsupported(inv)
 }
 
 test "recipe projections follow requested order and never imply readiness" {
-    let inv = Invocation { command: "recipes:describe", rest: ["hugo"], format: "json", fields: ["title", "id"] }
-    let answer = recipes("meta:recipes:describe", inv)
-    assert answer.status == 0 && answer.text.contains(r#"{"title":"Hugo","id":"hugo"}"#)
+    let inv = Invocation { command: "recipes:describe", rest: ["node-postgres"], format: "json", fields: ["title", "id"] }
+    let .Ok(rows) = try std.json.decode<Vec<RecipeMetadata>>(recipe_catalog()) else { assert false; return }
+    let row = rows[0]
+    let answer = describe_metadata(row, inv)
+    assert answer.status == 0 && answer.text.contains(r#"{"title":"Node + Postgres","id":"node-postgres"}"#)
     inv.fields.push("readiness")
-    assert recipes("meta:recipes:describe", inv).status == 2
+    assert describe_metadata(row, inv).status == 2
 }
 
 // Native-only inspection of stock defaults. The caller supplies both Node
@@ -181,14 +198,7 @@ priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str
     if args.len() < 2 || args[1] != "--preview" { return unsupported(inv) }
     for row in rows {
         if row.id != args[0] { continue }
-        out.field_str("id", row.id)
-        out.field_str("title", row.title)
-        out.field_str("description", row.description)
-        out.field_str("version", row.version)
-        out.field_str("source", row.source)
-        out.field("tags", row.tags)
-        out.field("prompts", row.prompts)
-        out.field("files", row.files)
+        recipe_fields(mut out, row)
         let status = "preview"
         if row.id == "node-ts" {
             if args.len() == 2 {
@@ -210,6 +220,168 @@ priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str
         let answer = recipe_result("meta:recipes:describe", out.finish(), inv)
         if status != "conclusive" { answer.status = 2 }
         return answer
+    }
+    unsupported(inv)
+}
+
+@derive(std.Json)
+priv struct StockFile {
+    destination: str,
+    mode: u64,
+    digest: str,
+    bytes: u64,
+    content: str = "",
+}
+
+@derive(std.Json)
+priv struct StockRecipe {
+    id: str,
+    landofile: str,
+    outputs: Vec<StockFile>,
+    messages: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct OutputDigest {
+    destination: str,
+    mode: u64,
+    digest: str,
+    bytes: u64,
+}
+
+priv fn stock_digest(destination: str, content: str, mode: u64) -> OutputDigest {
+    let hash = std.enc.hex_str(std.crypto.sha256(content))
+    OutputDigest { destination: destination.clone(), mode, digest: "sha256:$hash", bytes: content.len() }
+}
+
+// Accept only a plain ASCII YAML scalar. Other names require more encoding.
+priv fn stock_name(root: str) -> Option<str> {
+    let parts = root.split("/")
+    let name = ""
+    let gap = false
+    for c in std.text.ascii_lower_str(parts[parts.len()-1]).chars() {
+        if c < 32 || c > 126 { return .None }
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+            if gap && !name.is_empty() { name.push("-") }
+            std.text.push_char(mut name, c)
+            gap = false
+        } else { gap = true }
+    }
+    let ambiguous: Vec<str> = ["true", "false", "null", "on", "off", "yes", "no", "y", "n"]
+    if !static_slug(name) || !std.text.is_ascii_alpha(name.byte(0)) || name.starts_with("global") ||
+        name.starts_with("scratch") || ambiguous.contains(name) || !view_atom(name) ||
+        ui.redactor([]).text(name) != name { return .None }
+    .Some(name)
+}
+
+// Walk reviewed destinations without opening project files or following links.
+priv fn stock_exists(root: str, dest: str) -> Option<bool> needs { std.sys.Fs } {
+    let path = root.clone()
+    let parts = dest.split("/")
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if part.is_empty() || part == "." || part == ".." { return .None }
+        path = std.path.join(path, part)
+        match try std.sys.Fs.lstat(path) {
+            .Err(e) => return if e.kind is .NotFound { .Some(false) } else { .None },
+            .Ok(stat) => {
+                if i+1 == parts.len() {
+                    return if stat.kind is .File { .Some(true) } else { .None }
+                }
+                if !(stat.kind is .Dir) { return .None }
+            },
+        }
+    }
+    .None
+}
+
+priv fn stock_text(row: RecipeMetadata, conflicts: Vec<str>) -> support.Response {
+    let readiness = "ready"
+    if !conflicts.is_empty() {
+        readiness = "conflict: this directory already has .lando.yml. Remove the existing Landofile or choose a different directory."
+    }
+    let lines: Vec<str> = [
+        "${row.id} ${row.version} - ${row.title}", row.description.clone(), "source: ${row.source}", "readiness: $readiness",
+    ]
+    if !row.tags.is_empty() { lines.push("tags: ${std.text.join(row.tags, ", ")}") }
+    for p in row.prompts {
+        lines.push("  ${field_text(p, "name")} (${field_text(p, "type")}) - ${field_text(p, "message")}")
+    }
+    if !row.files.is_empty() { lines.push("files: ${std.text.join(row.files, ", ")}") }
+    support.line(std.text.join(lines, "\n"))
+}
+
+priv fn stock_description(row: RecipeMetadata, inv: Invocation) -> support.Response
+    needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    if inv.trust_project || inv.trace || inv.policy.renderer == "verbose" || inv.policy.level != "none" ||
+        inv.format == "text" && inv.policy.stdout.styled || inv.format != "text" && inv.format != "json" ||
+        lint_paths().is_none() {
+        return unsupported(inv)
+    }
+    let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
+    let .Some(name) = stock_name(root) else { return unsupported(inv) }
+    let .Ok(parent) = try std.path.parent(root) else { return unsupported(inv) }
+    if stock_exists(parent, ".lando.stop") != .Some(true) { return unsupported(inv) }
+    // Parent Landofiles take precedence over the traversal stop marker.
+    for stem in [".lando.base", ".lando.dist", ".lando.upstream", ".lando", ".lando.local", ".lando.user"] {
+        for ext in ["yml", "ts"] {
+            if stock_exists(parent, "$stem.$ext") != .Some(false) { return unsupported(inv) }
+        }
+    }
+    let .Ok(entries) = try std.sys.Fs.list(root) else { return unsupported(inv) }
+    let conflicts: Vec<str> = []
+    for entry in entries {
+        if entry.name == ".lando.yml" {
+            let .Ok(stat) = try std.sys.Fs.lstat(std.path.join(root, entry.name)) else { return unsupported(inv) }
+            if !(stat.kind is .File) || stat.len != 0 { return unsupported(inv) }
+            conflicts.push(entry.name.clone())
+        } else {
+            let recognized = false
+            for file in row.files { if file.split("/")[0] == entry.name { recognized = true } }
+            if !recognized { return unsupported(inv) }
+        }
+    }
+    let .Ok(defaults) = try std.json.decode<Vec<StockRecipe>>(recipe_defaults()) else { return unsupported(inv) }
+    for recipe in defaults {
+        if recipe.id != row.id { continue }
+        let .Ok(view) = try app.inspectRecipe(row.id) else { return unsupported(inv) }
+        if !view.conclusive || recipe.outputs.len() != row.files.len() { return unsupported(inv) }
+        let skip = false
+        for i in 0..row.files.len() {
+            if row.files[i] != recipe.outputs[i].destination { return unsupported(inv) }
+            let .Some(exists) = stock_exists(root, row.files[i]) else { return unsupported(inv) }
+            if exists { skip = true }
+        }
+        if inv.format == "text" { return stock_text(row, conflicts) }
+        let landofile = recipe.landofile.replace("__NATIVE_NAME__", name)
+        let outputs: Vec<OutputDigest> = [stock_digest(".lando.yml", landofile, 420)]
+        if !skip {
+            for file in recipe.outputs {
+                if file.content.is_empty() {
+                    outputs.push(OutputDigest { destination: file.destination.clone(), mode: file.mode, digest: file.digest.clone(), bytes: file.bytes })
+                } else {
+                    outputs.push(stock_digest(file.destination, file.content.replace("__NATIVE_NAME__", name), file.mode))
+                }
+            }
+        }
+        let out = std.json.Writer.new()
+        out.begin_object()
+        recipe_fields(mut out, row)
+        out.field("initializable", true)
+        out.field_str("readiness", if conflicts.is_empty() { "ready" } else { "conflict" })
+        out.field("conflicts", conflicts)
+        out.field("missingAnswers", Vec.new<str>())
+        out.field("historyEligible", true)
+        out.key("preview")
+        out.begin_object()
+        out.field_str("landofile", landofile)
+        out.field("outputs", outputs)
+        out.field("messages", recipe.messages)
+        out.field("conflicts", conflicts)
+        out.field("skippedScaffold", if skip { row.files.clone() } else { Vec.new<str>() })
+        out.end_object()
+        out.end_object()
+        return recipe_result("meta:recipes:describe", out.finish(), inv)
     }
     unsupported(inv)
 }

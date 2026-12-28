@@ -1,6 +1,7 @@
 """Separate full stock description comparisons from native-only preview checks."""
 import argparse
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 
 from fixtures import environment
-from smoke import ROOT, invoke
+from smoke import ROOT, invoke, run
 
 CLI = ROOT / "dist/lando"
 DESCRIBE = "meta:recipes:describe"
@@ -32,36 +33,101 @@ def unsupported(response, fmt="json"):
     return doc.get("ok") is False and doc["error"]["_tag"] == "NativeUnsupportedError" and "result" not in doc
 
 
+def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic app",
+                link=None, overrides=None, flags=(), boundary=True, content="", parent_layer=None):
+    args = ["recipes:describe", row["id"], "--format=" + fmt, *flags]
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        root = Path(tmp)
+        if boundary:
+            (root / ".lando.stop").touch()
+        if parent_layer:
+            (root / parent_layer).touch()
+        cwd = root / name
+        cwd.mkdir()
+        env = environment(tmp) | (overrides or {})
+        for file in files:
+            path = cwd / file
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text(content)
+        if link:
+            (cwd / link).symlink_to(root / "home")
+
+        def snapshot():
+            return {p: p.lstat().st_ctime_ns for p in [root, *root.rglob("*")]}
+
+        before = snapshot()
+        actual = run(CLI, args, cwd, env)
+        require(before == snapshot(), f"Description changed fixture: {args}")
+        if not eligible:
+            require(unsupported(actual, fmt) and b"synthetic-private" not in b"".join(actual[1:]),
+                    f"Expected refusal: {args}, {files}, {name}, {link}")
+        if reference:
+            expected = run(reference, args, cwd, env)
+            require(expected[0] == 0 and expected[1] and not expected[2], f"Reference failed: {args}, {files}")
+            if eligible:
+                require(actual == expected, f"Description mismatch: {args}, {files}")
+        if not eligible:
+            return
+
+    code, out, err = actual
+    require(code == 0 and out and not err, f"Description failed: {args}, {files}")
+    conflicts = [f for f in (".lando.yml", ".lando.ts") if f in files]
+    readiness = "conflict" if conflicts else "ready"
+    if fmt == "text":
+        require(("readiness: " + readiness).encode() in out, f"Missing readiness: {args}")
+        return
+    result = json.loads(out)["result"]
+    require(all(result[k] == v for k, v in row.items()), f"Metadata changed: {args}")
+    require(result["readiness"] == readiness and result["initializable"] and result["historyEligible"]
+            and result["missingAnswers"] == [] and result["conflicts"] == conflicts, f"Bad readiness: {args}")
+    preview = result["preview"]
+    skipped = row["files"] if set(files).intersection(row["files"]) else []
+    require(preview["conflicts"] == conflicts and preview["skippedScaffold"] == skipped,
+            f"Bad conflicts or skipped files: {args}")
+    data = preview["landofile"].encode()
+    app_name = name.replace(" ", "-")
+    require(f"\nname: {app_name}\n".encode() in data and preview["outputs"][0] == {
+        "destination": ".lando.yml", "mode": 420, "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+        "bytes": len(data)}, f"Invalid Landofile output: {args}")
+    require([o["destination"] for o in preview["outputs"][1:]] == ([] if skipped else row["files"]),
+            f"Unexpected scaffold outputs: {args}")
+
+
 def descriptions(rows, reference):
-    counts = Counter()
-    for row in rows:
+    defaults = json.loads((ROOT / "recipe_defaults.json").read_text())
+    eligible = {item["id"] for item in defaults}
+    require("empty" in eligible and eligible <= rows.keys() and len(eligible) == len(defaults),
+            "Invalid bundled defaults")
+    for recipe, row in rows.items():
         for fmt in ("json", "text"):
-            args = ["recipes:describe", row["id"], "--format=" + fmt]
-            actual = invoke(CLI, args)
-            if reference:
-                expected = invoke(reference, args)
-                code, out, err = expected
-                require(code == 0 and out and not err, f"Reference failed: {args}")
-                if fmt == "json":
-                    result = json.loads(out)["result"]
-                    require("readiness" in result and all(result[k] == v for k, v in row.items()),
-                            f"Reference metadata changed: {args}")
-                else:
-                    require(b"readiness:" in out, f"Missing reference readiness: {args}")
-                if actual == expected:
-                    counts["exact"] += 1
-                    continue
-            if unsupported(actual, fmt):
-                counts["refused"] += 1
-            else:
-                counts["mismatch"] += 1
-                print("Unexpected full description response:", *args)
-    if reference:
-        print(f"Stock full JSON/text: {counts['exact']} exact, {counts['refused']} refused, "
-              f"{counts['mismatch']} mismatches")
-    else:
-        print("Skipped 56 reference comparisons (no --baseline)")
-    require(counts["refused"] == 56, "Full descriptions must refuse until readiness is implemented")
+            description(row, fmt, reference, eligible=recipe in eligible)
+    label = "exact" if reference else "checked locally without --baseline"
+    print(f"Stock full JSON/text: {2 * len(eligible)} {label}, {2 * (len(rows) - len(eligible))} refused")
+
+    empty = rows["empty"]
+    for fmt in ("json", "text"):
+        description(empty, fmt, reference, files=(".lando.yml",))
+    # A lone TypeScript Landofile takes the host approval path before preparation.
+    refusals = [
+        {"boundary": False}, {"files": (".lando.yml",), "content": "name: synthetic-private\n"},
+        {"files": (".lando.yml", ".lando.ts")}, {"files": (".lando.ts",)}, {"link": ".lando.yml"}, {"link": ".lando.ts"},
+        {"name": "global"}, {"name": "secret-token"}, {"name": "true"}, {"name": "null"},
+        {"overrides": {"UNRECOGNIZED": "synthetic-private"}}, {"flags": ("--unknown=synthetic-private",)},
+    ]
+    refusals.extend({"parent_layer": f".lando{layer}.{ext}"}
+                    for layer in ("", ".user", ".local", ".base", ".dist", ".upstream") for ext in ("yml", "ts"))
+    for case in refusals:
+        description(empty, "json", None, eligible=False, **case)
+    # Vary the name independently of the acceptance fixtures. These recipes
+    # also interpolate it into auxiliary files with separate output digests.
+    for recipe in ("node-postgres", "hugo", "eleventy"):
+        if recipe in eligible:
+            description(rows[recipe], "json", reference, name="second-project")
+    if "hugo" in eligible:
+        for file in ("hugo.toml", "layouts/home.html"):
+            description(rows["hugo"], "json", reference, files=(file,))
+        description(rows["hugo"], "json", None, eligible=False, link="layouts")
+    print("Checked regular Landofile conflict, applicable scaffold skips and unsafe input refusals")
 
 
 def build_oracle(work):
@@ -196,7 +262,7 @@ def main():
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         previews(rows, build_oracle(Path(tmp)))
     projections(reference)
-    descriptions(catalog, reference)
+    descriptions(rows, reference)
 
 
 if __name__ == "__main__":

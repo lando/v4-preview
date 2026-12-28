@@ -297,7 +297,7 @@ def smoke(binary, stamp):
     for args in [["db:reset"], ["db:reset", "-j"], ["db:import", "--yes"], ["db:export", "--json=path"],
                  ["schedule:run", "--help", "extra"], ["__internal:sdk"], ["global:list"],
                  ["templates:describe", "./untrusted"], ["templates:describe", "https://example.invalid"],
-                 ["templates:describe", "rails", "--yes"], ["recipes:describe", "hugo"],
+                 ["templates:describe", "rails", "--yes"], ["recipes:describe", "node-ts"],
                  ["recipes:describe", "hugo", "--json=readiness"], ["apps:create", "rails"]]:
         if invoke(binary, args)[0] != 2:
             raise SystemExit(f"Expected unsupported metadata or action refusal: {args}")

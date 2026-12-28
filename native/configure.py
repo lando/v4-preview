@@ -73,7 +73,7 @@ with open("cli/catalog.blood", "w") as out:
     print("namespace lando\n", file=out)
     # The platform driver runs Python in isolated mode without local imports.
     # Reduced fixture hosts omit both product handlers and their catalog inputs.
-    for handler, module in [("recipes", "recipe_catalog.py"), ("templates", "template_catalog.py")]:
+    for handler, module in [("recipes", "recipe_catalog.py"), ("recipes", "recipe_defaults.py"), ("templates", "template_catalog.py")]:
         if Path(f"cli/{handler}.blood").is_file():
             runpy.run_path(str(Path(module).resolve()))["emit"](out)
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
