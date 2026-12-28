@@ -1,0 +1,163 @@
+namespace preview
+
+@derive(std.Json)
+pub struct Entry { path: str, kind: str, mode: str, digest: str, content: str }
+
+@derive(std.Json)
+pub struct Snapshot { template: str, project: str, instance: str, service: str, files: Vec<Entry> }
+
+@derive(std.Json)
+struct Receipt {
+    path: str, action: str, mode: str, replaced: bool = false, existed: bool,
+    digest: str, byteLength: u64, added: Vec<str>
+}
+
+@derive(std.Json)
+struct Write { path: str, content: str }
+
+@derive(std.Json)
+struct Condition { path: str, kind: str, mode: str, digest: str }
+
+struct Changes {
+    writes: Vec<Write> = []
+    files: Vec<Receipt> = []
+    unchanged: Vec<str> = []
+    conditions: Vec<Condition> = []
+}
+
+fn digest(text: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(text))
+}
+
+priv fn record(mut changes: Changes, before: Entry, after: str, added: str) {
+    let exists = before.kind == "file"
+    changes.conditions.push(Condition {
+        path: before.path.clone(), kind: before.kind.clone(), mode: before.mode.clone(), digest: before.digest.clone()
+    })
+    if exists && before.content == after {
+        changes.unchanged.push(before.path.clone())
+        return
+    }
+    changes.writes.push(Write { path: before.path.clone(), content: after.clone() })
+    changes.files.push(Receipt {
+        path: before.path.clone(), action: if exists { "merge" } else { "render" },
+        mode: if exists { before.mode.clone() } else { "0644" }, existed: exists,
+        digest: digest(after), byteLength: after.len(), added: std.text.lines(added)
+    })
+}
+
+struct Fragment {
+    content: str
+    service: str = ""
+    messages: Vec<str>
+    active: Vec<bool>
+}
+
+priv fn inbox(root: Root, instance: str) -> Fragment {
+    let first = true
+    for service in root.services {
+        if service.kind.starts_with("mailpit") && !service.mail_disabled { first = false }
+    }
+    let extra = if first { "" } else { "    mailFrom: false\n" }
+    let messages = mailpit_messages()
+    Fragment {
+        content: "services:\n  $instance:\n    type: mailpit\n$extra",
+        messages: [
+            messages[if first { 0 } else { 1 }].clone(),
+            std.text.replace(messages[2], "{{ instance }}", instance), messages[3].clone()
+        ],
+        active: [true, first, !first, true, true, false]
+    }
+}
+
+priv fn cache(root: Root, instance: str, requested: str) -> Fragment fails { Invalid } {
+    let selected = requested.clone()
+    if selected.is_empty() && !root.services.is_empty() {
+        selected = root.services[0].name.clone()
+        let preferred = if root.primary.is_empty() { "web" } else { root.primary.clone() }
+        for service in root.services {
+            if service.name == preferred { selected = preferred.clone() }
+        }
+    }
+    let connected = !selected.is_empty()
+    let variable = "REDIS_URL"
+    let found = false
+    for service in root.services {
+        if service.name != selected { continue }
+        found = true
+        if service.variables.contains(variable) {
+            let prefix = std.text.ascii_upper_str(std.text.replace(instance, "-", "_"))
+            variable = "${prefix}_URL"
+        }
+        if service.variables.contains(variable) { fail .Collision }
+    }
+    if connected && !found { fail .UnknownService }
+    let url = "redis://$instance:6379"
+    let binding = if connected {
+        "  $selected:\n    environment:\n      $variable: $url\n    depends_on:\n      - $instance\n"
+    } else { "" }
+    let services = "services:\n  $instance:\n    type: redis\n$binding"
+    let tool = "tooling:\n  $instance-cli:\n    service: $instance\n    description: \"Run redis-cli against this Redis service.\"\n    cmds:\n      - redis-cli\n    wrapper: true\n"
+    let messages = redis_messages()
+    let text = messages[if connected { 0 } else { 1 }]
+    let named = std.text.replace(text, "{{ instance }}", instance)
+    let connected_text = std.text.replace(named, "{{ answers.service }}", selected)
+    let addressed = std.text.replace(connected_text, "{{ values.url }}", url)
+    Fragment {
+        content: "$services$tool", service: selected,
+        messages: [std.text.replace(addressed, "{{ values.variable }}", variable)],
+        active: [true, connected, !connected, false]
+    }
+}
+
+priv fn absent(path: str) -> Entry {
+    Entry { path: path.clone(), kind: "missing", mode: "", digest: "", content: "" }
+}
+
+// No path resolution or host access. Missing means absent in the supplied
+// complete fixture inventory, never an observation of a live project.
+pub fn plan(input: Snapshot) -> str fails { Invalid } {
+    if input.template != "redis" && input.template != "mailpit" { fail .Input }
+    if !input.service.is_empty() {
+        if input.template == "mailpit" { fail .Input }
+        let _ = identifier(input.service)?
+    }
+    let project = identifier(input.project)?
+    let instance = identifier(input.instance)?
+    // Portable file stems (core/src/cli/templates/instance-name.ts).
+    if instance == "con" || instance == "prn" || instance == "aux" || instance == "nul" ||
+        instance.len() == 4 && (instance.starts_with("com") || instance.starts_with("lpt")) &&
+            std.text.is_ascii_digit(instance.byte(3)) { fail .Reserved }
+    let path = ".lando/$instance.yml"
+    let base = absent(".lando.yml")
+    let previous = absent(path)
+    if input.files.len() > 2 { fail .Input }
+    for entry in input.files {
+        if entry.kind != "file" || (entry.mode != "0644" && entry.mode != "0600") { fail .Input }
+        if entry.content.len() > 16384 { fail .Input }
+        if digest(entry.content) != entry.digest { fail .Stale }
+        if entry.path == base.path && base.kind == "missing" { base = entry.clone() }
+        else if entry.path == path && previous.kind == "missing" { previous = entry.clone() }
+        else { fail .Input }
+    }
+    let fresh = base.kind == "missing"
+    let original = if fresh { "name: $project\nlando: \"^4\"\n" } else { base.content.clone() }
+    let root = parse_root(original)?
+    if root.name == "global" || root.name.starts_with("global-") || root.name.starts_with("scratch-") { fail .Input }
+    if !root.includes.is_empty() && root.includes[0] != path { fail .Input }
+    for service in root.services {
+        if service.name == instance { fail .Collision }
+    }
+    let fragment = if input.template == "redis" {
+        cache(root, instance, input.service)?
+    } else { inbox(root, instance) }
+    if previous.kind == "file" && previous.content != fragment.content { fail .Conflict }
+    let addition = if root.includes.is_empty() { "includes:\n  - $path\n" } else { "" }
+    let updated = "$original$addition"
+    // Never propose a root too large to preview a second time.
+    if updated.len() > 16384 { fail .Input }
+    let changes = Changes {}
+    record(mut changes, previous, fragment.content, fragment.content)
+    record(mut changes, base, updated, if fresh { updated.clone() } else { addition.clone() })
+    response(input, root.name, fragment, changes)
+}

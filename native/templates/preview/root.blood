@@ -1,0 +1,177 @@
+namespace preview
+
+@derive(Copy, Eq, Show)
+pub enum Invalid { Input, Reserved, Stale, Collision, UnknownService, Conflict }
+
+struct Service {
+    name: str
+    kind: str
+    mail_disabled: bool = false
+    variables: Vec<str> = []
+    dependencies: Vec<str> = []
+}
+
+struct Root {
+    name: str
+    primary: str = ""
+    services: Vec<Service> = []
+    includes: Vec<str> = []
+}
+
+// Only unambiguous plain strings can serve as keys, references or names.
+fn identifier(s: str) -> str fails { Invalid } {
+    if s.is_empty() || s.len() > 63 || !std.text.is_ascii_lower(s.byte(0)) || s.ends_with("-") { fail .Input }
+    for c in 1..s.len() {
+        let b = s.byte(c)
+        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '-' { fail .Input }
+    }
+    for word in ["true", "false", "null", "on", "off", "yes", "no", "y", "n", "constructor", "prototype"] {
+        if s == word { fail .Input }
+    }
+    if s.starts_with("e") && s.len() > 1 {
+        let start = if s.starts_with("e-") { 2u64 } else { 1u64 }
+        let exponent = true
+        for i in start..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { exponent = false } }
+        if exponent { fail .Input }
+    }
+    s.clone()
+}
+
+// Environment values are deliberately limited to the synthetic examples.
+// Only the key is retained for collision checks.
+priv fn variable(line: str) -> str fails { Invalid } {
+    let fields = std.text.split(line, ": ")
+    if fields.len() != 2 { fail .Input }
+    let key = fields[0]
+    let value = fields[1]
+    if key == "LOG_LEVEL" && value == "debug" { return key.clone() }
+    if !key.ends_with("_URL") || !std.text.is_ascii_upper(key.byte(0)) { fail .Input }
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if !std.text.is_ascii_upper(c) && !std.text.is_ascii_digit(c) && c != '_' { fail .Input }
+    }
+    if value.len() <= 13 || !value.starts_with("redis://") || !value.ends_with(":6379") { fail .Input }
+    let _ = identifier(value[8..value.len() - 5].clone())?
+    key.clone()
+}
+
+priv fn service_type(value: str) -> str fails { Invalid } {
+    let parts = std.text.split(value, ":")
+    if parts.len() > 2 { fail .Input }
+    let _ = identifier(parts[0])?
+    if parts.len() == 2 && parts[1] != "lts" {
+        let version = std.text.split(parts[1], ".")
+        if version.len() > 3 { fail .Input }
+        for part in version {
+            if part.is_empty() { fail .Input }
+            for i in 0..part.len() {
+                if !std.text.is_ascii_digit(part.byte(i)) { fail .Input }
+            }
+        }
+    }
+    value.clone()
+}
+
+priv fn read_service(lines: Vec<str>, mut cursor: u64) -> Service fails { Invalid } {
+    let header = lines[cursor]
+    if header.len() < 4 || !header.ends_with(":") { fail .Input }
+    let service = Service { name: identifier(header[2..header.len() - 1].clone())?, kind: "" }
+    cursor += 1
+    while cursor < lines.len() && lines[cursor].starts_with("    ") {
+        let field = lines[cursor][4..]
+        cursor += 1
+        if field.starts_with("type: ") && service.kind.is_empty() {
+            service.kind = service_type(field[6..].clone())?
+        } else if field == "mailFrom: false" && !service.mail_disabled {
+            service.mail_disabled = true
+        } else if field == "environment:" && service.variables.is_empty() {
+            while cursor < lines.len() && lines[cursor].starts_with("      ") {
+                let key = variable(lines[cursor][6..].clone())?
+                if service.variables.contains(key) { fail .Input }
+                service.variables.push(key)
+                cursor += 1
+            }
+            if service.variables.is_empty() { fail .Input }
+        } else if field == "depends_on:" && service.dependencies.is_empty() {
+            while cursor < lines.len() && lines[cursor].starts_with("      - ") {
+                let dep = identifier(lines[cursor][8..].clone())?
+                if dep == service.name || service.dependencies.contains(dep) { fail .Input }
+                service.dependencies.push(dep)
+                cursor += 1
+            }
+            if service.dependencies.is_empty() { fail .Input }
+        } else { fail .Input }
+    }
+    if service.kind.is_empty() || service.mail_disabled && service.kind != "mailpit" && !service.kind.starts_with("mailpit:") {
+        fail .Input
+    }
+    service
+}
+
+// Accept only canonical, LF-terminated fixture text. Do not follow includes.
+fn parse_root(text: str) -> Root fails { Invalid } {
+    if text.len() > 16384 || !text.ends_with("\n") || text.contains("\r") || !std.text.is_ascii(text) { fail .Input }
+    let lines = std.text.lines(text)
+    if lines.is_empty() || !lines[0].starts_with("name: ") { fail .Input }
+    let root = Root { name: identifier(lines[0][6..].clone())? }
+    let cursor = 1u64
+    if cursor < lines.len() && lines[cursor] == "lando: \"^4\"" { cursor += 1 }
+    let names = Vec.new<str>()
+    if cursor < lines.len() && lines[cursor].starts_with("primary: ") {
+        root.primary = identifier(lines[cursor][9..].clone())?
+        cursor += 1
+    }
+    if cursor < lines.len() && lines[cursor] == "services:" {
+        cursor += 1
+        while cursor < lines.len() && lines[cursor].starts_with("  ") {
+            if names.len() >= 32 { fail .Input }
+            let service = read_service(lines, mut cursor)?
+            if names.contains(service.name) { fail .Input }
+            names.push(service.name.clone())
+            root.services.push(service)
+        }
+        if root.services.is_empty() { fail .Input }
+    }
+    if !root.primary.is_empty() && !names.contains(root.primary) { fail .Input }
+    // A missing dependency or cycle leaves a nonempty set with no ready node.
+    let ready = Vec.new<str>()
+    while ready.len() < names.len() {
+        let count = ready.len()
+        for service in root.services {
+            if ready.contains(service.name) { continue }
+            let complete = true
+            for dep in service.dependencies {
+                if !ready.contains(dep) { complete = false }
+            }
+            if complete { ready.push(service.name.clone()) }
+        }
+        if count == ready.len() { fail .Input }
+    }
+    if cursor + 2 == lines.len() && lines[cursor] == "includes:" {
+        let item = lines[cursor + 1]
+        if !item.starts_with("  - .lando/") || !item.ends_with(".yml") || item.len() <= 15 { fail .Input }
+        let _ = identifier(item[11..item.len() - 4].clone())?
+        root.includes.push(item[4..].clone())
+        cursor += 2
+    }
+    if cursor != lines.len() { fail .Input }
+    root
+}
+
+test "canonical root keeps service order, keys and one inert include" {
+    let root = parse_root("name: shop\nlando: \"^4\"\nprimary: web\nservices:\n  web:\n    type: node:22\n    environment:\n      LOG_LEVEL: debug\n      REDIS_URL: redis://redis:6379\n    depends_on:\n      - db\n  db:\n    type: mariadb\n  audit:\n    mailFrom: false\n    type: mailpit\nincludes:\n  - .lando/redis.yml\n")?
+    assert root.name == "shop" && root.primary == "web"
+    assert root.services.len() == 3 && root.services[0].variables[1] == "REDIS_URL"
+    assert root.services[2].mail_disabled && root.includes[0] == ".lando/redis.yml"
+    assert parse_root("name: shop\n")?.services.is_empty()
+}
+
+test "reject ambiguous YAML, duplicate declarations and unsupported shapes" {
+    for bad in ["name: true\n", "name: e10\n", "name: a\r\n", "name: app", "name: a\nname: a\n", "name: a\nincludes:\n  - .lando/../a.yml\n", "name: a\nincludes:\n  - .lando/a.yml\nservices:\n  a:\n    type: php\n"] {
+        assert (try parse_root(bad)).is_err()
+    }
+    let prefix = "name: shop\nservices:\n  web:\n    type: php:8.4\n"
+    for tail in ["  web:\n    type: php\n", "    type: php\n", "    mailFrom: false\n", "    depends_on:\n      - missing\n", "    environment:\n      TOKEN: debug\n", "    environment:\n      LOG_LEVEL: debug\n      LOG_LEVEL: debug\n", "    run: command\n"] {
+        assert (try parse_root("$prefix$tail")).is_err()
+    }
+}

@@ -1,14 +1,14 @@
 # Native templates
 
 This is a standalone Linux x86-64 package for the Blood rewrite. It handles
-five bundled new-project workflows. See [the acceptance inventory](INVENTORY.md)
+five bundled new-project workflows and two isolated add previews. See [the acceptance inventory](INVENTORY.md)
 for excluded paths, source counts and prerequisites.
 
 ## Build and check
 
 Put Blood 0.0.26 and Clang 16+ on PATH. Use Python 3.11+ with PyYAML 6
 for generation and tests, plus a C compiler available as `cc` for FFI tests. From this directory run `./test.sh`, or run
-`./build.sh` for the release binary alone. The generator reads the reference
+`./build.sh` for the release binaries alone. The generator reads the reference
 checkout at build time. Only the executable is needed at runtime, on a system
 with glibc and Linux renameat2 support. Distributors must include the Blood
 license, Unicode license and third-party notices alongside the product.
@@ -28,8 +28,9 @@ to the built `dist/templates` executable in `$cli`:
 "$cli" create rails blog --answer=database=sqlite --yes
 ```
 
-The offline catalog includes three discovery-only templates, Mailpit, Redis
-and Plugin. The standalone CLI supports plain text and the v4 JSON
+All eight bundled descriptions are available. The usage lines describe
+upstream commands. Mailpit, Redis and Plugin remain disabled for creation.
+See [the separate preview](PREVIEW.md) and [the SDK starter](PLUGIN.md). The standalone CLI supports plain text and the v4 JSON
 envelope. It omits the picker, decorated UI, remote index, shared redaction
 and global flags beyond JSON format and prompt suppression. Use synthetic,
 non-sensitive names. Interactive prompts require explicit
@@ -43,7 +44,8 @@ standalone CLI lacks the shared redactor.
 The default suite checks the release executable against captured output
 hashes for 11 recipe combinations. Set `LANDO_TEMPLATE_REFERENCE` to the
 absolute path of a trusted reference executable or wrapper before running
-`./test.sh` for 39 additional comparisons. The reference must honor the
+`./test.sh` for 39 recipe comparisons and 22 additional checks of descriptions,
+add plans and failure tags. The reference must honor the
 test's working directory and disposable Lando roots. This gate compares
 parsed JSON envelopes, exact file bytes, permissions and project contents.
 It never runs generated code, starts an app or installs plugins.
@@ -62,7 +64,7 @@ if the pinned recipe inputs stay the same.
 
 ## Integration
 
-- Generate ignored `app/catalog.blood` via the build script before compiling.
+- Generate ignored `app/catalog.blood` and `preview/declarations.blood` via the build script before compiling.
   The package has no external Blood dependencies. The parent dispatcher can
   call `templates.run(argv)` with the subcommand at index zero, providing
   `templates.Publication` and `std.sys.Stdio`. The standalone `templates.main`

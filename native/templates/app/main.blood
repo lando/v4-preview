@@ -59,13 +59,14 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
     let validate = command == "meta:templates:validate"
     if args.len() < 2 || (!validate && !describe && command != "apps:create") { return usage(fmt) }
     let id = args[1]
+    if describe && args.len() != 2 { return usage(fmt) }
+    if describe || !validate && args.len() == 3 && args[2] == "--describe" {
+        let info = if json { template_description(id) } else { template_help(id) }
+        if !info.is_empty() { return output(fmt, info) }
+    }
     if template_meta(id).is_empty() {
         return reject(fmt, "UnsupportedTemplate", "This template is unavailable for native new-project creation.",
             "Use the reference CLI for other templates, including local and remote sources.")
-    }
-    if describe && args.len() != 2 { return usage(fmt) }
-    if describe || !validate && args.len() == 3 && args[2] == "--describe" {
-        return output(fmt, if json { template_description(id) } else { template_help(id) })
     }
     let node = ""
     let redis = ""

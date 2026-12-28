@@ -1,7 +1,8 @@
 """Emit Blood literals for the offline catalog and reviewed declarations."""
 import json
+import sys
 
-from catalog import ROOT, generate, RENDER_PINS
+from catalog import ROOT, generate, RENDER_PINS, DESCRIBE_PINS
 from recipes import PINS, recipe_data, recipe_questions
 
 
@@ -25,6 +26,18 @@ def projection(item, *keys):
 
 
 catalog = generate()
+if sys.argv[1:] == ["preview"]:
+    print("namespace preview")
+    for item in catalog["templates"]:
+        if item["id"] in ("redis", "mailpit"):
+            emit(item["id"] + "_meta", wire(projection(item, "id", "version", "title", "description")))
+            print(f'fn {item["id"]}_messages() -> Vec<str> {{ [')
+            for step in item["steps"]:
+                if "message" in step:
+                    print("    " + literal(step["message"]) + ",")
+            print("] }")
+    sys.exit(0)
+
 print("namespace templates")
 recipes = [projection(r, "id", "title", "description") for r in catalog["recipes"]]
 width = max(len(r["id"]) for r in recipes)
@@ -38,11 +51,12 @@ emit("templates_text", "\n".join(f'{t["id"]}  {t["title"]}  {uses[t["target"]]}'
 
 supported = RENDER_PINS.keys() | PINS.keys()
 for item in catalog["templates"]:
-    if item["id"] not in supported:
+    if item["id"] not in supported | DESCRIBE_PINS.keys():
         continue
     name = item["id"].replace("-", "_")
     meta = projection(item, "id", "version", "title", "description")
-    emit(name + "_meta", wire(meta))
+    if item["id"] in supported:
+        emit(name + "_meta", wire(meta))
     questions = [dict(q, address=q["name"], flag=q["name"]) for q in item.get("questions", [])]
     messages = []
     if item["id"] in PINS:
@@ -52,10 +66,14 @@ for item in catalog["templates"]:
         messages.append(message)
     steps = item["steps"]
     describe = dict(status="described", template=meta, target=item["target"],
-                    questions=questions, values={}, steps=steps,
+                    questions=questions, values=item.get("values", {}), steps=steps,
                     approval=dict(requirement="exempt", trustReasons=[], items=[]),
                     source=dict(kind="bundled"))
     use = f'new project (lando create {item["id"]} <folder>)'
+    if "checks" in item:
+        describe["checks"] = item["checks"]
+    if item["target"] == "existing":
+        use = f'add to a project (lando create {item["id"]} --add)'
     if "addTo" in item:
         describe["addTo"] = item["addTo"]
         use += f' or add to a project (lando create {item["id"]} --add)'
@@ -70,13 +88,17 @@ for item in catalog["templates"]:
         if "{{" in default:
             default = "chosen when you run it"
         lines.append(f'--{q["flag"]} ({q["type"]})  {q["message"]} (default: {default})')
+    lines.extend(f"Value {key}: {expr}" for key, expr in describe["values"].items())
     progress = []
     for i, step in enumerate(steps, 1):
         kind = next(k for k in ("files", "message", "lando") if k in step)
         key = step.get("id", str(i))
         lines.append(f"Step {key}: {kind}")
         progress.append(dict(id=key, kind=kind, status="STATUS"))
+    lines.extend("Check: " + check["message"] for check in item.get("checks", []))
     emit(name + "_help", "\n".join(lines))
+    if item["id"] not in supported:
+        continue
     emit(name + "_steps", wire(progress))
     messages += [s["message"] for s in steps if "message" in s]
     emit(name + "_messages", wire(messages))
@@ -88,6 +110,8 @@ for item in catalog["templates"]:
 
 for field in ("meta", "description", "help", "steps", "messages", "notes", "assets", "config"):
     keys = PINS.keys() if field == "config" else supported
+    if field in ("help", "description"):
+        keys = supported | DESCRIBE_PINS.keys()
     kind, fallback = ("Vec<Asset>", "[]") if field == "assets" else ("str", '""')
     print(f'fn template_{field}(id: str) -> {kind} {{ match id {{')
     for key in sorted(keys):

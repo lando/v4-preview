@@ -2,3 +2,4 @@
 /dist/
 /.blood/
 __pycache__/
+/preview/declarations.blood

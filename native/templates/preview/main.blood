@@ -1,0 +1,79 @@
+namespace preview
+
+@derive(std.Json)
+struct Step { id: str, kind: str, status: str }
+
+fn response(input: Snapshot, app: str, fragment: Fragment, changes: Changes) -> str {
+    let redis = input.template == "redis"
+    let meta = if redis { redis_meta() } else { mailpit_meta() }
+    let project = std.json.encode(input.project)
+    let instance = std.json.encode(input.instance)
+    let answers = if redis { "{\"service\":${std.json.encode(fragment.service)}}" } else { "{}" }
+    let steps = Vec.new<Step>()
+    for i in 0..fragment.active.len() {
+        steps.push(Step {
+            id: "${i+1}", kind: if i == 0 { "lando" } else { "message" },
+            status: if fragment.active[i] { "planned" } else { "skipped" }
+        })
+    }
+    let source = "\"status\":\"planned\",\"template\":$meta,\"source\":{\"kind\":\"bundled\"},\"mode\":\"add\""
+    let target = "\"project\":$project,\"destination\":$project,\"instance\":$instance,\"answers\":$answers"
+    let files = "\"files\":${std.json.encode(changes.files)},\"unchanged\":${std.json.encode(changes.unchanged)}"
+    let messages = "\"messages\":${std.json.encode(fragment.messages)},\"steps\":${std.json.encode(steps)}"
+    let lando = "\"lando\":{\"app\":${std.json.encode(app)},\"root\":\".lando.yml\",\"fragments\":[{\"path\":${std.json.encode(changes.conditions[0].path)},\"included\":true}]}"
+    let approval = r#""approval":{"requirement":"exempt","trustReasons":[],"items":[]}"#
+    let result = "{$source,$target,$files,$messages,$lando,$approval}"
+    let conditions = std.json.encode(changes.conditions)
+    let writes = std.json.encode(changes.writes)
+    "{\"ok\":true,\"applyEnabled\":false,\"result\":$result,\"preconditions\":$conditions,\"writes\":$writes}"
+}
+
+fn preview_json(text: str) -> str fails { Invalid } {
+    let snapshot = match try std.json.decode<Snapshot>(text) {
+        .Ok(value) => value,
+        .Err(_) => fail .Input,
+    }
+    // Reject unknown or duplicated fields, alternate spellings and implicit defaults.
+    if std.json.encode(snapshot) != text { fail .Input }
+    plan(snapshot)?
+}
+
+@derive(std.Json)
+struct Diagnostic { _tag: str, remediation: str }
+
+fn report_error(reason: Invalid) -> u8 needs { std.sys.Stdio } {
+    let tag = match reason {
+        .Input => "UnsupportedSnapshot",
+        .Reserved => "TemplateManifestError",
+        .Stale => "SnapshotDigestMismatch",
+        .Collision => "TemplateRequirementError",
+        .UnknownService => "PromptValidationError",
+        .Conflict => "TemplateConflictError",
+    }
+    let hint = match reason {
+        .Input => "Supply a complete canonical synthetic Redis or Mailpit snapshot.",
+        .Reserved => "Choose a portable instance name.",
+        .Stale => "Rebuild the snapshot from the authorized fixture bytes.",
+        .Collision => "Choose a different instance or service to avoid a name or variable collision.",
+        .UnknownService => "Select a service present in the supplied root.",
+        .Conflict => "Keep the existing fragment and choose another instance.",
+    }
+    let error = std.json.encode(Diagnostic { _tag: tag, remediation: hint })
+    if !(try std.sys.Stdio.write_out("{\"ok\":false,\"applyEnabled\":false,\"error\":$error}\n")).is_ok() { return 2 }
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bytes = match try std.sys.Stdio.read_all_bytes(65536) {
+        .Ok(value) => value,
+        .Err(_) => return report_error(.Input),
+    }
+    let text = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return report_error(.Input),
+    }
+    match try preview_json(std.text.trim_end(text)) {
+        .Ok(result) => if (try std.sys.Stdio.write_out("$result\n")).is_ok() { 0 } else { 1 },
+        .Err(reason) => report_error(reason),
+    }
+}

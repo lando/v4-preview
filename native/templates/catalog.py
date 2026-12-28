@@ -17,6 +17,14 @@ RENDER_PINS = {
 }
 
 
+# Metadata/preview pins are deliberately outside the create allowlist.
+DESCRIBE_PINS = {
+    "mailpit": "b52f50ef56f624afb6ff0e78e4efa642e177e40a1378503941dd2400024e186e",
+    "plugin": "c29ff670eb80ba732a1b951e515592facc1685edaf2d037dc4d0cc3e7e646762",
+    "redis": "5a7a4fdd0f8555edf147c1ff5d7e7b015536cf2a33c78e97d8fffa51f29bd87a",
+}
+
+
 class ManifestLoader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         result = super().construct_mapping(node, deep)
@@ -93,7 +101,7 @@ def recipes(root):
 def generate(root=ROOT):
     templates = [template(path) for path in children(root / "templates")]
     by_id = {item["id"]: item for item in templates}
-    for name, expected in RENDER_PINS.items():
+    for name, expected in (RENDER_PINS | DESCRIBE_PINS).items():
         identity = json.dumps(by_id[name], sort_keys=True, separators=(",", ":")).encode()
         digest = hashlib.sha256(identity).hexdigest()
         if digest != expected:
