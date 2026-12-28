@@ -60,7 +60,7 @@ def payload(root):
     """Count the logical bytes of every installed file, including license notices."""
     files = {}
     for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+        if path.is_symlink() or path.is_junction() or not (path.is_file() or path.is_dir()):
             raise SystemExit(f"Expected regular package files: {path}")
         if path.is_file():
             files[path.relative_to(root)] = (path.stat().st_size, digest(path))
@@ -78,6 +78,37 @@ def linker_note(binary):
     return "unrecorded"
 
 
+def _elf_executable(stream, header):
+    """Distinguish ELF64 executables from relocatables and shared libraries."""
+    kind, entry, table = struct.unpack_from("<H6xQQ", header, 16)
+    if kind == 2:  # ET_EXEC
+        return True
+    stride, count = struct.unpack_from("<HH", header, 54)
+    size = stream.seek(0, os.SEEK_END)
+    if kind != 3 or not entry or stride != 56 or table + count * stride > size:
+        return False
+    interpreter = soname = False
+    for index in range(count):
+        stream.seek(table + index * stride)
+        segment, offset, length = struct.unpack("<I4xQ16xQ", stream.read(40))
+        if offset + length > size:
+            return False
+        if segment == 3:  # PT_INTERP
+            interpreter = length > 0
+        elif segment == 2:  # PT_DYNAMIC
+            stream.seek(offset)
+            for _ in range(length // 16):
+                tag, value = struct.unpack("<QQ", stream.read(16))
+                if tag == 0:  # DT_NULL
+                    break
+                if tag == 0x6FFFFFFB and value & 0x08000000:  # DT_FLAGS_1, DF_1_PIE
+                    return True  # Includes static PIE without an interpreter.
+                if tag == 14:  # DT_SONAME
+                    soname = True
+    # Older linkers omit DF_1_PIE. Some shared libraries (libc) also have PT_INTERP.
+    return interpreter and not soname
+
+
 def check_machine(path, target):
     """Check the format and machine of a thin executable before staging it."""
     with path.open("rb") as stream:
@@ -86,13 +117,18 @@ def check_machine(path, target):
         if len(header) == 64 and header.startswith(b"MZ"):
             stream.seek(int.from_bytes(header[60:], "little"))
             pe = stream.read(26)
-            if pe.startswith(b"PE\0\0") and pe[24:] == b"\x0b\x02":
+            flags = int.from_bytes(pe[22:24], "little")
+            executable = flags & 0x0002 and not flags & 0x2000  # Executable image, not a DLL
+            if pe.startswith(b"PE\0\0") and pe[24:] == b"\x0b\x02" and executable:
                 code = int.from_bytes(pe[4:6], "little")
                 machine = {0x8664: "windows-x64", 0xAA64: "windows-arm64"}.get(code)
-        elif header.startswith(b"\x7fELF\x02\x01"):
-            machine = {62: "linux-x64", 183: "linux-arm64"}.get(int.from_bytes(header[18:20], "little"))
-        elif header.startswith(b"\xcf\xfa\xed\xfe"):
-            machine = {0x1000007: "darwin-x64", 0x100000C: "darwin-arm64"}.get(int.from_bytes(header[4:8], "little"))
+        elif len(header) == 64 and header.startswith(b"\x7fELF\x02\x01"):
+            if _elf_executable(stream, header):
+                machine = {62: "linux-x64", 183: "linux-arm64"}.get(int.from_bytes(header[18:20], "little"))
+        elif len(header) >= 32 and header.startswith(b"\xcf\xfa\xed\xfe"):
+            cpu, kind = struct.unpack_from("<I4xI", header, 4)
+            if kind == 2:  # MH_EXECUTE
+                machine = {0x1000007: "darwin-x64", 0x100000C: "darwin-arm64"}.get(cpu)
     if machine != target:
         raise SystemExit(f"Expected {target}, got {machine or 'unknown format'} at {path}")
 
@@ -177,6 +213,16 @@ def setup(archive):
     print(compiler(dest, target))
 
 
+def install_modes(binary):
+    if os.name == "posix":
+        notices = binary.parent / "licenses" / "blood"
+        for directory in (binary.parent, notices.parent, notices):
+            directory.chmod(0o755)
+        binary.chmod(0o755)
+        for name in NOTICES:
+            (notices / name).chmod(0o644)
+
+
 def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
     current = host()
     root = HERE / ".local" / current
@@ -207,12 +253,7 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
             cwd=workspace, check=True, env=env,
         )
         check_machine(binary, target)
-        if os.name == "posix":
-            for directory in [package, notices.parent, notices]:
-                directory.chmod(0o755)
-            binary.chmod(0o755)
-            for filename in NOTICES:
-                (notices / filename).chmod(0o644)
+        install_modes(binary)
         files = payload(package)
         size, sha = files[Path(name)]
         total = sum(length for length, _ in files.values())

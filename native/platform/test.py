@@ -49,32 +49,49 @@ def sizes(files):
     return {path: size for path, (size, _) in files.items()}
 
 
+def prepare_probe(workspace, source_dir=HERE):
+    package = workspace / "platform"
+    package.mkdir()
+    for source in source_dir.glob("*.blood"):
+        shutil.copyfile(source, package / source.name)
+    shutil.copytree(source_dir / "probe", workspace / "probe")
+    (workspace / "workspace.blood").write_text(
+        f'Workspace {{ toolchain: "{VERSION}", members: ["platform", "probe"] }}\n', encoding="utf-8", newline="\n"
+    )
+
+
+def run_probe(binary, workspace, *, target=None):
+    temp = str(workspace)
+    # libuv on Windows restores missing profile variables from the Node
+    # process. Give the oracle only disposable temp paths and OS boot data.
+    env = {"TEMP": temp, "TMP": temp, "TMPDIR": temp}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
+    node = shutil.which("node")
+    if not node:
+        raise SystemExit("Node 24 required for the TypeScript oracle")
+    node = Path(node).resolve()
+    if target:
+        actual = subprocess.check_output(
+            [node, "-p", "process.platform+'-'+process.arch+'-'+process.versions.node.split('.')[0]"],
+            env=env, text=True, timeout=10,
+        ).strip()
+        if actual != target.replace("windows-", "win32-") + "-24":
+            raise SystemExit("Native Node 24 required")
+    subprocess.run(
+        [node, "--experimental-strip-types", HERE / "probe/reference.mjs", binary, workspace],
+        check=True, env=env, timeout=120,
+    )
+
+
 def run(cross, arm_cc, repeat):
     current = host()
     exe = compiler(HERE / ".local" / current, current)
     with tempfile.TemporaryDirectory(prefix="platform probe ") as temp:
         workspace = Path(temp).resolve()
-        package = workspace / "platform"
-        package.mkdir()
-        for source in HERE.glob("*.blood"):
-            shutil.copyfile(source, package / source.name)
-        shutil.copytree(HERE / "probe", workspace / "probe")
-        (workspace / "workspace.blood").write_text(
-            f'Workspace {{ toolchain: "{VERSION}", members: ["platform", "probe"] }}\n', encoding="utf-8", newline="\n"
-        )
+        prepare_probe(workspace)
         binary = build(workspace, "platform_probe.main", current, workspace / "installed dir")
-        # libuv on Windows restores missing profile variables from the Node
-        # process. Give the oracle only disposable temp paths and OS boot data.
-        env = {"TEMP": temp, "TMP": temp, "TMPDIR": temp}
-        if os.name == "nt":
-            env["SystemRoot"] = os.environ["SystemRoot"]
-        node = shutil.which("node")
-        if not node:
-            raise SystemExit("Node 24 required for the TypeScript oracle")
-        subprocess.run(
-            [node, "--experimental-strip-types", HERE / "probe/reference.mjs", binary, workspace],
-            check=True, env=env, timeout=120,
-        )
+        run_probe(binary, workspace)
         if repeat:
             second = build(workspace, "platform_probe.main", current, workspace / "repeat dir")
             first_files, second_files = payload(binary.parent), payload(second.parent)

@@ -184,7 +184,7 @@ list these routes. No ARM64 or Intel Mac native run has been recorded.
 | Intel Mac | `macos-15-intel` | Cross-build on Apple Silicon with the 15.0 target. Execute the verified x64 binaries on Intel hardware without Rosetta. |
 | Windows ARM64 | `windows-11-arm` | Cross-build on Windows x64 with ARM64 MSVC libraries. Verify ARM64 PE and execute on ARM64 Windows without x64 emulation. |
 
-The last two routes need a separate verified handoff and execution harness.
+The last two routes need a separate verified handoff between machines.
 Blood 0.0.26 ships no host compilers for them. GitHub [plans to retire
 both macOS 15 labels](https://github.com/actions/runner-images/issues/15456)
 on November 29, 2027. A newer host cannot demonstrate minimum OS support.
@@ -198,6 +198,40 @@ Both drafts check native runner and tool architecture, use the pinned
 archives and notices in `toolchain.py`, run the repeated probe with the
 cached Node 24 oracle, then perform the integrated checks above. Run
 `python3 -B native/platform/ci/test_arm64.py` for simulated guard tests.
+
+### Local cross-build handoff
+
+`ci/handoff.py` operates on trusted local directories only. Use the same
+clean checkout at both ends. Run the builder on Apple Silicon for
+`darwin-x64` or Windows x64 for `windows-arm64` using the pinned toolchain
+and target SDK. For Windows select the ARM64 libraries in the x64 developer
+environment. Give the builder a new output directory outside the checkout.
+
+```text
+python3 -I -B native/platform/ci/handoff.py build TARGET DIRECTORY
+python3 -I -B native/platform/ci/handoff.py verify TARGET DIRECTORY --sha256 DIGEST
+python3 -I -B native/platform/ci/handoff.py execute TARGET DIRECTORY --sha256 DIGEST
+```
+
+Obtain the digest independently from the trusted builder. It binds the
+source commit, target, Blood version, probe and CLI paths, file sizes and
+hashes, including both sets of notices. Verification checks executable
+type and architecture and runs no supplied code. The digest is an
+integrity check, not a signature or a guarantee that a binary is safe.
+There is no upload, download of handoff files or hosted workflow here.
+
+Execution requires native Intel macOS or native ARM64 Windows with
+Python 3.12+ and native Node 24. It stages verified copies, restores
+install modes and runs the path/process oracle and integrated smoke tests
+without invoking Blood. Record the exact OS shown by the execution host.
+The result covers only that OS build. A cross-build or successful
+verification alone cannot qualify the target.
+
+On a clean Linux x64 checkout with pinned Blood installed, GCC with static
+libc, Clang, `ld64.lld`, `lld-link` and Node 24 on PATH, run
+`python3 -B native/platform/ci/test_handoff.py`. It links synthetic
+foreign fixtures without executing them and rehearses the full handoff
+locally with native Linux binaries. The build fetches pinned YAML.
 
 ### Shared provider acceptance
 

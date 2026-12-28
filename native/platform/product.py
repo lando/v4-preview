@@ -90,7 +90,7 @@ def fetch_yaml(workspace, cache):
                    env={**env, "BLOOD_OFFLINE": "1"}, check=True, timeout=60)
 
 
-def smoke(binary, cwd):
+def smoke(binary, cwd, *, target=None):
     def invoke(*args):
         return subprocess.run(
             [binary, *args], cwd=cwd, env=runtime_env(cwd), stdin=subprocess.DEVNULL,
@@ -106,7 +106,7 @@ def smoke(binary, cwd):
     result = invoke("--help")
     if result.returncode or result.stderr or b"\nCOMMON\n" not in result.stdout:
         raise SystemExit("Integrated root help failed")
-    label = host().replace("windows-", "win32-")
+    label = (target or host()).replace("windows-", "win32-")
     header_ok = result.stdout.startswith(f"Lando  {STAMP}  {label}\n".encode())
     platform = invoke("version", "--json=platform")
     expected = {"platform": label.split("-")[0]}
