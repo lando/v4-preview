@@ -26,9 +26,9 @@ On Windows, run this in PowerShell from the download directory. Use `lando-windo
 
 To choose a different directory for a new installation, add `--dir <path>`. Lando refuses to replace a file it didn't install, including an existing Lando 3 executable. If you're moving a Lando 4 installation, uninstall it before changing directories.
 
-Run the PATH command printed by `meta:install` and check `lando --version`. If you have another Lando on PATH, use `command -v lando` on Linux or macOS, or `Get-Command lando` in PowerShell, to check that your shell selects the newly installed executable.
+If `meta:install` prints a command to activate your shell, run it. Then check `lando --version`. If you have another Lando on PATH, use `command -v lando` on Linux or macOS, or `Get-Command lando` in PowerShell, to check that your shell selects the newly installed executable.
 
-Run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
+After a first install, run setup in your terminal and follow the prompts. You don't need to repeat setup after an update. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
 
 ```sh
 lando setup

@@ -1,26 +1,16 @@
 import { install } from "@lando/engine/install/operation";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
-import {
-  defaultShellenvShell,
-  shellenvActivation,
-  shellenvCurrentExecutablePath,
-} from "../commands/shellenv";
+import { InstallResultSchema, installResult, renderInstallResult } from "../commands/install-result";
+import { shellenvCurrentExecutablePath } from "../commands/shellenv";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { specFlagsOf } from "../spec/input-coercion";
 
-const InstallResult = Schema.Struct({
-  status: Schema.Literals(["installed", "updated", "unchanged"]),
-  path: Schema.String,
-  version: Schema.String,
-  nextCommands: Schema.Array(Schema.String),
-});
-
-export const installSpec: LandoCommandSpec<typeof InstallResult.Type> = {
+export const installSpec: LandoCommandSpec<typeof InstallResultSchema.Type> = {
   ...builtInMeta("meta:install"),
-  resultSchema: InstallResult,
+  resultSchema: InstallResultSchema,
   buildRuntime: () => Layer.empty,
   run: Effect.fn("InstallCommand.run")(function* (input: unknown) {
     const invocation = yield* CliInvocation;
@@ -32,16 +22,13 @@ export const installSpec: LandoCommandSpec<typeof InstallResult.Type> = {
       ...(typeof flags.dir === "string" ? { directory: flags.dir } : {}),
       allowDowngrade: flags["allow-downgrade"] === true,
     }).pipe(Effect.provide(BunProcessRunner.layer));
-    return {
-      path: outcome.path,
-      version: outcome.version,
-      status: outcome.status,
-      nextCommands: [
-        shellenvActivation(defaultShellenvShell(process.platform, invocation.env), outcome.path),
-        "lando setup",
-      ],
-    };
+    const { path, status, version } = outcome;
+    if (status === "updated") {
+      const { fromVersion } = outcome;
+      if (fromVersion === undefined) return yield* Effect.die("Updated Lando without a previous version.");
+      return installResult({ path, version, status, fromVersion }, invocation);
+    }
+    return installResult({ path, version, status }, invocation);
   }),
-  render: (result) =>
-    `${result.status}: Lando ${result.version} at ${result.path}\n\n${result.nextCommands.join("\n")}`,
+  render: renderInstallResult,
 };
