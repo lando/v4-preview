@@ -3,6 +3,7 @@ import type { ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { captureCompilationContext } from "./compilation.ts";
+import { recordEnvironment } from "./environment-dependencies.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { LANDOFILE_LAYER_POSITIONS, type PresentLandofileLayer } from "./layers.ts";
 import { ensureConsistentRoot } from "./load-context.ts";
@@ -30,6 +31,7 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
   const pendingSites: ParsedPendingSite[] = [];
   const recorder = createLoadFailureRecorder();
   const compilationContext = captureCompilationContext(context.appRoot, inputs?.templates.context?.env);
+  const environmentRecorder = recordEnvironment(compilationContext.env);
   const rootDocuments: SourceDocument[] = [];
   const prepared = yield* Effect.forEach(sources, (source) => {
     const position =
@@ -66,6 +68,7 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
       context: {
         appRoot: context.appRoot,
         compilationContext,
+        environmentRecorder,
         pendingSites,
         recorder,
         layer: layer.layer,
@@ -87,6 +90,7 @@ export const loadAuthoredDocuments = Effect.fn("Landofile.loadDocuments")(functi
       pendingSites,
       recorder,
       compilationContext,
+      environmentRecorder,
       policy: DEFAULT_LANDOFILE_LOAD_POLICY,
     },
     { session, ...(inputs === undefined ? {} : { inputs }) },

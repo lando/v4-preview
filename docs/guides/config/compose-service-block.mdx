@@ -124,7 +124,7 @@ services:
         mode: 0400
 ```
 
-Put a password in `db_password.txt` beside it, keep that file out of git, and set `API_TOKEN` in your shell. After `lando start`, `lando info` lists `/run/secrets/db_password` and `/etc/worker/token` as `secret file` rows and names where each came from, never the value.
+Put a password in `db_password.txt` beside it, keep that file out of git, and set `API_TOKEN` in your shell. Lando asks for your [approval to read that variable](./project-approval.mdx#approve-environment-access) before the first start. After `lando start`, `lando info` lists `/run/secrets/db_password` and `/etc/worker/token` as `secret file` rows and names where each came from, never the value.
 
 These carry over from a Compose file unchanged:
 

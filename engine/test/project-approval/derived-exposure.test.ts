@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeApproval } from "@lando/landofile/approval-text";
 import { loadLandofileFile, loadLandofileLayers } from "@lando/landofile/service";
 import { type AppPlan, AppliedAppPlan, PortablePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
-import { StateStore } from "@lando/sdk/services";
+import { HostEnvironment, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer, Option, Result, Schema } from "effect";
@@ -21,7 +21,11 @@ import {
   rememberProjectExposure,
 } from "../../src/project-approval/exposure.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
+import { loadLandofileLayers as loadProject } from "../../src/services/landofile-live.ts";
+import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 import { planApp } from "../plan-app.ts";
+import { itemPath, makeMachine } from "./machine.ts";
 
 let temp = "";
 let landofile = "";
@@ -32,10 +36,15 @@ beforeEach(async () => {
 });
 afterEach(() => rm(temp, { recursive: true, force: true }));
 
-const app = async (services: string, file = landofile, store = makeTestStateStore().service) => {
+const app = async (
+  services: string,
+  file = landofile,
+  store = makeTestStateStore().service,
+  definitions = "",
+) => {
   await Bun.write(
     landofile,
-    `name: derived-exposure\nservices:\n${services}`.replaceAll(
+    `name: derived-exposure\n${definitions}services:\n${services}`.replaceAll(
       "OUTSIDE",
       JSON.stringify(join(temp, "outside")),
     ),
@@ -95,7 +104,7 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
   const review = (services: AppPlan["services"]) =>
     asked(services).then((items) => items.map(({ setting }) => setting));
   /** What a command that only has the plan a provider recorded still asks to review. */
-  const recorded = () =>
+  const recorded = (env?: Readonly<Record<string, string>>) =>
     run(
       Effect.gen(function* () {
         const codec = Schema.fromJsonString(Schema.toCodecJson(AppliedAppPlan));
@@ -106,7 +115,11 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
           plan: yield* Schema.decodeEffect(codec)(text),
           services: [],
         });
-      }).pipe(Effect.provide(projectApprovalLayer()), Effect.result),
+      }).pipe(
+        Effect.provide(projectApprovalLayer()),
+        Effect.provideService(HostEnvironment, env),
+        Effect.result,
+      ),
     ).then((result) =>
       Result.isSuccess(result)
         ? []
@@ -131,6 +144,163 @@ const app = async (services: string, file = landofile, store = makeTestStateStor
       (await run(admitProjectExposures({ landofile: loaded }))).map((item) => writeApproval(item)),
   };
 };
+
+test("a recorded plan still checks a granted environment secret before reading it", async () => {
+  const { recorded } = await app(
+    "  web:\n    type: compose\n    image: alpine\n    secrets: [example]\n",
+    landofile,
+    makeTestStateStore().service,
+    "secrets:\n  example: { environment: REVIEW_SETTING }\n",
+  );
+  expect(await recorded({ REVIEW_SETTING: "sample-value" })).toEqual(["secrets.example.environment"]);
+});
+
+describe("in a project that reads the user's environment", () => {
+  const given = { REVIEW_SETTING: "sample-value", REVIEW_OTHER: "other-value" };
+  beforeEach(() => {
+    Object.assign(process.env, given);
+  });
+  afterEach(() => {
+    for (const name of Object.keys(given)) delete process.env[name];
+  });
+  const SETTING = "secrets:\n  example: { environment: REVIEW_SETTING }\n";
+  const WEB_WITH = (rest: string) => `  web:\n    type: compose\n    image: alpine\n${rest}`;
+
+  test("an approval of the whole environment covers the variable of a secret, and later a single one", async () => {
+    const store = makeTestStateStore().service;
+    const computed = await app(
+      WEB_WITH(
+        `    secrets: [example]\n    environment: { A: "{{ env[default(env.REVIEW_UNSET, 'HOME')] }}" }\n`,
+      ),
+      landofile,
+      store,
+      SETTING,
+    );
+    expect((await computed.trust()).map(({ detail }) => detail[0])).toEqual([
+      "Read any variable from your environment",
+    ]);
+    expect(await computed.recorded(given)).toEqual([]);
+    const plain = await app(
+      WEB_WITH("    secrets: [example]\n    environment: { A: '{{ env.REVIEW_OTHER }}' }\n"),
+      landofile,
+      store,
+      SETTING,
+    );
+    expect(await plain.review(plain.plan.services)).toEqual([]);
+  });
+
+  const DEFAULTS = "toolingDefaults:\n  env: { A: '{{ env.REVIEW_SETTING }}' }\n";
+  test.each<[string, string, string, readonly string[]]>([
+    ["the defaults of no task", WEB_WITH(""), DEFAULTS, []],
+    [
+      "the defaults of tasks on this computer",
+      WEB_WITH(""),
+      `${DEFAULTS}tooling:\n  build: { service: ':host', cmd: echo }\n`,
+      [],
+    ],
+    [
+      "a default that every container task replaces",
+      WEB_WITH(""),
+      `${DEFAULTS}tooling:\n  build: { service: web, cmd: echo, env: { A: own } }\n`,
+      [],
+    ],
+    [
+      "the defaults of a container task",
+      WEB_WITH(""),
+      `${DEFAULTS}tooling:\n  build: { service: web, cmd: echo }\n`,
+      ["toolingDefaults.env.A"],
+    ],
+    [
+      "the defaults of a task that a service type adds",
+      "  web: { type: postgres }\n",
+      DEFAULTS,
+      ["toolingDefaults.env.A"],
+    ],
+    [
+      "the variable of a secret that no service uses",
+      WEB_WITH(""),
+      "secrets:\n  example: { environment: '{{ env.REVIEW_OTHER }}' }\n",
+      [],
+    ],
+    [
+      "the variable of a secret that a service gets by the app's name",
+      WEB_WITH("    secrets: ['{{ app.name }}']\n"),
+      "secrets:\n  derived-exposure: { environment: REVIEW_SETTING }\n",
+      ["secrets.derived-exposure.environment"],
+    ],
+  ])("a start, app:trust and lint list the same for %s", async (_name, services, top, expected) => {
+    const questions: string[] = [];
+    const machine = makeMachine(join(temp, "project"), {
+      decide: ({ items }) => {
+        questions.push(...items.map(itemPath));
+        return Effect.succeed(true);
+      },
+    });
+    await Bun.write(landofile, `name: derived-exposure\n${top}services:\n${services}`);
+    const wanted = [...expected].sort();
+    expect((await machine.lint()).filter((path) => !path.startsWith("tooling."))).toEqual(wanted);
+    const trusted = await makeMachine(join(temp, "project")).trust();
+    expect(
+      trusted
+        .map(itemPath)
+        .filter((path) => !path.startsWith("tooling."))
+        .sort(),
+    ).toEqual(wanted);
+    await machine.start([], { events: false });
+    expect(questions.sort()).toEqual(wanted);
+  });
+
+  test("a proxy that no service gets is in no list", async () => {
+    process.env.HTTP_PROXY = "http://user:example@proxy.test:3128";
+    try {
+      const inherits = (environment: string) =>
+        `${WEB_WITH("").replace("compose", "lando")}    outboundProxy: { inherit: true }\n    environment: { ${environment} }\n`;
+      const own = await app(inherits("ALL_PROXY: 'http://own.test:3128'"));
+      expect({ review: await own.review(own.plan.services), lint: await own.lint() }).toEqual({
+        review: [],
+        lint: [],
+      });
+      expect(await own.trust()).toEqual([]);
+      const given = await app(inherits("OTHER: value"));
+      expect(await given.lint()).toEqual(["services.web.outboundProxy.inherit"]);
+    } finally {
+      delete process.env.HTTP_PROXY;
+    }
+  });
+});
+
+test("trust saves the approval of a secret that a TypeScript layer takes from the environment", async () => {
+  const store = makeTestStateStore().service;
+  const project = join(temp, "project");
+  const file = join(project, ".lando.local.ts");
+  const env = { REVIEW_SETTING: "sample-value", REVIEW_OTHER: "other-value" };
+  await Bun.write(landofile, "name: typed\nservices:\n  web: { type: compose, image: alpine }\n");
+  await Bun.write(
+    file,
+    `export default (ctx) => ({
+  secrets: { example: { environment: "REVIEW_SETTING" } },
+  services: { web: { secrets: ["example"], labels: { seen: ctx.env.REVIEW_OTHER ?? "" } } },
+});
+`,
+  );
+  const run = <A, E>(effect: Effect.Effect<A, E, StateStore>) =>
+    Effect.runPromise(
+      effect.pipe(
+        Effect.provideService(HostExecutionDefaults, {
+          cwd: project,
+          env,
+          platform: "linux",
+        }),
+        Effect.provideService(StateStore, store),
+      ),
+    );
+  const loaded = await run(
+    loadProject(project, landofile).pipe(Effect.provide(approvedTypeScriptFixture(project))),
+  );
+  expect((await run(admitProjectExposures({ landofile: loaded }))).map(({ path }) => path.join("."))).toEqual(
+    ["secrets.example.environment"],
+  );
+});
 
 const WEB = `  web:
     type: TYPE

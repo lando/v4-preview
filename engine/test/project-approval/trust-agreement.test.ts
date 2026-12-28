@@ -72,7 +72,13 @@ const ranEverywhere = (value: string) => ({
 const cases: Readonly<
   Record<
     string,
-    { readonly files: Files; readonly tasks: readonly string[]; readonly ran: { host: unknown; refused: [] } }
+    {
+      readonly files: Files;
+      readonly tasks: readonly string[];
+      readonly ran: { host: unknown; refused: [] };
+      /** What needs an approval too, but is never the first thing that a step is refused for. */
+      readonly also?: string;
+    }
   >
 > = {
   ...Object.fromEntries(
@@ -90,7 +96,12 @@ const cases: Readonly<
       ],
     ].map(([name = "", text = "", value = ""]) => [
       name,
-      { files: { ".lando.yml": everywhere(text) }, tasks: ["hosty"], ran: ranEverywhere(value) },
+      {
+        files: { ".lando.yml": everywhere(text) },
+        tasks: ["hosty"],
+        ran: ranEverywhere(value),
+        ...(text.includes("env.") ? { also: "events.post-start.3" } : {}),
+      },
     ]),
   ),
   toolingDefaults: {
@@ -168,6 +179,7 @@ variants:
     },
     tasks: ["hosty"],
     ran: { host: ["echo local-5433", "echo variant-trust-probe"], refused: [] },
+    also: "variants.0.when",
   },
   "a secret in a command": {
     files: {
@@ -222,13 +234,13 @@ events:
 };
 
 describe("what app:trust approves is what a run accepts", () => {
-  test.each(Object.entries(cases))("%s, which lint lists too", async (_name, { files, tasks, ran }) => {
+  test.each(Object.entries(cases))("%s, which lint lists too", async (_name, { files, tasks, ran, also }) => {
     await write(files);
     const { lint, trust, start } = machine();
     const before = await start(tasks);
     expect(before.host).toEqual([]);
     expect(before.asked.length).toBeGreaterThan(0);
-    expect(await lint()).toEqual(before.asked);
+    expect(await lint()).toEqual([...before.asked, ...(also === undefined ? [] : [also])].sort());
     await trust();
     expect(await start(tasks)).toMatchObject({ ...ran, asked: [] });
   });

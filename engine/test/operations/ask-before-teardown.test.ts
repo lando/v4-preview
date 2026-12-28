@@ -1,19 +1,23 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadLandofileLayers } from "@lando/landofile/service";
 import { AbsolutePath, type LandofileEventName, appIdentityKey } from "@lando/sdk/schema";
-import { ShellRunner, StateStore } from "@lando/sdk/services";
+import { ShellRunner, StateStore, ToolingEngine } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Layer } from "effect";
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { stopAppForTarget } from "../../src/operations/stop.ts";
 import { compileEffectiveEvents, withEventsPlan } from "../../src/planner/effective-events.ts";
+import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
 import { itemsForDecision } from "../../src/project-approval/masking.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine.ts";
 import * as ProcessRunner from "../../src/services/process-runner.ts";
+import { planApp } from "../plan-app.ts";
 import { itemPath } from "../project-approval/machine.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -138,3 +142,99 @@ for (const operation of ["stop", "destroy"] as const) {
     });
   }
 }
+
+/** Runs `operation` on a running app that nobody approved, with one container step before it. */
+const withContainerStep = async (operation: "stop" | "destroy", step: object, services: object) => {
+  await Bun.write(
+    join(root, ".lando.yml"),
+    Bun.YAML.stringify({ name: plan.name, services, events: { [`pre-${operation}`]: [step] } }, null, 2),
+  );
+  const real = await Effect.runPromise(
+    loadLandofileLayers(root, join(root, ".lando.yml")).pipe(
+      Effect.flatMap((landofile) =>
+        planApp(
+          { purpose: "create", landofile, providerCapabilities: TestRuntimeProvider.capabilities },
+          Layer.merge(PluginRegistryLayer.layer, BunFileSystem.layer),
+        ),
+      ),
+    ),
+  );
+  const { events, extensions, metadata } = real;
+  const planned = {
+    ...plan,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root) },
+    events,
+    extensions,
+    metadata,
+  };
+  const log: string[] = [];
+  const harness = makeHarness({
+    plannedApp: planned,
+    appliedPlans: [planned],
+    providerOverrides: { getStatus: Effect.succeed({ state: "running" }) },
+    onDestroy: () => log.push("changed the app"),
+  });
+  const target = { plan: planned, root, app: { kind: "user" as const, id: planned.id, root } };
+  const failed = await Effect.runPromise(
+    Effect.gen(function* () {
+      return yield* operation === "stop" ? stopAppForTarget({}, target) : destroyApp({}, target);
+    }).pipe(
+      Effect.provideService(ToolingEngine, {
+        id: "test",
+        run: ({ tool, service = "web" }) =>
+          Effect.sync(() => {
+            log.push("ran the step");
+            return { tool, service, exitCode: 0, stdout: "", stderr: "" };
+          }),
+      }),
+      Effect.provide(harness.layer),
+      Effect.provide(
+        projectApprovalLayer(undefined, () => Effect.succeed(false)).pipe(
+          Layer.provide(Layer.succeed(StateStore, makeTestStateStore().service)),
+        ),
+      ),
+      Effect.provide(BunFileSystem.layer),
+      Effect.match({ onSuccess: () => false, onFailure: ({ _tag }) => _tag }),
+    ),
+  );
+  return { log, failed };
+};
+
+describe.each(["stop", "destroy"] as const)("without an approval, %s", (operation) => {
+  const region = "ASK_TEARDOWN_REGION";
+  beforeEach(() => {
+    process.env[region] = "north";
+  });
+  afterEach(() => {
+    delete process.env[region];
+  });
+  const read = `{{ env.${region} }}`;
+  const web = { type: "compose", image: "alpine" };
+
+  test("runs a container step that uses nothing of the user's", async () => {
+    expect(
+      await withContainerStep(
+        operation,
+        { service: "web", cmd: "echo dump" },
+        { web: { ...web, environment: { REGION: read } } },
+      ),
+    ).toEqual({ log: ["ran the step", "changed the app"], failed: false });
+  });
+
+  test.each([
+    ["the variable", { cmd: `echo ${read}` }, { web }],
+    [
+      "the variable for a Lando command",
+      { lando: "app:exec", args: { service: "web" }, raw: ["echo", read] },
+      { web },
+    ],
+  ])("changes nothing when a container step reads %s", async (_what, step, services) => {
+    expect(
+      await withContainerStep(operation, "lando" in step ? step : { service: "web", ...step }, services),
+    ).toEqual({
+      log: [],
+      failed: "HostApprovalRequiredError",
+    });
+  });
+});

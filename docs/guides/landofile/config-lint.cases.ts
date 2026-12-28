@@ -9,6 +9,15 @@ interface EventFinding {
   readonly path: readonly (string | number)[];
 }
 
+/** A value that reads the host is listed for approval, which is not a problem to fix. */
+const reads = (...path: readonly (string | number)[]) =>
+  expect.objectContaining({
+    rule: "landofile.host-access",
+    reason: "environment",
+    severity: "info",
+    source: expect.objectContaining({ path }),
+  });
+
 export const cases: readonly GuideCase[] = [
   {
     id: "disabled-task-input",
@@ -178,7 +187,10 @@ services:
           yield* writeEnvironment(`${prefix}${scalar}${controls}`);
           const repaired = yield* lintConfig();
           expect(repaired.exitCode, repaired.stdout).toBe(0);
-          expect(JSON.parse(repaired.stdout).result).toMatchObject({ valid: true, violations: [] });
+          expect(JSON.parse(repaired.stdout).result).toMatchObject({
+            valid: true,
+            violations: [reads(...path)],
+          });
           const config = yield* context.runCli("lando app:config --format=json", { env });
           expect(config.exitCode, config.stdout).toBe(0);
           expect(JSON.parse(config.stdout).result.landofile.services.web.environment).toEqual(resolved);
@@ -237,7 +249,7 @@ tooling:
             suggestion: `If you meant your host's value, write ${repair}.`,
           }),
         ]);
-        expect(yield* lint(repair)).toEqual([]);
+        expect(yield* lint(repair)).toEqual([reads("services", "web", "labels", "team")]);
         const config = yield* context.runCli("lando app:config --format=json", { env });
         expect(config.exitCode, config.stdout).toBe(0);
         expect(JSON.parse(config.stdout).result.landofile.services.web).toMatchObject({
@@ -306,7 +318,10 @@ tooling:
         );
         const repaired = yield* lint();
         expect(repaired.exitCode, repaired.stdout).toBe(0);
-        expect(JSON.parse(repaired.stdout).result).toMatchObject({ valid: true, violations: [] });
+        expect(JSON.parse(repaired.stdout).result).toMatchObject({
+          valid: true,
+          violations: [reads("services", "web", "image"), reads("services", "web", "ports", 0)],
+        });
         const config = yield* context.runCli("lando app:config --format=json", { env });
         expect(config.exitCode, config.stdout).toBe(0);
         expect(JSON.parse(config.stdout).result.landofile.services.web).toMatchObject({

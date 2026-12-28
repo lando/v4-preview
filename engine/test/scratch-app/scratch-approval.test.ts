@@ -63,6 +63,8 @@ interface Fork {
   readonly cwdMountTarget?: string;
   /** The Landofile that a recipe renders. The scratch app is made from it, not from the source app. */
   readonly recipe?: string;
+  /** The host environment the Landofile can read. */
+  readonly env?: Readonly<Record<string, string>>;
   /** As `--trust-project` for the source app. */
   readonly trust?: true;
   /** Starts it from an event step of a project. */
@@ -171,11 +173,11 @@ ${rest}`;
       ),
     savedBytes: () => readFile(join(makeLandoPaths().roots.userConfRoot, "host-approvals.json"), "utf8"),
     stateStore: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    trust: () =>
+    trust: (env: Readonly<Record<string, string>> = {}) =>
       inStore(
         Effect.flatMap(loadLandofileLayers(root, landofile), (landofile) =>
           admitProjectExposures({ landofile }),
-        ),
+        ).pipe(Effect.provideService(HostExecutionDefaults, { cwd: root, env, platform: "linux" })),
       ),
     revoke: () =>
       inStore(
@@ -192,6 +194,7 @@ ${rest}`;
       use,
       recipe,
       eventStep,
+      env = {},
       ...options
     }: Fork = {}) => {
       const prompt = answer === false ? { allowed: true } : undefined;
@@ -231,7 +234,7 @@ ${rest}`;
           Effect.provideService(ProjectApprovalPrompt, prompt),
           Effect.provideService(TrustScratch, trust === true),
           Effect.provideService(ApprovalsSettled, eventStep === true),
-          Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
+          Effect.provideService(HostExecutionDefaults, { cwd: root, env, platform: "linux" }),
         ),
       );
     },
@@ -1007,3 +1010,35 @@ test.each(["inside", "outside"] as const)(
     });
   },
 );
+
+const HOST_ENV = { SCRATCH_REGION: "north" };
+const READS_ENV = '    environment:\n      REGION: "{{ env.SCRATCH_REGION }}"\n';
+const environmentItem = {
+  kind: "environment",
+  path: ["services", "web", "environment", "REGION"],
+  detail: ["Read SCRATCH_REGION from your environment"],
+};
+
+test("a scratch app from a recipe asks before it reads the environment, and trust saves nothing", async () => {
+  await withApp(async (app) => {
+    const options = { recipe: app.text([], READS_ENV), env: HOST_ENV };
+    expect(refusal(await app.fork(options))).toMatchObject({ ...needsApproval, items: [environmentItem] });
+    expect(app.applied).toEqual([]);
+    started(await app.fork({ ...options, trust: true }));
+    expect(await app.saved()).toEqual([]);
+  });
+});
+
+test("a fork asks for the variables its source app reads until that app is approved", async () => {
+  await withApp(async (app) => {
+    await app.write([], READS_ENV);
+    const options = { env: HOST_ENV };
+    expect(refusal(await app.fork(options))).toMatchObject({ ...needsApproval, items: [environmentItem] });
+    started(await app.fork({ ...options, trust: true }));
+    expect(await app.saved()).toEqual([]);
+    await app.trust(HOST_ENV);
+    const asked = app.questions.length;
+    for (const isolate of ["full", "baked", "cwd"] as const) started(await app.fork({ ...options, isolate }));
+    expect(app.questions).toHaveLength(asked);
+  });
+});

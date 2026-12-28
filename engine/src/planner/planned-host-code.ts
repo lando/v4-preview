@@ -18,6 +18,7 @@ import {
 import { effectiveInvocationSites } from "./invocation-authority.ts";
 import { type ServiceCredsScope, loadedScopeContext } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
+import type { EffectiveTooling } from "./tooling-composition.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
 /** Tooling and events to approve, and where a declaration was authored when the origins do not say. */
@@ -75,6 +76,7 @@ interface ResolvedHostCode {
   readonly planned?: {
     readonly landofile: LoadScopedLandofile;
     readonly services: ServiceCredsScope;
+    readonly tasks: EffectiveTooling;
     /** The paths whose expressions are still there. */
     readonly unfilled: readonly ValidationIssuePath[];
   };
@@ -129,6 +131,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   const planned = {
     landofile: { ...landofile, document: resolution.landofile, provenance: resolution.provenance },
     services: resolution.serviceCredsScope,
+    tasks: resolution.toolingResolution.tasks,
     unfilled: resolution.compiled.pendingSites.map(({ path }) => path),
   };
   if (outcome._tag === "Resolved") return { document, refused, planned } satisfies ResolvedHostCode;

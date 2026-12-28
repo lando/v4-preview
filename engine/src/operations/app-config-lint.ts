@@ -239,6 +239,7 @@ const lintConfig = Effect.fnUntraced(function* (
                   document: settled.landofile,
                   provenance: settled.provenance,
                 },
+                tasks: settled.toolingResolution.tasks,
                 unfilled: settled.compiled.pendingSites.map(({ path }) => path),
               },
           snapshot.landofilePath,

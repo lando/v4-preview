@@ -628,6 +628,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/config/project-approval.mdx",
     sources: [
       "engine/src/planner/seccomp-profiles.ts",
+      "engine/src/project-approval/environment-exposure.ts",
       "engine/src/project-approval/exposure.ts",
       "engine/src/project-approval/exposure-facts.ts",
       "engine/src/project-approval/exposure-text.ts",
