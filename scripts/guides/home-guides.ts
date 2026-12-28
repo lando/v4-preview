@@ -130,7 +130,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "cli-config-translate",
     guide: "docs/guides/landofile/config-translate.mdx",
-    sources: ["core/src/cli/commands/app-config-translate.ts"],
+    sources: [
+      "core/src/cli/commands/app-config-translate.ts",
+      "plugins/lando3/src/established-assignments.ts",
+    ],
   },
   {
     feature: "cli-confirmation",

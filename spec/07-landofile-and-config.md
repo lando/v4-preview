@@ -368,6 +368,8 @@ For both sides of a recipe delta, keep a generated variant live only when an ent
 
 Translation MUST use the loader's authoring fragment decode per layer and check complete recipe provenance against the merged prefix, both for established input layers and for translated outputs. An options-only `recipe` overlay can inherit provenance from below; a prefix that lacks required provenance is invalid.
 
+Single-layer Lando 3 conversion MUST require literal assignment-list names in established v4 fragments, including in every variant. This authoring check MUST NOT evaluate variant conditions or assignment values. For an invalid name, report the authored source and list index without disclosing the entry's contents.
+
 Translation is explicit conversion through `LandofileAuthoringShape` and recursively partial `LandofileAuthoringFragment`. `LandofileShape` is runtime input and `AppPlan` is provider-neutral output; frontends MUST NOT emit `AppPlan`, and text backends MUST NOT encode runtime or plan shapes. These public Effect Schemas share canonical field definitions and inferred types.
 
 Only `app:config:translate`, `app:config:explain`, `app:config:migrate`, `apps:init`, and the §7.4.2 refresh phase invoke translators (§8.2.1, §8.8). Translators MUST NOT run during discovery, normal loading, or tooling; the refresh phase is the single bounded lifecycle entry and applies only to declared `translate:` entries. Core owns bounded reads, ordering, containment, cumulative-prefix and final validation, encoding, and mutation. Frontends own foreign parsing and merge semantics, folding, diagnostics, and output ownership, but MUST NOT read or write files, follow references, plan, contact providers, install plugins, or mutate the app.
