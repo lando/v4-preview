@@ -4,21 +4,27 @@ import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import type { StateLockOptions } from "@lando/sdk/services";
-import { Clock, Deferred, Effect, Exit, Option, Scope } from "effect";
-import { enqueueLock } from "./lock-gate.ts";
-import { LOCK_HOLDER_LABEL_MAX, LockHolder } from "./lock-holder.ts";
-import { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
+import { Clock, Effect, Exit, Option, Scope } from "effect";
+import { lockGate } from "./lock-gate.ts";
+import { LockHolder } from "./lock-holder.ts";
+import { type AdvisoryLockRecord, encodeAdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
 import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from "./lock-wait.ts";
 import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
+import { ADVISORY_LOCK_SUFFIX } from "./path-resolution.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
 
 export { LockHolder } from "./lock-holder.ts";
-export { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
+export {
+  type AdvisoryLockRecord,
+  MAX_ADVISORY_LOCK_RECORD_BYTES,
+  encodeAdvisoryLockRecord,
+  peekAdvisoryLockRecord,
+} from "./lock-record.ts";
 export { lockTimeout, lockWaitBudget, resolveOperationLockTimeoutMs } from "./lock-wait.ts";
 export { NativeLockError, UnsafeSentinelError } from "./native-lock.ts";
+export { ADVISORY_LOCK_SUFFIX } from "./path-resolution.ts";
 
-export const ADVISORY_LOCK_SUFFIX = ".lck";
 const enter = makeLockReentryGuard();
 
 interface NativeLockOptions extends StateLockOptions {
@@ -40,8 +46,6 @@ const acquire = Effect.fnUntraced(function* (
     options.resource ?? `Lando state file ${basename(location.path, ADVISORY_LOCK_SUFFIX)}`
   ).slice(0, 512);
   const timeoutMs = lockWaitBudget(options);
-  const start = yield* Clock.monotonicTimeNanos;
-  const deadline = start + BigInt(timeoutMs) * 1_000_000n;
   const mode = options.mode ?? "exclusive";
   const error = (path: string, cause: unknown) => {
     const defect =
@@ -82,6 +86,10 @@ const acquire = Effect.fnUntraced(function* (
     catch: (cause) => error(isErrnoCode(cause, "ELOOP") ? dirname(sentinel) : sentinel, cause),
   });
   yield* enter(lockPath);
+  const load = yield* NativeLockLoader;
+  const openNative = yield* Effect.tryPromise({ try: load, catch: (cause) => error(lockPath, cause) });
+  const start = yield* Clock.monotonicTimeNanos;
+  const deadline = start + BigInt(timeoutMs) * 1_000_000n;
   const outer = yield* Effect.scope;
   const holder = yield* LockHolder;
   const wait = yield* makeLockWait(
@@ -95,22 +103,65 @@ const acquire = Effect.fnUntraced(function* (
     },
     deadline,
   );
-  const pending = yield* enqueueLock(lockPath, mode);
-  if (pending !== undefined) {
-    while (true) {
-      if ((yield* wait.remaining) <= 0) return yield* wait.timeout();
+  const ticket = yield* lockGate.enqueue(lockPath, mode);
+  if (!ticket.granted) {
+    const gateStart = yield* Clock.monotonicTimeNanos;
+    while (!ticket.granted) {
+      const setupBudgetMs = wait.remainingSetupBudgetMs();
+      if (timeoutMs > 0 && setupBudgetMs > 0 && lockGate.isSetupActive(lockPath)) {
+        const beforeSetup = yield* Clock.monotonicTimeNanos;
+        const event = yield* lockGate.awaitNext(lockPath, ticket, "setup-done", setupBudgetMs);
+        const afterSetup = yield* Clock.monotonicTimeNanos;
+        if (afterSetup > beforeSetup) wait.excludeSetup(afterSetup - beforeSetup);
+        if (Option.isSome(event) && event.value === "granted") break;
+        continue;
+      }
+      if ((yield* wait.remaining) <= 0) {
+        wait.recordPhase("gate", (yield* Clock.monotonicTimeNanos) - gateStart);
+        return yield* wait.timeout("in-process-gate");
+      }
       yield* wait.onContention();
       const delay = yield* wait.untilNextWake;
       if (delay <= 0) continue;
-      const granted = yield* Deferred.await(pending).pipe(Effect.timeoutOption(delay));
-      if (Option.isSome(granted)) break;
+      const event = yield* lockGate.awaitNext(
+        lockPath,
+        ticket,
+        timeoutMs > 0 && wait.remainingSetupBudgetMs() > 0 ? "setup-start" : "grant-only",
+        delay,
+      );
+      if (Option.isSome(event) && event.value === "granted") break;
     }
+    wait.recordPhase("gate", (yield* Clock.monotonicTimeNanos) - gateStart);
   }
 
-  const load = yield* NativeLockLoader;
-  const openNative = yield* Effect.tryPromise({ try: load, catch: (cause) => error(lockPath, cause) });
-  if (timeoutMs > 0 && (yield* wait.remaining) <= 0) return yield* wait.timeout();
+  if (timeoutMs > 0 && (yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
   const token = randomUUID();
+  let contentionObserved = false;
+  let initialEnforceTracked = false;
+  let initialVerifyTracked = false;
+  const runPermissionStep = (phase: "enforce" | "verify", fn: () => Promise<void>) => {
+    const firstForPhase = phase === "enforce" ? !initialEnforceTracked : !initialVerifyTracked;
+    const countAsSetup = !contentionObserved && firstForPhase && wait.remainingSetupBudgetMs() > 0;
+    if (phase === "enforce") initialEnforceTracked = true;
+    else initialVerifyTracked = true;
+    const step = Effect.gen(function* () {
+      const before = yield* Clock.monotonicTimeNanos;
+      return yield* Effect.tryPromise({
+        try: fn,
+        catch: (cause) => error(lockPath, cause),
+      }).pipe(
+        Effect.ensuring(
+          Effect.map(Clock.monotonicTimeNanos, (after) => {
+            const elapsed = after > before ? after - before : 0n;
+            wait.recordPhase(phase, elapsed);
+            if (countAsSetup && timeoutMs > 0) wait.excludeSetup(elapsed);
+          }),
+        ),
+      );
+    });
+    return countAsSetup ? lockGate.trackSetup(lockPath, step) : step;
+  };
+
   const attempt = Effect.fnUntraced(function* () {
     const scope = yield* Scope.fork(outer);
     let acquired = false;
@@ -149,10 +200,7 @@ const acquire = Effect.fnUntraced(function* (
           }),
       );
       if (handle === undefined) return "replaced" as const;
-      const enforce = Effect.tryPromise({
-        try: () => options.privateFileAccess.enforce(lockPath),
-        catch: (cause) => error(lockPath, cause),
-      });
+      const enforce = runPermissionStep("enforce", () => options.privateFileAccess.enforce(lockPath));
       if (handle.created && handle.unlinkIfCurrent === undefined) yield* enforce;
       const createdAt = yield* Clock.currentTimeMillis;
       const result = yield* Effect.try({
@@ -166,27 +214,23 @@ const acquire = Effect.fnUntraced(function* (
       });
       if (acquired && !current) return "replaced" as const;
       if (handle.created && current && handle.unlinkIfCurrent !== undefined) yield* enforce;
-      yield* Effect.tryPromise({
-        try: () => options.privateFileAccess.verify(lockPath),
-        catch: (cause) => error(lockPath, cause),
-      });
+      // Verify on acquisition and on the first probe; skip redundant verify retries while contended.
+      if (acquired || !contentionObserved) {
+        yield* runPermissionStep("verify", () => options.privateFileAccess.verify(lockPath));
+      }
       if (acquired && mode === "exclusive")
         yield* Effect.try({
           try: () =>
             handle.withRecord((fd) => {
               recordStarted = true;
-              const bytes = Buffer.from(
-                JSON.stringify({
-                  token,
-                  pid: process.pid,
-                  createdAt,
-                  resource,
-                  ...(holder.command === undefined
-                    ? {}
-                    : { command: holder.command.slice(0, LOCK_HOLDER_LABEL_MAX) }),
-                  ...(holder.app === undefined ? {} : { app: holder.app.slice(0, LOCK_HOLDER_LABEL_MAX) }),
-                }),
-              );
+              const bytes = encodeAdvisoryLockRecord({
+                token,
+                pid: process.pid,
+                createdAt,
+                resource,
+                ...(holder.command === undefined ? {} : { command: holder.command }),
+                ...(holder.app === undefined ? {} : { app: holder.app }),
+              });
               if (writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length)
                 throw new Error("Short advisory lock record write");
               ftruncateSync(fd, bytes.length);
@@ -211,6 +255,7 @@ const acquire = Effect.fnUntraced(function* (
     const outcome = yield* attempt();
     if (outcome === "acquired") return { token };
     if (outcome === "contended") {
+      contentionObserved = true;
       const record = options.refuseOnContention === undefined ? null : peekAdvisoryLockRecord(lockPath);
       if (
         record !== null &&
@@ -236,7 +281,7 @@ const acquire = Effect.fnUntraced(function* (
       yield* wait.onContention();
     }
     const remaining = yield* wait.remaining;
-    if (remaining <= 0) return yield* wait.timeout();
+    if (remaining <= 0) return yield* wait.timeout("kernel-lock");
     if (outcome === "replaced") {
       yield* Effect.tryPromise({
         try: () => mkdir(dirname(lockPath), { recursive: true, mode: 0o755 }),
@@ -244,7 +289,7 @@ const acquire = Effect.fnUntraced(function* (
       });
     }
     yield* Effect.sleep(Math.min(delay, remaining));
-    if ((yield* wait.remaining) <= 0) return yield* wait.timeout();
+    if ((yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
     delay = Math.min(maxDelay, delay * 2);
   }
 });

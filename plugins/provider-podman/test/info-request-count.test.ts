@@ -90,7 +90,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
         systemPluginRoot: dir,
       },
       pluginsDir: join(dir, "plugins"),
-      pluginStateDir: (name) => join(dir, "plugins", name.replace(/[^a-z0-9.-]/gi, "_")),
+      pluginStateDir: (name) => join(dir, "plugin-state", name.replace(/[^a-z0-9.-]/gi, "_")),
       appPluginsDir: (appId) => join(dir, "apps", appId, "plugins"),
       binDir: join(dir, "bin"),
       installRecordFile: join(dir, "install.json"),

@@ -80,10 +80,22 @@ absolute path in `linkedPath`. Registry changes share a lock so concurrent plugi
 commands cannot overwrite each other's entries.
 
 An existing installed plugin of the same name is left alone. Remove it before
-linking. Lando also refuses to replace a regular file or directory at the symlink
-path. A path like `file:./my-plugin` isn't an install source. A
+linking. Lando also refuses to replace a regular file, an unrelated directory,
+or a registered plugin directory at the symlink path. A path like
+`file:./my-plugin` isn't an install source. A
 [`file:///` Git URL](./install-from-npm.mdx#install-from-git) installs a copy
 of a commit instead of following edits to your checkout.
+
+Plugin durable state (from `ctx.stateStore` and `PluginState`) lives separately
+under `<userDataRoot>/plugin-state/<manifest.name>/`, not inside
+`<userDataRoot>/plugins/<manifest.name>`. Running a linked plugin never writes
+state files into your checkout, and relinking or unlinking keeps that state
+intact. If an earlier Lando release left an unregistered state-only directory at
+`<userDataRoot>/plugins/<manifest.name>` and
+`<userDataRoot>/plugin-state/<manifest.name>/` does not exist yet, linking moves
+it there automatically; if the destination already exists, or the directory
+holds an installed package or unrelated files, linking leaves both directories
+alone and fails with `PluginLinkConflictError`.
 
 Also trust the absolute checkout if you need postinstall or authoring-root checks:
 

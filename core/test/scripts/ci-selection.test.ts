@@ -774,6 +774,7 @@ describe("platform build path selection", () => {
     "engine/src/runtime/libc.ts",
     "engine/src/scratch-app/backup-exclusion.ts",
     "state-store/src/native-lock.ts",
+    "state-store/src/path-resolution.ts",
     "state-store/src/private-file-access.ts",
     "state-store/src/private-file-worker.ts",
     "state-store/src/private-file-worker-deadline.ts",
