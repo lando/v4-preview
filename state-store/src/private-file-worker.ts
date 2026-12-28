@@ -16,8 +16,38 @@ import { withAclDeadline } from "./private-file-worker-deadline.ts";
  * Env-gated, synchronous fd-2 writes, stage names and counts only, never
  * paths. Remove with the core tracing once diagnosed.
  */
+
+// TEMPORARY: `worker` mode emits only the stages around the write mutation
+// and ACL worker, so they fit inside the 4096-char CI annotation that
+// truncates the scenario's captured stderr; `1` keeps full tracing. The
+// exact stages are the ones the guide scenario asserts.
+const WORKER_MODE_STAGES = new Set([
+  "capture-settled",
+  "resolve-stdin-complete",
+  "stdin-released",
+  "stdin-stdhandle-replaced",
+  "mutation-lock-acquired",
+  "write-attempt-enter",
+  "write-verb-complete",
+  "mutation-body-end",
+  "write-complete",
+  "run-app-config-exit",
+  "terminal-commit-end",
+]);
+const debugStageAllowed = (stage: string): boolean => {
+  const mode = process.env.LANDO_VALUE_FILE_DEBUG;
+  if (mode === "1") return true;
+  if (mode !== "worker") return false;
+  return (
+    WORKER_MODE_STAGES.has(stage) ||
+    stage.startsWith("worker-") ||
+    stage.startsWith("lock-") ||
+    stage.startsWith("mutation-") ||
+    stage.startsWith("stdin-release")
+  );
+};
 export const privateFileDebug = (stage: string, detail = ""): void => {
-  if (process.env.LANDO_VALUE_FILE_DEBUG !== "1") return;
+  if (!debugStageAllowed(stage)) return;
   try {
     writeSync(
       2,
@@ -128,7 +158,7 @@ $ErrorActionPreference = 'Stop'
 # TEMPORARY value-file diagnostic (PR #4295): stage lines on stderr, forwarded
 # by the parent under LANDO_VALUE_FILE_DEBUG=1. Ids only, never paths. The
 # error stream is opened first so script-start proves PowerShell itself ran.
-$workerDebug = $env:LANDO_VALUE_FILE_DEBUG -eq '1'
+$workerDebug = $env:LANDO_VALUE_FILE_DEBUG -eq '1' -or $env:LANDO_VALUE_FILE_DEBUG -eq 'worker'
 $workerError = $null
 if ($workerDebug) {
   try {
@@ -142,7 +172,9 @@ function Write-WorkerDebugStage([string]$stage) {
 }
 Write-WorkerDebugStage 'script-start'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+Write-WorkerDebugStage 'identity-done'
 ${FILE_ACL_OPERATIONS}
+Write-WorkerDebugStage 'operations-defined'
 # Read and answer over the redirected standard handles directly, not the
 # console host's In/Out writers: on Windows x64, PowerShell 5.1 never answered
 # its first request after the parent consumed its own stdin pipe to EOF
@@ -151,8 +183,10 @@ ${FILE_ACL_OPERATIONS}
 # themselves. The frames are
 # ASCII JSON (ids, operations, base64 paths), so UTF-8 without a BOM is exact.
 $workerReader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.UTF8Encoding]::new($false), $false, 1024)
+Write-WorkerDebugStage 'reader-open'
 $workerWriter = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
 $workerWriter.AutoFlush = $true
+Write-WorkerDebugStage 'writer-open'
 Write-WorkerDebugStage 'streams-open'
 while ($true) {
   Write-WorkerDebugStage 'before-readline'
@@ -329,7 +363,8 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     // answered-but-unseen. The whitelist keeps paths and PowerShell error
     // text out of the trace; everything else is drained and discarded as
     // before.
-    const forwardWorkerStderr = options.env.LANDO_VALUE_FILE_DEBUG === "1";
+    const forwardWorkerStderr =
+      options.env.LANDO_VALUE_FILE_DEBUG === "1" || options.env.LANDO_VALUE_FILE_DEBUG === "worker";
     stderrDrained = (async () => {
       const stderr = child.stderr.getReader();
       const decoder = new TextDecoder();
@@ -372,12 +407,15 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
       "worker-request-start",
       `operation=${operation} cold=${running === undefined ? "yes" : "no"}`,
     );
-    const heartbeat = setInterval(() => {
-      privateFileDebug(
-        "worker-response-wait",
-        `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)}`,
-      );
-    }, 2_000);
+    const heartbeat = setInterval(
+      () => {
+        privateFileDebug(
+          "worker-response-wait",
+          `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)}`,
+        );
+      },
+      process.env.LANDO_VALUE_FILE_DEBUG === "worker" ? 5_000 : 2_000,
+    );
     heartbeat.unref?.();
     try {
       const pathBase64 = Buffer.from(path, "utf16le").toString("base64");

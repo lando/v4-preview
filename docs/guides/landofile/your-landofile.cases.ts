@@ -680,7 +680,7 @@ variants:
           // TEMPORARY: stage tracing for the Windows hang below; stderr is
           // captured in the scenario timeout annotation. Remove with the
           // tracing once diagnosed.
-          { stdin: "pipe", env: { LANDO_VALUE_FILE_DEBUG: "1" } },
+          { stdin: "pipe", env: { LANDO_VALUE_FILE_DEBUG: "worker" } },
         );
         yield* child.write("name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
         // On Windows this scenario hung with no data and no EOF whenever the
