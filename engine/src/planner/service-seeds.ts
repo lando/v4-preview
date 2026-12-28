@@ -12,6 +12,7 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
+import { resolveForkEnvFiles, resolveForkServiceInputs } from "../scratch-app/fork-inputs.ts";
 import { configSource } from "./config-definition.ts";
 import { resolveDerivedServiceConfig } from "./derived-service-config.ts";
 import { loadTopLevelEnvFiles } from "./env-files.ts";
@@ -91,7 +92,11 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   };
   const loadedTopLevelEnvFiles = yield* loadTopLevelEnvFiles({
     appRoot,
-    envFiles: landofile.serviceDefaults?.env_file ?? [],
+    envFiles: yield* resolveForkEnvFiles(landofile.serviceDefaults?.env_file ?? [], {
+      appRoot,
+      file: input.landofilePath,
+      entry: ["serviceDefaults", "env_file"],
+    }),
   }).pipe(Effect.result);
   // Every service's environment includes the shared env files.
   const topLevelUnavailable =
@@ -283,6 +288,13 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       context: serviceScopeContext({ ...input, services: serviceCredsScope }),
       file: input.landofilePath,
     }).pipe(
+      Effect.flatMap((service) =>
+        resolveForkServiceInputs(service, {
+          appRoot,
+          file: input.landofilePath,
+          entry: ["services", name],
+        }),
+      ),
       Effect.map(Result.succeed),
       Effect.catchTag("ConfigExpressionError", (error) =>
         input.mode === "diagnostic" ? Effect.succeed(Result.fail(error)) : Effect.fail(error),

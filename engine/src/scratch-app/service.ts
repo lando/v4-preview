@@ -121,6 +121,7 @@ import {
 } from "./config-source.ts";
 import { makeScratchReaper } from "./destroy.ts";
 import { materializeScratchConfig, materializeScratchFork } from "./fork-copy.ts";
+import { reportForkInputError } from "./fork-inputs.ts";
 import { admitScratchForkPolicy } from "./fork-policy.ts";
 import { pinScratchForkRoot } from "./fork-source.ts";
 import { makeScratchGc } from "./gc.ts";
@@ -147,7 +148,6 @@ import {
 import { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import {
   addScratchCwdMount,
-  assertForkSecretFiles,
   assertScratchConfigBindSource,
   assertScratchConfigMounts,
   isolateScratchMounts,
@@ -638,6 +638,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     ),
   );
   const planScratch = Effect.fnUntraced(function* (id: string, landofile: LoadScopedLandofile, cwd: string) {
+    const fork = yield* CurrentScratchApproval;
     const named = scratchNamedLandofile(landofile, id);
     const placement = yield* placeScratch(named);
     const plan = yield* withDiscoveryCwd(
@@ -649,7 +650,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       mapFailures((cause) =>
         cause instanceof ScratchAppError
           ? cause
-          : scratchAppError("start", `Unable to plan scratch app ${id}.`, cause),
+          : scratchAppError("start", `Unable to plan scratch app ${id}.`, reportForkInputError(fork, cause)),
       ),
     );
     return { plan, placement };
@@ -1202,11 +1203,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           landofile,
           landofile.context.appRoot,
         );
-        if (isolate === "full")
-          yield* assertForkSecretFiles(forkPlan, fork.source.root).pipe(
-            mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
-          );
-        else yield* verify;
+        if (isolate !== "full") yield* verify;
         const startPlan = yield* applyScratchStartFlags(
           forkPlan,
           input,
