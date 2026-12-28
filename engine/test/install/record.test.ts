@@ -7,8 +7,8 @@ import { decodeInstallRecord, readInstallRecord, recordInstallShellProfile } fro
 import * as BunFileSystem from "../../src/services/file-system";
 
 const build = { sha256: "a".repeat(64), size: 4, version: "4.0.0-dev.1" };
-const input = (builds: readonly unknown[]) => ({
-  version: 1,
+const input = <const Builds extends readonly unknown[]>(builds: Builds) => ({
+  version: 1 as const,
   data: { executable: { path: resolve("lando"), builds }, shellProfiles: [] },
 });
 

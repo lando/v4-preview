@@ -96,7 +96,7 @@ interface ExecutableLocation {
   readonly destination: string;
 }
 
-/** Missing is not foreign; only publication with a no-clobber primitive may fill it. */
+/** Missing is not foreign; publication must still guard against a new arrival. */
 export const inspectInstallDestination = (
   { recordFile, platform, destination }: ExecutableLocation,
   record: InstallRecord | undefined,
@@ -140,7 +140,7 @@ export const inspectOwnedExecutable = ({
 }: Omit<ExecutableLocation, "destination"> & { readonly destination?: string }) => {
   const decoded = Effect.runSync(Effect.result(readInstallRecord(recordFile)));
   if (Result.isFailure(decoded)) {
-    return Result.fail(installOwnershipError(recordFile, "record-invalid", decoded.failure.detail));
+    return Result.fail(installOwnershipError(recordFile, "record-invalid", decoded.failure.message));
   }
   const record = decoded.success;
   if (record === undefined)

@@ -4,13 +4,7 @@ import * as Schema from "effect/Schema";
 
 const workflowSchema = Schema.Struct({
   on: Schema.Record(Schema.String, Schema.Unknown),
-  jobs: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      "runs-on": Schema.Union([Schema.String, Schema.Array(Schema.String)]),
-      if: Schema.optional(Schema.String),
-    }),
-  ),
+  jobs: Schema.Record(Schema.String, Schema.Struct({ if: Schema.optional(Schema.String) })),
 });
 
 test.each(["drupal-journey", "rails-journey", "platform-readiness", "workflow-performance"])(

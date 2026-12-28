@@ -24,7 +24,10 @@ Without a `--channel` flag, update derives the channel from the running version.
 
 ## What update verifies
 
-Update downloads the manifest, its cosign signature, and its certificate, and verifies the signature against the release workflow identity before it trusts anything inside. It then downloads the binary for your platform and `SHA256SUMS` with its signature, verifies that signature, and checks the binary's checksum against the verified manifest. Only then does it stage and swap the executable.
+Update downloads the manifest and its Sigstore bundle and verifies that the
+release workflow signed the manifest. It then downloads the binary for your
+platform and checks its size and SHA-256 against the verified manifest before
+staging and replacing the executable. You don't need cosign installed.
 
 Update also keeps a freshness record per channel. A verified manifest whose version is older than the last verified version seen for that channel is refused as a possible replay. The remediation is to wait for a newer signed release; freshness checks cannot be disabled from the command line.
 
@@ -33,6 +36,14 @@ If Lando reports that a newer Lando wrote the local freshness record, leave that
 Run `lando update --dry-run` to see the resolved channel and target version without changing anything. See [Update permission errors](./permission-errors.mdx) when the swap cannot write the install path.
 
 Use `lando update --only=plugins --dry-run --format=json` to preview plugin changes without checking for a core binary update.
+
+### When an old Lando can't verify the manifest
+
+The trust root is fixed when the binary is built. Retry `lando update` in case
+the download was interrupted. If verification still fails, install a current
+release with the [POSIX installer](../install/posix-installer.mdx), the
+[Windows installer](../install/windows-installer.mdx), or
+[a GitHub release binary](../install/github-releases.mdx).
 
 ## Roll back the Lando executable
 

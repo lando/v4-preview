@@ -1,10 +1,14 @@
 /** Verify a signed release and apply it through the shared installer. */
 import { makeLandoPaths } from "@lando/paths";
-import type { UpdateChannel, UpdateManifestSchema as UpdateManifest } from "@lando/sdk/schema";
+import {
+  type UpdateChannel,
+  type UpdateManifestSchema as UpdateManifest,
+  UpdateManifestPlatform,
+} from "@lando/sdk/schema";
 import { Downloader, type ProcessRunner, Telemetry } from "@lando/sdk/services";
 import { recordUpdateOutcomeTelemetry, updateOutcomeFromError } from "@lando/telemetry/events";
 import { scrubTelemetryValue } from "@lando/telemetry/redaction";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { withConfigRootResolution } from "../config/roots";
 import { type ReplacementLocation, replaceExecutable } from "../install/replace-executable";
 import { CORE_VERSION } from "../version";
@@ -31,15 +35,10 @@ import {
 } from "./manifest";
 import type { PluginUpdatePlanRow, UpdateSelection } from "./plugin-plan";
 import {
-  type UpdateChecksumSignatureVerifier,
   type UpdateManifestSignatureVerifier,
-  artifactNameFromUrl,
-  checksumCertificateUrlFor,
-  defaultVerifyChecksumSignature,
   defaultVerifyManifestSignature,
-  verifyBinaryChecksum,
-  verifyChecksumSignature,
   verifyManifestSignature,
+  verifyUpdateBinary,
 } from "./verify";
 
 export interface UpdateOptions {
@@ -50,7 +49,6 @@ export interface UpdateOptions {
   readonly fetchManifestBytes?: UpdateManifestFetcher;
   readonly selfUpdate?: false | Partial<ReplacementLocation>;
   readonly verifyManifestSignature?: UpdateManifestSignatureVerifier;
-  readonly verifyChecksumSignature?: UpdateChecksumSignatureVerifier;
   readonly updateStatePath?: string;
   readonly only?: Exclude<UpdateSelection, "all">;
   readonly runPluginUpdates?: PluginUpdateRunner;
@@ -127,20 +125,16 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       ? undefined
       : yield* withConfigRootResolution(() => replacementLocation(options.selfUpdate || {}));
   const manifestUrl = resolveUpdateManifestUrl(options.channel);
-  const signatureUrl = `${manifestUrl}.sig`;
-  const certificateUrl = `${manifestUrl}.crt`;
-  const [manifestBytes, signatureBytes, certificateBytes] = yield* Effect.all([
+  const signatureUrl = `${manifestUrl}.sigstore.json`;
+  const [manifestBytes, signatureBytes] = yield* Effect.all([
     fetchBytes(options.fetchManifestBytes, manifestUrl),
     fetchBytes(options.fetchManifestBytes, signatureUrl),
-    fetchBytes(options.fetchManifestBytes, certificateUrl),
   ]);
   yield* verifyManifestSignature(options.verifyManifestSignature, {
     manifestUrl,
     manifestBytes,
     signatureUrl,
     signatureBytes,
-    certificateUrl,
-    certificateBytes,
   });
   const manifest = yield* parseJson(manifestBytes, manifestUrl).pipe(
     Effect.flatMap((json) => decodeManifest(json, manifestUrl)),
@@ -150,13 +144,12 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       new UpdateNetworkError({
         message: `Update manifest channel ${manifest.channel} does not match requested channel ${options.channel}.`,
         url: manifestUrl,
-        remediation: `Pass --channel=${manifest.channel} to update from that channel, or retry when the ${options.channel} manifest is corrected.`,
+        remediation: `Retry \`lando update\`, or pass \`--channel=${manifest.channel}\` to use the channel this manifest is for.`,
       }),
     );
   }
   const manifestPlatform = updateManifestPlatform(selfUpdate);
-  const binary = manifest.binaries[manifestPlatform];
-  if (binary === undefined) {
+  if (!Schema.is(UpdateManifestPlatform)(manifestPlatform)) {
     return yield* Effect.fail(
       new UpdateNetworkError({
         message: `Update manifest at ${manifestUrl} has no binary entry for ${manifestPlatform}.`,
@@ -165,6 +158,7 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       }),
     );
   }
+  const binary = manifest.binaries[manifestPlatform];
   if (isPlaceholderBinary(binary)) {
     return yield* Effect.fail(
       new UpdateNetworkError({
@@ -174,10 +168,6 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       }),
     );
   }
-  const binaryUrl = binary.url;
-  const checksumsUrl = manifest.checksums.url;
-  const checksumSignatureUrl = manifest.checksums.signature;
-  const checksumCertificateUrl = checksumCertificateUrlFor(checksumSignatureUrl);
   yield* enforceMinimumVersion(manifest, options.currentVersion);
   yield* enforceNoDowngrade(manifest, options.currentVersion);
   yield* enforceManifestFreshness(manifest, options.updateStatePath, { persist: !options.dryRun });
@@ -215,27 +205,8 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       hasNewCoreVersion &&
       pluginExecution?.blockCore !== true
     ) {
-      const [binaryBytes, checksumsBytes, checksumSignatureBytes, checksumCertificateBytes] =
-        yield* Effect.all([
-          fetchBytes(options.fetchManifestBytes, binaryUrl),
-          fetchBytes(options.fetchManifestBytes, checksumsUrl),
-          fetchBytes(options.fetchManifestBytes, checksumSignatureUrl),
-          fetchBytes(options.fetchManifestBytes, checksumCertificateUrl),
-        ]);
-      yield* verifyChecksumSignature(options.verifyChecksumSignature, {
-        checksumsUrl,
-        checksumsBytes,
-        signatureUrl: checksumSignatureUrl,
-        signatureBytes: checksumSignatureBytes,
-        certificateUrl: checksumCertificateUrl,
-        certificateBytes: checksumCertificateBytes,
-      });
-      yield* verifyBinaryChecksum({
-        artifact: artifactNameFromUrl(binaryUrl),
-        binaryBytes,
-        checksumsBytes,
-        manifestSha256: binary.sha256,
-      });
+      const binaryBytes = yield* fetchBytes(options.fetchManifestBytes, binary.url);
+      yield* verifyUpdateBinary(binary, binaryBytes);
       const outcome = yield* replaceExecutable(selfUpdate, {
         kind: "update",
         version: manifest.latest,
@@ -292,7 +263,6 @@ interface RequiredUpdateOptions {
   readonly fetchManifestBytes: UpdateManifestFetcher;
   readonly selfUpdate: UpdateOptions["selfUpdate"];
   readonly updateStatePath: string;
-  readonly verifyChecksumSignature: UpdateChecksumSignatureVerifier;
   readonly verifyManifestSignature: UpdateManifestSignatureVerifier;
   readonly only?: Exclude<UpdateSelection, "all">;
   readonly runPluginUpdates?: PluginUpdateRunner;
@@ -307,7 +277,6 @@ const resolvedOptions = (options: UpdateOptions): RequiredUpdateOptions => ({
     ((url, signal) => defaultFetchManifestBytes(url, undefined, undefined, signal)),
   selfUpdate: options.selfUpdate,
   updateStatePath: options.updateStatePath ?? updateManifestStatePath(),
-  verifyChecksumSignature: options.verifyChecksumSignature ?? defaultVerifyChecksumSignature,
   verifyManifestSignature: options.verifyManifestSignature ?? defaultVerifyManifestSignature,
   ...(options.only === undefined ? {} : { only: options.only }),
   ...(options.runPluginUpdates === undefined ? {} : { runPluginUpdates: options.runPluginUpdates }),

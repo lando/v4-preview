@@ -19,17 +19,62 @@ agents get pulled in when you run `lando setup`.
 
 ## Verify what you downloaded
 
-Download `SHA256SUMS` from the same release as the binary. If the release also publishes signatures or provenance, the release notes list the verification commands.
+Download `SHA256SUMS` from the same release as the binary. For an unsigned dev
+prerelease, the checksum confirms that the download matches the release's
+checksum file; it does not verify who published it.
 
 Check only the asset you downloaded. `SHA256SUMS` lists every platform, so
-checking the whole file fails when the other binaries are not in this directory:
+checking the whole file fails when the other binaries are not in this directory.
+Run the command for your host from the download directory.
+
+On Linux or WSL:
 
 ```sh
 grep ' lando-linux-x64$' SHA256SUMS | sha256sum -c
 ```
 
-Replace `lando-linux-x64` with your asset name. The command must report `OK`
-for that file. If it does not, delete the binary and `SHA256SUMS` and download
-them again from the same release.
+On macOS, which has `shasum` instead of `sha256sum`:
 
-After the checksum matches, run the downloaded binary's `meta:install` command. Follow [Put lando on PATH and run setup](./path-and-setup.mdx) for your shell's commands and verify the setup with `lando doctor`.
+```sh
+grep ' lando-darwin-arm64$' SHA256SUMS | shasum -a 256 -c
+```
+
+Replace the asset name with the one you downloaded, such as `lando-linux-arm64`
+or `lando-darwin-x64`. Both commands must report `OK` for that file.
+
+On Windows, run this in PowerShell. If you downloaded `lando-windows-arm64.exe`,
+replace the asset name on the first line:
+
+```powershell
+$asset = 'lando-windows-x64.exe'
+$expected = (Select-String -Path SHA256SUMS -Pattern " $([regex]::Escape($asset))$").Line.Split(' ')[0]
+(Get-FileHash $asset -Algorithm SHA256).Hash -eq $expected
+```
+
+The last line must print `True`. It compares the file's SHA-256 with that
+asset's line in `SHA256SUMS`.
+
+If the check fails, delete the binary and `SHA256SUMS` and download them again
+from the same release.
+
+Signed releases also publish detached GPG signatures and Sigstore bundles.
+When the release has a `SHA256SUMS.sigstore.json` bundle, download it and
+verify the checksum file with cosign 3 or newer:
+
+```sh
+cosign verify-blob \
+  --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  --bundle SHA256SUMS.sigstore.json \
+  SHA256SUMS
+```
+
+In PowerShell, end each continued line with a backtick instead of `\`.
+`cosign verify-blob` prints `Verified OK` when the bundle matches the file and
+the release workflow signed it. To verify a binary directly, use its own
+bundle the same way, for example `--bundle lando-linux-x64.sigstore.json
+lando-linux-x64`.
+
+After verification, run the downloaded binary's `meta:install` command.
+Follow [Put lando on PATH and run setup](./path-and-setup.mdx) for your shell's
+commands and verify setup with `lando doctor`.

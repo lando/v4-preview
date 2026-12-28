@@ -15,7 +15,7 @@ import {
   installWorkspace,
   pruneInstallWorkspace,
   stagedBuildPath,
-  workspaceExists,
+  workspaceEntries,
 } from "../install/previous-builds";
 import { readInstallRecord } from "../install/record";
 import type { UninstallPlanStep } from "./uninstall";
@@ -106,7 +106,7 @@ const stageExecutable = async (
 
   // Keep a verified name for the executable only until deleting the record commits.
   await mkdir(workspace, { recursive: true, mode: 0o700 });
-  workspaceExists(workspace);
+  workspaceEntries(workspace);
   const staged = stagedBuildPath(workspace, owned.build.sha256);
   await link(owned.path, staged);
   const discard = async (): Promise<string | undefined> => {

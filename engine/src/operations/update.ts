@@ -3,7 +3,6 @@
 export { checkCoreReplacement } from "../update/compatibility.ts";
 export type { UpdateError } from "../update/errors.ts";
 export {
-  UpdateChecksumSignatureVerificationError,
   UpdateChecksumVerificationError,
   UpdateDowngradeError,
   UpdateLaunchProbeError,
@@ -40,9 +39,4 @@ export type {
   UpdateSelection,
 } from "../update/plugin-plan.ts";
 export { planUpdates } from "../update/plugin-plan.ts";
-export type {
-  UpdateChecksumSignatureInput,
-  UpdateChecksumSignatureVerifier,
-  UpdateManifestSignatureInput,
-  UpdateManifestSignatureVerifier,
-} from "../update/verify.ts";
+export type { UpdateManifestSignatureInput, UpdateManifestSignatureVerifier } from "../update/verify.ts";

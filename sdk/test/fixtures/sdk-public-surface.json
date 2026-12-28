@@ -2348,7 +2348,6 @@
       "UpdateChannel",
       "UpdateManifestBinaries",
       "UpdateManifestBinary",
-      "UpdateManifestChecksums",
       "UpdateManifestHttpsUrl",
       "UpdateManifestPlatform",
       "UpdateManifestSchema",

@@ -15,6 +15,7 @@ import {
   renderPowerShellShellenv,
   renderShellenv,
   shellProfileShellenvShell,
+  shellenvActivation,
   shellenvBinDir,
   shellenvCurrentExecutablePath,
 } from "../../src/cli/commands/shellenv.ts";
@@ -610,6 +611,17 @@ describe("shellenv snippet rendering", () => {
       "$Env:LANDO_USER_DATA_ROOT = 'C:/Users/Lando User''s Data'\n" +
         "$Env:PATH = (@('C:/Users/Lando User''s Data/bin') + @($Env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ -ne 'C:/Users/Lando User''s Data/bin' })) -join [IO.Path]::PathSeparator",
     );
+  });
+
+  test("PowerShell snippets and activation commands carry Unicode paths in ASCII", () => {
+    const root = "C:/Users/José ’‘‚‛ 🌈";
+    const snippet = renderPowerShellShellenv(root);
+    const activation = shellenvActivation("powershell", `${root}/bin/lando.exe`);
+    for (const output of [snippet, activation]) {
+      expect(output).not.toMatch(/\P{ASCII}/u);
+      expect(output).toContain("[char]0x00E9");
+      expect(output).toContain("[char]0xD83C + [char]0xDF08");
+    }
   });
 
   const posixPowershell = process.platform === "win32" ? null : Bun.which("pwsh");

@@ -1,8 +1,10 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { unlink } from "node:fs/promises";
+import { dirname, isAbsolute } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { type StateStoreError, isErrnoCode } from "@lando/sdk/errors";
+import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import { FileSystem } from "@lando/sdk/services";
+import { syncDirectory } from "@lando/state-store/atomic";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option, Schema } from "effect";
@@ -34,7 +36,7 @@ export type InstallRecord = typeof InstallRecord.Type;
 export class InstallRecordError extends Schema.TaggedError<InstallRecordError>()("InstallRecordError", {
   reason: Schema.Literals(["invalid-json", "schema", "unsupported-version", "not-regular-file", "io"]),
   file: Schema.String,
-  detail: Schema.String,
+  message: Schema.String,
   cause: Schema.optional(Schema.Unknown),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
@@ -42,17 +44,23 @@ export class InstallRecordError extends Schema.TaggedError<InstallRecordError>()
 const recordError = ({
   reason,
   file,
-  detail,
+  message,
   cause,
-}: Pick<InstallRecordError, "reason" | "file" | "detail" | "cause">): InstallRecordError =>
-  new InstallRecordError({
-    reason,
-    file,
-    detail,
-    cause,
-    remediation:
-      "Check the install record and executable permissions; rerun the Lando 4 installer to repair the record. Do not adopt an unrecognized executable.",
-  });
+}: Pick<InstallRecordError, "reason" | "file" | "message" | "cause">): InstallRecordError => {
+  const remediation = (() => {
+    switch (reason) {
+      case "io":
+        return `Check permissions for the install record at ${file} and its parent directory, then retry.`;
+      case "unsupported-version":
+        return `Use a Lando release that supports the install record at ${file} before changing the existing Lando executable.`;
+      case "invalid-json":
+      case "schema":
+      case "not-regular-file":
+        return `Close other Lando commands. Restore a trusted backup of the install record at ${file} that matches the existing Lando executable, or move the unreadable record aside and run a verified release binary with \`meta:install --dir <empty-directory>\`. Leave the existing executable untouched.`;
+    }
+  })();
+  return new InstallRecordError({ reason, file, message, cause, remediation });
+};
 
 export const decodeInstallRecord = Effect.fnUntraced(function* (
   json: string,
@@ -60,19 +68,23 @@ export const decodeInstallRecord = Effect.fnUntraced(function* (
 ): Effect.fn.Return<InstallRecord, InstallRecordError> {
   const value: unknown = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(json).pipe(
     mapFailures(() =>
-      recordError({ reason: "invalid-json", file, detail: "Install record is not valid JSON." }),
+      recordError({ reason: "invalid-json", file, message: "Install record is not valid JSON." }),
     ),
   );
   if (typeof value === "object" && value !== null && "version" in value && value.version !== 1) {
     return yield* recordError({
       reason: "unsupported-version",
       file,
-      detail: "Only install record version 1 is supported.",
+      message: "Only install record version 1 is supported.",
     });
   }
   return yield* Schema.decodeUnknownEffect(InstallRecord)(value, { onExcessProperty: "error" }).pipe(
     mapFailures(() =>
-      recordError({ reason: "schema", file, detail: "Install record does not match the version 1 schema." }),
+      recordError({
+        reason: "schema",
+        file,
+        message: "Install record does not match the version 1 schema.",
+      }),
     ),
   );
 });
@@ -86,7 +98,7 @@ export const readInstallRecord = (file: string) =>
         throw recordError({
           reason: "not-regular-file",
           file,
-          detail: "Install record must be a regular file.",
+          message: "Install record must be a regular file.",
         });
       }
       return readFileSync(file, "utf8");
@@ -94,7 +106,7 @@ export const readInstallRecord = (file: string) =>
     catch: (cause) =>
       cause instanceof InstallRecordError
         ? cause
-        : recordError({ reason: "io", file, detail: "Cannot read install record.", cause }),
+        : recordError({ reason: "io", file, message: "Cannot read install record.", cause }),
   }).pipe(
     Effect.catch((cause) =>
       isErrnoCode(cause.cause, "ENOENT") ? Effect.succeed(undefined) : Effect.fail(cause),
@@ -107,8 +119,25 @@ export const readInstallRecord = (file: string) =>
 export const writeInstallRecord = (file: string, record: InstallRecord) =>
   Effect.tryPromise({
     try: () => writeFileAtomicViaRename(file, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 }),
-    catch: (cause) => recordError({ reason: "io", file, detail: "Cannot rewrite install record.", cause }),
+    catch: (cause) => recordError({ reason: "io", file, message: "Cannot rewrite install record.", cause }),
   }).pipe(Effect.uninterruptible);
+
+export const restoreInstallRecord = (file: string, record: InstallRecord | undefined) =>
+  record === undefined
+    ? Effect.tryPromise({
+        try: async () => {
+          try {
+            await unlink(file);
+          } catch (cause) {
+            if (isErrnoCode(cause, "ENOENT")) return;
+            throw cause;
+          }
+          await syncDirectory(dirname(file));
+        },
+        catch: (cause) =>
+          recordError({ reason: "io", file, message: "Cannot remove install record.", cause }),
+      })
+    : writeInstallRecord(file, record);
 
 /**
  * Lists `profile` in the record's `shellProfiles`, replacing an older entry for the same path, so
@@ -123,7 +152,7 @@ export const recordInstallShellProfile = (
   FileSystem.pipe(
     Effect.flatMap((fs) => fs.exists(file)),
     mapFailures((cause) =>
-      recordError({ reason: "io", file, detail: "Cannot inspect install record.", cause }),
+      recordError({ reason: "io", file, message: "Cannot inspect install record.", cause }),
     ),
     Effect.flatMap((exists) => (exists ? lockedRecordShellProfile(file, profile) : Effect.succeed(false))),
   );
@@ -156,7 +185,7 @@ const lockedRecordShellProfile = (file: string, profile: InstallRecord["data"]["
     mapFailures((cause: InstallRecordError | StateStoreError) =>
       cause instanceof InstallRecordError
         ? cause
-        : recordError({ reason: "io", file, detail: "Cannot lock install record.", cause }),
+        : recordError({ reason: "io", file, message: "Cannot lock install record.", cause }),
     ),
   );
 
@@ -169,11 +198,30 @@ export const withInstallRecordLock = <A, E, R>(
   operation: string,
   body: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | StateStoreError, R> => {
+  const dataRoot = dirname(dirname(file));
+  const syncNewRecordDirectory = Effect.tryPromise({
+    try: async () => {
+      // Lock acquisition can create the directory. Sync its parent before any first record
+      // write, including when an interrupted attempt left the directory behind.
+      if (process.platform !== "win32" && lstatSync(file, { throwIfNoEntry: false }) === undefined) {
+        await syncDirectory(dataRoot);
+      }
+    },
+    catch: (cause) =>
+      new StateStoreError({
+        reason: "io",
+        operation,
+        path: dataRoot,
+        message: `Cannot make the install record directory durable at ${dirname(file)}.`,
+        remediation: `Check access to ${dataRoot} and retry on a local filesystem.`,
+        cause,
+      }),
+  });
   const locked = (access: typeof PrivateFileAccessService.Service) =>
     withAdvisoryLockUsing(access, { resource: "Lando install record", wait: "operation" })(
       file,
       operation,
-      body,
+      syncNewRecordDirectory.pipe(Effect.andThen(body)),
     );
   return Effect.serviceOption(PrivateFileAccessService).pipe(
     Effect.flatMap((access) =>

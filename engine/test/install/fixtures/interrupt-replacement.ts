@@ -1,6 +1,7 @@
 import { mock } from "bun:test";
 import * as native from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -10,6 +11,7 @@ if (root === undefined || boundary === undefined)
 const live = join(root, "bin", "lando");
 const recordFile = join(root, "install", "record.json");
 const workspace = join(dirname(live), ".lando-install");
+const liveDigest = sha256Hex(new TextEncoder().encode("#!/bin/sh\nprintf '4.0.1\\n'\n"));
 const fs = { ...native };
 const kill = () => process.kill(process.pid, "SIGKILL");
 
@@ -21,8 +23,25 @@ mock.module("node:fs/promises", () => ({
     if ((boundary === "record" && to === recordFile) || (boundary === "rename" && to === live)) kill();
   },
   link: async (...args: Parameters<typeof fs.link>) => {
+    if ((boundary === "backup-copy" || boundary === "backup-copy-complete") && args[0] === live) {
+      throw Object.assign(new Error("Cannot create hard link."), { code: "EOPNOTSUPP" });
+    }
     await fs.link(...args);
     if (boundary === "backup" && args[0] === live) kill();
+  },
+  open: async (...args: Parameters<typeof fs.open>) => {
+    const handle = await fs.open(...args);
+    const [path, flags] = args;
+    if (
+      boundary === "backup-copy" &&
+      flags === "wx" &&
+      typeof path === "string" &&
+      path.startsWith(join(workspace, liveDigest))
+    ) {
+      await handle.writeFile("incomplete backup");
+      kill();
+    }
+    return handle;
   },
   unlink: async (...args: Parameters<typeof fs.unlink>) => {
     const [path] = args;
@@ -59,4 +78,6 @@ await Effect.runPromise(
     );
   }).pipe(Effect.provide(runner.layer)),
 );
-throw new Error(`Replacement returned without reaching ${boundary}.`);
+if (boundary !== "backup-copy-complete") {
+  throw new Error(`Replacement returned without reaching ${boundary}.`);
+}

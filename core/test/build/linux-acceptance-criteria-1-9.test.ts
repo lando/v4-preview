@@ -33,6 +33,7 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
     result.exitCode,
     `expected ${testPath} -t "${nameFilter}" to pass\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
   ).toBe(0);
+  expect(Bun.stripANSI(`${result.stdout}\n${result.stderr}`)).toMatch(/^\s*[1-9]\d* pass\s*$/mu);
 };
 
 const longHarness = { timeout: 180_000 };
@@ -80,7 +81,8 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     "criteria 3-5: linux-x64 signing policy, SBOM, SLSA, SHA256SUMS, and cosign verify-blob",
     async () => {
       const releaseSpotChecks: ReadonlyArray<string> = [
-        "writes checksum manifests for every release binary and GPG-signs them in the manifest stage",
+        "GPG-signs checksum manifests in the manifest stage",
+        "verifies both checksum manifests from dist",
         "cosign-signs and verifies SHA256SUMS in the provenance stage",
         "generates CycloneDX SBOMs for release artifacts and links them from the manifest",
         "generates and signs SLSA provenance for release artifacts",
@@ -97,8 +99,9 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     "criteria 6-9: signed update manifest verification and POSIX self-update safety",
     async () => {
       const updateSpotChecks: ReadonlyArray<string> = [
-        "verifies the sibling signature and certificate before parsing or trusting manifest fields",
-        "POSIX self-update fails before probe or rename when the binary checksum does not match",
+        "verifies the sibling Sigstore bundle before parsing or trusting manifest fields",
+        "refuses linux-x64 (size|checksum) mismatch",
+        "refuses windows-arm64 checksum mismatch",
       ];
       for (const filter of updateSpotChecks) {
         await expectPassingSpotCheck("core/test/cli/update-manifest.test.ts", filter);

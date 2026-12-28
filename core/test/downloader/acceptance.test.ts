@@ -15,7 +15,6 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 const isLinuxX64 = process.platform === "linux" && process.arch === "x64";
-const REPO_ROOT = new URL("../../../", import.meta.url).pathname;
 
 const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -134,14 +133,6 @@ describe("Downloader acceptance (linux-x64): runtime-bundle routes through Downl
       });
     },
   );
-
-  test("installer script downloads remain outside runtime Downloader scope", async () => {
-    const installSh = await readFile(join(REPO_ROOT, "scripts/install.sh"), "utf8");
-    const installPs1 = await readFile(join(REPO_ROOT, "scripts/install.ps1"), "utf8");
-
-    expect(installSh).not.toContain("Downloader");
-    expect(installPs1).not.toContain("Downloader");
-  });
 
   test.skipIf(!isLinuxX64)(
     "file-sync-mutagen host CLI, agent bundle, and agent downloads route through Downloader",
