@@ -1,0 +1,193 @@
+namespace sdk
+
+// Observations come from the host. No path in a registry is ever opened here.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct InstalledPackage { pub path: str, pub body: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct InstalledSource {
+    pub scope: str
+    pub root: str
+    pub registry: str
+    pub packages: Vec<InstalledPackage>
+}
+
+pub struct InstalledCommand {
+    pub id: str
+    pub summary: str
+    pub plugin: str
+    pub provenance: str
+    pub version: str
+    pub manifest_digest: str
+}
+
+pub struct Installed {
+    pub digest: str
+    pub commands: Vec<InstalledCommand>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Registration { name: str, version: str, path: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Declaration { id: str, summary: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Contributions { commands: Vec<Declaration> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Descriptor { name: str, version: str, api: u64, entry: str, contributes: Contributions }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Envelope { name: str, version: str, landoPlugin: Descriptor }
+
+priv struct Observed { scope: str, descriptor: Descriptor, digest: str }
+
+priv fn valid_root(root: str) -> bool {
+    if !printable(root, 512) || !root.starts_with("/") || !root.ends_with("/plugins")
+        || root.contains("\\") || root.contains("//") { return false }
+    for segment in root.split("/") {
+        if segment == "." || segment == ".." { return false }
+    }
+    true
+}
+
+priv fn valid_identity(name: str, version: str) -> bool {
+    if name.len() > 96 || !name.starts_with("@") || version.len() > 32 { return false }
+    let parts = name[1..].clone().split("/")
+    if parts.len() != 2 || !token(parts[0]) || !token(parts[1]) { return false }
+    let numbers = version.split(".")
+    if numbers.len() != 3 { return false }
+    for number in numbers {
+        if number.is_empty() || (number.len() > 1 && number.starts_with("0")) { return false }
+        for c in number.chars() { if c < 48 || c > 57 { return false } }
+    }
+    true
+}
+
+priv fn read_descriptor(source: InstalledSource, row: Registration) -> Observed fails { DiscoveryError } {
+    for item in source.packages {
+        if item.path != row.path { continue }
+        let package = std.json.decode<Envelope>(item.body) ?? fail .Unavailable
+        let desc = package.landoPlugin
+        if package.name != row.name || package.version != row.version ||
+            desc.name != row.name || desc.version != row.version { fail .Unavailable }
+        if desc.api != 4 { fail .UnsupportedApi }
+        let commands = desc.contributes.commands
+        if desc.entry != "index.ts" || commands.is_empty() || commands.len() > 16 { fail .UnsupportedRequest }
+        let seen: Vec<str> = []
+        for cmd in commands {
+            if (try check_id(cmd.id)).is_err() || !printable(cmd.summary, 160)
+                || cmd.summary.trim().is_empty() { fail .UnsupportedRequest }
+            if seen.contains(cmd.id) { fail .Conflict }
+            seen.push(cmd.id.clone())
+        }
+        return Observed { scope: source.scope.clone(), descriptor: desc.clone(),
+            digest: std.enc.hex_str(std.crypto.sha256(item.body)) }
+    }
+    fail .Unavailable
+}
+
+priv fn registrations(source: InstalledSource, disabled: Vec<str>) -> Vec<Observed> fails { DiscoveryError } {
+    let cursor = std.json.Cursor.new(source.registry)
+    let rows: Vec<Observed> = []
+    let names: Vec<str> = []
+    let paths: Vec<str> = []
+    loop {
+        let field = cursor.next_field() ?? fail .Unavailable
+        let .Some(entry) = field else { break }
+        if names.len() >= 32 { fail .Unavailable }
+        let key = entry.key_str() ?? fail .Unavailable
+        let row = entry.value.decode<Registration>() ?? fail .Unavailable
+        let directory = std.text.replace(row.name, "/", "-")
+        if row.name != key || !valid_identity(row.name, row.version)
+            || row.path != "${source.root}/$directory" { fail .Unavailable }
+        if names.contains(key) || paths.contains(row.path) { fail .Conflict }
+        names.push(move key)
+        paths.push(row.path.clone())
+        if !disabled.contains(row.name) { rows.push(read_descriptor(source, row)?) }
+    }
+    if !cursor.at_end() { fail .Unavailable }
+    let provided: Vec<str> = []
+    for item in source.packages {
+        if !paths.contains(item.path) || provided.contains(item.path) { fail .Conflict }
+        provided.push(item.path.clone())
+    }
+    rows
+}
+
+priv fn validate_sources(sources: Vec<InstalledSource>) fails { DiscoveryError } {
+    if sources.len() > 3 { fail .UnsupportedRequest }
+    let scopes: Vec<str> = []
+    let roots: Vec<str> = []
+    let total: u64 = 0
+    for source in sources {
+        if source.scope != "system" && source.scope != "user" && source.scope != "app" { fail .Unavailable }
+        if !valid_root(source.root) { fail .Unavailable }
+        if scopes.contains(source.scope) || roots.contains(source.root) { fail .Conflict }
+        scopes.push(source.scope.clone())
+        roots.push(source.root.clone())
+        if source.packages.len() > 32 || source.registry.len() > 32768 { fail .UnsupportedRequest }
+        total += source.registry.len()
+        for item in source.packages {
+            if item.path.len() > 640 || item.body.len() > 16384 { fail .UnsupportedRequest }
+            total += item.body.len()
+        }
+    }
+    if total > 262144 { fail .UnsupportedRequest }
+}
+
+// Rebuild from the complete current observation. This digest invalidates display
+// data only. It grants no authority and cannot attest to entry module contents.
+pub fn discover_installed(api: u64, sources: Vec<InstalledSource>, occupied: Vec<str>,
+    disabled: Vec<str>) -> Installed fails { DiscoveryError } {
+    if api != 1 { fail .UnsupportedApi }
+    validate_sources(sources)?
+    if occupied.len() > 4096 || disabled.len() > 128 { fail .UnsupportedRequest }
+    for id in occupied { if id.len() > 256 { fail .UnsupportedRequest } }
+    for name in disabled { if name.len() > 96 { fail .UnsupportedRequest } }
+    let taken = occupied.clone()
+    let bundled: Vec<str> = []
+    for plugin in builtins() {
+        if disabled.contains(plugin.name) { fail .UnsupportedRequest }
+        bundled.push(plugin.name.clone())
+        for cmd in plugin.commands { taken.push(cmd.id.clone()) }
+    }
+    let protected_ids = std.json.encode(taken)
+    // Later scopes replace a whole package without changing its insertion order.
+    let selected: Vec<Observed> = []
+    for scope in ["system", "user", "app"] {
+        for source in sources {
+            if source.scope != scope { continue }
+            for observation in registrations(source, disabled)? {
+                let name = observation.descriptor.name
+                if bundled.contains(name) { fail .Conflict }
+                let i: u64 = 0
+                while i < selected.len() && selected[i].descriptor.name != name { i += 1 }
+                if i == selected.len() { selected.push(observation.clone()) }
+                else { selected[i] = observation.clone() }
+            }
+        }
+    }
+    let commands: Vec<InstalledCommand> = []
+    for owner in selected {
+        let desc = owner.descriptor
+        for cmd in desc.contributes.commands {
+            if taken.contains(cmd.id) { continue }
+            taken.push(cmd.id.clone())
+            commands.push(InstalledCommand { id: cmd.id.clone(), summary: cmd.summary.clone(),
+                plugin: desc.name.clone(), version: desc.version.clone(), provenance: owner.scope.clone(),
+                manifest_digest: owner.digest.clone() })
+        }
+    }
+    let parts: Vec<str> = ["installed-v1", std.json.encode(sources), protected_ids, std.json.encode(disabled)]
+    let key = std.json.encode(parts)
+    Installed { digest: std.enc.hex_str(std.crypto.sha256(key)), commands: move commands }
+}

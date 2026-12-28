@@ -1,0 +1,102 @@
+namespace probe
+
+// Test host for the pinned Linux reference. Only argv and a bounded synthetic
+// stdin document enter the probe. Paths in the document are inert strings.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Snapshot { sources: Vec<sdk.InstalledSource> }
+
+@derive(std.Json)
+priv struct Projection {
+    canonicalId: str
+    typeable: str
+    extras: Vec<str> = []
+    summary: str
+    source: str = "plugin"
+    plugin: str
+    provenance: str
+    implementation: str = "discovered"
+}
+
+priv fn metadata(commands: Vec<sdk.InstalledCommand>) -> str {
+    let result: Vec<Projection> = []
+    for c in commands {
+        result.push(Projection { canonicalId: c.id.clone(), typeable: c.id.clone(),
+            summary: c.summary.clone(), plugin: c.plugin.clone(), provenance: c.provenance.clone() })
+    }
+    result.sort_by { a, b => a.typeable.cmp(b.typeable) }
+    std.json.encode(result)
+}
+
+priv fn help(commands: Vec<sdk.InstalledCommand>) -> str {
+    let lines = rows().lines()
+    for c in commands { lines.push("${c.id}\t${c.summary}") }
+    lines.sort()
+    let width = 0u64
+    for line in lines {
+        let size = line.split("\t")[0].len()
+        if size <= 28 && size > width { width = size }
+    }
+    let result = "Lando  4.0.0-dev+48d4e9187  linux-x64\n\nUSAGE\n  lando help --all\n\nALL"
+    for line in lines {
+        let fields = line.split("\t")
+        result.push("\n  ${fields[0]}")
+        let size = fields[0].len()
+        while size < width { result.push(" "); size = size + 1 }
+        result.push("  ${fields[1]}")
+    }
+    result
+}
+
+// Only command-name completion for installed namespaces without core matches.
+priv fn complete(commands: Vec<sdk.InstalledCommand>, prefix: str) -> str {
+    let lines = "lando-completion 1 none"
+    let matches: Vec<str> = []
+    for c in commands {
+        if !c.id.starts_with(prefix) { continue }
+        // The SDK restricts summaries to printable ASCII and 160 bytes.
+        let row = c.id.clone()
+        let separator = "\t"
+        for word in c.summary.split(" ") {
+            if word.is_empty() { continue }
+            row.push("$separator$word")
+            separator = " "
+        }
+        matches.push(row)
+    }
+    matches.sort()
+    let count = 0u64
+    for row in matches {
+        if count == 1000 { break }
+        lines.push("\n$row")
+        count += 1
+    }
+    lines
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let names = occupied()
+    let listing = args.len() == 2 && args[0] == "help" && args[1] == "--all"
+    let inventory = args.len() == 1 && args[0] == "__internal:metadata"
+    if !listing && !inventory {
+        if args.len() != 6 || args[0] != "__internal:complete" || args[1] != "1" ||
+            args[2] != "bash" || args[3] != "1" || args[4] != "lando" ||
+            !args[5].ends_with(":") || args[5].len() > 128 { return 2 }
+        for name in names { if name.starts_with(args[5]) { return 2 } }
+    }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() <= 1048576 {
+        let .Ok(n) = try std.sys.Stdio.read_in_max(mut bytes, 1048577 - bytes.len()) else { return 1 }
+        if n == 0 { break }
+    }
+    if bytes.len() > 1048576 { return 1 }
+    let .Ok(text) = try bytes.to_str() else { return 1 }
+    let .Ok(data) = try std.json.decode<Snapshot>(text) else { return 1 }
+    let .Ok(selected) = try sdk.discover_installed(1, data.sources, names, []) else { return 1 }
+    let output = if listing { help(selected.commands) }
+        else if inventory { metadata(selected.commands) }
+        else { complete(selected.commands, args[5]) }
+    if (try std.sys.Stdio.write_out("$output\n")).is_err() { return 1 }
+    0
+}

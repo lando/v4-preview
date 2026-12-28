@@ -1,0 +1,78 @@
+namespace sdk
+
+priv fn synthetic(scope: str, pkg: str, id: str) -> InstalledSource {
+    let root = "/fixture/$scope/plugins"
+    let path = "$root/@example-$pkg"
+    let name = "@example/$pkg"
+    let row = Registration { name, version: "1.0.0", path }
+    let registry = "{\"${row.name}\": ${std.json.encode(row)}}"
+    let descriptor = Descriptor { name: row.name.clone(), version: row.version.clone(), api: 4, entry: "index.ts",
+        contributes: Contributions { commands: [Declaration { id: id.clone(), summary: "Run fx:dump." }] } }
+    let body = std.json.encode(Envelope { name: row.name.clone(), version: row.version.clone(), landoPlugin: descriptor })
+    InstalledSource { scope: scope.clone(), root, registry, packages: [InstalledPackage { path: row.path.clone(), body }] }
+}
+
+test "installed snapshot changes with bytes, scope, occupancy, policy and removal" {
+    let app = synthetic("app", "fx", "fx:dump")
+    let initial = discover_installed(1, [app.clone()], [], [])?
+    assert initial.commands.len() == 1
+    assert initial.commands[0].manifest_digest == std.enc.hex_str(std.crypto.sha256(app.packages[0].body))
+    assert initial.digest == discover_installed(1, [app.clone()], [], [])?.digest
+    let changed = app.clone()
+    changed.packages[0].body = std.text.replace(app.packages[0].body, "Run", "New")
+    let next = discover_installed(1, [changed], [], [])?
+    assert next.commands[0].summary == "New fx:dump."
+    assert next.digest != initial.digest
+    assert next.commands[0].manifest_digest != initial.commands[0].manifest_digest
+    let occupied = discover_installed(1, [app.clone()], ["fx:dump"], [])?
+    assert occupied.commands.is_empty() && occupied.digest != initial.digest
+    let disabled = discover_installed(1, [app.clone()], [], ["@example/fx"])?
+    assert disabled.commands.is_empty() && disabled.digest != initial.digest
+    let removed = discover_installed(1, [], [], [])?
+    assert removed.commands.is_empty() && removed.digest != initial.digest
+    let user = discover_installed(1, [synthetic("user", "fx", "fx:dump")], [], [])?
+    assert user.digest != initial.digest
+}
+
+test "scopes replace packages before resolving command collisions" {
+    let system = synthetic("system", "fx", "fx:old")
+    let user = synthetic("user", "other", "fx:dump")
+    let app = synthetic("app", "fx", "fx:dump")
+    let result = discover_installed(1, [app.clone(), user.clone(), system.clone()], [], [])?
+    assert result.commands.len() == 1
+    assert result.commands[0].plugin == "@example/fx" && result.commands[0].provenance == "app"
+    let fallback = discover_installed(1, [app, user, system], [], ["@example/fx"])?
+    assert fallback.commands.len() == 1 && fallback.commands[0].provenance == "user"
+    assert discover_installed(1, [synthetic("user", "fx", "db:reset")], [], [])?.commands.is_empty()
+}
+
+test "unavailable, ambiguous and out of scope registry input fails closed" {
+    let app = synthetic("app", "fx", "fx:dump")
+    assert (try discover_installed(2, [], [], [])).is_err()
+    assert (try discover_installed(1, [app.clone(), app.clone()], [], [])).is_err()
+    assert (try discover_installed(1, [synthetic("remote", "fx", "fx:dump")], [], [])).is_err()
+    assert (try discover_installed(1, [synthetic("app", "../fx", "fx:dump")], [], [])).is_err()
+    assert (try discover_installed(1, [synthetic("app", "fx", "internal:dump")], [], [])).is_err()
+    for raw in ["", "[]", "{}", "garbage", "${app.registry} false",
+        std.text.replace(app.registry, "1.0.0", "2.0.0"), std.text.replace(app.registry, "/fixture", "/other")] {
+        let invalid = app.clone()
+        invalid.registry = raw.clone()
+        assert (try discover_installed(1, [invalid], [], [])).is_err()
+    }
+    for id in [r#""id":"fx:other","id":"fx:dump""#, r#""hidden":true,"id":"fx:dump""#,
+               r#""id":"fx:dump\n""#, r#""id":"fx:dump","aliases":["fx"]"#] {
+        let invalid = app.clone()
+        invalid.packages[0].body = std.text.replace(app.packages[0].body, r#""id":"fx:dump""#, id)
+        assert (try discover_installed(1, [invalid], [], [])).is_err()
+    }
+}
+
+test "disabled external owners need no package bytes, bundled policy is separate" {
+    let user = synthetic("user", "fx", "fx:dump")
+    let app = synthetic("app", "other", "fx:dump")
+    user.packages = []
+    assert (try discover_installed(1, [user.clone()], [], [])).is_err()
+    let result = discover_installed(1, [user, app], [], ["@example/fx"])?
+    assert result.commands.len() == 1 && result.commands[0].plugin == "@example/other"
+    assert (try discover_installed(1, [], [], [builtins()[0].name.clone()])).is_err()
+}
