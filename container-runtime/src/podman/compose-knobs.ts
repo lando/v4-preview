@@ -197,7 +197,7 @@ export const composeKnobsForDialect = (dialect: EngineDialect): ReadonlyArray<Co
   PODMAN_KNOB_KEYS.filter((key) => PODMAN_COMPOSE_KNOB_REGISTRY[key].dialects.includes(dialect));
 
 export interface PodmanComposeKnobRealization {
-  readonly hostConfig: Record<string, unknown>;
+  readonly hostConfig: Record<string, unknown> & { readonly Sysctls?: Readonly<Record<string, string>> };
   readonly topLevel: Record<string, unknown>;
   readonly query: Record<string, string>;
 }

@@ -24,6 +24,11 @@ import { fragmentIssues } from "./lint-fragments.ts";
 import { loadContext, withConsistentRootRead } from "./load-context.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY, type LandofileLoadPolicy } from "./load-expression-file.ts";
 import { finishLoadStage } from "./load-failures.ts";
+import {
+  checkInvalidAssignments,
+  normalizeAssignmentDocument,
+  recordInvalidAssignments,
+} from "./normalize-environment-sites.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { type LandofileFinalizeOverrides, generatedLayerAt } from "./pipeline/finalize-overrides.ts";
 import { classifyLoadFailure } from "./pipeline/legacy.ts";
@@ -358,6 +363,7 @@ export const composeLandofileRootLayers = Effect.fn("Landofile.composeLayers")(f
     ...(inputs === undefined ? {} : { inputs }),
   });
   if (evaluated.runtime.recorder !== undefined) {
+    recordInvalidAssignments(evaluated.merged, evaluated.runtime.recorder, "merged");
     yield* finishClassifiedLoadStage(join(appRoot, ".lando.yml"), evaluated.runtime.recorder, {
       appRoot,
       documents: evaluated.rootDocuments,
@@ -410,19 +416,25 @@ const composeLayerContents = Effect.fnUntraced(function* (appRoot: string, input
   });
 }, Effect.scoped);
 
-export const composeProjectLandofileDocument = (
+export const composeProjectLandofileDocument = Effect.fnUntraced(function* (
   appRoot: string,
   layers: ComposeInput["layers"],
   projectFiles: ProjectIncludeReader,
-  onSkipNonLocalInclude?: () => void,
-) =>
-  composeLayerContents(appRoot, {
+  options?: { readonly offlineComparison: { readonly onSkipNonLocalInclude: () => void } },
+) {
+  const { document } = yield* composeLayerContents(appRoot, {
     layers,
     env: {},
     policy: { ...DEFAULT_LANDOFILE_LOAD_POLICY, allowFileAccess: false },
     projectFiles,
-    onSkipNonLocalInclude,
-  }).pipe(Effect.map(({ document }) => document));
+    ...options?.offlineComparison,
+  });
+  // Only the gap-aware --add comparison can use an intact assignment list as-is.
+  yield* options?.offlineComparison === undefined
+    ? checkInvalidAssignments(normalizeAssignmentDocument(document))
+    : checkInvalidAssignments(document, undefined, "merged");
+  return document;
+});
 
 /**
  * Read the local files that the given layers include, as a load does, and return their paths. Nothing is
@@ -447,7 +459,9 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
       }),
     onSkipNonLocalInclude: () => {},
   });
-  const acquired = yield* materializeLandofileLayer(join(appRoot, ".lando.yml"), document, {
+  const normalized = normalizeAssignmentDocument(document);
+  yield* checkInvalidAssignments(normalized);
+  const acquired = yield* materializeLandofileLayer(join(appRoot, ".lando.yml"), normalized, {
     ...scope,
     siteFilter: ({ path: [key] }) => key === "includes" || key === "toolingIncludes",
   });
@@ -460,7 +474,7 @@ export const checkLocalIncludes = Effect.fn("Landofile.checkLocalIncludes")(func
   });
   for (const source of document.provenance.documents) {
     if (source.include === undefined) continue;
-    const issues = fragmentIssues(source).filter(({ severity }) => severity === "error");
+    const issues = fragmentIssues(source).issues.filter(({ severity }) => severity === "error");
     if (issues.length > 0)
       return yield* Effect.fail(
         landofileValidationError(

@@ -93,7 +93,9 @@ const composeFields = {
         Schema.Record(Schema.String, Schema.String),
         Schema.Array(
           Schema.String.check(
-            Schema.isPattern(/^[^=]+=/u, { message: 'Use "KEY=value" with a nonempty build argument name.' }),
+            Schema.isPattern(/^(?!__proto__=)[^=]+=/u, {
+              message: 'Use "KEY=value" with a nonempty, nonreserved build argument name.',
+            }),
           ),
         ),
       ]).annotateKey(assignmentMerge("args")),

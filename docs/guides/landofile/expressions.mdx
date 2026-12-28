@@ -472,6 +472,8 @@ lando app:config:lint --format=json
 
 That returns `valid: false` and a violation whose `path` walks to the bad site, for example `["tooling", "probe", "cmds", 0]`. An unescaped `${HOME}` lints the same way, with its `path` at the value, for example `["services", "app", "environment", "GREETING"]`. Lint reports it once: one `landofile.load` violation with reason `unsupported-expression`, the `line` and `column` of the value, and `scopes` of `["fragment", "effective"]`, because checking the file on its own and loading the whole app find the same problem.
 
+If a list entry has both a bad name and a bad expression, like `=${HOME}`, lint reports two findings at that entry. Fix both the name before `=` and the expression after it.
+
 A malformed expression is one violation at its path too. The message names what the parser hit, not the text you quoted: `GREETING: "{{ app.name 'keep-this-private' }}"` reports `Unexpected string literal after expression.`
 
 An expression that parses but names a helper or scope Lando doesn't have is one violation, and the suggestion names the closest real name when one is close. `{{ lowr(env.USER) }}` reports `Expression calls unknown helper "lowr".` with `Did you mean "lower"?`, and `{{ srvices.db.url }}` suggests `"services"`. Lint finds these in the file and in the composed app, so the violation lists both scopes.
@@ -1091,7 +1093,7 @@ expect(violations).toEqual(expect.arrayContaining([
   at(".lando.yml", ["services", "app", "command"], "landofile.load", "unsupported-secret-reference", both),
   at(".lando.yml", ["services", "app", "environment", 0], "landofile.load", "unsupported-expression", both),
   // An empty name is a separate defect at the same value and keeps its own finding.
-  at(".lando.yml", ["services", "app", "environment", 0], "landofile.validation", "environment.empty-name", ["effective"]),
+  at(".lando.yml", ["services", "app", "environment", 0], "landofile.validation", "environment.empty-name", both),
   // A list entry another layer merges by name keeps its own file's index.
   at(".lando.local.yml", ["services", "app", "environment", 0], "landofile.load", "unsupported-expression", both),
   at("compose.yml", ["services", "db", "environment", "X"], "landofile.load", "unsupported-expression", both),

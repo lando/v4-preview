@@ -82,19 +82,48 @@ test("legacy assignment replacements drop names omitted from the desired prefix"
   expect(mergeLandofiles(layers.map(({ fragment }) => fragment))).toEqual(second);
 });
 
+const unkeyableEnvironment = ["A=1", "{{ env.NAME }}"];
+
+test.each([
+  {
+    direction: "an unkeyable list with a map",
+    lower: unkeyableEnvironment,
+    higher: { A: "1", B: "2" },
+  },
+  {
+    direction: "a map with an unkeyable list",
+    lower: { A: "0", OLD: "removed" },
+    higher: unkeyableEnvironment,
+  },
+])("decoded replay replaces $direction", ({ lower, higher }) => {
+  const prefixes = [
+    { layer: "dist" as const, desired: { services: { web: { environment: lower } } } },
+    { layer: "local" as const, desired: { services: { web: { environment: higher } } } },
+  ];
+  const layers = Effect.runSync(replayDecodedDeltas(planLayerDeltas({}, prefixes), "fold"));
+  let effective = {};
+  for (const [index, layer] of layers.entries()) {
+    const decoded = Effect.runSync(decodeLandofileAuthoringLayer(layer.layer, layer.fragment, effective));
+    effective = mergeLandofiles([effective, decoded]);
+    expect<unknown>(effective).toEqual(prefixes[index]?.desired);
+  }
+});
+
 test("three decoded prefixes preserve an existing assignment list and remove obsolete names", () => {
-  const first = { services: { web: { environment: ["OLD=1", "KEEP=2"] } } };
+  const first = { services: { web: { environment: ["OLD=1", "KEEP=2"], labels: ["role=web"] } } };
   const existing = { layer: "dist" as const, fragment: first };
   const prefixes = [
     {
       layer: "canonical" as const,
-      desired: { services: { web: { environment: { KEEP: "2", NEW: "3" } } } },
+      desired: { services: { web: { environment: { KEEP: "2", NEW: "3" }, labels: { role: "web" } } } },
     },
     { layer: "local" as const, desired: { services: { web: { environment: ["NEW=4"] } } } },
   ];
   const layers = Effect.runSync(replayDecodedDeltas(planLayerDeltas(first, prefixes), "fold", [existing]));
   expect(layers.map(({ layer }) => layer)).toEqual(["canonical", "local"]);
-  expect(layers[0]?.fragment).toEqual({ services: { web: { environment: { OLD: reset(), NEW: "3" } } } });
+  expect(layers[0]?.fragment).toEqual({
+    services: { web: { environment: { OLD: reset(), NEW: "3" }, labels: {} } },
+  });
   const desired = [first, ...prefixes.map(({ desired }) => desired)];
   let effective = {};
   for (const [index, layer] of [existing, ...layers].entries()) {
