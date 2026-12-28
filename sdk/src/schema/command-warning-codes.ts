@@ -589,19 +589,6 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
-  LANDO_NONROOT_LOW_PORT_UNVERIFIED: {
-    summary: "Lando cannot verify that the service account may bind a declared low container port.",
-    remediation:
-      "Use an unprivileged listen port or verify that the runtime allows the account to bind this port.",
-    context: {
-      service: "Affected service.",
-      provider: "Runtime provider.",
-      user: "Configured container account.",
-      port: "Container listen port.",
-      policy: "Low-port permission policy, reported as unknown because Lando did not verify it.",
-    },
-    owner: "@lando/engine",
-  },
   LANDO_OWNERSHIP_INVENTORY_UNREADABLE: {
     summary: "Lando could not read a provider's ownership inventory while listing apps.",
     remediation:

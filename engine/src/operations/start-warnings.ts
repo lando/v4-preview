@@ -15,7 +15,6 @@ import {
   selectFrameworkEnvWarnings,
 } from "./framework-env-shadow.ts";
 import { selectHelperCommandWarnings } from "./helper-command-warning.ts";
-import { selectLowPortWarnings } from "./low-port-warning.ts";
 import { phpEolWarnings } from "./php-eol.ts";
 import { planHasPhpService, readPhpunitEnv, selectPhpunitEnvWarnings } from "./phpunit-env-shadow.ts";
 import {
@@ -26,7 +25,6 @@ import {
 
 /** The advisories a plan's services and routes earn when their containers are created. */
 export const selectStartWarnings = (plan: AppPlanBase): readonly LandoCommandWarning[] => [
-  ...selectLowPortWarnings(plan),
   ...selectHelperCommandWarnings(plan),
   ...selectDotenvWarnings(plan),
   ...selectBuildPrepareWarnings(plan),

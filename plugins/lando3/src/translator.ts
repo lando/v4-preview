@@ -48,6 +48,7 @@ import { detectLando3 } from "./detect.ts";
 import { dedupeDiagnostics, orderDiagnostics } from "./diagnostics.ts";
 import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
+import { establishedAssignmentError } from "./established-assignments.ts";
 import { establishedRecipe } from "./established-recipe.ts";
 import { settingsNow } from "./established-variants.ts";
 import { readAppFiles } from "./file-dialects.ts";
@@ -62,6 +63,7 @@ import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
 import { recipePrefixFacts } from "./recipe-prefix-facts.ts";
 import { lowerServiceViews } from "./service-lowering.ts";
+import { isAppRootLando3Layer, sourceLayerForDocument } from "./source-layers.ts";
 import {
   orphanConfigDiagnostic,
   topLevelDispositions,
@@ -84,14 +86,18 @@ const convertFiles = Effect.fnUntraced(function* (
   { readonly result: ConfigTranslateResult; readonly moves: SourceMoves },
   ConfigTranslateError
 > {
+  const documents = input.documents.filter(isAppRootLando3Layer);
   let lower: Readonly<Record<string, unknown>> = {};
   const lowest = Math.min(...sources.map(({ layer }) => landofileLayerRank(lando3TargetLayer(layer))));
   const established = yield* Effect.forEach(
     input.currentLowerV4Fragments
       .filter(({ layerId }) => landofileLayerRank(layerId) < lowest)
       .toSorted((left, right) => landofileLayerRank(left.layerId) - landofileLayerRank(right.layerId)),
-    (entry) =>
-      Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
+    (entry) => {
+      const file = documents.find((document) => sourceLayerForDocument(document) === entry.layerId)?.path;
+      const error = establishedAssignmentError({ file, layer: entry.layerId, fragment: entry.fragment });
+      if (error !== undefined) return Effect.fail(error);
+      return Schema.decodeUnknownEffect(LandofileAuthoringFragment)(entry.fragment, {
         onExcessProperty: "error",
       }).pipe(
         Effect.flatMap((value) =>
@@ -118,7 +124,8 @@ const convertFiles = Effect.fnUntraced(function* (
                 "Repair the established v4 Landofile fragment so it validates, then retry conversion.",
             }),
         ),
-      ),
+      );
+    },
   );
   const writable = new Set<LandofileLayer>(input.writableLayerIds);
   const merged = mergeLegacySources(sources);

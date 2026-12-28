@@ -12,7 +12,6 @@ import { Effect, Result, Schema } from "effect";
 import { type IncludeMaterializationContext, materializeConditions } from "./include-conditions.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import { createLoadFailureRecorder, finishLoadStage, loadPathBlocked } from "./load-failures.ts";
-import { normalizeEnvironmentSites } from "./normalize-environment-sites.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
 import { type AuthoredDocument, type AuthoredOrigin, normalizeReferencedFiles } from "./provenance.ts";
 import { detectTemplateDirective } from "./template-render.ts";
@@ -136,6 +135,7 @@ export const selectVariants = Effect.fnUntraced(function* (
       source: context.source,
       policy: context.policy,
       recorder,
+      deferUnkeyableAssignmentExpressions: true,
       environmentRecorder: scope.environmentRecorder,
       pendingSites: scope.pendingSites,
     });
@@ -144,7 +144,7 @@ export const selectVariants = Effect.fnUntraced(function* (
       for (const read of resolved.relaxedReads)
         yield* context.onRelaxedRead({ ...read, sourcePath: file, appRoot: context.source.appRoot });
     const prepared = yield* prepareOverlay(resolved.value, origin.source, entry.config, wholeFileLando);
-    overlays.push(normalizeEnvironmentSites({ ...prepared, recorder, documents }));
+    overlays.push(prepared);
   }
   if (context.scope.recorder === undefined) yield* finishLoadStage(file, recorder);
   return {

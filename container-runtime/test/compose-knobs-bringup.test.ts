@@ -304,8 +304,8 @@ describe("Podman Compose knob bring-up realization", () => {
     if (typeof baselineLabels !== "object" || baselineLabels === null)
       throw new TypeError("Expected baseline labels");
     if (typeof knobLabels !== "object" || knobLabels === null) throw new TypeError("Expected knob labels");
-    expect(field(baselineLabels, CREATE_CONFIG_LABEL)).toMatch(/^v4:[a-f0-9]{64}$/u);
-    expect(field(knobLabels, CREATE_CONFIG_LABEL)).toMatch(/^v4:[a-f0-9]{64}$/u);
+    expect(field(baselineLabels, CREATE_CONFIG_LABEL)).toMatch(/^v5:[a-f0-9]{64}$/u);
+    expect(field(knobLabels, CREATE_CONFIG_LABEL)).toMatch(/^v5:[a-f0-9]{64}$/u);
     expect(field(knobLabels, CREATE_CONFIG_LABEL)).not.toBe(field(baselineLabels, CREATE_CONFIG_LABEL));
     expect({
       Env: field(withKnobs, "Env"),
@@ -326,7 +326,7 @@ describe("Podman Compose knob bring-up realization", () => {
     });
   });
 
-  test("Given no Compose extension, when creating a container, then the request is byte-identical to the baseline", async () => {
+  test("Given no Compose extension, when creating a container, then only the default HostConfig fields are emitted", async () => {
     // Given
     const fake = makeFakeApi();
 
@@ -337,6 +337,7 @@ describe("Podman Compose knob bring-up realization", () => {
     const create = findCreateRequest(fake.calls);
     expect(create?.path).toBe("/containers/create?name=lando-compose-knob-bringup--web");
     const expected = JSON.parse(BASELINE_CREATE_BODY_JSON);
+    expected.HostConfig.Sysctls = { "net.ipv4.ip_unprivileged_port_start": "0" };
     const plan = planWithCompose();
     const service = Object.values(plan.services)[0];
     if (service === undefined) throw new TypeError("Missing fixture service");

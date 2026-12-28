@@ -176,6 +176,7 @@ describe("Landofile package seam", () => {
         "VARIANT_EXCLUDED_FIELDS",
         "assertLayerMergeCompleteness",
         "authoredRecipeId",
+        "classifyAssignmentEntry",
         "compareKeyPaths",
         "compiledLandofileSource",
         "composeDispositionFor",

@@ -18,6 +18,7 @@ describe("container engine dialects", () => {
       engine: "libpod",
       wait: libpodWaitDialect,
       defaultLogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
+      defaultSysctls: { "net.ipv4.ip_unprivileged_port_start": "0" },
       sharedNetworkAttachment: "create-body",
       volumePrune: { enabled: true },
     });
@@ -25,6 +26,7 @@ describe("container engine dialects", () => {
       engine: "docker",
       wait: dockerWaitDialect,
       defaultLogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+      defaultSysctls: {},
       sharedNetworkAttachment: "connect-after-create",
     });
   });

@@ -41,33 +41,35 @@ const selectedConfigs = (
       return Result.fail(`variants[${index}].when must resolve to a boolean.`);
     if (selected === true) configs.push(entry.config);
   }
-  const normalized: Mapping[] = [];
-  for (const config of configs) {
-    let error: string | undefined;
-    const { value } = normalizeEnvironmentSites(
-      { value: config, origins: { source: undefined, deleted: false, children: new Map() } },
-      ({ path, invalid }) => {
-        error ??= `${path.join(".")}[${invalid[0]}] requires a nonreserved KEY=value.`;
-      },
-    );
-    if (error) return Result.fail(error);
-    if (!isPlainRecord(value)) return Result.fail("Expected a recipe mapping.");
-    normalized.push(value);
-  }
-  return Result.succeed(normalized);
+  return Result.succeed(configs);
+};
+
+/** Lists and maps of assignments merge by name first, so only the merged entries have to be valid. */
+const mergeConfigs = (configs: readonly Mapping[]): Result.Result<Mapping, string> => {
+  let error: string | undefined;
+  const { value } = normalizeEnvironmentSites(
+    { value: mergeLandofiles(configs), origins: { source: undefined, deleted: false, children: new Map() } },
+    ({ path, invalid }) => {
+      error ??= `${path.join(".")}[${invalid[0]}] requires a nonreserved KEY=value.`;
+    },
+  );
+  if (error !== undefined) return Result.fail(error);
+  return isPlainRecord(value) ? Result.succeed(value) : Result.fail("Expected a recipe mapping.");
 };
 
 /** Static view for init review and legacy translation. Never evaluate the payload's Landofile expressions. */
 export const selectRecipeVariants = (
   fragment: unknown,
-  options: RecipeOptions,
+  options: Readonly<Record<string, unknown>>,
 ): Result.Result<Record<string, unknown>, string> => {
   const decoded = decodeLandofileSourceValue(fragment);
   if (!isPlainRecord(decoded)) return Result.fail("Expected a recipe mapping.");
-  return Result.flatMap(selectedConfigs(decoded, options, "reject"), (configs) => {
-    const selected = encodeLandofileSourceValue(mergeLandofiles(configs));
-    return isPlainRecord(selected) ? Result.succeed(selected) : Result.fail("Expected a recipe mapping.");
-  });
+  return Result.flatMap(selectedConfigs(decoded, options, "reject"), (configs) =>
+    Result.flatMap(mergeConfigs(configs), (merged) => {
+      const selected = encodeLandofileSourceValue(merged);
+      return isPlainRecord(selected) ? Result.succeed(selected) : Result.fail("Expected a recipe mapping.");
+    }),
+  );
 };
 
 /**
@@ -86,5 +88,5 @@ export const mergeRecipeLayers = (
     if (Result.isFailure(selected)) return Result.fail(selected.failure);
     configs.push(...selected.success);
   }
-  return Result.succeed(mergeLandofiles(configs));
+  return mergeConfigs(configs);
 };

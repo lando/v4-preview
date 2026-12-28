@@ -203,6 +203,9 @@ export const buildServiceCreateRequest = (
         ...createHostConfig(lowered),
         LogConfig: lowered.defaultLogConfig,
         ...lowered.knobs.hostConfig,
+        ...(Object.keys(lowered.defaultSysctls).length === 0
+          ? {}
+          : { Sysctls: { ...lowered.defaultSysctls, ...lowered.knobs.hostConfig.Sysctls } }),
       },
       networkingConfig: {
         EndpointsConfig: Object.fromEntries(

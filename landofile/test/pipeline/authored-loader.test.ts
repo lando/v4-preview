@@ -300,11 +300,11 @@ test("raw assignment lists keep duplicates while pending values point to their w
   );
 });
 
-test("a shadowed malformed assignment stays inspectable and lint reports its original index", async () => {
+test("an explicit replacement shadows a malformed list but lint still checks its original index", async () => {
   await withApp(
     {
       ".lando.yml": "name: forms\nservices:\n  web:\n    image: alpine\n    environment: [B=1, BARE]\n",
-      ".lando.local.yml": 'services:\n  web:\n    environment: { B: "2" }\n',
+      ".lando.local.yml": 'services:\n  web:\n    environment: !override { B: "2" }\n',
     },
     async (root) => {
       const { rootDocuments, merged } = await Effect.runPromise(
@@ -321,6 +321,7 @@ test("a shadowed malformed assignment stays inspectable and lint reports its ori
       expect(result.violations).toContainEqual(
         expect.objectContaining({
           reason: "environment.bare-entry",
+          scopes: ["fragment"],
           path,
           line: 5,
           column: 24,

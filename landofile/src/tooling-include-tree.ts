@@ -71,7 +71,7 @@ export const resolveEntries = Effect.fnUntraced(function* (
     const localDefaults = new Map<string, ToolingIncludeDefaults>();
     const localOrigins = new Map<string, ValueOrigins<AuthoredOrigin>>();
     const localInternal = new Set<string>();
-    const initialFailures = ctx.recorder?.failures.length ?? 0;
+    const initialFailures = ctx.recorder?.failureAttempts ?? 0;
     const result = yield* Effect.gen(function* () {
       if (depth > ctx.maxDepth)
         return yield* Effect.fail(
@@ -115,7 +115,7 @@ export const resolveEntries = Effect.fnUntraced(function* (
         { depth: depth + 1, stack: [...stack, identity] },
       );
       sources.push(...nested.sources, ...fragment.document.provenance.documents);
-      if (ctx.recorder !== undefined && ctx.recorder.failures.length > initialFailures) {
+      if (ctx.recorder !== undefined && ctx.recorder.failureAttempts > initialFailures) {
         ctx.recorder.diagnostic = false;
         return;
       }
