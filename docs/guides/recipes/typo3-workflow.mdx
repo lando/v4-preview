@@ -19,7 +19,7 @@ The named init creates `typo3-demo/` and writes only `.lando.yml` there. `--answ
 
 ```sh
 lando app:config:set services.appserver.uploadDirs '["fileadmin"]' --type json
-lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["php vendor/bin/typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json
+lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json
 lando app:config:set services.appserver.environment.TYPO3_SETUP_CREATE_SITE '{{ services.appserver.url }}'
 ```
 
@@ -200,7 +200,7 @@ lando db:restore before-update --yes
       <Variable name="appName" value="typo3-demo" display="typo3-demo" />
       <Run command="lando init --recipe lamp --name={{appName}} --answer=webroot=public --yes" />
       <Run command={`lando app:config:set services.appserver.uploadDirs '["fileadmin"]' --type json`} />
-      <Run command={`lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["php vendor/bin/typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json`} />
+      <Run command={`lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json`} />
       <Run command={`lando app:config:set services.appserver.environment.TYPO3_SETUP_CREATE_SITE '{{ services.appserver.url }}'`} />
     </Step>
     <Step name="confirm-config">
@@ -225,7 +225,7 @@ lando db:restore before-update --yes
     <Step name="scaffold">
       <Run command="lando init --recipe lamp --name=typo3-demo --answer=webroot=public --yes" />
       <Run command={`lando app:config:set services.appserver.uploadDirs '["fileadmin"]' --type json`} />
-      <Run command={`lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["php vendor/bin/typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json`} />
+      <Run command={`lando app:config:set tooling.typo3 '{"service":"appserver","cmds":["typo3"],"wrapper":true,"description":"Run the TYPO3 CLI inside the appserver service."}' --type json`} />
       <Run command={`lando app:config:set services.appserver.environment.TYPO3_SETUP_CREATE_SITE '{{ services.appserver.url }}'`} />
       <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"ok\":true" } }} />
     </Step>

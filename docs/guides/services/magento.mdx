@@ -261,10 +261,11 @@ lando magento module:status Acme_Hello
 
 Check that `Acme_Hello` is enabled. Then check that the development dependencies include PHP_CodeSniffer and the Magento standard:
 
+{/* lando-lint: not-e2e the Magento fixture checks configuration without installing Magento or its coding standard */}
 ```sh
 lando composer show mage-os/magento-coding-standard
-lando exec appserver -- vendor/bin/phpcs -i
-lando exec appserver -- vendor/bin/phpcs --standard=Magento2 --extensions=php app/code/Acme/Hello
+lando exec appserver -- phpcs -i
+lando exec appserver -- phpcs --standard=Magento2 --extensions=php app/code/Acme/Hello
 ```
 
 The installed standards should include `Magento2`. Resolve any findings from the last command; a clean run exits `0`. If the standard or executable is missing, check whether you installed with `--no-dev` or disabled Composer plugins, then run `lando composer install` with development dependencies and the project's trusted plugins enabled. See [Magento's coding-standard guidance](https://developer.adobe.com/commerce/php/coding-standards/).

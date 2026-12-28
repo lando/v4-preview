@@ -1,4 +1,5 @@
 import type { ToolingTaskShape } from "@lando/sdk/schema";
+import { stockNodeCommand } from "./node-binaries.ts";
 import type { NodePackageManagerName } from "./node-package-manager.ts";
 
 const managerCommands = {
@@ -13,7 +14,7 @@ export const nodeManagerTooling = (service: string, manager: NodePackageManagerN
     managerCommands[manager].map((command) => [
       command,
       {
-        cmd: [command],
+        cmd: stockNodeCommand(command),
         description: `Run ${command} inside the ${service} service.`,
         wrapper: true,
         // Installing dependencies must work before the service's own command can.

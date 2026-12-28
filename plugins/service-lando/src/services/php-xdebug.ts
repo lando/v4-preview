@@ -130,8 +130,7 @@ const reloadSnippet = (via: PhpVia): string => {
 
 export const phpXdebugTooling = (
   serviceName: string,
-  via: PhpVia,
-  mode: string,
+  { via, mode, php }: { readonly via: PhpVia; readonly mode: string; readonly php: string },
 ): Readonly<Record<string, ToolingTaskShape>> => {
   const reload = reloadSnippet(via);
   const script = [
@@ -147,17 +146,17 @@ export const phpXdebugTooling = (
     `reload() { ${reload}; }`,
     "status() {",
     "  status_exit=0",
-    `  php -r '$version = phpversion("xdebug"); if ($version === false) { echo "Xdebug not installed. Install the extension in your image.\\n"; exit(1); } $m = xdebug_info("mode"); if (!is_array($m) || count($m) === 0) { echo "Xdebug $version disabled\\n"; } else { echo "Xdebug $version enabled (" . implode(",", $m) . ")\\n"; }' || status_exit=$?`,
+    `  ${php} -r '$version = phpversion("xdebug"); if ($version === false) { echo "Xdebug not installed. Install the extension in your image.\\n"; exit(1); } $m = xdebug_info("mode"); if (!is_array($m) || count($m) === 0) { echo "Xdebug $version disabled\\n"; } else { echo "Xdebug $version enabled (" . implode(",", $m) . ")\\n"; }' || status_exit=$?`,
     '  if [ "$cmd" = status ]; then printf "Service: %s\\n" "$service"; fi',
     '  [ "$status_exit" = 0 ] || return "$status_exit"',
-    `  host=$(php -r 'echo ini_get("xdebug.client_host");')`,
-    `  port=$(php -r 'echo ini_get("xdebug.client_port");')`,
+    `  host=$(${php} -r 'echo ini_get("xdebug.client_host");')`,
+    `  port=$(${php} -r 'echo ini_get("xdebug.client_port");')`,
     '  resolved=$(getent -s files hosts -- "$host" 2>/dev/null | awk \'!seen[$1]++ { print $1 }\' | paste -sd" " - || true)',
     '  printf "Client: %s:%s%s\\n" "$host" "$port" "${resolved:+ ($resolved)}"',
     "}",
     "listener() {",
     '  if [ -z "$resolved" ]; then resolved=$(timeout 1 getent hosts -- "$host" 2>/dev/null | awk \'NR == 1 { print $1 }\' || true); fi',
-    `  if php -r '$host = trim($argv[1], "[]"); $port = $argv[2]; if (filter_var($host, FILTER_VALIDATE_IP) === false) { $host = $argv[3]; } if (filter_var($host, FILTER_VALIDATE_IP) === false) { echo "Listener: TCP connection failed (host unresolved within one second)\\n"; exit(1); } if (filter_var($port, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1, "max_range" => 65535]]) === false) { echo "Listener: TCP connection failed (invalid port)\\n"; exit(1); } $target = str_contains($host, ":") ? "[" . $host . "]" : $host; $socket = @stream_socket_client("tcp://" . $target . ":" . $port, $errno, $error, 1); if ($socket === false) { echo "Listener: TCP connection failed (" . ($error ?: "connection error " . $errno) . ")\\n"; exit(1); } fclose($socket); echo "Listener: TCP listener reachable\\n";' -- "$host" "$port" "\${resolved%% *}"; then return; fi`,
+    `  if ${php} -r '$host = trim($argv[1], "[]"); $port = $argv[2]; if (filter_var($host, FILTER_VALIDATE_IP) === false) { $host = $argv[3]; } if (filter_var($host, FILTER_VALIDATE_IP) === false) { echo "Listener: TCP connection failed (host unresolved within one second)\\n"; exit(1); } if (filter_var($port, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1, "max_range" => 65535]]) === false) { echo "Listener: TCP connection failed (invalid port)\\n"; exit(1); } $target = str_contains($host, ":") ? "[" . $host . "]" : $host; $socket = @stream_socket_client("tcp://" . $target . ":" . $port, $errno, $error, 1); if ($socket === false) { echo "Listener: TCP connection failed (" . ($error ?: "connection error " . $errno) . ")\\n"; exit(1); } fclose($socket); echo "Listener: TCP listener reachable\\n";' -- "$host" "$port" "\${resolved%% *}"; then return; fi`,
     `  gateway=$(getent -s files hosts -- host.lando.internal 2>/dev/null | awk 'NR == 1 { print $1 }' || true)`,
     `  if [ "$host" = "${PHP_XDEBUG_CLIENT_HOST}" ] && [ -n "$gateway" ] && [ "\${resolved%% *}" = "$gateway" ] && uname -r | grep -qi microsoft; then`,
     '    printf "%s\\n" "If your IDE runs on Windows, run lando config set debugger.host windows, then lando start."',

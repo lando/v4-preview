@@ -41,13 +41,13 @@ events:
 tooling:
   dep:
     service: appserver
-    cmd: vendor/bin/dep
+    cmd: dep
     wrapper: true
   deploy:
     service: appserver
-    cmd: vendor/bin/dep deploy
+    cmd: dep deploy
     wrapper: true
   rollback:
     service: appserver
-    cmd: vendor/bin/dep rollback
+    cmd: dep rollback
     wrapper: true

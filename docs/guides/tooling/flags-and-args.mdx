@@ -736,13 +736,13 @@ expect(lastRun.exitCode).toBe(0);`} displayCode={`lando start --format=json`} />
     <Step name="node-local-runs-through-npm">
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json vite build");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"service":"web"[\s\S]*"stdout":"npm exec --no -- vite build\\n"/);
+expect(JSON.parse(lastRun.stdout).result).toMatchObject({ service: "web", stdout: "/usr/local/bin/node /usr/local/bin/npm exec --no -- vite build\n" });
 lastRun = yield* context.runCli("lando --format=json primary-vite build");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"service":"web"[\s\S]*"stdout":"npm exec --no -- vite build\\n"/);
+expect(JSON.parse(lastRun.stdout).result).toMatchObject({ service: "web", stdout: "/usr/local/bin/node /usr/local/bin/npm exec --no -- vite build\n" });
 lastRun = yield* context.runCli("lando help vite --format=json");
 expect(lastRun.exitCode).toBe(0);
-expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ targets: [{ kind: "service", name: "web" }], program: "npm" });`} displayCode={`lando --format=json vite build`} />
+expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ targets: [{ kind: "service", name: "web" }], program: "/usr/local/bin/node" });`} displayCode={`lando --format=json vite build`} />
     </Step>
     <Step name="ruby-local-runs-in-the-ruby-service">
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json rspec spec");
@@ -767,7 +767,7 @@ lastRun = yield* context.runCli("lando app:config:lint --format=json");
 expect(lastRun.stdout).toMatch(/"valid":false[\s\S]*"path":\["tooling","wrong","cmd"\]/);
 lastRun = yield* context.runCli("lando --format=json vite build");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"stdout":"npm exec --no -- vite build\\n"/);`} displayCode={`lando wrong --format=json`} />
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("/usr/local/bin/node /usr/local/bin/npm exec --no -- vite build\n");`} displayCode={`lando wrong --format=json`} />
     </Step>
     <Step name="compare-lint-and-index-diagnostics">
       <Run runtime="library" code={`const path = ["tooling", "wrong", "cmd"];
@@ -784,16 +784,16 @@ lando app:cache:refresh --format=json`} />
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "launcher-demo", private: true, packageManager: "pnpm@9.15.0" })));
 lastRun = yield* context.runCli("lando --format=json vite build");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"stdout":"pnpm exec vite build\\n"/);`} displayCode={`lando --format=json vite build`} />
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("/usr/local/bin/pnpm exec vite build\n");`} displayCode={`lando --format=json vite build`} />
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando help vite --format=json");
 expect(lastRun.exitCode).toBe(0);
-expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ program: "pnpm" });`} displayCode={`lando help vite --format=json`} />
+expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ program: "/usr/local/bin/pnpm" });`} displayCode={`lando help vite --format=json`} />
     </Step>
     <Step name="switch-to-yarn">
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "launcher-demo", private: true, packageManager: "yarn@4.18.1" })));
 lastRun = yield* context.runCli("lando --format=json vite build");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"stdout":"yarn run vite build\\n"/);`} displayCode={`lando --format=json vite build`} />
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("/usr/local/bin/yarn run vite build\n");`} displayCode={`lando --format=json vite build`} />
     </Step>
   </Scenario>
   <Scenario id="launcher-in-a-service-command" render={false} reason="A service command lowers its launcher at planning and rejects one its service does not declare">

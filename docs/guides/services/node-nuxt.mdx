@@ -182,8 +182,8 @@ The build writes `.output`. The second command starts that server on port `3100`
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*3000" } }} />
-      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npm\"" } }} />
-      <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npx\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"/usr/local/bin/node\"" } }} />
+      <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"/usr/local/bin/node\"" } }} />
     </Step>
   </Scenario>
 

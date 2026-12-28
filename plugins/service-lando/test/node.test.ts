@@ -32,7 +32,7 @@ const metadata = {
 const APP_ROOT = "/srv/apps/myapp";
 const featureOverrides = new Map([[NODE_FEATURE_ID, nodeServiceFeature]]);
 const idleCommand = [
-  "node",
+  "/usr/local/bin/node",
   "-e",
   'process.on("SIGTERM",()=>process.exit(0));process.on("SIGINT",()=>process.exit(0));setInterval(()=>{},2147483647);',
 ] as const;
@@ -328,7 +328,7 @@ describe("node:22 ServiceType", () => {
 
       // Then
       expect(plan.entrypoint).toEqual([]);
-      expect(plan.command).toEqual(idleCommand);
+      expect(plan.command).toEqual(["node", ...idleCommand.slice(1)]);
       expect(plan.listenerAuthority).toMatchObject({ owner: "application", keepAlive: true });
     },
   );

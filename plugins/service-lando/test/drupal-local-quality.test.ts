@@ -48,7 +48,7 @@ const runQuality = async (input: {
       await mkdir(join(siteRoot, "vendor", "bin"), { recursive: true });
       await writeFile(join(siteRoot, "vendor", "bin", "dr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     }
-    const proc = Bun.spawnSync([...drupalLocalLauncher, input.tool, ...(input.args ?? [])], {
+    const proc = Bun.spawnSync([...drupalLocalLauncher(), input.tool, ...(input.args ?? [])], {
       cwd,
       env: {
         ...process.env,

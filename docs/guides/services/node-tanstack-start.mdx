@@ -251,8 +251,8 @@ If your editor can't save a scaffolded file, see [Who owns your app files](./fil
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\\[\\s*\":node-install-run\"\\s*,\\s*\"dev\"\\s*\\]" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS" } } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"readiness\":\\s*\\{[^}]*\"kind\":\\s*\"http\"[^}]*\"url\":\\s*\"http://localhost:3000/ready\"" } }} />
-      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npm\"" } }} />
-      <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"npx\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"/usr/local/bin/node\"" } }} />
+      <Verify command="lando help npx --format=json" expect={{ stdout: { regex: "\"source\":\"tooling\"[\\s\\S]*\"targets\":\\[\\{\"kind\":\"service\",\"name\":\"web\"\\}\\][\\s\\S]*\"program\":\"/usr/local/bin/node\"" } }} />
     </Step>
     <Step name="tools-before-start">
       <Verify command="lando --format=json npm --version" expect={{ stdout: { regex: "\"started\":\\[[^\\]]*\"web\"[^\\]]*\\][\\s\\S]*\"parked\":\\[\"web\"\\]" } }} />

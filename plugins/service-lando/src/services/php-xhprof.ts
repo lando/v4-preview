@@ -267,7 +267,7 @@ const toolingScript = [
   "  status) check=status ;;",
   '  *) echo "Use lando $0 on, lando $0 off, or lando $0 status."; exit 1 ;;',
   "esac",
-  'exec php -r "$report" -- "$0" "$service" "$start" "$via" "$port" "$webroot" "$check"',
+  'exec /usr/local/bin/php -r "$report" -- "$0" "$service" "$start" "$via" "$port" "$webroot" "$check"',
 ].join("\n");
 
 export const phpXhprofTooling = (

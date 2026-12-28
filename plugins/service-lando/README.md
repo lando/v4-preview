@@ -56,6 +56,13 @@ Yarn Classic before 1.22.21 can still reject a conflicting project manifest.
 Global installs such as `pnpm add -g` and `yarn global` are outside the guarantee.
 An edited pin takes effect on the next converging `lando start`.
 
+Stock PHP adds the app mount's `vendor/bin` and `bin`, in that order, to
+the front of `PATH`. Stock Node adds `node_modules/.bin` from the same mount.
+These entries apply to the service process and commands run in its environment.
+They aren't added when the mount is disabled, its target contains `:`, or the
+service sets `environment.PATH`. A custom image or replacement Compose build
+keeps its own `PATH`; additive build steps don't replace the stock image.
+
 Ruby resolves `webroot:` relative to `appMount.target` (default `/app`) or accepts an absolute container path. For example, `framework: rails` with `webroot: frontend/public` sets `LANDO_WEBROOT` and the Ruby extension webroot to `/app/frontend/public`. This does not change the working directory or start Rails; author `working_dir:` and `command:` as needed. With `appMount: false`, Ruby omits implicit context defaults. An explicit relative or absolute `webroot:` then fails planning unless another composed feature declares and handles it. Remove the authored root or enable the mount to use built-in Ruby context.
 
 Explicit `webroot:` requires a final feature whose `validateEffective` callback returns `webroot` in `handledServiceFields`. A `config.webroot` property alone does not claim support. The feature must use the root for its supported context or generated server configuration; the claim does not promise HTTP serving. If no active feature handles the field, planning rejects the authored root before cache lookup.

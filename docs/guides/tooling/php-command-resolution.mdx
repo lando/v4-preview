@@ -7,7 +7,10 @@ tags: [docs, tooling, php, path]
 
 # Resolve PHP commands
 
-Start a tooling task's `cmd` with `:php-local` to run a project-local PHP command from any directory in your app. This `.lando.yml` adds `lando phpunit` and `lando console`:
+Use `cmd: phpunit` to run the PHPUnit installed at the app mount's
+`vendor/bin/phpunit` on a [stock PHP service](../services/php.mdx#run-project-commands-by-name).
+Use `:php-local` when you want to find the nearest project's PHPUnit or run
+a PHP script that isn't executable. This `.lando.yml` shows both uses of the launcher:
 
 ```yaml
 name: php-command-resolution-demo
@@ -39,13 +42,15 @@ Every PHP service declares the `:php-local` launcher. Put it first in an argv-li
 
 If nothing matches, the task fails with exit status 127 and names the command. `:php-local` doesn't change the working directory or `PATH`, and the command's own exit status comes back to you.
 
-A plain relative `cmd: vendor/bin/phpunit` resolves against the directory you run the task from, because Lando maps your host directory into the container. It works from the app root and fails anywhere else, so use `:php-local` instead.
-
 The Laravel, Symfony, and Joomla recipes use it for `lando artisan`, `lando console`, and `lando joomla`. The Drupal recipes use the related `:drupal-local` launcher, which adds Drupal defaults for Drush, PHP_CodeSniffer, and PHPStan; see [Lint PHP on the Drupal recipe](../recipes/drupal-workflow.mdx#lint-php).
 
 ## Where bare names resolve
 
-Composer is preinstalled on `PATH`, at `/usr/local/bin/composer`, so a bare `cmd: composer` always runs it. Global tools you add with `composer.packages` install there too. A bare `cmd` without `:php-local` is wrapped in `sh -c` and resolves only through the service's `PATH`; Lando doesn't add or reorder `PATH` entries.
+A bare `cmd` searches the service's `PATH`. On stock PHP, the app mount's
+`vendor/bin` and `bin` come before `/usr/local/bin`, where Composer and
+global tools from `composer.packages` are installed. Use `lando composer`
+to run the Composer bundled with the service even if the project installs
+its own copy.
 
 For a full Drupal setup with Kernel, Functional, and browser tests, see [Run Drupal tests with PHPUnit and headless Chrome](../recipes/drupal-testing.mdx).
 

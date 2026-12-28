@@ -149,7 +149,7 @@ To remove containers and networks but keep named data volumes, run `lando destro
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"nextjs-scaffold\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"next\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
-      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/node\"" } }} />
     </Step>
     <Step name="info">
       <Run command="lando info" />

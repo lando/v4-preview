@@ -12,7 +12,7 @@ const DRUPAL_EXTENSIONS = "engine,inc,info,install,module,php,profile,test,theme
 const DRUPAL_IGNORE = "*/node_modules/*,*/vendor/*";
 const DRUSH_URI_HINT = "Run lando open --print, or set DRUSH_OPTIONS_URI or DRUPAL_URI.";
 
-const script = `lando_find_ancestor_file() {
+const script = (php: string) => `lando_find_ancestor_file() {
   lando_scan_dir=\${1%/}
   shift
   while :; do
@@ -95,7 +95,7 @@ case "$lando_tool" in
       printf '%s\\n' "Could not resolve this app URL for $lando_tool. ${DRUSH_URI_HINT}" >&2
       exit 1
     }
-    lando_uri=$(printf '%s' "$lando_json" | php -r '
+    lando_uri=$(printf '%s' "$lando_json" | ${php} -r '
       $data = json_decode(stream_get_contents(STDIN), true);
       $url = $data["result"]["targets"][0]["url"] ?? null;
       if (($data["ok"] ?? false) !== true || !is_string($url)) exit(1);
@@ -169,4 +169,4 @@ if [ "$lando_ignore" = default ]; then set -- '--ignore=${DRUPAL_IGNORE}' "$@"; 
 if [ "$lando_extensions" = default ]; then set -- '--extensions=${DRUPAL_EXTENSIONS}' "$@"; fi
 exec "$lando_binary" '--standard=${DRUPAL_STANDARD}' "$@"`;
 
-export const drupalLocalLauncher = ["sh", "-c", script, "drupal-local"] as const;
+export const drupalLocalLauncher = (php = "php") => ["sh", "-c", script(php), "drupal-local"] as const;

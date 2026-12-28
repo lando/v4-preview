@@ -95,7 +95,7 @@ dir=$(cd "\${0%[/\\\\]*}" > /dev/null; cd '../drush/drush' && pwd)
   Reflect.deleteProperty(env, "DRUPAL_URI");
   if (input.uri !== undefined) env.DRUSH_OPTIONS_URI = input.uri;
   if (input.drupalUri !== undefined) env.DRUPAL_URI = input.drupalUri;
-  const proc = Bun.spawn([...drupalLocalLauncher, tool, ...input.args], {
+  const proc = Bun.spawn([...drupalLocalLauncher(), tool, ...input.args], {
     cwd,
     env,
     stdout: "pipe",

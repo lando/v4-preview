@@ -453,7 +453,7 @@ both `started` and `parked` when the command parked it.
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-park", private: true, scripts: { dev: "node server.js" } })));
 lastRun = yield* context.runCli("lando --format=json npm install");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"stdout":"npm install\\n"/);
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("/usr/local/bin/node /usr/local/bin/npm install\n");
 expect(lastRun.stdout).toMatch(/"started":\["app"\],"parked":\["app"\]/);
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);
@@ -702,10 +702,27 @@ To install a private package while the image is built, see [Use a secret in an i
 
 ### Run a binary your project installed
 
-Tools such as `vite`, `next`, or `eslint` live in your project's
-`node_modules`, and each package manager runs them its own way. Start an
-argv-list tooling `cmd` with `:node-local` and Lando uses the manager the
-service selected:
+Stock Node services put the app mount's `node_modules/.bin` first on `PATH`.
+Once the dependency is installed in the service, you can run `vite`, `next`,
+or `eslint` by name in `lando ssh`, `lando exec`, a tooling task, an app build
+step, or the service command. The location follows `appMount:`; Lando adds
+nothing when the mount is disabled or the target contains `:`.
+An authored `environment.PATH` wins. A custom `image:` or replacement
+`build.context` keeps its own `PATH`; additive build steps keep the stock behavior.
+
+  <Scenario id="project-command-path" render={false} reason="A stock Node container gets a project PATH and a custom image keeps its own">
+    <Step name="stock-path">
+      <UseFixture name="node-demo" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[\"literal\"]\n" }} />
+    </Step>
+    <Step name="custom-image">
+      <Run command="lando app:config:set services.app.image node:22-alpine" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[]\n" }} />
+    </Step>
+  </Scenario>
+
+To let the package manager resolve tools, including with Yarn Plug'n'Play,
+start an argv-list tooling `cmd` with `:node-local`:
 
 ```yaml
 tooling:
@@ -755,14 +772,14 @@ covers where a marker is recognized and how a bad one fails.
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-launchers", private: true, packageManager: "pnpm@9.15.0", scripts: { start: "node server.js" } })));
 lastRun = yield* context.runCli("lando start --format=json");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout + JSON.stringify(lastRun.events)).toMatch(/"command":\["sh","-c","pnpm install /);
-expect(lastRun.stdout + JSON.stringify(lastRun.events)).toContain("exec pnpm run ");
+expect(lastRun.stdout + JSON.stringify(lastRun.events)).toContain("/usr/local/bin/pnpm install");
+expect(lastRun.stdout + JSON.stringify(lastRun.events)).toContain("exec /usr/local/bin/pnpm run ");
 expect(lastRun.stdout + JSON.stringify(lastRun.events)).toMatch(/"node-install-run","start"\]/);`} displayCode={`lando start --format=json`} />
     </Step>
     <Step name="local-binary-through-pnpm">
       <Run runtime="library" code={`lastRun = yield* context.runCli("lando --format=json vite build");
 expect(lastRun.exitCode).toBe(0);
-expect(lastRun.stdout).toMatch(/"service":"app"[\s\S]*"stdout":"pnpm exec vite build\\n"/);`} displayCode={`lando --format=json vite build`} />
+expect(JSON.parse(lastRun.stdout).result).toMatchObject({ service: "app", stdout: "/usr/local/bin/pnpm exec vite build\n" });`} displayCode={`lando --format=json vite build`} />
     </Step>
     <Step name="bun-project-has-no-install-run">
       <Run runtime="library" code={`yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-launchers", private: true, packageManager: "bun@1.2.0", scripts: { start: "node server.js" } })));
@@ -935,8 +952,8 @@ doesn't control, so change versions through `package.json` and `lando start`.
       <UseFixture name="node-dev-package-manager" />
     </Step>
     <Step name="pnpm-command-targets-app">
-      <Verify command="lando help pnpm --format=json" expect={{ stdout: { regex: "\"typeable\":\\s*\"pnpm\"[\\s\\S]*\"name\":\\s*\"app\"[\\s\\S]*\"program\":\\s*\"pnpm\"" } }} />
-      <Verify command="lando help pnpx --format=json" expect={{ stdout: { regex: "\"program\":\\s*\"pnpx\"" } }} />
+      <Verify command="lando help pnpm --format=json" expect={{ stdout: { regex: "\"typeable\":\\s*\"pnpm\"[\\s\\S]*\"name\":\\s*\"app\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/pnpm\"" } }} />
+      <Verify command="lando help pnpx --format=json" expect={{ stdout: { regex: "\"program\":\\s*\"/usr/local/bin/pnpx\"" } }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

@@ -12,7 +12,6 @@ import { canonicalImageReference } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
-import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
 import { type V4Wire, asList } from "./lowering-contract.ts";
 import { list } from "./lowering-report.ts";
@@ -108,8 +107,6 @@ export interface Lando3World {
   /** The recipe, as the Lando 3 files spell it. */
   readonly recipe: string | undefined;
   readonly services: ReadonlyMap<string, V4Wire>;
-  /** Whether one of the app's own tasks, events, build steps, or commands runs in the service. */
-  readonly runsCommands: (name: string) => boolean;
   /** Whether the Lando 3 files say how to publish the service. */
   readonly setsPortforward: (name: string) => boolean;
   readonly listenerPort: (type: string) => number | undefined;
@@ -231,11 +228,6 @@ const hasOwnPhpSettings = ({ configFiles, mounts }: V4Wire): boolean =>
   mapping(configFiles).php !== undefined ||
   asList(mounts).some((mount) => String(mapping(mount).target).startsWith(PHP_INI_DIR));
 
-/** Commands the app's own packages install, such as phpunit or gulp, ran by name in Lando 3. */
-const pathOf = (type: string): string =>
-  // Lando 4 has no /helpers.
-  (LANDO3_PATH[type] ?? []).filter((directory) => directory !== "/helpers").join(":");
-
 /** The mail server's address on the services Lando 3's Mailpit told. The last of two mail servers won. */
 const mailDefaults = (name: string, service: V4Wire, { services }: Lando3World) => {
   if (service.type === undefined) return {};
@@ -299,7 +291,6 @@ export const lando3Defaults = (name: string, service: V4Wire, world: Lando3World
     ...own,
     environment: {
       ...own.environment,
-      ...((id === "php" || id === "node") && world.runsCommands(name) ? { PATH: pathOf(id) } : {}),
       ...mailDefaults(name, service, world),
     },
   };
@@ -659,33 +650,6 @@ const reviewPhpSettings = (name: string, patch: V4Wire, { effective, report }: D
       `An earlier file sets PHP settings under services.${name}.ini, which win over this app's own PHP settings file.`,
       `Remove from services.${name}.ini what the file should decide.`,
     );
-};
-
-/** The services tasks and events run in. A task can ask for one of them when it runs, so it can be any. */
-export const commandServices = ({
-  tasks,
-  events,
-  taskService,
-  fallback,
-  all,
-}: {
-  readonly tasks: readonly V4Wire[];
-  readonly events: V4Wire;
-  /** The service of the task an event surrounds, where a step that names none runs. */
-  readonly taskService: (task: string) => unknown;
-  readonly fallback: string;
-  readonly all: readonly string[];
-}): readonly string[] => {
-  const targets = [
-    ...tasks.flatMap(({ cmd, cmds, service }) => [
-      ...(cmd === undefined ? [] : [service]),
-      ...asList(cmds).map((step) => mapping(step).service ?? service),
-    ]),
-    ...Object.entries(events).flatMap(([event, steps]) =>
-      asList(steps).map((step) => mapping(step).service ?? taskService(event.replace(/^(?:pre|post)-/u, ""))),
-    ),
-  ].map((target) => String(target ?? fallback));
-  return targets.some((target) => target !== ":host" && target.startsWith(":")) ? all : targets;
 };
 
 const INSTALLS_PACKAGES =

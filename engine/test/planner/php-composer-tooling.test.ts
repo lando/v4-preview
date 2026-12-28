@@ -22,7 +22,7 @@ const php = { type: "php:8.4" };
 test("a PHP app has lando composer without declaring it", async () => {
   expect(await composerTask({ services: { appserver: php } })).toEqual({
     service: "appserver",
-    cmd: ["composer"],
+    cmd: ["/usr/local/bin/composer"],
     description: "Run Composer inside the appserver service.",
     wrapper: true,
     whenStopped: "park",

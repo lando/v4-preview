@@ -10,6 +10,20 @@ export const canonicalTarget = (target: string): string => posix.resolve("/", ta
 export const appMountTarget = (appMount: ServiceConfig["appMount"]): PortablePath =>
   PortablePath.make(canonicalTarget(typeof appMount === "object" ? appMount.target : "/app"));
 
+// The stock PHP and Node images inherit this PATH; Lando's image layers leave it alone.
+const STOCK_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+export const addProjectCommandPath = (ctx: ServiceFeatureContext, directories: readonly string[]): void => {
+  const { appMount, environment } = ctx.normalizedConfig;
+  if (appMount === false || environment?.PATH !== undefined) return;
+  const target = appMountTarget(appMount);
+  if (target.includes(":")) return;
+  ctx.addEnv(
+    "PATH",
+    [...directories.map((directory) => posix.join(target, directory)), STOCK_PATH].join(":"),
+  );
+};
+
 export const isAppRelativeSource = (source: string): boolean =>
   !source.startsWith("~") && !isAbsolute(source) && !win32.isAbsolute(source) && !/^[A-Za-z]:/u.test(source);
 

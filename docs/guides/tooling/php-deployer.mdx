@@ -30,15 +30,15 @@ events:
 tooling:
   dep:
     service: appserver
-    cmd: vendor/bin/dep
+    cmd: dep
     wrapper: true
   deploy:
     service: appserver
-    cmd: vendor/bin/dep deploy
+    cmd: dep deploy
     wrapper: true
   rollback:
     service: appserver
-    cmd: vendor/bin/dep rollback
+    cmd: dep rollback
     wrapper: true
 ```
 
@@ -195,15 +195,15 @@ events:
 tooling:
   dep:
     service: appserver
-    cmd: vendor/bin/dep
+    cmd: dep
     wrapper: true
   deploy:
     service: appserver
-    cmd: vendor/bin/dep deploy
+    cmd: dep deploy
     wrapper: true
   rollback:
     service: appserver
-    cmd: vendor/bin/dep rollback
+    cmd: dep rollback
     wrapper: true
 ```
 
@@ -368,7 +368,7 @@ lando exec appserver -- ssh-keygen -R sshd
     <Step name="lint">
       <UseFixture name="deployer-demo" />
       <Verify command="lando app:config:lint" />
-      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"composer\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/composer\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"dep":\\{[^{}]*"wrapper":true' } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"deploy":\\{[^{}]*"wrapper":true' } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: '"rollback":\\{[^{}]*"wrapper":true' } }} />

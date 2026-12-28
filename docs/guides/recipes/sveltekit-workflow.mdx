@@ -108,7 +108,7 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"web\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"port\":\\s*5173" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"port\":\\s*3000" } } }} />
-      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"web\"[\\s\\S]*\"program\":\\s*\"npm\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"kind\":\"service\",\"name\":\"web\"[\\s\\S]*\"program\":\"/usr/local/bin/node\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"svelte\":\\s*\\{[^}]*\"service\":\\s*\"web\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "SVELTEKIT_ADAPTER" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"SVELTEKIT_ADAPTER\":\\s*\"node\"" } }} />

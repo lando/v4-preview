@@ -1802,7 +1802,7 @@
     },
     {
       "fixture": "docs/guides/php-deployer/fixtures/deployer-demo",
-      "digest": "3dd5e111164bd7755a3609f11d8a8cda716fb36f4ae277b332ce571d35e6b604"
+      "digest": "576393d5ae798cdbdaff45c154ebb51bf6048209d1fafc48ac5e20c837a2b416"
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",

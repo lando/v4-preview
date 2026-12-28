@@ -29,6 +29,9 @@ Lando downloads that release's source on your host, through the proxy and certif
 
 The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug off` shows the loaded Xdebug version and whether it is enabled, such as `Xdebug <version> enabled (debug)`. A pre-release version ends in `alpha`, `beta`, or `RC` and a number. `lando xdebug status` shows `Service: <name>` on line two.
 
+On a stock PHP service, these commands check the PHP executable shipped with
+the service, even when a project supplies its own `php` on `PATH`.
+
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
 
 Xdebug isn't an [`extensions:`](../services/php-customization.mdx#add-a-php-extension) entry: Lando refuses `extensions: [xdebug]` and tells you to set `xdebug:`. The two keys work together on one service.

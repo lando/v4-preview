@@ -233,7 +233,7 @@ A PHP script is profiled when its environment sets `XHPROF_TRIGGER`, whether XHP
 lando exec app -- env XHPROF_TRIGGER=1 php index.php
 ```
 
-On a Drupal site, that is `lando exec app -- env XHPROF_TRIGGER=1 vendor/bin/drush cache:rebuild`.
+On a Drupal site, that is `lando exec app -- env XHPROF_TRIGGER=1 drush cache:rebuild`.
 
 The script's output and exit code stay the same. In XHGui the run has the method `CLI` and the script's name in place of a URL, such as `index.php`. A first argument made only of lowercase letters, `:`, `-`, and `_`, such as `cache:rebuild`, is taken for a command name and shown too: `drush cache:rebuild`. Don't put a secret there. Other arguments are never sent.
 

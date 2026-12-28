@@ -160,7 +160,7 @@ describe("wordpress-plugin tooling", () => {
           cwd: extension,
         },
         { command: ["sh", "-c", 'wp "$@"', "lando-tooling", "plugin", "list"], cwd: "/app" },
-        { command: ["composer", "--version"], cwd: extension },
+        { command: ["/usr/local/bin/composer", "--version"], cwd: extension },
       ]);
     }, 60_000);
   });

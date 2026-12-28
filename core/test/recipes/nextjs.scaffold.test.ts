@@ -79,8 +79,9 @@ const fixture = async (mode = "success") => {
     await writeFile(join(bin, name), script);
     await chmod(join(bin, name), 0o755);
   }
+  const command = NEXTJS_SCAFFOLD_COMMAND.replaceAll("/usr/local/bin/node /usr/local/bin/", "");
   const run = (stagingParent = stage) =>
-    Bun.spawnSync(["/bin/sh", "-c", NEXTJS_SCAFFOLD_COMMAND], {
+    Bun.spawnSync(["/bin/sh", "-c", command], {
       env: {
         ...process.env,
         PATH: `${bin}:/usr/bin:/bin`,
@@ -88,7 +89,7 @@ const fixture = async (mode = "success") => {
         LANDO_NEXTJS_STAGING_ROOT: stagingParent,
         TEST_MODE: mode,
         TEST_CALLS: log,
-        TEST_SCAFFOLD_COMMAND: NEXTJS_SCAFFOLD_COMMAND,
+        TEST_SCAFFOLD_COMMAND: command,
         TEST_CONTENTION_FILE: contention,
       },
     });
