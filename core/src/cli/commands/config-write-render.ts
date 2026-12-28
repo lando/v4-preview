@@ -1,5 +1,9 @@
+import { AppConfigSetEffective, AppConfigUnsetEffective } from "@lando/engine/operations/app-config-result";
+import { isPlainRecord } from "@lando/sdk/landofile";
+import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
-import type { RedactComponent, ResultDocument } from "../diagnostic-report";
+import { Schema } from "effect";
+import type { ResultDocument } from "../diagnostic-report";
 import { type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
 import { resultPanel, resultValue } from "./config-text";
 
@@ -60,70 +64,91 @@ const writeFacts = (input: ConfigWriteRenderInput) => {
   return { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout };
 };
 
-const composeSetResult = (input: ConfigWriteRenderInput): UiDocumentResult => {
-  const { file, key, dryRun, additionalPaths, pathSummary, dryRunCallout } = writeFacts(input);
-  const value = displayValue(input.value);
-  const noChange = input.changed === false;
+const isEffective = Schema.is(Schema.Union([AppConfigSetEffective, AppConfigUnsetEffective]));
+
+const effectiveNote = (result: unknown, preview: boolean): string | undefined => {
+  if (!isPlainRecord(result) || result.effective === undefined || !isEffective(result.effective))
+    return undefined;
+  const { effective } = result;
+  const verb = preview ? "would be" : "is";
+  if (effective.kind === "absent") return `This key ${verb} absent from the resolved Landofile.`;
+  const source = `${escapeDiagnosticText(effective.file)} (${effective.layer} layer)`;
+  switch (effective.kind) {
+    case "shadowed":
+      return `${source} ${preview ? "would override" : "overrides"} this setting.`;
+    case "reset":
+      return `${source} ${preview ? "would reset" : "resets"} this key.`;
+    case "inherited":
+      return `This key ${verb} inherited from ${source}.`;
+    case "still-present":
+      return `${source} ${preview ? "would still set" : "still sets"} this key.`;
+  }
+};
+
+const composeKeyResult = (input: ConfigWriteRenderInput, result: unknown): UiDocumentResult => {
+  const { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout } = writeFacts(input);
+  const unset = input.subcommand === "unset";
+  const noChange = unset ? input.changed !== true : input.changed === false;
+  const value = unset ? undefined : displayValue(resultValue(result));
+  const note = effectiveNote(result, dryRun);
   const diff: UiDiffEntry[] =
     key === undefined
       ? []
       : [
-          { kind: noChange ? "unchanged" : "change", path: key, after: value },
+          {
+            kind: noChange ? "unchanged" : unset ? "remove" : "change",
+            path: key,
+            ...(value === undefined ? {} : { after: value }),
+          },
           ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
         ];
   return uiDocumentResult(
     uiVerdict({
-      title: noChange ? "Config unchanged" : dryRun ? "Config set (dry run)" : "Config updated",
+      title: noChange
+        ? "Config unchanged"
+        : dryRun
+          ? `Config ${input.subcommand} (dry run)`
+          : "Config updated",
       tone: noChange ? "info" : "ok",
       ...(!dryRun ? { variant: "compact" as const } : {}),
+      ...(unset && noChange ? { subtitle: "not present" } : {}),
       ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
       diff,
-      kv: [{ label: "File", value: file }],
+      kv: [{ label: "File", value: file }, ...(unset && diff.length === 0 ? extraPathKv : [])],
+      notes: note ? [note] : [],
     }),
     () => {
-      if (noChange) return `${file}: ${key} is already set to ${value} (no change).`;
-      return (
-        (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
-        pathSummary
-      );
+      const unchanged = unset ? "was not present" : `is already set to ${value}`;
+      const action = unset ? `unset ${key}` : `set ${key} = ${value}`;
+      const summary = noChange
+        ? `${file}: ${key} ${unchanged} (no change).`
+        : `${file}: ${dryRun ? `would ${action} (dry run)` : action}.${pathSummary}`;
+      return note ? `${summary}\n${note}` : summary;
     },
   );
 };
 
-/**
- * A plain no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
- * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
- * elsewhere in the file.
- */
-const composeConfigWriteResult = (input: ConfigWriteRenderInput): UiDocumentResult | undefined => {
-  const { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout } = writeFacts(input);
+/** The value and any effective source come from the same masked result as JSON. */
+export const presentConfigWriteResult = (
+  input: ConfigWriteRenderInput,
+): UiDocumentResult | ResultDocument | undefined => {
+  const { file } = input;
   switch (input.subcommand) {
-    case "unset": {
-      const noChange = input.changed !== true;
-      const diff: UiDiffEntry[] =
-        key === undefined
-          ? []
-          : [
-              { kind: noChange ? "unchanged" : "remove", path: key },
-              ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
-            ];
-      return uiDocumentResult(
-        uiVerdict({
-          title: noChange ? "Config unchanged" : dryRun ? "Config unset (dry run)" : "Config updated",
-          tone: noChange ? "info" : "ok",
-          ...(!dryRun ? { variant: "compact" as const } : {}),
-          ...(noChange ? { subtitle: "not present" } : {}),
-          ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
-          diff,
-          kv: [{ label: "File", value: file }, ...(diff.length === 0 ? extraPathKv : [])],
-        }),
-        () => {
-          if (noChange) return `${file}: ${key} was not present (no change).`;
-          return (dryRun ? `${file}: would unset ${key} (dry run).` : `${file}: unset ${key}.`) + pathSummary;
-        },
+    case "set":
+    case "unset":
+      return resultPanel((result, redact) =>
+        composeKeyResult(
+          {
+            ...input,
+            file: redact(file),
+            key: input.key === undefined ? undefined : redact(input.key),
+            affectedPaths: input.affectedPaths?.map(redact),
+          },
+          result,
+        ),
       );
-    }
     case "edit": {
+      const { dryRun, dryRunCallout } = writeFacts(input);
       const noChange = input.changed === false;
       return uiDocumentResult(
         uiVerdict({
@@ -167,20 +192,4 @@ const composeConfigWriteResult = (input: ConfigWriteRenderInput): UiDocumentResu
     default:
       return undefined;
   }
-};
-
-/** `set` prints the value the boundary masked, so nothing rescans the JSON text it becomes. */
-export const presentConfigWriteResult = (
-  input: ConfigWriteRenderInput,
-): UiDocumentResult | ResultDocument | undefined => {
-  if (input.subcommand !== "set") return composeConfigWriteResult(input);
-  const compose = (result: unknown, redact: RedactComponent) =>
-    composeSetResult({
-      ...input,
-      file: redact(input.file),
-      key: input.key === undefined ? undefined : redact(input.key),
-      affectedPaths: input.affectedPaths?.map(redact),
-      value: resultValue(result),
-    });
-  return resultPanel(compose);
 };

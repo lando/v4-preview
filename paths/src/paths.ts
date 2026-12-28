@@ -208,6 +208,7 @@ export const configEditRecoveryDir = (userDataRoot: string, platform = normalize
   joinFor(platform)(userDataRoot, "config-recovery");
 
 export const UPDATE_HANDOFF_NAMESPACE = "update-handoff";
+export const PLUGIN_STATE_DIR_NAME = "plugin-state";
 
 /** Durable deferred update receipts, discoverable before loading the runtime. */
 export const updateHandoffDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
@@ -263,7 +264,7 @@ export const makeLandoPathsFromRoots = (roots: LandoRoots, platform: HostPlatfor
     platform,
     // userData-scoped
     pluginsDir: j(userDataRoot, "plugins"),
-    pluginStateDir: (pluginId: string) => j(userDataRoot, "plugins", pluginId),
+    pluginStateDir: (pluginId: string) => j(userDataRoot, PLUGIN_STATE_DIR_NAME, pluginId),
     appPluginsDir: (appId: string) => j(userDataRoot, "apps", appId, "plugins"),
     binDir: j(userDataRoot, "bin"),
     installRecordFile: j(userDataRoot, "install", "record.json"),

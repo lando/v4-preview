@@ -1,7 +1,7 @@
 import { lstat, mkdir, readFile, realpath, rename, rm, rmdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { isPathWithin } from "@lando/paths";
+import { PLUGIN_STATE_DIR_NAME, isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { PluginManifestError, PluginOperationError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import {
@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { PluginTrustStore } from "@lando/sdk/services";
 import { writeFileAtomic } from "@lando/state-store/atomic";
+import { migrateLegacyPluginStateAtPluginsRoot } from "@lando/state-store/plugin";
 import { Effect, Result, Schema } from "effect";
 
 import { invalidateAppToolingCaches } from "../cache/command-index-writer";
@@ -175,9 +176,20 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
         }
       }
       const createdParents: string[] = [];
+      let migratedLegacyRestore: { readonly from: string; readonly to: string } | undefined;
       const removeCreatedParents = async () => {
         for (const dir of [...createdParents].reverse()) {
           await rmdir(dir).catch(() => undefined);
+        }
+      };
+      const restoreMigratedLegacy = async () => {
+        if (migratedLegacyRestore === undefined) return;
+        const { from, to } = migratedLegacyRestore;
+        migratedLegacyRestore = undefined;
+        await mkdir(dirname(to), { recursive: true, mode: 0o755 }).catch(() => undefined);
+        await rename(from, to).catch(() => undefined);
+        if (options.entry.name.startsWith("@")) {
+          await rmdir(dirname(from)).catch(() => undefined);
         }
       };
       // Verify target containment and component-by-component directory safety under the
@@ -260,6 +272,62 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
           try: async () => {
             const parentRel = relative(root, dirname(target));
             try {
+              const legacyDir = resolve(root, options.entry.name);
+              // Inspect every existing parent component with lstat before probing `target`
+              // or migrating legacy state so a symlinked or non-directory parent always fails
+              // with `unsafe-destination`.
+              let existingParent = root;
+              let allParentsExist = true;
+              if (parentRel !== "") {
+                for (const part of parentRel.split(sep)) {
+                  existingParent = join(existingParent, part);
+                  const parentStats = await lstat(existingParent).catch((cause: unknown) => {
+                    if (isErrnoCode(cause, "ENOENT")) return undefined;
+                    throw cause;
+                  });
+                  if (parentStats === undefined) {
+                    allParentsExist = false;
+                    break;
+                  }
+                  if (!parentStats.isDirectory()) {
+                    throw new PluginOperationError({
+                      message: `Could not publish plugin ${options.entry.name}: unsafe destination ${existingParent}.`,
+                      commandId,
+                      pluginName: options.entry.name,
+                      reason: "unsafe-destination",
+                      remediation: "Remove any symlink or non-directory inside the plugins root and retry.",
+                    });
+                  }
+                }
+              }
+              if (allParentsExist && target !== legacyDir) {
+                const existingTarget = await lstat(target).then(
+                  () => true,
+                  (cause: unknown) => {
+                    if (isErrnoCode(cause, "ENOENT")) return false;
+                    throw cause;
+                  },
+                );
+                if (existingTarget) {
+                  throw new PluginOperationError({
+                    message: `Could not publish plugin ${options.entry.name}: published plugin version directories are immutable.`,
+                    commandId,
+                    pluginName: options.entry.name,
+                    reason: "version-exists",
+                    remediation:
+                      "Keep the existing version directory intact or remove the plugin before reinstalling.",
+                  });
+                }
+              }
+              if (basename(root) === "plugins") {
+                const migrated = await migrateLegacyPluginStateAtPluginsRoot(root, options.entry.name);
+                if (migrated === "migrated") {
+                  migratedLegacyRestore = {
+                    from: resolve(dirname(root), PLUGIN_STATE_DIR_NAME, options.entry.name),
+                    to: legacyDir,
+                  };
+                }
+              }
               if (parentRel !== "") {
                 // Create each component under the mutation lock. Never follow a linked
                 // plugin or a scope symlink into an author's checkout.
@@ -307,6 +375,7 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
               await rename(stagedPath, target);
             } catch (cause) {
               await removeCreatedParents();
+              await restoreMigratedLegacy();
               throw cause;
             }
           },
@@ -340,6 +409,7 @@ export const finalizePluginInstall = Effect.fn("AppOperation.finalizePluginInsta
               try {
                 await rm(options.entry.path, { recursive: true, force: true });
                 await removeCreatedParents();
+                await restoreMigratedLegacy();
               } catch (cause) {
                 process.emitWarning(`plugin-install: package rollback failed: ${String(cause)}`);
               }

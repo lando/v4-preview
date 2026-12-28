@@ -2,7 +2,8 @@ import { expect } from "bun:test";
 import { mkdir, realpath, rename, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { shellArg } from "@lando/paths/shell-quote";
-import { Effect } from "effect";
+import { AppIdCollisionError } from "@lando/sdk/errors";
+import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const services = "services:\n  web:\n    type: node:22\n";
@@ -98,25 +99,39 @@ export const cases: readonly GuideCase[] = [
           resource: "container",
           suggested: "b-shop",
           message: expect.stringContaining("This app has no `name:`, so it uses its folder's name."),
-          remediation: expect.stringContaining("add this line to .lando.local.yml"),
+          remediation: expect.stringContaining("`lando app:config set name b-shop --local`"),
+          recovery: {
+            kind: "rename",
+            rename: {
+              kind: "command",
+              cwd: second.root,
+              argv: ["lando", "app:config", "set", "name", "b-shop", "--local"],
+            },
+          },
         };
         for (const command of ["start --dry-run", "start", "restart", "rebuild --yes"])
           expect((yield* second.run(1, command)).error).toMatchObject(collision);
-        expect((yield* second.run(1, "start")).error.remediation).toEndWith("\nname: b-shop");
         expect((yield* first.run(0, "info")).result.services[0]).toMatchObject({
           app: "shop",
           status: "running",
         });
         // A stopped app still holds its name.
         yield* first.run(0, "stop");
-        expect((yield* second.run(1, "start")).error).toMatchObject(collision);
-        yield* second.write(".lando.local.yml", "name: b-shop\n");
+        const error = (yield* second.run(1, "start")).error;
+        expect(error).toMatchObject(collision);
+        const { recovery } = Schema.decodeUnknownSync(AppIdCollisionError)(error);
+        if (recovery.kind !== "rename" || recovery.rename.kind !== "command")
+          throw new Error("Expected a local rename command");
+        const renamed = yield* context.runCli(recovery.rename.argv, { cwd: recovery.rename.cwd });
+        expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0);
+        expect(yield* second.read(".lando.local.yml")).toBe("name: b-shop\n");
+        expect(yield* second.read(".lando.yml")).toBe(services);
         yield* second.run(0, "start");
         expect((yield* second.run(0, "info")).result.app).toBe("b-shop");
         // Destroying the first app frees its name for another folder.
         yield* first.run(0, "destroy --yes");
-        yield* second.remove(".lando.local.yml");
         yield* second.run(0, "destroy --yes");
+        yield* second.run(0, "app:config unset name --local");
         yield* second.run(0, "start");
         expect((yield* second.run(0, "info")).result.app).toBe("shop");
       }),
@@ -135,14 +150,50 @@ export const cases: readonly GuideCase[] = [
         const refused = yield* second.run(1, "start");
         expect(refused.error).toMatchObject({ _tag: "AppIdCollisionError", ownerRoot: first.root });
         expect(refused.error.suggested).toBeUndefined();
-        expect(refused.error.remediation.split("\n")).toEqual([
-          "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.",
-          "If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.",
-          "name: b-shop",
-          `To delete what the app in that folder left behind, including its data, run \`lando destroy --root ${shellArg(first.root)} --volumes\`. Then run \`lando start\` again.`,
-        ]);
+        expect(refused.error.recovery).toEqual({
+          kind: "restore-folder",
+          requiresChoice: true,
+          renameIfDifferentApp: {
+            kind: "command",
+            cwd: second.root,
+            argv: ["lando", "app:config", "set", "name", "b-shop", "--local"],
+          },
+          cleanup: { kind: "destroy-missing-app", root: first.root, dataLoss: true },
+        });
+        expect(refused.error.remediation).toContain("`lando app:config set name b-shop --local`");
+        expect(refused.error.remediation).toContain(
+          `\`lando destroy --root ${shellArg(first.root)} --volumes\``,
+        );
         yield* second.run(0, ["destroy", "--root", first.root, "--volumes", "--yes"]);
         yield* second.run(0, "start");
+      }),
+  },
+  {
+    id: "taken-name-with-a-typescript-local-layer",
+    reason: "Lando prints the line to add by hand when the local layer is a file it cannot write.",
+    tags: ["naming"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const first = yield* folderApp(context, "a/shop");
+        const second = yield* folderApp(context, "b/shop");
+        yield* first.run(0, "start");
+        yield* second.write(".lando.local.ts", "export default {};\n");
+        yield* second.run(0, "app:trust");
+        const error = (yield* second.run(1, "start")).error;
+        expect(error.suggested).toBe("b-shop");
+        expect(error.recovery).toEqual({
+          kind: "rename",
+          rename: { kind: "manual", file: ".lando.local.ts", line: 'name: "b-shop",' },
+        });
+        expect(error.remediation).toContain(error.recovery.rename.file);
+        expect(error.remediation).toEndWith(`\n${error.recovery.rename.line}`);
+        expect(error.remediation).not.toContain("--local");
+        // The command it did not print is refused, and writes no YAML file beside the TypeScript one.
+        yield* second.run(1, "app:config set name b-shop --local");
+        expect(yield* Effect.promise(() => Bun.file(join(second.root, ".lando.local.yml")).exists())).toBe(
+          false,
+        );
       }),
   },
   {
@@ -165,7 +216,7 @@ export const cases: readonly GuideCase[] = [
           ownerRoot: app.root,
         });
         expect(error.suggested).toBeUndefined();
-        expect(error.remediation).toContain("put it back to keep its data");
+        expect(error.recovery).toMatchObject({ kind: "restore-folder", requiresChoice: true });
         yield* Effect.promise(() => rename(moved, app.root));
         const started = yield* app.run(0, "start");
         expect(started.warnings.map(({ code }: { code: string }) => code)).not.toContain(

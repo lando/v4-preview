@@ -30,7 +30,20 @@ test("uses the canonical Windows root when planning a teardown target", async ()
   // Given: discovery retained a Windows short path, while realpath returns its long form.
   const discoveredRoot = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\embedded-app";
   const canonicalRoot = AbsolutePath.make("C:\\Users\\runneradmin\\AppData\\Local\\Temp\\embedded-app");
-  const realpath = spyOn(fs, "realpath").mockResolvedValue(canonicalRoot);
+  const originalRealpath = fs.realpath;
+  const realpath = spyOn(fs, "realpath").mockImplementation((async (
+    input: Parameters<typeof fs.realpath>[0],
+  ) => {
+    const value = String(input);
+    if (
+      value.includes("RUNNER~1") ||
+      value === discoveredRoot ||
+      value === canonicalRoot ||
+      value.endsWith(canonicalRoot)
+    )
+      return canonicalRoot;
+    return originalRealpath(input);
+  }) as typeof fs.realpath);
   const landofile = literalTestLandofile(
     { name: "embedded-app", provider: ProviderId.make("test") },
     discoveredRoot,
@@ -74,7 +87,13 @@ test("plans file-sync sessions and bind mounts on the canonical Windows root", a
     input: Parameters<typeof fs.realpath>[0],
   ) => {
     const value = String(input);
-    if (value.includes("RUNNER~1") || value === discoveredRoot) return canonicalRoot;
+    if (
+      value.includes("RUNNER~1") ||
+      value === discoveredRoot ||
+      value === canonicalRoot ||
+      value.endsWith(canonicalRoot)
+    )
+      return canonicalRoot;
     return originalRealpath(input);
   }) as typeof fs.realpath);
   const landofile = literalTestLandofile(

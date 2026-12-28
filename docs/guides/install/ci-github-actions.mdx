@@ -53,10 +53,10 @@ services:
 
 A hosted runner is a fresh machine for every job, so skip this section there. On a self-hosted runner or any shared machine, jobs that use one container engine also share its app names, and an engine holds one app per name. Two jobs that check the same repo out into folders with the same name, or whose Landofile sets the same `name:`, can't both start: the second stops with `AppIdCollisionError` before it changes anything.
 
-Give each job its own app name. Write it to `.lando.local.yml` in the checkout before `lando start`, from a value that differs for every job that can run at the same time:
+Give each job its own app name before `lando start`, from a value that differs for every job that can run at the same time. `--local` saves the name in the checkout's `.lando.local.yml`, creating the file when it's missing, and leaves the committed Landofile alone:
 
 ```sh
-printf 'name: shop-%s\n' "$GITHUB_RUN_ID" > .lando.local.yml
+lando app:config set name "shop-$GITHUB_RUN_ID" --local
 lando start
 ```
 
@@ -96,6 +96,20 @@ If a job dies before that step, its app keeps its containers and its name. `land
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="job-local-name" render>
+    <Step name="scaffold">
+      <UseFixture name="ci-github-actions-demo" />
+    </Step>
+    <Step name="name-the-job">
+      <Run command="lando app:config set name shop-4711 --local" />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"shop-4711\"" } }} />
+      <Verify file="ci-github-actions-demo/.lando.yml" expect={{ regex: "^name: ci-github-actions-demo\\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
     </Step>
   </Scenario>
 </Guide>

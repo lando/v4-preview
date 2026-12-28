@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { isLandoScratchSlug } from "../schema/physical-names.ts";
+import { asciiAppSlug, isLandoScratchSlug } from "../schema/physical-names.ts";
 
 export class GlobalServiceCapabilityError extends Schema.TaggedError<GlobalServiceCapabilityError>()(
   "GlobalServiceCapabilityError",
@@ -52,6 +52,78 @@ export class AppIdReservedError extends Schema.TaggedError<AppIdReservedError>()
     : `The app id "${this.reserved}" is reserved for the global Lando app and cannot be used as a project name.`;
 }
 
+const CollisionRename = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("command"),
+    cwd: Schema.NonEmptyString,
+    argv: Schema.Tuple([
+      Schema.Literal("lando"),
+      Schema.Literal("app:config"),
+      Schema.Literal("set"),
+      Schema.Literal("name"),
+      Schema.NonEmptyString.check(Schema.makeFilter((name: string) => asciiAppSlug(name) === name)),
+      Schema.Literal("--local"),
+    ]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("manual"),
+    /** Relative to appRoot unless absolute; null means the supplied inline Landofile. */
+    file: Schema.NullOr(Schema.NonEmptyString),
+    line: Schema.NonEmptyString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("check-file"),
+    file: Schema.NonEmptyString,
+    reason: Schema.Literals(["symlink", "inaccessible"]),
+    name: Schema.NonEmptyString,
+  }),
+]);
+export type AppIdCollisionRename = typeof CollisionRename.Type;
+
+const destructive = { dataLoss: Schema.Literal(true), argv: Schema.optionalKey(Schema.Never) };
+const CollisionRecovery = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("rename"),
+    rename: CollisionRename,
+    manageOwnerWithDataRoot: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("other-installation"),
+    requiresChoice: Schema.Literal(true),
+    cleanup: Schema.Struct({
+      kind: Schema.Literal("destroy-app"),
+      root: Schema.NonEmptyString,
+      dataRoot: Schema.NonEmptyString,
+      ...destructive,
+    }),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("restore-folder"),
+    requiresChoice: Schema.Literal(true),
+    resolvesTo: Schema.optionalKey(Schema.NonEmptyString),
+    renameIfDifferentApp: Schema.optionalKey(CollisionRename),
+    cleanup: Schema.Struct({
+      kind: Schema.Literal("destroy-missing-app"),
+      root: Schema.NonEmptyString,
+      dataRoot: Schema.optionalKey(Schema.NonEmptyString),
+      ...destructive,
+    }),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("pinned-data"),
+    requiresChoice: Schema.Literal(true),
+    cleanup: Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("destroy-volumes"),
+        root: Schema.NonEmptyString,
+        thenRename: Schema.optionalKey(CollisionRename),
+        ...destructive,
+      }),
+      Schema.Struct({ kind: Schema.Literal("remove-volume"), volume: Schema.NonEmptyString, ...destructive }),
+    ]),
+  }),
+]);
+
 /**
  * Another app already uses this app's id on the same container engine. Raised by
  * a start, restart, rebuild, storage reset, or tooling auto-start before it
@@ -69,6 +141,8 @@ export class AppIdCollisionError extends Schema.TaggedError<AppIdCollisionError>
   resource: Schema.Literals(["container", "volume"]),
   /** A name nothing on the engine uses. Set only when giving it to this app fixes the collision. */
   suggested: Schema.optionalKey(Schema.String),
+  /** Only a direct rename stands on its own. All cleanup choices delete data and carry no command. */
+  recovery: CollisionRecovery,
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
 
