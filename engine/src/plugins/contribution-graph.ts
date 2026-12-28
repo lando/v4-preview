@@ -183,8 +183,11 @@ export class PluginContributionGraph extends Context.Service<
             disable: policy.discovery.disable,
           });
         const resolveAt = (cwd: string) => resolveSelection(discoverAppPlugins ? { cwd } : {});
-        let selected = Option.isSome(appScope)
-          ? yield* resolveAtPinnedApp(appScope.value, (appRoot) => resolveSelection({ appRoot }))
+        const pinnedSelection = Option.map(appScope, (scope) =>
+          resolveAtPinnedApp(scope, (appRoot) => resolveSelection({ appRoot })),
+        );
+        let selected = Option.isSome(pinnedSelection)
+          ? yield* pinnedSelection.value
           : Option.isSome(suppliedResolution)
             ? suppliedResolution.value
             : yield* resolveAt(policy.cwd);
@@ -227,7 +230,7 @@ export class PluginContributionGraph extends Context.Service<
           selected.refresh !== undefined &&
           loadedPlugins.some((plugin) => plugin.loadFailure !== undefined)
         ) {
-          const refreshed = yield* selected.refresh();
+          const refreshed = yield* Option.getOrElse(pinnedSelection, selected.refresh);
           if (
             !samePluginSelection(selected.plugins, refreshed.plugins) ||
             !samePluginSelection(selected.globalPlugins, refreshed.globalPlugins) ||

@@ -252,13 +252,14 @@ const inspectInstall = Effect.fnUntraced(function* (location: InstallLocation) {
     try: () => readInstalledPluginRegistry(pluginsRoot),
     catch: (cause) => removeIoError(name, "read installed plugin registry", cause),
   });
-  const record = Object.hasOwn(registry, name) ? registry[name] : undefined;
+  const entry = Object.hasOwn(registry, name) ? registry[name] : undefined;
   const versionedKind = yield* Effect.tryPromise({
     try: () => inspectRemovablePath(location),
     catch: (cause) =>
       cause instanceof PluginOperationError ? cause : removeIoError(name, `inspect ${versionedDir}`, cause),
   });
-  if (record?.source === "linked" && versionedKind === "directory")
+  if (versionedKind !== "directory") return { entry, versionedKind };
+  if (entry?.source === "linked")
     return yield* new PluginOperationError({
       message: `Plugin ${name} is registered as linked, but ${versionedDir} is a real directory.`,
       commandId: PLUGIN_REMOVE_COMMAND_ID,
@@ -266,13 +267,7 @@ const inspectInstall = Effect.fnUntraced(function* (location: InstallLocation) {
       reason: "unsafe-destination",
       remediation: `Move or delete ${versionedDir}, then retry \`lando plugin:remove ${name}\`.`,
     });
-  const entry = record !== undefined && isPathWithin(versionedDir, resolve(record.path)) ? record : undefined;
-  if (record !== undefined && entry === undefined) return { entry, versionedKind: "absent" as const };
-  if (
-    versionedKind === "directory" &&
-    entry === undefined &&
-    (yield* Effect.promise(() => isLegacyPluginStateOnlyDir(versionedDir, pluginsRoot, name)))
-  )
+  if (yield* Effect.promise(() => isLegacyPluginStateOnlyDir(versionedDir, pluginsRoot, name)))
     return { entry, versionedKind: "absent" as const };
   return { entry, versionedKind };
 });

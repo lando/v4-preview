@@ -61,11 +61,20 @@ const removeRegistrySymlink = async (path: string): Promise<void> => {
 const registrySymlinkTmpPath = (registryEntry: string): string =>
   `${registryEntry}.tmp-${process.pid}-${crypto.randomUUID()}`;
 
+const linkDirectory = async (target: string, path: string): Promise<void> => {
+  try {
+    await symlink(target, path, "dir");
+  } catch (cause) {
+    // Windows allows junctions without Developer Mode or elevation, but only to local directories.
+    const local = resolve(dirname(path), target);
+    if (process.platform !== "win32" || !isErrnoCode(cause, "EPERM") || local.startsWith("\\\\")) throw cause;
+    await symlink(local, path, "junction");
+  }
+};
+
 const replaceRegistrySymlink = async (registryEntry: string, target: string): Promise<void> => {
   const tmpPath = registrySymlinkTmpPath(registryEntry);
-  if (process.platform === "win32")
-    await symlink(resolve(dirname(registryEntry), target), tmpPath, "junction");
-  else await symlink(target, tmpPath, "dir");
+  await linkDirectory(target, tmpPath);
   try {
     await rename(tmpPath, registryEntry);
   } catch (cause) {

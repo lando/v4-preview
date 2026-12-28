@@ -170,3 +170,37 @@ test.each([
   expect(await fs.readFile(file, "utf8")).toBe(bytes);
   expect(await readInstalledPluginRegistry(pluginsRoot)).toEqual(registry);
 });
+
+test("a plugin installed through another spelling of the data root is confirmed and deleted", async () => {
+  const name = "@example/aliased";
+  const version = "1.2.3";
+  const real = join(root, "real");
+  const alias = join(root, "alias");
+  const packageRoot = join(real, name, version);
+  await fs.mkdir(packageRoot, { recursive: true });
+  await fs.writeFile(join(packageRoot, "index.js"), "export {};");
+  await fs.writeFile(
+    join(real, "registry.json"),
+    JSON.stringify({ [name]: { name, version, path: packageRoot } }),
+  );
+  await fs.symlink(real, alias, process.platform === "win32" ? "junction" : "dir");
+  let confirmed: string | undefined;
+
+  const result = await Effect.runPromise(
+    pluginRemove({
+      name,
+      pluginsRoot: alias,
+      cacheRoot: join(root, "cache"),
+      cwd: root,
+      confirm: (removal) =>
+        Effect.sync(() => {
+          confirmed = removal.entry?.version;
+        }),
+    }).pipe(noConfig),
+  );
+
+  expect(confirmed).toBe(version);
+  expect(result.removed).toBe(true);
+  expect(await readInstalledPluginRegistry(real)).toEqual({});
+  expect(await fs.readdir(real)).not.toContain("@example");
+});

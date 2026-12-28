@@ -1,10 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { AppPluginRoot } from "../../src/plugins/app-plugin-root.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import { PluginManifestResolution, resolvePluginManifests } from "../../src/plugins/manifest-resolution.ts";
 import * as packageRoots from "../../src/plugins/plugin-package-root.ts";
@@ -193,3 +195,51 @@ ${broken}`
     }
   },
 );
+
+test("a retry never imports app plugins once the admitted app root is gone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-import-pinned-"));
+  try {
+    const name = "@example/app-plugin";
+    const version = "1.0.0";
+    const plugins = join(root, ".lando", "plugins");
+    const path = join(plugins, name, version);
+    const attempted = join(root, "attempted");
+    const reimported = join(root, "reimported");
+    await mkdir(path, { recursive: true });
+    await writeFile(
+      join(path, "package.json"),
+      JSON.stringify({ landoPlugin: { name, version, api: 4, entry: "index.js" } }),
+    );
+    await writeFile(join(plugins, "registry.json"), JSON.stringify({ [name]: { name, version, path } }));
+    const replacement = `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(reimported)}, "");`;
+    await writeFile(
+      join(path, "index.js"),
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(attempted)}, "");
+writeFileSync(${JSON.stringify(join(path, "index.js"))}, ${JSON.stringify(replacement)});
+throw new Error("replaced while loading");`,
+    );
+    const layer = PluginContributionGraph.layer<never>(
+      {
+        cwd: root,
+        layers: [
+          Layer.succeed(AppPluginRoot, {
+            current: Effect.sync(() => (existsSync(attempted) ? undefined : root)),
+          }),
+        ],
+        manifests: [],
+        externalImports: true,
+        discovery: { bundled: false, system: false, user: false, app: true, disable: [] },
+      },
+      [],
+    ).pipe(Layer.provide(Layer.succeed(PathsService, makeLandoPaths())));
+
+    const graph = await Effect.runPromise(Effect.scoped(PluginContributionGraph.pipe(Effect.provide(layer))));
+
+    expect(existsSync(attempted)).toBe(true);
+    expect(existsSync(reimported)).toBe(false);
+    expect(graph.plugins).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
