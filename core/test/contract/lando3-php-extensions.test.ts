@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { convert } from "./lando3-php-extension-fixture.ts";
 
 test("reports the final PHP version once at the winning type and preserves Composer notes", async () => {
@@ -213,7 +214,7 @@ test("a disabled legacy override reveals recipe PHP but a removed standalone PHP
   expect(extensionNotes).toEqual([
     expect.objectContaining({
       keyPath: ["recipe"],
-      compatibility: expect.objectContaining({ service: "appserver" }),
+      compatibility: expect.objectContaining({ service: "appserver", phpVersion: DEFAULT_PHP_VERSION }),
     }),
   ]);
 });

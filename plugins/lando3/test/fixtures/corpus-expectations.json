@@ -149,43 +149,25 @@
       "fixture": "drupal/examples/drupal-custom",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
-    },
-    {
-      "fixture": "drupal/examples/drupal-defaults",
-      "stage": "translate",
-      "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
-    },
-    {
-      "fixture": "drupal/examples/drupal-export",
-      "stage": "translate",
-      "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
-    },
-    {
-      "fixture": "drupal/examples/drupal-import",
-      "stage": "translate",
-      "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     {
       "fixture": "drupal/examples/drupal-mariadb-mysql",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     {
       "fixture": "drupal/examples/drupal-mariadb",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.database is not a supported value for the Lando 4 lamp recipe option database. Allowed values: mariadb:11.4, mariadb:11.8, mariadb:10.11, mysql:8.0, mysql:8.4, mysql:9.7."
     },
     {
       "fixture": "drupal/examples/drupal-nginx",
       "stage": "translate",
       "tag": "ConfigTranslateError",
-      "reason": "recipe drupal10 targets a major version Lando 4 does not ship."
+      "reason": "config.php is not a supported value for the Lando 4 lamp recipe option php. Allowed values: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6."
     },
     {
       "fixture": "joomla/examples/joomla-custom",

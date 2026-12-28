@@ -1352,6 +1352,22 @@ test.each([
   }
 });
 
+test("a mail catcher that names a web server the app no longer has still converts", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "backdrop",
+    "services: {mail: {type: mailpit, mailFrom: [appserver_nginx, appserver]}}\n",
+  );
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "mail"],
+      message: expect.stringContaining("the mail of appserver_nginx"),
+    }),
+  );
+  expect(outputs.at(-1)?.fragment).toHaveProperty("services.mail.mailFrom", ["appserver"]);
+});
+
 test("an established service that keeps a companion's old name can still be customized", async () => {
   const { diagnostics, outputs } = await convertOverlay(
     "services: {appserver_nginx: {overrides: {environment: {FOO: bar}}}}\nproxy: {appserver_nginx: [mine.lndo.site]}\n",
@@ -1391,6 +1407,11 @@ const settingCases: readonly (readonly [recipe: string, config: string, services
   ],
   [
     "drupal11",
+    "drush_uri: 'https://a.test'",
+    "appserver: {overrides: {environment: {DRUSH_OPTIONS_URI: 'https://a.test'}}}",
+  ],
+  [
+    "drupal9",
     "drush_uri: 'https://a.test'",
     "appserver: {overrides: {environment: {DRUSH_OPTIONS_URI: 'https://a.test'}}}",
   ],
@@ -1489,6 +1510,7 @@ test.each([
   ["lamp", "drush: 8", ["drush"], "did nothing with config.drush"],
   ["lamp", "ssl: true", ["ssl"], "did nothing with config.ssl"],
   ["drupal11", "drush: 13", ["drush"], "did nothing with config.drush"],
+  ["drupal10", "drush: 12", ["drush"], "Lando 3's drupal10 recipe did nothing with config.drush"],
   ["mean", "via: nginx", ["via"], "did nothing with config.via"],
   ["mean", "config: {php: php.ini}", ["config", "php"], "did nothing with config.config.php"],
   ["laravel", "cache: none", ["cache"], "did nothing with config.cache"],
@@ -1505,6 +1527,14 @@ test.each([
     expect.objectContaining({ keyPath: ["config", ...path], message: expect.stringContaining(message) }),
   ]);
   expect(outputs[0]?.fragment).toEqual((await convertRecipe(recipe)).outputs[0]?.fragment);
+});
+
+test("a lemp app asked for Apache keeps its nginx, so what runs there converts", async () => {
+  const task =
+    'tooling: {greet: {service: ":s", cmd: echo hi, options: {s: {default: appserver_nginx, describe: Where}}}}\n';
+  const { diagnostics, outputs } = await convertRecipe("lemp", `config: {via: apache}\n${task}`);
+  expect(diagnostics.filter(({ kind }) => kind === "unsupported")).toEqual([]);
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("tooling.greet.flags.s.default", "web");
 });
 
 test("a PHP service moved behind nginx takes the recipe's route and URL with it", async () => {
@@ -1677,6 +1707,9 @@ test.each([
     { php: DEFAULT_PHP_VERSION, database: "mysql:8.0", webroot: "." },
     [`PHP 7.4 to ${DEFAULT_PHP_VERSION}`, "MySQL 5.7 to 8.0"],
   ],
+  ["drupal7", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 7.4 to 8.1", "MySQL 5.7 to 8.0"]],
+  ["drupal9", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["PHP 8.0 to 8.1", "MySQL 5.7 to 8.0"]],
+  ["drupal10", { php: "8.1", database: "mysql:8.0", webroot: "." }, ["MySQL 5.7 to 8.0"]],
   ["drupal11", { php: "8.3", database: "mysql:8.0", webroot: "." }, []],
   ["mean", { node: "lts", database: "mongodb:7" }, ["Node.js 18 to 26 (lts)"]],
 ] as const)("a bare %s app keeps what Lando 3 ran, or says what changes", async (recipe, runs, changes) => {
@@ -1714,6 +1747,9 @@ test.each([
   ["lamp", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
   ["wordpress", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
   ["laravel", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
+  ["drupal7", "postgres", "postgres:18", "PostgreSQL 10 to 18"],
+  ["drupal9", "mariadb", "mariadb:11.4", "MariaDB 10.3 to 11.4"],
+  ["drupal10", "postgres", "postgres:18", "PostgreSQL 12 to 18"],
   ["drupal11", "mysql", "mysql:8.0", undefined],
   ["drupal11", "mariadb", "mariadb:11.4", "MariaDB 10.6 to 11.4"],
   ["drupal11", "postgres", "postgres:16", undefined],
@@ -1926,12 +1962,29 @@ test.each([
 
 test.each([
   ["pantheon", /pantheon is a hosting-platform recipe/u],
-  ["drupal7", /drupal7/u],
+  ["drupal6", /drupal6/u],
 ])("a later file that names %s is refused as in a full conversion", async (recipe, message) => {
   await expect(convertOver(`recipe: ${recipe}\n`)).rejects.toMatchObject({
     _tag: "ConfigTranslateError",
     message: expect.stringMatching(message),
   });
+});
+
+test("a later file cannot switch live Drupal variants to drupal7", async () => {
+  await expect(convertOver("recipe: drupal7\n")).rejects.toMatchObject({
+    _tag: "ConfigTranslateError",
+    remediation: expect.stringContaining("lando init --recipe lamp"),
+    diagnostics: [
+      expect.objectContaining({ kind: "unsupported", sourceId: "app:.lando.local.yml", keyPath: ["recipe"] }),
+    ],
+  });
+});
+
+test("a later file can name drupal7 over a non-recipe base", async () => {
+  const { outputs } = await convertOverlay("recipe: drupal7\n", [
+    { layerId: "canonical", fragment: { name: "legacy-app" } },
+  ]);
+  expect(outputs[0]?.fragment).toMatchObject({ recipe: { id: "lamp", options: { php: "8.1" } } });
 });
 
 /** Convert the selected files of an app whose other files are the given Lando 4 fragments. */
