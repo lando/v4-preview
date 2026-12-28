@@ -17,10 +17,12 @@ From the repository root with workspace dependencies installed for the SDK compa
 
 ```sh
 cd prototypes/blood/validate
+sh ../completion/prepare.sh
+blood pkg fetch
 blood --frozen check
 blood --frozen test
 blood lint
-blood --frozen build -o ./validate
+blood --frozen build validate.main -o ./validate
 fixture=$(mktemp -d)
 printf 'name: sample\nservices:\n  web:\n    type: nginx\n    port: 80\n' > "$fixture/.lando.yml"
 printf 'services:\n  web:\n    port: 8080\n' > "$fixture/.lando.local.yml"

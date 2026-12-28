@@ -11,8 +11,9 @@ codegen stages of `bun run bootstrap`). From this directory run
 
 ```sh
 sh prepare.sh
-blood check && blood lint && blood test
-blood build --release -o /tmp/blood-complete
+blood pkg fetch
+blood --frozen check && blood --frozen lint && blood --frozen test
+blood --frozen build completion.main --release -o /tmp/blood-complete
 /tmp/blood-complete __internal:complete 1 bash 1 lando star
 python3 test.py /tmp/blood-complete
 python3 test.py /tmp/blood-complete ../../../core/dist/lando

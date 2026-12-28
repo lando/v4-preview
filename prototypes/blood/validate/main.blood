@@ -30,9 +30,8 @@ pub fn directory(root: str) -> Document needs { std.sys.Fs } fails { std.sys.IoE
     result
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
-    let args = std.os.args()
-    if args.len() != 1 {
+priv fn evaluate(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    if args.len() != 1 || args[0].starts_with("-") {
         std.sys.Stdio.eprintln("Usage: validate DIRECTORY")
         return 2
     }
@@ -59,12 +58,15 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std.sys.
     0
 }
 
-pub fn main() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
-    let status = try { run()? } catch {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    try { evaluate(args)? } catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("InputError Check directory and file accessibility")
             2u8
         },
     }
-    std.sys.Process.exit(status)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    run(std.os.args())
 }

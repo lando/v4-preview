@@ -1,1 +1,1 @@
-Package { name: "completion", toolchain: "0.0.26", entry: "completion.main" }
+Package { name: "completion", entry: "completion.main" }

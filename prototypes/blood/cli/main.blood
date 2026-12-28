@@ -1,0 +1,29 @@
+namespace lando
+
+priv fn help() -> str {
+    r#"Lando Blood prototype | Linux x86-64
+
+Usage
+  lando-blood --version
+  lando-blood validate DIRECTORY    Check a limited YAML subset on trusted fixtures
+  lando-blood __internal:complete 1 <shell> <index> lando [words...]
+
+For a sample, try
+  lando-blood __internal:complete 1 bash 1 lando star
+
+Completion suggests Lando commands. This prototype cannot run them.
+"#
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    if args.is_empty() || args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        return if (try std.sys.Stdio.write_out(help())).is_ok() { 0 } else { 1 }
+    }
+    if args[0] == "validate" { return validate.run(args.slice(1, args.len())) }
+    if args[0] == "__internal:complete" || args.len() == 1 && args[0] == "--version" {
+        return completion.run(args)
+    }
+    std.sys.Stdio.eprintln("Unsupported by the Lando Blood prototype. Run lando-blood --help.")
+    2
+}

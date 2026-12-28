@@ -1,0 +1,8 @@
+Package {
+    name: "lando"
+    entry: "lando.main"
+    deps: [
+        Dep { name: "completion" }
+        Dep { name: "validate", caps: [.Env, .Fs, .Stdio] }
+    ]
+}

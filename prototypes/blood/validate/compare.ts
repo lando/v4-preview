@@ -98,13 +98,13 @@ function run(cmd: string[], expected: number) {
   return { ms, lines: expected === 0 ? output.split("\n").sort() : output.split(/\s+/).slice(0, 2) };
 }
 
-function compare(binary: string) {
+function compare(binary: string, unified: boolean) {
   for (const [label, files, expected] of [...cases, ...refusals]) {
     const cwd = mkdtempSync(join(tmpdir(), "blood-validate-"));
     try {
       for (const [file, text] of Object.entries(files)) writeFileSync(join(cwd, file), text);
       const sdkCmd = [process.execPath, import.meta.path, "--sdk", cwd];
-      const nativeCmd = [resolve(binary), cwd];
+      const nativeCmd = [resolve(binary), ...(unified ? ["validate"] : []), cwd];
       if (expected === 2) {
         strictEqual(run(nativeCmd, expected).lines[0], "Unsupported");
         console.log("refused", label);
@@ -136,5 +136,5 @@ function compare(binary: string) {
 
 const [, , target, directory] = process.argv;
 if (target === "--sdk" && directory) process.exitCode = await sdk(directory);
-else if (target && !directory) compare(target);
-else throw new Error("Usage: bun compare.ts PATH_TO_NATIVE_BINARY");
+else if (target && (!directory || directory === "--unified")) compare(target, !!directory);
+else throw new Error("Usage: bun compare.ts PATH_TO_NATIVE_BINARY [--unified]");

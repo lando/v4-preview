@@ -13,10 +13,10 @@ curl -fLsS https://github.com/lando/v4-preview/releases/download/v4.0.0-dev.2212
   chmod 700 "$work/lando"
 bun prototypes/blood/bench/compare.ts --baseline "$work/lando" --samples 50 > "$work/baseline.json"
 bun prototypes/blood/bench/compare.ts --baseline "$work/lando" --candidate "$NATIVE" \
-  --case completion --case missing --case fresh --case stale --samples 50 > "$work/paired.json"
+  --case completion --case missing --samples 50 > "$work/paired.json"
 ```
 
-Set `NATIVE` to the compiled candidate path. Repeat `--payload FILE` for every required detached candidate executable, private library or data file and `--optional FILE` for each optional item such as an authoring kit. Inventory files exactly once. The runner cannot infer omissions or detect whether a payload is needed. Report the raw total and sum of individually gzip-9 compressed sizes of required files, plus optional files separately. The published baseline embeds its authoring kit and helpers. External system dependencies, archive metadata and filesystem allocation are outside these figures. An isolated subset's size cannot predict a full release.
+Set `NATIVE` to the compiled candidate path. The current native CLI cannot refresh app indexes. Use [the workspace benchmark](../README.md) with the source-matched baseline for separate projected-index measurements. Repeat `--payload FILE` for every required detached candidate executable, private library or data file and `--optional FILE` for each optional item such as an authoring kit. Inventory files exactly once. The runner cannot infer omissions or detect whether a payload is needed. Report the raw total and sum of individually gzip-9 compressed sizes of required files, plus optional files separately. The published baseline embeds its authoring kit and helpers. External system dependencies, archive metadata and filesystem allocation are outside these figures. An isolated subset's size cannot predict a full release.
 
 For a source-matched reference, use a separate clean checkout of `c16b33879e8ca98fe96f3db559b0d62e00a046ca` with the pinned Bun. Run `bun run bootstrap` there. If only the helper cache is missing after successful installation and codegen, the repository's compile-only fixtures allow these provider-free probes.
 
