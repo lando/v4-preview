@@ -18,6 +18,10 @@ priv fn reserved(name: str) -> bool {
 }
 
 pub fn commands(m: Manifest) -> Vec<Command> {
+    command_catalog(m, [])
+}
+
+priv fn command_catalog(m: Manifest, installed: Vec<Command>) -> Vec<Command> {
     let result: Vec<Command> = []
     let claimed = Set.new<str>()
     let heads = Set.new<str>()
@@ -31,6 +35,36 @@ pub fn commands(m: Manifest) -> Vec<Command> {
         let accepted = if fields.len() > 5 { fields[5].split(" ") } else { fields[2].split(" ") }
         entries.push(Command { id: fields[0].clone(), source: fields[1].clone(), names: fields[2].split(" "),
             summary: fields[3].clone(), inputs_json: fields[4].clone(), accepted })
+    }
+    if !installed.is_empty() {
+        let occupied = Set.new<str>()
+        let blocked = Set.new<str>()
+        // Dispatch topics from core/src/cli/command-topics.ts exclude plugin help topics.
+        for topic in ["app", "app:agent", "app:agent:skills", "agent", "agent:skills",
+            "app:cache", "app:config", "app:includes", "app:storage", "storage",
+            "apps", "apps:scratch", "scratch", "meta", "meta:events",
+            "meta:snapshots", "snapshots", "meta:sources", "sources", "meta:global",
+            "global", "meta:plugin", "plugin", "meta:templates", "templates",
+            "meta:recipes", "recipes"] {
+            let _ = blocked.insert(topic.clone())
+        }
+        for entry in entries {
+            let _ = occupied.insert(entry.id.clone())
+            if entry.source != "plugin" {
+                for name in entry.accepted {
+                    let _ = occupied.insert(name.clone())
+                    if name.contains(":") { let _ = blocked.insert(name.split(":")[0].clone()) }
+                }
+            }
+        }
+        for entry in installed {
+            if entry.id.starts_with("scratch:") || !occupied.insert(entry.id.clone()) { continue }
+            let accepted: Vec<str> = [entry.id.clone()]
+            for name in entry.accepted {
+                if name != entry.id && (!reserved(name) || name.starts_with("app:")) && !blocked.contains(name) { accepted.push(name.clone()) }
+            }
+            entries.push(Command { accepted, ..entry.clone() })
+        }
     }
     // Register canonical ids before any movable alias.
     for entry in entries {

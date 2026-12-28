@@ -46,14 +46,14 @@ pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.En
 }
 
 pub fn run_in(args: Vec<str>, version: str, paths: Option<Roots>) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
-    protocol(args, version, paths, false)
+    protocol(args, version, paths, false, .None)
 }
 
 // For hosts that already resolved the installation. Never read environment
 // values or accept an installation assertion from the completion request.
 pub fn complete_readonly(args: Vec<str>, version: str, paths: Option<Roots>) -> u8
     needs { std.sys.Stdio, std.sys.Fs } {
-    protocol(args, version, paths, true)
+    protocol(args, version, paths, true, .None)
 }
 
 priv fn completion_index(paths: Option<Roots>, version: str, fresh_only: bool) -> Index needs { std.sys.Fs } {
@@ -69,11 +69,13 @@ priv fn completion_index(paths: Option<Roots>, version: str, fresh_only: bool) -
     let source = discover_in(p, ".", version)
     // Legacy callers retain stale alias policy. The read-only host requires
     // a current observation for every contribution, including alias policy.
-    if fresh_only && source.status == "unproven" { return fallback }
+    if fresh_only && source.status == "unproven" { return Index { status: "unproven", root: source.root } }
     source
 }
 
-priv fn protocol(args: Vec<str>, version: str, paths: Option<Roots>, fresh_only: bool) -> u8
+priv struct InstalledCommands { app: str, entries: Vec<Command> }
+
+priv fn protocol(args: Vec<str>, version: str, paths: Option<Roots>, fresh_only: bool, installed: Option<InstalledCommands>) -> u8
     needs { std.sys.Stdio, std.sys.Fs } {
     if at(args, 0) != "__internal:complete" { return 2 }
     if at(args, 1) != "1" { return invalid("Unsupported completion protocol version; expected 1.") }
@@ -87,7 +89,13 @@ priv fn protocol(args: Vec<str>, version: str, paths: Option<Roots>, fresh_only:
     let before = args.slice(5, 4+index)
     let current = at(args, 4 + index)
     let source = completion_index(paths, version, fresh_only)
-    output(answer(before, current, source))
+    // Bind app metadata to the same discovery as the cache read. A missing
+    // index inside an app differs from failure to resolve any app identity.
+    let entries = if installed is .Some(meta) && meta.app == source.root &&
+        (!source.root.is_empty() || source.status == "outside") {
+        command_catalog(source.manifest, meta.entries)
+    } else { commands(source.manifest) }
+    output(encode(complete_catalog(before, current, source, entries), current))
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {

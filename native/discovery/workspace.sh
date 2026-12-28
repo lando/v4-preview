@@ -10,8 +10,8 @@ sed '/^[[:space:]]*toolchain:/d' ../config/package.blood > "$out/config/package.
 cp ./*.blood "$out/discovery/"
 cp ../config/package.lock "$out/"
 echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery"] }' > "$out/workspace.blood"
-if [ "$1" = workflow ]; then
-    cp workflow/*.blood "$2/driver.blood" "$out/discovery/"
+if [ "$1" = workflow ] || [ "$1" = installed ]; then
+    cp "$1"/*.blood "$2/driver.blood" "$out/discovery/"
     cd "$out"
     blood --frozen check
     blood --frozen lint discovery
