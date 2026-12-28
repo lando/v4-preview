@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, chown, mkdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { holdExclusiveLandoUse, withLandoInUse } from "../../src/in-use-lock";
 import {
   removeDir,
@@ -49,6 +49,31 @@ test("exclusive use refuses a command and a second uninstall", async () => {
       child.release();
       expect(await child.exited).toBe(0);
     }
+  } finally {
+    await removeDir(root);
+  }
+});
+
+test("a command on a stalled host runs instead of reporting an uninstall that never started", async () => {
+  const root = await tempLockDir();
+  try {
+    let now = 0n;
+    // Every look at the clock finds the lock's whole time budget already spent.
+    const monotonicTimeNanosUnsafe = () => (now += 1_000_000_000n);
+    const ran = Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
+      return yield* withLandoInUse(root, Effect.succeed("ran")).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+          currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+          sleep: (duration) => clock.sleep(duration),
+          monotonicTimeNanosUnsafe,
+          monotonicTimeNanos: Effect.sync(monotonicTimeNanosUnsafe),
+        }),
+      );
+    });
+    expect(await Effect.runPromise(ran)).toBe("ran");
   } finally {
     await removeDir(root);
   }
