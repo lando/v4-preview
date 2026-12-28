@@ -167,8 +167,8 @@ const convertFiles = Effect.fnUntraced(function* (
     ...(recipePresent ? [] : orphanConfigDiagnostic(merged, fallback)),
     ...emptySectionDiagnostics(prefixes, established, authored.prefixes),
     ...planned.diagnostics,
-    ...versioned.diagnostics,
     ...versionNote(versionChanges, ports.serviceFacts),
+    ...versioned.diagnostics,
     ...settled.diagnostics,
     ...authored.diagnostics,
     ...prefixes.flatMap(({ merged }) =>
