@@ -87,3 +87,19 @@ test "no cache-selected lookup or proof downgrade" {
         assert !std.sys.Fs.exists("/cache")?
     }
 }
+
+test "read-only completion declines missing proof before discovery" {
+    provide { std.sys.MemFs } {
+        let roots = Roots { cache: "/cache", data: "/data", conf: "/conf" }
+        let host = Installation { environment_names: ["HOME"], system_plugin_root: "/system", complete: true }
+        let valid_roots = with_installation(roots, host)
+        assert completion_index(.None, "1", true).status == "unproven"
+        assert completion_index(.Some(roots.clone()), "1", true).status == "unproven"
+        assert completion_index(.Some(valid_roots.clone()), "", true).status == "unproven"
+        let incomplete = with_installation(roots, Installation { complete: false, ..host.clone() })
+        assert completion_index(.Some(incomplete), "1", true).status == "unproven"
+        let relative = Roots { conf: "relative", ..valid_roots.clone() }
+        assert completion_index(.Some(relative), "1", true).status == "unproven"
+        assert !std.sys.Fs.exists("/cache")?
+    }
+}

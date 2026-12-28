@@ -46,6 +46,35 @@ pub fn run(args: Vec<str>, version: str) -> u8 needs { std.sys.Stdio, std.sys.En
 }
 
 pub fn run_in(args: Vec<str>, version: str, paths: Option<Roots>) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    protocol(args, version, paths, false)
+}
+
+// For hosts that already resolved the installation. Never read environment
+// values or accept an installation assertion from the completion request.
+pub fn complete_readonly(args: Vec<str>, version: str, paths: Option<Roots>) -> u8
+    needs { std.sys.Stdio, std.sys.Fs } {
+    protocol(args, version, paths, true)
+}
+
+priv fn completion_index(paths: Option<Roots>, version: str, fresh_only: bool) -> Index needs { std.sys.Fs } {
+    let fallback = Index { status: "unproven" }
+    let .Some(p) = paths else { return fallback }
+    if fresh_only {
+        if version.trim().is_empty() || !safe_text(version) || system_plugins(p).is_none() { return fallback }
+        let .Some(host) = p.installation else { return fallback }
+        for root in [p.cache.clone(), p.data.clone(), p.conf.clone(), host.system_plugin_root.clone()] {
+            if !safe_text(root) || std.path.normalize(root) != root { return fallback }
+        }
+    }
+    let source = discover_in(p, ".", version)
+    // Legacy callers retain stale alias policy. The read-only host requires
+    // a current observation for every contribution, including alias policy.
+    if fresh_only && source.status == "unproven" { return fallback }
+    source
+}
+
+priv fn protocol(args: Vec<str>, version: str, paths: Option<Roots>, fresh_only: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs } {
     if at(args, 0) != "__internal:complete" { return 2 }
     if at(args, 1) != "1" { return invalid("Unsupported completion protocol version; expected 1.") }
     let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
@@ -57,10 +86,7 @@ pub fn run_in(args: Vec<str>, version: str, paths: Option<Roots>) -> u8 needs { 
     }
     let before = args.slice(5, 4+index)
     let current = at(args, 4 + index)
-    let source = match paths {
-        .Some(p) => discover_in(p, ".", version),
-        .None => Index { status: "unproven" },
-    }
+    let source = completion_index(paths, version, fresh_only)
     output(answer(before, current, source))
 }
 

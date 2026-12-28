@@ -189,3 +189,27 @@ The following remain outside this package or incomplete.
   separate workflows.
 * Only Linux x86-64 was built and exercised. No macOS, Windows, Linux ARM,
   WSL-specific or other platform verification.
+
+## Read-only completion candidate
+
+A trusted host can call `discovery.complete_readonly(args, version(), paths)`
+with the CLI's generated version and an `Option<Roots>` from the same
+immutable startup context. Supply normalized absolute roots in trusted
+directories. Use `.None` when the observation is incomplete. This entry
+handles only the internal completion protocol. Unlike the existing
+`run_in` path, it discards stale alias policy along with stale commands.
+It uses Fs and Stdio, reads no environment settings and never refreshes,
+repairs, authorizes or executes anything. Blood's Fs grant includes write
+operations, so read-only behavior is enforced by the call path and tests.
+The default CLI route remains unchanged.
+
+Run `python3 -B readonly/check.py` with the pinned YAML dependency cached.
+It configures two scratch consumers using the default and a custom CLI
+stamp, independently encodes disposable static-3 records, and checks bytes
+and timestamps across completion requests. The fixture is synthetic.
+Checksums detect corruption and cannot establish who wrote a record.
+
+When the pure config package is published, keep the discovery dependency
+path `../config` and change only its grant to `caps: []` in package.blood.
+Keep the host's existing discovery grants and omit configcli. Coordinate
+the root and scratch package staging changes with the config owner.
