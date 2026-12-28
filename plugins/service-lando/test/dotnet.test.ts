@@ -10,6 +10,7 @@ import {
   dotnet90ServiceType,
   dotnetServiceFeature,
   dotnetServiceType,
+  makeDotnetServiceType,
 } from "../src/services/dotnet.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
 
@@ -56,24 +57,40 @@ const resolveDotnetService = (serviceType: ServiceType, serviceDefinition: Recor
 
 describe("dotnet ServiceType", () => {
   test("declares catalog ids, versions, artifacts, base, and schema", () => {
-    const serviceTypes = [dotnetServiceType, dotnet80ServiceType, dotnet90ServiceType];
+    const serviceTypes = [
+      dotnetServiceType,
+      dotnet80ServiceType,
+      dotnet90ServiceType,
+      makeDotnetServiceType("10.0"),
+      makeDotnetServiceType("11.0"),
+    ];
 
-    expect(serviceTypes.map(({ id }) => id)).toEqual(["dotnet", "dotnet:8.0", "dotnet:9.0"]);
+    expect(serviceTypes.map(({ id }) => id)).toEqual([
+      "dotnet",
+      "dotnet:8.0",
+      "dotnet:9.0",
+      "dotnet:10.0",
+      "dotnet:11.0",
+    ]);
     for (const serviceType of serviceTypes) {
       expect(serviceType.base).toBe("lando");
       expect(serviceType.schema).toBe(DotnetServiceConfig);
-      expect(serviceType.versions).toEqual(["8.0", "9.0"]);
+      expect(serviceType.versions).toEqual(["8.0", "9.0", "10.0", "11.0"]);
       expect(serviceType.artifacts).toEqual({
         "8.0": "mcr.microsoft.com/dotnet/sdk:8.0",
         "9.0": "mcr.microsoft.com/dotnet/sdk:9.0",
+        "10.0": "mcr.microsoft.com/dotnet/sdk:10.0",
+        "11.0": "mcr.microsoft.com/dotnet/sdk:11.0",
       });
     }
   });
 
   for (const [id, image, serviceType] of [
-    ["dotnet", "mcr.microsoft.com/dotnet/sdk:9.0", dotnetServiceType],
+    ["dotnet", "mcr.microsoft.com/dotnet/sdk:10.0", dotnetServiceType],
     ["dotnet:8.0", "mcr.microsoft.com/dotnet/sdk:8.0", dotnet80ServiceType],
     ["dotnet:9.0", "mcr.microsoft.com/dotnet/sdk:9.0", dotnet90ServiceType],
+    ["dotnet:10.0", "mcr.microsoft.com/dotnet/sdk:10.0", makeDotnetServiceType("10.0")],
+    ["dotnet:11.0", "mcr.microsoft.com/dotnet/sdk:11.0", makeDotnetServiceType("11.0")],
   ] as const) {
     test(`plans ${id} with its SDK artifact`, async () => {
       const plan = await planDotnetService(serviceType, { type: id });

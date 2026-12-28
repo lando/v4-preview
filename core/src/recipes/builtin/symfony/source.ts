@@ -67,7 +67,7 @@ export const source = {
             ...phpRedisClient,
             environment: { REDIS_URL: "{{ services.cache.connectionUrl }}" },
           },
-          cache: { type: "redis" },
+          cache: { type: "redis", image: "redis:7" },
         },
       },
     },

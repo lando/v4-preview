@@ -132,7 +132,7 @@ export const source = {
       config: {
         services: {
           appserver: { ...phpRedisClient, dotenv: { values: { REDIS_HOST: "cache" } } },
-          cache: { type: "redis" },
+          cache: { type: "redis", image: "redis:7" },
         },
       },
     },

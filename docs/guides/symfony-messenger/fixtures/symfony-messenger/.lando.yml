@@ -11,7 +11,7 @@ recipe:
     redis: false
     webroot: public
   producer:
-    contentDigest: sha256:74e805c7b2c5aa3f95b6a85a29f3e675036a062549840675c97db61e77534229
+    contentDigest: sha256:aeb41e8ed0f70556d9ff06aa8fe36ebc64f8eed88e08809dcf219c1ed927b1ed
     manifestVersion: 0.1.0
     packageName: "@lando/recipe-symfony"
     recipeId: symfony

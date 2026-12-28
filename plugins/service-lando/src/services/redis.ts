@@ -13,9 +13,8 @@ import {
 import { launcherAuthority, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 
-const DEFAULT_IMAGE = "redis:7";
-const VERSIONS = ["7"] as const;
-const ARTIFACTS = { "7": DEFAULT_IMAGE } as const;
+const ARTIFACTS = { "7": "redis:7", "8": "redis:8" } as const;
+const DEFAULT_IMAGE = ARTIFACTS["8"];
 const DEFAULT_COMMAND = ["redis-server", "--appendonly", "yes"];
 const EPHEMERAL_COMMAND = ["redis-server", "--appendonly", "no", "--save", ""];
 const AUTH_START =
@@ -149,7 +148,7 @@ export const redisServiceType: ServiceType = {
   name: "redis",
   base: "lando",
   plannedPort: selectPort,
-  versions: VERSIONS,
+  versions: Object.keys(ARTIFACTS),
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,

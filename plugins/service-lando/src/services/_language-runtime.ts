@@ -152,9 +152,9 @@ export const makeLanguageRuntime = <V extends string, F extends string = never>(
     apply: serviceFeatureApply(spec.featureId, spec.applyFallback, applyFeature),
   };
 
-  const makeServiceType = (version: V): ServiceType => ({
-    id: `${spec.language}:${version}`,
-    name: `${spec.language}:${version}`,
+  const makeServiceType = (version: V, id = `${spec.language}:${version}`): ServiceType => ({
+    id,
+    name: id,
     base: "lando",
     extraArgsRemediation: LANGUAGE_EXTRA_ARGS_REMEDIATION,
     plannedPort: (service) => {
@@ -169,7 +169,7 @@ export const makeLanguageRuntime = <V extends string, F extends string = never>(
     identity: rootIdentity(),
     schema: Schema.Unknown,
     resolve: (input) =>
-      serviceTypeResolve(`${spec.language}:${version}`, spec.resolveFallback(version), () => {
+      serviceTypeResolve(id, spec.resolveFallback(version), () => {
         const resolvedVersion = validateVersion(input.service.type, version);
         const framework = validateFramework(input.service.framework);
         const preset = presetFor(framework);

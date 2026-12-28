@@ -113,7 +113,7 @@ describe("symfony decomposition", () => {
             environment: { ...appserver.environment, REDIS_URL: "{{ services.cache.connectionUrl }}" },
             depends_on: ["database", "cache"],
           },
-          cache: { type: "redis" },
+          cache: { type: "redis", image: "redis:7" },
         },
       },
       provenance,

@@ -8,8 +8,8 @@ import {
   GO_FEATURE_ID,
   SUPPORTED_GO_FRAMEWORKS,
   SUPPORTED_GO_VERSIONS,
-  go122ServiceType,
-  go123ServiceType,
+  go126ServiceType,
+  go127ServiceType,
   goServiceFeature,
 } from "../src/services/go.ts";
 import { composeServicePlan } from "./support/compose-harness.ts";
@@ -63,8 +63,8 @@ const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp):
 };
 
 describe("go ServiceType — supported versions and frameworks", () => {
-  test("exposes 1.22 and 1.23 as the supported go versions", () => {
-    expect([...SUPPORTED_GO_VERSIONS]).toEqual(["1.22", "1.23"]);
+  test("exposes 1.26 and 1.27 as the supported go versions", () => {
+    expect([...SUPPORTED_GO_VERSIONS]).toEqual(["1.26", "1.27"]);
   });
 
   test("exposes no built-in go framework presets", () => {
@@ -72,12 +72,12 @@ describe("go ServiceType — supported versions and frameworks", () => {
   });
 });
 
-describe("go:1.22 ServiceType", () => {
-  test("plans a default Go 1.22 web service with port 8080 defaults", async () => {
-    const plan = await composeGoPlan(go122ServiceType, { type: "go:1.22" });
+describe("go:1.26 ServiceType", () => {
+  test("plans a default Go 1.26 web service with port 8080 defaults", async () => {
+    const plan = await composeGoPlan(go126ServiceType, { type: "go:1.26" });
 
-    expect(plan.type).toBe("go:1.22");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "golang:1.22" });
+    expect(plan.type).toBe("go:1.26");
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "golang:1.26" });
     expect(String(plan.workingDirectory)).toBe("/app");
 
     expect(String(serviceAppMount(plan)?.source)).toBe(APP_ROOT);
@@ -105,22 +105,22 @@ describe("go:1.22 ServiceType", () => {
       LANDO_PROJECT_MOUNT: "/app",
       LANDO_SERVICE_API: "4",
       LANDO_SERVICE_NAME: "web",
-      LANDO_SERVICE_TYPE: "go:1.22",
+      LANDO_SERVICE_TYPE: "go:1.26",
       GOPATH: "/go",
       GOCACHE: "/root/.cache/go-build",
       CGO_ENABLED: "0",
     });
 
     expect(plan.extensions["lando-service-go"]).toEqual({
-      version: "1.22",
+      version: "1.26",
       port: 8080,
     });
   });
 
   test("derives appName from appRoot basename when no explicit appName is provided", async () => {
     const plan = await composeServicePlan({
-      serviceType: go122ServiceType,
-      service: decodeService({ type: "go:1.22" }),
+      serviceType: go126ServiceType,
+      service: decodeService({ type: "go:1.26" }),
       appRoot: "/srv/apps/anotherapp",
       serviceName: "web",
       metadata,
@@ -133,8 +133,8 @@ describe("go:1.22 ServiceType", () => {
   });
 
   test("user environment overrides go defaults but cannot override LANDO_*", async () => {
-    const plan = await composeGoPlan(go122ServiceType, {
-      type: "go:1.22",
+    const plan = await composeGoPlan(go126ServiceType, {
+      type: "go:1.26",
       environment: { CGO_ENABLED: "1", FOO: "bar" },
     });
 
@@ -146,13 +146,13 @@ describe("go:1.22 ServiceType", () => {
   });
 
   test("propagates user image override and custom port", async () => {
-    const plan = await composeGoPlan(go122ServiceType, {
-      type: "go:1.22",
-      image: "registry.example.com/golang:1.22-custom",
+    const plan = await composeGoPlan(go126ServiceType, {
+      type: "go:1.26",
+      image: "registry.example.com/golang:1.26-custom",
       port: 9090,
     });
 
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/golang:1.22-custom" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "registry.example.com/golang:1.26-custom" });
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 9090, protocol: "http", name: "web", primary: true },
     ]);
@@ -161,7 +161,7 @@ describe("go:1.22 ServiceType", () => {
   });
 
   test("plan uses provider-neutral ServicePlan fields", async () => {
-    const plan = await composeGoPlan(go122ServiceType, { type: "go:1.22" });
+    const plan = await composeGoPlan(go126ServiceType, { type: "go:1.26" });
 
     expect(plan.extensions["lando-service-go"]).toBeDefined();
     expect(plan.artifact?.kind).toBe("ref");
@@ -173,7 +173,7 @@ describe("go:1.22 ServiceType", () => {
   });
 
   test("default command keeps the container alive so `lando go ...` tooling can exec into it", async () => {
-    const plan = await composeGoPlan(go122ServiceType, { type: "go:1.22" });
+    const plan = await composeGoPlan(go126ServiceType, { type: "go:1.26" });
 
     expect(plan.command).toEqual(["tail", "-f", "/dev/null"]);
   });
@@ -182,12 +182,12 @@ describe("go:1.22 ServiceType", () => {
     "rejects authored Go framework %s with remediation",
     async (framework) => {
       await expectRejectsToThrow(
-        composeGoPlan(go122ServiceType, { type: "go:1.22", framework }),
+        composeGoPlan(go126ServiceType, { type: "go:1.26", framework }),
         new RegExp(`Go has no framework presets \\(got "${framework}"\\)\\.`),
       );
 
       await expectRejectsToThrow(
-        composeGoPlan(go122ServiceType, { type: "go:1.22", framework }),
+        composeGoPlan(go126ServiceType, { type: "go:1.26", framework }),
         /Remove framework:\. Lando already sets PORT for every Go service; configure port: and command: directly\./,
       );
     },
@@ -195,20 +195,20 @@ describe("go:1.22 ServiceType", () => {
 
   test("rejects unsupported Go versions with remediation", async () => {
     await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, { type: "go:1.20" }),
+      composeGoPlan(go126ServiceType, { type: "go:1.20" }),
       /Unsupported Go version "1.20"\./,
     );
 
     await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, { type: "go:1.20" }),
-      /Set type to one of: go:1.22, go:1.23/,
+      composeGoPlan(go126ServiceType, { type: "go:1.20" }),
+      /Set type to one of: go:1.26, go:1.27/,
     );
   });
 
   test("rejects user environment that targets reserved LANDO_* keys", async () => {
     await expectRejectsToThrow(
-      composeGoPlan(go122ServiceType, {
-        type: "go:1.22",
+      composeGoPlan(go126ServiceType, {
+        type: "go:1.26",
         environment: { LANDO_PROJECT: "evil", FOO: "bar" },
       }),
       /reserved LANDO_\* keys.*LANDO_PROJECT/,
@@ -216,19 +216,19 @@ describe("go:1.22 ServiceType", () => {
   });
 });
 
-describe("go:1.23 ServiceType", () => {
-  test("plans a default Go 1.23 web service", async () => {
-    const plan = await composeGoPlan(go123ServiceType, { type: "go:1.23" });
+describe("go:1.27 ServiceType", () => {
+  test("plans a default Go 1.27 web service", async () => {
+    const plan = await composeGoPlan(go127ServiceType, { type: "go:1.27" });
 
-    expect(plan.type).toBe("go:1.23");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "golang:1.23" });
-    expect(plan.extensions["lando-service-go"]).toMatchObject({ version: "1.23" });
+    expect(plan.type).toBe("go:1.27");
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "golang:1.27" });
+    expect(plan.extensions["lando-service-go"]).toMatchObject({ version: "1.27" });
   });
 
-  test("rejects unsupported Go versions through go:1.23 with full Go-family remediation", async () => {
+  test("rejects unsupported Go versions through go:1.27 with full Go-family remediation", async () => {
     await expectRejectsToThrow(
-      composeGoPlan(go123ServiceType, { type: "go:1.21" }),
-      /Unsupported Go version "1.21".*Set type to one of: go:1.22, go:1.23/,
+      composeGoPlan(go127ServiceType, { type: "go:1.21" }),
+      /Unsupported Go version "1.21".*Set type to one of: go:1.26, go:1.27/,
     );
   });
 });

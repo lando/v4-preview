@@ -1,5 +1,5 @@
 import { PortablePath, withDefaultTlsCert } from "@lando/sdk/schema";
-import { DotnetServiceConfig } from "@lando/sdk/schema/services/dotnet";
+import { DOTNET_SERVICE_VERSIONS, DotnetServiceConfig } from "@lando/sdk/schema/services/dotnet";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { LANGUAGE_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
@@ -22,11 +22,12 @@ export const DOTNET_LISTENER = {
 } as const satisfies ListenerContract;
 export const APP_MOUNT_TARGET = "/app";
 const DEFAULT_COMMAND = ["tail", "-f", "/dev/null"] as const;
-const VERSIONS = ["8.0", "9.0"] as const;
-const ARTIFACTS = {
-  "8.0": "mcr.microsoft.com/dotnet/sdk:8.0",
-  "9.0": "mcr.microsoft.com/dotnet/sdk:9.0",
-} as const;
+type DotnetVersion = (typeof DOTNET_SERVICE_VERSIONS)[number];
+const DEFAULT_VERSION = "10.0" satisfies DotnetVersion;
+const dotnetImage = (version: DotnetVersion) => `mcr.microsoft.com/dotnet/sdk:${version}`;
+const ARTIFACTS = Object.fromEntries(
+  DOTNET_SERVICE_VERSIONS.map((version) => [version, dotnetImage(version)]),
+);
 const NUGET_CACHE = {
   store: "lando-cache-nuget",
   target: PortablePath.make("/root/.nuget/packages"),
@@ -40,7 +41,7 @@ export const DOTNET_FEATURE_ID = "service-lando.dotnet";
 const applyDotnetFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
 
-  ctx.setArtifact({ kind: "ref", ref: service.image ?? ARTIFACTS["9.0"] });
+  ctx.setArtifact({ kind: "ref", ref: service.image ?? dotnetImage(DEFAULT_VERSION) });
   const keepAlive = applyRuntimeProcess(ctx, DEFAULT_COMMAND);
   const port = selectPort(service);
   ctx.addEnv("ASPNETCORE_HTTP_PORTS", String(port));
@@ -73,13 +74,13 @@ export const dotnetServiceFeature: ServiceFeatureDefinition = {
 };
 
 const selectPort = primaryPortSelector(DOTNET_LISTENER);
-const makeDotnetServiceType = (id: string, image: string): ServiceType => ({
+export const makeDotnetServiceType = (version: DotnetVersion, id = `dotnet:${version}`): ServiceType => ({
   id,
   name: "dotnet",
   base: "lando",
   extraArgsRemediation: LANGUAGE_EXTRA_ARGS_REMEDIATION,
   plannedPort: selectPort,
-  versions: VERSIONS,
+  versions: DOTNET_SERVICE_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: DotnetServiceConfig,
@@ -89,7 +90,7 @@ const makeDotnetServiceType = (id: string, image: string): ServiceType => ({
       normalizedConfig: {
         ...withDefaultTlsCert(input.service),
         type: "dotnet",
-        image: input.service.image ?? image,
+        image: input.service.image ?? dotnetImage(version),
         storage: [...(input.service.storage ?? []), NUGET_CACHE],
       },
       features: [{ id: DOTNET_FEATURE_ID }, { id: "lando.app-mount", config: { target: APP_MOUNT_TARGET } }],
@@ -97,6 +98,6 @@ const makeDotnetServiceType = (id: string, image: string): ServiceType => ({
   },
 });
 
-export const dotnet80ServiceType = makeDotnetServiceType("dotnet:8.0", ARTIFACTS["8.0"]);
-export const dotnet90ServiceType = makeDotnetServiceType("dotnet:9.0", ARTIFACTS["9.0"]);
-export const dotnetServiceType = makeDotnetServiceType("dotnet", ARTIFACTS["9.0"]);
+export const dotnet80ServiceType = makeDotnetServiceType("8.0");
+export const dotnet90ServiceType = makeDotnetServiceType("9.0");
+export const dotnetServiceType = makeDotnetServiceType(DEFAULT_VERSION, "dotnet");

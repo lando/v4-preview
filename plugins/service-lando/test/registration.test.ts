@@ -93,10 +93,13 @@ describe("@lando/service-lando registration", () => {
       "dotnet",
       "dotnet:8.0",
       "dotnet:9.0",
+      "dotnet:10.0",
+      "dotnet:11.0",
       "elasticsearch",
       "elasticsearch:8",
-      "go:1.22",
-      "go:1.23",
+      "go",
+      "go:1.26",
+      "go:1.27",
       "lando",
       "localstack",
       "mailhog",
@@ -131,12 +134,19 @@ describe("@lando/service-lando registration", () => {
       "phpmyadmin:5",
       "phpmyadmin:latest",
       "postgres",
+      "python:3.11",
       "python:3.12",
+      "python:3.13",
+      "python:3.14",
+      "python:3.15",
       "rabbitmq",
       "rabbitmq:3",
       "rabbitmq:4",
       "redis",
       "ruby:3.3",
+      "ruby:3.4",
+      "ruby:4.0",
+      "ruby:4.1",
       "solr",
       "solr:9",
       "static",
@@ -177,6 +187,31 @@ describe("@lando/service-lando registration", () => {
     expect(appPlan.services[ServiceName.make("web")]?.environment.NODE_OPTIONS).toBe(
       "--require=/usr/local/lib/lando/node-package-cache.cjs",
     );
+  });
+
+  test.each([
+    ["docker.io/library/python:3.15-slim", "python:3.15"],
+    ["ruby:4.1.0-slim", "ruby:4.1"],
+    ["golang:1.26-bookworm", "go:1.26"],
+    ["python:3.150-slim", "lando"],
+    ["golang:1.23", "lando"],
+    ["example.test/python:3.15", "lando"],
+  ])("AppPlanner infers the registered service type for image %s", async (image, type) => {
+    const serviceName = ServiceName.make("web");
+    const appPlan = await plan({ name: "image-inference", services: { [serviceName]: { image } } });
+
+    expect(appPlan.services[serviceName]?.type).toBe(type);
+    expect(appPlan.services[serviceName]?.artifact).toEqual({ kind: "ref", ref: image });
+  });
+
+  test.each([
+    ["redis:7", "redis:7"],
+    ["redis:8", "redis:8"],
+  ])("AppPlanner resolves a pinned Redis image for %s", async (type, ref) => {
+    const serviceName = ServiceName.make("cache");
+    const appPlan = await plan({ name: "redis-version", services: { [serviceName]: { type } } });
+
+    expect(appPlan.services[serviceName]?.artifact).toEqual({ kind: "ref", ref });
   });
 
   test("AppPlanner composes RabbitMQ, MinIO, and LocalStack through PluginRegistry", async () => {
@@ -536,7 +571,7 @@ describe("@lando/service-lando registration", () => {
   test("AppPlanner rejects unsupported python versions with Python-family remediation", async () => {
     const pending = plan({
       name: "py-bad",
-      services: { [ServiceName.make("web")]: { type: "python:3.11" } },
+      services: { [ServiceName.make("web")]: { type: "python:3.10" } },
     });
     const failure = await pending.catch((error: unknown) => {
       if (!(error instanceof LandofileValidationError)) throw error;
@@ -545,7 +580,7 @@ describe("@lando/service-lando registration", () => {
     if (!(failure instanceof LandofileValidationError)) throw new Error("Expected validation failure");
     expect(failure.issues[0]?.path).toEqual(["services", "web", "type"]);
     expect(failure.issues[0]?.message).toMatch(
-      /Unsupported service type python:3\.11.*Supported alternatives:.*python:3\.12/,
+      /Unsupported service type python:3\.10.*Supported alternatives:.*python:3\.11.*python:3\.15/,
     );
     expect(describeFailure(taggedErrorJson(failure)).issueLines.join("\n")).toMatch(
       /services\.web\.type:.*Supported alternatives:.*python:3\.12/,
@@ -622,12 +657,12 @@ describe("@lando/service-lando registration", () => {
     });
   });
 
-  test("AppPlanner resolves go:1.22 and go:1.23 through PluginRegistry with framework=none defaults", async () => {
+  test("AppPlanner resolves Go with an older pinned version and the newest version by default", async () => {
     const appPlan = await plan({
       name: "go-app",
       services: {
-        [ServiceName.make("web")]: { type: "go:1.22" },
-        [ServiceName.make("api")]: { type: "go:1.23" },
+        [ServiceName.make("web")]: { type: "go:1.26" },
+        [ServiceName.make("api")]: { type: "go" },
       },
     });
 
@@ -635,8 +670,8 @@ describe("@lando/service-lando registration", () => {
     const api = appPlan.services[ServiceName.make("api")];
     if (web === undefined || api === undefined) throw new Error("go services missing");
 
-    expect(web.type).toBe("go:1.22");
-    expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.22");
+    expect(web.type).toBe("go:1.26");
+    expect(web.environment.LANDO_SERVICE_TYPE).toBe("go:1.26");
     expect(web.environment.GOPATH).toBe("/go");
     expect(web.environment.GOCACHE).toBe("/root/.cache/go-build");
     expect(web.environment.CGO_ENABLED).toBe("0");
@@ -644,8 +679,9 @@ describe("@lando/service-lando registration", () => {
     expect(firstEndpointPort(web)).toBe(8080);
     expect(web.healthcheck).toBeUndefined();
 
-    expect(api.type).toBe("go:1.23");
-    expect(api.environment.LANDO_SERVICE_TYPE).toBe("go:1.23");
+    expect(api.type).toBe("go:1.27");
+    expect(api.environment.LANDO_SERVICE_TYPE).toBe("go:1.27");
+    expect(api.artifact).toEqual({ kind: "ref", ref: "golang:1.27" });
     expect(firstEndpointPort(api)).toBe(8080);
   });
 
@@ -653,7 +689,7 @@ describe("@lando/service-lando registration", () => {
     await expect(
       plan({
         name: "go-bad",
-        services: { [ServiceName.make("web")]: { type: "go:1.21" } },
+        services: { [ServiceName.make("web")]: { type: "go:1.23" } },
       }),
     ).rejects.toMatchObject({
       _tag: "LandofileValidationError",
@@ -661,7 +697,7 @@ describe("@lando/service-lando registration", () => {
         expect.objectContaining({
           path: ["services", "web", "type"],
           message: expect.stringMatching(
-            /Unsupported service type go:1\.21.*Supported alternatives:.*go:1\.22.*go:1\.23/,
+            /Service web requests unsupported version 1\.23 of service type go.*Supported versions: 1\.26, 1\.27/,
           ),
         }),
       ],
@@ -862,7 +898,7 @@ describe("@lando/service-lando registration", () => {
 
     const servicesToCheck: Record<ServiceName, ServiceConfig> = {
       [ServiceName.make("node-svc")]: { type: "node:22" },
-      [ServiceName.make("go-svc")]: { type: "go:1.22" },
+      [ServiceName.make("go-svc")]: { type: "go:1.26" },
       [ServiceName.make("dotnet-svc")]: { type: "dotnet:9.0" },
     };
 

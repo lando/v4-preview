@@ -9,7 +9,7 @@ tags: [docs, redis, service, cache]
 
 To add Redis to an existing app and connect a service to it in one command, run [`lando create redis --add`](../../../templates/redis/README.mdx). This page covers the service itself.
 
-Add `type: redis` under `services` in `.lando.yml`. Lando pulls `redis:7` and listens on `6379`. The default command enables append-only persistence (`redis-server --appendonly yes`) so cached data survives a restart:
+Add `type: redis` under `services` in `.lando.yml`. Lando pulls `redis:8` and listens on `6379`. The default command enables append-only persistence (`redis-server --appendonly yes`) so cached data survives a restart:
 
 ```yaml
 name: redis-demo
@@ -147,7 +147,7 @@ lando redis-cli ping
 
 ## Pin a version
 
-Set `image:` when `redis:7` isn't the version you want:
+Use `type: redis:7` to stay on Redis 7 or `type: redis:8` to pin the default. Set `image:` if you need a different tag or base image:
 
 ```yaml
 services:

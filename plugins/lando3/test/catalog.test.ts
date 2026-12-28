@@ -27,20 +27,32 @@ const cases: ReadonlyArray<readonly [string, CatalogResolution]> = [
   [
     "go",
     {
-      _tag: "unsupported-version",
+      _tag: "resolved",
       id: "go",
-      version: "",
-      supported: ["1.22", "1.23"],
+      version: "1.26",
+      v4Type: "go:1.26",
       lando3Default: "1.26",
     },
   ],
   [
     "python",
-    { _tag: "unsupported-version", id: "python", version: "", supported: ["3.12"], lando3Default: "3.7" },
+    {
+      _tag: "unsupported-version",
+      id: "python",
+      version: "",
+      supported: ["3.11", "3.12", "3.13", "3.14", "3.15"],
+      lando3Default: "3.7",
+    },
   ],
   [
     "ruby",
-    { _tag: "unsupported-version", id: "ruby", version: "", supported: ["3.3"], lando3Default: "2.7" },
+    {
+      _tag: "unsupported-version",
+      id: "ruby",
+      version: "",
+      supported: ["3.3", "3.4", "4.0", "4.1"],
+      lando3Default: "2.7",
+    },
   ],
   ["php:8.2.10", { _tag: "resolved", id: "php", version: "8.2", v4Type: "php:8.2", narrowedFrom: "8.2.10" }],
   [

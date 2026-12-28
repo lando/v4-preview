@@ -525,7 +525,7 @@ describe("application listener authority", () => {
     ["ruby:3.3", undefined, "Ruby", ["PORT"]],
     ["ruby:3.3", "rails", "Rails", ["PORT"]],
     ["ruby:3.3", "sinatra", "Sinatra", ["PORT"]],
-    ["go:1.23", undefined, "Go", ["PORT"]],
+    ["go:1.27", undefined, "Go", ["PORT"]],
     ["dotnet:8.0", undefined, "ASP.NET Core", ["ASPNETCORE_HTTP_PORTS"]],
   ] as const) {
     for (const [authorship, process] of [

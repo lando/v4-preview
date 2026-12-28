@@ -29,7 +29,7 @@ test.each([
   ["node:22", "PORT", 8081],
   ["python:3.12", "PORT", 8081],
   ["ruby:3.3", "PORT", 8081],
-  ["go:1.22", "PORT", 8081],
+  ["go:1.26", "PORT", 8081],
   ["dotnet:8.0", "ASPNETCORE_HTTP_PORTS", 8081],
   ["elasticsearch:8", "http.port", 9201],
   ["opensearch:2", "http.port", 9201],

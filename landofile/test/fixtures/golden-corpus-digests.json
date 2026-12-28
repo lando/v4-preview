@@ -713,7 +713,7 @@
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
-      "digest": "be870e4ab9d45ca0b5590008610fe755ec30d40a70dc4f72a81a0183e039a7ab"
+      "digest": "5e291631bbc6456337afce026bee384c1ade5d8400ce551a780ec990eefe0ceb"
     },
     {
       "fixture": "docs/guides/corporate-network-trust/fixtures/ca-opt-out",
@@ -1195,7 +1195,7 @@
     },
     {
       "fixture": "docs/guides/go/fixtures/go-demo",
-      "digest": "c8c3ca1678dc5a74395dc63caf54151328793516b9ad7808555f77d4934e29eb"
+      "digest": "ac02f65a1284f17c1aec37d2b4d0470b4f2b4c757c6b08867813dada25494fbc"
     },
     {
       "fixture": "docs/guides/gpg-agent/fixtures/forward",
@@ -1290,7 +1290,7 @@
     },
     {
       "fixture": "docs/guides/laravel-vite/fixtures/laravel-vite",
-      "digest": "3befe42db05f22f5d43b018e3bf2bd330db5c449fa6de8a43302cace3e5bc681"
+      "digest": "e7c48f19ac7a1fbcd381702f8411a298bac6c117197ac0846264ece929cf23b5"
     },
     {
       "fixture": "docs/guides/list-and-info/fixtures/scratch-info-web",
@@ -1813,7 +1813,7 @@
     },
     {
       "fixture": "docs/guides/php-ffmpeg-worker/fixtures/ffmpeg-demo",
-      "digest": "9e79a379d258e7625669d997634dd9d64f25018d812a0555148eca648832e152"
+      "digest": "dc99369692b321fc5ca87a54f49dca452ddf40634e8e21f4996bd0bcf1610411"
     },
     {
       "fixture": "docs/guides/php-security-updates/fixtures/php-patch-demo",
@@ -2319,7 +2319,7 @@
     },
     {
       "fixture": "docs/guides/ssh/fixtures/login-path",
-      "digest": "d1a7b609c8d7d79ebafd63e2a257573a87ae74a011e381a3a4dc9629d9fdb090"
+      "digest": "03d4383241ba64e55319491e9a1ee1ada4d27656d45fa1ba76bed06c989919df"
     },
     {
       "fixture": "docs/guides/static/fixtures/static-caddy-demo",
@@ -2351,7 +2351,7 @@
     },
     {
       "fixture": "docs/guides/symfony-messenger/fixtures/symfony-messenger",
-      "digest": "2caa805001c986093d2791ecc32637d47520e0d0e295c40f109ea84778eba8bd"
+      "digest": "d2018c7bdf66c1b394b465b3c88a84e0defd423343d0ed321206f1350f3c232b"
     },
     {
       "fixture": "docs/guides/task-events/fixtures/bracket-starts-target",

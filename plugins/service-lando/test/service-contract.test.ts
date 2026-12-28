@@ -7,9 +7,14 @@ import { adminer6ServiceType, adminerServiceType } from "../src/services/adminer
 import { apacheServiceType } from "../src/services/apache.ts";
 import { composeServiceType } from "../src/services/compose.ts";
 import { desktopServiceType } from "../src/services/desktop.ts";
-import { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "../src/services/dotnet.ts";
+import {
+  dotnet80ServiceType,
+  dotnet90ServiceType,
+  dotnetServiceType,
+  makeDotnetServiceType,
+} from "../src/services/dotnet.ts";
 import { elasticsearch8ServiceType, elasticsearchServiceType } from "../src/services/elasticsearch.ts";
-import { go122ServiceType, go123ServiceType } from "../src/services/go.ts";
+import { go126ServiceType, go127ServiceType, goServiceType } from "../src/services/go.ts";
 import { landoServiceType } from "../src/services/lando.ts";
 import { localstackServiceType } from "../src/services/localstack.ts";
 import { mailhogServiceType } from "../src/services/mailhog.ts";
@@ -41,10 +46,10 @@ import {
   phpmyadminServiceType,
 } from "../src/services/phpmyadmin.ts";
 import { postgresServiceType } from "../src/services/postgres.ts";
-import { python312ServiceType } from "../src/services/python.ts";
+import { SUPPORTED_PYTHON_VERSIONS, makePythonServiceType } from "../src/services/python.ts";
 import { rabbitmq3ServiceType, rabbitmq4ServiceType, rabbitmqServiceType } from "../src/services/rabbitmq.ts";
 import { redisServiceType } from "../src/services/redis.ts";
-import { ruby33ServiceType } from "../src/services/ruby.ts";
+import { SUPPORTED_RUBY_VERSIONS, makeRubyServiceType } from "../src/services/ruby.ts";
 import { solr9ServiceType, solrServiceType } from "../src/services/solr.ts";
 import { staticCaddyServiceType, staticNginxServiceType } from "../src/services/static.ts";
 import {
@@ -74,10 +79,13 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   { serviceType: dotnetServiceType, landofileService: { type: "dotnet" } },
   { serviceType: dotnet80ServiceType, landofileService: { type: "dotnet:8.0" } },
   { serviceType: dotnet90ServiceType, landofileService: { type: "dotnet:9.0" } },
+  { serviceType: makeDotnetServiceType("10.0"), landofileService: { type: "dotnet:10.0" } },
+  { serviceType: makeDotnetServiceType("11.0"), landofileService: { type: "dotnet:11.0" } },
   { serviceType: elasticsearchServiceType, landofileService: { type: "elasticsearch" } },
   { serviceType: elasticsearch8ServiceType, landofileService: { type: "elasticsearch:8" } },
-  { serviceType: go122ServiceType, landofileService: { type: "go:1.22" } },
-  { serviceType: go123ServiceType, landofileService: { type: "go:1.23" } },
+  { serviceType: goServiceType, landofileService: { type: "go" } },
+  { serviceType: go126ServiceType, landofileService: { type: "go:1.26" } },
+  { serviceType: go127ServiceType, landofileService: { type: "go:1.27" } },
   {
     serviceType: landoServiceType,
     landofileService: { type: "lando", image: "debian:12.11-slim" },
@@ -116,12 +124,18 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   { serviceType: php85ServiceType, landofileService: { type: "php:8.5" } },
   { serviceType: php86ServiceType, landofileService: { type: "php:8.6" } },
   { serviceType: postgresServiceType, landofileService: { type: "postgres" } },
-  { serviceType: python312ServiceType, landofileService: { type: "python:3.12" } },
+  ...SUPPORTED_PYTHON_VERSIONS.map((version) => ({
+    serviceType: makePythonServiceType(version),
+    landofileService: { type: `python:${version}` },
+  })),
   { serviceType: rabbitmqServiceType, landofileService: { type: "rabbitmq" } },
   { serviceType: rabbitmq3ServiceType, landofileService: { type: "rabbitmq:3" } },
   { serviceType: rabbitmq4ServiceType, landofileService: { type: "rabbitmq:4" } },
   { serviceType: redisServiceType, landofileService: { type: "redis" } },
-  { serviceType: ruby33ServiceType, landofileService: { type: "ruby:3.3" } },
+  ...SUPPORTED_RUBY_VERSIONS.map((version) => ({
+    serviceType: makeRubyServiceType(version),
+    landofileService: { type: `ruby:${version}` },
+  })),
   { serviceType: solrServiceType, landofileService: { type: "solr" } },
   { serviceType: solr9ServiceType, landofileService: { type: "solr:9" } },
   { serviceType: staticNginxServiceType, landofileService: { type: "static:nginx" } },
@@ -203,12 +217,15 @@ describe("service catalog per-type checklist × composition contract suite", () 
       "compose",
       "desktop",
       "dotnet",
+      "dotnet:10.0",
+      "dotnet:11.0",
       "dotnet:8.0",
       "dotnet:9.0",
       "elasticsearch",
       "elasticsearch:8",
-      "go:1.22",
-      "go:1.23",
+      "go",
+      "go:1.26",
+      "go:1.27",
       "lando",
       "localstack",
       "mailhog",
@@ -238,12 +255,19 @@ describe("service catalog per-type checklist × composition contract suite", () 
       "phpmyadmin:5",
       "phpmyadmin:latest",
       "postgres",
+      "python:3.11",
       "python:3.12",
+      "python:3.13",
+      "python:3.14",
+      "python:3.15",
       "rabbitmq",
       "rabbitmq:3",
       "rabbitmq:4",
       "redis",
       "ruby:3.3",
+      "ruby:3.4",
+      "ruby:4.0",
+      "ruby:4.1",
       "solr",
       "solr:9",
       "static",

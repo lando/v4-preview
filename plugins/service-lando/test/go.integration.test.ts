@@ -54,14 +54,14 @@ func main() {
 
 const GO_MOD_SRC = `module lando.local/gotest
 
-go 1.22
+go 1.26
 `;
 
 const goServicePlan = (appRoot: AbsolutePath, hostPort: number): ServicePlan =>
   makeServicePlanFixture({
-    type: "go:1.22",
+    type: "go:1.26",
     provider: providerId,
-    artifact: { kind: "ref", ref: "golang:1.22" },
+    artifact: { kind: "ref", ref: "golang:1.26" },
     command: ["go", "run", "/app/main.go"],
     environment: { GOFLAGS: "-mod=mod" },
     mounts: [
@@ -156,7 +156,7 @@ describe("go service type — live integration: minimal Go HTTP server + lando g
         // Verify `lando go version` runs through the tooling path on the live provider.
         const landofile = Schema.decodeUnknownSync(LandofileShape)({
           name: slug,
-          services: { web: { type: "go:1.22" } },
+          services: { web: { type: "go:1.26" } },
           tooling: { go: { service: "web", cmd: "go" } },
         });
 
@@ -188,7 +188,7 @@ describe("go service type — live integration: minimal Go HTTP server + lando g
         expect(result.tool).toBe("go");
         expect(result.service).toBe("web");
         expect(result.exitCode).toBe(0);
-        expect(result.stdout).toMatch(/go version go1\.22/u);
+        expect(result.stdout).toMatch(/go version go1\.26/u);
         await Effect.runPromise(
           bringDown(plan, { api, volumes: true }).pipe(Effect.provide(makeTestStateStore().layer)),
         );

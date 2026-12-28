@@ -4,7 +4,7 @@ import { Schema } from "effect";
 import { makeLanguageRuntime } from "./_language-runtime.ts";
 import type { ListenerContract } from "./_port-helpers.ts";
 
-export const SUPPORTED_GO_VERSIONS = ["1.22", "1.23"] as const;
+export const SUPPORTED_GO_VERSIONS = ["1.26", "1.27"] as const;
 const GO_ARTIFACTS = Object.fromEntries(
   SUPPORTED_GO_VERSIONS.map((version) => [version, `golang:${version}`]),
 );
@@ -54,5 +54,7 @@ const runtime = makeLanguageRuntime({
 
 export const goServiceFeature: ServiceFeatureDefinition = runtime.serviceFeature;
 const makeGoServiceType = runtime.makeServiceType;
-export const go122ServiceType: ServiceType = makeGoServiceType("1.22");
-export const go123ServiceType: ServiceType = makeGoServiceType("1.23");
+const [previous, current] = SUPPORTED_GO_VERSIONS;
+export const go126ServiceType: ServiceType = makeGoServiceType(previous);
+export const go127ServiceType: ServiceType = makeGoServiceType(current);
+export const goServiceType: ServiceType = makeGoServiceType(current, "go");

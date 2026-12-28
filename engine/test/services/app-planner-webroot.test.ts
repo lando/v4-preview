@@ -31,7 +31,7 @@ test.each([
   { type: "ruby:3.3", framework: "rails", appMount: false, webroot: "public" },
   { type: "ruby:3.3", framework: "rails", appMount: false, webroot: "/srv/public" },
   { type: "python:3.12", webroot: "public" },
-  { type: "go:1.22", webroot: "/srv/public" },
+  { type: "go:1.26", webroot: "/srv/public" },
   { type: "mysql:8.0", webroot: "public" },
 ] satisfies readonly (typeof ServiceConfig.Encoded)[])(
   "rejects unsupported explicit webroot %j",

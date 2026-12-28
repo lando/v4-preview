@@ -5,7 +5,7 @@ export { composeServiceType } from "./compose.ts";
 export { desktopServiceType } from "./desktop.ts";
 export { dotnet80ServiceType, dotnet90ServiceType, dotnetServiceType } from "./dotnet.ts";
 export { elasticsearch8ServiceType, elasticsearchServiceType } from "./elasticsearch.ts";
-export { go122ServiceType, go123ServiceType } from "./go.ts";
+export { go126ServiceType, go127ServiceType, goServiceType } from "./go.ts";
 export { landoServiceType } from "./lando.ts";
 export { localstackServiceType } from "./localstack.ts";
 export { mailhogServiceType } from "./mailhog.ts";

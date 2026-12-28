@@ -29,6 +29,7 @@ const PHP = [
   "service-lando.php:apache-default-site", // Apache vhost serving the webroot
   "service-lando.apache:ssl-ports", // HTTPS listener ports
 ] as const;
+const PYTHON = ["service-lando.python:uv"] as const; // hash-pinned uv toolchain
 
 /**
  * Only these types may build a derived image at default config. Budget the steps
@@ -43,7 +44,11 @@ const DEFAULT_IMAGE_BUILD_BUDGET: Readonly<Record<string, ReadonlyArray<string>>
   "php:8.4": PHP,
   "php:8.5": PHP,
   "php:8.6": PHP,
-  "python:3.12": ["service-lando.python:uv"], // pinned uv toolchain
+  "python:3.11": PYTHON,
+  "python:3.12": PYTHON,
+  "python:3.13": PYTHON,
+  "python:3.14": PYTHON,
+  "python:3.15": PYTHON,
 };
 
 // The default managed `lando` provider on Linux maps the project user with a user

@@ -62,8 +62,8 @@ const expectRejectsToThrow = async (promise: Promise<unknown>, pattern: RegExp):
 };
 
 describe("ruby ServiceType — supported versions and frameworks", () => {
-  test("exposes 3.3 as the supported ruby version", () => {
-    expect([...SUPPORTED_RUBY_VERSIONS]).toEqual(["3.3"]);
+  test("exposes the supported Ruby versions", () => {
+    expect([...SUPPORTED_RUBY_VERSIONS]).toEqual(["3.3", "3.4", "4.0", "4.1"]);
   });
 
   test("exposes rails, sinatra, none as the supported frameworks", () => {
