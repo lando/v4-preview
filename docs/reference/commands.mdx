@@ -119,7 +119,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for get/set/unset/describe. |
+| `key` | Key selector for get/set/unset/describe. |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`) |
 | `value` | Value for set. |
 
@@ -129,6 +129,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
 | `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
@@ -197,6 +198,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
 ## `lando app:config:translate`
@@ -231,6 +233,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 
 ## `lando app:config:validate`
 
@@ -697,8 +700,14 @@ Flags:
 
 ## `lando app:trust`
 
-Approve host access for the current project in place of its earlier approvals, or revoke it.
+Approve or revoke host access for this project, or list all approved project roots.
 
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `action` | List saved projects (list) or remove this project's approvals (revoke). Omit to approve. |
 
 Flags:
 
@@ -1222,7 +1231,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for get/set/unset/describe. |
+| `key` | Key selector for view/get/set/unset/describe, or telemetry action (status or off). |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`, `telemetry`, `translate`) |
 | `value` | Value for set. |
 
@@ -1794,6 +1803,13 @@ Flags:
 List or revoke saved template source approvals.
 
 Aliases: `lando templates:trust`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `action` | List saved approvals (list, the default) or remove one (revoke). |
+| `receipt` | Receipt ID or unique 8+ character hex prefix to revoke. |
 
 Flags:
 

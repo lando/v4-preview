@@ -267,6 +267,7 @@ type BuiltInEventCommandTarget = {
 type PluginEventCommandTarget = {
   readonly kind: "plugin";
   readonly spec: ResolvedPluginCommandSpec;
+  readonly pluginName: string;
 };
 
 type ToolingEventCommandTarget = {
@@ -380,7 +381,7 @@ const lookupEventCommandTarget = (
           () => Context.getOrUndefined(runtimeContext, PathsService)?.roots.userCacheRoot,
         ),
       ),
-      Effect.map((spec): EventCommandTarget => ({ kind: "plugin", spec })),
+      Effect.map((spec): EventCommandTarget => ({ kind: "plugin", spec, pluginName: candidate.pluginName })),
     );
   const toolingName = isToolingTarget(command) ? command.slice(4) : undefined;
   const task = toolingName === undefined || owner !== "tooling" ? undefined : tooling?.[toolingName];

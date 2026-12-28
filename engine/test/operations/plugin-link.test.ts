@@ -190,3 +190,39 @@ test("install refuses a linked claim without replacing its record", async () => 
   ).rejects.toMatchObject({ code: "PLUGIN_LINK_CONFLICT" });
   expect((await readInstalledPluginRegistry(pluginsRoot))[pluginName]?.linkedPath).toBe(linkedPath);
 });
+
+test("link migrates a pre-upgrade legacy state-only directory without blocking or altering bytes", async () => {
+  const legacyDir = entryPath();
+  await mkdir(join(legacyDir, "sessions"), { recursive: true });
+  const payload = JSON.stringify({ version: 1, data: { kept: true } });
+  await writeFile(join(legacyDir, "sessions", "record.json"), payload);
+
+  const result = await applyPluginLink(input());
+  expect(result.registryEntry).toBe(legacyDir);
+  expect((await lstat(legacyDir)).isSymbolicLink()).toBe(true);
+  expect(await readlink(legacyDir)).toBe(linkedPath);
+  expect(await readFile(join(root, "plugin-state", pluginName, "sessions", "record.json"), "utf8")).toBe(
+    payload,
+  );
+
+  // Relinking and unlinking preserve the separated plugin state directory.
+  const replacement = join(root, "replacement");
+  await mkdir(replacement);
+  await applyPluginLink({ ...input(), linkedPath: replacement });
+  await revertPluginLink({ pluginsRoot, name: pluginName });
+  expect(await readFile(join(root, "plugin-state", pluginName, "sessions", "record.json"), "utf8")).toBe(
+    payload,
+  );
+});
+
+test("link still refuses an installed package or unrelated non-state directory at the symlink path", async () => {
+  await mkdir(entryPath(), { recursive: true });
+  await writeFile(join(entryPath(), "package.json"), JSON.stringify({ name: pluginName, version: "1.0.0" }));
+  await expect(applyPluginLink(input())).rejects.toMatchObject({ code: "PLUGIN_LINK_CONFLICT" });
+
+  await rm(entryPath(), { recursive: true, force: true });
+  await mkdir(entryPath(), { recursive: true });
+  await writeFile(join(entryPath(), "notes.txt"), "keep me");
+  await expect(applyPluginLink(input())).rejects.toMatchObject({ code: "PLUGIN_LINK_CONFLICT" });
+  expect(await readFile(join(entryPath(), "notes.txt"), "utf8")).toBe("keep me");
+});

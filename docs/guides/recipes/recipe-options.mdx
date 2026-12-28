@@ -141,7 +141,13 @@ Lando doesn't check options for a recipe that came from Git, npm, or a directory
 
 ## Keep an option on your machine only
 
-`.lando.yml` is shared with your team. To change an option only for yourself, put it in `.lando.local.yml` beside it. List only the options you change. This turns on the Drupal recipe's test setup for you alone:
+`.lando.yml` is shared with your team. To change an option only for yourself, add `--local`. This turns on the Drupal recipe's test setup for you alone:
+
+```sh
+lando app:config:set recipe.options.testing true --local
+```
+
+Lando saves the option in `.lando.local.yml` beside `.lando.yml`, creating the file when it's missing. The file lists only the options you change:
 
 ```yaml fixture="local-settings/testing.yml"
 recipe:
@@ -149,9 +155,19 @@ recipe:
     testing: true
 ```
 
-Restart to apply it. Keep `.lando.local.yml` out of Git; [`lando app:config:lint`](../landofile/config-lint.mdx) warns when it isn't ignored.
+Restart to apply it. Keep `.lando.local.yml` out of Git; the command warns when Git tracks the file or doesn't ignore it, and so does [`lando app:config:lint`](../landofile/config-lint.mdx). [Write to `.lando.local.yml`](../landofile/your-landofile.mdx#write-to-landolocalyml) covers the flag.
 
-  <Scenario id="local-option" render={false} reason="A local option changes the resolved app and leaves the shared file alone">
+  <Scenario id="local-option-command" render={false} reason="--local saves one option of an initialized recipe in the local file and leaves the shared file alone">
+    <Step name="turn-on-testing-with-the-command">
+      <Run command="lando init . --recipe drupal --name=local-option-command --yes" />
+      <Run command="lando app:config:set recipe.options.testing true --local" />
+      <Verify file=".lando.local.yml" expect={{ regex: "^recipe:\\n  options:\\n    testing: true\\n$" }} />
+      <Verify file=".lando.yml" expect={{ regex: "testing: false # true or false\\n" }} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("phpunit"))]'`} expect={{ stdout: "[[\"appserver\",\"chrome\",\"database\"],true]\n" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-option" render={false} reason="A local file that exists before init changes the resolved app and leaves the shared file alone">
     <Step name="turn-on-testing-locally">
       <UseFixture name="local-settings" />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("testing.yml"))'`} />

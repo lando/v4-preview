@@ -7,7 +7,8 @@ import { makeAppDiscoveryResolver } from "@lando/landofile/traversal-policy";
 import { type ColdConfigSnapshot, acquireColdConfig } from "@lando/paths";
 import { CommandInputValidationError, ToolingInputError } from "@lando/sdk/errors";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
-import { Effect, Layer, Result } from "effect";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Context, Effect, Exit, Layer, Result, Scope } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
@@ -890,7 +891,16 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
   };
   let context = supplied;
   const state: InvocationState = {};
+  const accessScope = supplied.privateFileAccess === undefined ? Effect.runSync(Scope.make()) : undefined;
   try {
+    const privateFileAccess =
+      supplied.privateFileAccess ??
+      (accessScope === undefined
+        ? undefined
+        : Context.get(
+            await Effect.runPromise(Layer.buildWithScope(PrivateFileAccessService.layer, accessScope)),
+            PrivateFileAccessService,
+          ));
     const entryConfig = options.hostProxy === undefined ? options.entryConfig : undefined;
     const env = { ...supplied.env };
     const { coldConfig } = acquireColdConfig({ env, coldConfig: entryConfig });
@@ -898,6 +908,7 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       ...supplied,
       env,
       coldConfig,
+      ...(privateFileAccess === undefined ? {} : { privateFileAccess }),
     };
     if (options.hostProxy !== undefined) {
       context = { ...context, cwd: await hostProxyCallCwd(options.hostProxy) };
@@ -925,5 +936,9 @@ const runCliInvocation = async (options: RunCliOptions): Promise<void> => {
       failureOutput: state.failureOutput,
       selections: state.selections,
     });
+  } finally {
+    if (accessScope !== undefined) {
+      await Effect.runPromise(Scope.close(accessScope, Exit.void));
+    }
   }
 };

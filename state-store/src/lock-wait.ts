@@ -8,6 +8,8 @@ import { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.t
 const DEFAULT_OPERATION_TIMEOUT_MS = 120_000;
 const BRIEF_TIMEOUT_MS = 2_000;
 const MAX_TIMEOUT_MS = 600_000;
+/** Cap total excluded permission-setup wait to one Windows PowerShell cold-start window + margin. */
+const MAX_EXCLUDED_SETUP_NS = 65_000_000_000n;
 const LOCK_TIMEOUT_ENV = "LANDO_LOCK_TIMEOUT_MS";
 const validBudget = (value: number) => Number.isInteger(value) && value >= 0 && value <= MAX_TIMEOUT_MS;
 
@@ -60,6 +62,16 @@ type WaitTarget = {
   readonly subject: LockWaitEvent["subject"];
 };
 
+export type LockWaitPhase = "in-process-gate" | "kernel-lock";
+
+export interface LockWaitDiagnostics {
+  readonly waitingFor?: LockWaitPhase;
+  readonly gateWaitMs?: number;
+  readonly excludedSetupMs?: number;
+  readonly enforceMs?: number;
+  readonly verifyMs?: number;
+}
+
 const describeLockWait = (target: WaitTarget, record: AdvisoryLockRecord | null, now: number): string => {
   const holder = waitHolder(record, now);
   return formatLockWaitPhrase({
@@ -67,6 +79,30 @@ const describeLockWait = (target: WaitTarget, record: AdvisoryLockRecord | null,
     subject: target.subject,
     ...(holder === undefined ? {} : { holder }),
   });
+};
+
+const formatWaitDiagnostics = (
+  record: AdvisoryLockRecord | null,
+  diagnostics?: LockWaitDiagnostics,
+): string => {
+  if (diagnostics === undefined) return "";
+  const parts: string[] = [];
+  if (record === null && diagnostics.waitingFor === "in-process-gate") {
+    parts.push("waiting at in-process gate");
+  }
+  if (diagnostics.gateWaitMs !== undefined && diagnostics.gateWaitMs >= 1) {
+    parts.push(`gate ${formatWaitDuration(diagnostics.gateWaitMs)}`);
+  }
+  if (diagnostics.excludedSetupMs !== undefined && diagnostics.excludedSetupMs >= 1) {
+    parts.push(`permission setup ${formatWaitDuration(diagnostics.excludedSetupMs)} excluded`);
+  }
+  if (diagnostics.enforceMs !== undefined && diagnostics.enforceMs >= 1) {
+    parts.push(`enforce ${formatWaitDuration(diagnostics.enforceMs)}`);
+  }
+  if (diagnostics.verifyMs !== undefined && diagnostics.verifyMs >= 1) {
+    parts.push(`verify ${formatWaitDuration(diagnostics.verifyMs)}`);
+  }
+  return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
 };
 
 const timeoutRemediation = (target: WaitTarget, record: AdvisoryLockRecord | null): string => {
@@ -84,6 +120,7 @@ export const lockTimeout = (
   target: WaitTarget,
   record: AdvisoryLockRecord | null,
   now: number,
+  diagnostics?: LockWaitDiagnostics,
 ): StateStoreError => {
   return new StateStoreError({
     path: target.path,
@@ -93,21 +130,43 @@ export const lockTimeout = (
     ...holderDetails(record, now),
     reason: "lock",
     lockFailure: "timeout",
-    message: `${target.timeoutMs > 0 ? `Gave up after ${formatWaitDuration(target.timeoutMs)} waiting` : "Did not wait"} for ${describeLockWait(target, record, now)}.`,
+    message: `${target.timeoutMs > 0 ? `Gave up after ${formatWaitDuration(target.timeoutMs)} waiting` : "Did not wait"} for ${describeLockWait(target, record, now)}${formatWaitDiagnostics(record, diagnostics)}.`,
     remediation: timeoutRemediation(target, record),
   });
 };
 
-export const makeLockWait = Effect.fnUntraced(function* (target: WaitTarget, deadline: bigint) {
+export const makeLockWait = Effect.fnUntraced(function* (target: WaitTarget, initialDeadline: bigint) {
   const events = yield* Effect.serviceOption(EventService);
+  let deadline = initialDeadline;
   let firstContention: bigint | undefined;
   let notices = 0;
+  let gateWaitNs = 0n;
+  let excludedSetupNs = 0n;
+  let enforceNs = 0n;
+  let verifyNs = 0n;
   const remainingMs = (until: bigint, now: bigint) => Number(until - now) / 1_000_000;
   const noticeDue = (): bigint | undefined => {
     if (firstContention === undefined || Option.isNone(events)) return undefined;
     const offset =
       notices === 0 ? FIRST_NOTICE_NS : SECOND_NOTICE_NS + BigInt(notices - 1) * REPEAT_NOTICE_NS;
     return firstContention + offset;
+  };
+  const excludeSetup = (durationNs: bigint) => {
+    if (durationNs <= 0n || target.timeoutMs <= 0) return;
+    const budgetLeft = MAX_EXCLUDED_SETUP_NS - excludedSetupNs;
+    if (budgetLeft <= 0n) return;
+    const applied = durationNs < budgetLeft ? durationNs : budgetLeft;
+    deadline += applied;
+    if (firstContention !== undefined) firstContention += applied;
+    excludedSetupNs += applied;
+  };
+  const remainingSetupBudgetMs = () =>
+    Math.max(0, Number(MAX_EXCLUDED_SETUP_NS - excludedSetupNs) / 1_000_000);
+  const recordPhase = (phase: "gate" | "enforce" | "verify", durationNs: bigint) => {
+    if (durationNs <= 0n) return;
+    if (phase === "gate") gateWaitNs += durationNs;
+    else if (phase === "enforce") enforceNs += durationNs;
+    else verifyNs += durationNs;
   };
   const onContention = Effect.fnUntraced(function* () {
     const now = yield* Clock.monotonicTimeNanos;
@@ -131,14 +190,29 @@ export const makeLockWait = Effect.fnUntraced(function* (target: WaitTarget, dea
   });
 
   return {
+    excludeSetup,
+    remainingSetupBudgetMs,
+    recordPhase,
     onContention,
     remaining: Effect.map(Clock.monotonicTimeNanos, (now) => remainingMs(deadline, now)),
     untilNextWake: Effect.map(Clock.monotonicTimeNanos, (now) => {
       const due = noticeDue();
       return remainingMs(due !== undefined && due < deadline ? due : deadline, now);
     }),
-    timeout: Effect.fnUntraced(function* () {
-      return yield* lockTimeout(target, peekAdvisoryLockRecord(target.path), yield* Clock.currentTimeMillis);
+    timeout: Effect.fnUntraced(function* (waitingFor?: LockWaitPhase) {
+      const diagnostics: LockWaitDiagnostics = {
+        ...(waitingFor === undefined ? {} : { waitingFor }),
+        ...(gateWaitNs > 0n ? { gateWaitMs: Number(gateWaitNs) / 1_000_000 } : {}),
+        ...(excludedSetupNs > 0n ? { excludedSetupMs: Number(excludedSetupNs) / 1_000_000 } : {}),
+        ...(enforceNs > 0n ? { enforceMs: Number(enforceNs) / 1_000_000 } : {}),
+        ...(verifyNs > 0n ? { verifyMs: Number(verifyNs) / 1_000_000 } : {}),
+      };
+      return yield* lockTimeout(
+        target,
+        peekAdvisoryLockRecord(target.path),
+        yield* Clock.currentTimeMillis,
+        diagnostics,
+      );
     }),
   };
 });

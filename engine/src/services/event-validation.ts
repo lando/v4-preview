@@ -20,8 +20,24 @@ export const timeoutEventError = (event: string): EventError =>
       "Increase the event wait timeout, or fix whatever should emit the expected event before timing out.",
   });
 
+// The embedded Bun runner publishes redacted observations to renderer queues.
+// Keep them outside the SDK union, which also defines selectable plugin hooks.
+const bunSelfFields = {
+  timestamp: Schema.DateTimeUtcFromString,
+  verb: Schema.String,
+  callerSubsystem: Schema.String,
+  argv: Schema.Array(Schema.String),
+  cwd: Schema.String,
+  mode: Schema.Literal("embedded"),
+};
+
 export const DeliverableEventSchema: Schema.Codec<LandoEvent | typeof LandoEventSchema.Encoded> =
-  Schema.Union([Schema.toEncoded(LandoEventSchema), Schema.toType(LandoEventSchema)]);
+  Schema.Union([
+    Schema.toEncoded(LandoEventSchema),
+    Schema.toType(LandoEventSchema),
+    Schema.TaggedStruct("pre-bun-self-exec", bunSelfFields),
+    Schema.TaggedStruct("post-bun-self-exec", { ...bunSelfFields, exitCode: Schema.Int }),
+  ]);
 
 export const readEventName = (event: LandoEvent): Effect.Effect<string, EventError> =>
   Effect.try({

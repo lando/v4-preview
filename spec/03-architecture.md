@@ -98,6 +98,7 @@ All services are consumed through their tags inside Effect. Core-provided does n
 | `EventService` | Typed lifecycle pub/sub, waiting, and bounded history (§11) |
 | `CacheService` | Atomic ephemeral cache operations (§12) |
 | `StateStore` | Durable, atomic, versioned, schema-validated, lockable state (§12.7); host/test-overridable, never plugin-replaceable |
+| `PluginState` | Invocation-bound `PluginStateStore` for plugin commands, pre-namespaced to `plugin-state/<plugin-id>/` under user data (§8.3, §9.8, §12.7.3); never plugin-replaceable |
 | `VolumeReceipts` | Engine-provided port through which providers retire exact volume creation receipts under the delete lock (§5.3, §6.15); providers consume it; not plugin-replaceable |
 | `ManagedFileService` | Canonical guarded working-tree writes (§10.13); host/test-overridable, never plugin-replaceable |
 | `CodeSync` | Host-`git` application-code fetch, fast-forward, and branch switch for remote sync and init acquisition (§10.12.1); host/test-overridable, never plugin-replaceable |
@@ -352,5 +353,6 @@ Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooli
 - Subscriber errors at `post-*` log at warn and do not abort unless the manifest sets `abortOnError: true`.
 - A dry run of `app:start`, `app:restart`, or `app:rebuild` (§6.15) MUST NOT publish `cli-*` events: a subscriber would take them for the real command.
 - Subscriber errors at `cli-*` log at debug and MUST NOT change exit status.
+- When an event service is available, a failed `pre-bun-self-exec` MUST prevent the spawn. A blocking `post-bun-self-exec` failure after a successful staged plugin build or test stops the next phase. A completion observation MUST NOT mask a primary failure, a nonzero child exit or an already committed publication.
 
 ---

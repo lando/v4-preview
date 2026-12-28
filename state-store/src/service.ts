@@ -6,15 +6,15 @@ import {
   PathsService,
   type StateBucket,
   type StateBucketSpec,
-  type StateLockOptions,
+  StateLockOptions,
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Schema, Scope } from "effect";
 
 import { writeFileAtomicScoped } from "./atomic.ts";
 import { type StateBucketBackend, buildStateBucket } from "./bucket.ts";
-import { withAdvisoryLockUsing } from "./lock.ts";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt, withAdvisoryLockUsing } from "./lock.ts";
 import { resolveStatePath } from "./paths.ts";
 import { type PrivateFileAccess, PrivateFileAccessService } from "./private-file-access.ts";
 import { validateBucketSpec } from "./spec.ts";
@@ -27,6 +27,16 @@ const ioError = (operation: string, path: string, cause: unknown): StateStoreErr
     path,
     cause,
     remediation: `Check permissions and free space on state path ${path}, then retry.`,
+  });
+
+const invalidLockOptionsError = (operation: string, path?: string): StateStoreError =>
+  new StateStoreError({
+    reason: "lock",
+    lockFailure: "invalid",
+    operation,
+    ...(path === undefined ? {} : { path }),
+    remediation:
+      "Use a finite lock wait from 0 to 600000 milliseconds and, if setting a mode, use exclusive or shared.",
   });
 
 const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucketBackend => ({
@@ -85,7 +95,7 @@ export const makeStateStore = (
   return StateStore.of({
     open: Effect.fn("StateStore.open")(
       <A, I>(spec: StateBucketSpec<A, I>): Effect.Effect<StateBucket<A>, StateStoreError> =>
-        resolveStatePath(spec.root, spec.namespace, spec.key, "open", roots).pipe(
+        resolveStatePath(spec.root, spec.namespace, spec.key, "open", roots, "bucket").pipe(
           Effect.tap(() => validateBucketSpec(spec)),
           Effect.flatMap((resolved) =>
             Effect.map(resolveStateWriter(options), (writer) =>
@@ -95,15 +105,22 @@ export const makeStateStore = (
         ),
     ),
     withLock: Effect.fn("StateStore.withLock")(
-      <A, E, R>(key: string, body: Effect.Effect<A, E, R>, lockOptions?: StateLockOptions) =>
-        resolveStatePath("userData", "operation-locks", key, "withLock", roots).pipe(
+      <A, E, R>(key: string, body: Effect.Effect<A, E, R>, lockOptions?: StateLockOptions) => {
+        if (lockOptions !== undefined && !Schema.is(StateLockOptions)(lockOptions)) {
+          return Effect.fail(invalidLockOptionsError("withLock"));
+        }
+        return resolveStatePath("userData", "operation-locks", key, "withLock", roots, "lock").pipe(
           Effect.flatMap((resolved) =>
-            withAdvisoryLockUsing(options.privateFileAccess)(resolved.file, "withLock", body, {
-              resource: key,
-              ...lockOptions,
-            }),
+            Effect.scopedWith((scope) =>
+              acquireAdvisoryLockAt(`${resolved.file}${ADVISORY_LOCK_SUFFIX}`, "withLock", {
+                privateFileAccess: options.privateFileAccess,
+                resource: key,
+                ...lockOptions,
+              }).pipe(Effect.provideService(Scope.Scope, scope), Effect.andThen(body)),
+            ),
           ),
-        ),
+        );
+      },
     ),
   });
 };

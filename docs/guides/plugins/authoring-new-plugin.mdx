@@ -993,10 +993,102 @@ A few rules keep warnings useful to scripts:
   counts the rest in a single `LANDO_WARNINGS_OMITTED` warning, which takes one
   of those 100 entries.
 
+### Store state and coordinate concurrent runs
+
+Commands that persist plugin metadata or guard shared resources across processes
+read `PluginState` from `@lando/sdk/services`. Lando scopes `PluginState` to
+`<userDataRoot>/plugin-state/<plugin-id>/` (separate from installed and linked
+plugin packages under `<userDataRoot>/plugins/`), isolating its buckets and locks
+from core Lando state, from other plugins, and from linked source checkouts.
+
+`PluginState` exposes two methods:
+
+- `open(spec)` opens a schema-validated, versioned persistent bucket for
+  reading, writing, mutating, or applying declared state transitions.
+- `withLock(key, body, options?)` runs `body` while holding an OS kernel
+  advisory lock (`flock` on Unix, `LockFileEx` on Windows) on `key`.
+
+```ts
+import { PluginState } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+
+const RecordSchema = Schema.Struct({
+  updatedAt: Schema.String,
+});
+
+export const spec = {
+  id: "cache:status",
+  namespace: "cache",
+  bootstrap: "minimal",
+  resultSchema: Schema.NullOr(RecordSchema),
+  run: Effect.fn("Cache.status")(function* () {
+    const state = yield* PluginState;
+    const bucket = yield* state.open({
+      key: "metadata.json",
+      schema: RecordSchema,
+      version: 1,
+      lock: "advisory",
+    });
+    return yield* state.withLock(
+      "workspace-default",
+      bucket.get,
+      { mode: "shared", timeoutMs: 0 },
+    );
+  }),
+};
+```
+
+`withLock` acquires an exclusive lock by default. Pass `mode: "shared"` when
+concurrent read or status commands can run together while blocking writers. Any
+active shared reader blocks an exclusive writer, and an exclusive writer blocks
+both readers and other writers on the same key.
+
+Choose a wait budget that fits the operation:
+
+| Option | Behavior |
+| --- | --- |
+| `timeoutMs: 0` | Nonblocking attempt. Fails immediately with `StateStoreError` (`reason: "lock"`) when another holder owns a conflicting lock. |
+| `wait: "brief"` | Short default wait for quick metadata updates. |
+| `wait: "operation"` | Longer wait budget for commands that serialize heavier work. |
+| `timeoutMs: <ms>` | Explicit wait budget in milliseconds, up to `600000`. |
+
+Unbounded waits and unknown lock modes fail with `StateStoreError`
+(`reason: "lock"`, `lockFailure: "invalid"`) before Lando touches the lock
+directory.
+
+Because `withLock` uses kernel locks, canceling a command or terminating its
+process releases the lock automatically. Do not store a durable `"busy"` flag in
+a bucket as a substitute for holding a lock. `withLock` keeps its sentinels
+under `locks/` separate from root-level buckets; keep bucket mutations
+(`update`, `mutate`, `transition`) short and avoid opening buckets under
+`namespace: "locks"`, so metadata reads and transitions never stall behind a
+long-running `withLock` operation.
+
+A few rules apply across every invocation surface:
+
+- Set `bootstrap: "minimal"` or higher (such as `"app"`) on any command that
+  uses `PluginState`. Commands declaring `bootstrap: "none"` (or invoked without
+  `StateStore` or `PathsService`) fail closed with `StateStoreError`
+  (`reason: "io"`) across CLI, MCP, and event steps.
+- Lando binds `PluginState` per plugin across CLI commands, MCP tool calls, and
+  Landofile event steps. Nested event steps never inherit an outer plugin's
+  `PluginState`: each plugin step receives its own store, and built-in commands
+  receive none.
+- Lock keys, bucket keys, and bucket namespaces must stay inside the plugin's
+  state directory. Empty keys, `.`, `..`, traversal segments, `.lck`-suffixed
+  bucket keys, over-budget filenames, symlinks escaping the state root, and NUL
+  bytes fail with `StateStoreError` (`reason: "path"`).
+
 ## Verify
 
 Check the generated service, the local authoring kit, and the full authoring loop
 before you start replacing the example.
+
+If your integration provides an event service, an error from `pre-bun-self-exec`
+stops Lando before it starts Bun. A blocking `post-bun-self-exec` error can stop
+a successful build before Lando replaces `dist`, or stop publication after the
+tests pass. Check the event service before retrying. A notification failure
+after a registry publish cannot undo that publish.
 
 <Guide>
   <Scenario id="scaffold-bare" render>

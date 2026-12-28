@@ -757,7 +757,21 @@ test("warns once about a different producer digest without erasing established t
   ]);
   expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
   expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
-    expect.objectContaining({ sourceId: "app:.lando.local.yml", span: expect.any(Object) }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config"],
+      span: expect.any(Object),
+    }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "php"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 1, column: 10 }) }),
+      compatibility: expect.objectContaining({
+        service: "appserver",
+        phpVersion: "8.4",
+        missing: expect.arrayContaining(["soap"]),
+      }),
+    }),
   ]);
 });
 

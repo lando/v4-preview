@@ -1,20 +1,22 @@
 import { basename, dirname, resolve } from "node:path";
-import type { StateStoreError } from "@lando/sdk/errors";
+import { isPathWithin } from "@lando/paths";
+import { StateStoreError } from "@lando/sdk/errors";
 import { type AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import {
   type LandoRoots,
   type StateBucket,
   type StateBucketSpec,
-  type StateLockOptions,
+  StateLockOptions,
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { Clock, DateTime, Deferred, Effect, Layer, Option } from "effect";
+import { Clock, DateTime, Effect, Layer, Option, Schema } from "effect";
 
 import { type StateBucketBackend, buildStateBucket } from "./bucket.ts";
-import { lockTimeout, lockWaitBudget } from "./lock.ts";
-import { makeLockGate } from "./lock-gate.ts";
+import { ADVISORY_LOCK_SUFFIX, lockTimeout, lockWaitBudget } from "./lock.ts";
+import { makeObservedLockGate } from "./lock-gate.ts";
 import { makeLockReentryGuard } from "./lock-reentry.ts";
+import { StatePathEscape, validateStatePathSegments } from "./path-resolution.ts";
 import { resolveStatePath } from "./paths.ts";
 import { validateBucketSpec } from "./spec.ts";
 import { requireExclusiveVolumeLock, withPhysicalVolumeLock } from "./volume-lock.ts";
@@ -31,16 +33,16 @@ const toBytes = (bytes: Uint8Array | string): Uint8Array =>
 // The same FIFO, writer-preferring gate production uses in-process, one per store.
 const makeMemoryLocks = () => {
   const enter = makeLockReentryGuard();
-  const gate = makeLockGate();
+  const gate = makeObservedLockGate();
   return <A, E, R>(file: string, body: Effect.Effect<A, E, R>, options: StateLockOptions = {}) =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* enter(file);
         const timeoutMs = lockWaitBudget(options);
-        const pending = yield* gate(file, options.mode ?? "exclusive");
-        if (pending !== undefined) {
-          const granted = yield* Deferred.await(pending).pipe(Effect.timeoutOption(timeoutMs));
-          if (Option.isNone(granted))
+        const ticket = yield* gate.enqueue(file, options.mode ?? "exclusive");
+        if (!ticket.granted) {
+          const event = yield* gate.awaitNext(file, ticket, "grant-only", timeoutMs);
+          if (Option.isNone(event))
             return yield* Effect.fail(
               lockTimeout(
                 {
@@ -53,6 +55,7 @@ const makeMemoryLocks = () => {
                 },
                 null,
                 yield* Clock.currentTimeMillis,
+                { waitingFor: "in-process-gate" },
               ),
             );
         }
@@ -83,7 +86,7 @@ const makeMemoryBucketBackend = (
       files.delete(file);
       files.set(`${file}.corrupt-${now}`, new Uint8Array(bytes));
     }),
-  withLock: (file, _operation, body) => withInMemoryAdvisoryLock(file, body),
+  withLock: (file, _operation, body) => withInMemoryAdvisoryLock(`${file}${ADVISORY_LOCK_SUFFIX}`, body),
 });
 
 const makeInMemoryStateStore = (
@@ -94,7 +97,7 @@ const makeInMemoryStateStore = (
   return StateStore.of({
     open: Effect.fn("StateStore.open")(
       <A, I>(spec: StateBucketSpec<A, I>): Effect.Effect<StateBucket<A>, StateStoreError> =>
-        resolveStatePath(spec.root, spec.namespace, spec.key, "open", options.roots).pipe(
+        resolveStatePath(spec.root, spec.namespace, spec.key, "open", options.roots, "bucket").pipe(
           Effect.tap(() => validateBucketSpec(spec)),
           Effect.flatMap((resolved) =>
             Effect.map(resolveStateWriter(options), (writer) =>
@@ -109,8 +112,48 @@ const makeInMemoryStateStore = (
         ),
     ),
     withLock: Effect.fn("StateStore.withLock")(
-      <A, E, R>(key: string, body: Effect.Effect<A, E, R>, options?: StateLockOptions) =>
-        withInMemoryAdvisoryLock(`operation-locks/${key}`, body, { resource: key, ...options }),
+      <A, E, R>(key: string, body: Effect.Effect<A, E, R>, lockOptions?: StateLockOptions) => {
+        if (lockOptions !== undefined && !Schema.is(StateLockOptions)(lockOptions)) {
+          return Effect.fail(
+            new StateStoreError({
+              reason: "lock",
+              lockFailure: "invalid",
+              operation: "withLock",
+              remediation:
+                "Use a finite lock wait from 0 to 600000 milliseconds and, if setting a mode, use exclusive or shared.",
+            }),
+          );
+        }
+        const baseDir = resolve(options.roots?.userDataRoot ?? "memory");
+        let lockFile: string;
+        try {
+          const segments = validateStatePathSegments(baseDir, "operation-locks", key, "lock");
+          const locksDir = resolve(baseDir, "operation-locks");
+          const target = resolve(baseDir, ...segments);
+          if (target === locksDir || !isPathWithin(locksDir, target)) {
+            throw new StatePathEscape(target);
+          }
+          lockFile = `${target}${ADVISORY_LOCK_SUFFIX}`;
+        } catch (cause) {
+          const detail = cause instanceof StatePathEscape ? cause.detail : undefined;
+          return Effect.fail(
+            new StateStoreError({
+              reason: "path",
+              operation: "withLock",
+              path: cause instanceof StatePathEscape ? cause.path : baseDir,
+              ...(detail === undefined ? {} : { message: detail }),
+              remediation:
+                detail === undefined
+                  ? "State paths must stay inside the resolved state root."
+                  : `${detail} Use a shorter single-segment key inside the resolved state root.`,
+            }),
+          );
+        }
+        return withInMemoryAdvisoryLock(lockFile, body, {
+          resource: key,
+          ...lockOptions,
+        });
+      },
     ),
   });
 };

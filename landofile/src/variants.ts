@@ -22,7 +22,7 @@ import { forbiddenVariantKey, valueAtPath } from "./validation-suggestions.ts";
 export const definesService = (raw: unknown): boolean => {
   const service = isLandofileOverride(raw) ? raw.value : raw;
   if (!isPlainRecord(service)) return false;
-  if (service.type !== undefined || service.image !== undefined) return true;
+  if (service.type !== undefined || service.image !== undefined || service.from !== undefined) return true;
   const build = isLandofileOverride(service.build) ? service.build.value : service.build;
   if (build === undefined) return false;
   if (isPlainRecord(build) && build.context !== undefined) return true;

@@ -25,6 +25,10 @@ const diagnosticGoldenErrors = [
     ownerDataRoot: "/home/me/.lando-other",
     resource: "container",
     suggested: "shop-feature",
+    recovery: {
+      kind: "rename",
+      rename: { kind: "manual", file: ".lando.local.yml", line: "name: shop-feature" },
+    },
     remediation:
       "Give this app its own name: add this line to .lando.local.yml, then run `lando start` again.\nname: shop-feature",
   }),

@@ -30,7 +30,6 @@ const serverDatabase = {
 
 // SQLite is a file, so the database dependency comes with the server databases.
 const { depends_on: _, ...appserver } = phpAppserver();
-const redisClient = { ...phpRedisClient, dotenv: { values: { REDIS_HOST: "cache" } } } as const;
 
 export const source = {
   id: "laravel",
@@ -87,11 +86,9 @@ export const source = {
       config: {
         services: {
           worker: {
-            type: "php:{{ recipe.php }}",
-            via: "cli",
+            from: "appserver",
             command: "php artisan queue:work",
             restart: "unless-stopped",
-            dotenv: { seed: ".env.example", values: { DB_CONNECTION: "sqlite" } },
           },
         },
       },
@@ -131,16 +128,13 @@ export const source = {
       },
     },
     {
-      when: '{{ and(recipe.worker, ne(recipe.database, "sqlite")) }}',
-      config: { services: { worker: serverDatabase } },
-    },
-    {
       when: "{{ recipe.redis }}",
-      config: { services: { appserver: redisClient, cache: { type: "redis" } } },
-    },
-    {
-      when: "{{ and(recipe.worker, recipe.redis) }}",
-      config: { services: { worker: redisClient } },
+      config: {
+        services: {
+          appserver: { ...phpRedisClient, dotenv: { values: { REDIS_HOST: "cache" } } },
+          cache: { type: "redis" },
+        },
+      },
     },
   ],
   messages: [

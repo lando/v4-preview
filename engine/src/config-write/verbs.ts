@@ -13,7 +13,7 @@ import {
   resolveDocumentEffect as resolve,
   validateWrite,
 } from "./document.ts";
-import { prepareConfigEdit, replacementSuggestion } from "./prepare-edit";
+import { prepareConfigEdit } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import {
   type ConfigMasking,
@@ -24,6 +24,7 @@ import {
 } from "./selector.ts";
 import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
+import { replacementSuggestion } from "./write-advice.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
 import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
@@ -44,6 +45,14 @@ export { runEditVerb } from "./edit.ts";
 
 type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
 
+interface WriteSelection<D, A> {
+  readonly key: string;
+  readonly dryRun: boolean;
+  readonly selectTarget?: typeof variantTarget;
+  readonly checkPath?: WritePathPolicy;
+  readonly project?: (decoded: D, path: ValidationIssuePath) => A;
+}
+
 export const runSetVerb = Effect.fnUntraced(function* <
   D extends Result.Result<unknown, readonly ValidationIssue[]>,
   ERead,
@@ -51,17 +60,15 @@ export const runSetVerb = Effect.fnUntraced(function* <
   EAfter = never,
   R = never,
   EParse = never,
+  A = never,
 >(
-  input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
-    readonly key: string;
-    readonly selectTarget?: typeof variantTarget;
-    readonly checkPath?: WritePathPolicy;
-    readonly raw: string;
-    readonly checkedValue?: unknown;
-    readonly type?: ValueType | undefined;
-    readonly dryRun: boolean;
-    readonly masking?: ConfigMasking;
-  },
+  input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> &
+    WriteSelection<D, A> & {
+      readonly raw: string;
+      readonly checkedValue?: unknown;
+      readonly type?: ValueType | undefined;
+      readonly masking?: ConfigMasking;
+    },
 ) {
   const parsedPath = parseConfigPath(input.key, input.file, "set");
   const refusal = Result.isSuccess(parsedPath) ? writePathRefusal([parsedPath.success], input) : undefined;
@@ -93,7 +100,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           located.failure.reason === "anchor-or-alias" &&
           located.failure.suggestion
         ) {
-          alias = { ...located.failure, suggestion: located.failure.suggestion(input.configCommand) };
+          alias = { ...located.failure, suggestion: located.failure.suggestion(input) };
           continue;
         }
       }
@@ -135,6 +142,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
           dryRun: input.dryRun,
+          ...(input.project && { projection: input.project(evaluated.decoded, path) }),
           ...(remainingIssues.length > 0 ? { remainingIssues } : {}),
         });
       }
@@ -167,7 +175,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const trial = path && (yield* captureCommandWarnings(Effect.result(setPath(path, true))));
   const suggestion =
     path && trial && Result.isSuccess(trial.value) && Result.isSuccess(trial.value.success)
-      ? replacementSuggestion(input.configCommand, path, input.type ?? "infer")
+      ? replacementSuggestion(input, path, input.type ?? "infer")
       : result.failure.suggestion;
   return yield* Effect.fail(
     writeValidationErrorFromIssues({
@@ -191,14 +199,8 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
   EAfter = never,
   R = never,
   EParse = never,
->(
-  input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & {
-    readonly key: string;
-    readonly selectTarget?: typeof variantTarget;
-    readonly checkPath?: WritePathPolicy;
-    readonly dryRun: boolean;
-  },
-) {
+  A = never,
+>(input: ConfigDocument<D, ERead, EWrite, EAfter, R, EParse> & WriteSelection<D, A>) {
   const parsedPath = parseConfigPath(input.key, input.file);
   const refusal = Result.isSuccess(parsedPath) ? writePathRefusal([parsedPath.success], input) : undefined;
   if (refusal !== undefined) return yield* Effect.fail(refusal);
@@ -275,6 +277,7 @@ export const runUnsetVerb = Effect.fnUntraced(function* <
     changed: mutation.changed,
     affectedPaths: mutation.paths.map(formatValidationIssuePath),
     dryRun: input.dryRun,
+    ...(input.project && path && { projection: input.project(evaluated.decoded, path) }),
     ...(remainingIssues.length > 0 ? { remainingIssues } : {}),
   };
 });

@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { chmod, stat } from "node:fs/promises";
+import { chmod, mkdir, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -76,6 +76,21 @@ services:
       expect(JSON.parse(lint.stdout)).toEqual([]);
     }
   });
+
+const localApp = "name: shop\nservices:\n  web:\n    type: node:22\n";
+
+/** Runs one JSON command in `cwd` and returns its envelope. */
+const json = Effect.fnUntraced(function* (
+  context: Parameters<GuideCase["run"]>[0],
+  exitCode: number,
+  command: string,
+  options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
+) {
+  // The format flag leads, so a command that ends in `-- <value>` keeps its value.
+  const result = yield* context.runCli(`lando --format=json ${command}`, options);
+  expect(result.exitCode, result.stdout + result.stderr).toBe(exitCode);
+  return JSON.parse(result.stdout);
+});
 
 export const cases: readonly GuideCase[] = [
   {
@@ -402,6 +417,183 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "local-layer-writes",
+    reason: "set and unset with --local change only .lando.local.yml, and Git advice follows a real change",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = (name: string) => Bun.file(join(context.testDir, name));
+        const write = (name: string, text: string) => Effect.promise(() => Bun.write(file(name), text));
+        const read = (name: string) => Effect.promise(() => file(name).text());
+        const app = Effect.map(json(context, 0, "app:config"), ({ result }) => result.app);
+        yield* write(".lando.yml", localApp);
+
+        // Nothing to remove is not a reason to create the file.
+        const inherited = {
+          kind: "inherited",
+          layer: "canonical",
+          file: join(context.testDir, ".lando.yml"),
+        };
+        expect((yield* json(context, 0, "app:config unset name --local")).result).toMatchObject({
+          changed: false,
+          effective: inherited,
+        });
+        expect(yield* Effect.promise(() => file(".lando.local.yml").exists())).toBe(false);
+
+        yield* json(context, 0, "app:config set name shop-feature --local");
+        expect(yield* read(".lando.local.yml")).toBe("name: shop-feature\n");
+        expect(yield* app).toBe("shop-feature");
+
+        // `local` without its dashes is an extra argument, not a reason to unset the committed name.
+        yield* json(context, 2, "app:config unset name local");
+        yield* json(context, 2, "app:config unset name --type string --local");
+        yield* json(context, 2, "app:config set name test --source raw --local");
+        yield* json(context, 2, "app:config unset name --path name --local");
+        expect(yield* read(".lando.yml")).toBe(localApp);
+        expect(yield* read(".lando.local.yml")).toBe("name: shop-feature\n");
+
+        const rest = "# this checkout only\nservices:\n  web:\n    port: 3000 # keep\n";
+        yield* write(".lando.local.yml", `${rest}name: shop-feature\n`);
+        yield* json(context, 0, "app:config:set name shop-hotfix --local");
+        expect(yield* read(".lando.local.yml")).toBe(`${rest}name: shop-hotfix\n`);
+
+        // A user layer above the local one still decides the value.
+        yield* write(
+          ".lando.user.yml",
+          "name: mine\nservices:\n  web:\n    environment:\n      API_TOKEN: user-private\n",
+        );
+        const user = { file: join(context.testDir, ".lando.user.yml"), layer: "user" };
+        const shadowed = { ...user, kind: "shadowed" };
+        const preview = "app:config:set services.web.environment.API_TOKEN local-private --local --dry-run";
+        const masked = yield* json(context, 0, preview);
+        expect(masked.result).toMatchObject({
+          changed: true,
+          dryRun: true,
+          value: "[redacted]",
+          effective: shadowed,
+        });
+        const text = yield* context.runCli(`lando ${preview} --renderer=plain`);
+        expect(text.exitCode, text.stderr).toBe(0);
+        expect(text.stdout).toContain(".lando.user.yml");
+        expect(`${text.stdout}${text.stderr}${JSON.stringify(masked)}`).not.toMatch(
+          /user-private|local-private/u,
+        );
+        expect(yield* read(".lando.local.yml")).toBe(`${rest}name: shop-hotfix\n`);
+
+        for (const changed of [true, false]) {
+          expect((yield* json(context, 0, "app:config set name shop-feature --local")).result).toMatchObject({
+            changed,
+            effective: shadowed,
+          });
+        }
+        expect((yield* json(context, 0, "app:config unset name --local --dry-run")).result).toMatchObject({
+          changed: true,
+          effective: { ...user, kind: "still-present" },
+        });
+        const unset = yield* context.runCli("lando app:config unset name --local --dry-run --renderer=plain");
+        expect(unset.exitCode, unset.stderr).toBe(0);
+        expect(unset.stdout).toContain(".lando.user.yml");
+        expect(unset.stdout).not.toContain("mine");
+        expect(yield* read(".lando.local.yml")).toBe(`${rest}name: shop-feature\n`);
+        expect(yield* app).toBe("mine");
+        yield* write(".lando.user.yml", "name: !reset\n");
+        const reset = yield* json(context, 0, "app:config set name shop-reset --local --dry-run");
+        expect(reset.result.effective).toEqual({ ...user, kind: "reset" });
+        yield* Effect.promise(() => rm(join(context.testDir, ".lando.user.yml")));
+
+        expect((yield* json(context, 0, "app:config:unset name --local")).result).toMatchObject({
+          changed: true,
+          effective: inherited,
+        });
+        expect(yield* read(".lando.local.yml")).toBe(rest);
+        expect(yield* app).toBe("shop");
+
+        // A typo is refused rather than read as a value, and a dash-leading value follows `--`.
+        yield* json(context, 2, "app:config set name shop-typo --locla");
+        expect(yield* read(".lando.local.yml")).toBe(rest);
+        yield* json(context, 0, "app:config set --local x-option -- -1");
+        expect(yield* read(".lando.local.yml")).toContain('x-option: "-1"\n');
+        expect((yield* json(context, 0, "app:config unset x-option --local")).result.effective).toEqual({
+          kind: "absent",
+        });
+        expect(yield* read(".lando.yml")).toBe(localApp);
+
+        const env = {
+          GIT_CONFIG_GLOBAL: join(context.testDir, "empty-config"),
+          GIT_CONFIG_NOSYSTEM: "1",
+          XDG_CONFIG_HOME: context.testDir,
+        };
+        const init = Bun.spawnSync(["git", "init", "-q"], {
+          cwd: context.testDir,
+          env: { PATH: process.env.PATH, ...env },
+        });
+        expect(init.exitCode).toBe(0);
+        const gitAdvice = Effect.fnUntraced(function* (name: string) {
+          const { warnings } = yield* json(context, 0, `app:config set name ${name} --local`, { env });
+          return warnings
+            .filter(({ code }: { code: string }) => code === "LANDO_CONFIG_LINT_FINDINGS")
+            .flatMap(({ issues }: { issues: readonly { reason?: string }[] }) => issues)
+            .map(({ reason }: { reason?: string }) => reason);
+        });
+        expect(yield* gitAdvice("shop-feature")).toEqual(["local-file-not-ignored"]);
+        expect(yield* gitAdvice("shop-feature")).toEqual([]);
+        yield* write(".gitignore", ".lando.local.yml\n");
+        expect(yield* gitAdvice("shop-hotfix")).toEqual([]);
+      }),
+  },
+  {
+    id: "local-layer-refusals",
+    reason: "--local never writes a file Lando cannot edit safely, and only set and unset take it",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        // Lando does not trust approvals stored inside the project, where the scenario keeps its data.
+        const cwd = join(context.testDir, "project");
+        const path = (name: string) => join(cwd, name);
+        const write = (name: string, text: string) => Effect.promise(() => Bun.write(path(name), text));
+        const read = (name: string) => Effect.promise(() => Bun.file(path(name)).text());
+        const unwritable = Effect.fnUntraced(function* (command: string) {
+          expect((yield* json(context, 1, command, { cwd })).error._tag).toBe("NotImplementedError");
+        });
+        yield* Effect.promise(() => mkdir(cwd));
+        yield* write(".lando.yml", localApp);
+
+        yield* write(".lando.local.ts", "export default {};\n");
+        yield* json(context, 0, "app:trust", { cwd });
+        yield* unwritable("app:config set name shop-feature --local");
+        expect(yield* Effect.promise(() => Bun.file(path(".lando.local.yml")).exists())).toBe(false);
+        yield* Effect.promise(() => rm(path(".lando.local.ts")));
+
+        const templated = "template: mustache\nname: shop-feature\n";
+        yield* write(".lando.local.yml", templated);
+        for (const command of ["set name shop-hotfix", "unset name"])
+          yield* unwritable(`app:config ${command} --local`);
+        expect(yield* read(".lando.local.yml")).toBe(templated);
+
+        yield* Effect.promise(() => rm(path(".lando.local.yml")));
+        yield* write("elsewhere.yml", "name: shop-feature\n");
+        yield* Effect.promise(() => symlink(path("elsewhere.yml"), path(".lando.local.yml")));
+        for (const command of ["app:config set name shop-hotfix", "app:config:unset name"])
+          yield* unwritable(`${command} --local`);
+        expect(yield* read("elsewhere.yml")).toBe("name: shop-feature\n");
+
+        yield* Effect.promise(() => rm(path(".lando.local.yml")));
+        yield* write(".lando.local.yml", "name: shop-feature\n");
+        // Every other verb, and the config that isn't an app's, treats the flag as a usage error.
+        for (const command of [
+          "app:config get name --local",
+          "app:config edit --local --editor true",
+          "config set router.httpPort 8080 --local",
+          "global:config set name shop-feature --local",
+        ])
+          yield* json(context, 2, command, { cwd });
+        expect(yield* read(".lando.local.yml")).toBe("name: shop-feature\n");
+        expect(yield* read(".lando.yml")).toBe(localApp);
+      }),
+  },
+  {
     id: "tagged-variant-get",
     reason: "An indexed read sees the authored field below a replacement tag.",
     tags: ["landofile"],
@@ -656,6 +848,9 @@ variants:
           image: nginx:stable
           environment:
             - API_TOKEN=inactive-example-value
+        worker:
+          from: web
+          command: bin/jobs
   - config:
       services:
         web:
@@ -675,12 +870,22 @@ variants:
           result: { key: selected, affectedPaths: [selected] },
           warnings: [{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector: selected } }],
         });
+        const worker = yield* context.runCli(
+          "lando app:config set services.worker.command bin/queue --format=json",
+          { env: { TRY_NGINX: "0" } },
+        );
+        expect(worker.exitCode, worker.stdout).toBe(0);
+        expect(JSON.parse(worker.stdout)).toMatchObject({
+          result: { key: "variants[0].config.services.worker.command" },
+          warnings: [{ code: "LANDO_CONFIG_VARIANT_TARGET" }],
+        });
         for (const TRY_NGINX of ["0", "1"]) {
           const read = yield* context.runCli("lando app:config --format=json", { env: { TRY_NGINX } });
           expect(read.exitCode, read.stdout).toBe(0);
           const { landofile } = JSON.parse(read.stdout).result;
           expect(landofile).not.toHaveProperty("variants");
           expect(landofile.services.edge?.image).toBe(TRY_NGINX === "1" ? "nginx:mainline" : undefined);
+          expect(landofile.services.worker?.command).toBe(TRY_NGINX === "1" ? "bin/queue" : undefined);
         }
         for (const command of [
           "lando app:config --source raw",

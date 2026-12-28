@@ -563,7 +563,10 @@ test("default reviewed index admits only pinned files and preserves source prece
     assert.equal(changed.error.reason, "consent-required", JSON.stringify(changed.error));
     await assert.rejects(access(join(root, "picker-approved")), { code: "ENOENT" });
     responseText = document;
-    assert.equal((await run(0, "templates:trust", "--revoke", receipts[0].id)).result.revoked, true);
+    assert.equal(
+      (await run(0, "templates:trust", "revoke", receipts[0].id.slice(0, 8))).result.revoked,
+      true,
+    );
 
     const runWithReceiptFault = (
       destination: string,

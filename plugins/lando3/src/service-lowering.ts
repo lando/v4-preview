@@ -48,6 +48,7 @@ export interface LoweredServices {
   readonly prefixes: ReadonlyArray<LoweredServicePrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly expectations: ReadonlyArray<ConfigTranslateExpectation>;
+  readonly convertedServices: ReadonlyMap<string, V4Wire>;
 }
 
 const decodeServiceKey = Schema.decodeUnknownResult(LandofileAuthoringFragment);
@@ -79,10 +80,12 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
+  let convertedServices: ReadonlyMap<string, V4Wire> = new Map();
+  const finalView = folded.at(-1);
   // Views accumulate, and a later file can add the task an event brackets or the service a route names,
   // so only the last view decides.
   let unmatched: ConfigTranslateDiagnostic[] = [];
-  const complete = mergedToPlain(folded.at(-1)?.merged);
+  const complete = mergedToPlain(finalView?.merged);
   const finalServices =
     hasPlainObjectPrototype(complete) && hasPlainObjectPrototype(complete.services) ? complete.services : {};
   for (const view of folded) {
@@ -207,6 +210,8 @@ export const lowerServiceViews = (
         mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
       });
     }
+    if (view === finalView && serviceFacts.php?.phpExtensions !== undefined)
+      convertedServices = new Map(services);
     const converted = [...(inherited?.services ?? []), ...services];
     const lowered = routesByConvertedName(proxy.routes, converted, report);
     const routes = bindPortlessRouteDefaults(lowered, services, report, {
@@ -245,5 +250,6 @@ export const lowerServiceViews = (
     prefixes,
     diagnostics: dedupeDiagnostics([...diagnostics, ...unmatched]),
     expectations: [...expectations.values()],
+    convertedServices,
   };
 };

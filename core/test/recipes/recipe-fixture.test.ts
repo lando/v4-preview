@@ -39,10 +39,11 @@ const Rendered = Schema.Struct({
     appserver: Schema.Struct({
       environment: Schema.Record(Schema.String, Schema.String),
       uploadDirs: Schema.Array(Schema.String),
+      depends_on: Schema.Record(Schema.String, Schema.Struct({ condition: Schema.String })),
     }),
     worker: Schema.Struct({
+      from: Schema.String,
       command: Schema.String,
-      depends_on: Schema.Record(Schema.String, Schema.Struct({ condition: Schema.String })),
     }),
   }),
   tooling: Schema.Record(Schema.String, Schema.Unknown),
@@ -68,11 +69,11 @@ overlay:
         APP_URL: "{{ services.appserver.url }}"
       uploadDirs:
         - public
-    worker:
-      command: !override php artisan queue:listen
       depends_on: !override
         database:
           condition: service_healthy
+    worker:
+      command: !override php artisan queue:listen
     node:
       endpoints: !reset
       port: 5173
@@ -92,8 +93,8 @@ overlay:
       APP_URL: "{{ services.appserver.url }}",
       DB_PASSWORD: "{{ services.database.creds.password }}",
     });
-    expect(rendered.services.worker.command).toBe("php artisan queue:listen");
-    expect(rendered.services.worker.depends_on).toEqual({ database: { condition: "service_healthy" } });
+    expect(rendered.services.worker).toEqual({ from: "appserver", command: "php artisan queue:listen" });
+    expect(rendered.services.appserver.depends_on).toEqual({ database: { condition: "service_healthy" } });
     expect(Object.keys(rendered.tooling)).toEqual(expect.arrayContaining(["artisan", "create-project"]));
     expect(node.endpoints).toBeUndefined();
     expect(node.port).toBe(5173);

@@ -307,7 +307,7 @@ const suggestionForLeaf = (
 ): string | undefined => {
   const path = issue.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
   const repair = reasonSuggestion(issue, path, parsed);
-  if (repair !== undefined) return repair;
+  if (repair !== undefined || issue.kind === "key-name") return repair ?? issue.suggestion;
   const formatted = formatValidationIssuePath(path);
   const key = issue.path.at(-1);
   switch (issue._tag) {

@@ -21,11 +21,13 @@ import {
   publishIfUnchanged,
   readConfigSnapshotBytes,
 } from "./publish.ts";
+import { writeConfigCommand } from "./write-advice.ts";
 
 interface ConfigStoreFields<ERead, EWrite, RRead> {
   readonly file: string;
   /** The command family users run, for example `lando app:config`. */
   readonly command: string;
+  readonly local?: boolean;
   readonly commandId: string;
   readonly label: string;
   /** Checks that must hold before every read and again before publishing. */
@@ -68,9 +70,14 @@ export interface ConfigWriteAttempt<ERead, EWrite, RRead> {
 
 const SET_ATTEMPTS = 3;
 
+const storeCommand = (
+  store: Pick<ConfigStoreFields<unknown, unknown, unknown>, "command" | "local">,
+  verb: WriteVerb,
+) => writeConfigCommand({ configCommand: store.command, local: store.local === true }, verb);
+
 const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
   new NotImplementedError({
-    message: `\`${store.command} ${verb}\` does not write through the symbolic link at ${store.file}.`,
+    message: `\`${storeCommand(store, verb)}\` does not write through the symbolic link at ${store.file}.`,
     commandId: store.commandId,
     remediation: `Edit the file the link points to directly, or replace the link at ${store.file} with a regular file.`,
   });
@@ -78,9 +85,17 @@ const symlinkRefusal = (store: ConfigStore<unknown, unknown, unknown, unknown, u
 const conflict = (store: ConfigStore<unknown, unknown, unknown, unknown, unknown>, verb: WriteVerb) =>
   new ConfigWriteConflictError({
     file: store.file,
-    message: `The ${store.label} kept changing during \`${store.command} ${verb}\`.`,
-    remediation: `Retry \`${store.command} ${verb}\` once nothing else is writing ${store.file}.`,
+    message: `The ${store.label} kept changing during \`${storeCommand(store, verb)}\`.`,
+    remediation: `Retry \`${storeCommand(store, verb)}\` once nothing else is writing ${store.file}.`,
   });
+
+const readConfigTarget = async (file: string): Promise<ConfigSnapshot | "link"> => {
+  const entry = await lstat(file).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT")) return undefined;
+    throw cause;
+  });
+  return entry?.isSymbolicLink() === true ? "link" : readConfigSnapshotBytes(file);
+};
 
 const readStore = <ERead, EWrite, ELock, RRead, RLock>(
   store: ConfigStore<ERead, EWrite, ELock, RRead, RLock>,
@@ -89,14 +104,7 @@ const readStore = <ERead, EWrite, ELock, RRead, RLock>(
   store.ready.pipe(
     Effect.andThen(
       Effect.tryPromise({
-        try: async (): Promise<ConfigSnapshot | "link"> => {
-          const entry = await lstat(store.file).catch((cause: unknown) => {
-            if (isErrnoCode(cause, "ENOENT")) return undefined;
-            throw cause;
-          });
-          if (entry?.isSymbolicLink() === true) return "link";
-          return readConfigSnapshotBytes(store.file);
-        },
+        try: () => readConfigTarget(store.file),
         catch: store.readFailure,
       }),
     ),
@@ -126,6 +134,7 @@ const attemptFor = <ERead, EWrite, ELock, RRead, RLock>(
       file,
       content,
       snapshot,
+      readSnapshot: readConfigTarget,
       stale: () => conflict(store, verb),
       writeFailure: (cause) => ({ cause }),
     });
