@@ -59,6 +59,7 @@ switch (command) {
     if (args[0] !== "--shell=powershell") process.exit(64);
     const dir = readFileSync(process.env.FIXTURE_INSTALLED_DIR, "utf8").replaceAll("'", "''");
     console.log("$env:PATH = '" + dir + ";' + $env:PATH");
+    console.log(process.env.FIXTURE_SHELLENV ?? "");
     break;
   }
   case "setup": process.exit(Number(process.env.FIXTURE_SETUP_STATUS));
@@ -230,6 +231,50 @@ switch (command) {
         expect(result.exitCode, result.stderr).toBe(71);
         expect((await fixture.calls()).map(([, command]) => command)).toEqual([...commands]);
         expect(await fixture.leftovers()).toEqual([]);
+      });
+    },
+    25_000,
+  );
+
+  // Shell activation runs inside the installer, so this holds the real download open like a virus scan does.
+  const holdDownload = "$global:held = [IO.File]::OpenRead($binary)";
+
+  test("retries while Windows still holds the download open", async () => {
+    await withInstallerFixture(async (fixture) => {
+      await stageMirror(fixture);
+      await fixture.render();
+
+      const result = await runPowerShell(
+        "function Start-Sleep { $global:held.Dispose() }; & $env:FIXTURE_INSTALLER",
+        fixture,
+        { FIXTURE_SHELLENV: holdDownload, LANDO_INSTALL_SKIP_SETUP: "1" },
+      );
+
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).not.toContain("Could not delete");
+      expect(await fixture.leftovers()).toEqual([]);
+    });
+  }, 25_000);
+
+  test.each([
+    ["a finished install", "0", { LANDO_INSTALL_SKIP_SETUP: "1" }, "installed"],
+    ["the setup error", "37", { LANDO_INSTALL_RUN_SETUP: "1" }, "setup failed (exit 37)"],
+  ] as const)(
+    "a download that stays open keeps %s",
+    async (_, setup, options, outcome) => {
+      await withInstallerFixture(async (fixture) => {
+        await stageMirror(fixture);
+        await fixture.render();
+
+        const result = await runPowerShell(
+          "function Start-Sleep {}; try { & $env:FIXTURE_INSTALLER; 'installed' } catch { $_.Exception.Message }",
+          fixture,
+          { FIXTURE_SHELLENV: holdDownload, FIXTURE_SETUP_STATUS: setup, ...options },
+        );
+
+        expect(result.stdout).toContain(outcome);
+        expect(result.stdout).toContain("Could not delete the temporary download.");
+        expect(await fixture.leftovers()).toHaveLength(1);
       });
     },
     25_000,
