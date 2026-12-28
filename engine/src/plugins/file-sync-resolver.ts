@@ -2,11 +2,7 @@ import { importAuthorModule } from "@lando/landofile/author-modules";
 import { mapFailures } from "@lando/sdk/command-result";
 import { type FileSyncSelectionError, FileSyncStartError } from "@lando/sdk/errors";
 import type { FileSyncEngineContribution, FileSyncEngineContributionLayer } from "@lando/sdk/plugins";
-import {
-  AbsolutePath,
-  type FileSyncEngineCapabilities,
-  type FileSyncEngineDescriptor,
-} from "@lando/sdk/schema";
+import type { FileSyncEngineCapabilities, FileSyncEngineDescriptor } from "@lando/sdk/schema";
 import {
   Downloader,
   FileSyncEngine,
@@ -16,8 +12,9 @@ import {
   ProcessRunner,
   StateStore,
 } from "@lando/sdk/services";
+import { resolvePluginStateRoot } from "@lando/state-store/plugin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer, Predicate, Result, Schema, Scope } from "effect";
+import { Context, Effect, Layer, Predicate, Result, Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { makeLandoPluginContext } from "./context.ts";
@@ -245,9 +242,7 @@ const loadContributionLayer = (
     contribution: FileSyncEngineContribution,
     pluginName: string,
   ) {
-    const pluginStateRoot = yield* Schema.decodeUnknownEffect(AbsolutePath)(
-      deps.paths.pluginStateDir(pluginName),
-    ).pipe(
+    const pluginStateRoot = yield* Effect.fromResult(resolvePluginStateRoot(deps.paths, pluginName)).pipe(
       mapFailures(
         (cause) =>
           new FileSyncStartError({

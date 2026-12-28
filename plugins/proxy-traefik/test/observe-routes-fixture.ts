@@ -140,7 +140,7 @@ export const makeAckStore = (mutations: string[]): PluginStateStore => {
     withLock: (key, body) =>
       Effect.sync(() => {
         mutations.push("lock");
-      }).pipe(Effect.andThen(store.withLock(`traefik-fixture/${key}`, body))),
+      }).pipe(Effect.andThen(store.withLock(`traefik-fixture-${key}`, body))),
     open: (spec) => {
       const current = () =>
         values.has(spec.key)

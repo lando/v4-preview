@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
-  AbsolutePath,
+  type AbsolutePath,
   AppId,
   type AppPlanBase,
   type AppRef,
@@ -35,8 +35,9 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import { resolvePluginStateRoot } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Result } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { bundledPluginModules } from "../composition.ts";
 import { makePublishRender } from "../lifecycle/publish-render.ts";
@@ -241,9 +242,7 @@ export const makeRuntimeProviderRegistry = (
           );
         }
 
-        const pluginStateRoot = yield* Schema.decodeUnknownEffect(AbsolutePath)(
-          paths.pluginStateDir(module.name),
-        ).pipe(
+        const pluginStateRoot = yield* Effect.fromResult(resolvePluginStateRoot(paths, module.name)).pipe(
           mapFailures(
             (cause) =>
               new ProviderUnavailableError({
