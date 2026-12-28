@@ -801,11 +801,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'PHP database client selection: "auto" detects database service families, false installs none, or "<family>:<version>" forces one client.',
     }),
-    environment: Schema.optionalKey(
-      ComposeEnvironmentInput.pipe(Schema.annotateEncoded(assignmentMerge("environment"))).annotateKey(
-        assignmentMerge("environment"),
-      ),
-    ),
+    environment: Schema.optionalKey(ComposeEnvironmentInput),
     env_file: Schema.optionalKey(ComposeEnvFileInput),
     dotenv: Schema.optionalKey(ServiceDotenvConfig).annotate({
       description:

@@ -69,8 +69,8 @@ export const normalizeEnvironmentSites = <Source>(
       return { value: override(payload.value), origins: payload.origins };
     }
     if (Array.isArray(value) && keyValueEntryPath([...path, 0])) {
-      // An empty service list clears inherited assignments. Turning it into {} before folding would keep them.
-      if (path[0] === "services" && value.length === 0) return entry;
+      // An empty list clears inherited assignments. Turning it into {} before folding would keep them.
+      if (value.length === 0) return entry;
       const { normalized, environment, invalid } = normalizeAssignmentList(
         value,
         origins,
