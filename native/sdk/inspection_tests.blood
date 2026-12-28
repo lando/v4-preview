@@ -1,0 +1,51 @@
+namespace sdk
+
+test "only the v1 trust list route can request a snapshot" {
+    match try register_inspection(4, ["plugin:trust", "list"]) {
+        .Err(e) => assert e == InspectionError.UnsupportedApi,
+        .Ok(_) => assert false,
+    }
+    for action in ["revoke", "example", "@scope/plugin", "list-extra", "--help"] {
+        assert (try register_inspection(1, ["plugin:trust", action.clone()])).is_err()
+    }
+    assert (try register_inspection(1, ["plugin:trust", "list", "extra"])).is_err()
+    assert (try register_inspection(1, ["meta:plugin:trust-authoring-root", "list"])).is_err()
+    assert (try register_inspection(1, ["plugin:trust", "list", "--", "--json"])).is_err()
+    assert (try register_inspection(1, ["plugin:trust", "list", "--dry-run"])).is_err()
+    let keys = register_inspection(1, ["plugin:trust", "list", "--json"])?
+    assert !needs_snapshot(keys)
+    assert dispatch_inspection(keys, .Unavailable)?.payload == std.json.encode(trust_keys())
+}
+
+test "distinguish unavailable and missing documents and fail closed on malformed entries" {
+    let plan = register_inspection(1, ["meta:plugin:trust", "list"])?
+    assert needs_snapshot(plan)
+    assert dispatch_inspection(plan, .Absent)?.payload == "trusted-plugins: []\ntrusted-authoring-roots: []"
+    match try dispatch_inspection(plan, .Unavailable) {
+        .Err(e) => assert e == InspectionError.StoreUnavailable,
+        .Ok(_) => assert false,
+    }
+    for document in [
+        "trustedPlugins:\n  - \"valid\"\nunknown:",
+        "trustedPlugins:\ntrustedPlugins:",
+        "  - \"no section\"",
+        "trustedPlugins:\n  - true",
+        "trustedPlugins:\n  - \"bad\\u001b\"",
+        "trustedPlugins:\n  - \"unterminated",
+        "trustedAuthoringRoots:\n  - *alias",
+    ] {
+        assert (try dispatch_inspection(plan, .Document(document.clone()))).is_err()
+    }
+}
+
+test "trust report limits do not truncate" {
+    let plan = register_inspection(1, ["plugin:trust", "list", "-j"])?
+    let document = "trustedPlugins:\n"
+    for _ in 0..512 { document.push("  - \"a\"\n") }
+    assert (try dispatch_inspection(plan, .Document(document.clone()))).is_ok()
+    document.push("  - \"b\"\n")
+    match try dispatch_inspection(plan, .Document(move document)) {
+        .Err(e) => assert e == InspectionError.LimitExceeded,
+        .Ok(_) => assert false,
+    }
+}

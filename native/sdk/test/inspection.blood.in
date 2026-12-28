@@ -1,0 +1,36 @@
+namespace inspection
+
+// Only the test host receives a synthetic document over stdin. Production
+// must use its own read-only trust store and distinguish missing from errors.
+priv fn snapshot() -> sdk.TrustSnapshot needs { std.sys.Stdio } {
+    let input = std.bytes.Bytes.new()
+    while input.len() <= 65536 {
+        match try std.sys.Stdio.read_in(mut input) {
+            .Err(_) => return .Unavailable,
+            .Ok(n) => if n == 0 { break },
+        }
+    }
+    if input.len() > 65536 { return .Unavailable }
+    if input.len() == 0 { return .Absent }
+    match try input.to_str() {
+        .Err(_) => .Unavailable,
+        .Ok(body) => .Document(move body),
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let output = try {
+        let plan = sdk.register_inspection(1, args)?
+        let data = if sdk.needs_snapshot(plan) { snapshot() } else { sdk.TrustSnapshot.Unavailable }
+        sdk.dispatch_inspection(plan, data)?
+    } catch {
+        sdk.InspectionError.CommandRefused | sdk.InspectionError.InvalidArguments =>
+            return support.failure("Only plugin:trust list is available in this preview.", 2),
+        sdk.InspectionError.UnsupportedApi | sdk.InspectionError.StoreUnavailable |
+        sdk.InspectionError.UnsupportedDocument | sdk.InspectionError.LimitExceeded =>
+            return support.failure("Cannot inspect this plugin trust document.", 1),
+    }
+    let text = if output.envelope { support.envelope(sdk.inspection_id(), output.status == 0, output.payload) }
+        else { output.payload.clone() }
+    if support.line(text) != 0 { 1 } else { output.status }
+}

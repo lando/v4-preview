@@ -88,3 +88,65 @@ binaries ship. Retain Blood's LICENSE (1,064 bytes), UNICODE-LICENSE.txt
 project notices. Account for the target system's dynamic libraries separately.
 Probe sizes and Python subprocess times do not predict integrated CLI costs.
 Other architectures, macOS and Windows remain untested and unsupported here.
+
+## Read-only host command for plugin trust
+
+The v1 inspection route implements **only** `plugin:trust list` and
+`meta:plugin:trust list`. It reads a host-supplied snapshot of
+`<userConfRoot>/plugin-trust.yml`. It preserves list order, duplicates, case
+and authoring root spelling. It neither validates a grant for use nor loads
+a plugin. It never registers anything from the document. The separate
+declarative allowlist in `approved.blood` remains empty.
+
+From the repository root, after putting the same pinned Blood and Clang on
+PATH, run the SDK suite and the compiled differential test. Use a trusted
+offline reference built per [the acceptance instructions](../acceptance/README.md)
+from commit `48d4e918701ed311fcef13826167c09619fdc4f2`.
+
+```sh
+./native/sdk/check.sh
+python3 -B native/sdk/compare.py --baseline "$reference"
+```
+
+The comparison stages the foundation CLI and its actual router in a disposable
+workspace, explicitly adds an `inspection` package with the single canonical
+command ID and grants it Stdio. It builds `lando.main` with `--frozen --release`.
+For each case, the reference reads a synthetic file in a private config root.
+The fixture adapter receives the same bytes over stdin. The comparison checks
+exit code and both streams byte for byte and verifies the fixture store is
+unchanged. Only the native side receives mutation attempts.
+
+### Production adapter still required
+
+The shipping CLI does not select this route. Its router currently provides
+only Stdio to handlers. Keep stdin reserved for the caller in production.
+A host adapter needs a read-only trust-store service tied to resolved platform
+roots, with existing trust-file access and redaction policies. The SDK itself
+continues to use `caps: []`.
+
+1. After host policy permits inspection, call `sdk.register_inspection(1, args)`
+   with original argv. Unsupported verbs, flags and API revisions fail before
+   the store is needed. Do not forward grant or revoke actions to this route.
+2. When `sdk.needs_snapshot(plan)` is true, read only the resolved trust file.
+   Supply `TrustSnapshot.Absent` for a missing file, `.Document(text)` for valid
+   UTF-8, and `.Unavailable` on read failure. For field discovery (`--json`)
+   skip the read and supply `.Unavailable`.
+3. Call `sdk.dispatch_inspection(plan, snapshot)`. If `output.envelope` is true,
+   wrap the payload with `support.envelope(sdk.inspection_id(), output.status == 0,
+   output.payload)`. Otherwise write the payload directly. Add one newline and
+   return the status. Map typed `InspectionError` failures at the host boundary.
+
+Text here means noninteractive plain output. JSON supports `-j`,
+`--format=json`, field discovery and selected top-level projections. YAML
+supports common names and paths with conservative scalar quoting. The reader
+handles the writer's usual two-space block lists, JSON-compatible quoted
+values, simple single quotes, a subset of plain scalars and empty lists.
+It rejects unsupported syntax, control characters, duplicate sections and
+oversized inputs. Limits are 64 KiB per document, 512 total entries, 4 KiB
+per encoded value and 12 argv tokens of up to 256 bytes each.
+
+Remaining differences include full YAML and quoting rules, interactive UI,
+arbitrary flag combinations, full diagnostic context for invalid arguments
+and malformed stores, redaction, and production filesystem access. Unavailable
+and unsupported documents fail without a partial report. This display parser
+must never be used to make authorization decisions.
