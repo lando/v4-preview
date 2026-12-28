@@ -927,7 +927,7 @@ const makeRuntimeProviderWithContext = (options: ProviderLayerOptions, LANDO_CTX
         ...(podmanApi && socketPath
           ? {
               inspectVolumeSnapshot: (snapshot) =>
-                inspectPodmanSnapshot(podmanApi, socketPath, providerId, snapshot),
+                inspectPodmanSnapshot({ api: podmanApi, endpoint: socketPath, providerId }, snapshot),
             }
           : {}),
         bringDown: (target, bringDownOptions) =>
