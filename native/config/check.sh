@@ -6,8 +6,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 bun shape.ts --audit > "$tmp/shape.blood"
 cmp shape.blood "$tmp/shape.blood"
-blood --frozen check
-blood --frozen test
-blood --frozen build config.main --release -o "$tmp/config"
+# Compile as the pinned standalone package while the parent workspace has an
+# explicit membership list. Keep package resolution and caches outside the tree.
+cp ./*.blood package.lock "$tmp/"
+(
+    cd "$tmp"
+    blood --frozen check
+    blood --frozen lint
+    blood --frozen test
+    blood --frozen build config.main --release -o "$tmp/config"
+)
 wc -c "$tmp/config"
 bun compare.ts "$tmp/config"

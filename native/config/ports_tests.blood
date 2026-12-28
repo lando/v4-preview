@@ -1,0 +1,48 @@
+namespace config
+
+priv fn port_input(mut doc: Document, entries: str) -> u64 fails { Diagnostic } {
+    let root = parse(mut doc,"a","base","ports: [$entries]\n")?
+    let .Some(id) = doc.get(root,"ports") else { assert false; return 0 }
+    id
+}
+
+test "paired ranges preserve literal IPv6 text, protocol and origins" {
+    let doc = Document {}
+    let input = port_input(mut doc,"'[::FFFF:192.0.2.1]:9000-9002:80-82/udp', '[::1]::443'")?
+    let result = decode_ports(mut doc,input,false)?
+    let rows = doc.nodes[result].children
+    assert rows.len() == 4
+    for i in 0..3 {
+        let row = rows[i]
+        assert field_text(doc,row,"hostIp","") == "::FFFF:192.0.2.1"
+        assert field_text(doc,row,"protocol","") == "udp"
+        let .Some(target) = doc.get(row,"target") else { assert false; return }
+        let .Some(published) = doc.get(row,"published") else { assert false; return }
+        assert doc.nodes[target].text == "${80+i}" && doc.nodes[target].column == 9
+        assert doc.nodes[published].text == "${9000+i}"
+    }
+    assert field_text(doc,rows[3],"hostIp","") == "::1"
+    assert doc.get(rows[3],"published").is_none()
+}
+
+test "malformed host and port entries fail at their authored index" {
+    for text in ["'1-2:80'","'80-80:80'","'1:2-3'","'::1:8080:80'","'[1::2::3]::80'",
+                 "'[::ffff:127.0.0.256]::80'","'80-65536'","'80/sctp'","'::80.0'",
+                 "{target: 80, host_ip: '[::1]'}","{target: 80, published: '8080-8081'}"] {
+        let doc = Document {}
+        let input = port_input(mut doc,"'81-83', $text")?
+        let .Err(d) = try decode_ports(mut doc,input,false) else { assert false; return }
+        assert d.tag == "LandofileValidationError" && d.path.starts_with("ports[1]")
+    }
+}
+
+test "expose expands in order and shares a bounded document allocation with ports" {
+    let doc = Document { expanded_ports: 65532 }
+    let input = port_input(mut doc,"80, '65534-65535'")?
+    let result = decode_ports(mut doc,input,true)?
+    assert json(doc,result,false) == "[80,65534,65535]"
+    let over = port_input(mut doc,"'1-65535'")?
+    let before = doc.nodes.len()
+    let .Err(d) = try decode_ports(mut doc,over,false) else { assert false; return }
+    assert d.tag == "Unsupported" && doc.nodes.len() == before
+}

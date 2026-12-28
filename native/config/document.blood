@@ -9,6 +9,7 @@ pub struct Node {
     pub text: str = "",
     pub keys: Vec<str> = Vec.new<str>(),
     pub children: Vec<u64> = Vec.new<u64>(),
+    pub invalid: Vec<InvalidAssignment> = Vec.new<InvalidAssignment>(),
     pub deleted_keys: Vec<str> = Vec.new<str>(),
     pub deleted: Vec<u64> = Vec.new<u64>(),
     pub file: str,
@@ -20,6 +21,7 @@ pub struct Node {
 
 pub struct Document {
     pub nodes: Vec<Node> = Vec.new<Node>(),
+    priv expanded_ports: u64 = 0,
 }
 
 pub fn Document.add(mut doc: Document, move node: Node) -> u64 {

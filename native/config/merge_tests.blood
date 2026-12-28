@@ -7,15 +7,15 @@ priv fn pick(doc: Document, id: u64, key: str) -> u64 {
 
 test "fold services" {
     let doc = Document {}
-    let base = parse(mut doc, "a", "base", "services:\n  web:\n    routes: [{hostname: app.test, scheme: both}]\n    environment: [A=one, X=two]\n    extensions: [x, y]\n    depends_on: [db]\n    other: thing\n")?
-    let overlay = parse(mut doc, "b", "local", "services:\n  web:\n    routes: [APP.test:8080]\n    environment: {X: three}\n    extensions: [x, z]\n    depends_on: {db: {required: false}}\n    other: !reset null\n")?
+    let base = parse(mut doc, "a", "base", "services:\n  web:\n    routes: [{hostname: app.test, scheme: both}]\n    environment: [A=one, X=two]\n    extensions: [x, y]\n    depends_on: [db]\n    image: alpine\n")?
+    let overlay = parse(mut doc, "b", "local", "services:\n  web:\n    routes: [APP.test:8080]\n    environment: {X: three}\n    extensions: [x, z]\n    depends_on: {db: {required: false}}\n    image: !reset null\n")?
     let root = merge(mut doc, base, overlay)?
     let web = pick(doc, pick(doc, root, "services"), "web")
     let env = pick(doc, web, "environment")
     assert doc.nodes[pick(doc, env, "A")].layer == "base"
     assert doc.nodes[pick(doc, env, "X")].text == "three"
     assert doc.nodes[pick(doc, web, "extensions")].children.len() == 3
-    assert doc.nodes[web].deleted_keys[0] == "other"
+    assert doc.nodes[web].deleted_keys[0] == "image"
     let routes = doc.nodes[pick(doc, web, "routes")]
     assert routes.children.len() == 2
     assert doc.nodes[pick(doc, routes.children[1], "endpoint")].text == "8080"
@@ -58,4 +58,23 @@ test "normalize probe" {
     assert std.num.parse_f64(doc.nodes[pick(doc,result,"intervalSeconds")].text)? == 90.0
     assert std.num.parse_f64(doc.nodes[pick(doc,result,"timeoutSeconds")].text)? == 0.25
     assert doc.nodes[pick(doc,result,"retries")].text == "3"
+}
+
+test "assignment issues retain authored indices and disappear with a replacement" {
+    let doc = Document {}
+    let base = parse(mut doc, "a", "base", "services:\n  web.app:\n    image: alpine\n    environment: [A=one, BAD, =invalid]\n")?
+    let overlay = parse(mut doc, "b", "local", "services:\n  web.app:\n    environment: {B: two}\n")?
+    let folded = merge(mut doc, base, overlay)?
+    let report = Diagnostics {}
+    assert inspect(mut doc,folded,mut report).is_none()
+    assert report.issues.len() == 2
+    assert report.issues[0].path == "services[\"web.app\"].environment[1]"
+    assert report.issues[1].path == "services[\"web.app\"].environment[2]"
+    assert report.issues[1].file == "a"
+    assert report.issues[1].layer == "base"
+    for value in ["!override [C=three]", "[]", "!reset null"] {
+        let replacement = parse(mut doc, "c", "override", "services:\n  web.app:\n    environment: $value\n")?
+        let fresh = merge(mut doc,folded,replacement)?
+        let _ = decode(mut doc,fresh)?
+    }
 }

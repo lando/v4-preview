@@ -4,12 +4,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Effect, Schema } from "effect";
+import { decodeLandofileLayer } from "../../sdk/src/landofile/layer-decode.ts";
 import { LANDOFILE_LAYER_ORDER } from "../../sdk/src/landofile/layer-order.ts";
 import { normalizeEnvironmentSites } from "../../sdk/src/landofile/normalize-environment-sites.ts";
 import { mergeLandofiles } from "../../sdk/src/landofile/overlay-merge.ts";
 import { withValueOrigins } from "../../sdk/src/landofile/overlay-origins.ts";
 import { parseLandofile } from "../../sdk/src/landofile/parser.ts";
 import { LandofileShape } from "../../sdk/src/schema/landofile.ts";
+import { formatValidationIssuePath } from "../../sdk/src/schema/validation-issue-path.ts";
+import { directiveCases } from "./directive-cases.ts";
+import { portCases } from "./port-cases.ts";
+import { refinementCases } from "./refinement-cases.ts";
 
 if (!Bun.argv[2]) throw Error("Pass a compiled config binary");
 const binary = resolve(Bun.argv[2]);
@@ -31,10 +36,134 @@ function invoke(mode: string, dir: string) {
   const run = Bun.spawnSync([binary, mode, dir], { cwd, timeout: 3000 });
   if (run.signalCode || run.exitCode === null || ![0, 1, 2].includes(run.exitCode))
     throw Error(`crash ${dir} ${run.signalCode} ${run.stderr}`);
-  return { code: run.exitCode, data: JSON.parse((run.exitCode ? run.stderr : run.stdout).toString()) };
+  return {
+    code: run.exitCode,
+    data: JSON.parse(
+      (run.exitCode && !(mode === "diagnose" && run.stdout.length) ? run.stderr : run.stdout).toString(),
+    ),
+  };
 }
+
+const serviceInput = (body: string) =>
+  `services:\n  web:\n    image: alpine\n    ${body.replaceAll("\n", "\n    ")}\n`;
+const transformPaths = [
+  "logs: [{path: '/'}]",
+  "logs: [{path: '/tmp/console'}]",
+  "logs: [{path: '/tmp/file.log/'}]",
+  "gpus: [{driver: demo, options: [bad]}]",
+  "deploy: {resources: {reservations: {devices: [{capabilities: [gpu], options: [bad]}]}}}",
+].map(serviceInput);
+const transforms = [
+  "labels: {__proto__: denied}",
+  "depends_on: {__proto__: {condition: service_started}}",
+  "environment: {D: 0.000000001, E: 1000000000000000000000, X: {_tag: BoundText, parts: [foo, bar]}}",
+  "environment: {X: {_tag: BoundText, parts: [{reference: EXAMPLE, encoding: raw}]}}",
+  "group_add: 35",
+  "devices: ['/dev/fuse:/dev/fuse:rm', 'C:\\demo:/mnt/example']",
+  "devices: ['/dev/fuse']",
+  "devices: ['/dev/fuse:/mnt:z']",
+  "devices: [':/mnt:r']",
+  "dns: 127.0.0.1\ncap_add: NET_ADMIN\ncap_drop: ALL\nsecurity_opt: no-new-privileges",
+  "ulimits: {nofile: 1024, nproc: '-1'}",
+  "ulimits: {nofile: '9007199254740992'}",
+  "dns_search: example.test\ndns_opt: rotate\ntmpfs: /run",
+  "gpus: [{driver: demo, options: [x=y, a=b=c]}]",
+  "deploy: {resources: {reservations: {devices: [{capabilities: [gpu], options: [k=v]}]}}}",
+  "environment: [A=one, A=two, B=three=four]\nlabels: [a, b=]",
+  "environment: {COUNT: 3, FLAG: true}\nlabels: {EMPTY: null}",
+  "build: {args: []}",
+].map(serviceInput);
+transforms.push(
+  "toolingDefaults:\n  env: []\n",
+  "toolingDefaults:\n  env: {FLAG: false, COUNT: 2}\n",
+  "tooling:\n  demo:\n    cmds: [{cmd: test, env: {NUMBER: 3}}]\n    env: {FLAG: true}\n",
+  "events:\n  post-start:\n    - cmd: test\n      env: {COUNT: 1}\n",
+);
+
+function compareControls(dir: string) {
+  mkdirSync(dir);
+  const file = join(dir, ".lando.yml");
+  for (const [group, cases] of Object.entries({
+    directives: directiveCases,
+    ports: portCases,
+    refinements: refinementCases,
+    transformPaths,
+    transforms,
+  })) {
+    for (const [index, content] of cases.entries()) {
+      writeFileSync(file, content);
+      const input = Effect.runSync(parseLandofile({ file, content, cwd: dir }));
+      const result = Effect.runSyncExit(decodeLandofileLayer(file, input));
+      const actual = invoke("validate", dir);
+      const context = `${group}[${index}]`;
+      if (result._tag === "Failure") {
+        equal(actual.code, 1, context);
+        equal(actual.data.tag, "LandofileValidationError", context);
+        if (group === "directives" || group === "transformPaths") {
+          const reason = result.cause.reasons[0];
+          if (reason?._tag !== "Fail" || reason.error._tag !== "LandofileValidationError")
+            throw Error(context);
+          const first = reason.error.issues[0];
+          if (!first) throw Error(context);
+          equal(actual.data.path, formatValidationIssuePath(first.path), context);
+          if (group === "directives") {
+            equal(actual.data.message, first.message, context);
+            equal(actual.data.remediation, reason.error.remediation, context);
+          }
+        }
+        count(`${group}Rejected`);
+      } else {
+        equal(actual.code, 0, context);
+        deepStrictEqual(
+          actual.data,
+          group === "directives" ? mergeLandofiles([result.value as Record<string, unknown>]) : result.value,
+          context,
+        );
+        count(`${group}Decoded`);
+      }
+    }
+  }
+}
+
+function compareDiagnostics(dir: string) {
+  const file = join(dir, ".lando.yml");
+  const content = `name: 9
+services:
+  web.app:
+    ports: [bad]
+    imgae: busybox
+    image: Uppercase/App
+    environment: [NO, =invalid, F=value]
+    dns: false
+  x:
+    devices: [broken]
+    expose: [bad]
+`;
+  writeFileSync(file, content);
+  const input = Effect.runSync(parseLandofile({ file, content, cwd: dir }));
+  const result = Effect.runSyncExit(decodeLandofileLayer(file, input));
+  if (result._tag !== "Failure") throw Error("Expected invalid SDK input");
+  const reason = result.cause.reasons[0];
+  if (reason?._tag !== "Fail" || reason.error._tag !== "LandofileValidationError")
+    throw Error("Expected schema issues");
+  const actual = invoke("diagnose", dir);
+  equal(actual.code, 1);
+  equal(actual.data.truncated, false);
+  deepStrictEqual(
+    actual.data.issues.map((issue: { path: string }) => issue.path).sort(),
+    reason.error.issues.map((issue) => formatValidationIssuePath(issue.path)).sort(),
+  );
+  writeFileSync(file, Array.from({ length: 65 }, (_, i) => `unknown${i}: true`).join("\n"));
+  const bounded = invoke("diagnose", dir);
+  equal(bounded.code, 1);
+  equal(bounded.data.truncated, true);
+  equal(bounded.data.issues.length, 64);
+}
+
 const scratch = mkdtempSync(join(tmpdir(), "lando-config-"));
 try {
+  compareControls(join(scratch, "controls"));
+  compareDiagnostics(join(scratch, "controls"));
   const example = join(scratch, "synthetic");
   mkdirSync(example);
   const inputs = [

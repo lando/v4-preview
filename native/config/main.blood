@@ -60,11 +60,18 @@ pub fn directory(root: str, omit_local: bool) -> Config needs { std.sys.Fs } fai
 
 priv fn evaluate(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Diagnostic } {
     if args.len() < 2 || args.len() > 3 || (args.len() == 3 && args[2] != "--no-local-overrides") ||
-        !(args[0] == "fold" || args[0] == "origins" || args[0] == "validate") {
-        std.sys.Stdio.eprintln("Usage: config fold|origins|validate DIRECTORY [--no-local-overrides]")
+        !(args[0] == "fold" || args[0] == "origins" || args[0] == "diagnose" || args[0] == "validate") {
+        std.sys.Stdio.eprintln("Usage: config fold|origins|validate|diagnose DIRECTORY [--no-local-overrides]")
         return 2
     }
     let config = directory(args[1], args.len() == 3)?
+    if args[0] == "diagnose" {
+        let report = Diagnostics {}
+        let result = inspect(mut config.doc, config.root, mut report)
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+        for error in report.issues { if error.tag == "Unsupported" { return 2 } }
+        return if result.is_some() { 0u8 } else { 1u8 }
+    }
     config.root = if args[0] == "validate" { decode(mut config.doc, config.root)? }
         else { normalize_assignments(mut config.doc, config.root)? }
     let result = json(config.doc, config.root, args[0] == "origins")

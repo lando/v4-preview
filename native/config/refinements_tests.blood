@@ -1,0 +1,25 @@
+namespace config
+
+test "OCI image names, tags and digest lengths use different grammars" {
+    assert image_reference("[::1]:5000/team/image__name:v1.2_Alpha")
+    assert image_reference("registry.example/team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    for s in ["UPPER", "repo___name", "myimage:bad/tag", "app:-v1", "name@sha256:0123456789abcdef0123456789abcdef"] {
+        assert !image_reference(s)
+    }
+}
+
+test "deferred references have a bounded segment count and one optional attribute" {
+    for s in ["TEST_ID", "mock://team/project/key?attribute=token", "mock://Team Name/test"] { assert reference_syntax(s) }
+    for s in ["..", " mock://a/b", "mock://only", "mock://a/ ../b", "mock://a/b/c/d/e", "mock://a/b?key="] {
+        assert !reference_syntax(s)
+    }
+}
+
+test "safe integer limits and timed pull intervals" {
+    assert integer_text("+0009007199254740991")
+    assert integer_text("-1")
+    assert !integer_text("-9007199254740992")
+    assert !integer_text("3.5")
+    assert timed_pull("every_2w3d0h")
+    assert !timed_pull("every_1h30")
+}

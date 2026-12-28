@@ -1,48 +1,5 @@
 namespace config
 
-priv fn port_number(mut doc: Document, id: u64, text: str) -> u64 fails { Diagnostic } {
-    if text.contains("-") { fail unsupported(doc.nodes[id], "ports", "Port range expansion is unavailable.") }
-    let n = std.num.parse_u64(text) ?? 0
-    if n == 0 || n > 65535 || text.len() > 5 || text.starts_with("+") { fail issue(doc.nodes[id], "ports", "Invalid port.", "Use an integer from 1 through 65535.") }
-    atom(mut doc,id,.Number,"$n")
-}
-
-priv fn ports(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
-    let node = doc.nodes[id].clone()
-    let out = blank_like(node,.Object)
-    if node.kind == .Object {
-        for i in 0..node.keys.len() {
-            let child = node.children[i]
-            let key = match node.keys[i] {
-                "host_ip" => "hostIp",
-                "app_protocol" => "appProtocol",
-                _ => node.keys[i].clone(),
-            }
-            if key == "published" {
-                let text = doc.nodes[child].text.clone()
-                put_child(mut out,key,port_number(mut doc,child,text)?)
-            } else { put_child(mut out,key,child) }
-        }
-        if doc.get(id,"protocol").is_none() { put_child(mut out,"protocol",atom(mut doc,id,.String,"tcp")) }
-    } else {
-        let spec = node.text.split("/")
-        let parts = spec[0].split(":")
-        let count = parts.len()
-        if count > 3 { fail unsupported(node,"ports","Use long form for IPv6 host addresses.") }
-        let protocol = if spec.len() > 1 { spec[1].clone() } else { "tcp" }
-        if spec.len() > 2 || (protocol != "tcp" && protocol != "udp") {
-            fail issue(node,"ports","Invalid protocol.","Use tcp or udp.")
-        }
-        put_child(mut out,"target",port_number(mut doc,id,parts[count-1])?)
-        if count >= 2 && !parts[count-2].is_empty() {
-            put_child(mut out,"published",port_number(mut doc,id,parts[count-2])?)
-        }
-        if count == 3 && !parts[0].is_empty() { put_child(mut out,"hostIp",atom(mut doc,id,.String,parts[0])) }
-        put_child(mut out,"protocol",atom(mut doc,id,.String,protocol))
-    }
-    doc.add(move out)
-}
-
 priv fn path_source(source: str) -> bool {
     source.starts_with("/") || source.starts_with(".") || source.starts_with("~") || source.starts_with("\\") ||
         (source.len() > 2 && source.byte(1) == ':' && (source.byte(2) == '/' || source.byte(2) == '\\'))
@@ -104,7 +61,6 @@ priv fn volume(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
 }
 
 fn compose_entry(mut doc: Document, id: u64, field: str) -> u64 fails { Diagnostic } {
-    if field == "ports" { return ports(mut doc,id)? }
     if field == "volumes" { return volume(mut doc,id)? }
     if doc.nodes[id].kind == .Object { return id }
     let text = doc.nodes[id].text.clone()
@@ -115,7 +71,8 @@ fn compose_entry(mut doc: Document, id: u64, field: str) -> u64 fails { Diagnost
     if pair.len() == 2 { put_child(mut out,"name",atom(mut doc,id,.String,pair[0])) }
     put_child(mut out,"kind",atom(mut doc,id,.String,"internal"))
     put_child(mut out,"protocol",atom(mut doc,id,.String,spec[0]))
-    put_child(mut out,"port",port_number(mut doc,id,spec[1])?)
+    let .Some(port) = decimal_port(spec[1]) else { fail issue(doc.nodes[id],field,"Invalid port.","Use an integer from 1 through 65535.") }
+    put_child(mut out,"port",atom(mut doc,id,.Number,"$port"))
     doc.add(move out)
 }
 
@@ -157,11 +114,14 @@ fn deploy(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
     let data = doc.nodes[resources].clone()
     for key in ["limits","reservations"] {
         if doc.get(resources,key) is .Some(section) {
-            if doc.get(section,"memory") is .Some(size) {
-                let limits = doc.nodes[section].clone()
-                put_child(mut limits,"memory",memory_bytes(mut doc,size)?)
-                put_child(mut data,key,doc.add(move limits))
+            let limits = doc.nodes[section].clone()
+            if doc.get(section,"devices") is .Some(items) {
+                put_child(mut limits,"devices",device_options(mut doc,items,"deploy.resources.reservations.devices")?)
             }
+            if doc.get(section,"memory") is .Some(size) {
+                put_child(mut limits,"memory",memory_bytes(mut doc,size)?)
+            }
+            put_child(mut data,key,doc.add(move limits))
         }
     }
     let out = doc.nodes[id].clone()

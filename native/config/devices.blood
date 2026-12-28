@@ -1,0 +1,62 @@
+namespace config
+
+priv fn devices(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    let out = doc.nodes[id].clone()
+    for i in 0..out.children.len() {
+        let item = out.children[i]
+        if doc.nodes[item].kind == .Object { continue }
+        let text = doc.nodes[item].text.clone()
+        let parts = text.split(":")
+        let drive = parts.len() >= 2 && parts[0].len() == 1 && letter(parts[0].byte(0)) &&
+            (parts[1].starts_with("/") || parts[1].starts_with("\\"))
+        let target: u64 = if drive { 2 } else { 1 }
+        if parts.len() < target+1 || parts.len() > target+2 || parts[0].is_empty() || parts[target].is_empty() {
+            fail issue(doc.nodes[item],"devices[$i]","Invalid device mapping.","Use source:target or source:target:permissions.")
+        }
+        let source = if drive { "${parts[0]}:${parts[1]}" } else { parts[0].clone() }
+        let device = blank_like(doc.nodes[item],.Object)
+        put_child(mut device,"source",atom(mut doc,item,.String,source))
+        put_child(mut device,"target",atom(mut doc,item,.String,parts[target]))
+        if parts.len() == target+2 {
+            let permissions = parts[target+1]
+            let valid = !permissions.is_empty()
+            for j in 0..permissions.len() {
+                let c = permissions.byte(j)
+                if c != 'r' && c != 'w' && c != 'm' { valid = false; break }
+            }
+            if !valid {
+                fail issue(doc.nodes[item],"devices[$i]","Landofile service device permissions may contain only r, w, and m.","Use r, w or m.")
+            }
+            put_child(mut device,"permissions",atom(mut doc,item,.String,permissions))
+        }
+        out.children[i] = doc.add(move device)
+    }
+    doc.add(move out)
+}
+
+priv fn ulimits(mut doc: Document, id: u64) -> u64 {
+    let out = doc.nodes[id].clone()
+    for i in 0..out.children.len() {
+        let child = out.children[i]
+        if doc.nodes[child].kind == .Object { continue }
+        let entry = blank_like(doc.nodes[child],.Object)
+        put_child(mut entry,"soft",child)
+        put_child(mut entry,"hard",child)
+        out.children[i] = doc.add(move entry)
+    }
+    doc.add(move out)
+}
+
+priv fn device_options(mut doc: Document, id: u64, path: str) -> u64 fails { Diagnostic } {
+    if doc.nodes[id].kind != .Array { return id }
+    let out = doc.nodes[id].clone()
+    for i in 0..out.children.len() {
+        let child = out.children[i]
+        if doc.get(child,"options") is .Some(options) {
+            let item = doc.nodes[child].clone()
+            put_child(mut item,"options",scalar_map(mut doc,options,"$path[$i].options")?)
+            out.children[i] = doc.add(move item)
+        }
+    }
+    doc.add(move out)
+}

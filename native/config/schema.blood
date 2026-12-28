@@ -159,6 +159,8 @@ priv fn constraints(row: Vec<str>, start: u64, text: str, length: u64) -> str {
     while i < row.len() {
         let rule = row[i]
         i += 1
+        let rejection = scalar_refinement(rule,text)
+        if !rejection.is_empty() { return move rejection }
         if rule == "between" {
             let low = std.num.parse_f64(row[i]) ?? 0.0
             let high = std.num.parse_f64(row[i+1]) ?? 0.0
@@ -231,80 +233,101 @@ priv fn constraints(row: Vec<str>, start: u64, text: str, length: u64) -> str {
 
 priv fn schema_id(token: str) -> u64 { std.num.parse_u64(token) ?? 0 }
 
-priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: str) fails { Diagnostic } {
+priv fn visit_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: str, mut report: Diagnostics) {
+    if report.truncated { return }
+    match try check_shape(doc,id,rows,index,path,mut report) {
+        .Ok(_) => {},
+        .Err(error) => report.record(move error),
+    }
+}
+
+// A union contributes only the best matching branch's errors, and none if
+// any alternative succeeds. Keep each branch isolated from sibling failures.
+priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
+    let best = Diagnostics {}
+    let score: u64 = 0
+    for i in 1..row.len() {
+        let candidate = schema_id(row[i])
+        let branch = Diagnostics {}
+        visit_shape(doc,id,rows,candidate,path,mut branch)
+        if branch.issues.is_empty() {
+            union_checks(doc,id,index,path)?
+            return
+        }
+        let relevant = match doc.nodes[id].kind {
+            .String => rows[candidate].starts_with("String"),
+            .Number => rows[candidate].starts_with("Number"),
+            .Object => rows[candidate].starts_with("Object"),
+            .Array => rows[candidate].starts_with("Array"),
+            .Bool => rows[candidate].starts_with("Boolean"),
+            .Null => false,
+        }
+        let rank: u64 = if branch.issues[0].path != path { 3 } else if relevant { 2 } else { 1 }
+        if rank > score {
+            best = move branch
+            score = rank
+        }
+    }
+    report.append(move best)
+}
+
+priv fn check_object(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
+    let node = doc.nodes[id]
+    if node.kind != .Object { fail issue(node,path,"Expected object","Use a mapping.") }
+    let before = report.issues.len()
+    if row.contains("dockerfile_inline") {
+        if node.keys.is_empty() {
+            fail issue(node,path,"Landofile service \"build\" is empty. Provide Compose image-build keys or Lando build-script keys.","Fix each listed value.")
+        }
+        if node.keys.contains("dockerfile") && node.keys.contains("dockerfile_inline") {
+            report.record(issue(node,path,"Landofile service \"build\" sets both \"dockerfile\" and \"dockerfile_inline\". Keep exactly one.","Fix each listed value."))
+        }
+    }
+    let i = 1u64
+    while i < row.len() {
+        if row[i] == "req" && doc.get(id,row[i+1]).is_none() {
+            report.record(issue(node, member_path(path,row[i+1]),"Missing key","Supply the required field."))
+        }
+        i += 3
+    }
+    for j in 0..node.keys.len() {
+        if report.truncated { return }
+        let key = node.keys[j]
+        let child = node.children[j]
+        let at = member_path(path,key)
+        i = 1
+        while i < row.len() {
+            if row[i] == "dict" {
+                if path == "services" && !service_key(key) {
+                    report.record(issue(doc.nodes[child],at,"Expected a service key with dot-separated labels of letters, digits, hyphens, or underscores, without leading or trailing hyphens (at most 63 characters per label and 253 total).","Rename the invalid mapping keys as described in the listed issues."))
+                } else if (path.ends_with(".env") || path.ends_with(".environment")) && (key == "__proto__" || key.is_empty() || key.contains("=")) {
+                    report.record(issue(doc.nodes[child],at,"Invalid environment variable name.","Use a nonempty name without = other than __proto__."))
+                } else {
+                    let key_row = rows[schema_id(row[i+1])].split(" ")
+                    let problem = constraints(key_row,1,key,key.len())
+                    if !problem.is_empty() { report.record(issue(doc.nodes[child],at,problem,"Correct the mapping key.")) }
+                }
+                break
+            }
+            if row[i] == "ext" && key.starts_with("x-") || row[i+1] == key { break }
+            i += 3
+        }
+        if i == row.len() {
+            report.record(issue(doc.nodes[child],at,"Expected no excess property",correction(row,key)))
+        } else {
+            visit_shape(doc,child,rows,schema_id(row[i+2]),at,mut report)
+        }
+    }
+    if report.issues.len() == before { object_checks(doc,id,index,path)? }
+}
+
+priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
     let row = rows[index].split(" ")
     let tag = row[0]
     let node = doc.nodes[id]
     if tag == "Unknown" { return }
-    if tag == "Union" {
-        let best = issue(node,path,"Expected a supported alternative","Fix each listed value.")
-        for i in 1..row.len() {
-            let candidate = schema_id(row[i])
-            match try check_shape(doc,id,rows,candidate,path) {
-                .Ok(_) => { return },
-                .Err(e) => {
-                    // Prefer deeper diagnostics. At the same path, retain a
-                    // failed refinement for the actual input type.
-                    let relevant = match node.kind {
-                        .String => rows[candidate].starts_with("String"),
-                        .Number => rows[candidate].starts_with("Number"),
-                        .Object => rows[candidate].starts_with("Object"),
-                        .Array => rows[candidate].starts_with("Array"),
-                        _ => false,
-                    }
-                    if e.path.len() > best.path.len() || relevant && e.path == best.path {
-                        best = e.clone()
-                    }
-                },
-            }
-        }
-        fail move best
-    }
-    if tag == "Object" {
-        if node.kind != .Object { fail issue(node,path,"Expected object","Use a mapping.") }
-        if row.contains("dockerfile_inline") {
-            if node.keys.is_empty() {
-                fail issue(node,path,"Landofile service \"build\" is empty. Provide Compose image-build keys or Lando build-script keys.","Fix each listed value.")
-            }
-            if node.keys.contains("dockerfile") && node.keys.contains("dockerfile_inline") {
-                fail issue(node,path,"Landofile service \"build\" sets both \"dockerfile\" and \"dockerfile_inline\". Keep exactly one.","Fix each listed value.")
-            }
-        }
-        let i = 1u64
-        while i < row.len() {
-            if row[i] == "req" && doc.get(id,row[i+1]).is_none() {
-                fail issue(node,"$path.${row[i+1]}","Missing key","Supply the required field.")
-            }
-            i += 3
-        }
-        for j in 0..node.keys.len() {
-            let key = node.keys[j]
-            let child = node.children[j]
-            let at = if path.is_empty() { key.clone() } else { "$path.$key" }
-            i = 1
-            while i < row.len() {
-                if row[i] == "dict" {
-                    if path == "services" && !service_key(key) {
-                        fail issue(doc.nodes[child],at,"Expected a service key with dot-separated labels of letters, digits, hyphens, or underscores, without leading or trailing hyphens (at most 63 characters per label and 253 total).","Rename the invalid mapping keys as described in the listed issues.")
-                    }
-                    if path.ends_with(".env") || path.ends_with(".environment") {
-                        if key == "__proto__" || key.is_empty() || key.contains("=") {
-                            fail issue(doc.nodes[child],at,"Invalid environment variable name.","Use a nonempty name without = other than __proto__.")
-                        }
-                    }
-                    let key_row = rows[schema_id(row[i+1])].split(" ")
-                    let problem = constraints(key_row,1,key,key.len())
-                    if !problem.is_empty() { fail issue(doc.nodes[child],at,problem,"Correct the mapping key.") }
-                    break
-                }
-                if row[i] == "ext" && key.starts_with("x-") || row[i+1] == key { break }
-                i += 3
-            }
-            if i == row.len() { fail issue(doc.nodes[child],at,"Expected no excess property",correction(row,key)) }
-            check_shape(doc,child,rows,schema_id(row[i+2]),at)?
-        }
-        return
-    }
+    if tag == "Union" { return check_union(doc,id,rows,row,index,path,mut report)? }
+    if tag == "Object" { return check_object(doc,id,rows,row,index,path,mut report)? }
     if tag == "Array" {
         if node.kind != .Array { fail issue(node,path,"Expected array","Use a sequence.") }
         if node.children.is_empty() && row[2] != "-" { fail issue(node,path,"Expected a non-empty array","Supply at least one item.") }
@@ -319,7 +342,8 @@ priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
                 }
             }
             let item = if j == 0 && row[2] != "-" { row[2] } else { row[1] }
-            check_shape(doc,node.children[j],rows,schema_id(item),"$path[$j]")?
+            visit_shape(doc,node.children[j],rows,schema_id(item),"$path[$j]",mut report)
+            if report.truncated { return }
         }
         return
     }
@@ -340,5 +364,7 @@ priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
 
 pub fn validate(doc: Document, root: u64) fails { Diagnostic } {
     let rows = landofile_shape().lines()
-    check_shape(doc,root,rows,rows.len()-1,"")?
+    let report = Diagnostics {}
+    visit_shape(doc,root,rows,rows.len()-1,"",mut report)
+    report.require_valid()?
 }

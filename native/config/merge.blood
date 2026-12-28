@@ -22,44 +22,84 @@ priv fn assignment_site(site: str) -> bool {
     }
 }
 
-priv fn assignment_map(mut doc: Document, id: u64, site: str, path: str) -> u64 fails { Diagnostic } {
+// Invalid entries travel with their assignment map. Only surviving entries
+// become diagnostics after the final overlay (reset and override discard them).
+@derive(Copy)
+pub struct InvalidAssignment {
+    pub item: u64,
+    pub index: u64,
+    pub expression: bool,
+}
+
+priv fn assignment_map(mut doc: Document, id: u64, site: str) -> u64 {
     if doc.nodes[id].kind != .Array { return id }
     let out = blank_like(doc.nodes[id], .Object)
     let items = doc.nodes[id].children.clone()
+    let positions = Map.new<str, u64>()
     for i in 0..items.len() {
         let item = doc.nodes[items[i]]
         let eq = item.text.find("=") ?? item.text.len()
         let key = item.text[0..eq]
-        if item.kind != .String || key == "" || key == "__proto__" || (eq == item.text.len() && site != "services.*.labels") {
-            fail issue(item, "$path[$i]", "Invalid assignment.", "Use KEY=value or the map form.")
-        }
-        if key.contains("{{") || key.contains("$${") {
-            fail unsupported(item, "$path[$i]", "Expressions in assignment names")
+        let expression = key.contains("{{") || key.contains("$${")
+        if expression || item.kind != .String || key == "" || key == "__proto__" ||
+            (eq == item.text.len() && site != "services.*.labels") {
+            out.invalid.push(InvalidAssignment { item: items[i], index: i, expression })
+            continue
         }
         let value = blank_like(item, .String)
         if eq < item.text.len() { value.text = item.text[eq+1..item.text.len()].clone() }
         let name = key.clone()
         let child = doc.add(move value)
-        put_child(mut out, name, child)
+        if positions.get_view(name) is .Some(pos) {
+            out.children[pos] = child
+        } else {
+            positions.insert(name.clone(), out.keys.len())
+            out.keys.push(move name)
+            out.children.push(child)
+        }
     }
     doc.add(move out)
 }
 
-priv fn normalized(mut doc: Document, id: u64, site: str, path: str) -> u64 fails { Diagnostic } {
-    if doc.nodes[id].children.len() == 0 { return id }
+priv fn report_assignments(doc: Document, id: u64, site: str, path: str, mut report: Diagnostics) {
+    for bad in doc.nodes[id].invalid {
+        if report.truncated { return }
+        let item = doc.nodes[bad.item]
+        let at = "$path[${bad.index}]"
+        if bad.expression {
+            report.record(unsupported(item, at, "Expressions in assignment names are unsupported."))
+            continue
+        }
+        let field = match site {
+            "services.*.build.args" => "build.args",
+            "services.*.labels" => "labels",
+            _ => "environment",
+        }
+        let message = if field == "labels" { "Use a label name or a nonreserved KEY=value entry." }
+            else { "Each $field list entry must use KEY=value with a nonempty, nonreserved name." }
+        report.record(issue(item, at, message, "Use KEY=value entries or a mapping for $field."))
+    }
+}
+
+priv fn normalized(mut doc: Document, id: u64, site: str, path: str, mut report: Diagnostics) -> u64 {
     if site != "" && site != "services" && site != "tooling" && site != "events" &&
        site != "toolingDefaults" && !site.contains(".") { return id }
-    if assignment_site(site) { return assignment_map(mut doc, id, site, path)? }
+    if assignment_site(site) {
+        if doc.nodes[id].kind == .Array && doc.nodes[id].children.is_empty() { return id }
+        let result = assignment_map(mut doc, id, site)
+        report_assignments(doc,result,site,path,mut report)
+        return result
+    }
+    if doc.nodes[id].children.is_empty() { return id }
     let out = doc.nodes[id].clone()
     let changed = false
     for i in 0..out.children.len() {
         let child = out.children[i]
         let next = if out.kind == .Array {
-            normalized(mut doc, child, "$site[]", "$path[$i]")?
+            normalized(mut doc, child, "$site[]", "$path[$i]",mut report)
         } else {
             let key = out.keys[i]
-            let sub = if path == "" { key.clone() } else { "$path.$key" }
-            normalized(mut doc, child, policy_child(site, key), sub)?
+            normalized(mut doc, child, policy_child(site, key), member_path(path,key),mut report)
         }
         if next != child {
             changed = true
@@ -71,7 +111,10 @@ priv fn normalized(mut doc: Document, id: u64, site: str, path: str) -> u64 fail
 }
 
 pub fn normalize_assignments(mut doc: Document, root: u64) -> u64 fails { Diagnostic } {
-    normalized(mut doc, root, "", "")?
+    let report = Diagnostics {}
+    let result = normalized(mut doc, root, "", "", mut report)
+    report.require_valid()?
+    result
 }
 
 // Unchanged subtrees retain the exact authored node and source coordinates.
@@ -107,6 +150,8 @@ priv fn merge_object(mut doc: Document, base: u64, overlay: u64, site: str, path
     let out = blank_like(doc.nodes[overlay], .Object)
     let lower = doc.nodes[base].clone()
     let higher = doc.nodes[overlay].clone()
+    out.invalid.append_copy(lower.invalid)
+    out.invalid.append_copy(higher.invalid)
     let incoming = Map.new<str, u64>()
     for i in 0..higher.keys.len() { incoming.insert(higher.keys[i].clone(), i) }
     for i in 0..lower.deleted.len() {
@@ -126,7 +171,7 @@ priv fn merge_object(mut doc: Document, base: u64, overlay: u64, site: str, path
             used[pos] = true
             let id = higher.children[pos]
             if doc.nodes[id].directive == "!reset" { continue }
-            let sub = if path == "" { key.clone() } else { "$path.$key" }
+            let sub = member_path(path,key)
             child = merge_at(mut doc, child, id, policy_child(site, key), sub)?
         }
         out.keys.push(key.clone())
@@ -154,8 +199,8 @@ priv fn merge_at(mut doc: Document, base: u64, overlay: u64, site: str, path: st
     }
     if (a == .Object || a == .Array) && (b == .Object || b == .Array) {
         if assignment_site(site) {
-            let lower = assignment_map(mut doc, base, site, path)?
-            let higher = assignment_map(mut doc, overlay, site, path)?
+            let lower = assignment_map(mut doc, base, site)
+            let higher = assignment_map(mut doc, overlay, site)
             return merge_object(mut doc, lower, higher, site, path)?
         }
         if site == "services.*.depends_on" && a != b {
@@ -167,8 +212,17 @@ priv fn merge_at(mut doc: Document, base: u64, overlay: u64, site: str, path: st
     materialized(mut doc, overlay)
 }
 
+// Both direct API callers and directory folds can supply a first authored layer.
+priv fn initial_layer(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
+    if !has_directives(doc,id) { return id }
+    check_directives(doc,id)?
+    materialized(mut doc,id)
+}
+
 pub fn merge(mut doc: Document, base: u64, overlay: u64) -> u64 fails { Diagnostic } {
-    merge_at(mut doc, base, overlay, "", "")?
+    check_directives(doc,overlay)?
+    let lower = initial_layer(mut doc,base)?
+    merge_at(mut doc, lower, overlay, "", "")?
 }
 
 // A short dependency implies service_started only when promoted to a map.

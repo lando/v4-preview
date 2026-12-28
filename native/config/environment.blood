@@ -1,0 +1,107 @@
+namespace config
+
+// The SDK's numberText uses decimal notation even when JSON uses an exponent.
+// Only numbers produced by scalar() enter here, so the exponent is bounded.
+priv fn decimal_text(text: str) -> str {
+    let e = text.find("e") ?? text.len()
+    if e == text.len() { return text.clone() }
+    let negative = text.starts_with("-")
+    let start: u64 = if negative { 1 } else { 0 }
+    let exp = text[e+1..text.len()]
+    let offset: u64 = if exp.starts_with("+") || exp.starts_with("-") { 1 } else { 0 }
+    let places = std.num.parse_u64(exp[offset..exp.len()]) ?? 0
+    if places > 324 { return text.clone() }
+    let out = std.text.Builder.new()
+    if negative { out.push_str("-") }
+    if exp.starts_with("-") {
+        out.push_str("0.")
+        for i in 1..places { out.push_str("0") }
+    }
+    let count: u64 = 0
+    for i in start..e {
+        if text.byte(i) == '.' { continue }
+        if !exp.starts_with("-") && count == places+1 { out.push_str(".") }
+        out.push_byte(text.byte(i))
+        count += 1
+    }
+    if !exp.starts_with("-") && count < places+1 {
+        for i in count..places+1 { out.push_str("0") }
+    }
+    out.finish()
+}
+
+// Only normalize inert descriptor data. Never resolve a reference or rescan text.
+priv fn descriptor(mut doc: Document, id: u64) -> u64 {
+    let .Some(parts) = doc.get(id,"parts") else { return id }
+    let children = doc.nodes[parts].children.clone()
+    let result = blank_like(doc.nodes[parts],.Array)
+    let i: u64 = 0
+    while i < children.len() {
+        let item = children[i]
+        if doc.nodes[item].kind != .String {
+            result.children.push(item)
+            i += 1
+            continue
+        }
+        let text = std.text.Builder.new()
+        while i < children.len() && doc.nodes[children[i]].kind == .String {
+            text.push_str(doc.nodes[children[i]].text)
+            i += 1
+        }
+        if text.len() != 0 { result.children.push(atom(mut doc,item,.String,text.finish())) }
+    }
+    if result.children.is_empty() { return atom(mut doc,id,.String,"") }
+    if result.children.len() == 1 {
+        let only = result.children[0]
+        if doc.nodes[only].kind == .String { return only }
+        if field_text(doc,id,"_tag","") == "BoundText" && field_text(doc,only,"encoding","") == "raw" {
+            if doc.get(only,"reference") is .Some(reference) {
+                let ref = blank_like(doc.nodes[id],.Object)
+                put_child(mut ref,"_tag",atom(mut doc,id,.String,"SecretRef"))
+                put_child(mut ref,"reference",reference)
+                return doc.add(move ref)
+            }
+        }
+    }
+    let out = doc.nodes[id].clone()
+    put_child(mut out,"parts",doc.add(move result))
+    doc.add(move out)
+}
+
+priv fn strings(mut doc: Document, id: u64) -> u64 {
+    let out = doc.nodes[id].clone()
+    out.kind = .Object
+    for i in 0..out.children.len() {
+        let item = out.children[i]
+        let value = doc.nodes[item]
+        out.children[i] = match value.kind {
+            .Number => {
+                let decimal = decimal_text(value.text)
+                atom(mut doc,item,.String,decimal)
+            },
+            .Bool => {
+                let text = value.text.clone()
+                atom(mut doc,item,.String,text)
+            },
+            .Null => atom(mut doc,item,.String,""),
+            .Object => descriptor(mut doc,item),
+            _ => item,
+        }
+    }
+    doc.add(move out)
+}
+
+// Visit only the SDK's env fields, leaving task literals and event payloads intact.
+priv fn command_env(mut doc: Document, id: u64, site: str) -> u64 {
+    if assignment_site(site) { return strings(mut doc,id) }
+    if doc.nodes[id].children.is_empty() { return id }
+    let out = doc.nodes[id].clone()
+    let changed = false
+    for i in 0..out.children.len() {
+        let next = if out.kind == .Object { policy_child(site,out.keys[i]) } else { "$site[]" }
+        let child = command_env(mut doc,out.children[i],next)
+        if child != out.children[i] { changed = true; out.children[i] = child }
+    }
+    if changed { return doc.add(move out) }
+    id
+}

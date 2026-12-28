@@ -1,0 +1,35 @@
+namespace config
+
+// Keep the SDK's selector spelling, including bracketed JSON for non-identifiers.
+priv fn member_path(path: str, key: str) -> str {
+    let plain = !key.is_empty()
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if c == '_' || letter(c) || i > 0 && (digit(c) || c == '-') { continue }
+        plain = false
+        break
+    }
+    if !plain { return "$path[${std.json.encode(key)}]" }
+    if path == "" { return key.clone() }
+    "$path.$key"
+}
+
+@derive(std.Json, Show)
+pub struct Diagnostics {
+    pub issues: Vec<Diagnostic> = Vec.new<Diagnostic>(),
+    pub truncated: bool = false,
+}
+
+fn Diagnostics.record(mut result: Diagnostics, move error: Diagnostic) {
+    if result.issues.len() >= 64 { result.truncated = true; return }
+    result.issues.push(move error)
+}
+
+fn Diagnostics.append(mut result: Diagnostics, move other: Diagnostics) {
+    if other.truncated { result.truncated = true }
+    for error in move other.issues { result.record(move error) }
+}
+
+fn Diagnostics.require_valid(result: Diagnostics) fails { Diagnostic } {
+    if !result.issues.is_empty() { fail result.issues[0].clone() }
+}

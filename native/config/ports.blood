@@ -1,0 +1,190 @@
+namespace config
+
+priv fn decimal_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn dotted_quad(s: str) -> bool {
+    let octets = s.split(".")
+    if octets.len() != 4 { return false }
+    for octet in octets {
+        if octet.len() > 3 || (octet.len() > 1 && octet.starts_with("0")) || !decimal_digits(octet) { return false }
+        if (std.num.parse_u64(octet) ?? 256) > 255 { return false }
+    }
+    true
+}
+
+// A trailing IPv4 address uses two groups. The prefix before :: cannot end in IPv4.
+priv fn ip_groups(side: str, may_end_v4: bool) -> Option<u64> {
+    if side.is_empty() { return .Some(0) }
+    let groups = side.split(":")
+    for i in 0..groups.len() {
+        let group = groups[i]
+        if may_end_v4 && i+1 == groups.len() && dotted_quad(group) { return .Some(groups.len()+1) }
+        if group.is_empty() || group.len() > 4 { return .None }
+        for j in 0..group.len() {
+            if !std.text.is_ascii_hexdigit(group.byte(j)) { return .None }
+        }
+    }
+    .Some(groups.len())
+}
+
+// Like BindAddress, retain the author's spelling. Canonicalization belongs to publication.
+fn bind_address(text: str) -> bool {
+    if text.len() > 45 { return false }
+    if !text.contains(":") { return dotted_quad(text) }
+    let sides = text.split("::")
+    if sides.len() == 1 { return ip_groups(text, true) == .Some(8) }
+    if sides.len() != 2 { return false }
+    let .Some(head) = ip_groups(sides[0], false) else { return false }
+    let .Some(tail) = ip_groups(sides[1], true) else { return false }
+    head+tail < 8
+}
+
+priv fn decimal_port(text: str) -> Option<u64> {
+    if text.len() > 5 || !decimal_digits(text) { return .None }
+    let n = std.num.parse_u64(text) ?? 0
+    if n == 0 || n > 65535 { return .None }
+    .Some(n)
+}
+
+@derive(Copy)
+priv struct PortRange {
+    first: u64,
+    count: u64,
+}
+
+priv fn port_range(text: str) -> Option<PortRange> {
+    let dash = text.find("-") ?? text.len()
+    let .Some(first) = decimal_port(text[0..dash]) else { return .None }
+    if dash == text.len() { return .Some(PortRange { first, count: 1 }) }
+    let .Some(last) = decimal_port(text[dash+1..text.len()]) else { return .None }
+    if first > last { return .None }
+    .Some(PortRange { first, count: last-first+1 })
+}
+
+priv struct Publication {
+    targets: PortRange,
+    published: Option<u64> = .None,
+    host: str = "",
+    protocol: str = "tcp",
+}
+
+// Parse from the right so embedded colons in a bracketed IPv6 literal remain intact.
+priv fn publication(node: Node, path: str) -> Publication fails { Diagnostic } {
+    let text = node.text
+    let slash = text.rfind("/") ?? text.len()
+    let protocol = if slash == text.len() { "tcp" } else { text[slash+1..text.len()].clone() }
+    if protocol != "tcp" && protocol != "udp" { fail issue(node,path,"Unsupported port protocol.","Use tcp or udp.") }
+    let body = text[0..slash]
+    let target_start = (body.rfind(":") ?? body.len())
+    let offset: u64 = if target_start == body.len() { 0 } else { target_start+1 }
+    let target = body[offset..body.len()]
+    let .Some(targets) = port_range(target) else {
+        fail issue(node,path,"Invalid container port or range.","Use a port from 1 through 65535 or an ascending range.")
+    }
+    let parsed = Publication { targets, protocol: move protocol }
+    if offset == 0 { return move parsed }
+    let host = body[0..target_start]
+    let sep = host.rfind(":") ?? host.len()
+    if sep != 0 && sep != host.len() {
+        let raw = host[0..sep]
+        let bracketed = raw.starts_with("[") && raw.ends_with("]")
+        let address = if bracketed { raw[1..sep-1].clone() } else { raw.clone() }
+        if (!bracketed && raw.contains(":")) || !bind_address(address) {
+            fail issue(node,path,"Invalid host IP address.","Use IPv4 or bracketed IPv6.")
+        }
+        parsed.host = move address
+    }
+    let start: u64 = if sep == host.len() { 0 } else { sep+1 }
+    let token = host[start..host.len()]
+    if token.is_empty() { return move parsed }
+    let .Some(published) = port_range(token) else {
+        fail issue(node,path,"Invalid published port or range.","Use a port from 1 through 65535 or an ascending range.")
+    }
+    if token.contains("-") && !target.contains("-") {
+        fail issue(node,path,"A host port range cannot map to one target; enumerate individual host-port mappings.","Enumerate individual mappings.")
+    }
+    if published.count != targets.count {
+        fail issue(node,path,"Published and target port range lengths differ; use equal-length ranges.","Use equal-length ranges.")
+    }
+    parsed.published = .Some(published.first)
+    move parsed
+}
+
+priv fn long_port(mut doc: Document, id: u64, path: str) -> u64 fails { Diagnostic } {
+    let input = doc.nodes[id].clone()
+    let out = blank_like(input,.Object)
+    for i in 0..input.keys.len() {
+        let child = input.children[i]
+        let key = input.keys[i]
+        if key == "published" {
+            let value = doc.nodes[child]
+            if value.kind == .String && value.text.contains("-") {
+                fail issue(value,path,"Published port ranges in long form must enumerate scalar entries.","Use one mapping per port.")
+            }
+            let .Some(n) = decimal_port(value.text) else {
+                fail issue(value,path,"Expected a published port number from 1 through 65535.","Use a decimal port number.")
+            }
+            put_child(mut out,"published",atom(mut doc,child,.Number,"$n"))
+        } else if key == "host_ip" {
+            if !bind_address(doc.nodes[child].text) {
+                fail issue(doc.nodes[child],"$path.host_ip","Expected a whole IPv4 or IPv6 address without brackets or a zone id.","Use a bare IP address.")
+            }
+            put_child(mut out,"hostIp",child)
+        } else if key == "app_protocol" { put_child(mut out,"appProtocol",child) }
+        else { put_child(mut out,key,child) }
+    }
+    if doc.get(id,"protocol").is_none() { put_child(mut out,"protocol",atom(mut doc,id,.String,"tcp")) }
+    doc.add(move out)
+}
+
+// Cap aggregate expansion across all services and both fields, before allocating entries.
+// Over-budget inputs may be valid for the SDK, so this is an explicit Unsupported refusal.
+priv fn charge_ports(mut doc: Document, id: u64, path: str, count: u64) fails { Diagnostic } {
+    if doc.expanded_ports + count > 65536 {
+        fail unsupported(doc.nodes[id],path,"Expanded ports and expose lists exceed 65536 entries.")
+    }
+    doc.expanded_ports += count
+}
+
+fn decode_ports(mut doc: Document, id: u64, expose: bool) -> u64 fails { Diagnostic } {
+    let out = blank_like(doc.nodes[id],.Array)
+    let items = doc.nodes[id].children.clone()
+    for i in 0..items.len() {
+        let item = items[i]
+        let path = if expose { "expose[$i]" } else { "ports[$i]" }
+        if !expose && doc.nodes[item].kind == .Object {
+            charge_ports(mut doc,item,path,1)?
+            out.children.push(long_port(mut doc,item,path)?)
+            continue
+        }
+        let parsed = if expose {
+            let .Some(targets) = port_range(doc.nodes[item].text) else {
+                fail issue(doc.nodes[item],path,"Expected a container port or ascending port range.","Use ports from 1 through 65535.")
+            }
+            Publication { targets }
+        } else { publication(doc.nodes[item],path)? }
+        charge_ports(mut doc,item,path,parsed.targets.count)?
+        let entry = blank_like(doc.nodes[item],.Object)
+        if !expose {
+            if !parsed.host.is_empty() { put_child(mut entry,"hostIp",atom(mut doc,item,.String,parsed.host)) }
+            put_child(mut entry,"protocol",atom(mut doc,item,.String,parsed.protocol))
+        }
+        for j in 0..parsed.targets.count {
+            let target = atom(mut doc,item,.Number,"${parsed.targets.first+j}")
+            if expose { out.children.push(target); continue }
+            let row = entry.clone()
+            put_child(mut row,"target",target)
+            if parsed.published is .Some(first) {
+                put_child(mut row,"published",atom(mut doc,item,.Number,"${first+j}"))
+            }
+            out.children.push(doc.add(move row))
+        }
+    }
+    doc.add(move out)
+}

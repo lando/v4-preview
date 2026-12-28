@@ -1,0 +1,289 @@
+namespace config
+
+priv fn object_checks(doc: Document, id: u64, index: u64, path: str) fails { Diagnostic } {
+    if isRecipeServiceMap(index) {
+        let names = Set.new<str>()
+        for child in doc.nodes[id].children {
+            if !names.insert(doc.nodes[child].text.clone()) {
+                fail issue(doc.nodes[child], path, "Service map is not injective.", "Give each generated service a different name.")
+            }
+        }
+    }
+    if isLandofileRecipeProvenance(index) && doc.get(id,"producer") is .Some(producer) {
+        for key in ["recipeId","manifestVersion"] {
+            let source = if key == "recipeId" { "id" } else { "version" }
+            if doc.get(producer,key) is .Some(target) && doc.nodes[target].text != field_text(doc,id,source,"") {
+                fail issue(doc.nodes[target], "$path.producer.$key", "Recipe provenance $source disagrees with producer.$key.", "Use the same recipe coordinates.")
+            }
+        }
+    }
+}
+
+priv fn union_checks(doc: Document, id: u64, index: u64, path: str) fails { Diagnostic } {
+    if isEnvironmentBudget(index) && json(doc,id,false).len() > 1048576 {
+        fail issue(doc.nodes[id],path,"Environment value exceeds the 1048576-byte expression output budget.","Reduce the encoded environment value.")
+    }
+}
+
+priv fn relative_file(s: str) -> bool {
+    if s.starts_with("/") || s.ends_with("/") || s.contains("\\") || s.contains("\0") { return false }
+    let first = true
+    for part in s.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." || (first && part.len() >= 2 && letter(part.byte(0)) && part.byte(1) == ':') { return false }
+        first = false
+    }
+    !first
+}
+
+priv fn image_path(s: str) -> bool {
+    if !s.starts_with("/") || s.len() < 2 { return false }
+    for part in s[1..s.len()].clone().split("/") {
+        if !identifier_chars(part,"_-+.") || part.starts_with(".") || part.starts_with("+") { return false }
+    }
+    true
+}
+
+priv fn integer_text(s: str) -> bool {
+    let i: u64 = if s.starts_with("+") || s.starts_with("-") { 1 } else { 0 }
+    while i+1 < s.len() && s.byte(i) == '0' { i += 1 }
+    let magnitude = s[i..s.len()]
+    magnitude.len() <= 16 && decimal_digits(magnitude) && (std.num.parse_u64(magnitude) ?? std.u64.MAX) <= 9007199254740991
+}
+
+priv fn timed_pull(s: str) -> bool {
+    if !s.starts_with("every_") || s.len() < 8 { return false }
+    let i: u64 = 6
+    while i < s.len() {
+        let start = i
+        while i < s.len() && digit(s.byte(i)) { i += 1 }
+        if i == start || i == s.len() { return false }
+        match s.byte(i) { 'w' | 'd' | 'h' | 'm' | 's' => {}, _ => return false }
+        i += 1
+    }
+    true
+}
+
+priv fn reference_scheme(s: str) -> bool {
+    !s.is_empty() && s.byte(0) >= 'a' && s.byte(0) <= 'z' && identifier_chars(s,"-") && s == s.lower()
+}
+
+// Pure SDK reference syntax. No store is selected and no secret is read.
+priv fn reference_syntax(s: str) -> bool {
+    if s == ".." || s != s.trim_view() { return false }
+    if identifier_chars(s,"_.-") { return true }
+    let parts = s.split("://")
+    if parts.len() != 2 || !reference_scheme(parts[0]) { return false }
+    let query = parts[1].clone().split("?")
+    if query.len() > 2 { return false }
+    if query.len() == 2 {
+        let pair = query[1].clone().split("=")
+        if pair.len() != 2 || !reference_scheme(pair[0]) || !identifier_chars(pair[1],"_.-") { return false }
+    }
+    let segments = query[0].clone().split("/")
+    if segments.len() < 2 || segments.len() > 4 { return false }
+    for part in segments {
+        if !identifier_chars(part," _.-") || part.trim_view().is_empty() || part.trim_view() == ".." { return false }
+    }
+    true
+}
+
+priv fn version_parts(s: str) -> bool {
+    for part in s.split(".") { if !identifier_chars(part,"-") { return false } }
+    !s.is_empty()
+}
+
+priv fn version(s: str, suffix: bool, range: bool) -> bool {
+    let sections = s.split("+")
+    if sections.len() > 2 || (sections.len() == 2 && (!suffix || !version_parts(sections[1]))) { return false }
+    let core = sections[0]
+    let dash = core.find("-") ?? core.len()
+    if dash < core.len() && (!suffix || !version_parts(core[dash+1..core.len()])) { return false }
+    let fields = core[0..dash].clone().split(".")
+    if fields.len() > 3 || (!range && fields.len() != 3) { return false }
+    for field in fields {
+        if range && (field == "*" || field == "x" || field == "X") { continue }
+        if !decimal_digits(field) || (field.len() > 1 && field.starts_with("0")) { return false }
+        if range && !integer_text(field) { return false }
+    }
+    true
+}
+
+// A grammar guard for common npm comparators. Runtime version resolution is separate.
+priv fn version_range(s: str) -> bool {
+    if s.trim_view().is_empty() { return false }
+    for clause in s.split("||") {
+        let pending = false
+        let seen = false
+        for token in clause.replace("\t"," ").replace("\n"," ").split(" ") {
+            if token.is_empty() { continue }
+            if token == "-" && seen && !pending { pending = true; continue }
+            let start: u64 = 0
+            for op in [">=","<=","~>",">","<","~","^","="] {
+                if token.starts_with(op) { start = op.len(); break }
+            }
+            if pending && start > 0 { return false }
+            if start == token.len() { pending = true; continue }
+            if token.byte(start) == 'v' { start += 1 }
+            if !version(token[start..token.len()],true,true) { return false }
+            pending = false
+            seen = true
+        }
+        if pending { return false }
+    }
+    true
+}
+
+priv fn digest_text(s: str) -> bool {
+    let parts = s.split(":")
+    if parts.len() != 2 || parts[1].len() < 32 { return false }
+    let alg = parts[0]
+    if alg == "sha256" && parts[1].len() != 64 || alg == "sha512" && parts[1].len() != 128 { return false }
+    for i in 0..parts[1].len() { if !std.text.is_ascii_hexdigit(parts[1].byte(i)) { return false } }
+    let first = true
+    for i in 0..alg.len() {
+        let c = alg.byte(i)
+        if letter(c) || (!first && digit(c)) { first = false }
+        else if !first && (c == '-' || c == '_' || c == '+' || c == '.') { first = true }
+        else { return false }
+    }
+    !first
+}
+
+priv fn domain_labels(s: str) -> bool {
+    if s.is_empty() { return false }
+    for label in s.split(".") {
+        if !identifier_chars(label,"-") || label.starts_with("-") || label.ends_with("-") { return false }
+    }
+    true
+}
+
+priv fn registry_domain(s: str) -> bool {
+    if s.starts_with("[") {
+        let end = s.find("]") ?? 0
+        if end < 2 { return false }
+        for i in 1..end { if s.byte(i) != ':' && !std.text.is_ascii_hexdigit(s.byte(i)) { return false } }
+        return end+1 == s.len() || s.byte(end+1) == ':' && decimal_digits(s[end+2..s.len()])
+    }
+    let parts = s.split(":")
+    if parts.len() == 2 && !decimal_digits(parts[1]) { return false }
+    parts.len() <= 2 && (parts.len() == 2 || s.contains(".") || s == "localhost") && domain_labels(parts[0])
+}
+
+priv fn repository_part(s: str) -> bool {
+    let i: u64 = 0
+    loop {
+        let start = i
+        while i < s.len() && (digit(s.byte(i)) || (s.byte(i) >= 'a' && s.byte(i) <= 'z')) { i += 1 }
+        if i == start { return false }
+        if i == s.len() { return true }
+        match s.byte(i) {
+            '.' => { i += 1 },
+            '-' => { while i < s.len() && s.byte(i) == '-' { i += 1 } },
+            '_' => { i += 1; if i < s.len() && s.byte(i) == '_' { i += 1 } },
+            _ => return false,
+        }
+    }
+}
+
+priv fn image_reference(s: str) -> bool {
+    let pieces = s.split("@")
+    if pieces.len() > 2 || (pieces.len() == 2 && !digest_text(pieces[1])) { return false }
+    if pieces[0].len() > 384 { return false }
+    let path = pieces[0].clone().split("/")
+    let size = pieces[0].len()
+    for i in 0..path.len() {
+        let part = path[i]
+        if i == 0 && path.len() > 1 && registry_domain(part) { continue }
+        if i+1 == path.len() && part.contains(":") {
+            let pair = part.split(":")
+            if pair.len() != 2 || !repository_part(pair[0]) { return false }
+            let tag = pair[1]
+            if tag.len() > 128 || !identifier_chars(tag,"_.-") || tag.starts_with(".") || tag.starts_with("-") { return false }
+            size -= tag.len()+1
+        } else if !repository_part(part) { return false }
+    }
+    size <= 255
+}
+
+// Conservative syntax checks only. Never authorize fetching or opening a locator.
+priv fn authority_text(raw: str, git_user: bool) -> bool {
+    let pieces = raw.split("@")
+    if pieces.len() > 2 { return false }
+    if pieces.len() == 2 && (!git_user || !identifier_chars(pieces[0],"._~-")) { return false }
+    let host = pieces[pieces.len()-1]
+    let port: u64 = host.len()
+    if host.starts_with("[") {
+        let end = host.find("]") ?? 0
+        if end < 2 || !bind_address(host[1..end]) { return false }
+        port = end+1
+    } else {
+        port = host.find(":") ?? host.len()
+        if !domain_labels(host[0..port]) { return false }
+    }
+    if port == host.len() { return true }
+    if host.byte(port) != ':' { return false }
+    let number = host[port+1..host.len()]
+    decimal_digits(number) && (std.num.parse_u64(number) ?? 65536) <= 65535
+}
+
+priv fn web_url(s: str) -> bool {
+    if s.contains("\\") || s.trim_view() != s { return false }
+    for c in s.chars() { if c <= 32 || c == 127 { return false } }
+    let parts = s.split("://")
+    if parts.len() != 2 || !(parts[0].lower() == "http" || parts[0].lower() == "https") { return false }
+    let tail = parts[1]
+    let i: u64 = 0
+    while i < tail.len() && tail.byte(i) != '/' && tail.byte(i) != '?' && tail.byte(i) != '#' { i += 1 }
+    authority_text(tail[0..i],true)
+}
+
+priv fn git_locator(s: str) -> bool {
+    if s.trim_view() != s || s.is_empty() || s.starts_with("//") || s.contains("?") || s.contains("#") { return false }
+    for c in s.chars() { if c < 32 || c >= 127 { return false } }
+    if s.starts_with("/") { return !(s.contains(":") && s.contains("@")) }
+    if s.len() >= 3 && letter(s.byte(0)) && s.byte(1) == ':' {
+        return (s.byte(2) == '/' || s.byte(2) == '\\') && !(s[2..s.len()].contains(":") && s.contains("@"))
+    }
+    let parts = s.split("://")
+    if parts.len() == 2 {
+        let scheme = parts[0].lower()
+        let rest = parts[1]
+        if rest.contains("\\") { return false }
+        let end = rest.find("/") ?? rest.len()
+        if scheme == "file" { return rest.starts_with("/") && !rest.contains("%") && !(rest.contains(":") && rest.contains("@")) }
+        let ssh = scheme == "ssh" || scheme == "git" || scheme == "git+ssh" || scheme == "ssh+git"
+        return (ssh || scheme == "https" || scheme == "http") && authority_text(rest[0..end],ssh)
+    }
+    let scp = s.split(":")
+    if scp.len() != 2 || scp[1].is_empty() || scp[1].contains("@") { return false }
+    match scp[0].lower() {
+        "https" | "http" | "ssh" | "git" | "file" | "git+ssh" | "ssh+git" => false,
+        _ => authority_text(scp[0],true),
+    }
+}
+
+priv fn scalar_refinement(rule: str, text: str) -> str {
+    match rule {
+        "image" if !image_reference(text) => "Expected a valid container image reference such as nginx:1.27.",
+        "gitLocator" if !git_locator(text) => "Use an absolute path or supported Git locator without a password, query or fragment.",
+        "imagePath" if !image_path(text) => "Expected an absolute image directory with safe path segments.",
+        "mountEntry" if text.starts_with("!") => "Use includes to keep a path. Negated entries are unsupported.",
+        "containerPath" if !text.starts_with("/") || text.contains("\\") || text.contains("\0") => "Expected an absolute container path",
+        "relativeFile" if !relative_file(text) => "Expected a relative file path without parent segments.",
+        "bindAddress" if !bind_address(text) => "Expected a whole IPv4 or IPv6 address without brackets or a zone id.",
+        "httpUrl" if !web_url(text) => "Supply an absolute HTTP or HTTPS URL.",
+        "range" if !version_range(text) => "lando must be a valid npm semver range.",
+        "semver" if !version(text,true,false) => "Recipe version must be a semver string (e.g. 1.0.0).",
+        "semverCore" if !version(text,false,false) => "Version must be a semver string in major.minor.patch form.",
+        "integerText" if !integer_text(text) => "Expected a safe integer.",
+        "deviceCount" if text.lower() != "all" && !integer_text(text) => "Expected a device count of all or an integer.",
+        "timedPull" if !timed_pull(text) => "Expected every_<interval> such as every_12h.",
+        "reference" if !reference_syntax(text) => "Expected a valid bare secret id or store URI.",
+        "envNonempty" if text.starts_with("=") => "Environment names cannot be empty.",
+        "envReserved" if text.starts_with("__proto__=") => "Reserved environment name.",
+        "labelNonempty" if text.is_empty() || text.starts_with("=") => "Label names cannot be empty.",
+        "labelReserved" if text == "__proto__" || text.starts_with("__proto__=") => "Reserved label name.",
+        _ => "",
+    }
+}

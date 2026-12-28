@@ -4,6 +4,8 @@ import { SchemaAST as AST } from "effect";
 import { LandofileShape } from "../../sdk/src/schema/landofile.ts";
 
 const omittedChecks = new Set<unknown>();
+const partialChecks = new Set<unknown>();
+const structured = new Map<string, number>();
 const checks = new Set<unknown>();
 const rows = new Map<string, number>();
 function intern(...tokens: (string | number)[]) {
@@ -15,18 +17,73 @@ function intern(...tokens: (string | number)[]) {
   return index;
 }
 
-function project(ast: AST.AST): number {
+function project(ast: AST.AST, site = ""): number {
+  let structuredRule: string | undefined;
+  function register(index: number) {
+    if (structuredRule) {
+      if (structured.has(structuredRule) && structured.get(structuredRule) !== index)
+        throw Error("Ambiguous check row");
+      structured.set(structuredRule, index);
+    }
+    return index;
+  }
   const rules: (number | string)[] = [];
   for (const check of ast.checks ?? []) {
     checks.add(check);
     const before = rules.length;
     const { representation, message } = check.annotations ?? {};
+    const expected = String(check.annotations?.expected ?? "");
+    const idHint = check.annotations?.identifier;
+    if (idHint === "LandofileRecipeProvenance" || idHint === "RecipeServiceMap") {
+      structuredRule = idHint;
+      continue;
+    }
+    if (message === "Environment value exceeds the 1048576-byte expression output budget.") {
+      structuredRule = "EnvironmentBudget";
+      continue;
+    }
+    if (check.annotations === undefined) {
+      if (["services.*.sqlite.path", "services.*.dotenv.file", "services.*.dotenv.seed"].includes(site))
+        rules.push("relativeFile");
+      if (["services.*.appMount.excludes[]", "services.*.appMount.includes[]"].includes(site))
+        rules.push("mountEntry");
+    }
+    if (expected.startsWith("an integer limit") || expected.startsWith("an integer process"))
+      rules.push("integerText");
+    if (expected.startsWith("a device count")) rules.push("deviceCount");
     if (typeof message === "string") {
+      if (message.startsWith("Expected a whole IPv4")) rules.push("bindAddress");
+      if (message.startsWith("Expected a valid bare secret")) rules.push("reference");
+      if (message.startsWith("Expected a valid container image")) rules.push("image");
+      if (message.startsWith("Recipe version must")) rules.push("semver");
+      if (message.startsWith("Version must be a semver")) rules.push("semverCore");
+      // These parsers recognize common authoring errors but cannot replace the
+      // complete npm, WHATWG URL and Git locator grammars.
+      if (message.startsWith("lando must be a valid npm")) {
+        rules.push("range");
+        partialChecks.add(check);
+      }
+      if (message.startsWith("Supply an absolute HTTP") || message.startsWith("docsUrl must")) {
+        rules.push("httpUrl");
+        partialChecks.add(check);
+      }
+      if (
+        message.startsWith("Git source") ||
+        message.startsWith("An HTTPS git") ||
+        message.startsWith("An SSH git")
+      ) {
+        if (!rules.includes("gitLocator")) rules.push("gitLocator");
+        partialChecks.add(check);
+        continue;
+      }
       if (message.startsWith("Lando does not pass host")) rules.push("assignment");
       if (message.startsWith("`disabled`")) rules.push("command");
       if (message.startsWith("A log source id")) rules.push("log");
     }
-    if (ast.annotations?.identifier === "CronExpression") rules.push("cron");
+    if (ast.annotations?.identifier === "CronExpression") {
+      rules.push("cron");
+      partialChecks.add(check);
+    }
     if (ast.annotations?.identifier === "ScheduleConfig") rules.push("uniqueJobs");
     if (String(check.annotations?.expected).startsWith("a non-negative CPU count") && ast._tag === "String")
       rules.push("cpu");
@@ -68,6 +125,13 @@ function project(ast: AST.AST): number {
         // Scalar parsing already rejects nonfinite numbers.
         continue;
       case "effect/schema/isPattern":
+        if (field("source") === "^(?!=)") rules.push("envNonempty");
+        if (field("source") === "^(?!__proto__=)") rules.push("envReserved");
+        if (field("source") === "^(?!__proto__(?:=|$))") rules.push("labelReserved");
+        if (field("source") === "^[^=]") rules.push("labelNonempty");
+        if (field("source") === "^every_(?:[0-9]+[wdhms])+$") rules.push("timedPull");
+        if (field("source") === "^\\/[^\\0\\\\]*$") rules.push("containerPath");
+        if (String(field("source")).startsWith("^\\/(?:[A-Za-z0-9_-]")) rules.push("imagePath");
         if (field("source") === "^[A-Za-z_][A-Za-z0-9_]*$") rules.push("envName");
         if (field("source") === "^[A-Za-z][A-Za-z0-9_-]*$") rules.push("extension");
         if (field("source") === "^[A-Za-z0-9-]+$") rules.push("header");
@@ -87,15 +151,15 @@ function project(ast: AST.AST): number {
   switch (ast._tag) {
     case "Declaration":
       if (ast.typeParameters.length !== 1 || !ast.typeParameters[0]) throw Error("Unknown declaration");
-      return project(ast.typeParameters[0]);
+      return project(ast.typeParameters[0], site);
     case "Union":
-      return intern("Union", ...ast.types.map(project));
+      return register(intern("Union", ...ast.types.map((type) => project(type, site))));
     case "Arrays": {
       if (ast.rest.length !== 1 || !ast.rest[0] || ast.elements.length > 1) throw Error("Unsupported tuple");
       return intern(
         "Array",
-        project(ast.rest[0]),
-        ast.elements[0] ? project(ast.elements[0]) : "-",
+        project(ast.rest[0], `${site}[]`),
+        ast.elements[0] ? project(ast.elements[0], `${site}[]`) : "-",
         ...rules,
       );
     }
@@ -103,7 +167,7 @@ function project(ast: AST.AST): number {
       const members = ast.propertySignatures.flatMap(({ name, type }) => [
         type.context?.isOptional ? "opt" : "req",
         String(name),
-        project(type),
+        project(type, site ? `${site}.${String(name)}` : String(name)),
       ]);
       for (const { parameter, type } of ast.indexSignatures) {
         if (
@@ -113,10 +177,11 @@ function project(ast: AST.AST): number {
           parameter.parts[1]?._tag === "String"
         )
           members.push("ext", "x-", project(type));
-        else if (parameter._tag === "String") members.push("dict", project(parameter), project(type));
+        else if (parameter._tag === "String")
+          members.push("dict", project(parameter), project(type, `${site}.*`));
         else throw Error("Unknown index signature");
       }
-      return intern("Object", ...members);
+      return register(intern("Object", ...members));
     }
     case "Literal":
       return intern(typeof ast.literal === "string" ? "Literal" : "Constant", String(ast.literal));
@@ -135,11 +200,15 @@ function project(ast: AST.AST): number {
 const root = project(AST.toEncoded(LandofileShape.ast));
 if (Bun.argv.includes("--audit"))
   console.error(
-    `${omittedChecks.size} of ${checks.size} distinct AST checks omitted, excluding declaration callbacks and transforms`,
+    `${omittedChecks.size} of ${checks.size} distinct AST checks omitted, ${partialChecks.size} approximated, excluding declaration callbacks and transforms`,
   );
+if (omittedChecks.size > 0) throw Error("Unmapped SDK checks in the encoded Landofile shape");
+if (structured.size !== 3) throw Error("Expected all structured refinements");
 if (root !== rows.size - 1) throw Error("Expected final root row");
 console.log(`// Generated by shape.ts from LandofileShape
 namespace config
+
+${[...structured].map(([name, index]) => `priv fn is${name}(index: u64) -> bool { index == ${index} }`).join("\n")}
 
 priv fn landofile_shape() -> str {
     r#"${Array.from(rows.keys()).join("\n")}"#

@@ -1,0 +1,38 @@
+namespace config
+
+priv fn check_layer(text: str) fails { Diagnostic } {
+    let doc = Document {}
+    let root = parse(mut doc, ".lando.local.yml", "local", text)?
+    check_directives(doc, root)?
+}
+
+test "directive checks retain sparse overlays and the tooling include vars exception" {
+    check_layer("services:\n  web.app:\n    schedule:\n      - name: report\n        user: !reset\n")?
+    check_layer("includes:\n  - source: ./tasks.yml\n    kind: tooling\n    vars:\n      FOO: !override test\n")?
+    check_layer("x-app:\n  custom: !reset\n")?
+    check_layer("services:\n  web:\n    routes: !override\n      - hostname: web.test\n        filters: !override []\n")?
+}
+
+test "reset is checked before unknown and required fields disappear in a fold" {
+    let .Err(unknown) = try check_layer("services:\n  web.app:\n    envFile: !reset\n") else { assert false; return }
+    assert unknown.tag == "LandofileValidationError" && unknown.message == "Unknown authored target key."
+    assert unknown.path == r#"services["web.app"].envFile"# && unknown.layer == "local" && unknown.line == 3
+    let .Err(required) = try check_layer("services:\n  web:\n    routes:\n      - hostname: web.test\n        filters:\n          - kind: stripPrefix\n            prefix: !reset\n") else { assert false; return }
+    assert required.path == "services.web.routes[0].filters[0].prefix" && required.message == "Missing key"
+}
+
+test "variant config uses the same keyed policy and retains original diagnostic paths" {
+    check_layer("variants:\n  - config:\n      services:\n        web:\n          working_dir: !reset\n")?
+    let .Err(e) = try check_layer("variants:\n  - config:\n      services:\n        web:\n          routes:\n            - hostname: !override web.test\n") else { assert false; return }
+    assert e.path == "variants[0].config.services.web.routes[0].hostname"
+    assert e.message == "Cannot change a keyed-list identity field; override the containing collection."
+    let .Err(config) = try check_layer("variants:\n  - config: !reset\n") else { assert false; return }
+    assert config.message == "Directives require a mapping member inside config."
+}
+
+test "directives cannot cross dependency map or unkeyed list conversions" {
+    let .Err(dep) = try check_layer("services:\n  web:\n    depends_on:\n      db:\n        condition: !reset\n") else { assert false; return }
+    assert dep.message == "Directive crosses the dependency-map decode boundary."
+    let .Err(entry) = try check_layer("includes:\n  - source: tasks.yml\n    path: !reset\n") else { assert false; return }
+    assert entry.message == "Directive crosses a non-index-preserving decode branch."
+}

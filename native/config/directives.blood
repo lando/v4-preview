@@ -1,0 +1,165 @@
+namespace config
+
+// Preserve union alternatives while walking the encoded shape. A path can be
+// authored when any alternative declares it, even in a sparse overlay.
+priv struct Targets {
+    ids: Vec<u64> = Vec.new<u64>(),
+    required: bool = true,
+}
+
+priv fn Targets.allow(mut targets: Targets, id: u64, required: bool) {
+    if !targets.ids.contains(id) { targets.ids.push(id) }
+    if !required { targets.required = false }
+}
+
+// Only a compatible union branch can make a required reset optional. For
+// example, an internal unix endpoint can drop port, but an HTTP one cannot.
+priv fn admits_literal(rows: Vec<Vec<str>>, index: u64, value: str) -> bool {
+    let row = rows[index]
+    if row[0] == "Literal" { return row[1] == value }
+    if row[0] != "Union" { return true }
+    for i in 1..row.len() {
+        if admits_literal(rows, schema_id(row[i]), value) { return true }
+    }
+    false
+}
+
+priv fn compatible(doc: Document, rows: Vec<Vec<str>>, row: Vec<str>, parent: Node) -> bool {
+    let j = 1u64
+    while j < row.len() {
+        if row[j] == "req" {
+            let slot = parent.keys.index_of(row[j+1]) ?? parent.keys.len()
+            if slot < parent.keys.len() {
+                let child = doc.nodes[parent.children[slot]]
+                if child.kind == .String && !admits_literal(rows,schema_id(row[j+2]),child.text) { return false }
+            }
+        }
+        j += 3
+    }
+    true
+}
+
+priv fn target_rows(doc: Document, rows: Vec<Vec<str>>, index: u64, parent: Node, slot: u64, mut targets: Targets) {
+    let row = rows[index]
+    match row[0] {
+        "Unknown" => targets.allow(index, false),
+        "Union" => {
+            for j in 1..row.len() { target_rows(doc, rows, schema_id(row[j]), parent, slot, mut targets) }
+        },
+        "Array" if parent.kind == .Array => {
+            let item = if slot == 0 && row[2] != "-" { row[2] } else { row[1] }
+            targets.allow(schema_id(item), false)
+        },
+        "Object" if parent.kind == .Object => {
+            let key = parent.keys[slot]
+            let required = false
+            let j = 1u64
+            while j < row.len() {
+                let match_key = match row[j] {
+                    "dict" => constraints(rows[schema_id(row[j+1])], 1, key, key.len()).is_empty(),
+                    "ext" => key.starts_with("x-"),
+                    _ => key == row[j+1],
+                }
+                if match_key {
+                    required = row[j] == "req"
+                    targets.allow(schema_id(row[j+2]), required)
+                }
+                j += 3
+            }
+            if !required && targets.required && doc.nodes[parent.children[slot]].directive == "!reset" &&
+                compatible(doc,rows,row,parent) { targets.required = false }
+        },
+        _ => {},
+    }
+}
+
+// Keyed-list membership and identities from the SDK's layer merge rules.
+// The site comes from policy_child, separate from the rendered path.
+priv fn item_refusal(doc: Document, id: u64, site: str, key: str) -> str {
+    let identity = match site {
+        "services.*.routes[]" => key == "hostname" || key == "scheme" || key == "pathPrefix",
+        "services.*.routes[].filters[]" => key == "name" || key == "kind",
+        "services.*.logs[]" => key == "id" || key == "path",
+        "services.*.depends_on[]" => key == "service",
+        "services.*.ports[]" | "services.*.schedule[]" | "services.*.endpoints[]" => key == "name",
+        "services.*.extensions[]" => false,
+        "includes[]" if key == "vars" && field_text(doc,id,"kind","") == "tooling" => false,
+        _ => return "Directive crosses a non-index-preserving decode branch.",
+    }
+    if identity { return "Cannot change a keyed-list identity field; override the containing collection." }
+    ""
+}
+
+priv fn invalid_directive(node: Node, path: str, reason: str) -> Diagnostic {
+    issue(node, path, reason,
+        "Apply !reset to the containing mapping key, or !override the containing value with a complete valid replacement.")
+}
+
+priv struct DirectiveSite {
+    policy: str = "",
+    path: str = "",
+    refusal: str = "",
+    targets: Targets = Targets {},
+    dependency_map: bool = false,
+    depth: u64 = 0,
+}
+
+priv fn verify_directives(doc: Document, id: u64, rows: Vec<Vec<str>>, here: DirectiveSite) fails { Diagnostic } {
+    let parent = doc.nodes[id]
+    for j in 0..parent.children.len() {
+        let child = doc.nodes[parent.children[j]]
+        if child.directive.is_empty() && child.children.is_empty() { continue }
+        let next = DirectiveSite { depth: here.depth+1 }
+        if parent.kind == .Array {
+            next.path = "${here.path}[$j]"
+            next.policy = "${here.policy}[]"
+            if !child.directive.is_empty() { fail invalid_directive(child, next.path, "Directives require a mapping member.") }
+        } else {
+            let key = parent.keys[j]
+            next.path = member_path(here.path,key)
+            if here.policy == "variants[]" && here.depth == 2 && key == "config" {
+                if !child.directive.is_empty() {
+                    fail invalid_directive(child, next.path, "Directives require a mapping member inside config.")
+                }
+                next.targets.allow(rows.len()-1,false)
+                verify_directives(doc, parent.children[j], rows, next)?
+                continue
+            }
+            next.policy = policy_child(here.policy, key)
+            next.dependency_map = key == "depends_on"
+            if here.policy.ends_with("[]") { next.refusal = item_refusal(doc,id,here.policy,key) }
+            if here.dependency_map { next.refusal = "Directive crosses the dependency-map decode boundary." }
+        }
+        if here.refusal != "" { next.refusal = here.refusal.clone() }
+        for index in here.targets.ids { target_rows(doc, rows, index, parent, j, mut next.targets) }
+        if !child.directive.is_empty() {
+            if next.targets.ids.is_empty() { fail invalid_directive(child, next.path, "Unknown authored target key.") }
+            if next.refusal != "" { fail invalid_directive(child, next.path, next.refusal) }
+            if child.directive == "!reset" && next.targets.required { fail invalid_directive(child, next.path, "Missing key") }
+        }
+        if !child.children.is_empty() { verify_directives(doc,parent.children[j],rows,next)? }
+    }
+}
+
+priv fn has_directives(doc: Document, id: u64) -> bool {
+    let node = doc.nodes[id]
+    if !node.directive.is_empty() { return true }
+    for child in node.children {
+        if has_directives(doc,child) { return true }
+    }
+    false
+}
+
+// Check an authored layer before materialization removes reset members. Missing
+// siblings can come from a lower layer, so only explicit resets are checked here.
+pub fn check_directives(doc: Document, root: u64) fails { Diagnostic } {
+    if !has_directives(doc,root) { return }
+    if !doc.nodes[root].directive.is_empty() {
+        fail invalid_directive(doc.nodes[root], "", "Directives require a mapping member.")
+    }
+    let rows = Vec.new<Vec<str>>()
+    for line in landofile_shape().lines() { rows.push(line.split(" ")) }
+    let site = DirectiveSite {}
+    site.targets.allow(rows.len()-1,false)
+    verify_directives(doc,root,rows,site)?
+}
