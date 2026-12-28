@@ -95,7 +95,7 @@ const unreadIncludePayload = (document: unknown, path: ConfigLintViolation["path
 /**
  * A fragment finding about expression text in a string value. Loading refuses or never reads that
  * value; where it refuses, this is loading's finding at the same authored path so the two scopes
- * merge, and in a payload loading never reads there is none. An unexpected key or a finding with its
+ * merge, and in a payload loading never reads there is none. A key issue or a finding with its
  * own reason is an independent defect and stays.
  */
 const expressionFinding = (
@@ -104,6 +104,7 @@ const expressionFinding = (
 ): ConfigLintViolation | undefined => {
   if (
     issue.kind === "unexpected" ||
+    issue.kind === "key-name" ||
     (issue.reason !== undefined &&
       issue.reason !== ConfigLintRule.UnsupportedExpression &&
       issue.reason !== ConfigLintRule.UnsupportedSecretReference)

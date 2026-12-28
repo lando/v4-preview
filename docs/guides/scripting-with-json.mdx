@@ -913,10 +913,15 @@ issue (a new path/message pair) or leaves the written key or a descendant
 invalid. Rejections use `LandofileWriteValidationError` and `error.issues`,
 without changing the file. An issue from schema validation carries `kind`:
 `type` (wrong kind of value), `value` (right kind, rejected by a limit or allowed
-value), `unexpected`, or `missing`; branch on it instead of parsing `message`.
-`error.remediation` names what the written key takes when the schema knows the
-key, and `lando config describe <key> --format=json` returns the same facts,
-including the key's JSON Schema, before you write. Unchanged issues elsewhere don't block the write;
+value), `unexpected`, `missing`, or `key-name` (the map rejects the key's name,
+regardless of its value). Branch on `kind` instead of parsing `message`.
+
+For a `key-name` issue, `error.remediation` tells you how to fix the name. For a
+rejected value, it tells you what the key takes if the schema describes that
+key. To check before writing, use `lando config describe <key> --format=json`.
+It returns the JSON Schema for the key's value, not the names the map accepts.
+
+Unchanged issues elsewhere don't block the write;
 the successful envelope carries one `LANDO_CONFIG_PREEXISTING_ISSUES` warning
 listing every remaining issue and its fix in that warning's `issues` array.
 `app:config` and `global:config`

@@ -88,7 +88,7 @@ const issue = (value: unknown): boolean =>
   ["suggestion", "reason"].every((key) => optionalText(value, key)) &&
   (!Object.hasOwn(value, "rule") || value.rule === TOOLING_RULE) &&
   (!Object.hasOwn(value, "kind") ||
-    ["type", "value", "missing", "unexpected"].some((kind) => kind === value.kind)) &&
+    ["type", "value", "missing", "unexpected", "key-name"].some((kind) => kind === value.kind)) &&
   (!Object.hasOwn(value, "source") || source(value.source)) &&
   (!Object.hasOwn(value, "related") || (denseArray(value.related) && value.related.every(location)));
 

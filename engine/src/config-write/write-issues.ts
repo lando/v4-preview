@@ -1,4 +1,4 @@
-import type { ValidationIssue, ValidationIssuePath } from "@lando/sdk/schema";
+import { type ValidationIssue, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { resolveSelector } from "./dot-path.ts";
 import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
 import { authoredTreesEqual } from "./yaml-verify.ts";
@@ -39,7 +39,7 @@ export const blockingIssues = (
   );
 };
 
-// Issues every interpretation shares stay as-is; the rest name the interpretation that produced them.
+// Parsing the value differently cannot fix an invalid key name.
 export const mergeAttemptIssues = (attempts: readonly DecodeAttempt[]): ValidationIssue[] => {
   const identities = attempts.map((attempt) => new Set(attempt.issues.map(issueIdentity)));
   const seen = new Set<string>();
@@ -50,7 +50,7 @@ export const mergeAttemptIssues = (attempts: readonly DecodeAttempt[]): Validati
       if (seen.has(identity)) continue;
       seen.add(identity);
       merged.push(
-        identities.every((set) => set.has(identity))
+        issue.kind === "key-name" || identities.every((set) => set.has(identity))
           ? issue
           : { ...issue, message: `as ${attempt.label}: ${issue.message}` },
       );
@@ -86,10 +86,17 @@ export const failureRemediation = (
   selector: { readonly file: string; readonly key: string; readonly path: ValidationIssuePath },
   schema: ConfigSchemaName | undefined,
 ): string => {
+  const issues = attempts.flatMap((attempt) => attempt.issues);
+  const retry = "then retry the write. The file was left unchanged.";
+  const badName = issues.find(({ kind }) => kind === "key-name");
+  if (badName !== undefined) {
+    const key = badName.displayPath ?? formatValidationIssuePath(badName.path);
+    const fix = badName.suggestion === undefined ? "" : `${badName.suggestion} `;
+    return `\`${key}\`: ${badName.message} ${fix}Fix the reported issue(s), ${retry}`;
+  }
   const identities = attempts.map((attempt) =>
     JSON.stringify([...new Set(attempt.issues.map(issueIdentity))].sort()),
   );
-  const issues = attempts.flatMap((attempt) => attempt.issues);
   // The key's summary explains a value the decoder rejects (any issue with a `kind`). A check past the
   // decoder, such as an unknown command id, says what fits itself; "takes text" would blame the type.
   const schemaRejected = issues.some((issue) => issue.kind !== undefined);
@@ -107,5 +114,5 @@ export const failureRemediation = (
   const fix = suggestion === undefined ? "" : `${suggestion} `;
   const lead = schemaRejected ? takes : fix;
   const typeHint = new Set(identities).size > 1 ? ", or pass `--type` to force how the value is parsed" : "";
-  return `${lead}Fix the reported issue(s)${typeHint}, then retry the write. The file was left unchanged.`;
+  return `${lead}Fix the reported issue(s)${typeHint}, ${retry}`;
 };

@@ -491,7 +491,7 @@ Run `lando app:config:lint` to check directive placement before you start the ap
 
 ## Set, unset, and edit from the CLI
 
-`lando app:config set`, `unset`, and `edit` change `.lando.yml`, the canonical layer. They don't touch the merged result, and they don't rewrite a local, TypeScript, or templated layer. The file keeps its permissions, so a Landofile only you can read stays that way. Reach for them when you want one key changed and validated from a script or a shell, without opening the file.
+`lando app:config set`, `unset`, and `edit` change `.lando.yml`, the canonical layer. They don't touch the merged result. `set` and `unset` refuse a TypeScript or templated file; `edit` opens a templated `.lando.yml` as you wrote it. To have `set` or `unset` change `.lando.local.yml` instead, see [Write to `.lando.local.yml`](#write-to-landolocalyml). The file keeps its permissions, so a Landofile only you can read stays that way. Reach for them when you want one key changed and validated from a script or a shell, without opening the file.
 
 ```sh
 lando app:config set services.web.port 4000
@@ -517,9 +517,42 @@ lando app:config describe services.web
 lando app:config describe 'services.web.environment["x.dotted"]'
 ```
 
-The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type.
+The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
 
-Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in `.lando.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
+Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in the file it writes, `.lando.yml` or, with `--local`, `.lando.local.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
+
+### Write to `.lando.local.yml`
+
+Add `--local` to `set` or `unset` to change `.lando.local.yml`, the layer for this checkout only. The committed `.lando.yml` is left alone:
+
+```sh
+lando app:config set name shop-feature --local
+lando app:config unset name --local
+```
+
+`lando app:config:set` and `lando app:config:unset` take the flag too. Without it, both write `.lando.yml`.
+
+`set --local` creates `.lando.local.yml` when it's missing. `unset --local` never creates it: with no file, or no such key in the file, it reports `(no change)`. In a file that already has settings, Lando changes the one key and keeps your comments and the layout around it. The value is validated the same way as a write to `.lando.yml`.
+
+A local key combines with `.lando.yml` by the [layer merge rules](#override-a-list-in-a-local-layer). For example, if `.lando.yml` sets `services.web.environment` to a map with `A`, `lando app:config set services.web.environment.B 2 --local` adds `B` for this checkout and the app keeps `A`. Unset `B` with `--local` and `A` is still there.
+
+The local layer sits above `.lando.yml` and below `.lando.user.yml`. If `.lando.user.yml` sets `name: mine`, the first command saves `shop-feature` in `.lando.local.yml` and tells you that `.lando.user.yml` overrides it. The app's name is `mine`. Check it with `lando app:config get name`.
+
+In `--format=json` output, `result.changed` tells you whether the file you targeted changed or would change. If you start without a local file, it's `true` on the first `set` and `false` if you repeat it. Both times, `result.effective.kind` is `shadowed`, and `result.effective.layer` and `result.effective.file` identify the source without showing its value.
+
+Lando can identify a variable by name even when another layer uses a list. For example, if `.lando.user.yml` sets `environment: [APP_ENV=staging]` on `web`, `lando app:config set services.web.environment.APP_ENV dev --local --format=json` reports `shadowed`.
+
+After `unset`, `inherited` means a lower layer supplies the key and `still-present` means a higher one does. `absent` means the key isn't in the resolved Landofile. Either command can report `reset` when another layer uses `!reset` on the key. Lando leaves out `effective` when it can't identify the outcome, for example when a list item may move during merging. It also leaves out `effective` for `lando:` because version constraints from different layers apply together. A missing `effective` doesn't mean your edit took precedence.
+
+Lando refuses `--local` when it can't edit the local layer safely: the layer is `.lando.local.ts`, or `.lando.local.yml` is a symlink or starts with a `template:` directive. The command fails with `NotImplementedError` and writes nothing, so edit those by hand. Only `set` and `unset` take the flag. `edit`, `get`, and the other `app:config` commands reject it as a usage error, and so do `lando config` and `lando global:config`.
+
+Lando refuses a flag it doesn't know, so a typo such as `--locla` fails with `UnknownCliFlagError` instead of writing to the wrong file. A value that starts with a dash would read as a flag. Put every flag first, then `--`, then the value:
+
+```sh
+lando app:config set --local x-option -- -1
+```
+
+After a change, Lando lints the app as it does for any saved write. Git ignores `.lando.local.yml` only if an ignore rule covers it. If Git tracks the file or doesn't ignore it, the warning says which and how to fix it. See [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git).
 
 ### Check and edit remotes
 
@@ -687,15 +720,15 @@ services:
 
 Run `lando app:config set x-base.image caddy --dry-run`. The line `Also changes services.web.image.` tells you that removing `--dry-run` will change both images. In JSON, `affectedPaths` lists the settings that would change, including the one you set. A local override that keeps its old value isn't listed.
 
-If you try to set `services.web.image` through the alias, Lando suggests a command for the definition only if it can verify that change. If the definition has no ordinary key path, or the proposed change fails validation, use `lando app:config edit`. Don't put `["<<"]` in a write path. To override one inherited value, set the key on the mapping that uses `<<`.
+If you try to set `services.web.image` through the alias, Lando suggests a command for the definition only if it can verify that change. If the definition has no ordinary key path, or the proposed change fails validation, use `lando app:config edit`, or edit `.lando.local.yml` by hand when you wrote with `--local`. Don't put `["<<"]` in a write path. To override one inherited value, set the key on the mapping that uses `<<`.
 
-A refused edit leaves `.lando.yml` unchanged. With `--format=json`, the `LandofileWriteValidationError` issue has a `path` showing where Lando stopped and a `reason` such as `merged-key`, `flow-collection`, or `anchor-or-alias`. For some refusals, `suggestion` gives a command to replace a larger value as a whole, for example:
+A refused edit leaves the file unchanged. With `--format=json`, the `LandofileWriteValidationError` issue has a `path` showing where Lando stopped and a `reason` such as `merged-key`, `flow-collection`, or `anchor-or-alias`. For some refusals, `suggestion` gives a command to replace a larger value as a whole, for example:
 
 ```sh
 lando app:config set 'services.web.routes' "<value>" --type yaml
 ```
 
-`<value>` is a template: replace it with the complete new value for that key, such as the whole routes list. Lando checks that a whole-value replacement can make the requested edit before it suggests that command. It never copies your current values into the suggestion. With no suggestion, use `lando app:config edit` or edit the file by hand.
+`<value>` is a template: replace it with the complete new value for that key, such as the whole routes list. Lando checks that a whole-value replacement can make the requested edit before it suggests that command. It never copies your current values into the suggestion. With no suggestion, use `lando app:config edit` for `.lando.yml`. `edit` never opens `.lando.local.yml`, so edit that file by hand.
 
 ### Set a list or a mapping
 
@@ -711,7 +744,7 @@ lando app:config get services.web.readiness --format=json
 
 When `set` reads an argument as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
 
-Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of `.lando.yml`. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
+Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of the file it writes. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 
 ### Fix what a saved change breaks
 
@@ -723,13 +756,15 @@ lando app:config set services.web.ini.memory_limit 1G
 
 The warning lists each problem with its location and fix. Until you fix the errors, the app won't start or the affected tasks won't run. The command still exits 0, so you can make a change that takes several commands, such as switching a service's type and then removing the settings the new type doesn't take. When the last one leaves nothing to fix, the warning is gone.
 
-Errors are listed wherever they are in the app, including ones that were there before. Milder findings appear only for the keys you changed. Lando lists up to five of each; run [`lando app:config:lint`](./config-lint.mdx) to see them all. Scripts can read the `LANDO_CONFIG_LINT_FINDINGS` warning in [`--format=json`](../scripting-with-json.mdx) output.
+Errors are listed wherever they are in the app, including ones that were there before. Warnings cover only the keys you changed, with one exception: if Git tracks or doesn't ignore `.lando.local.yml`, a `--local` write lists that warning first. If lint also finds a literal credential in the file, it combines the two warnings.
+
+Lando lists up to five errors and five warnings. Run [`lando app:config:lint`](./config-lint.mdx) to see them all. Scripts can read `LANDO_CONFIG_LINT_FINDINGS` in [`--format=json`](../scripting-with-json.mdx) output.
 
 This check covers `set`, `unset`, and `edit` in `lando app:config`. It doesn't download anything, so it can't check what a remote include adds until Lando has [pinned it](#include-pins-arrive-with-the-next-load).
 
 ### Preview with `--dry-run`
 
-Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do and ends with `(dry run)`; `--format=json` carries `"dryRun": true` and the value Lando would write. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
+Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do. `--format=json` carries `"dryRun": true` and, for `set`, the value Lando would write. Any `effective` details describe that preview. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
 
 ```sh
 lando app:config set services.web.port 4000 --dry-run --format=json
@@ -741,19 +776,19 @@ A preview reports on the files as they are now. Run the command again without `-
 
 ### When nothing would change
 
-Lando validates a no-op the same way and writes nothing. A `set` whose value already sits in `.lando.yml` as written reports `<key> is already set to <value> (no change)`; `unset` of a key the file doesn't hold reports `(no change)` too; `edit` where you save the buffer untouched reports `no edits made to Landofile (no change)`. In JSON, `"changed": false` says the same thing, with or without `--dry-run`. A no-op isn't reported as a write or a preview, and it isn't a validity stamp: a pre-existing problem elsewhere in the file still shows up as a warning.
+Lando validates a no-op the same way and writes nothing. A `set` whose value already sits in the file it writes, as written, reports `<key> is already set to <value> (no change)`; `unset` of a key the file doesn't hold reports `(no change)` too; `edit` where you save the buffer untouched reports `no edits made to Landofile (no change)`. In JSON, `"changed": false` says the same thing, with or without `--dry-run`. A no-op isn't reported as a write or a preview, and it isn't a validity stamp: a pre-existing problem elsewhere in the file still shows up as a warning.
 
-"As written" means the authored file, before merging and defaults. A value the app inherits from an included fragment or another layer is not a key in `.lando.yml`: `set` to that same value writes the key, and `unset` of it reports `(no change)` and leaves the effective value where it was. To remove a merged value, use [`!override` or `!reset`](#replace-or-remove-a-value-with-override-and-reset) in a layer above the one that supplies it.
+"As written" means the authored file, before merging and defaults. A value the app inherits from an included fragment or another layer is not a key in that file: `set` to that same value writes the key, and `unset` of it reports `(no change)` and leaves the effective value where it was. To remove a merged value, use [`!override` or `!reset`](#replace-or-remove-a-value-with-override-and-reset) in a layer above the one that supplies it.
 
 ### When another writer changes the file
 
-`set` and `unset` hold the app's lock while they read, validate, and write `.lando.yml`. Run two at once, or run one while `lando start` is working on the same app, and the second waits, then reads the file the first one left. Neither change is lost.
+`set` and `unset` hold the app's lock while they read, validate, and write their file: `.lando.yml`, or `.lando.local.yml` with `--local`. Run two at once, or run one while `lando start` is working on the same app, and the second waits, then reads the file the first one left. Neither change is lost.
 
 On Windows, another program can keep Lando from replacing `.lando.yml` or the global `config.yml` even when you can write to the file. Lando retries briefly. If you get a `ConfigError` saying Windows couldn't replace the file, close programs using it and retry. If the error persists, check permissions on the file and its parent directory.
 
-Programs other than Lando don't take that lock. If one saves `.lando.yml` while `set` or `unset` is validating, Lando notices before it writes, reads the file again, and applies your change on top of the save. If the file keeps changing through three tries, the command fails with `ConfigWriteConflictError` and leaves the file as the other program last wrote it; retry once nothing else is writing it.
+Programs other than Lando don't take that lock. If one saves that file while `set` or `unset` is validating, Lando notices before it writes, reads the file again, and applies your change on top of the save. If the file keeps changing through three tries, the command fails with `ConfigWriteConflictError` and leaves the file as the other program last wrote it; retry once nothing else is writing it.
 
-`edit` doesn't hold the lock while your editor is open, so other writers and lifecycle commands aren't blocked while you type. When you save, Lando takes the lock and compares `.lando.yml` with the bytes it opened. If another `lando app:config set` or a save from your IDE changed the file in the meantime, Lando merges your edits into the current file line by line, the way `git merge` combines two branches, then validates the merged file and writes it. Both changes end up in `.lando.yml`. The output starts with `Merged your edits with changes made to <file> while the editor was open.`, and the JSON result has `"merged": true`. If you saved the buffer unchanged, or your edits were already in the current file, there is nothing to merge: the result is `"merged": false` and `"changed": false`, and the file keeps the other change.
+`edit` always works on `.lando.yml`. It doesn't hold the lock while your editor is open, so other writers and lifecycle commands aren't blocked while you type. When you save, Lando takes the lock and compares `.lando.yml` with the bytes it opened. If another `lando app:config set` or a save from your IDE changed the file in the meantime, Lando merges your edits into the current file line by line, the way `git merge` combines two branches, then validates the merged file and writes it. Both changes end up in `.lando.yml`. The output starts with `Merged your edits with changes made to <file> while the editor was open.`, and the JSON result has `"merged": true`. If you saved the buffer unchanged, or your edits were already in the current file, there is nothing to merge: the result is `"merged": false` and `"changed": false`, and the file keeps the other change.
 
 When your edits and the other change touch the same lines, or lines right next to each other, Lando can't tell which version you want, so it writes nothing. The edit fails with `ConfigWriteConflictError` and the message `Your edits overlap changes made to the app Landofile while the editor was open, so nothing was saved.` `.lando.yml` keeps the other change, and Lando saves your buffer to a file under `config-recovery` in your user data root, readable only by you. The error's `recoveryFile` field and its remediation give the path. Run `lando app:config edit` again, copy your edits from that file into the current one, and delete the recovery file once they're in.
 
@@ -1336,6 +1371,12 @@ for (const { source, includes } of sources) {
       <Verify errorTag="LandofileWriteValidationError" expect={{ regex: "not a valid config path" }} />
       <Verify command="lando app:config set 'services.web.ports[x]' 1 --format=json" expectExit={1} expect={{ stdout: { regex: "\"path\":\\s*\"services\\.web\\.ports\\[x\\]\"" } }} />
     </Step>
+    <Hidden reason="A name the map refuses is reported as a name problem, and the same value saves under a valid name">
+      <Step name="reject-invalid-key-name">
+        <Verify command={`lando app:config set 'services.web.environment["A=B"]' 5 --format=json`} expectExit={1} expect={{ stdout: { regex: "\"kind\":\\s*\"key-name\"", not: { regex: "takes text" } } }} />
+        <Verify command="lando app:config set services.web.environment.A_B 5 --dry-run --format=json" expect={{ stdout: { regex: "\"dryRun\":\\s*true" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup-selector-app">
       <Cleanup />
     </Step>
@@ -1389,6 +1430,49 @@ for (const { source, includes } of sources) {
     </Step>
     <Step name="cleanup-flow-app">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="local-key-keeps-shared-map-keys" render={false} reason="A key set and then unset with --local leaves a key from the .lando.yml environment map in effect">
+    <Step name="set-a-local-key-beside-a-shared-one">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: env-forms\\nservices:\\n  web:\\n    type: node:22\\n    environment:\\n      A: one\\n")'`} />
+      <Run command="lando app:config set services.web.environment.B 2 --local" />
+      <Verify command={`lando app:config --jq '.result.landofile.services.web.environment | [has("B"), has("A")]'`} expect={{ stdout: "[true,true]\n" }} />
+    </Step>
+    <Step name="unset-keeps-the-shared-key">
+      <Run command="lando app:config unset services.web.environment.B --local" />
+      <Verify command={`lando app:config --jq '.result.landofile.services.web.environment | [has("B"), has("A")]'`} expect={{ stdout: "[false,true]\n" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="named-list-assignment-outcomes" render={false} reason="A named variable has a source even when another layer writes it in a list">
+    <Step name="inherit-a-named-assignment">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: outcomes\\nservices:\\n  web:\\n    type: node:22\\n    environment: [A=1, APP_ENV=base]\\n    command: [APP_ENV=other]\\n")'`} />
+      <Verify command={`lando app:config unset services.web.environment.APP_ENV --local --jq '.result | [.changed, .effective.kind, .effective.layer]'`} expect={{ stdout: '[false,"inherited","canonical"]\n' }} />
+      <Verify command={`lando app:config unset services.web.command.APP_ENV --local --jq '.result | has("effective")'`} expect={{ stdout: "false\n" }} />
+    </Step>
+    <Step name="report-the-user-layer-without-its-value">
+      <Run command={`lando bun -e 'await Bun.write(".lando.user.yml", "services:\\n  web:\\n    environment: [APP_ENV=staging]\\n")'`} />
+      <Verify command={`lando app:config set services.web.environment.APP_ENV dev --local --jq '.result.effective | [.kind, .layer, (.file | endswith(".lando.user.yml")), keys]'`} expect={{ stdout: '["shadowed","user",true,["file","kind","layer"]]\n' }} />
+      <Verify command={`lando app:config unset services.web.environment.APP_ENV --local --jq '.result | [.changed, .effective.kind, .effective.layer]'`} expect={{ stdout: '[true,"still-present","user"]\n' }} />
+      <Verify command={`lando app:config unset 'services.web.environment[0]' --dry-run --jq '.result | has("effective")'`} expect={{ stdout: "false\n" }} />
+    </Step>
+    <Step name="omit-a-variant-assignment">
+      <Run command={`lando bun -e 'await Bun.write(".lando.user.yml", "variants:\\n  - config:\\n      services:\\n        web:\\n          environment: [APP_ENV=variant]\\n")'`} />
+      <Verify command={`lando app:config unset services.web.environment.APP_ENV --local --jq '.result | has("effective")'`} expect={{ stdout: "false\n" }} />
+    </Step>
+  </Scenario>
+  <Scenario id="writes-below-override" render={false} reason="A write below !override must not report success without changing the selected field">
+    <Step name="refuse-to-unset-a-local-override-field">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "services:\\n  web:\\n    type: node:22\\n    environment: [A=1]\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: !override\\n      A: \\"2\\"\\n")'`} />
+      <Verify command={`lando app:config unset services.web.environment.A --local --dry-run --jq '.error.issues[] | [.reason, .path, has("suggestion")]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["services","web","environment"],false]\n' }} />
+      <Verify command={`lando app:config unset services.web.environment.A --local --jq '.error.issues[] | [.reason, .path, has("suggestion")]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["services","web","environment"],false]\n' }} />
+      <Verify command={`lando app:config get services.web.environment.A --jq '[.result.value]'`} expect={{ stdout: '["2"]\n' }} />
+    </Step>
+    <Step name="keep-a-field-named-value-distinct-from-the-override-payload">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "services:\\n  web:\\n    type: node:22\\nx-map: !override\\n  value:\\n    nested: old\\n  other: keep\\n")'`} />
+      <Verify command={`lando app:config set x-map.value.nested changed --jq '.error.issues[] | [.reason, .path]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["x-map"]]\n' }} />
+      <Verify command={`lando app:config unset x-map.other --jq '.error.issues[] | [.reason, .path]'`} expectExit={1} expect={{ stdout: '["tag-or-merge-key",["x-map"]]\n' }} />
+      <Verify command={`lando app:config set x-other ok --jq '.result.affectedPaths'`} expect={{ stdout: '["x-other"]\n' }} />
+      <Verify command={`lando app:config get x-map --jq '.result.value | [.value.nested, .other, has("nested")]'`} expect={{ stdout: '["old","keep",false]\n' }} />
     </Step>
   </Scenario>
   <Scenario id="config-set-reports-refused-values" render={false} reason="A saved change the app would refuse is reported in text and JSON, and a multi-step edit ends quiet">

@@ -34,6 +34,7 @@ export const publishIfUnchanged = <EStale, EWrite>(options: {
   readonly file: string;
   readonly content: string;
   readonly snapshot: ConfigSnapshot;
+  readonly readSnapshot?: (file: string) => Promise<ConfigSnapshot | "link">;
   readonly stale: () => EStale;
   readonly writeFailure: (cause: unknown) => EWrite;
 }): Effect.Effect<void, EStale | EWrite> =>
@@ -41,7 +42,8 @@ export const publishIfUnchanged = <EStale, EWrite>(options: {
     writeFileAtomicScoped(options.file, options.content, {
       createOnly: options.snapshot === undefined,
       beforeCommit: async () => {
-        if (!configSnapshotsMatch(options.snapshot, await readConfigSnapshotBytes(options.file)))
+        const current = await (options.readSnapshot ?? readConfigSnapshotBytes)(options.file);
+        if (current === "link" || !configSnapshotsMatch(options.snapshot, current))
           throw new AtomicCommitAborted();
       },
     }).pipe(

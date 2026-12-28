@@ -1,0 +1,1922 @@
+[
+  {
+    "repository": "4dboard/Proxy-yxorP",
+    "commit": "1a07968e091e87484eccb5918f837c1266e6ad0b",
+    "directory": "lib/install",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AaronFeledy/lando-examples",
+    "commit": "f9d4794823f28c1dd80ad92c5bc6476a15e02c91",
+    "directory": "drupal",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "acrespodelgado/dualgas",
+    "commit": "a7e505aa6f2f9a0893b6b870b982f1898fd8b2b1",
+    "directory": "wp-content/plugins/wp-smtp",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AcroMedia/commerce-demo",
+    "commit": "5c0a557a6610fe8228787ce0ecf9ab713b231d63",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AcroMedia/drupal-orange-project",
+    "commit": "f462c52955fb4fc4d49b568082f5fba9e7b67370",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AcroMedia/install-commerce-lando",
+    "commit": "b6fa496ab9c1ab7ba31d4957143cd1b410de232b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "adamssef/fresh_apples",
+    "commit": "a69ca9f61aa9247854ba5c15d9822148ca8e49bf",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "addgod/kassekladde",
+    "commit": "ee2a29d7538e180a56dc7b4df9720f90c47ff955",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "agence104/livekit-server-sdk-php",
+    "commit": "de89abb7b3067db9b41eadcf3389ade02f68dded",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "alarez/puratv",
+    "commit": "67a79f4242b232a83f2f3e112672ee603d7d8a1a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "aleksijohansson/drupal-benchmark",
+    "commit": "5e012494ab455c451f9bdde70098509d84428e12",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AleMadLei/AleMadLeiTech",
+    "commit": "63e2cb998136a5b67cf34ee1065bed8c64253c66",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AleMadLei/demo-sdc-drupalada",
+    "commit": "34acf3eb604e8b6fc15d269dcd300d9692eb4bc5",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "almunnings/drupal-boilerplate",
+    "commit": "3aa7d0240893964a51476052e071cc076d3bd7c0",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Amandine1345/dbz-fighting-game",
+    "commit": "e2e665da5f242a22d4700eaa0832a90da6e57f13",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "amazeeio-demos/demo-wordpress-bree",
+    "commit": "f8e72c8b33b9286937508c5a89b21dcd89d4f9f1",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Andre2252/kino",
+    "commit": "f9890a1ca3214d15f785926ec2b4df26382f00a4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Andrew094/javier",
+    "commit": "9337676deb5ffcc781a38b07a58776f2658820f0",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "anibalsanchez/lando-boilerplates-for-joomla-wordpress-and-prestashop",
+    "commit": "e145202e053c7b73783b12ce24eac0ae4f338747",
+    "directory": "drupal",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "AntBezr/Drupal-Portfolio",
+    "commit": "1dc54e2066bdd9a1b31cb96072528f467545f8d8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "arunsahijpal/Testing-code-reviewer",
+    "commit": "602756777295924e55a157710fa5dd8f607ecbf1",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Aspen-Discovery/aspen-discovery",
+    "commit": "9fb8aaf840bdea3da8e71784ca924b9836de129a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "az-digital/az-quickstart-scaffolding",
+    "commit": "3183d1299c56ebe8977234b9509be222e26cad63",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "az-digital/az_google_cse",
+    "commit": "307a1fd281582e38bb0cdc1645b690bd50fae959",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "az-digital/az_quickstart",
+    "commit": "45808090efb9c3e6ac8c2bd1a9086ed282af4e6d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "az-digital/az_zoom",
+    "commit": "8dad9fa96d806aa9beeb0fff4bbeb925badd35e5",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "backdrop-contrib/bee",
+    "commit": "22a30283dc538885018900e725155dbaa25ea0aa",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "backdrop-ops/backdropcms.org",
+    "commit": "111e6a9948e4d52463dbdf7c2d32954e349a59b4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "backdrop-ops/docs.backdropcms.org",
+    "commit": "b45838aeb019ab424cc623d8c465a1fd10ddfe53",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "backdrop-ops/forum.backdropcms.org",
+    "commit": "b40717aa9450b6dac448a6adca4be6013be9ccf3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "backlineint/component-integration",
+    "commit": "c0cd70e0826bda26304d38ecd36d30f4911f5c59",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "BCampbellDev/cs-wordpress-blocks",
+    "commit": "13a88c33762483343fd2dc30e1c7543cd187cbb9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "BCampbellDev/cs-wordpress-headless",
+    "commit": "00d5d2cea4b77cafedfe18ae945d167855055e26",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "BCLibCoop/nnels-local-d7-lando",
+    "commit": "00f4cb56b3ccfc8b309be4980950de321c26c612",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "BeAPI/bea-content-sync-fusion",
+    "commit": "1adbd66fc5109d245533d9defe545cd18cee42ab",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "bisw/d9-blt-lando-multisite",
+    "commit": "305fdc5e03135b0d937c5da3f8ea84ca83355160",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "bluehorndigital/drupal-testing-workshop",
+    "commit": "6573a0c98b842ba67aefa69aadb93275958a4f8e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "boburmirzokozimov/kinoposk-lite-pure-php",
+    "commit": "2c28f4cbcd6ebef614023e37fcbbda2f5452fde5",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Brian-Clement/canvas_demo",
+    "commit": "462d703071e8eb28f8c8d3aac5b8096e426de1fb",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Broward-Drupal/broward-drupal",
+    "commit": "bf84dca2eb1f108e35e22cb6ed7c9e3636953a4d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "cadesile/wunderkind-backend",
+    "commit": "a61ae88e1058776b9d94a737eeefae559edcf803",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "CalderaWP/caldera-file-service",
+    "commit": "7b8f42ba62c14481da55e95ff7c4a414dd9ee500",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "CalderaWP/caldera-js",
+    "commit": "1e8fdbd07ba49733d1e6c535f4b9299775b1f4ca",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "cdriscoll66/chimbo",
+    "commit": "4991c3964c64a033962e6d671b7db0ae8f51ac05",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "centarro/commerce_kickstart",
+    "commit": "4d627db79a263ea5813b51ea217afc9ce9c7bc94",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "certainlyakey/lando-wp-site-template",
+    "commit": "235b4eb22513a5fde78a6a5115aa8270c1099073",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "City-of-Pori/pori-events",
+    "commit": "f6c5b6d2a149b0a1900bd38f1d39ecdb7cec4cc1",
+    "directory": "drupal",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "cityofaustin/land-development-microsite",
+    "commit": "7bff1ec50677fb7a8dd27eb0b119b83c9dd518a8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "cjgratacos/d8-deployment",
+    "commit": "15ed5523b6b37edb8d3a484bb14b12fafe4dc413",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "cleverhoods/lando-goodies",
+    "commit": "b02a0ade3848c09a3784576b8d5bf559940c6cb4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "CoderJoeW/usl15-game",
+    "commit": "d9a503180d250a52ef7494f10eb894ef17dc2a6d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "codernotme/allochat",
+    "commit": "f873c5e613e78cf93974001821b142bc2f62cd72",
+    "directory": "codychat_9.0/codychat 9.0/codychat/system/livekit/agence104/livekit-server-sdk",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "CodingBlackFemales/wordpress",
+    "commit": "1498c531c9283d682dc0168f111b8d17f3f98acb",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/admissions-site",
+    "commit": "a3cecf309f0c6c9b00edbcf4012df4a7f6b9193a",
+    "directory": "",
+    "files": [".lando.upstream.yml", ".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/advancement-site",
+    "commit": "94ce88a98afb4042c3c2dc2e81bb616062dce7f9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/center-for-arts-and-humanities-site",
+    "commit": "8640f915da0a05fb7cfa729dd4dc2bb5aeceaafa",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/colby-arts-site",
+    "commit": "262720a5e6ce2bbc3c4d3667ce0d569a9695d6d6",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/colby-site",
+    "commit": "7fd24fc3f54b4569f7d2b1760971814a148ddf7d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/covid19-site",
+    "commit": "9ed5733537e8b5067f7641624038aa05a60eae8a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/dare-northward-ecomm-site",
+    "commit": "5e70b9aac013b2ceb78d0ca45557662a640d02da",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/davis-institute-ai-site",
+    "commit": "b811947890584c5ad22f57ff63755e68178d7e00",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/davisconnects-site-2",
+    "commit": "3318a866eb1a3e8f3650d37575a6fadc1536a4c3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/goldfarb-center-site",
+    "commit": "1e016d375cace71d788e0ce78bc8708c5ea4e240",
+    "directory": "",
+    "files": [".lando.upstream.yml", ".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/libraries-site",
+    "commit": "30129acec695a6412b59960dbcb16093479c4fda",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/life-site",
+    "commit": "eab273463137ea5468a07ef172430241806d7afc",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/lunder-institute-site",
+    "commit": "d77cc5ab1aa2d4383fa45bba405f1906dbc4f96d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/museum-exhibits-site",
+    "commit": "5dad78b8739dc652d0786d556d8e6d506543be69",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/museum-site-backend",
+    "commit": "e0677a9a9a1eb78de8bd81584ba427d5029472bf",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/news-site",
+    "commit": "f170b74f9a09fa93057b240de4ba16889c74ec45",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/oak-institute-site",
+    "commit": "c7aeb2e7f71ee8f57c8075be7fa84b6dc7bedfef",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ColbyCommunications/small-town-jewish-life-site",
+    "commit": "65bac5fc17aef71f6efcef690852e4f3b5fc68bf",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "coloradocamp-2017/dleblanc-coloradocamp-2017",
+    "commit": "828194a173ecdd95a9e7802126839d27141f8d74",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "computablefacts/cywise",
+    "commit": "eabc206af5d0d5af825f3ca5c5b67aa78ddfd618",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "consensus-enterprises/drumkit",
+    "commit": "a24dc45c6b7c995d73ecdcd8e5c7ff96a0762ab4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "coolbluei/southern_wall",
+    "commit": "3cd1af6e81df35a5cc971a4e6c3d0ec0d62e2c6d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Crell/slides-attributes",
+    "commit": "b7be13e439ac6e2549933a273580ce734871e3ec",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Crell/unserialize-dump-benchmarks",
+    "commit": "3ba2811a267799daeacd70d83fb31510bbbed4bd",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "cruno91/next-pocketbase-with-content-api",
+    "commit": "2e7b2c52d1386697e3df96fbfb0c2e8a718462d6",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "DamienRicard/Projet_POO_Airbnb",
+    "commit": "07e8b1292d783faaf94d504619674977f20f1a14",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "dante998/WP-D10",
+    "commit": "bfb6491281b445d3ec09699e7183469b95fd171c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Dardeneyra/Kinopoisk-lite",
+    "commit": "5d7ed78d937c31ffd3dfd9d5c7db4c71805d0516",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "daroscode/drupal9",
+    "commit": "be73529cf5dd4de4886e0b83c9b78c013567a42a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "desaiuditd/wp-skeleton",
+    "commit": "009bdb30089bbebf1bb3f2739994cf21add42617",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "dgading/lando-decoupled",
+    "commit": "4865c27491c6740b1b41c758874f7a7742c03bab",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "dgading/migration_examples",
+    "commit": "82499a2cda00f0ca33990ea9f71fdc65a5c1c401",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "diegoluisr/node-express",
+    "commit": "bf6bbd86d633214eed0a4c40dd4e75a9bc938c94",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "digital-brew/featherdash-web",
+    "commit": "3df1a377c687a565154f6566955e2e037832ed21",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "digital-promise/badge-engine",
+    "commit": "bad61f522bc91e370e9b90963c225a86611e981c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "digitalist-se/opigno3",
+    "commit": "1caeeafa613e2bc96166513e9660897a73865fb7",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Druid-Project/druid-backend",
+    "commit": "1b77598378a98bb60de43d42c96178005cb52149",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "drupal-au/drupal.org.au",
+    "commit": "4d3e0e01f261512c6f613f8fb25286d39a4842be",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "drupal-celebrations/celebrate-drupal",
+    "commit": "6f3311d5db8eb7d7ee6ceff47e4a1a454bab8cf0",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Drupal4Gov/Drupal-GovCon-2017",
+    "commit": "8d1c3ebd834f6e98ae574f85ecac62d165120aad",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Drupal4Gov/drupal4gov.us",
+    "commit": "18ca9b27256bb62e25d158af05564be488ec4476",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "drupalAM/drupal-am",
+    "commit": "c2d0ae1270cd105c889cb8bb59af185231a0479e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "drupalcampnj/drupal8dcnjsite",
+    "commit": "854687bb3a0fae954bdb4f1998d2fb8c86b4436c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Drupalcz/drupalcz",
+    "commit": "2eebb24526a27572781a4e04d01142f490d6f268",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "DuaelFr/akiko",
+    "commit": "182208cc8abd5cc78814cf7f23af01c9cf2a4332",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "dustinleblanc/electricrally",
+    "commit": "0bbfc36e70ef591e9eafc039a650ec09065445f9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "dustinleblanc/hydra",
+    "commit": "90cd7c2d2216aa3cb466bc1c6f6e9fc9b8bffc28",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "eastbaydev/4posterity",
+    "commit": "857fd7b3b0e13550c7aa4c5339f75e87b8823681",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "edgi-govdata-archiving/ECHOEPA-to-SQL",
+    "commit": "322441cb424f54d8514d1ee3b8a86090d340916d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "eGovPDX/portlandor",
+    "commit": "91ee64dae5ac95059cc12b8cd515d33f691178ee",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "eikona-media/deployer-recipes",
+    "commit": "65636ea9abfa9a217e4ed1703da785aee087f6b4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "enriquesousa/jetauth-lando",
+    "commit": "6d6ca89b0d5a161e84e5f9330f632d1e858b7198",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "evgrezanov/moose-fork",
+    "commit": "8b913bfdbff073f4c53cd030bab55a1df4b6eee7",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "FacetInteractive/mautic-k8s",
+    "commit": "963102876aaac164e85d9f54dfe477368626f375",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ffw-chuyen-luu/rxp-drupal",
+    "commit": "c864bee468dc49f0600f2f11641c60b72ce10345",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "filipvanreeth/tynka-control-center",
+    "commit": "40b097c80fbef4264e826c4b11bbf0bee1dc0702",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "finnef/lando-drupal8-test-debugging",
+    "commit": "9448d9324454440327ba0b70debc54de16400b33",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "fivefifteen/basis",
+    "commit": "2c01f92c1243ab72f982618c92739c2dc297f104",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "fourkitchens/4k-visreg",
+    "commit": "ca7ed8679de245f0b31570695f0f0d67216d430e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "fourkitchens/example-acquia-8-composer-circle2",
+    "commit": "e654298ccb5faff07e9829ff826ee7d09b8163d9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "fourkitchens/pressflow.org",
+    "commit": "ec915ed41bf337be2674750fc3c9ca34b79fc950",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "gabriel-trevisan/ExerciciosPHP",
+    "commit": "3abd6831acf60ace972d00584c443d4c00d343ae",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "GatoGraphQL/ExtensionStarter",
+    "commit": "fa014e508dd512ddb78acd95423af0d7c1324c0a",
+    "directory": "webservers/gatographql-extensions",
+    "files": [".lando.base.yml", ".lando.upstream.yml", ".lando.yml"]
+  },
+  {
+    "repository": "GatoGraphQL/GatoGraphQL",
+    "commit": "5b9e1f40009fc9b38e6ece4aabd0e62f39c06654",
+    "directory": "webservers/gatographql-for-prod",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "GMSteuart/antrophia-ui",
+    "commit": "f8dabe36fe77974125875693984cd01ea42ed1b7",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "GoCubs17/pori-events",
+    "commit": "9ddd9cb058e3281010e3404a550a9edbe9c98a82",
+    "directory": "drupal",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "grlf/one-time-secret",
+    "commit": "7fb07a12b971cf35eee83949852146f135b5f863",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "growthnerve/plugin-structure",
+    "commit": "887fb4ee592244a68981d049751a221beba41a13",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "grshane/varbase-demo",
+    "commit": "4494e6267a030c29cc7213f67fda51215b169caf",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "grshane/wvuonline-gregg",
+    "commit": "eb10ea99481f52b2e93bf14972d41751a1e3c755",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "GSA/digital-gov-drupal",
+    "commit": "a17cde8b196a0a238b7b1116934184da53f98c26",
+    "directory": "",
+    "files": [".lando.dist.yml", ".lando.yml"]
+  },
+  {
+    "repository": "Gumnutt/DrupalSouth",
+    "commit": "0215962bd5283539c6325e5ddb9787eb6d4dae7b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "halay08/elite-wp",
+    "commit": "4a0ca4f0caa99c23fc6aedaf49dc70262cf5f2df",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "halay08/landowordpress",
+    "commit": "adaf9fa76ae38eac77bae5ca9ae377a2edc4229e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "hardyoyo/code4lib2021-workshop",
+    "commit": "4970b65bdd61a9c1072f46bf577cfa786e2f6b6b",
+    "directory": "examples/hyrax",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "hardyoyo/dspace-workspace",
+    "commit": "f8055f307d9b480abedb244f899580f68d3151bf",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "hatuhay/drupal-start",
+    "commit": "cf948804d9f998e8ec327f211f7af56dadd5a091",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "haxtheweb/haxcms-php",
+    "commit": "fd7390663576453836b0560338063b291e1ce037",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/atdove-master",
+    "commit": "e54c01560f0f35a3baf2f94a485a90bcda41b7a3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/atdove-rebuild-master",
+    "commit": "08de4106400e22e176366346e41afbc3e56962a3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/epic-people-conference-master",
+    "commit": "5bf3c857a77992869b6e83e211bc063ed180ca45",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/epic-people-rebuild-master",
+    "commit": "d29dbdbfc6a342a0977c22d5484b8531ecb4152b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/fenzi-dog-sports-master",
+    "commit": "799ddcd0571b4588fe45f7d71a0901157e163c3a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/fenzi-marketing-master",
+    "commit": "eaf9311d7ef2f53d862004b85cf94d1a51cc219e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/go-hwd-site-master",
+    "commit": "2b42948a1c096e3b98d280fb4be1a67a1e10ad74",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "helloworlddevscom/hwd-development-config-main",
+    "commit": "b9b4161961856142cfac00ee4d701cf46a96923c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "HenryGetz/guten-guard",
+    "commit": "5d035f003b6da873e011e1a853496fff54a7f195",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "HenryGetz/versioned-wp",
+    "commit": "7960f81cd86133b56d2acf882a879f8462c7a210",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "hkev-dev/abeille-solidaire",
+    "commit": "5c35d734a85511811ecc4de6bc6c5426c2746106",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "idevol/dash",
+    "commit": "5f5d28b4201adf01554b7f82e2ddb905d0e4c506",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "IIED-org/bch",
+    "commit": "467fe8f340299f61aafaa597498e355a64b3080a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "infrontlabs/laravel-startup",
+    "commit": "339ae1bd31b95f7aa987cf6184ef952b5e36db18",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "itsahappymedium/wp-boilerplate",
+    "commit": "0bd7ad2fd360cea68f3487e57b63bba86a473723",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "james0r/lando-grav",
+    "commit": "f79f6b7dd4851758b05e8de83354a981b8261d30",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "janibehm/drupal-next-site",
+    "commit": "d65783302fce2c90616ad5e34c95214b62409930",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "janusz-stryve/radicle",
+    "commit": "68610be4d4b1a47b45c765236036b8a9e70d6599",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Jatm1k/php-framework",
+    "commit": "b146a5e4a7862b0d631b21d8a08e82d95ce9a1b2",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "JD-SWaresol/laravel-models-test-3",
+    "commit": "9d0d46732c10a504de5abf0dfe8170f2c0a178cf",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jekku123/next-drupal-graphql-app-router",
+    "commit": "79d34e189590dce0470c4d194c1f196077669d4a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jez500/pricebuddy",
+    "commit": "3863461287b2367f5dedee3c595cf9b0b7db8149",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/courses-lando",
+    "commit": "14520380d934e5b85c625b5f5dae233174a7d8f0",
+    "directory": "example5",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/slides-lando",
+    "commit": "75fb37b3635189e4e5020f230cd3ce5c0501c475",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/slides-security-wordpress",
+    "commit": "fc01141ba20f7bd526cc5a1bdab43a2ef1c8a866",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/slides-smart-meeting",
+    "commit": "34e7c3939e13e27f9a2ccdb9e302e2532ec3b67d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/slides-wordpress-init",
+    "commit": "ff896f4bfaf103ad9e5adaefe51d58c780d3924f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/slides-wordpress-wpml",
+    "commit": "f22b1519347caeda047bd4100ff1175c908ede09",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/slides-xamp",
+    "commit": "a35579ecf1d9920d94499ccc772e92a75e506f64",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jjpeleato/wp-starter-boilerplate",
+    "commit": "42b9b65e64173bc5487649dc02389c0c63932fd2",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "johnhooks/lolly",
+    "commit": "24ff8fda525272756fd9727a038b46a374fb4f81",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jonathanjfshaw/phpunitbehat",
+    "commit": "0b29acd496ff2d2cc7461663f0e0dfefa769c7d2",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "josephgodwinkimani/zettatel-php-sdk",
+    "commit": "5617a8d54019506fe2293d088df15b2803c65f55",
+    "directory": "examples",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "JoshuaBedford/laravel-lando",
+    "commit": "6acdc3a3c53e654a7507ae0572929296ad1af72c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jotagallo/simple-poll",
+    "commit": "81c98a20e2409ea251510af038d15423850ad538",
+    "directory": "server",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "jouwdan/next-drupal-starterkit",
+    "commit": "09c1bea06ef1943f7814e700ea5ca4eb2d0a5c03",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "JudicialCouncilOfCalifornia/jcc-srl",
+    "commit": "4cf0bc2ed9b8a96a6f459b368399a628649e098e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "kaszarobert/drupal_lando_dev",
+    "commit": "ee3a1bdf3060f362bc7467223bf6bfe06027b2bb",
+    "directory": "Lando for Ansible starter",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "kgaut/lando-drupal-tools",
+    "commit": "00e7f81bfe1d49cfee78cb51f385eea037cb88e7",
+    "directory": "example",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "kilteo/testing-system",
+    "commit": "9810b7c75c8530f371b207930a42cd032c187183",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "kreativabyran/kb-mailer",
+    "commit": "2ef6ec832f611c2e59f3aa4c5218137dcdce27c3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "kunal-rajpurohit/glc-journals",
+    "commit": "e8fcc3ed2f9ec237a6e2047076d3eddcf47d837b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "lafranceinsoumise/data_france",
+    "commit": "59a709a0d0f995329ec8c50f4e08ae71062a264d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "lafranceinsoumise/verifi",
+    "commit": "e4bf7c6594f34ed68228fc841f184c970ba494e2",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "lajennylove/Lexley",
+    "commit": "bdc49a8603f3c14740edc24647a3af12724df4e4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "LastCallMedia/backstopjs-demo",
+    "commit": "2d21cdbcc940edd415895ba5fc8f392a118d45e3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "levi730/chungdo-portal",
+    "commit": "3b08aed311d9ab1a3488f1c2eff17060d7db5718",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "lfucg/lexingtonky.gov",
+    "commit": "4e830eccb7a6fa8347d2fffe0ae02d31e7330f25",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "linzac03/drupal-siwe",
+    "commit": "7e1db37cb42fddacc44f6b85d58f6702a48fbfdd",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "localgovdrupal/docs",
+    "commit": "c794f70406e73672b9e6293006ab653ad74ad6ce",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "lonewanderer27/shape_drawing",
+    "commit": "2ee68204f71ef6bfc3c28637cc4bdf7c060543e8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Lucas-nmp/gestufincap",
+    "commit": "6d1283184e6659fffa700255cda74824cd756e70",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Lucas-nmp/wedding",
+    "commit": "c1ede1a7c9ef0b4d786338bff9998c0ded284212",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "maijs/drupal-project",
+    "commit": "71af7be13f2dddad405749d8fb703509f9733306",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ManhhND/drupal9-multisite",
+    "commit": "91270fefa041e970709cb35018776629c9ab097d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "mariohernandez/component-based-development",
+    "commit": "2360f15b19d4ce173a40f496832d806090acb3e3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "marvoey/github-actions-quickstart",
+    "commit": "0d7eddfe6bd9f23266889ac316486b3b5f264eed",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "maskedjellybean/lando-drupal-11",
+    "commit": "4d8db1b0fcd224b365895539b8ee6dee90be0917",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "matthandus/civicrm",
+    "commit": "f6b4b75fe83313df6ef6624fd06e9bb82c66d117",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "matthewmessmer/migration-demo",
+    "commit": "7487a74fc218650d2056988b58089440cb7c385c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "MatthieuScarset/drupal-calendar",
+    "commit": "5e894635c3e8890395eea8e4ff59ef26092c2215",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "mervynfoxe/mervyn.online",
+    "commit": "bb0710fddf9a640686d59f3d4aa6d6647a1758de",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "MESH-Research/commons-connect",
+    "commit": "54e1b27829dd8f1245391d61f3a979ecc58ea1bc",
+    "directory": "cc-client",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "MESH-Research/knowledge-commons-idms",
+    "commit": "f49f84fcc198bcd23b52f199747ccb40ea96b548",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "MidCamp/midcamp",
+    "commit": "ac6696c2a7896c58bef3d1bf26a6198108f4492a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "middlebury/GO",
+    "commit": "1fc3cd6744222c77bb5bfe05d74d2bca9559f562",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "mikalmorello/mikalmorello.com",
+    "commit": "8c8d2fcacf35ec1718f8ea7dd540f9f26589ceba",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "mikemadison13/multisite",
+    "commit": "650efcf623ec01cc0cccff3fb7ef066929306eea",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Mikulionok-Vladislav/review-system",
+    "commit": "ff9c1f09d04feb95dcd7ec6f87a6ed9a273fca11",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "moderntribe/ModernPress",
+    "commit": "cdba59b8f84ccae99b96783b1be5391091a7baba",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "moderntribe/tribe-alerts",
+    "commit": "ab8c5e0be6567d3516e6a003ddeb69fe12bdfe92",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "moderntribe/tribe-embeds",
+    "commit": "4679b187dcf018c59dd1e2da549ab36d1eeede43",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "moderntribe/tribe-libs",
+    "commit": "cad22badbd65e0c63c4750fdb041d35733e303f9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "mohit-rocks/Drupal-8-Pantheon",
+    "commit": "a6be5918e37293f105b6cdb8668aaf0d60039fb1",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "mr-barbee/wordpress-sage-theme",
+    "commit": "d3fa5f509d64d93fdca18d17428c84056a19c52c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Mumeeta/wunder-project",
+    "commit": "743dc2f65a2fc716296e56a5140f249d2ef0ff47",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "nalipaz/lando-acquia-multisite-recipe",
+    "commit": "63be0e0ed4b4b46ecd8d0b88f0aa2ce1583d7a7b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "NEUBIAS/bise",
+    "commit": "cc54645a444e66d55ba582b82b1da55184aaebd4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "nickveenhof/drupal8-umami-search",
+    "commit": "dff516ddedf136b98eaeba1b754cb75292789eb7",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Niyabi/lando-wsl2-for-magento2",
+    "commit": "d4598af60a190d02c6bb17c6cc85b5804cba73b7",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "nJim/movies",
+    "commit": "cf7eee283656670c5b6cd81aca15597d96d59579",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "nkraft-pme/amherst-town-library",
+    "commit": "4bf8a28200ad20061e9ae931c6d5fa36dd771886",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "not-three/api",
+    "commit": "976adb0c08b09ca082abc5783b23e200137bf7cc",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "NYCComptroller/Checkbook",
+    "commit": "ad3533f79dfd83aa4bd2559a49f6102d27ae5910",
+    "directory": "source",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "onjoakimsmind/lando-laravel-template",
+    "commit": "64e62ee5c152b5936c1567d2c8261046bde570ee",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "oscarnovasf/lando-base-drupal",
+    "commit": "73abdc466ab92765259c9ccb462b875f51d1e7f5",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "PaladiniDigitalProjects/sdj",
+    "commit": "3d48c61bdcafca8579bddf98bd1cedf71b6a219e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "patrickcate/drupal-cleanroom",
+    "commit": "f6ba372c6bd6b42eea49fd31f511317cab3ee72e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "php-pb/php-pb.github.io",
+    "commit": "4df4a0596ac478d260a2e3a950cbee595f1ef381",
+    "directory": "site_novo",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Pinciuc/umami-drupal",
+    "commit": "7c3c6fabdcfb51aa027e69bd578d03798c3abe77",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pirog/starbuck",
+    "commit": "06b6e65a3a65ae98db23ce753e928353d6478577",
+    "directory": "examples/services",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pirog/website",
+    "commit": "fb4cc3cc41c52646f535f5f6a7422d9c14049cba",
+    "directory": "",
+    "files": [".lando.base.yml", ".lando.yml"]
+  },
+  {
+    "repository": "piyushchauhan2011/codeigniter-lando",
+    "commit": "a6fdf85a9c696acbe648840fb7c71fc514c92c23",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "plumduffer/plumduffer-site",
+    "commit": "56adf6d51c8b8ded0b95ad189e1990cbc5b3318e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pressbooks/local-dev-environment",
+    "commit": "a8e233d89f486986cc65e7d5f3d8b4a89d054238",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/allsearch_api",
+    "commit": "94c4519ba8265a789b203a1b5b01b78c29d8650f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/bibdata",
+    "commit": "f4477f44871dabff9fb1bab9cf299c6b3ad8cdc9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/dpul",
+    "commit": "86b90f4ef216b91294c61b61b8cb9929736cbc55",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/DSS",
+    "commit": "c67a1472f004291b6a6129e9ff9d503e2d5ec600",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/figgy",
+    "commit": "39aef29a6843a33d9599e7f9cf3bcc14b41f6da0",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/firestone_locator",
+    "commit": "0b2813e4b4b10a83594e8db654eedee77fd1e333",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/milberg_plates",
+    "commit": "f2a497fe1cde9eeff5b44b8c294043cd04b0bd24",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/orangelight",
+    "commit": "e23b07fea9f0b4e9624862e71bf8041bc7e1946b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/pul_library_drupal",
+    "commit": "f535e36e470c8707a138c12b1e58294ee54014e8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/pulfalight",
+    "commit": "cff5499164bcb934c55765dec86f16ee96fae642",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/pulmap",
+    "commit": "a30a743d95927f1c61b4e605ef2c297c3a64d811",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "pulibrary/special_collections",
+    "commit": "9d3540651790c8c06de0d0d26c7f8244526caf47",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Puppets-Developpement-Toolbox/carlo",
+    "commit": "4380afe162949e5e36fcbe30ff438deeacc7fecc",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "purdy/pkdemo",
+    "commit": "88d2d707f3891871d6fb07a0a4e77747c8aa54d5",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "qixiang03/guide-on-the-side",
+    "commit": "d56c17ac1559eaff85cfd6f68eaf950b877f16f1",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "QMCPACK/pseudopotentiallibrary",
+    "commit": "ff8f002e7079aae091d675c78f9e2fff42ec9d41",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "radimklaska/toggl_motivator",
+    "commit": "729f21470ff44b05833180d50266663a551c7066",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "rareview/rareview-starter-theme",
+    "commit": "0cf78d4af4fdb8e11a9d91cb0116f81d754b43a0",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "rareview/wp-vip-site",
+    "commit": "b1e7a744f260d10c958f4da9f6d093a4768c59fe",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "rareview/wpe-starter",
+    "commit": "587aa9abdae7ca653251bea1e49105042bdd95f9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "renanpantoja/my_first_laravel",
+    "commit": "af4ac96a5db3c3304ba51ff2f0070da957d46597",
+    "directory": "",
+    "files": [".lando.yml", ".lando.local.yml"]
+  },
+  {
+    "repository": "rkaalma/roots-lando-bedrock-sage-bud-vue-typescript-example",
+    "commit": "b6f774449d56dd24ac7fc882b7975aec27d9749b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "robclancy/presenter",
+    "commit": "9eae87c0ff075673d358fdc4f44a845f66e65db5",
+    "directory": "examples/laravel-10.x",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "robertgarrigos/laravel-starter-ca",
+    "commit": "f8f42ce76f95af70c20caed37154985926eb57af",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "robiningelbrecht/drupal-amqp-rabbitmq",
+    "commit": "c7bd2a17454f22e9be6d2173a0f656c0c463a555",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "romanzipp/Laravel-Model-Doc",
+    "commit": "820062340f549903e7c8b2d7909fe82d855ef7f4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "romanzipp/Laravel-Projectable-Aggregates",
+    "commit": "57d866fc8bf408d03f10a20c5405eb3a8ae48dc3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "rycky5/voting",
+    "commit": "780adb88fc661acf285ef49d4cd5b748f9f8cfe8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sam-g-roberts/docker-lando-wordpress-bedrock",
+    "commit": "a93d7e100eb08ad6f1c938dcbccdfcdad5bf9828",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sam-g-roberts/lando-laravel",
+    "commit": "d7127f7b43add0f30fca87ea2e637b83665ecc17",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "samvera/valkyrie",
+    "commit": "5d04e21ec1719a367e551f658f7be4a8f68eca1e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "saschaeggi/drupal-lando-starterkit",
+    "commit": "d63a1bf4e219b92c02cafe417adc5ea7ecf29c4f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sasquatchwp/sasquatchwp",
+    "commit": "688304aac409299542aae440e3323f8427f379e8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sebastien-akki/SyliusPayumPayzenPlugin",
+    "commit": "12b2cbe9134bbeb4a1ec8c9b28e33951f0e116fd",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "serundeputy/sites",
+    "commit": "8e466aac4be8f7aee8bfff0c96464495527bc22f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "SFDigitalServices/index-to-records",
+    "commit": "d304f45352dbcb472097bc71cc58a32270499e3e",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "simesy/drupalcaas-deprecated",
+    "commit": "ca6dff8082240737897c2d91cb1891c5002e12b7",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "simonebogni/blueprint-filament",
+    "commit": "f0d18757df3ad6b9d25eaef3a5059b6fa161659e",
+    "directory": "00_base_app",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sitecrafting/conifer",
+    "commit": "1ab5b83c52ce3db577f0f9816b8bf41f558f1679",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sitecrafting/groot",
+    "commit": "c9793990d2d9febb81ef83422f5499bfa152758a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sitecrafting/lando-wp-theme",
+    "commit": "1dbe1937c6fe4c1a3ebdcb55efe8d10dd9a5a421",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "SkipTheDragon/streamlined",
+    "commit": "1e143a348a2f384e75dc377650ba4a715664d9ed",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "slejnej/ds-composites",
+    "commit": "18c54d3486eeaf055c88ea9c2c9be254b92d8637",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "socallinuxexpo/scale-drupal",
+    "commit": "0a047994488c47a80a72eb2e2e8defd2d672dae2",
+    "directory": "",
+    "files": [".lando.yml", ".lando.local.yml"]
+  },
+  {
+    "repository": "stacknatic/next-js-drupal",
+    "commit": "821e424dd850ff186846aaf06406e4a359379473",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "stef-van-looveren/learning-drupal-as-a-framework",
+    "commit": "618472fc7eae3d07cc350c8a4378af491f1aa95a",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "stellarwp/telemetry",
+    "commit": "c1b3a43359475460a17589dd0442310a81f51b24",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "stevector/nerdologues-d8",
+    "commit": "3190a441a91ce1bbced0349313291274306a1794",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "stiknoltz/lando-statamic-starter",
+    "commit": "a44a90eb04c3ee93f3b9cde7fce6b72c98a3a006",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "stlawu/visualizing-faculty-research",
+    "commit": "ad35ffed7ba6fef97e11897b09c8170a3e922db4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sukottokun/drupal-dev",
+    "commit": "31747be030a520168da3d0cfa24811f90db5b607",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "sumeetbiswal/project",
+    "commit": "ca1564eefe39696f741b2c536840ae48ea3748ec",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "tazbulabula/Aurora_imobiliaria",
+    "commit": "5352059d2a3d926bf00b0d91344e3faa4a6b8cab",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "tecnologiacmbbauru/gestaodegabinete",
+    "commit": "c46f1e33413e343cd00b6a3480b762c18c5705d0",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "TheoGU/laravel-react-lando",
+    "commit": "e0c7b843a484b22128ee753e9e3dbe2815039fb4",
+    "directory": "template-app",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "thinktandem/drupal-contributions",
+    "commit": "703b02b1df2c1ab45865845ae1ee74fbc1548709",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "thinktandem/migration_boilerplate",
+    "commit": "0172a295bde48575332b2c14c7e204b716ea3411",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "timothyjensen/lando-wordpress",
+    "commit": "f13dfeca0a2ff56e40e8e2709989cc1596256954",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "tpluscode/hydra-fullstack",
+    "commit": "fd6dffb627403393b6ea6995bb5cd7afb4711926",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "TrivediKavit/myzenteam",
+    "commit": "f4d56eb88132f8bf056517b37b506c34f018ad0f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "typesense/typesense-lando-plugin",
+    "commit": "24c86f1a95c66983e557af4fb8c64a3614c83fce",
+    "directory": "testground",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ualibraries/ual-payments",
+    "commit": "ea23676090825f16891d21c80e3e0e03e7f50d8c",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "UI-Research/college-affordability.urban.org",
+    "commit": "ea7b1501c620ef1b52a8b06750dbfa029a9ef7b6",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ultimike/pmdsummer2024",
+    "commit": "3c7f546f39c6c57d38622b92ab6922fa8b3ca408",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "ultimike/pmdwin2026",
+    "commit": "492eab05c5104f3f4ac6ad36085fc6eeb67b80af",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "UniversityofHelsinki/Arrival-App",
+    "commit": "288797fd616013f5874bd3dcd615ecc50bafaad3",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "UniversityofHelsinki/helsinkiuni-help",
+    "commit": "7ba5168342f42990f4f3fe54f3572c09a1fedba6",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "UniversityofHelsinki/Opetustila-esittely",
+    "commit": "e31e71cfe71e2e1dfac3c2fa88b2bc317d914f58",
+    "directory": "drupal",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "UoGSoE/docker-stuff",
+    "commit": "76f9259fe1cf927d160a6f11631ff36dbf0e1482",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Vardot/cv-project",
+    "commit": "b9bfe4eb18bc2bd82bd4af92aa8008c326e60a0b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "Vardot/uber_publisher-project",
+    "commit": "f7623f30f0ab97435c6d29019d57fab361e86a68",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "vgomesfalcao/orse",
+    "commit": "1468696cd0014992b88917d5306a84ed44ee407d",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "vidya-gaem-awards/vidya-gaem-awards",
+    "commit": "ffd47bedafa680f7fd7efbb779fac29bdfdb5ca4",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "violinist-dev/ibm-dte",
+    "commit": "ff9ae42cd6a1816d0f6ee42666241eaa67e7341f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "vorvor/beni_drupal10",
+    "commit": "c0cca71f73e4d4f68ebca41a6e08809694325696",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "wearenolte/wp-ci-template",
+    "commit": "2155a37593b67b429c9c9b15153b893c991d16c6",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "WebmeisterDev/LaravelPrac",
+    "commit": "6cd7a0ad9ca2860cd12f0313fede8de29a67bff8",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "WebWash/drupal-bootstrap-live-demo-site",
+    "commit": "de5dc889ef59dc3bb157e01fabfb16a3d80fca70",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "wesandradealves/drupal-simple-voting-system",
+    "commit": "052c64d56f0fcdc7330df0d7e168ec4ffd2b38d2",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "WICHE/wcet-san",
+    "commit": "bea43616d88de252e91d514a3a13d40725fe9a67",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "wikibus/apis",
+    "commit": "559cbacbf5c67c0989299fc66174cc10c10c0577",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "wikibus/sources.wikibus.org",
+    "commit": "5899c631c89435c0c66f351664c1c69c29f95623",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "WPP-Public/Drupal-KIT",
+    "commit": "ab3526621f1f204ca77434b701e69733e77f8ddc",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "wpugph/dctx-website",
+    "commit": "15bb1561a4c73b0d0a3458251ac32e485f47f8eb",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "writecrow/country_code_converter",
+    "commit": "5d9de0a0d517c57d56753ef8c3767c11e535ed03",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "writecrow/crow_backend",
+    "commit": "507f3bbe83e5fca39ad0a01f2859c38a3788d565",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "wunderio/drupal-ping",
+    "commit": "4140a224e4c4e11ea2dd39fbefb8b9c37619f23f",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "xmmedia/starter_wordpress",
+    "commit": "7fa89c5b4a66a606e349a8b4176b597092015fae",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "xurizaemon/lando-test",
+    "commit": "04ff6a80a2cd8f266d86e8a99811a4f64187a7f1",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "YohannLM/lando-recipes",
+    "commit": "bf9ea276054bf0e31424f8ee73321628457667e6",
+    "directory": "nestjs-eventstoredb",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "zazuko/cube-creator",
+    "commit": "cb480015f54b211b151ae634bd0329c731df059b",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "zazuko/kopflos",
+    "commit": "b55e313bf803935e965ea6bf3d0a959a30b10fb9",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "zazuko/univoca",
+    "commit": "f1ff1ec542dad6eb451cd6f7576a4a43871bb807",
+    "directory": "",
+    "files": [".lando.yml"]
+  },
+  {
+    "repository": "zoiosilva/site",
+    "commit": "73887229a25dbb739f91de69ebe7341a9f4b85f8",
+    "directory": "",
+    "files": [".lando.yml"]
+  }
+]

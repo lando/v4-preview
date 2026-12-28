@@ -204,6 +204,7 @@ If you are looking for a public surface or policy:
 | External file loading, expressions, and templates | 07 | §7.3 |
 | Landofile self-port scope, planner text rendering, and deferred list-form `extra_hosts` | 07 | §7.3.1 |
 | Landofile self port, public service route facts, and activation evidence | 06 + 07 + 12 + 19 | §6.11 + §7.3.1 + §7.3.1.1 + §12.1 + §21.9 |
+| `AppIdCollisionError` recovery, checkout-local rename commands, manual edits, and destructive choices | 07 + 08 | §7.4 + §8.2.1 |
 | Top-level Landofile and Compose-subset keys, per-folder data identity, rename reconciliation, and retirement notices | 07 | §7.4 |
 | Config translation contracts, diagnostics, Lando 3 proxy selector lowering, and PHP extension migration notes | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
@@ -216,7 +217,7 @@ If you are looking for a public surface or policy:
 | Project host approval for host code and host exposure | 07 | §7.9 |
 | Include-entry failure paths and declaring-file attribution | 07 | §7.7.2 |
 | Schema and generated-reference publication, build and environment input parity, encoded decoding-default metadata, indexed endpoint diagnostics, resolved `kind` encoding, and shared provider-free route listener derivation | 07 | §7.8 |
-| Shared resolved-Landofile validation, open diagnostic reasons, env/build repairs, the `ConfigLintRule` constants export, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.8 + §8.2.1 + §8.11.1 |
+| Shared Landofile and SDK layer validation, `ValidationIssue` kinds (including `key-name` in global service defaults), open diagnostic reasons, env/build repairs, the `ConfigLintRule` constants export, and the generated lint rule reference | 07 + 08 | §7.3.1 + §7.5 + §7.8 + §8.2.1 + §8.11.1 |
 | Committed credential lint (`env.committed-secret-literal`), its git file-state port, public credential exclusions, and the docs-site root for remediation links | 03 + 07 | §3.7 + §7.8 |
 | Bare Compose variable lint (`landofile.literal-shell-parameter`) at environment values and service name and path fields, source coordinates, and quoted whole-value repairs | 07 | §7.8 |
 | Canonical authored key spelling, cross-service defaults, and unreleased spelling removals | 06 + 07 + 16 | §6.2 + §7.4–§7.6 + §7.8 + §18.1 |
@@ -232,8 +233,11 @@ If you are looking for a public surface or policy:
 | Event-step and tooling targets and command input a run would refuse (`unknown-service`, `unknown-task`, `unknown-command`, `disabled-task`, `refused-command`, `needs-yes`, `unknown-input`, `missing-input`, `input-type`, `input-option`, `raw-input`), `LANDO_EVENT_TARGET_INVALID` | 07 + 08 | §7.8 + §8.2.1 + §8.5.7 + §8.11.1 |
 | Same-app wildcard route ties (`wildcard-tie`), `LANDO_ROUTE_WILDCARD_TIE` | 06 + 07 + 08 | §6.6 + §7.8 + §8.11.1 |
 | Built-in command registry | 08 | §8.2 |
+| Config verb inputs, supported flags, positional arguments, and duplicate selectors for `config`, `global:config`, and `app:config` | 08 | §8.2.1 + §8.2.2 |
+| Checkout-only Landofile writes (`app:config set` and `unset` with `--local`), layer precedence, and Git warnings | 07 + 08 | §7.2 + §7.8 + §8.2.1 |
+| App `set` and `unset` results: authored `changed` versus `effective` source, resets and absence, including dry runs and no-ops | 08 | §8.2.1 |
 | Lint after an app config write, its filters, cap, and time limit, and the `LANDO_CONFIG_LINT_FINDINGS` warning | 07 + 08 | §7.7.5 + §8.2.1 + §8.11.1 |
-| App config, global config, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
+| App and global config commands, write remediation for invalid key names and values, shell, Bun, open, and MCP commands | 08 | §8.2.1 + §8.2.6 |
 | `LandoCommandSpec`, `ExecutableCommandFlagSpec.sensitive`/`ExecutableCommandArgSpec.sensitive`, command input, and command errors | 08 | §8.3 |
 | Invocation directory (`RuntimeCwd`), relative host path arguments, and scoped host execution | 03 + 08 + 11 | §3.4 + §8.3 + §10.7 |
 | Destructive policy, `CommandConfirmation`, destructive tooling tasks, and CLI-owned `--yes`/`-y` | 08 + 10 + 11 | §8.3.1 + §8.5.1 + §9.4 + §10.14 |

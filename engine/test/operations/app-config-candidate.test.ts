@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -146,10 +146,11 @@ test.each([true, false])("set then unset restores the sole variant's bytes with 
   const file = join(app, ".lando.yml");
   const text = `${original}variants:\n  - when: ${when}\n    config:\n      services:\n        edge:\n          image: alpine # keep\n`;
   await writeFile(file, text);
-  await editMode();
+  expect((await editMode()).value).not.toHaveProperty("effective");
   const { value, warnings } = await unsetMode();
   const selector = "variants[0].config.services.edge.environment.MODE";
   expect(value).toMatchObject({ changed: true, key: selector });
+  expect(value).not.toHaveProperty("effective");
   expect(warnings).toMatchObject([{ code: "LANDO_CONFIG_VARIANT_TARGET", context: { selector } }]);
   expect(await Bun.file(file).text()).toBe(text);
 });
@@ -634,6 +635,43 @@ test.each(["set", "unset", "create"] as const)(
     expect((await readdir(app)).some((name) => name.startsWith(".lando.yml.tmp-"))).toBe(false);
   },
 );
+
+test("app config set preserves a symlink to identical bytes installed before publication", async () => {
+  const file = join(app, ".lando.yml");
+  const target = join(app, "shared.yml");
+  await writeFile(target, original);
+  let checks = 0;
+  beforeReadable = () =>
+    Effect.promise(async () => {
+      if (++checks !== 3) return;
+      await rm(file);
+      await symlink(target, file);
+    });
+
+  const outcome = await run(
+    appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }).pipe(Effect.result),
+  );
+
+  expect(outcome).toMatchObject({ _tag: "Failure", failure: { _tag: "NotImplementedError" } });
+  expect((await lstat(file)).isSymbolicLink()).toBe(true);
+  expect(await Bun.file(target).text()).toBe(original);
+});
+
+test("a retried set reports the layer from the accepted candidate", async () => {
+  const file = join(app, ".lando.yml");
+  await writeFile(join(app, ".lando.local.yml"), "name: local\n");
+  const user = join(app, ".lando.user.yml");
+  let checks = 0;
+  beforeReadable = () =>
+    Effect.promise(async () => {
+      if (++checks !== 3) return;
+      await writeFile(file, `${original}x-external: retained\n`);
+      await writeFile(user, "name: mine\n");
+    });
+  const result = await run(appConfigSet({ cwd: app, key: "name", value: "edited" }));
+  expect(result.effective).toEqual({ kind: "shadowed", layer: "user", file: await realpath(user) });
+  expect(await Bun.file(file).text()).toBe("name: edited\nx-external: retained\n");
+});
 
 test("app config set gives up when the file keeps changing during validation", async () => {
   const file = join(app, ".lando.yml");
