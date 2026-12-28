@@ -25,9 +25,14 @@ def wire(value):
     return json.dumps(value, separators=(",", ":")).encode()
 
 
-def sample(variant, **extra):
+def canonical_answers(variant, **extra):
     answers = dict(package="@acme/lando-plugin-parity", variant=variant, cspace="acme", description="Parity")
     answers.update(extra)
+    return answers
+
+
+def sample(variant, **extra):
+    answers = canonical_answers(variant, **extra)
     ns = answers["cspace"]
     kind = {"service-type": "serviceTypes", "provider": "providers",
             "template-engine": "templateEngines"}.get(variant)

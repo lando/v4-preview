@@ -18,9 +18,13 @@ def compact(value):
     return json.dumps(value, separators=(",", ":")).encode("ascii")
 
 
-def preflight():
+def preflight(disabled):
     require(os.getpid() == 1 and os.getcwd() == "/tmp" and not os.listdir("."), "private PID and workdir")
-    for mount in ("/", "/tmp", "/verify", "/synthetic.py", "/replies.json"):
+    synthetic = ("/verify", "/synthetic.py", "/replies.json")
+    if disabled:
+        require(all(not Path(path).exists() for path in synthetic), "synthetic mounts")
+    targets = ("/disabled",) if disabled else synthetic
+    for mount in ("/", "/tmp", *targets):
         require(os.statvfs(mount).f_flag & os.ST_RDONLY, "read-only mount required")
     require(not Path("/home").exists() and not Path("/workspace").exists(), "unexpected root")
     require(all(line.split(":")[0].strip() == "lo" for line in
@@ -28,6 +32,8 @@ def preflight():
     require(len(Path("/proc/net/route").read_text().splitlines()) <= 1, "network route")
     require(int(Path("/proc/self/status").read_text().split("CapEff:")[1].splitlines()[0], 16) == 0,
             "effective capabilities")
+    if disabled:
+        return
     require(sha256(Path("/synthetic.py").read_bytes()).hexdigest() ==
             "09159c95fa3a748886de92c54dec950fd328097c39013e45efe7fda91390c350", "synthetic fixture drift")
 
@@ -36,7 +42,7 @@ class Refused(Exception):
     pass
 
 
-def exchange(argv, data, limit, seconds=3):
+def exchange(argv, data, limit, seconds=3, *, expected_stderr=b""):
     """Read both streams to EOF within independent caps and one wall deadline."""
     end = time.monotonic() + seconds
     with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -54,7 +60,13 @@ def exchange(argv, data, limit, seconds=3):
                 for key, _ in events:
                     pipe = key.fileobj
                     if pipe is child.stdin:
-                        data = data[os.write(key.fd, data):]
+                        try:
+                            data = data[os.write(key.fd, data):]
+                        except BrokenPipeError:
+                            # The disabled host exits before reading any input.
+                            if argv != ["/disabled"]:
+                                raise Refused("closed") from None
+                            data = b""
                         if not data:
                             poll.unregister(pipe)
                             pipe.close()
@@ -68,11 +80,9 @@ def exchange(argv, data, limit, seconds=3):
                     if len(result) > cap:
                         raise Refused("overflow")
             code = child.wait(timeout=max(0, end - time.monotonic()))
-            if streams[child.stderr]:
+            if streams[child.stderr] != expected_stderr:
                 raise Refused("diagnostic")
             return code, bytes(streams[child.stdout])
-        except BrokenPipeError:
-            raise Refused("closed") from None
         except subprocess.TimeoutExpired:
             raise Refused("timeout") from None
         finally:
@@ -111,14 +121,26 @@ def validate(answers, plan, reply, refusal=None):
 
 
 def main():
-    preflight()
-    require(sha256(Path("/replies.json").read_bytes()).hexdigest() ==
-            "e5a705eda987e1d71e1c16978392cdb7449ab938f9b13bef9691f820e5ad6647", "reply table drift")
+    require(sys.argv[1:] in ([], ["--sdk-disabled"]), "unsupported mode")
+    disabled = bool(sys.argv[1:])
+    preflight(disabled)
     plans = sys.stdin.buffer.read(16385)
     require(sha256(plans).hexdigest() ==
             "0632dbca26f7cf497c1e0778566148e0dd4a97c56b39e6e4f4652a22f00ead55", "plan drift")
     cases = json.loads(plans)
     require(len(cases) == 11, "incomplete test matrix")
+    if disabled:
+        inputs = [b"", b"{}", b"x" * 1025]
+        inputs.extend(case["answers"].encode("ascii") + suffix
+                      for case in cases for suffix in (b"", b"\n"))
+        for data in inputs:
+            result = exchange(["/disabled"], data, 4096, expected_stderr=b"SelectionRefused\n")
+            require(result == (2, b""), "unexpected disabled SDK result")
+        require(not os.listdir("."), "unexpected file")
+        print(f"Compiled SDK empty selection: {len(inputs)} refusals, no proposals")
+        return
+    require(sha256(Path("/replies.json").read_bytes()).hexdigest() ==
+            "e5a705eda987e1d71e1c16978392cdb7449ab938f9b13bef9691f820e5ad6647", "reply table drift")
     base = {}
     for case in cases:
         answers = case["answers"].encode("ascii")

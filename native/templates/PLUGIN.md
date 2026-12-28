@@ -130,3 +130,19 @@ trusted children and permits identical replies to identical inputs. It does
 not authenticate a sender or run an SDK host. A future integration needs a
 reviewed public SDK revision, exact source pins and a separate build before
 testing its fixed opt-in command with the same retained plans.
+
+### Compiled empty SDK selection
+
+From `native/templates` run `python3 -B -m fixture.manifest.check --sdk-disabled`.
+This separate Linux x86-64 test compiles the pinned SDK source
+`native/sdk/local/disabled.blood.in` at `94ccb0e906d7a5b7216be16d7e394540c191d9ea`
+with the SDK's empty-selection package declaration and pinned Blood compiler.
+Only the refusal binary is mounted alongside the supervisor and its runtime.
+The synthetic producer, reply table and verifier are absent.
+
+All eleven canonical requests with and without LF, empty input, an empty
+object and a 1,025-byte input must yield exit 2, empty stdout and exactly
+`SelectionRefused` plus LF on stderr. The binary can close stdin immediately
+because selection precedes parsing. This checks the default refusal policy
+only. The opt-in QuickJS path still requires the verified local archive
+described in the [SDK prerequisites](../sdk/runtime/README.md).
