@@ -45,7 +45,7 @@ test.skipIf(process.platform !== "win32" || suppliedBinary === undefined)(
       const install = () =>
         ps(`
           Get-Content -Raw -Encoding UTF8 -LiteralPath $env:FIXTURE_INSTALLER | Invoke-Expression
-          $exe = (Get-Command lando.exe -CommandType Application).Source
+          $exe = (Get-Command lando.exe -CommandType Application | Select-Object -First 1).Source
           if ($exe -ne $env:FIXTURE_EXE) { throw ('PATH resolved the wrong Lando: ' + $exe) }
           & $exe --version
           exit $LASTEXITCODE

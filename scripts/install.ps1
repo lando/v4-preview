@@ -92,7 +92,7 @@
         } elseif ((Read-Host 'Run lando setup now? [y/N]') -notmatch '^y(es)?$') {
             return
         }
-        & (Get-Command lando.exe -CommandType Application) @setupArgs
+        & (Get-Command lando.exe -CommandType Application | Select-Object -First 1) @setupArgs
         if ($LASTEXITCODE -ne 0) { throw "Lando was installed, but setup failed (exit $LASTEXITCODE). Run lando setup to retry." }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force
