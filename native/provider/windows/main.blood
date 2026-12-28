@@ -1,0 +1,37 @@
+namespace pipecheck
+
+// Engine.socket is a closed fixture selector. It is never interpreted as a path.
+fn engine(scenario: str) -> provider.Engine {
+    provider.Engine { backend: .Docker, socket: scenario.clone() }
+}
+
+fn rejected(scenario: str, expected: provider.Failure) -> bool needs { provider.Transport } {
+    match try provider.capabilities(engine(scenario)) {
+        .Err(reason) => reason == expected,
+        .Ok(_) => false,
+    }
+}
+
+fn check() -> u8 needs { provider.Transport } {
+    for scenario in ["info", "retry", "chunked", "eof"] {
+        let facts = provider.capabilities(engine(scenario)) ?? return 1
+        if facts.engineVersion != .Some("28.1.0") { return 2 }
+    }
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let rows = provider.discover(engine("list"), .Some("demo")) ?? return 3
+    if rows.len() != 1 || rows[0].service != "web" || rows[0].containerId != id { return 4 }
+    let record = provider.inspect(engine("inspect"), "demo", id) ?? return 5
+    if record.status != "running" || record.app != "demo" || record.service != "web" ||
+        std.json.encode(record).contains("PRIVATE") { return 6 }
+    if !rejected("duplicate", .IncompatibleApi) || !rejected("truncated", .Unavailable) ||
+        !rejected("oversize", .TooLarge) || !rejected("denied", .Http(403)) ||
+        !rejected("invalid", .InvalidRequest) || !rejected("malformed", .InvalidInfo) { return 7 }
+    if !rejected("surplus", .Unavailable) { return 9 }
+    if !rejected("pre", .Cancelled) || !rejected("cancel", .Cancelled) ||
+        !rejected("invalid-cancel", .CancelError) || !rejected("timeout", .Timeout) { return 8 }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { provider.Transport } { check() }
+}
