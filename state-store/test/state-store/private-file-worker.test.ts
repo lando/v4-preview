@@ -234,6 +234,40 @@ describe("private-file ACL worker lifecycle", () => {
     expect(spawn.requests.map(({ path }) => path)).toEqual(["D:\\tmp\\active.json"]);
   });
 
+  test("drains worker stderr stage lines and noise without breaking requests", async () => {
+    // Given a worker whose stderr carries TEMPORARY debug stage lines plus
+    // arbitrary noise, with forwarding enabled through the worker env
+    const spawn = makeRecordingWorkerSpawn();
+    const encoder = new TextEncoder();
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: { LANDO_VALUE_FILE_DEBUG: "1" },
+      spawn: (command, options) => {
+        const child = spawn.spawn(command, options);
+        return {
+          ...child,
+          stderr: new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              controller.enqueue(
+                encoder.encode(
+                  "worker-script-script-start\r\nnoise D:\\secret\\path\r\nworker-script-line-received id=1\r\nworker-script-response-written id=1 ok=true\r\n",
+                ),
+              );
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+    try {
+      // When a request runs, then it still answers and close still settles
+      await worker.enforce("D:\\tmp\\noisy.json");
+      expect(spawn.requests).toEqual([{ id: "1", operation: "enforce", path: "D:\\tmp\\noisy.json" }]);
+    } finally {
+      await worker.close();
+    }
+  });
+
   test("rejects use after close without spawning a process", async () => {
     // Given a worker whose scope has closed before first use
     const spawn = makeRecordingWorkerSpawn();

@@ -58,6 +58,14 @@ describe("owner-only private file access", () => {
       "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
     );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("WindowsIdentity]::GetCurrent()");
+    // The protocol runs over the redirected handles directly, never the
+    // console host binding that left PowerShell 5.1 silent on Windows x64
+    // after the parent consumed its stdin (PR #4295).
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardInput()");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
 
   test("isolates Windows PowerShell 5.1 from parent PowerShell 7 modules", async () => {

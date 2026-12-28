@@ -125,13 +125,44 @@ ${DIRECTORY_ACL_ASSERTIONS}
 
 export const OWNER_ONLY_FILE_ACL_WORKER_SCRIPT = `
 $ErrorActionPreference = 'Stop'
+# TEMPORARY value-file diagnostic (PR #4295): stage lines on stderr, forwarded
+# by the parent under LANDO_VALUE_FILE_DEBUG=1. Ids only, never paths. The
+# error stream is opened first so script-start proves PowerShell itself ran.
+$workerDebug = $env:LANDO_VALUE_FILE_DEBUG -eq '1'
+$workerError = $null
+if ($workerDebug) {
+  try {
+    $workerError = [IO.StreamWriter]::new([Console]::OpenStandardError(), [Text.UTF8Encoding]::new($false))
+    $workerError.AutoFlush = $true
+  } catch { $workerError = $null }
+}
+function Write-WorkerDebugStage([string]$stage) {
+  if ($null -eq $workerError) { return }
+  try { $workerError.WriteLine("worker-script-$stage") } catch { }
+}
+Write-WorkerDebugStage 'script-start'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 ${FILE_ACL_OPERATIONS}
-while (($line = [Console]::In.ReadLine()) -ne $null) {
+# Read and answer over the redirected standard handles directly, not the
+# console host's In/Out writers: on Windows x64, PowerShell 5.1 never answered
+# its first request after the parent consumed its own stdin pipe to EOF
+# (PR #4295), through Bun.spawn and child_process alike, while the pwsh 7
+# worker on ARM answered. OpenStandardInput/Output wrap the protocol pipes
+# themselves. The frames are
+# ASCII JSON (ids, operations, base64 paths), so UTF-8 without a BOM is exact.
+$workerReader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.UTF8Encoding]::new($false), $false, 1024)
+$workerWriter = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
+$workerWriter.AutoFlush = $true
+Write-WorkerDebugStage 'streams-open'
+while ($true) {
+  Write-WorkerDebugStage 'before-readline'
+  $line = $workerReader.ReadLine()
+  if ($null -eq $line) { break }
   $id = $null
   try {
     $request = $line | ConvertFrom-Json
     $id = [string]$request.id
+    Write-WorkerDebugStage "line-received id=$id"
     $pathBase64 = [string]$request.pathBase64
     $path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($pathBase64))
     if ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($path)) -cne $pathBase64 -or $path.Contains([char]0)) { throw 'Invalid private file path encoding.' }
@@ -151,9 +182,13 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     } else {
       throw 'Invalid private file operation.'
     }
-    [Console]::Out.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
+    $workerWriter.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
+    $workerWriter.Flush()
+    Write-WorkerDebugStage "response-written id=$id ok=true"
   } catch {
-    [Console]::Out.WriteLine((@{ id = $id; ok = $false } | ConvertTo-Json -Compress))
+    $workerWriter.WriteLine((@{ id = $id; ok = $false } | ConvertTo-Json -Compress))
+    $workerWriter.Flush()
+    Write-WorkerDebugStage "response-written id=$id ok=false"
   }
 }
 `.trim();
@@ -288,11 +323,33 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
     privateFileDebug("worker-spawn-returned");
     processHandle = child;
     reader = child.stdout.getReader();
+    // TEMPORARY value-file diagnostic (see privateFileDebug): forward the
+    // script's own stderr stage lines so a silent worker localizes to
+    // never-started, blocked-before-ReadLine, ReadLine-never-returned, or
+    // answered-but-unseen. The whitelist keeps paths and PowerShell error
+    // text out of the trace; everything else is drained and discarded as
+    // before.
+    const forwardWorkerStderr = options.env.LANDO_VALUE_FILE_DEBUG === "1";
     stderrDrained = (async () => {
       const stderr = child.stderr.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
       while (true) {
         const next = await stderr.read();
         if (next.done) return;
+        if (!forwardWorkerStderr || next.value === undefined) continue;
+        buffer += decoder.decode(next.value, { stream: true });
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).replace(/\r$/u, "");
+          buffer = buffer.slice(newline + 1);
+          if (/^worker-script-[a-z-]+( id=[\w-]+)?( ok=(?:true|false))?$/u.test(line)) {
+            privateFileDebug("worker-stderr", line);
+          }
+          newline = buffer.indexOf("\n");
+        }
+        // Tracing only: never let a chatty worker grow this buffer.
+        if (buffer.length > MAX_RESPONSE_BYTES) buffer = "";
       }
     })().then(
       () => undefined,
@@ -398,8 +455,9 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
  * (file-sourced value) and the pwsh worker on Windows ARM both answer.
  * child_process wires the child's standard handles through libuv's process
  * spawn, independent of the parent's stdin state, so the protocol pipe is
- * the child's stdin by construction. The worker stays persistent; only
- * the spawn mechanism changes.
+ * the child's stdin by construction. That alone did not fix the hang
+ * either; the worker script now also bypasses [Console]::In/[Console]::Out
+ * for the redirected handles directly. The worker stays persistent.
  */
 export const childProcessPrivateFileAccessSpawn: PrivateFileAccessSpawn = (command, options) => {
   const [executable, ...args] = command;
