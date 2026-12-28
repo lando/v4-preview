@@ -1,14 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import manifest from "./report-lando3-apps-public.json";
 import { preparePublicApps } from "./report-lando3-apps-public.ts";
-
-const fixtures: string[] = [];
-afterEach(async () => {
-  for (const root of fixtures.splice(0)) await rm(root, { recursive: true, force: true });
-});
+import { makeProcessTestDir } from "./test-preload-teardown.ts";
 
 const valid = {
   repository: "example/project",
@@ -39,8 +34,7 @@ test("rejects a corpus with more than one app from the same repository", async (
 });
 
 test("public report skips a truncated app, names repositories on request, and reuses the good cache offline", async () => {
-  const sandbox = await mkdtemp(join(tmpdir(), "report-lando3-public-test-"));
-  fixtures.push(sandbox);
+  const sandbox = makeProcessTestDir("report-lando3-public-test-");
   const cache = join(sandbox, "cache");
   const preload = join(sandbox, "stub-fetch.js");
   const good = manifest.find(({ files }) => files.length === 1);
