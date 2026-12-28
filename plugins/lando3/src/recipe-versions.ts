@@ -82,7 +82,9 @@ export const settleVersions = (
     const type = service.type ?? `php:${String(app.config.php)}`;
     if (typeof type !== "string" || !type.includes(":")) return false;
     const resolved = resolveCatalogType(type, ports.serviceFacts);
-    return resolved._tag === "resolved" && resolved.id === "php" && resolved.versionChange === undefined;
+    return (
+      resolved._tag === "resolved" && resolved.id === "php" && resolved.versionChange?.kind !== "changed"
+    );
   };
   const refusal = app.isNamed && phpRefusal !== undefined && !keepsPhp() ? phpRefusal : undefined;
   // Nothing is written then, so no other message is about this version.
@@ -182,7 +184,9 @@ export const settleVersions = (
   const heldImage = own === undefined && hasOwnImage(mapping(app.established?.database), "established");
   config.database =
     heldImage && !hasDatabaseOption ? undefined : !hasDatabaseOption || isOffered ? type : fallbackOption();
-  if (kind !== "kept" && !decides("database", id))
+  // An exact release the files don't name is Lando 3's own default, which its line includes.
+  const isNamed = own !== undefined || (!isUnset("database") && String(requested).includes(":"));
+  if ((kind === "changed" || (kind === "narrowed" && isNamed)) && !decides("database", id))
     reviews.push({
       key: "database",
       id,

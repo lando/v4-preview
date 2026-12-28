@@ -1728,6 +1728,8 @@ test.each([
     expect(notes[0]?.remediation?.includes("Export the database")).toBe(
       changes.some((text) => !text.startsWith("Node")),
     );
+  // Only a release the author wrote narrows to its line with a note.
+  expect(diagnostics.filter(({ message }) => message.includes("became"))).toEqual([]);
   const advice = notes[0]?.remediation ?? "";
   if (recipe === "drupal7" || recipe === "drupal9") {
     expect(advice).toContain(recipe === "drupal7" ? "7.92" : "9.4");

@@ -153,6 +153,8 @@ test.each([
   ["services: {appserver: {type: php}}\n", true],
   ["config: {php: 8.1}\n", false],
   ["services: {appserver: {type: 'php:8.3'}}\n", false],
+  ["services: {appserver: {type: 'php:8.1.27'}}\n", false],
+  ['config: {php: "8.3.4"}\n', false],
   ["services: {appserver: {overrides: {image: 'php:7.4-apache'}}}\n", false],
 ])("converts drupal8 only on a PHP version it already ran: %j", async (settings, isRefused) => {
   const { diagnostics } = await Effect.runPromise(translate("drupal8", settings));
