@@ -28,6 +28,27 @@ export const serviceTypeCollision = (
     ],
   });
 
+export const defaultRouteHostnameTooLong = (
+  appRoot: string,
+  serviceName: string,
+  hostname: string,
+): LandofileValidationError => {
+  const message = `Default route hostname ${hostname} exceeds the 253-character limit.`;
+  const remediation =
+    "Shorten router.defaultDomain or author routes for this service with a shorter hostname.";
+  return new LandofileValidationError({
+    file: appRoot,
+    message,
+    remediation,
+    issues: [
+      {
+        ...validationIssue(["services", serviceName], message, remediation),
+        rule: ConfigLintRule.LandofileRoute,
+      },
+    ],
+  });
+};
+
 /**
  * Resolve a service-type's project-file reference against the files the planner actually read.
  * The service type names an app-root-relative file; the planner owns containment and the absolute

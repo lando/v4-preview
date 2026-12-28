@@ -11,7 +11,6 @@ import {
 } from "@lando/sdk/errors";
 import {
   type AppId,
-  ConfigLintRule,
   type FileSyncPlan,
   type FileSyncPolicy,
   type FileSyncPolicyReason,
@@ -78,6 +77,7 @@ import { stampGeneratedBackendTls } from "./route-certificate-defaults.ts";
 import { withRouteHostnameEnv } from "./route-hostname-env.ts";
 import { makeRouteAccumulator, prioritizeRoutes } from "./route-identity.ts";
 import { resolveServiceArtifact } from "./service-artifact.ts";
+import { defaultRouteHostnameTooLong } from "./service-errors.ts";
 import { type AuthoredStorageInfo, type PlannedServiceDraft, servicePlanError } from "./service-types.ts";
 import type { ShadowHostCheck } from "./shadow-host-checks.ts";
 import { collectPlannedStores } from "./storage.ts";
@@ -491,22 +491,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       if (selection.status !== "none") {
         const hostname = defaultRouteHostname(name, input.appSlug, input.defaultDomain);
         if (!Schema.is(RouteHostname)(hostname)) {
-          const message = `Default route hostname ${hostname} exceeds the 253-character limit.`;
-          const remediation =
-            "Shorten router.defaultDomain or author routes for this service with a shorter hostname.";
-          return yield* new LandofileValidationError({
-            file: input.appRoot,
-            message,
-            remediation,
-            issues: [
-              {
-                path: ["services", name],
-                rule: ConfigLintRule.LandofileRoute,
-                message,
-                suggestion: remediation,
-              },
-            ],
-          });
+          return yield* defaultRouteHostnameTooLong(input.appRoot, name, hostname);
         }
         for (const plan of stampGeneratedBackendTls(
           yield* resolveRoute(
