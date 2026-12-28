@@ -36,7 +36,7 @@ const launchCleanup = (temporary: string, directories: readonly string[]): void 
   const script = Buffer.from(cleanup, "utf16le").toString("base64");
   const wide = (value: string) => Buffer.from(`${value}\0`, "utf16le");
   const application = wide(powershell);
-  const command = wide(`"${powershell}" -NoProfile -NonInteractive -EncodedCommand ${script}`);
+  const commandLine = `"${powershell}" -NoProfile -NonInteractive -EncodedCommand ${script}`;
   // The helper would otherwise keep the caller's directory from being deleted.
   const directory = wide(system32);
 
@@ -53,8 +53,9 @@ const launchCleanup = (temporary: string, directories: readonly string[]): void 
   });
   try {
     const { CreateProcessW, CloseHandle, GetLastError } = kernel.symbols;
-    const start = (flags: number): boolean =>
-      CreateProcessW(
+    const start = (flags: number): boolean => {
+      const command = wide(commandLine); // CreateProcessW may write to it.
+      const started = CreateProcessW(
         ptr(application),
         ptr(command),
         null,
@@ -65,7 +66,9 @@ const launchCleanup = (temporary: string, directories: readonly string[]): void 
         ptr(directory),
         ptr(startup),
         ptr(child),
-      ) !== 0;
+      );
+      return started !== 0;
+    };
     // PowerShell needs a console even with -NonInteractive. Create it without a window.
     const CREATE_NO_WINDOW = 0x08000000;
     // An SSH session or CI runner can kill its whole job on exit. Not every job lets a process leave.
