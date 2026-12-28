@@ -4672,6 +4672,13 @@ includes:
         const runJson = runAddCaseCli(context);
         const template = join(context.testDir, "extend");
         const project = join(context.testDir, "project");
+        const writeFragment = (fragment: string) =>
+          Effect.promise(() =>
+            writeFile(
+              join(template, "template.yml"),
+              `id: extend\ntitle: Extend\ndescription: Adds an assignment\nversion: 1.0.0\ntarget: existing\nlando:\n  fragment:\n    services:\n      web:\n        ${fragment}\n`,
+            ),
+          );
         yield* Effect.promise(async () => {
           await mkdir(template);
           await mkdir(project);
@@ -4682,13 +4689,10 @@ includes:
           ["build: {args: [HIDDEN_ARG]}", "build: {args: {MODE: dev}}"],
           ["environment: ['=hidden-env']", "environment: {MODE: dev}"],
         ] as const) {
-          yield* Effect.promise(async () => {
-            await writeFile(join(project, "extra.yml"), `services:\n  web:\n    ${authored}\n`);
-            await writeFile(
-              join(template, "template.yml"),
-              `id: extend\ntitle: Extend\ndescription: Adds an assignment\nversion: 1.0.0\ntarget: existing\nlando:\n  fragment:\n    services:\n      web:\n        ${fragment}\n`,
-            );
-          });
+          yield* Effect.promise(() =>
+            writeFile(join(project, "extra.yml"), `services:\n  web:\n    ${authored}\n`),
+          );
+          yield* writeFragment(fragment);
           const refusal = yield* runJson(1, ["create", template, "--add", "--dry-run"], project);
           expect(refusal.error).toMatchObject({
             _tag: "TemplateManifestError",
@@ -4696,6 +4700,28 @@ includes:
             remediation: expect.stringContaining("lando app:config:lint"),
           });
           expect(JSON.stringify(refusal.error)).not.toMatch(/hidden|HIDDEN/u);
+        }
+
+        yield* Effect.promise(() =>
+          writeFile(join(project, "extra.yml"), "services:\n  web:\n    environment: {KEEP: ok}\n"),
+        );
+        for (const [entry, needsLine] of [
+          ["HIDDEN_VALUE={{ services.web.url }}", false],
+          ["{{ env.HIDDEN_EXPRESSION }}", true],
+        ] as const) {
+          yield* writeFragment(`environment: ['A=hidden-value', '${entry}']`);
+          const refusal = yield* runJson(1, ["create", template, "--add", "--dry-run"], project);
+          expect(refusal.error).toMatchObject({
+            _tag: "TemplateManifestError",
+            message: expect.stringMatching(/"\.lando(?:\/|\\\\)extend\.yml(?::[1-9]\d*)?".*\bindex 1\b/u),
+            issues: [{ path: [1] }],
+          });
+          if (needsLine) expect(refusal.error.message).toMatch(/\.yml:[1-9]\d*"/u);
+          const diagnostic = JSON.stringify(refusal.error);
+          expect(diagnostic).not.toMatch(/hidden-value|HIDDEN_EXPRESSION|HIDDEN_VALUE|services\.web\.url/u);
+          expect(diagnostic.replaceAll(/\\+/gu, "/")).not.toContain(project.replaceAll("\\", "/"));
+          expect(refusal.error.remediation, entry).toContain("KEY: value");
+          expect(refusal.error.remediation, entry).not.toContain("app:config:lint");
         }
       }),
   },

@@ -207,7 +207,9 @@ export const invalidAddLandoCandidate = (
   for (const failure of failures) {
     if (failure._tag !== "LandofileValidationError") continue;
     for (const issue of failure.issues) {
-      if (issue.rule !== "landofile.validation" || !issue.source || !("file" in issue.source)) continue;
+      const isExpressionRefusal = issue.rule === "unsupported-expression";
+      if (!isExpressionRefusal && issue.rule !== "landofile.validation") continue;
+      if (!issue.source || !("file" in issue.source)) continue;
       const { file, path } = issue.source;
       const index = path.at(-1);
       if (typeof index !== "number" || !isPathWithin(root, file)) continue;
@@ -215,13 +217,17 @@ export const invalidAddLandoCandidate = (
       if (descriptor.kind !== "assignments") continue;
       const field = descriptor.syntax === "args" ? "build.args" : descriptor.syntax;
       const location = relative(root, file) + (issue.line === undefined ? "" : `:${issue.line}`);
-      const message = `The template cannot merge the project ${field} list at ${JSON.stringify(location)} (index ${index}).`;
+      const message = isExpressionRefusal
+        ? `Unsupported expression in the ${field} list at ${JSON.stringify(location)} (index ${index}).`
+        : `The template cannot merge the project ${field} list at ${JSON.stringify(location)} (index ${index}).`;
       const entries =
         descriptor.syntax === "labels" ? "label names or KEY=value entries" : "KEY=value entries";
       return new TemplateManifestError({
         message,
         issues: [{ path: [index], message }],
-        remediation: `Use ${entries} with nonempty, nonreserved names, or use a mapping. Run lando app:config:lint for details.`,
+        remediation: isExpressionRefusal
+          ? "Use a literal KEY=value entry. For a supported value expression, switch to a mapping (KEY: value) and keep the key literal."
+          : `Use ${entries} with nonempty, nonreserved names, or use a mapping. Run lando app:config:lint for details.`,
       });
     }
   }
