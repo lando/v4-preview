@@ -1,7 +1,7 @@
 import { lstat, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isPathWithin } from "@lando/paths";
-import { LandoInUseError, isErrnoCode } from "@lando/sdk/errors";
+import { LandoInUseError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import { Context, Effect, Scope } from "effect";
 import { acquireAdvisoryLockAt } from "./lock.ts";
 
@@ -23,7 +23,7 @@ const commandInUse = () =>
     reason: "command-running",
     message: "Another Lando command is running.",
     remediation:
-      "Look for a Lando command such as start or logs --follow, an open Lando shell, or an editor using Lando MCP. Stop it, then run lando uninstall again.",
+      "Wait for another uninstall, a running Lando command, or an active MCP tool call to finish. Close any open Lando shells, then retry.",
   });
 
 const uninstallInProgress = () =>
@@ -33,12 +33,11 @@ const uninstallInProgress = () =>
     remediation: "Wait for uninstall to finish, then try again.",
   });
 
-const lockUnavailable = () =>
+const lockUnavailable = (path: string, cause: unknown) =>
   new LandoInUseError({
     reason: "unavailable",
-    message: "Lando could not lock its data directory for uninstall. Nothing was removed.",
-    remediation:
-      "Check that the data directory is writable and is on a filesystem that supports file locking.",
+    message: `Could not acquire the uninstall lock at ${path} (${causeMessage(cause)}). Nothing was removed.`,
+    remediation: "Check ownership, permissions, and filesystem support for file locking.",
   });
 
 const acquire = (sentinel: string, mode: "shared" | "exclusive") =>
@@ -104,7 +103,7 @@ export const holdExclusiveLandoUse = Effect.fnUntraced(function* (root: string) 
         if (isErrnoCode(cause, "ENOENT")) return undefined;
         throw cause;
       }),
-    catch: lockUnavailable,
+    catch: (cause) => lockUnavailable(root, cause),
   });
   if (placement?.isSymbolicLink()) {
     return yield* new LandoInUseError({
@@ -122,7 +121,11 @@ export const holdExclusiveLandoUse = Effect.fnUntraced(function* (root: string) 
     ),
   );
   yield* acquire(sentinel, "exclusive").pipe(
-    Effect.catch((error) => (error.lockFailure === "timeout" ? commandInUse() : lockUnavailable())),
+    Effect.catch((error) =>
+      error.lockFailure === "timeout"
+        ? commandInUse()
+        : lockUnavailable(error.path ?? sentinel, error.cause ?? error.message),
+    ),
   );
   return {
     sentinel,
