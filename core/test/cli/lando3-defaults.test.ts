@@ -1217,6 +1217,36 @@ test("a task in an nginx that another file takes away goes, with a note where th
   expect(dropped(chosen)).toEqual(["tooling.reload.options.at.default"]);
 });
 
+test.each([
+  ["lamp", "appserver-nginx", "cli"],
+  ["drupal11", "edge", "apache"],
+])(
+  "clears a converted service flag default when a later %s file removes nginx",
+  async (recipe, nginx, via) => {
+    const main = `name: app
+recipe: ${recipe}
+config: {via: nginx}
+tooling:
+  reload:
+    service: ":host"
+    cmd: nginx -s reload
+    options: {host: {default: appserver_nginx}}
+`;
+    const below = await convert({ [ONE]: main });
+    expect(below.document.tooling?.reload).toHaveProperty("flags.host-service.default", nginx);
+
+    const next = await convert({ [LOCAL]: `config: {via: ${via}}\n` }, below.outputs);
+    expect(next.services).not.toHaveProperty(nginx);
+    expect(next.document.tooling?.reload).not.toHaveProperty("flags.host-service.default");
+    expect(next.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "needs-review",
+        message: expect.stringContaining("tooling.reload.flags.host-service"),
+      }),
+    );
+  },
+);
+
 test("Composer packages stay out where a file turns Composer off, with a note", async () => {
   const main = 'name: app\nservices: {web: {type: "php:8.3", composer_version: false}}\n';
   const packages = 'services: {web: {composer: {phpunit/phpunit: "*"}}}\n';

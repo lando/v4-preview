@@ -433,7 +433,7 @@ export const lowerServiceViews = (
     );
     const movedTasks = new Map(renamedTasks);
     const tasks: Record<string, V4Wire | false> = Object.fromEntries(
-      Object.entries(renameTasks(tooling.tooling, renames, missing)).map(([name, written]) => {
+      Object.entries(renameTasks(tooling.tooling, renames)).map(([name, written]) => {
         if (written === false) return [name, written];
         const task = withEarlierSteps(written, movedTasks.get(name) ?? establishedBelow?.tasks.get(name));
         const flags = Object.keys(mapping(establishedBelow?.tasks.get(name)?.flags));
@@ -1186,7 +1186,9 @@ export const lowerServiceViews = (
       },
       isNamedHere: (name) => isUsedByOthers(legacyOf(name), authored),
       isConverted: (name) => established.has(name),
-      isRemovedBelow: (name) => removedBelow.has(name) && !converted.has(name),
+      isRemovedBelow: (name) =>
+        !converted.has(name) &&
+        (missing.has(name) || removedBelow.has(name) || establishedBelow?.services.has(name) === true),
       isReachedBelow,
       tasksBelow: new Map([...(recipe?.tasks ?? []), ...(inherited?.tasks ?? [])]),
       routesBelow: establishedBelow?.ownRoutes ?? {},

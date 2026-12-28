@@ -530,7 +530,8 @@ export const followChangedServices = (
     const steps = [settings, ...asList(settings.cmds).map((step) => mapping(step))];
     const gone = steps.map(({ service }) => String(service)).find(isMissing);
     if (gone !== undefined) {
-      tasks[task] = false;
+      if (app.tasksBelow.has(task)) tasks[task] = false;
+      else delete tasks[task];
       homeless.set(gone, [...(homeless.get(gone) ?? []), task]);
       continue;
     }
