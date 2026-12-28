@@ -130,5 +130,7 @@ export const projectArtifacts = Effect.fnUntraced(function* <P extends AppPlanBa
       ),
     ),
     builds,
+    /** Build targets that would use an image Lando already has. */
+    reused: new Set([...realized.keys()].filter((name) => !rebuilt.has(name))),
   };
 });
