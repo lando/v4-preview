@@ -33,6 +33,7 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
     result.exitCode,
     `expected ${testPath} -t "${nameFilter}" to pass\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
   ).toBe(0);
+  expect(result.stderr).toMatch(/^\s*[1-9]\d* pass\b/mu);
 };
 
 const longHarness = { timeout: 180_000 };
@@ -98,7 +99,7 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     async () => {
       const updateSpotChecks: ReadonlyArray<string> = [
         "verifies the sibling Sigstore bundle before parsing or trusting manifest fields",
-        "POSIX self-update fails before probe or rename when the binary checksum does not match",
+        "self-update refuses a (size|checksum) mismatch",
       ];
       for (const filter of updateSpotChecks) {
         await expectPassingSpotCheck("core/test/cli/update-manifest.test.ts", filter);
