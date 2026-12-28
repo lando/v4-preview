@@ -240,6 +240,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/commands/shellenv.ts",
       "core/src/cli/command-specs/meta-install.ts",
+      "core/src/cli/command-specs/meta-setup.ts",
       "engine/src/install/operation.ts",
     ],
   },
