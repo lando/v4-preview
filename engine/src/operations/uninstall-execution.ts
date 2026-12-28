@@ -285,14 +285,6 @@ export const executeUninstall = async (
     error: cause.message,
   });
   let blockUserDataRoot = false;
-  const shellResolved = () => {
-    const shell = executed.find((step) => step.id === "shell-entries");
-    return (
-      shell?.outcome === "completed" ||
-      shell?.outcome === "skipped" ||
-      (shell?.outcome === "manual" && (mode === "keep-data" || platform === "win32"))
-    );
-  };
   // Roots may be one directory (macOS keeps config and data together) or nest
   // through overrides. A step whose target holds the data root must not bypass
   // the data root's guards, so it waits at its place for that root's fate.
@@ -443,8 +435,7 @@ export const executeUninstall = async (
       return "continue";
     }
     if (step.id === "shell-entries") {
-      // keep-data leaves every block. Purge still strips readable profiles when
-      // one sibling is unreadable; that sibling stays manual and holds the record.
+      // keep-data leaves every block. Purge still strips readable profiles when one sibling is unreadable.
       if (step.status !== "owned" && !(mode === "purge" && step.status === "manual")) {
         executed.push(skippedStepResult(step));
         return "continue";
@@ -466,7 +457,15 @@ export const executeUninstall = async (
           unresolved ||= manual;
           if (stripped) await writeText(profile, rewritten);
         }
-        executed.push(unresolved ? { ...step, outcome: "manual" } : { ...step, outcome: "completed" });
+        executed.push(
+          unresolved && step.status === "owned"
+            ? {
+                ...step,
+                outcome: "manual",
+                detail: `Review ${step.target} and remove any remaining shellenv blocks for this installation by hand.`,
+              }
+            : { ...step, outcome: unresolved ? "manual" : "completed" },
+        );
       } catch (cause) {
         const error = causeMessage(cause);
         executed.push({ ...step, outcome: "failed", error });
@@ -525,14 +524,6 @@ export const executeUninstall = async (
             "Preserve the data root because a host-maintainer contribution or a recorded host-change undo failed or lost ownership; inspect the uninstall report and rerun after fixing the failure.",
           error:
             "A host-maintainer contribution or host-change undo did not complete; data root preserved for inspection and resume.",
-        });
-        return;
-      }
-      if (step.id === "user-data-root" && recordStep?.status === "owned" && !shellResolved()) {
-        executed.push({
-          ...step,
-          outcome: "manual",
-          detail: "Preserve the data root until shell cleanup is resolved.",
         });
         return;
       }
@@ -649,7 +640,6 @@ export const executeUninstall = async (
       (state?._tag === "open" &&
         pendingInstallHoles.some((hole) => overlappingHoles(hole.canonical, state.holes).length > 0));
     const retire =
-      shellResolved() &&
       !blockUserDataRoot &&
       unresolvedContainment === undefined &&
       !installProtected &&
@@ -710,14 +700,13 @@ export const executeUninstall = async (
     execution.lock?.retireDataRoot(purgedThrough);
   }
 
+  const installRetained = executed.some(
+    ({ id, outcome }) => outcome === "manual" && (id === "installed-binary" || id === "install-record"),
+  );
   if (finalConfigStep !== undefined) {
     if (
       finalConfigStep.status === "owned" &&
-      executed.some(
-        ({ id, outcome }) =>
-          outcome === "failed" ||
-          (outcome === "manual" && (id === "installed-binary" || id === "install-record")),
-      )
+      (installRetained || executed.some((step) => step.outcome === "failed"))
     ) {
       executed.push({
         ...finalConfigStep,
@@ -730,7 +719,7 @@ export const executeUninstall = async (
     }
   }
 
-  const failed = executed.some((step) => step.outcome === "failed");
+  const failed = installRetained || executed.some((step) => step.outcome === "failed");
   const engines = (resourceCleanup?.engines?.() ?? []).map((engine) =>
     machineResult !== undefined &&
     engine.scope === "private-storage" &&
