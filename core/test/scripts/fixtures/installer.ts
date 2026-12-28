@@ -107,6 +107,7 @@ export type InstallerFixture = {
 };
 
 export const runBootstrap = async (cmd: string[], fixture: InstallerFixture, env: NodeJS.ProcessEnv) => {
+  const deadline = AbortSignal.timeout(15_000);
   const proc = Bun.spawn(cmd, {
     cwd: fixture.workspace,
     env: { ...fixture.env, ...env },
@@ -115,12 +116,38 @@ export const runBootstrap = async (cmd: string[], fixture: InstallerFixture, env
     stderr: "pipe",
     // Drop the controlling terminal on POSIX. Windows PowerShell needs its console process.
     detached: process.platform !== "win32",
-    timeout: 15_000,
+    signal: deadline,
   });
   const [exitCode, stdout, stderr] = await Promise.all([
     proc.exited,
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
   ]);
+  // A killed script exits nonzero, which must not pass for the refusal a test expects.
+  if (deadline.aborted) throw new Error(`${cmd[0]} did not finish in time.\n${stdout}\n${stderr}`);
   return { exitCode, stdout, stderr };
 };
+
+/**
+ * Runs `script` with only PowerShell's own modules on its path. The Windows ARM64 CI image installs
+ * so many others that Windows PowerShell needs over 20 seconds to find a built-in cmdlet.
+ */
+export const runPowerShell = (
+  script: string,
+  fixture: InstallerFixture,
+  env: NodeJS.ProcessEnv,
+  shell = "powershell.exe",
+) =>
+  runBootstrap(
+    [
+      shell,
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      `$env:PSModulePath = "$PSHOME\\Modules"; ${script}`,
+    ],
+    fixture,
+    { ...env, FIXTURE_INSTALLER: fixture.windows },
+  );
