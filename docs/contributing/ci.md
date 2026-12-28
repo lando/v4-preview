@@ -433,11 +433,12 @@ On failure, the test looks for a simpler input that still fails. Share the commi
 
 ## Dependency maintenance
 
-Renovate keeps Bun packages, GitHub Actions, guide npm pins, and the Toolbox image current through the Mend Renovate GitHub App. Its configuration is `.github/renovate.json`, and its Dependency Dashboard issue lists every open, approval-gated, and errored update. Renovate pushes branches as an app, so pull-request CI runs on its PRs like any other.
+Renovate keeps Bun packages, GitHub Actions, the npm packages pinned in guides, the Next.js scaffolder, and the Toolbox image current through the Mend Renovate GitHub App. Its configuration is `.github/renovate.json`, and its Dependency Dashboard issue lists every open, approval-gated, and errored update. Renovate pushes branches as an app, so pull-request CI runs on its PRs like any other.
 
 Renovate proposes updates early on Mondays, Central time, and waits until a release is three days old:
 
 - Minor and patch updates arrive as separate groups: `Bun packages`, `GitHub Actions`, and `Guide npm packages`. Major updates get separate PRs.
+- `create-astro`, `sv`, and Prisma major updates wait for approval on the Dependency Dashboard. No scenario runs the first two, so add one to the page before you approve a bump. The Prisma packages move together, and the page's checks name the major version.
 - Security fixes for direct Bun dependencies and `overrides` arrive outside the weekly schedule, from the OSV advisory database.
 - Bun and Effect upgrades wait until you approve them on the Dependency Dashboard. A Bun PR moves `.bun-version`, `constraints.bun` in the Renovate configuration, every `engines.bun`, and `@types/bun` together. Finish it by updating the [runtime-bundle builder pins](#update-the-builder-pins), `BUN_LICENSE_PIN` in `scripts/compiled-binary-notices.ts`, and the Bun version the contributor docs name. For Effect, follow the [Effect upgrade checks](#effect-upgrade-checks).
 - `@opentui/core` stays on 0.8.0 until upstream ships a native build without FFmpeg.
@@ -635,7 +636,7 @@ With Docker running, check the pin locally:
 bun run scripts/check-wp-cli-build.ts
 ```
 
-The check runs Lando's install step on the stock PHP CLI image for every supported PHP version and confirms `wp --version` reports the pinned release. It then downloads a fresh WordPress, prints its version, verifies the core checksums, and creates a `wp-config.php`. None of that needs a database.
+The check adds the PHP `zip` extension to the stock PHP CLI image for every supported PHP version, runs Lando's WP-CLI install step on it, and confirms `wp --version` reports the pinned release. It then downloads a fresh WordPress, prints its version, verifies the core checksums, and creates a `wp-config.php`. None of that needs a database.
 
 The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
 
