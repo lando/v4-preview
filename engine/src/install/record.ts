@@ -2,7 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { type StateStoreError, isErrnoCode } from "@lando/sdk/errors";
+import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import { FileSystem } from "@lando/sdk/services";
 import { syncDirectory } from "@lando/state-store/atomic";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
@@ -187,11 +187,30 @@ export const withInstallRecordLock = <A, E, R>(
   operation: string,
   body: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | StateStoreError, R> => {
+  const dataRoot = dirname(dirname(file));
+  const syncNewRecordDirectory = Effect.tryPromise({
+    try: async () => {
+      // Lock acquisition can create the directory. Sync its parent before any first record
+      // write, including when an interrupted attempt left the directory behind.
+      if (process.platform !== "win32" && lstatSync(file, { throwIfNoEntry: false }) === undefined) {
+        await syncDirectory(dataRoot);
+      }
+    },
+    catch: (cause) =>
+      new StateStoreError({
+        reason: "io",
+        operation,
+        path: dataRoot,
+        message: `Cannot make the install record directory durable at ${dirname(file)}.`,
+        remediation: `Check access to ${dataRoot} and retry on a local filesystem.`,
+        cause,
+      }),
+  });
   const locked = (access: typeof PrivateFileAccessService.Service) =>
     withAdvisoryLockUsing(access, { resource: "Lando install record", wait: "operation" })(
       file,
       operation,
-      body,
+      syncNewRecordDirectory.pipe(Effect.andThen(body)),
     );
   return Effect.serviceOption(PrivateFileAccessService).pipe(
     Effect.flatMap((access) =>
