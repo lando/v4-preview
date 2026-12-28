@@ -1363,11 +1363,23 @@ Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_RO
 
 The `install-lifecycle` workflow runs on Ubuntu 24.04 (`linux-x64`). Scheduled runs use `main`. To test a change before merging, dispatch the workflow from a branch of this repository. It does not run on pull requests. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
-The scenario installs the current compiled payload outside the checkout through the real installer, checks checksum and installer ownership, runs setup, starts nginx, checks its HTTP response through `lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies removal of the executable, install record, runtime directory, and Windows machine registration. Each run uploads its JSON evidence, including failures.
+The scenario renders the release installer against a local mirror and installs
+the current compiled binary outside the checkout. It checks the embedded
+checksum and install ownership. Before setup, it builds a newer binary,
+terminates replacement after the install record is written, checks that the
+old executable still runs, retries, rolls back with `lando update --rollback`,
+then reapplies the update.
+
+The scenario runs setup, starts nginx, checks its HTTP response through
+`lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies
+removal of the executable, install record, runtime directory, and, on Windows,
+machine registration. Each run uploads its JSON evidence, including failures.
 
 Only scheduled runs open, update, or close the `install-lifecycle automation failure` issue. Manual runs upload the same evidence.
 
-Distribution signatures use an explicitly labeled test-only verifier fixture. This checks installer publication and ownership with real SHA256, not release-signature validity. Signature trust remains covered independently by installer tests.
+The update step supplies local compiled bytes at the executable replacement
+boundary. It does not fetch a remote manifest or prove release-signature trust;
+the signature verification tests cover that separately.
 
 Do not run this purge scenario on a workstation or shared runtime. Isolated Lando roots keep their managed runtime, private runtime directory, and pause process apart, but the socket-proxy helper under `/etc` and cgroups delegation are host-global, and the scenario checks that no other Lando owns them. The script requires `LANDO_LIFECYCLE_FRESH_RUNNER=1` and rejects existing host integration and Lando resources before installation. Inspect the command and prerequisites with `bun run scripts/install-lifecycle-journey.ts --help`.
 
