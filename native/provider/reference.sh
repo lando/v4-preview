@@ -12,6 +12,8 @@ if [[ $# == 0 ]]; then
 fi
 
 fixture=$stage/fixture
+schedule=$stage/schedule
+blood --frozen build schedule.main --release -o "$schedule"
 blood --frozen build fixture.main --release -o "$fixture"
 
 # Resolve the two external dependencies from the repository lock without
@@ -40,4 +42,4 @@ for package in sdk paths state-store redaction; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
 bun --no-install native/provider/reference.ts "$probe"
-bun --no-install native/provider/lifecycle-reference.ts "$fixture"
+bun --no-install native/provider/lifecycle-reference.ts "$fixture" "$schedule"

@@ -1,0 +1,39 @@
+namespace schedule
+
+@derive(std.Json)
+struct Traces { failed: Vec<str>, retry: Vec<str>, stopFailure: Vec<str>, stop: Vec<str> }
+
+fn app(gate: disposable.Gate) -> disposable.App {
+    disposable.App { id: "demo", root: "/synthetic", services: [
+        disposable.Service {
+            name: "db", fingerprint: "v5:b5ce9185a64e75c7c688ebe4939717285cf8776c3f10d34e499f9a5eb9f178c4",
+            gate,
+        },
+        disposable.Service {
+            name: "web", fingerprint: "v5:c1ded333c3c84a8d061549108b139bbb5c6076645f407529907869bdf806ddc8",
+            gate: .Running, dependencies: ["db"],
+        },
+    ] }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let peer = disposable.memory()
+    let job = disposable.open(mut peer, app(.Completed)) ?? return 1
+    let failed = disposable.execute(mut peer, mut job, .Start, .GateFailure(1))
+    if failed.failure != .Some(disposable.Failure.NotReady) || failed.changed != 0 { return 1 }
+    let retry = disposable.execute(mut peer, mut job, .Start, .Proceed)
+    if retry.failure != .None || retry.changed != 2 { return 1 }
+    disposable.dispose(mut peer, job) ?? return 1
+    let pair = disposable.open(mut peer, app(.Healthy)) ?? return 1
+    if disposable.execute(mut peer, mut pair, .Start, .Proceed).changed != 2 { return 1 }
+    let blocked = disposable.execute(mut peer, mut pair, .Stop, .FailAt(1))
+    if blocked.failure != .Some(disposable.Failure.ProviderFailure) || blocked.changed != 0 { return 1 }
+    let stop = disposable.execute(mut peer, mut pair, .Stop, .Proceed)
+    if stop.failure != .None || stop.changed != 2 { return 1 }
+    disposable.dispose(mut peer, pair) ?? return 1
+    let traces = Traces {
+        failed: failed.attempts, retry: retry.attempts, stopFailure: blocked.attempts, stop: stop.attempts,
+    }
+    std.sys.Stdio.write_out_no_sigpipe("${std.json.encode(traces)}\n") ?? return 1
+    0
+}

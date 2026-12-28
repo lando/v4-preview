@@ -1,0 +1,109 @@
+namespace disposable
+
+// Deterministic cancellation at a write boundary, including before publication.
+// The other faults model a failed action or unsuccessful readiness observation.
+@derive(Copy, Eq)
+pub enum Control {
+    Proceed, CancelAfter { writes: u64 }, FailAt { attempt: u64 }, GateFailure { attempt: u64 }
+}
+
+pub struct Report {
+    pub attempts: Vec<str>
+    pub changed: u64
+    pub failure: Option<Failure>
+}
+
+priv fn checkpoint(control: Control, writes: u64) fails { Failure } {
+    if control == .CancelAfter(writes) { fail .Cancelled }
+}
+
+priv fn dependencies(peer: Memory, session: Session, spec: Service, run: u64) fails { Failure } {
+    for name in spec.dependencies {
+        let row = peer.rows.get(name) ?? fail .NotReady
+        for parent in session.plan.app.services {
+            if parent.name != name { continue }
+            match parent.gate {
+                .Completed => if row.state != .Completed || row.run != run { fail .NotReady },
+                .Healthy => if row.state != .Healthy { fail .NotReady },
+                .Running => if row.state != .Running { fail .NotReady },
+            }
+        }
+    }
+}
+
+priv fn apply(mut peer: Memory, mut session: Session, action: Action, control: Control,
+    mut attempts: Vec<str>) -> u64 fails { Failure } {
+    admit(peer, session)?
+    let run = std.sync.next_unique_id()
+    let changed = 0u64
+    let writes = 0u64
+    checkpoint(control, writes)?
+    let blocked = Set.new<str>()
+    let stop_failed = false
+    for spec in steps(session.plan, action) {
+        // A failed consumer retains its dependencies. Independent branches
+        // can still settle, though the entire staged copy will be discarded.
+        if blocked.contains(spec.name) {
+            for dep in spec.dependencies { blocked.insert(dep.clone()) }
+            continue
+        }
+        let missing = !peer.rows.contains(spec.name)
+        if action == .Stop && missing || action == .Create && !missing { continue }
+        if action == .Start { dependencies(peer, session, spec, run)? }
+        if !missing {
+            let row = peer.rows.get(spec.name) ?? fail .Replaced
+            let active = row.state == .Running || row.state == .Healthy
+            if action == .Stop && !active || action == .Start && active { continue }
+        }
+        attempts.push(spec.name.clone())
+        if control == .FailAt(attempts.len()) {
+            if action != .Stop { fail .ProviderFailure }
+            for dep in spec.dependencies { blocked.insert(dep.clone()) }
+            stop_failed = true
+            continue
+        }
+        if missing {
+            create(mut peer, mut session, spec)?
+            writes += 1
+            checkpoint(control, writes)?
+        }
+        if action == .Start {
+            transition(mut peer, session, spec, .Running, run)?
+            writes += 1
+            checkpoint(control, writes)?
+            let observation = observe_start(spec, control, attempts.len())
+            if observation != .Running {
+                transition(mut peer, session, spec, observation, run)?
+                writes += 1
+                checkpoint(control, writes)?
+            }
+            if observation == .Failed { fail .NotReady }
+        } else if action == .Stop {
+            transition(mut peer, session, spec, .Stopped, run)?
+            writes += 1
+            checkpoint(control, writes)?
+        }
+        changed += 1
+    }
+    if stop_failed { fail .ProviderFailure }
+    admit(peer, session)?
+    changed
+}
+
+// The caller supplies one private Memory. On refusal only the attempt trace
+// escapes. The original receipt remains valid for retries on this same store.
+pub fn execute(mut peer: Memory, mut session: Session, action: Action, control: Control) -> Report {
+    let staged = peer.clone()
+    let next = session.clone()
+    let attempts = Vec.new<str>()
+    match try apply(mut staged, mut next, action, control, mut attempts) {
+        .Err(reason) => Report { attempts, changed: 0, failure: .Some(reason) },
+        .Ok(count) => {
+            staged.revision = std.sync.next_unique_id()
+            next.receipt.revision = staged.revision
+            peer = staged
+            session = next
+            Report { attempts, changed: count, failure: .None }
+        },
+    }
+}

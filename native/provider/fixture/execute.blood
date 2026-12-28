@@ -6,7 +6,7 @@ fn consistent(state: State) -> bool {
     (state.Status == "created" || state.Status == "exited") && state.Running != .Some(true)
 }
 
-fn ready(gate: Gate, state: State) -> bool {
+fn ready(gate: disposable.Gate, state: State) -> bool {
     if !consistent(state) { return false }
     if gate == .Completed { return state.Status == "exited" && state.ExitCode == .Some(0) }
     if state.Status != "running" { return false }

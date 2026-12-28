@@ -1,0 +1,6 @@
+Package {
+    name: "schedule"
+    entry: "schedule.main"
+    caps: [.Stdio]
+    deps: [Dep { name: "disposable" }]
+}

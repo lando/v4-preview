@@ -1,0 +1,136 @@
+namespace disposable
+
+@derive(Copy, Eq)
+pub enum Action { Create, Start, Stop }
+@derive(Copy, Eq)
+pub enum Gate { Running, Healthy, Completed }
+@derive(Copy, Eq, Show)
+pub enum Failure { InvalidPlan, Occupied, WrongSession, Replaced, Foreign, Drift, NotReady, Cancelled, ProviderFailure }
+
+pub struct Service {
+    pub name: str
+    pub fingerprint: str
+    pub gate: Gate
+    pub dependencies: Vec<str> = []
+}
+
+pub struct App {
+    pub id: str
+    pub root: str
+    pub services: Vec<Service>
+}
+
+// Bound to one in-process provider incarnation. No wire format or import path.
+struct Receipt {
+    priv realm: u64
+    priv lease: u64
+    priv revision: u64
+    priv ids: Map<str, u64>
+}
+
+pub struct Plan { priv app: App }
+
+pub struct Session {
+    priv plan: Plan
+    priv receipt: Receipt
+}
+
+priv fn token(name: str) -> bool {
+    if name.is_empty() || name.len() > 63 || name.starts_with("-") || name.ends_with("-") { return false }
+    for c in name.chars() {
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false }
+    }
+    true
+}
+
+priv fn valid_root(root: str) -> bool {
+    if !root.starts_with("/") || root.len() > 4096 || root.contains("\\") { return false }
+    for c in root.chars() { if c < 32 || c == 127 { return false } }
+    for part in root[1..].clone().split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+priv fn fingerprint(value: str) -> bool {
+    if !value.starts_with("v5:") || value.len() != 67 { return false }
+    for c in value[3..].chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+// Freeze an ordered copy before reserving the disposable provider.
+pub fn prepare(app: App) -> Plan fails { Failure } {
+    if !token(app.id) || !valid_root(app.root) || app.services.is_empty() || app.services.len() > 64 {
+        fail .InvalidPlan
+    }
+    let graph = Vec.new<provider.PlannedService>()
+    for service in app.services {
+        if !token(service.name) || !fingerprint(service.fingerprint) || service.dependencies.len() > 63 {
+            fail .InvalidPlan
+        }
+        let seen = Set.new<str>()
+        for dep in service.dependencies {
+            if !token(dep) || seen.contains(dep) { fail .InvalidPlan }
+            seen.insert(dep.clone())
+        }
+        graph.push(provider.PlannedService { name: service.name.clone(), dependencies: service.dependencies.clone() })
+    }
+    let order = provider.plan_lifecycle(.Start, graph) ?? fail .InvalidPlan
+    let sorted = Vec.new<Service>()
+    for name in order.order {
+        for service in app.services {
+            if name == service.name { sorted.push(service.clone()) }
+        }
+    }
+    let plan = App { id: app.id.clone(), root: app.root.clone(), services: sorted }
+    Plan { app: plan }
+}
+
+// Return detached steps. Neither the caller nor a fixture can edit the plan.
+pub fn steps(plan: Plan, action: Action) -> Vec<Service> {
+    let result = plan.app.services.clone()
+    if action == .Stop { result.reverse() }
+    result
+}
+
+pub fn open(mut peer: Memory, app: App) -> Session fails { Failure } {
+    if peer.lease != 0 || peer.rows.len() != 0 { fail .Occupied }
+    let plan = prepare(app)?
+    peer.lease = std.sync.next_unique_id()
+    peer.revision = std.sync.next_unique_id()
+    Session { plan, receipt: Receipt {
+        realm: peer.realm, lease: peer.lease, revision: peer.revision, ids: Map.new<str, u64>(),
+    } }
+}
+
+fn admit(peer: Memory, session: Session) fails { Failure } {
+    let receipt = session.receipt
+    if peer.realm != receipt.realm || peer.lease == 0 || peer.lease != receipt.lease ||
+        peer.revision != receipt.revision { fail .WrongSession }
+    if peer.rows.len() != receipt.ids.len() { fail .Replaced }
+    let ids = Set.new<u64>()
+    let app = session.plan.app
+    for service in app.services {
+        let name = service.name
+        if !receipt.ids.contains(name) {
+            if peer.rows.contains(name) { fail .Foreign }
+            continue
+        }
+        let row = peer.rows.get(name) ?? fail .Replaced
+        let expected = receipt.ids.get(name) ?? fail .Replaced
+        if row.id != expected || ids.contains(row.id) { fail .Replaced }
+        ids.insert(row.id)
+        if row.lease != receipt.lease || row.app != app.id ||
+            row.root != app.root || row.service != name { fail .Foreign }
+        if row.fingerprint != service.fingerprint { fail .Drift }
+    }
+    if ids.len() != receipt.ids.len() { fail .Foreign }
+}
+
+// Release only the admitted private store. Never delete unrelated rows.
+pub fn dispose(mut peer: Memory, session: Session) fails { Failure } {
+    admit(peer, session)?
+    peer = memory()
+}

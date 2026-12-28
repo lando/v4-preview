@@ -1,0 +1,5 @@
+Package {
+    name: "disposable"
+    caps: []
+    deps: [Dep { name: "provider" }]
+}

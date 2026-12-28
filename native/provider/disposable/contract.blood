@@ -1,0 +1,150 @@
+namespace disposable
+
+fn sample() -> App {
+    let rev = "v5:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    App { id: "orchard", root: "/projects/fruit shop", services: [
+        Service { name: "frontend", fingerprint: rev.clone(), gate: .Running, dependencies: ["api"] },
+        Service { name: "api", fingerprint: rev.clone(), gate: .Healthy, dependencies: ["seed"] },
+        Service { name: "seed", fingerprint: rev, gate: .Completed },
+    ] }
+}
+
+test "frozen caller plan, reverse order, repeated operations and fresh completions" {
+    let db = memory()
+    let desired = sample()
+    let session = open(mut db, desired)?
+    desired.services[0].name = "swapped"
+    desired.services[1].dependencies = []
+    desired.root = "/elsewhere"
+    let created = execute(mut db, mut session, .Create, .Proceed)
+    assert created.failure == .None && created.changed == 3
+    assert std.json.encode(created.attempts) == r#"["seed","api","frontend"]"#
+    assert db.rows.get("frontend")?.root == "/projects/fruit shop"
+    assert execute(mut db, mut session, .Create, .Proceed).attempts.is_empty()
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 3
+    let first = db.rows.get("seed")?.run
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 1
+    assert first != db.rows.get("seed")?.run
+    let stopped = execute(mut db, mut session, .Stop, .Proceed)
+    assert std.json.encode(stopped.attempts) == r#"["frontend","api"]"#
+    assert execute(mut db, mut session, .Stop, .Proceed).attempts.is_empty()
+    dispose(mut db, session)?
+    assert db.rows.len() == 0
+}
+
+test "invalid plans never reserve an instance" {
+    let db = memory()
+    for root in ["", "/", "relative", "/a/..", "/a/./b", "/a//b", "/a/", "/a\\b", "/a\0b"] {
+        let desired = sample()
+        desired.root = root.clone()
+        assert (try open(mut db, desired)).is_err()
+    }
+    for i in 0..8 {
+        let desired = sample()
+        match i {
+            0 => desired.services[0].name = "api",
+            1 => desired.services[0].dependencies = ["api", "api"],
+            2 => desired.services[2].dependencies = ["frontend"],
+            3 => desired.services[2].dependencies = ["absent"],
+            4 => desired.services[1].fingerprint = "v5:",
+            5 => desired.services = [],
+            6 => desired.services[1].name = "path/name",
+            _ => desired.id = "",
+        }
+        assert (try open(mut db, desired)).is_err()
+    }
+    assert db.lease == 0
+}
+
+test "matching labels alone cannot admit another session or stale receipt" {
+    let db = memory()
+    let other = memory()
+    let session = open(mut db, sample())?
+    let stranger = open(mut other, sample())?
+    assert (try open(mut db, sample())).is_err()
+    let old = session.clone()
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 3
+    for invalid in [stranger, old] {
+        let copy = invalid.clone()
+        let result = execute(mut db, mut copy, .Stop, .Proceed)
+        assert result.failure == .Some(Failure.WrongSession) && result.attempts.is_empty()
+        assert (try dispose(mut db, invalid)).is_err()
+    }
+    dispose(mut db, session)?
+    let next = open(mut db, sample())?
+    assert execute(mut db, mut session, .Create, .Proceed).failure == .Some(Failure.WrongSession)
+    assert execute(mut db, mut next, .Start, .Proceed).changed == 3
+}
+
+test "identity or provenance mismatch on the last stop target refuses before first write" {
+    let db = memory()
+    let session = open(mut db, sample())?
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 3
+    for i in 0..7 {
+        let changed = db.clone()
+        let row = changed.rows.get("seed")?
+        match i {
+            0 => row.id = changed.rows.get("api")?.id,
+            1 => row.id = std.sync.next_unique_id(),
+            2 => row.lease = std.sync.next_unique_id(),
+            3 => row.app = "other",
+            4 => row.root = "/other",
+            5 => row.service = "alias",
+            _ => row.fingerprint = "different",
+        }
+        changed.rows.insert("seed", row)
+        let result = execute(mut changed, mut session, .Stop, .Proceed)
+        assert result.attempts.is_empty() && result.failure != .None
+        assert (try dispose(mut changed, session)).is_err()
+    }
+    assert execute(mut db, mut session, .Stop, .Proceed).changed == 2
+}
+
+test "every cancellation point leaves original receipt and store usable" {
+    for n in 0..9 {
+        let db = memory()
+        let session = open(mut db, sample())?
+        let before = db.revision
+        let result = execute(mut db, mut session, .Start, .CancelAfter(n))
+        assert result.failure == .Some(Failure.Cancelled) && result.changed == 0
+        assert db.rows.len() == 0 && db.revision == before
+        assert execute(mut db, mut session, .Start, .Proceed).changed == 3
+        let failed = execute(mut db, mut session, .Stop, .FailAt(2))
+        assert failed.failure == .Some(Failure.ProviderFailure)
+        assert db.rows.get("frontend")?.state == .Running
+        assert execute(mut db, mut session, .Stop, .Proceed).changed == 2
+    }
+}
+
+test "failed fresh job cannot borrow last success" {
+    let db = memory()
+    let session = open(mut db, sample())?
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 3
+    let previous = db.rows.get("seed")?.run
+    let failed = execute(mut db, mut session, .Start, .GateFailure(1))
+    assert failed.failure == .Some(Failure.NotReady) && failed.attempts.len() == 1
+    assert db.rows.get("seed")?.run == previous
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 1
+    assert db.rows.get("seed")?.run != previous
+}
+
+test "a failed stop blocks its dependencies while another branch still settles" {
+    let db = memory()
+    let desired = sample()
+    let cache = desired.services[0].clone()
+    cache.name = "cache"
+    cache.dependencies = []
+    desired.services.push(cache)
+    let frozen = prepare(desired)?
+    let detached = steps(frozen, .Start)
+    detached[0].name = "other"
+    assert detached[0].name == "other"
+    assert steps(frozen, .Start)[0].name == "seed"
+    let session = open(mut db, desired)?
+    assert execute(mut db, mut session, .Start, .Proceed).changed == 4
+    let result = execute(mut db, mut session, .Stop, .FailAt(1))
+    assert result.failure == .Some(Failure.ProviderFailure)
+    assert std.json.encode(result.attempts) == r#"["frontend","cache"]"#
+    assert db.rows.get("cache")?.state == .Running
+    assert execute(mut db, mut session, .Stop, .Proceed).changed == 3
+}

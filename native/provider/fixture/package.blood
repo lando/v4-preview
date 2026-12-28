@@ -2,5 +2,5 @@ Package {
     name: "fixture"
     entry: "fixture.main"
     caps: [.Env, .Stdio]
-    deps: [Dep { name: "provider" }]
+    deps: [Dep { name: "provider" }, Dep { name: "disposable" }]
 }

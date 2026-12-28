@@ -1,0 +1,55 @@
+namespace disposable
+
+@derive(Copy, Eq)
+enum Phase { Created, Running, Healthy, Completed, Stopped, Failed }
+
+struct Row {
+    id: u64
+    lease: u64
+    app: str
+    root: str
+    service: str
+    fingerprint: str
+    state: Phase
+    run: u64
+}
+
+// The only provider implementation. One disposable app per private store.
+pub struct Memory {
+    priv realm: u64
+    priv lease: u64
+    priv revision: u64
+    priv rows: Map<str, Row>
+}
+
+pub fn memory() -> Memory {
+    Memory { realm: std.sync.next_unique_id(), lease: 0, revision: 0, rows: Map.new<str, Row>() }
+}
+
+// All observations and writes use provider-generated identities, never names
+// supplied by a peer. This adapter has no transport, filesystem or FFI grant.
+fn create(mut peer: Memory, mut session: Session, spec: Service) fails { Failure } {
+    admit(peer, session)?
+    if peer.rows.contains(spec.name) { fail .Occupied }
+    let id = std.sync.next_unique_id()
+    peer.rows.insert(spec.name.clone(), Row {
+        id, lease: peer.lease, app: session.plan.app.id.clone(), root: session.plan.app.root.clone(),
+        service: spec.name.clone(), fingerprint: spec.fingerprint.clone(), state: .Created, run: 0,
+    })
+    session.receipt.ids.insert(spec.name.clone(), id)
+}
+
+fn transition(mut peer: Memory, session: Session, spec: Service, next: Phase, run: u64) fails { Failure } {
+    admit(peer, session)?
+    let row = peer.rows.get(spec.name) ?? fail .Replaced
+    row.state = next
+    row.run = run
+    peer.rows.insert(spec.name.clone(), row)
+}
+
+// Synthetic observation only. A real provider would require a watcher
+// correlated to the current run and a cancellation-aware deadline.
+fn observe_start(spec: Service, control: Control, attempt: u64) -> Phase {
+    if control == .GateFailure(attempt) { return .Failed }
+    match spec.gate { .Running => .Running, .Healthy => .Healthy, .Completed => .Completed }
+}

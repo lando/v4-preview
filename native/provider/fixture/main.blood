@@ -6,7 +6,7 @@ struct Decision { outcome: str, reason: str, changed: u64 }
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() < 1 || args.len() > 2 { return 2 }
-    let action: Action = match args[0] {
+    let action: disposable.Action = match args[0] {
         "create" => .Create, "start" => .Start, "stop" => .Stop, _ => return 2,
     }
     let scenario = if args.len() == 2 { args[1] } else { "single" }

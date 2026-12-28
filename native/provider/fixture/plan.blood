@@ -1,11 +1,5 @@
 namespace fixture
 
-@derive(Copy, Eq)
-enum Action { Create, Start, Stop }
-
-@derive(Copy, Eq)
-enum Gate { Running, Healthy, Completed }
-
 @derive(Copy, Eq, Show)
 enum Refusal {
     InvalidPlan, Protocol, Foreign, Replaced, Drift, InspectFailed,
@@ -24,53 +18,49 @@ struct Desired {
     name: str
     image: str
     fingerprint: str
-    gate: Gate
+    gate: disposable.Gate
     dependencies: Vec<str>
 }
 
 struct Plan {
     instance: Instance
-    action: Action
+    action: disposable.Action
     steps: Vec<Desired>
 }
 
 // These are pre-lowered fixture inputs. lifecycle-reference.ts recomputes the
 // v5 fingerprints from the corresponding SDK plans, including the image ref.
-fn plan(action: Action, scenario: str) -> Plan fails { Refusal } {
+fn plan(action: disposable.Action, scenario: str) -> Plan fails { Refusal } {
     let app = Instance { id: "demo", root: "/synthetic", backend: .Docker, data_root: .None }
-    let services = Vec.new<Desired>()
+    let services = Vec.new<disposable.Service>()
     let deps = Vec.new<str>()
     if scenario != "single" {
-        let gate: Gate = match scenario {
+        let gate: disposable.Gate = match scenario {
             "pair" => .Healthy,
             "job" => .Completed,
             _ => fail .InvalidPlan,
         }
-        services.push(Desired {
-            service: "db", name: "lando-demo--db", image: "busybox:1.37",
+        services.push(disposable.Service {
+            name: "db",
             fingerprint: "v5:b5ce9185a64e75c7c688ebe4939717285cf8776c3f10d34e499f9a5eb9f178c4",
             gate, dependencies: [],
         })
         deps.push("db")
     }
-    services.push(Desired {
-        service: "web", name: "lando-demo--web", image: "busybox:1.37",
+    services.push(disposable.Service {
+        name: "web",
         fingerprint: "v5:c1ded333c3c84a8d061549108b139bbb5c6076645f407529907869bdf806ddc8",
         gate: .Running, dependencies: deps,
     })
-    let graph = Vec.new<provider.PlannedService>()
-    for service in services {
-        graph.push(provider.PlannedService {
-            name: service.service.clone(), dependencies: service.dependencies.clone(),
-        })
-    }
-    let phase: provider.Lifecycle = if action == .Stop { .Stop } else { .Start }
-    let schedule = provider.plan_lifecycle(phase, graph) ?? fail .InvalidPlan
+    let frozen = disposable.prepare(disposable.App {
+        id: app.id.clone(), root: app.root.clone(), services,
+    }) ?? fail .InvalidPlan
     let steps = Vec.new<Desired>()
-    for name in schedule.order {
-        for service in services {
-            if service.service == name { steps.push(service.clone()) }
-        }
+    for spec in disposable.steps(frozen, action) {
+        steps.push(Desired {
+            service: spec.name.clone(), name: "lando-demo--${spec.name}", image: "busybox:1.37",
+            fingerprint: spec.fingerprint.clone(), gate: spec.gate, dependencies: spec.dependencies.clone(),
+        })
     }
     Plan { instance: app, action, steps }
 }

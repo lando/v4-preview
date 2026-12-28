@@ -2,6 +2,7 @@
 // Compare the prepared request separately from bringUp's status handling:
 // real apply adds helper mounts, environment delivery and network work.
 import assert from "node:assert/strict";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { appIdentityKey, AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
@@ -12,6 +13,8 @@ import { bringUp } from "../../container-runtime/src/podman/bring-up.ts";
 import { lowerServiceCreate } from "../../container-runtime/src/service-create-lowering.ts";
 import { buildServiceCreateRequest } from "../../container-runtime/src/service-create-request.ts";
 import { postServiceLifecycle } from "../../container-runtime/src/service-lifecycle.ts";
+import { runServiceStartSchedule } from "../../container-runtime/src/service-start-schedule.ts";
+import { runServiceStopSchedule } from "../../container-runtime/src/service-stop-schedule.ts";
 import { stopContainer } from "../../container-runtime/src/stop-container.ts";
 
 const fixture = Bun.argv[2];
@@ -258,3 +261,68 @@ for (const key of [
 }
 for (const check of checks) await compare(check);
 console.log(`PASS ${checks.length} in-memory lifecycle comparisons`);
+
+// Compare the actual attempts, including failed operations. A blocked consumer
+// is never an attempt, even though the scheduler records its disposition.
+async function startAttempts(exitCode: number) {
+  const attempts: string[] = [];
+  const dependencyExit = { containerId: ids.db, status: "exited" as const, exitCode };
+  let waits = 0;
+  const result = await Effect.runPromise(runServiceStartSchedule(planFor("job"), {
+    startService: (service, admit) => Effect.gen(function* () {
+      if ((yield* admit)._tag === "Blocked") return { changed: false, gateBlocked: true as const };
+      if (service.name === web) assert.equal(waits, 1);
+      attempts.push(service.name);
+      return { changed: true };
+    }),
+    waitForExit: (service) => Effect.sync(() => {
+      assert.equal(service.name, db);
+      assert.deepEqual(attempts, [db]);
+      waits++;
+      return { dependencyExit };
+    }),
+    execHealthcheck: () => Effect.die("completion gates do not run healthchecks"),
+  }));
+  assert.equal(waits, 1);
+  const blocked = exitCode === 0 ? [] : [{ service: web, unmetGate: "db:completed", dependency: db, dependencyExit }];
+  assert.deepEqual(result, { _tag: "Settled", changed: true, blocked });
+  return attempts;
+}
+
+async function stopAttempts(failWeb: boolean) {
+  const attempts: string[] = [];
+  const pair = planFor("pair");
+  const error = new ProviderUnavailableError({
+    providerId: provider, operation: "bringDown.stop", message: "Synthetic stop failure.", remediation: ctx.remediation,
+  });
+  const result = await Effect.runPromise(runServiceStopSchedule(pair, {
+    concurrency: 2,
+    stop: (service) => Effect.suspend(() => {
+      attempts.push(service.name);
+      return failWeb && service.name === web ? Effect.fail(error) : Effect.succeed(service.name);
+    }),
+  }));
+  assert.deepEqual(result, failWeb ? [
+    { _tag: "Failed", service: pair.services.web, error },
+    { _tag: "NotAttempted", service: pair.services.db, by: [web] },
+  ] : [
+    { _tag: "Stopped", service: pair.services.web, value: web },
+    { _tag: "Stopped", service: pair.services.db, value: db },
+  ]);
+  return attempts;
+}
+
+const schedule = Bun.argv[3];
+if (schedule !== undefined) {
+  const traces = {
+    failed: await startAttempts(1),
+    retry: await startAttempts(0),
+    stopFailure: await stopAttempts(true),
+    stop: await stopAttempts(false),
+  };
+  const child = Bun.spawnSync([schedule], { stdin: "ignore", env: {}, timeout: 5000 });
+  assert.equal(child.exitCode, 0, child.stderr.toString());
+  assert.equal(child.stderr.length, 0);
+  assert.deepEqual(JSON.parse(child.stdout.toString()), traces);
+  console.log("PASS 4 dependency schedule comparisons");
+}
