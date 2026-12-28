@@ -16,6 +16,9 @@ import {
 import { VOLUME_WITNESS_FILE } from "../src/volume-witness-helper.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
+const tag = "localhost/lando-volume-snapshot:snap";
+const image = { Id: `sha256:${"a".repeat(64)}`, Size: 4096, RepoTags: [tag] };
+
 const passthroughRedactor = {
   redactString: (value: string) => value,
   redactPrefix: (value: string) => ({ text: value, open: undefined }),
@@ -68,10 +71,7 @@ test("native restore stages and publishes without touching the target witness", 
       Name: "actual",
       Labels: { "dev.lando.volume-instance": generation },
     });
-    engine.assets.images.set("localhost/lando-volume-snapshot:snap", {
-      Id: "sha256:native-snapshot",
-      Size: 4096,
-    });
+    engine.assets.images.set(tag, image);
     engine.observers.set("container.create", (input) => {
       commands.push(
         Schema.decodeUnknownSync(Schema.Struct({ Cmd: Schema.Array(Schema.String) }))(input.body).Cmd,
@@ -95,7 +95,7 @@ test("native restore stages and publishes without touching the target witness", 
           snapshot: {
             provider: "fixture",
             id: "snap",
-            digest: "sha256:native-snapshot",
+            digest: image.Id,
             sizeBytes: 4096,
             format: "native",
           },
@@ -139,10 +139,7 @@ test("native restore refuses to publish with an unverified data helper", async (
     Name: "actual",
     Labels: { "dev.lando.volume-instance": generation },
   });
-  engine.assets.images.set("localhost/lando-volume-snapshot:snap", {
-    Id: "sha256:native-snapshot",
-    Size: 4096,
-  });
+  engine.assets.images.set(tag, image);
   engine.observers.set("container.create", (input) => {
     commands.push(
       Schema.decodeUnknownSync(Schema.Struct({ Cmd: Schema.Array(Schema.String) }))(input.body).Cmd,
@@ -169,7 +166,7 @@ test("native restore refuses to publish with an unverified data helper", async (
         snapshot: {
           provider: "fixture",
           id: "snap",
-          digest: "sha256:native-snapshot",
+          digest: image.Id,
           sizeBytes: 4096,
           format: "native",
         },

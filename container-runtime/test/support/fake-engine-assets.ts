@@ -1,3 +1,4 @@
+import { sha256Hex } from "@lando/sdk/digest";
 import { ArtifactTransferError } from "@lando/sdk/errors";
 import { Effect, Schema } from "effect";
 import type { DataPlaneHttpRequest } from "../../src/data-plane.ts";
@@ -47,6 +48,18 @@ export class FakeAssets {
     return json(204, {});
   }
 
+  image(ref: string) {
+    return this.images.get(ref) ?? [...this.images.values()].find((image) => image.Id === ref);
+  }
+
+  removeImage(ref: string) {
+    const image = this.image(ref);
+    if (!image) return missing(ref);
+    for (const [key, candidate] of this.images)
+      if (key === ref || candidate.Id === ref) this.images.delete(key);
+    return json(200, [{ Deleted: image.Id }]);
+  }
+
   commit(input: DataPlaneHttpRequest, url: URL, containers: FakeContainers) {
     const container = containers.get(url.searchParams.get("container") ?? "");
     if (container === undefined) return missing("commit container");
@@ -54,9 +67,11 @@ export class FakeAssets {
       Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
     )(input.body);
     const ref = `${url.searchParams.get("repo")}:${url.searchParams.get("tag")}`;
-    const image = { Id: "sha256:native-snapshot", Size: 4096, Config: config };
+    const id = sha256Hex(JSON.stringify(config));
+    const image = { Id: `sha256:${id}`, Size: 4096, Config: config, RepoTags: [ref] };
     this.images.set(ref, image);
-    return json(201, { Id: image.Id });
+    // Podman compat reports a bare ID on commit but prefixes it on inspect.
+    return json(201, { Id: id });
   }
 
   upload(input: DataPlaneHttpRequest) {

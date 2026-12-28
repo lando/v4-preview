@@ -9,6 +9,7 @@ const tag = "localhost/lando-volume-snapshot:saved";
 
 test.each([
   "matching",
+  "foreign",
   "gone",
   "renamed",
   "replaced",
@@ -28,9 +29,13 @@ test.each([
         providerSocketPath: "/test/managed.sock",
         podmanApiFactory: () => ({
           ping: Effect.die("Inspection must not start the runtime"),
-          info: Effect.sync(() =>
-            scenario === "unknown-engine" ? {} : { host: { hostname }, store: { graphRoot: "/storage" } },
-          ),
+          info: Effect.sync(() => {
+            if (scenario === "foreign")
+              throw new Error("A foreign reference must fail before contacting the engine");
+            return scenario === "unknown-engine"
+              ? {}
+              : { host: { hostname }, store: { graphRoot: "/storage" } };
+          }),
           request: ({ method, path }) =>
             Effect.sync(() => {
               if (method !== "GET") throw new Error("Inspection must not mutate the runtime");
@@ -65,7 +70,8 @@ test.each([
     );
     expect(provider.engineIdentity).toBeUndefined();
     if (!provider.inspectVolumeSnapshot) throw new Error("Cannot verify a managed snapshot on demand");
-    const observed = await Effect.runPromise(provider.inspectVolumeSnapshot(snapshot).pipe(Effect.result));
+    const ref = scenario === "foreign" ? { ...snapshot, provider: "docker" } : snapshot;
+    const observed = await Effect.runPromise(provider.inspectVolumeSnapshot(ref).pipe(Effect.result));
     if (scenario === "matching" || scenario === "gone")
       expect(observed).toMatchObject({
         _tag: "Success",

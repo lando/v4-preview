@@ -28,27 +28,16 @@ import {
   releaseActiveHelper,
 } from "./helper-owner.ts";
 import type { PulledImage } from "./image-pull.ts";
-import {
-  APP_LABEL,
-  PROVIDER_LABEL,
-  SNAPSHOT_ID_LABEL,
-  STORAGE_SCOPE_LABEL,
-  STORE_LABEL,
-  VOLUME_INSTANCE_LABEL,
-  VOLUME_OWNER_LABEL,
-  VOLUME_SELECTOR_LABEL,
-  VOLUME_SNAPSHOT_LABEL,
-} from "./labels.ts";
+import { APP_LABEL, STORAGE_SCOPE_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
 import {
-  inspectSnapshotImage,
+  captureSnapshotImage,
   listNativeSnapshots,
-  nativeSnapshotImage,
-  nativeSnapshotRepo,
-  nativeSnapshotTag,
+  removeSnapshotImage,
+  restoreSnapshotImage,
 } from "./snapshot-images.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
 import { makeAttachDecoder } from "./streams.ts";
@@ -571,10 +560,7 @@ const missingDataPlaneClient = (
 
 const volumeActions = {
   snapshotVolume: "save the storage snapshot",
-  "snapshotVolume.rollback": "remove the incomplete storage snapshot",
-  restoreVolume: "restore the storage snapshot",
   removeVolume: "remove the storage volume",
-  removeVolumeSnapshot: "remove the storage snapshot",
   listVolumes: "list storage volumes",
 } as const;
 
@@ -1238,23 +1224,6 @@ const runByteStream = (
   );
 };
 
-const commitNativeSnapshot = (
-  options: ProviderDataPlaneOptions,
-  containerName: string,
-  snapshotId: string,
-  spec: { readonly store: string; readonly labels: Readonly<Record<string, string>> },
-) => {
-  const tag = nativeSnapshotTag(snapshotId);
-  return request(options, "snapshotVolume", {
-    method: "POST",
-    path: `/commit?container=${encodeURIComponent(containerName)}&repo=${encodeURIComponent(nativeSnapshotRepo)}&tag=${encodeURIComponent(tag)}`,
-    body: { Labels: spec.labels },
-  }).pipe(
-    Effect.tap((response) => ensure2xx(options, "snapshotVolume", response, spec.store)),
-    Effect.as({ provider: ProviderId.make(options.providerId), id: snapshotId }),
-  );
-};
-
 /**
  * The containers that may be running on a volume, besides Lando's own helpers. `undefined` means
  * the engine could not say, which counts as in use.
@@ -1296,17 +1265,11 @@ const observeVolumeUse = (options: ProviderDataPlaneOptions, operation: string, 
   );
 type VolumeUse = Effect.Success<ReturnType<typeof observeVolumeUse>>;
 
-interface NativeSnapshotCommit {
-  readonly store: string;
-  readonly id: string;
-  readonly labels: Readonly<Record<string, string>>;
-  readonly rollbackOnFailure: boolean;
-}
-
-const snapshotCommitHelper = (
+const withSnapshotHelper = <A>(
   options: ProviderDataPlaneOptions,
-  spec: NativeSnapshotCommit,
+  store: string,
   use: VolumeUse,
+  commit: (container: string) => Effect.Effect<A, ProviderError>,
 ) =>
   Effect.acquireUseRelease(
     createEphemeralContainer(
@@ -1314,7 +1277,7 @@ const snapshotCommitHelper = (
       {
         image: dataHelperImage.ref,
         command: volumeSnapshotCaptureCommand(use),
-        mounts: [archiveMount(volumeName(spec.store))],
+        mounts: [archiveMount(volumeName(store))],
         remove: true,
       },
       "bounded",
@@ -1325,12 +1288,12 @@ const snapshotCommitHelper = (
           method: "POST",
           path: `/containers/${encodeURIComponent(name)}/start`,
         });
-        yield* ensure2xx(options, "snapshotVolume", start, spec.store);
+        yield* ensure2xx(options, "snapshotVolume", start, store);
         const wait = yield* request(options, "snapshotVolume", {
           method: "POST",
           path: `/containers/${encodeURIComponent(name)}/wait`,
         });
-        yield* ensure2xx(options, "snapshotVolume", wait, spec.store);
+        yield* ensure2xx(options, "snapshotVolume", wait, store);
         const parsed =
           wait.body.length === 0
             ? {}
@@ -1341,7 +1304,7 @@ const snapshotCommitHelper = (
                   "Lando couldn't read the storage snapshot helper's result.",
                   undefined,
                   cause,
-                  spec.store,
+                  store,
                 ),
               ).pipe(Effect.map((value) => value as { StatusCode?: number }));
         const held = use.heldSwap(parsed.StatusCode);
@@ -1354,40 +1317,14 @@ const snapshotCommitHelper = (
               "Lando's storage snapshot helper exited unsuccessfully.",
               wait,
               undefined,
-              spec.store,
+              store,
             ),
           );
         }
-        if (spec.rollbackOnFailure) {
-          // Register before issuing commit: interruption can hide a successful daemon-side commit.
-          yield* Effect.addFinalizer((exit) =>
-            Exit.match(exit, {
-              onSuccess: () => Effect.void,
-              onFailure: () =>
-                request(options, "snapshotVolume.rollback", {
-                  method: "DELETE",
-                  path: `/images/${encodeURIComponent(nativeSnapshotImage(spec.id))}`,
-                }).pipe(
-                  Effect.flatMap((response) =>
-                    response.status === 404
-                      ? Effect.void
-                      : ensure2xx(options, "snapshotVolume.rollback", response, spec.store),
-                  ),
-                  Effect.ignoreCause,
-                ),
-            }),
-          );
-        }
-        return yield* commitNativeSnapshot(options, name, spec.id, spec);
+        return yield* commit(name);
       }),
     (name, exit) =>
       releaseEphemeralContainer({ options, name, remove: true, exit, operation: "snapshotVolume" }),
-  );
-
-const snapshotVolumeWithCommit = (options: ProviderDataPlaneOptions, spec: NativeSnapshotCommit) =>
-  ensureHelperImage(options, "snapshotVolume", dataHelperImage).pipe(
-    Effect.andThen(observeVolumeUse(options, "snapshotVolume", spec.store)),
-    Effect.flatMap((use) => snapshotCommitHelper(options, spec, use)),
   );
 
 const stderrTailLimit = 8 * 1024;
@@ -1779,6 +1716,7 @@ const withStagedArchive = <A, E, R>(
 export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   // Each data-plane owns its sweep even when callers reuse the same options object.
   const options = { ...input };
+  const snapshotEngine = (store: string) => ({ api: options.api, providerId: options.providerId, store });
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
       providerId: options.providerId,
@@ -2060,117 +1998,28 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       )) satisfies RuntimeProviderShape["importVolume"],
     snapshotVolume: ((spec): ReturnType<RuntimeProviderShape["snapshotVolume"]> => {
       const store = spec.volume.store;
-      const name = volumeName(store);
-      const id = spec.snapshotId ?? `${name}-snapshot-${randomUUID()}`;
       if (options.capabilities.volumeSnapshot !== "native") {
         return Effect.fail(unsupportedSnapshot("snapshotVolume"));
       }
-      return snapshotVolumeWithCommit(options, {
-        store,
-        id,
-        rollbackOnFailure: spec.snapshotId !== undefined,
-        labels: {
-          // Volume ownership labels prove a live volume's owner; they must never appear on an image.
-          ...Object.fromEntries(
-            Object.entries(spec.labels ?? {}).filter(
-              ([key]) => key !== VOLUME_OWNER_LABEL && key !== VOLUME_SELECTOR_LABEL,
-            ),
-          ),
-          [VOLUME_SNAPSHOT_LABEL]: "TRUE",
-          [SNAPSHOT_ID_LABEL]: id,
-          [APP_LABEL]: String(spec.volume.app),
-          [STORE_LABEL]: store,
-          [PROVIDER_LABEL]: options.providerId,
-        },
-      }).pipe(
-        Effect.flatMap((snapshot) =>
-          request(options, "snapshotVolume", {
-            method: "GET",
-            path: `/images/${encodeURIComponent(nativeSnapshotImage(id))}/json`,
-          }).pipe(
-            Effect.tap((response) => ensure2xx(options, "snapshotVolume", response, store)),
-            Effect.flatMap((response) =>
-              tryParseJson(response.body, (cause) =>
-                volumeError(
-                  options,
-                  "snapshotVolume",
-                  "Lando couldn't read the saved storage snapshot's identity.",
-                  response,
-                  cause,
-                  store,
-                ),
-              ).pipe(Effect.map((value) => value as { readonly Id?: string; readonly Size?: number })),
-            ),
-            Effect.flatMap((image) =>
-              image.Id === undefined || image.Size === undefined
-                ? Effect.fail(
-                    volumeError(
-                      options,
-                      "snapshotVolume",
-                      "The container engine returned an incomplete identity for the saved storage snapshot.",
-                      image,
-                      undefined,
-                      store,
-                    ),
-                  )
-                : Effect.succeed({
-                    ...snapshot,
-                    digest: image.Id,
-                    sizeBytes: image.Size,
-                    format: "native" as const,
-                  }),
-            ),
-          ),
-        ),
-        Effect.scoped,
-      );
+      return Effect.gen(function* () {
+        yield* ensureHelperImage(options, "snapshotVolume", dataHelperImage);
+        const use = yield* observeVolumeUse(options, "snapshotVolume", store);
+        return yield* captureSnapshotImage(snapshotEngine(store), spec, (commit) =>
+          withSnapshotHelper(options, store, use, commit),
+        ).pipe(redactFailures(options.redactor));
+      });
     }) satisfies RuntimeProviderShape["snapshotVolume"],
-    listVolumeSnapshots: () => listNativeSnapshots(options),
+    listVolumeSnapshots: () => listNativeSnapshots(options).pipe(redactFailures(options.redactor)),
     removeVolumeSnapshot: Effect.fn("ProviderDataPlane.removeVolumeSnapshot")(function* (
       snapshot: VolumeSnapshotRef,
-      callOptions?: Parameters<RuntimeProviderShape["removeVolumeSnapshot"]>[1],
+      _callOptions?: Parameters<RuntimeProviderShape["removeVolumeSnapshot"]>[1],
     ): Effect.fn.Return<void, ProviderError, Scope.Scope> {
       if (options.capabilities.volumeSnapshot !== "native") {
         return yield* Effect.fail(unsupportedSnapshot("removeVolumeSnapshot"));
       }
-      if (snapshot.provider !== options.providerId) {
-        return yield* Effect.fail(
-          new VolumeOperationError({
-            providerId: options.providerId,
-            operation: "removeVolumeSnapshot",
-            message: "Snapshot belongs to a different provider.",
-            remediation: `Remove this snapshot with provider ${snapshot.provider}.`,
-          }),
-        );
-      }
-      switch (snapshot.format) {
-        case "native": {
-          const gc = callOptions?.startRuntime === false;
-          if (
-            gc &&
-            (yield* inspectSnapshotImage(options.api, snapshot, "removeVolumeSnapshot").pipe(
-              redactFailures(options.redactor),
-            )) === "absent"
-          )
-            return;
-          // The tag can move after inspection. GC may remove only the verified image, not its parents.
-          const response = yield* request(options, "removeVolumeSnapshot", {
-            method: "DELETE",
-            path: gc
-              ? `/images/${encodeURIComponent(snapshot.digest)}?noprune=true`
-              : `/images/${encodeURIComponent(nativeSnapshotImage(snapshot.id))}`,
-          });
-          if (response.status !== 404) yield* ensure2xx(options, "removeVolumeSnapshot", response);
-          return;
-        }
-        case "tar": {
-          return yield* Effect.fail(unsupportedSnapshot("removeVolumeSnapshot", snapshot.format));
-        }
-        default: {
-          const unreachable: never = snapshot.format;
-          return unreachable;
-        }
-      }
+      if (snapshot.format !== "native")
+        return yield* Effect.fail(unsupportedSnapshot("removeVolumeSnapshot", snapshot.format));
+      yield* removeSnapshotImage(options, snapshot).pipe(redactFailures(options.redactor));
     }),
     restoreVolume: (<E = never>(
       spec: VolumeRestoreSpec,
@@ -2181,19 +2030,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       if (options.capabilities.volumeSnapshot !== "native" || spec.snapshot.format !== "native") {
         return Effect.fail(unsupportedSnapshot("restoreVolume", spec.snapshot.format));
       }
-      if (spec.snapshot.provider !== options.providerId) {
-        return Effect.fail(
-          new VolumeOperationError({
-            providerId: options.providerId,
-            operation: "restoreVolume",
-            message: "Snapshot belongs to a different provider.",
-            remediation: `Restore this snapshot with provider ${spec.snapshot.provider}.`,
-          }),
-        );
-      }
-      const snapshotImage = nativeSnapshotImage(spec.snapshot.id);
       const mount = archiveMount(name);
-      const stagedRestore = (staged: StagedArchive): Effect.Effect<void, ProviderError | E> =>
+      const stagedRestore = (
+        staged: StagedArchive,
+        snapshotImage: string,
+      ): Effect.Effect<void, ProviderError | E> =>
         Effect.gen(function* () {
           const use = yield* observeVolumeUse(options, "restoreVolume", store);
           const extraction = yield* collectHelperOutcome(options, {
@@ -2223,81 +2064,43 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           yield* callOptions?.beforeCommit ?? Effect.void;
           yield* commitStagedArchive(options, staged);
         });
-      const verifySource = request(options, "restoreVolume", {
-        method: "GET",
-        path: `/images/${encodeURIComponent(nativeSnapshotImage(spec.snapshot.id))}/json`,
-      }).pipe(
-        Effect.tap((response) => ensure2xx(options, "restoreVolume", response, store)),
-        Effect.flatMap((response) =>
-          tryParseJson(response.body, (cause) =>
-            volumeError(
-              options,
-              "restoreVolume",
-              "Lando couldn't read the saved storage snapshot's identity.",
-              response,
-              cause,
-              store,
-            ),
-          ).pipe(Effect.map((value) => value as { readonly Id?: string; readonly Size?: number })),
-        ),
-        Effect.flatMap((image) =>
-          image.Id === spec.snapshot.digest && image.Size === spec.snapshot.sizeBytes
-            ? Effect.void
-            : Effect.fail(
-                volumeError(
-                  options,
-                  "restoreVolume",
-                  "Lando stopped because the saved storage snapshot changed before restoration.",
-                  image,
-                  undefined,
-                  store,
-                ),
+      return Effect.gen(function* () {
+        const snapshotImage = yield* restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
+          redactFailures(options.redactor),
+        );
+        yield* verifyExpectedIdentity({
+          ref: spec.target,
+          expectedGeneration: spec.expectedTargetGeneration,
+          operation: "restoreVolume",
+        });
+        if (spec.overwrite === false) {
+          const result = yield* runBytes(options, {
+            image: snapshotImage,
+            command: ["sh", "-c", "test -d /snapshot"],
+            mounts: [mount],
+            remove: true,
+          });
+          if (result.exitCode !== 0)
+            return yield* Effect.fail(
+              volumeError(
+                options,
+                "restoreVolume",
+                "Lando's storage restore helper exited unsuccessfully.",
+                { exitCode: result.exitCode },
+                undefined,
+                store,
               ),
-        ),
-      );
-      return verifySource.pipe(
-        Effect.andThen(
-          verifyExpectedIdentity({
-            ref: spec.target,
-            expectedGeneration: spec.expectedTargetGeneration,
-            operation: "restoreVolume",
-          }),
-        ),
-        Effect.andThen(
-          spec.overwrite === false
-            ? runBytes(options, {
-                image: snapshotImage,
-                command: ["sh", "-c", "test -d /snapshot"],
-                mounts: [mount],
-                remove: true,
-              }).pipe(
-                Effect.flatMap((result) =>
-                  result.exitCode === 0
-                    ? Effect.void
-                    : Effect.fail(
-                        volumeError(
-                          options,
-                          "restoreVolume",
-                          "Lando's storage restore helper exited unsuccessfully.",
-                          result,
-                          undefined,
-                          store,
-                        ),
-                      ),
-                ),
-              )
-            : // Discarding a staged copy needs this image too, so pull it before anything is staged.
-              ensureHelperImage(options, "restoreVolume", dataHelperImage).pipe(
-                Effect.andThen(
-                  withStagedArchive(
-                    options,
-                    { operation: "restoreVolume", mount, store, onCommit: callOptions?.onCommit },
-                    stagedRestore,
-                  ),
-                ),
-              ),
-        ),
-      );
+            );
+          return;
+        }
+        // Discarding a staged copy needs the pinned data helper too, so verify it before staging.
+        yield* ensureHelperImage(options, "restoreVolume", dataHelperImage);
+        yield* withStagedArchive(
+          options,
+          { operation: "restoreVolume", mount, store, onCommit: callOptions?.onCommit },
+          (staged) => stagedRestore(staged, snapshotImage),
+        );
+      });
     }) satisfies RuntimeProviderShape["restoreVolume"],
     listVolumes: ((filter, callOptions?) =>
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(

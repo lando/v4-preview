@@ -13,23 +13,25 @@ const passthroughRedactor = {
 test("maps labeled and legacy snapshot images and restricts the image query", async () => {
   const requests: string[] = [];
   const engine = new FakeEngine();
+  const labeled = `sha256:${"a".repeat(64)}`;
+  const legacy = `sha256:${"b".repeat(64)}`;
   engine.onRequest = (request) => requests.push(request.path);
   for (const image of [
     {
-      Id: "sha256:labeled",
+      Id: labeled,
       Size: 42,
       Created: 100,
       RepoTags: ["localhost/lando-volume-snapshot:sanitized"],
       Labels: { "dev.lando.snapshot-id": "Original-ID" },
     },
     {
-      Id: "sha256:legacy",
+      Id: legacy,
       Size: 9,
       Created: 200,
       RepoTags: ["localhost/lando-volume-snapshot:old"],
       Labels: null,
     },
-    { Id: "sha256:other", Size: 1, Created: 300, RepoTags: ["unrelated:image"] },
+    { Id: `sha256:${"c".repeat(64)}`, Size: 1, Created: 300, RepoTags: ["unrelated:image"] },
   ])
     engine.assets.images.set(image.Id, image);
   const plane = makeProviderDataPlane({
@@ -44,7 +46,7 @@ test("maps labeled and legacy snapshot images and restricts the image query", as
       ref: {
         provider: "lando",
         id: "Original-ID",
-        digest: "sha256:labeled",
+        digest: labeled,
         sizeBytes: 42,
         format: "native",
       },
@@ -52,7 +54,7 @@ test("maps labeled and legacy snapshot images and restricts the image query", as
       labels: { "dev.lando.snapshot-id": "Original-ID" },
     },
     {
-      ref: { provider: "lando", id: "old", digest: "sha256:legacy", sizeBytes: 9, format: "native" },
+      ref: { provider: "lando", id: "old", digest: legacy, sizeBytes: 9, format: "native" },
       createdAt: 200000,
       labels: {},
     },
@@ -76,30 +78,35 @@ test("returns no snapshot artifacts for a non-native provider without HTTP", asy
   expect(await Effect.runPromise(plane.listVolumeSnapshots())).toEqual([]);
 });
 
-test.each(["before", "during"])("snapshot GC protects an image retagged %s deletion", async (when) => {
-  const engine = new FakeEngine();
-  const digest = `sha256:${"a".repeat(64)}`;
-  const tag = "localhost/lando-volume-snapshot:approved";
-  const original = { Id: digest, Size: 7, RepoTags: [tag] };
-  const replacement = { ...original, Id: `sha256:${"b".repeat(64)}` };
-  engine.assets.images.set(digest, original);
-  engine.assets.images.set(tag, when === "before" ? replacement : original);
-  engine.observers.set("image.delete", () => engine.assets.images.set(tag, replacement));
-  const plane = makeProviderDataPlane({
-    providerId: "lando",
-    capabilities: { volumeSnapshot: "native" },
-    redactor: passthroughRedactor,
-    api: engine.api,
-  });
-  const result = await Effect.runPromise(
-    Effect.scoped(
-      plane.removeVolumeSnapshot(
-        { provider: "lando", id: "approved", digest, sizeBytes: 7, format: "native" },
-        { startRuntime: false },
-      ),
-    ).pipe(Effect.result),
+for (const startRuntime of [false, undefined]) {
+  test.each(["before", "during"])(
+    `snapshot ${startRuntime === false ? "GC" : "removal"} protects an image retagged %s deletion`,
+    async (when) => {
+      const engine = new FakeEngine();
+      const digest = `sha256:${"a".repeat(64)}`;
+      const tag = "localhost/lando-volume-snapshot:approved";
+      const original = { Id: digest, Size: 7, RepoTags: [tag] };
+      const replacement = { ...original, Id: `sha256:${"b".repeat(64)}` };
+      engine.assets.images.set(digest, original);
+      engine.assets.images.set(tag, when === "before" ? replacement : original);
+      engine.observers.set("image.delete", () => engine.assets.images.set(tag, replacement));
+      const plane = makeProviderDataPlane({
+        providerId: "lando",
+        capabilities: { volumeSnapshot: "native" },
+        redactor: passthroughRedactor,
+        api: engine.api,
+      });
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          plane.removeVolumeSnapshot(
+            { provider: "lando", id: "approved", digest, sizeBytes: 7, format: "native" },
+            startRuntime === undefined ? undefined : { startRuntime },
+          ),
+        ).pipe(Effect.result),
+      );
+      expect(result._tag).toBe(when === "before" ? "Failure" : "Success");
+      expect(engine.assets.images.get(tag)?.Id).toBe(`sha256:${"b".repeat(64)}`);
+      expect(engine.assets.images.has(digest)).toBe(when === "before");
+    },
   );
-  expect(result._tag).toBe(when === "before" ? "Failure" : "Success");
-  expect(engine.assets.images.get(tag)?.Id).toBe(`sha256:${"b".repeat(64)}`);
-  expect(engine.assets.images.has(digest)).toBe(when === "before");
-});
+}

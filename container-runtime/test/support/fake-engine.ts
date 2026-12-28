@@ -86,10 +86,13 @@ export class FakeEngine implements DataPlaneApiClient {
           return Effect.succeed(json(200, { ID: "fake-engine" }));
         case "container.create": {
           const image = Schema.decodeUnknownSync(Schema.Struct({ Image: Schema.String }))(input.body).Image;
-          if (!this.assets.images.has(image)) return Effect.succeed(missing(image));
+          const resolved = this.assets.image(image);
+          if (!resolved) return Effect.succeed(missing(image));
           const response = this.containers.create(input, url);
           if (response.status === 201) {
-            for (const mount of this.containers.history.at(-1)?.mounts ?? []) {
+            const created = this.containers.history.at(-1);
+            if (created) created.imageId = resolved.Id;
+            for (const mount of created?.mounts ?? []) {
               if (!this.assets.volumes.has(mount.Name))
                 this.assets.volumes.set(mount.Name, { Name: mount.Name });
             }
@@ -116,12 +119,12 @@ export class FakeEngine implements DataPlaneApiClient {
           return Effect.sync(() => this.assets.removeVolume(name, this.containers));
         case "image.commit":
           return Effect.sync(() => this.assets.commit(input, url, this.containers));
-        case "image.inspect":
-          return Effect.succeed(
-            this.assets.images.has(name) ? json(200, this.assets.images.get(name)) : missing(name),
-          );
+        case "image.inspect": {
+          const image = this.assets.image(name);
+          return Effect.succeed(image ? json(200, image) : missing(name));
+        }
         case "image.delete":
-          return Effect.sync(() => (this.assets.images.delete(name) ? json(200, []) : missing(name)));
+          return Effect.sync(() => this.assets.removeImage(name));
         case "image.list": {
           const references = filters().reference ?? [];
           const labels = filters().label ?? [];

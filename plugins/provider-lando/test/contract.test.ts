@@ -638,7 +638,10 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   >();
   const volumes = new Map<string, Uint8Array>();
   const volumeLabels = new Map<string, Readonly<Record<string, string>>>();
-  const snapshots = new Map<string, VolumeArchiveSnapshot>();
+  const snapshots = new Map<
+    string,
+    VolumeArchiveSnapshot & { readonly tag: string; readonly labels: Readonly<Record<string, string>> }
+  >();
   const volumeArchive = makeVolumeArchiveFakeState(volumes, snapshots);
   const serviceFiles = new Map<string, Uint8Array>();
   const artifacts = new Map<string, Uint8Array>();
@@ -729,11 +732,17 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
           const repo = params.get("repo") ?? "localhost/lando-volume-snapshot";
           const tag = params.get("tag") ?? `native-${snapshotCount}`;
-          snapshots.set(`${repo}:${tag}`, {
+          const { Labels: labels } = Schema.decodeUnknownSync(
+            Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
+          )(request.body);
+          const id = sha256Hex(JSON.stringify({ labels, snapshotCount }));
+          snapshots.set(`sha256:${id}`, {
+            tag: `${repo}:${tag}`,
+            labels,
             files: new Uint8Array(volumes.get(volume ?? "") ?? new Uint8Array()),
             archives: new Uint8Array(volumeArchive.archives.get(volume ?? "") ?? new Uint8Array()),
           });
-          return { status: 201, body: JSON.stringify({ id: `${repo}:${tag}` }) };
+          return { status: 201, body: JSON.stringify({ Id: id }) };
         }
         if (
           request.path.startsWith("/images/") &&
@@ -741,22 +750,22 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           request.method === "GET"
         ) {
           const ref = decodeURIComponent(request.path.slice("/images/".length, -"/json".length));
-          const payload = snapshots.get(ref);
-          return payload === undefined
-            ? { status: 404, body: "{}" }
-            : {
-                status: 200,
-                body: JSON.stringify({
-                  Id: `sha256:${sha256Hex(ref)}`,
-                  RepoTags: [ref],
-                  Size: payload.files.byteLength + payload.archives.byteLength,
-                }),
-              };
+          const match = [...snapshots].find(([id, image]) => id === ref || image.tag === ref);
+          if (!match) return { status: 404, body: "{}" };
+          const [id, payload] = match;
+          return {
+            status: 200,
+            body: JSON.stringify({
+              Id: id,
+              RepoTags: [payload.tag],
+              Config: { Labels: payload.labels },
+              Size: payload.files.byteLength + payload.archives.byteLength,
+            }),
+          };
         }
         if (request.path.startsWith("/images/") && request.method === "DELETE") {
           const ref = decodeURIComponent(request.path.slice("/images/".length).split("?")[0] ?? "");
-          const tag = [...snapshots.keys()].find((tag) => ref === `sha256:${sha256Hex(tag)}`);
-          return { status: snapshots.delete(tag ?? ref) ? 204 : 404, body: "" };
+          return { status: snapshots.delete(ref) ? 204 : 404, body: "" };
         }
         if (request.path === "/volumes/create" && request.method === "POST") {
           const body = request.body as {

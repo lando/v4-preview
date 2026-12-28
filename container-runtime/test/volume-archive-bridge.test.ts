@@ -541,7 +541,11 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       if (req.path.startsWith("/images/") && req.path.endsWith("/json")) {
         return Effect.succeed({
           status: 200,
-          body: JSON.stringify({ Id: snapshotDigest, Size: 128 }),
+          body: JSON.stringify({
+            Id: snapshotDigest,
+            Size: 128,
+            RepoTags: ["localhost/lando-volume-snapshot:snap-1"],
+          }),
         });
       }
       if (req.path === `/volumes/${store}`) {

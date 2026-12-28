@@ -22,7 +22,7 @@ const target = { app: plan.id, service: ServiceName.make("web"), plan };
 const snapshot = {
   provider: "test",
   id: "snapshot",
-  digest: "sha256:fixture",
+  digest: `sha256:${"a".repeat(64)}`,
   sizeBytes: 1,
   format: "native" as const,
 };
@@ -46,10 +46,25 @@ const members: ReadonlyArray<{
     invoke: (plane) => plane.snapshotVolume({ volume }),
   },
   {
+    name: "snapshotVolume",
+    operation: "image.commit",
+    invoke: (plane) => plane.snapshotVolume({ volume, snapshotId: snapshot.id }),
+  },
+  {
+    name: "listVolumeSnapshots",
+    operation: "image.list",
+    invoke: (plane) => plane.listVolumeSnapshots(),
+  },
+  {
     name: "restoreVolume",
     operation: "image.inspect",
     invoke: (plane) =>
       plane.restoreVolume({ snapshot, target: volume, expectedTargetGeneration: "generation" }),
+  },
+  {
+    name: "removeVolumeSnapshot",
+    operation: "image.inspect",
+    invoke: (plane) => plane.removeVolumeSnapshot(snapshot),
   },
   { name: "listVolumes", operation: "volume.list", invoke: (plane) => plane.listVolumes({}) },
   {
@@ -81,28 +96,31 @@ const members: ReadonlyArray<{
   { name: "importArtifact", operation: "image.load", invoke: (plane) => plane.importArtifact(Stream.empty) },
 ];
 
-test.each(members)("$name keeps transport identity and remediation", async ({ invoke, operation }) => {
-  const engine = new FakeEngine().fail(operation, original);
-  const plane = makeProviderDataPlane({
-    providerId: "test",
-    redactor,
-    capabilities: { volumeSnapshot: "native" },
-    pullHelperImage: echoHelperPull(),
-    api: engine.api,
-  });
-  const exit = await Effect.runPromiseExit(Effect.scoped(invoke(plane)));
-  if (!Exit.isFailure(exit)) throw new Error("Expected transport failure");
-  const error = failureOutcomeFromCause(exit.cause).error;
-  expect(error).toBeInstanceOf(ProviderUnavailableError);
-  expect(error).toMatchObject({
-    operation: "transport.original",
-    remediation: "Repair the socket [redacted]",
-  });
-  expect(JSON.stringify(taggedErrorJson(error))).not.toContain(secret);
-});
+test.each(members)(
+  "$name keeps $operation transport identity and remediation",
+  async ({ invoke, operation }) => {
+    const engine = new FakeEngine().fail(operation, original);
+    const plane = makeProviderDataPlane({
+      providerId: "test",
+      redactor,
+      capabilities: { volumeSnapshot: "native" },
+      pullHelperImage: echoHelperPull(),
+      api: engine.api,
+    });
+    const exit = await Effect.runPromiseExit(Effect.scoped(invoke(plane)));
+    if (!Exit.isFailure(exit)) throw new Error("Expected transport failure");
+    const error = failureOutcomeFromCause(exit.cause).error;
+    expect(error).toBeInstanceOf(ProviderUnavailableError);
+    expect(error).toMatchObject({
+      operation: "transport.original",
+      remediation: "Repair the socket [redacted]",
+    });
+    expect(JSON.stringify(taggedErrorJson(error))).not.toContain(secret);
+  },
+);
 
 test.each(members.filter(({ name }) => !["copyFromService", "exportArtifact"].includes(name)))(
-  "$name classifies a locally detected HTTP failure",
+  "$name classifies a locally detected $operation HTTP failure",
   async ({ name, invoke, operation }) => {
     const engine = new FakeEngine().fail(operation, { status: 503, body: secret });
     const plane = makeProviderDataPlane({
@@ -124,6 +142,8 @@ test.each(members.filter(({ name }) => !["copyFromService", "exportArtifact"].in
             : "VolumeOperationError",
     });
     expect(taggedErrorJson(error).details).toEqual({ status: 503, body: "[redacted]" });
+    if (name === "snapshotVolume" || name === "restoreVolume")
+      expect(error).toMatchObject({ store: volume.store });
     expect(JSON.stringify(taggedErrorJson(error))).not.toContain(secret);
   },
 );
