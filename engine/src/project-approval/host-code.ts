@@ -85,9 +85,13 @@ const coveredCaptures = (sites: InvocationProgram) => {
   return [covered.sort((left, right) => (byPath(left) < byPath(right) ? -1 : 1))];
 };
 
-const toolingContent = (name: string, task: unknown, sites: InvocationProgram) => ({
+const toolingContent = (
+  name: string,
+  task: unknown,
+  sites: InvocationProgram,
+): Pick<ApprovalGrant, "scope" | "digests"> => ({
   scope: `tooling:${name}`,
-  digest: coveredContentDigest("tooling", [name, task, ...coveredCaptures(sites)]),
+  digests: [coveredContentDigest("tooling", [name, task, ...coveredCaptures(sites)])],
 });
 
 /**
@@ -164,12 +168,14 @@ export const eventGrant = (
   return {
     // Without its place in the list, so that adding or moving a step does not ask about the others.
     scope: `event:${event}`,
-    digest: coveredContentDigest("event-command", [
-      event,
-      declared,
-      ...literalTargets(declared, targets.outsideFiles).map((place) => place.outside),
-      ...coveredCaptures(sitesUnder(targets.sites ?? [], at)),
-    ]),
+    digests: [
+      coveredContentDigest("event-command", [
+        event,
+        declared,
+        ...literalTargets(declared, targets.outsideFiles).map((place) => place.outside),
+        ...coveredCaptures(sitesUnder(targets.sites ?? [], at)),
+      ]),
+    ],
     items: [
       {
         kind: "event-command",

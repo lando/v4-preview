@@ -14,7 +14,7 @@ import {
   makeHostApprovalStore,
 } from "../../src/project-approval/store.ts";
 
-type Grant = { readonly scope: string; readonly digest: string };
+type Grant = Pick<ApprovalGrant, "scope" | "digests">;
 
 test("covered content identity includes its domain and selected dependency content", () => {
   const input = { layer: "root", dependencies: [["config.ts", "first"]] };
@@ -35,12 +35,10 @@ test("approvals belong to one project, scope and digest, and revoke leaves other
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-      const wanted = [
-        { scope: "runtime", digest: digest("first") },
-        { scope: "runtime", digest: digest("updated") },
-        { scope: "typescript", digest: digest("first") },
-      ];
-      const [first, updated, source] = wanted as [Grant, Grant, Grant];
+      const first: Grant = { scope: "runtime", digests: [digest("first")] };
+      const updated: Grant = { scope: "runtime", digests: [digest("updated")] };
+      const source: Grant = { scope: "typescript", digests: [digest("first")] };
+      const wanted = [first, updated, source];
       expect(yield* store.missing("/first", wanted)).toEqual(wanted);
       yield* store.approve("/first", [first], verified);
       expect(yield* store.missing("/first", wanted)).toEqual([updated, source]);
@@ -58,7 +56,7 @@ test("approvals belong to one project, scope and digest, and revoke leaves other
 
 const grantOf = (scope: string, content = scope): ApprovalGrant => ({
   scope,
-  digest: digest(content),
+  digests: [digest(content)],
   items: [{ kind: "bind-mount", file: "/app/.lando.yml", path: [], describe: () => [""] }],
 });
 
@@ -66,7 +64,10 @@ test("a project keeps its newest approvals, and other projects keep theirs", asy
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* makeHostApprovalStore(makeTestStateStore().service);
-      const grants = Array.from({ length: 1010 }, (_, at) => ({ scope: `at:${at}`, digest: digest("same") }));
+      const grants = Array.from({ length: 1010 }, (_, at) => ({
+        scope: `at:${at}`,
+        digests: [digest("same")] as const,
+      }));
       yield* store.approve("/other", grants.slice(0, 1), verified);
       yield* store.approve("/app", grants.slice(0, 10), verified);
       yield* store.approve("/app", grants.slice(10), verified);
@@ -163,7 +164,7 @@ test("replacing a project's approvals keeps those that are asked for again and i
   const state = makeTestStateStore().service;
   const [old, kept, git, added] = ["event:pre-start", "bind:0", "git:0", "bind:1"].map((scope) => ({
     scope,
-    digest: digest(scope),
+    digests: [digest(scope)] as const,
     items: [{ kind: "bind-mount" as const, file: "/app/.lando.yml", path: [], describe: () => [] }] as const,
   })) as unknown as [ApprovalGrant, ApprovalGrant, ApprovalGrant, ApprovalGrant];
   await Effect.runPromise(
@@ -187,8 +188,8 @@ test("replacing a project's approvals keeps one that another command saved meanw
   const state = makeTestStateStore().service;
   const [old, meanwhile] = ["event:pre-start", "event:post-start"].map((scope) => ({
     scope,
-    digest: digest(scope),
-  })) as [Grant, Grant];
+    digests: [digest(scope)] as const,
+  })) as readonly Grant[] as [Grant, Grant];
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* makeHostApprovalStore(state);

@@ -89,7 +89,7 @@ const inputExposure = Effect.fnUntraced(function* (
     input.envFiles === undefined &&
     unfilled.some((site) => site.every((part, index) => part === path[index]))
   )
-    return [{ ...item, ...declared, scope, content: undefined, unresolved: true }];
+    return [{ ...item, ...declared, scope, parts: [{ content: undefined }], unresolved: true }];
   const physical = Effect.tryPromise({
     try: () => physicalBind(source),
     catch: () => unfollowable(root, report([item])),
@@ -104,7 +104,7 @@ const inputExposure = Effect.fnUntraced(function* (
       describe: (text) => describe(text, outside),
       outside: [outside],
       scope,
-      content: [location],
+      parts: [{ content: location }],
       ...(readFrom === undefined
         ? { verifyUnchanged: verifyLeadsTo(physical, location, root, () => report([item])) }
         : {}),

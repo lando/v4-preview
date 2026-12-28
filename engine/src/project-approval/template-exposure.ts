@@ -32,7 +32,7 @@ import {
 } from "./exposure-facts.ts";
 import { physicalBind } from "./host-files.ts";
 import { collectInputExposures } from "./input-exposure.ts";
-import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
+import { approvalsOf, coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type TemplateFinalFile = {
   readonly path: string;
@@ -135,11 +135,7 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   if (exposure.some(({ kind, unresolved }) => unresolved === true || !TEMPLATE_KINDS.has(kind)))
     return yield* refusal;
   return {
-    grants: (yield* Effect.forEach(exposure, exposureGrant)).map(({ scope, digest }) => ({
-      canonicalRoot: root,
-      scope,
-      digest,
-    })),
+    grants: (yield* Effect.forEach(exposure, exposureGrant)).flatMap((grant) => approvalsOf(root, grant)),
     items: exposure.map(exposureItem),
     checks: exposure.flatMap(({ verifyUnchanged }) =>
       verifyUnchanged === undefined ? [] : [verifyUnchanged],

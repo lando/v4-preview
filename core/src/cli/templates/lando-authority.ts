@@ -177,8 +177,8 @@ export interface PlannedFragmentInfo {
 }
 
 /** A task is the same while its content is, an event step while its authored line is: others can move it. */
-const hostCodeKey = ({ scope, digest, items }: ApprovalGrant) =>
-  scope.startsWith("event:") ? canonicalJson(items) : `${scope} ${digest}`;
+const hostCodeKey = ({ scope, digests, items }: ApprovalGrant) =>
+  scope.startsWith("event:") ? canonicalJson(items) : `${scope} ${digests.join(" ")}`;
 
 const introducedHostCode = (after: ApprovalGrant, before: readonly ApprovalGrant[]) => {
   const [kind = "", name = ""] = after.scope.split(":");

@@ -1109,8 +1109,8 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       trusted: yield* TrustScratch,
       answered: new Set<string>(),
     } satisfies ScratchApproval;
-    const answers = (yield* RoutedProjectApprovals).filter(
-      ({ canonicalRoot }) => canonicalRoot === fork.source.root,
+    const answers = (yield* RoutedProjectApprovals).flatMap(({ canonicalRoot, scope, digest }) =>
+      canonicalRoot === fork.source.root ? [{ scope, digests: [digest] as const }] : [],
     );
     return yield* Effect.gen(function* () {
       if (answers.length > 0) {
