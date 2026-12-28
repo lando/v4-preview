@@ -744,8 +744,16 @@ export const lowerServiceViews = (
       if (type === undefined) continue;
       if (type !== recipeType && services.get(name)?.type === undefined)
         services.set(name, { type, ...services.get(name) });
-      if (typeId(type) !== typeId(recipeType)) kept.add(name);
-      else {
+      if (typeId(type) !== typeId(recipeType)) {
+        kept.add(name);
+        if (typeId(type) === "compose" && below(name).framework !== undefined)
+          report(
+            "needs-review",
+            ["recipe"],
+            `The earlier file made ${name} a Compose service, which does not use the recipe's services.${name}.framework setting.`,
+            `If this is the recipe's PHP service with a custom image, set a PHP type and restore services.${name}.framework in the converted recipe layer.`,
+          );
+      } else {
         const held = established.get(name) ?? {};
         const own = Object.fromEntries(
           ["command", "composer", "port", "via", "webroot"].flatMap((key) =>
