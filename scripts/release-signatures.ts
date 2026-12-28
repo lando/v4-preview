@@ -24,12 +24,12 @@ export const cosignBlobCommands = (blobPath: string, certificateIdentityRegexp: 
 if (import.meta.main) {
   const [, , manifestPath, identityRegexp] = process.argv;
   if (manifestPath === undefined) throw new TypeError("An update manifest path is required.");
+  const { releaseSignaturePolicy, verifySigstoreBlob } = await import("../engine/src/update/sigstore.ts");
+  const [manifest, bundle] = await Promise.all([
+    Bun.file(manifestPath).bytes(),
+    Bun.file(releaseBundlePath(manifestPath)).bytes(),
+  ]);
   try {
-    const { releaseSignaturePolicy, verifySigstoreBlob } = await import("../engine/src/update/sigstore.ts");
-    const [manifest, bundle] = await Promise.all([
-      Bun.file(manifestPath).bytes(),
-      Bun.file(releaseBundlePath(manifestPath)).bytes(),
-    ]);
     verifySigstoreBlob(
       manifest,
       bundle,

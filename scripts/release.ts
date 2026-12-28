@@ -2,6 +2,7 @@
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { containerHelperNotices } from "@lando/container-runtime/container-helper/notices";
+import { shellArg } from "@lando/paths/shell-quote";
 import { $ } from "bun";
 import {
   type ManifestInvariantResult,
@@ -536,7 +537,9 @@ const installerArtifactStagingScript = (): string =>
   ].join("\n");
 
 const renderVerificationCommand = (env: ReleaseEnvironment, fileName: string): string =>
-  renderShellCommand(cosignBlobCommands(fileName, cosignCertificateIdentityRegexp(env)).verify);
+  cosignBlobCommands(fileName, cosignCertificateIdentityRegexp(env))
+    .verify.map((argument) => shellArg(argument, "posix"))
+    .join(" ");
 
 const renderInstallerVerificationCommand = (
   env: ReleaseEnvironment,

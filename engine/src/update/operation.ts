@@ -449,7 +449,7 @@ const defaultUpdate = Effect.fn("Update.defaultUpdate")(function* (
       new UpdateNetworkError({
         message: `Update manifest channel ${manifest.channel} does not match requested channel ${options.channel}.`,
         url: manifestUrl,
-        remediation: `Pass --channel=${manifest.channel} or point LANDO_UPDATE_MANIFEST_URL at a manifest for ${options.channel}.`,
+        remediation: `Retry \`lando update\`, or pass \`--channel=${manifest.channel}\` to use the channel this manifest is for.`,
       }),
     );
   }

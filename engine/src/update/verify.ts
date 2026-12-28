@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
+import { causeMessage } from "@lando/sdk/errors";
 import type { UpdateManifestBinary } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { UpdateChecksumVerificationError, UpdateSignatureVerificationError } from "./errors.ts";
@@ -20,9 +21,12 @@ export const defaultVerifyManifestSignature: UpdateManifestSignatureVerifier = (
   manifestBytes,
   signatureBytes,
 }) =>
-  Effect.tryPromise(async () => {
-    const { releaseSignaturePolicy, verifySigstoreBlob } = await import("./sigstore.ts");
-    verifySigstoreBlob(manifestBytes, signatureBytes, releaseSignaturePolicy);
+  Effect.tryPromise({
+    try: async () => {
+      const { releaseSignaturePolicy, verifySigstoreBlob } = await import("./sigstore.ts");
+      verifySigstoreBlob(manifestBytes, signatureBytes, releaseSignaturePolicy);
+    },
+    catch: (cause) => cause,
   });
 
 export const verifyManifestSignature = (
@@ -33,7 +37,7 @@ export const verifyManifestSignature = (
     mapFailures(
       (cause) =>
         new UpdateSignatureVerificationError({
-          message: `Update manifest signature verification failed for ${input.manifestUrl}.`,
+          message: `Update manifest signature verification failed for ${input.manifestUrl}: ${causeMessage(cause)}`,
           manifestUrl: input.manifestUrl,
           signatureUrl: input.signatureUrl,
           remediation:

@@ -1220,8 +1220,10 @@ describe("release orchestrator", () => {
       );
       expect(releaseNoteScripts).toHaveLength(1);
       const notes = releaseNoteScripts[0] ?? "";
-      expect(notes).toContain("'cosign' 'verify-blob'");
-      expect(notes).toContain("'--bundle' 'lando-linux-x64.sigstore.json' 'lando-linux-x64'");
+      expect(notes).toContain(
+        "cosign verify-blob --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$'",
+      );
+      expect(notes).toContain("--bundle lando-linux-x64.sigstore.json lando-linux-x64");
     });
 
     test("binary verification uses the configured identity in CI and release notes", async () => {
@@ -1254,7 +1256,7 @@ describe("release orchestrator", () => {
 
       expect(binaryCommands[1]).toContain("^https://github.com/example/repo/.+$");
       expect(releaseNoteScripts[0]).toContain(
-        "'--certificate-identity-regexp' '^https://github.com/example/repo/.+$'",
+        "--certificate-identity-regexp '^https://github.com/example/repo/.+$'",
       );
     });
 
@@ -1375,7 +1377,7 @@ describe("release orchestrator", () => {
       expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.sh.sigstore.json"');
       expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1"');
       expect(notes).toContain('curl -fsSLO "https://get.lando.dev/install.ps1.sigstore.json"');
-      expect(notes).toContain("'--bundle' 'install.ps1.sigstore.json' 'install.ps1'");
+      expect(notes).toContain("--bundle install.ps1.sigstore.json install.ps1");
     });
 
     test("installer script verification fails closed when an installer bundle is missing", async () => {

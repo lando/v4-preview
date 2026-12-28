@@ -17,10 +17,10 @@ const verifier = new Verifier(toTrustMaterial(TrustedRoot.fromJSON(sigstoreTrust
 
 export const verifySigstoreBlob = (
   bytes: Uint8Array,
-  signature: Uint8Array,
+  bundleBytes: Uint8Array,
   policy: VerificationPolicy,
 ): void => {
-  const json: unknown = JSON.parse(new TextDecoder().decode(signature));
+  const json: unknown = JSON.parse(new TextDecoder().decode(bundleBytes));
   const bundle = bundleFromJSON(json);
   if (bundle.content.$case !== "messageSignature") {
     // DSSE verifies its embedded payload, not the detached manifest bytes.
