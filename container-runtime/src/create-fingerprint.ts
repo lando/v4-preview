@@ -14,9 +14,7 @@ import {
 import { Predicate, Result, Schema } from "effect";
 import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
-import { defaultContainerSysctls } from "./container-sysctls.ts";
 import { containerHealthcheck } from "./create-values.ts";
-import type { EngineDialect } from "./dialect.ts";
 import {
   AGENT_SESSION_LABEL,
   CREATE_CONFIG_LABEL,
@@ -292,12 +290,10 @@ export const createConfigFingerprint = (
   plan: AppPlanBase,
   service: ServicePlan,
   labels: Readonly<Record<string, string>>,
-  engine: EngineDialect = "libpod",
 ): Result.Result<string, ServiceLoweringError> =>
   Result.map(
     createConfigProjection(plan, service, labels),
-    (projection) =>
-      `v4:${sha256Hex(canonicalJson({ ...projection, runtimeSysctls: defaultContainerSysctls(engine) }))}`,
+    (projection) => `v4:${sha256Hex(canonicalJson(projection))}`,
   );
 
 const same = (left: unknown, right: unknown): boolean =>

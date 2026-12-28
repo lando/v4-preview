@@ -46,12 +46,10 @@ const plan: AppPlan = makeExecutableAppPlanFixture({
 const fingerprint = (value: ServicePlan, app: AppPlan = plan) =>
   Result.getOrThrow(commonContainerLabels(app, value))[CREATE_CONFIG_LABEL];
 
-test("a Docker service without dotenv keeps its create fingerprint", () => {
+test("a service without dotenv keeps its create fingerprint", () => {
   // Given the fixture service from before the optional dotenv field existed.
   // Then the label is byte-identical to that release, so no container is replaced.
-  expect(
-    Result.getOrThrow(commonContainerLabels(plan, service, undefined, "docker"))[CREATE_CONFIG_LABEL],
-  ).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
+  expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
 });
 
 test("dotenv file and values participate in container identity but the seed does not", () => {
@@ -246,10 +244,10 @@ describe("desired immutable create config", () => {
     expect(new Set([absent, enabled, disabled]).size).toBe(3);
     expect(fingerprint({ ...service, init: true })).toBe(enabled);
   });
-  test("includes Podman's runtime defaults in the mount-list-only fingerprint", () => {
+  test("pins the mount-list-only default fingerprint bytes", () => {
     // Given the default plan without authored networks or bridge aliases.
     // When / Then the mount-only create projection stays pinned.
-    expect(fingerprint(service)).toBe("v4:d51d0228c719295b88debb3ce94009976793029b6c7e22b3f0d4a3af833391e5");
+    expect(fingerprint(service)).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
   });
 
   test("invalidates numeric image-renumber fingerprints once while ordinary containers keep their bytes", () => {
@@ -265,9 +263,7 @@ describe("desired immutable create config", () => {
         primaryService: undefined,
       });
     const minimalFingerprint = (value: ServicePlan) =>
-      Result.getOrThrow(commonContainerLabels(planFor(value), value, undefined, "docker"))[
-        CREATE_CONFIG_LABEL
-      ];
+      Result.getOrThrow(commonContainerLabels(planFor(value), value))[CREATE_CONFIG_LABEL];
 
     // Given an ordinary explicit user, its fingerprint matches the previous release bytes.
     const ordinary = makeServicePlanFixture({
@@ -337,7 +333,7 @@ describe("desired immutable create config", () => {
     // When
     const actual = fingerprint(service, explicit);
     // Then
-    expect(actual).toBe(fingerprint(service));
+    expect(actual).toBe("v4:8391d67fcfc606a9c5fbe2b72d44c3695bcdc8c22729e500f24fb6fd057f5404");
   });
 
   test.each(["membership", "bridge aliases", "authored aliases"])("fingerprints %s changes", (change) => {

@@ -47,19 +47,19 @@ section below.
 | Service type / mode | Source | Runtime write targets | Non-root `user:` | Status |
 | --- | --- | --- | --- | --- |
 | `apache` | `src/services/apache.ts` `apacheStartCommand` | none | works | **fixed** |
-| stock `php:*` via `apache` (default) | `src/services/php-via.ts` `apacheStartCommand` | no launcher config writes; piped access/error logs | works on `80` under the Podman providers' low-port setting (below), or on any `port:` at or above 1024; default `/var/www` home prepared for `www-data` | earlier managed-provider checks recorded below; expanded ownership suite not yet live-verified here |
+| stock `php:*` via `apache` (default) | `src/services/php-via.ts` `apacheStartCommand` | no launcher config writes; piped access/error logs | works on `80` or any `port:`; default `/var/www` home prepared for `www-data` | earlier managed-provider checks recorded below; expanded ownership suite not yet live-verified here |
 | `php:*` via `fpm` | `src/services/php-via.ts` `fpmStartCommand` | `/tmp/lando-php-fpm.conf` | works | **fixed** |
 | `nginx` with `backend:` | `src/services/nginx.ts` `phpFastcgiCommand` | `/tmp/lando-nginx.conf` | works | **fixed** |
 | `nginx` without `backend:` | `src/services/nginx.ts` via `src/services/static.ts` `defaultStaticCommand` | `/tmp/lando-nginx.conf` | works | **fixed** |
 | `static` / `static:nginx` | `src/services/static.ts` `defaultStaticCommand` | `/tmp/lando-nginx.conf` | works | **fixed** |
 | `solr` with `cores:` | `src/services/solr.ts` | `/var/solr/data/<core>/conf`, under a `/var/solr` fresh volume initialized by the provider for the planned user | works | **fixed** |
 | `minio` | `src/services/minio.ts` | `mkdir` under `/data`, a fresh volume initialized by the provider for the planned user | works | **fixed** |
-| `varnish` without a VCL bind | `src/services/varnish.ts` | `/tmp/lando-backend.vcl` | write works; binding its default `:80` depends on the provider (below) | safe write, low port |
+| `varnish` without a VCL bind | `src/services/varnish.ts` | `/tmp/lando-backend.vcl` | works, including its default `:80` (below) | safe |
 | `redis` with `password:` | `src/services/redis.ts` | `/tmp/lando-redis.conf` | works | safe |
 | `php:*` via `cli` | `src/services/php-via.ts` `PHP_CLI_KEEP_ALIVE` | none | works | safe |
 | `node`, `go`, `python`, `ruby`, `dotnet` | respective `src/services/*.ts` | none | works | safe |
 | `memcached`, `valkey`, `redis` without `password:` | respective `src/services/*.ts` | none | works | safe |
-| `static:caddy` | `src/services/static.ts` | none | write-free; binding its default `:80` depends on the provider (below) | safe write, low port |
+| `static:caddy` | `src/services/static.ts` | none | works, including its default `:80` (below) | safe |
 | `postgres`, `mongodb` with `configFiles.server` | `src/services/postgres.ts`, `src/services/mongodb.ts` | none; the command only names a config path | works | safe |
 
 Service types with no Lando-emitted default command (`compose`, `lando`,
@@ -125,9 +125,8 @@ on port `8080`, one stdout access record per request, stderr PHP errors, and
 successful stop/start. Root controls covered both the omitted-port main server
 and an explicit-port virtual host. A non-root control without `port:` failed
 for privileged-port binding rather than reopening the error-log path. These
-observations predate the Podman low-port setting described below and describe
-that runtime configuration, not every provider or host.
-They are not evidence that the expanded three-case ownership suite has run.
+observations predate the low-port default described below. They are not evidence
+that the expanded three-case ownership suite has run.
 
 These logging directives are outside the generated virtual host, so both the
 main-server and authored-port shapes inherit them. The root build step also
@@ -140,7 +139,7 @@ No `PidFile` override is needed here, unlike the `apache` row. The PHP image
 already creates `APACHE_RUN_DIR` and `APACHE_LOCK_DIR` mode `1777`. That writable
 runtime-directory setup does not by itself prove that reopening log descriptors
 is safe. Omitting `port:` leaves the `80` listener. See
-[low ports](#residual-low-ports-under-a-non-root-user) for bind permissions.
+[low ports](#low-ports-under-a-non-root-user) for bind permissions.
 
 This preparation and launcher apply only when Lando owns stock PHP startup.
 A custom `image:`, a normalized Compose `build.context`, or an authored
@@ -285,28 +284,17 @@ writes them as PID 1 or during an image build, and a non-root service user never
 needs permission on that tree. A launcher that needs the pages adds those mounts
 and then only references the paths.
 
-## Residual: low ports under a non-root user
+## Low ports under a non-root user
 
-Removing the writes does not by itself let a non-root process bind a port
-below 1024. `static:caddy` and `varnish` still listen on `80` by default.
-
-The Podman providers (`lando` and `podman`) settle this at container creation,
-not in the service type. A container with its own network namespace is created
-with `net.ipv4.ip_unprivileged_port_start=0` unless the service's `sysctls:`
-already sets that key, so a non-root process can bind any container port. The
-setting is scoped to the container's network namespace: host and machine-guest
-port policy are unchanged, and host port publication is a separate path. A
-container that shares the host's or another container's namespace does not get
-the default. On managed Podman, PHP's built-in server (as `www-data`) and
-nginx (as `nginx`) both answered HTTP on container port `80` after this change.
-
-The `docker` provider adds no setting, so Docker Engine's own policy decides
-there. Lando does not warn about, probe, or reject a low port under a non-root
-user.
+By default, a non-root process can bind any container port on every bundled
+provider. The Podman providers (`lando` and `podman`) set
+`net.ipv4.ip_unprivileged_port_start=0` at container creation for services and
+ephemeral runs. Docker Engine sets the same default for containers with a
+private network namespace. An authored `sysctls:` value wins. This default
+does not affect host port publication.
 
 `nginx`, `static`, `apache`, and `php:*` via `apache` derive their listener
-from `port:`. To run on a runtime with a restricted low-port policy, choose a
-port at or above 1024, such as `8080`. `nginx` and
+from `port:`, which is optional. `nginx` and
 `static` template `port:` into the generated `listen` directive. `apache` emits
 `Listen <port>` as a `-c` directive and deletes the image's `Listen 80` from
 `/usr/local/apache2/conf/httpd.conf` during the image build; `php:*` via
@@ -332,5 +320,5 @@ Two mechanisms were considered and rejected for the service type itself:
   deliberately exposes no provider or capability accessor; a feature may only
   emit intent.
 
-For `static:caddy` and `varnish` that leaves the bind to the provider, as
-described above, or to an authored `command:`/`entrypoint:`, not to `port:`.
+For `static:caddy` and `varnish` the provider default above covers the bind on
+`80`.

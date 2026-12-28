@@ -712,9 +712,8 @@ const serviceChangeReads = (
   inspect,
   recreateReasons: (service, inspected) =>
     Effect.fromResult(
-      Result.mapError(
-        bringUpRecreateReasons(plan, service, inspected, undefined, deps.options.dialect?.engine),
-        (error) => loweringStartFailure(deps, service, error),
+      Result.mapError(bringUpRecreateReasons(plan, service, inspected), (error) =>
+        loweringStartFailure(deps, service, error),
       ),
     ),
   secretFilesChanged: (service, inspected) => secretFilesChanged(deps, service, inspected),
@@ -2222,11 +2221,11 @@ const recordedCreations = (applied: AppPlanBase, planned: ServicePlan): Readonly
   ];
 };
 
-const labelled = (plan: AppPlanBase, name: ServiceName, dialect: LifecycleDialect) => {
+const labelled = (plan: AppPlanBase, name: ServiceName) => {
   const service = plan.services[name];
   return service === undefined
     ? undefined
-    : Result.match(commonContainerLabels(plan, service, undefined, dialect.engine), {
+    : Result.match(commonContainerLabels(plan, service), {
         onFailure: () => undefined,
         onSuccess: (labels) => ({ plan, service, labels }),
       });
@@ -2299,9 +2298,8 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
     }),
     recreateReasons: Effect.fnUntraced(function* (service, inspected) {
       const facts = new Set(openFacts(service));
-      const dialect = options.dialect ?? libpodLifecycleDialect;
-      const reasons = bringUpRecreateReasons(plan, service, inspected, facts, dialect.engine);
-      const desired = labelled(plan, service.name, dialect);
+      const reasons = bringUpRecreateReasons(plan, service, inspected, facts);
+      const desired = labelled(plan, service.name);
       if (Result.isFailure(reasons) || desired === undefined) {
         unread.add(service.name);
         return [];
@@ -2317,7 +2315,7 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       );
       const created = inspected.labels?.[CREATE_CONFIG_LABEL];
       const origin = creations
-        .map((creation) => labelled(creation, service.name, dialect))
+        .map((creation) => labelled(creation, service.name))
         .find((creation) => created !== undefined && creation?.labels[CREATE_CONFIG_LABEL] === created);
       if (origin === undefined) {
         uncompared.add(service.name);
@@ -2330,10 +2328,12 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       );
       if (createConfigDiffers(origin, desired, facts))
         return [
-          createConfigDrift(plan, service, inspected, {
-            engine: dialect.engine,
-            isContainer: (candidate) => !rereads && !createConfigDiffers(origin, candidate, facts),
-          }),
+          createConfigDrift(
+            plan,
+            service,
+            inspected,
+            (candidate) => !rereads && !createConfigDiffers(origin, candidate, facts),
+          ),
         ];
       if (rereads) uncompared.add(service.name);
       return [];

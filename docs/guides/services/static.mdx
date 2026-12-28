@@ -127,8 +127,7 @@ Lando plans no home store for the `nginx` account, whose home on this image is
 its cache directory; set `home.path:` when you want a directory to survive a
 rebuild. `port:` moves the listen port itself, not just Lando's endpoint,
 because Lando templates it into the generated config. `port:` is optional here.
-Leave it out and the `nginx` account binds the default port `80`. See
-[which providers allow that](./php.mdx#bind-a-port-below-1024).
+Leave it out and the `nginx` account binds the default port `80`.
 
 If you set your own `command:`, Lando preserves it instead of generating the
 launcher. Include the nginx `listen <port>;` directive with your planned port.

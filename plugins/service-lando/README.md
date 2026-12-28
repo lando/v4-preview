@@ -106,11 +106,9 @@ replaces the alias. Info reports aliases as `console/stdout` or `console/stderr`
 not invented paths. See [service logs](../../docs/guides/cli/service-logs.mdx).
 
 A non-root `user:` can keep a default listener below 1024, such as Apache's
-`80`, on the Podman providers (`lando` and `podman`): they create each
-container that has its own network namespace with
-`net.ipv4.ip_unprivileged_port_start=0`, unless the service's `sysctls:` sets
-that key. The `docker` provider leaves this setting to Docker Engine.
-Service types do not request capabilities or probe bind permission.
+`80`, on every bundled provider. A value for
+`net.ipv4.ip_unprivileged_port_start` in the service's `sysctls:` overrides the
+default. Service types do not request capabilities or probe bind permission.
 
 ## Language runtime listeners
 

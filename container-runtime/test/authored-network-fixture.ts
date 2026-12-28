@@ -8,7 +8,6 @@ import {
 } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import type { EngineDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { commonContainerLabels } from "./support/service-creation.ts";
@@ -46,7 +45,6 @@ export const networkApi = (
   options: {
     readonly inspect?: (name: string) => EngineHttpResponse | undefined;
     readonly existing?: boolean;
-    readonly engine?: EngineDialect;
     readonly connectStatus?: number;
     readonly conflict?: boolean;
     readonly retryStart?: boolean;
@@ -64,7 +62,7 @@ export const networkApi = (
     for (const service of Object.values(networkPlan.services))
       containers.set(landoServiceContainerName("networks", service.name), {
         Id: `id-${service.name}`,
-        Config: { Labels: commonContainerLabels(networkPlan, service, options.engine) },
+        Config: { Labels: commonContainerLabels(networkPlan, service) },
         State: { Running: true },
       });
   }

@@ -9,7 +9,6 @@ import {
 } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { withContainerSysctls } from "../src/container-sysctls.ts";
 import { type LifecycleDialect, dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, PodmanApiClient } from "../src/engine-api.ts";
 import { composeKnobsForDialect } from "../src/podman/compose-knobs.ts";
@@ -130,17 +129,6 @@ test.each([
 ])("$name applies the expected container port policy", async ({ dialect, compose, expected }) => {
   const request = await captureCreateRequest(compose, [], { dialect });
   expect(field(field(request.body, "HostConfig"), "Sysctls")).toEqual(expected);
-});
-
-test.each([
-  { mode: "host", expected: undefined },
-  { mode: "container:app", expected: undefined },
-  { mode: "service:app", expected: undefined },
-  { mode: "pod", expected: undefined },
-  { mode: "ns:/run/netns/shared", expected: undefined },
-  { mode: "none", expected: { "net.ipv4.ip_unprivileged_port_start": "0" } },
-])("the Podman create default respects $mode networking", ({ mode, expected }) => {
-  expect(field(withContainerSysctls("libpod", { NetworkMode: mode }), "Sysctls")).toEqual(expected);
 });
 
 describe("Podman Compose knob create request", () => {

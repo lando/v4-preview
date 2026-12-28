@@ -11,7 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect, Exit } from "effect";
-import { type EngineDialect, dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
+import { dockerLifecycleDialect, libpodLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { bringDown } from "../src/podman/bring-down.ts";
 import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
@@ -43,7 +43,7 @@ const plan: AppPlan = makeExecutableAppPlanFixture({
 
 const makeBringUpApi = (
   createResponses: ReadonlyArray<EngineHttpResponse> = [{ status: 201, body: "{}" }],
-  options: { readonly existing?: boolean; readonly plan?: AppPlan; readonly engine?: EngineDialect } = {},
+  options: { readonly existing?: boolean; readonly plan?: AppPlan } = {},
 ) => {
   const requests: EngineHttpRequest[] = [];
   let created = options.existing === true;
@@ -70,7 +70,7 @@ const makeBringUpApi = (
                 status: 200,
                 body: JSON.stringify({
                   Id: "lando-lifecycle-dialect-app--web-id",
-                  Config: { Labels: commonContainerLabels(options.plan ?? plan, service, options.engine) },
+                  Config: { Labels: commonContainerLabels(options.plan ?? plan, service) },
                   State: { Running: true, Status: "running" },
                 }),
               }
@@ -330,7 +330,7 @@ describe("lifecycle dialect", () => {
   }
 
   test("reconnects an existing container to the shared network", async () => {
-    const fake = makeBringUpApi([{ status: 201, body: "{}" }], { existing: true, engine: "docker" });
+    const fake = makeBringUpApi([{ status: 201, body: "{}" }], { existing: true });
 
     await Effect.runPromise(
       bringUp(plan, {
@@ -366,7 +366,7 @@ describe("lifecycle dialect", () => {
       }),
       primaryService: plan.primaryService,
     });
-    const fake = makeBringUpApi(undefined, { plan: globalPlan, engine: "docker" });
+    const fake = makeBringUpApi(undefined, { plan: globalPlan });
     const options = { api: fake.api, ctx, dialect: dockerLifecycleDialect };
 
     await Effect.runPromise(bringUp(globalPlan, options));

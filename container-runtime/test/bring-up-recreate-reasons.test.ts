@@ -418,7 +418,7 @@ test("recreates a container whose numeric image-renumber label named the old exp
   expect(reasons).toEqual(["config"]);
 });
 
-test("recreates an ordinary Podman container once for the new sysctl and keeps Docker", () => {
+test("keeps an ordinary container whose create fingerprint bytes are unchanged", () => {
   // Given a container created by the previous release for an ordinary explicit user.
   const desired: ServicePlan = makeServicePlanFixture({
     ...service,
@@ -430,10 +430,5 @@ test("recreates an ordinary Podman container once for the new sysctl and keeps D
   };
 
   // When bring-up compares the desired service with that existing container.
-  expect(Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }, undefined, "docker"))).toEqual(
-    [],
-  );
-  expect(Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }, undefined, "libpod"))).toEqual([
-    "config",
-  ]);
+  expect(Result.getOrThrow(bringUpRecreateReasons(plan, desired, { labels }))).toEqual([]);
 });

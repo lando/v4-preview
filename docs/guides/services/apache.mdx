@@ -155,7 +155,7 @@ services:
     user: www-data
 ```
 
-With no `port:`, `www-data` binds the image's default port `80`. See [which providers allow that](./php.mdx#bind-a-port-below-1024). Set `port:` and Apache listens there instead. Lando passes `Listen <port>` as a `-c` directive and drops the image's `Listen 80` from `httpd.conf` during the build, so the daemon binds only the port you picked:
+`port:` is optional. With no `port:`, `www-data` binds the image's default port `80`. Set `port:` and Apache listens there instead. Lando passes `Listen <port>` as a `-c` directive and drops the image's `Listen 80` from `httpd.conf` during the build, so the daemon binds only the port you picked:
 
 ```yaml
 services:

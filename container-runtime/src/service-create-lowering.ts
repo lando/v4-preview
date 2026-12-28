@@ -16,7 +16,7 @@ import {
 import { type ContainerMountIntent, containerMountIntent } from "./container-mounts.ts";
 import { serviceContainerName } from "./container-name.ts";
 import { type ContainerHealthcheck, containerHealthcheck, nativeStartIntervalNs } from "./create-values.ts";
-import type { ContainerLogConfig, EngineDialect, LifecycleDialect } from "./dialect.ts";
+import type { ContainerLogConfig, LifecycleDialect } from "./dialect.ts";
 import { type CreateEnvironmentKind, environmentKind } from "./environment-values.ts";
 import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking.ts";
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
@@ -57,7 +57,6 @@ export interface CreateNetworks {
  * the create-config fingerprint label.
  */
 export interface ServiceCreateLowering {
-  readonly engine: EngineDialect;
   readonly hostname: string;
   readonly process: ServiceProcessIntent;
   readonly user: CreateUser;
@@ -77,6 +76,7 @@ export interface ServiceCreateLowering {
   readonly stop: CreateStop;
   readonly knobs: PodmanComposeKnobRealization;
   readonly defaultLogConfig: ContainerLogConfig;
+  readonly defaultSysctls: LifecycleDialect["defaultSysctls"];
   readonly networks: CreateNetworks;
 }
 
@@ -186,7 +186,6 @@ export const lowerServiceCreate = (
     const process = yield* decided;
     const { projectUser } = service;
     return {
-      engine: dialect.engine,
       hostname: serviceContainerName(plan, service.name),
       process,
       user: createUser(service),
@@ -210,6 +209,7 @@ export const lowerServiceCreate = (
       stop: createStop(process, knobs),
       knobs,
       defaultLogConfig: dialect.defaultLogConfig,
+      defaultSysctls: dialect.defaultSysctls,
       networks: createNetworks(plan, service, dialect),
     };
   });

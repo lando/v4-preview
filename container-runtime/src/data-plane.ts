@@ -5,7 +5,6 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { requireBorrowableMounts } from "./borrowed-mounts.ts";
 import { boundedDiagnostic, makeCompletionDiagnosticContext } from "./completion-diagnostic.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
-import { withContainerSysctls } from "./container-sysctls.ts";
 import { type LifecycleDialect, libpodLifecycleDialect } from "./dialect.ts";
 import type { EngineHttpRequest } from "./engine-api.ts";
 import { tryParseJson } from "./engine-json.ts";
@@ -823,25 +822,28 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
               ? {
                   ...(spec.user === undefined ? {} : { User: spec.user }),
                   ...(spec.entrypoint === undefined ? {} : { Entrypoint: spec.entrypoint }),
-                  HostConfig: withContainerSysctls(dialect.engine, {
+                  HostConfig: {
                     ...logConfig,
+                    ...(Object.keys(dialect.defaultSysctls).length === 0
+                      ? {}
+                      : { Sysctls: dialect.defaultSysctls }),
                     ...(spec.usernsMode === undefined ? {} : { UsernsMode: spec.usernsMode }),
                     Binds: binds,
                     ...(mounts.length === 0 ? {} : { Mounts: mounts }),
                     ...(source === undefined
                       ? {}
                       : { VolumesFrom: [`${source.containerId}:${source.readOnly ? "ro" : "rw"}`] }),
-                  }),
+                  },
                 }
               : {
                   User: "0:0",
                   Entrypoint: [],
-                  HostConfig: withContainerSysctls(dialect.engine, {
+                  HostConfig: {
                     ...logConfig,
                     VolumesFrom: [`${witnessSource.containerId}:${witnessSource.readOnly ? "ro" : "rw"}`],
                     NetworkMode: "none",
                     ReadonlyRootfs: true,
-                  }),
+                  },
                 }),
             ...stdio,
           },

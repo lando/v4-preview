@@ -9,7 +9,6 @@ import {
 import { Result } from "effect";
 import type { LabelledService } from "../create-fingerprint.ts";
 import { CREATE_CONFIG_LABEL } from "../create-fingerprint.ts";
-import type { EngineDialect } from "../dialect.ts";
 import { normalizeImageRef } from "../image-list.ts";
 import { sameImageId } from "../image-pull.ts";
 import { HOST_PROXY_CONTRACT_LABEL, PARKED_LABEL, SSH_AGENT_OVERLAY_LABEL } from "../labels.ts";
@@ -178,20 +177,14 @@ export const createConfigDrift = (
   plan: AppPlanBase,
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
-  options: {
-    readonly engine?: EngineDialect;
-    readonly isContainer?: (candidate: LabelledService) => boolean;
-  } = {},
+  isContainer: (candidate: LabelledService) => boolean = ({ labels }) =>
+    labels[CREATE_CONFIG_LABEL] === inspected.labels?.[CREATE_CONFIG_LABEL],
 ): "park" | "unpark" | "config" => {
   const wasParked = inspected.labels?.[PARKED_LABEL] === "true";
   if (wasParked === (service.parked === true)) return "config";
   const { parked: _parked, ...normal } = service;
   const previousMode: ServicePlan = wasParked ? { ...service, parked: true } : normal;
-  const isContainer =
-    options.isContainer ??
-    (({ labels }: LabelledService) =>
-      labels[CREATE_CONFIG_LABEL] === inspected.labels?.[CREATE_CONFIG_LABEL]);
-  return Result.match(commonContainerLabels(plan, previousMode, undefined, options.engine), {
+  return Result.match(commonContainerLabels(plan, previousMode), {
     // A mode that cannot be lowered, such as a parked one without the helper bind, made no container.
     onFailure: () => "config",
     onSuccess: (labels) =>
@@ -248,9 +241,8 @@ export const bringUpRecreateReasons = (
   service: ServicePlan,
   inspected: BringUpInspectSnapshot,
   open: ReadonlySet<ServiceChangeFact> = new Set(),
-  engine: EngineDialect = "libpod",
 ): Result.Result<ReadonlyArray<BringUpRecreateReason>, ServiceLoweringError> =>
-  Result.map(commonContainerLabels(plan, service, undefined, engine), (expectedLabels) => {
+  Result.map(commonContainerLabels(plan, service), (expectedLabels) => {
     const reasons: BringUpRecreateReason[] = [];
     if (publishPortMismatch(service, inspected)) reasons.push("publish-port");
     // The contract label digests everything a container sees of host-proxy (binds, env, shim), so
@@ -268,7 +260,7 @@ export const bringUpRecreateReasons = (
       const imageChanged = open.has("image-build") ? builtFromOtherInputs : databaseImageMoved;
       if (imageChanged(service, inspected)) reasons.push("config");
     } else if (created !== expectedLabels[CREATE_CONFIG_LABEL]) {
-      reasons.push(createConfigDrift(plan, service, inspected, { engine }));
+      reasons.push(createConfigDrift(plan, service, inspected));
     } else if (databaseImageMoved(service, inspected)) {
       reasons.push("config");
     }

@@ -11,7 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
-import { type EngineDialect, dockerLifecycleDialect } from "../src/dialect.ts";
+import { dockerLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { SERVICE_PUBLISH_PORT_MIN, type ServicePublishProbe } from "../src/service-publish-ports.ts";
 import { bringUp, commonContainerLabels } from "./support/service-creation.ts";
@@ -68,7 +68,6 @@ const makeFakeApi = (input: {
   readonly startBodies?: ReadonlyArray<string>;
   readonly existingBindSource?: string;
   readonly plan?: AppPlan;
-  readonly engine?: EngineDialect;
 }) => {
   const calls: EngineHttpRequest[] = [];
   let exists = input.exists ?? false;
@@ -79,7 +78,7 @@ const makeFakeApi = (input: {
   const original = input.plan ?? planWithPublication({});
   const originalService = original.services[serviceName];
   if (originalService === undefined) throw new TypeError("Missing fixture service");
-  let labels = commonContainerLabels(original, originalService, input.engine);
+  let labels = commonContainerLabels(original, originalService);
   const api: PodmanApiClient = {
     info: Effect.succeed({}),
     ping: Effect.succeed(undefined),
@@ -454,7 +453,6 @@ describe("create-body service publish ports", () => {
       });
       const fake = makeFakeApi({
         plan,
-        engine: "docker",
         exists: existing,
         running: false,
         inspectHostPort: String(SERVICE_PUBLISH_PORT_MIN),

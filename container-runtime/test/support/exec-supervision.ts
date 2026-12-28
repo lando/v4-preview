@@ -19,7 +19,6 @@ import {
   containerHelperProfileStubPath,
 } from "../../src/container-helper.ts";
 import { prepareContainerHelperMounts } from "../../src/container-helper-mount.ts";
-import type { EngineDialect } from "../../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../../src/engine-api.ts";
 import type { ResolveContainerHelper } from "../../src/log-source-binding.ts";
 import { commonContainerLabels } from "../../src/plan.ts";
@@ -72,20 +71,14 @@ export const profileSnapshotPutResponse = (
 };
 
 /** Labels of a container created with the fixture helper, lowered by the provider's own mount preparation. */
-export const fixtureContainerLabels = (
-  plan: AppPlanBase,
-  service: ServicePlan,
-  engine?: EngineDialect,
-): Record<string, string> => {
+export const fixtureContainerLabels = (plan: AppPlanBase, service: ServicePlan): Record<string, string> => {
   const prepared = Effect.runSync(
     prepareContainerHelperMounts(
       { ...plan, services: { [service.name]: service } },
       { ...fixtureHelperOptions, ctx: { providerId: "podman", remediation: "Retry.", env: {} } },
     ),
   );
-  return Result.getOrThrow(
-    commonContainerLabels(plan, prepared.services[service.name] ?? service, undefined, engine),
-  );
+  return Result.getOrThrow(commonContainerLabels(plan, prepared.services[service.name] ?? service));
 };
 
 export const fixtureHelperOptionsFor = (api: EngineHttpApi | undefined) => {
