@@ -349,6 +349,37 @@ export const migrateLegacyPluginStateAtPluginsRoot = async (
   );
 };
 
+const verifyExistingPluginStateContainment = async (
+  paths: Pick<LandoPaths, "roots" | "pluginStateDir">,
+  pluginId: string,
+): Promise<void> => {
+  const userDataRoot = resolve(paths.roots.userDataRoot);
+  const realDataRoot = await realpathOrDeepestExisting(userDataRoot);
+  const segments = [PLUGIN_STATE_DIR_NAME, ...(pluginId.startsWith("@") ? pluginId.split("/") : [pluginId])];
+  let current = userDataRoot;
+  for (const segment of segments) {
+    current = join(current, segment);
+    const stats = await lstat(current).catch((cause: unknown) => {
+      if (isErrnoCode(cause, "ENOENT")) return undefined;
+      throw cause;
+    });
+    if (stats === undefined) break;
+    if (stats.isSymbolicLink() || !stats.isDirectory()) {
+      throw new StatePathEscape(
+        current,
+        "Plugin state directory path must be a real directory, not a symlink.",
+      );
+    }
+  }
+  const realTarget = await realpathOrDeepestExisting(resolve(paths.pluginStateDir(pluginId)));
+  if (realTarget === realDataRoot || !isPathWithin(realDataRoot, realTarget)) {
+    throw new StatePathEscape(
+      resolve(paths.pluginStateDir(pluginId)),
+      "Plugin state directory resolves outside the user data root.",
+    );
+  }
+};
+
 /**
  * Resolve one plugin's durable-state root beneath `<userDataRoot>/plugin-state/`
  * and migrate a pre-upgrade state-only legacy directory on first access.
@@ -360,7 +391,10 @@ export const preparePluginStateRoot = (
   Effect.fromResult(resolvePluginStateRoot(paths, pluginId)).pipe(
     Effect.tap(() =>
       Effect.tryPromise({
-        try: () => migrateLegacyPluginState(paths, pluginId),
+        try: async () => {
+          await verifyExistingPluginStateContainment(paths, pluginId);
+          return migrateLegacyPluginState(paths, pluginId);
+        },
         catch: (cause) =>
           new StateStoreError({
             reason: cause instanceof StatePathEscape ? "path" : "io",

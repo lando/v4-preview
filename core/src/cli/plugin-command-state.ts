@@ -1,16 +1,74 @@
 import { CORE_VERSION } from "@lando/engine/version";
+import { mapFailures } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type { BootstrapLevel } from "@lando/sdk/schema";
-import { PathsService, PluginState, StateStore } from "@lando/sdk/services";
-import { isSafePluginStateId, makePluginStateStore, preparePluginStateRoot } from "@lando/state-store/plugin";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Option, Result } from "effect";
+import {
+  type LandoPaths,
+  PathsService,
+  PluginState,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
+import {
+  isSafePluginStateId,
+  makePluginStateStore,
+  preparePluginStateRoot,
+  resolvePluginStateRoot,
+} from "@lando/state-store/plugin";
+import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect, Option, Result, Semaphore } from "effect";
 
 const failingPluginState = (error: (operation: string) => StateStoreError): PluginStateStore => ({
   open: () => Effect.fail(error("open")),
   withLock: () => Effect.fail(error("withLock")),
 });
+
+/**
+ * Prepare the plugin's state root (including one-time legacy state migration)
+ * lazily on first `PluginState` use so plugin commands that never touch state
+ * pay no async filesystem work before running, and a transient preparation
+ * failure is never cached.
+ */
+const makeLazyPluginStateStore = (
+  store: StateStoreShape,
+  paths: LandoPaths,
+  pluginName: string,
+  access: PrivateFileAccess,
+): PluginStateStore => {
+  const serialize = Semaphore.makeUnsafe(1).withPermits(1);
+  let ready: PluginStateStore | undefined;
+  const ensureReady = (operation: "open" | "withLock"): Effect.Effect<PluginStateStore, StateStoreError> =>
+    ready !== undefined
+      ? Effect.succeed(ready)
+      : serialize(
+          Effect.suspend(() => {
+            if (ready !== undefined) return Effect.succeed(ready);
+            return preparePluginStateRoot(paths, pluginName).pipe(
+              mapFailures(
+                (error) =>
+                  new StateStoreError({
+                    reason: error.reason,
+                    operation,
+                    path: error.path,
+                    cause: error,
+                    message: error.message,
+                    remediation: error.remediation,
+                  }),
+              ),
+              Effect.map((preparedRoot) => {
+                ready = makePluginStateStore(store, preparedRoot, access, { writer: CORE_VERSION });
+                return ready;
+              }),
+            );
+          }),
+        );
+  return {
+    open: (spec) => ensureReady("open").pipe(Effect.flatMap((pluginState) => pluginState.open(spec))),
+    withLock: (key, body, options) =>
+      ensureReady("withLock").pipe(Effect.flatMap((pluginState) => pluginState.withLock(key, body, options))),
+  };
+};
 
 /**
  * Bind `PluginState` for one plugin command invocation to `pluginName`'s own
@@ -65,7 +123,7 @@ export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
     );
   }
 
-  const root = yield* Effect.result(preparePluginStateRoot(pathsOption.value, pluginName));
+  const root = resolvePluginStateRoot(pathsOption.value, pluginName);
   if (Result.isFailure(root)) {
     return yield* effect.pipe(
       Effect.provideService(
@@ -87,9 +145,12 @@ export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
 
   const accessOption = yield* Effect.serviceOption(PrivateFileAccessService);
   if (Option.isSome(accessOption)) {
-    const pluginState = makePluginStateStore(storeOption.value, root.success, accessOption.value, {
-      writer: CORE_VERSION,
-    });
+    const pluginState = makeLazyPluginStateStore(
+      storeOption.value,
+      pathsOption.value,
+      pluginName,
+      accessOption.value,
+    );
     return yield* effect.pipe(Effect.provideService(PluginState, pluginState));
   }
 
@@ -98,7 +159,7 @@ export const withPluginCommandState = Effect.fnUntraced(function* <A, E, R>(
       effect.pipe(
         Effect.provideService(
           PluginState,
-          makePluginStateStore(storeOption.value, root.success, access, { writer: CORE_VERSION }),
+          makeLazyPluginStateStore(storeOption.value, pathsOption.value, pluginName, access),
         ),
       ),
     ),
