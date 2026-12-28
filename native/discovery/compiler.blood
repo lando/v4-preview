@@ -36,7 +36,7 @@ priv fn field(doc: config.Document, id: u64, key: str, fallback: str) -> str {
 }
 
 priv fn fold(sources: Vec<Layer>) -> config.Config fails { Unsupported, config.Diagnostic } {
-    let doc = config.Document {}
+    let doc = config.document()
     let empty = config.Node { kind: .Object, file: "", layer: "", line: 1, column: 1 }
     let root = doc.add(move empty)
     for layer in sources {
