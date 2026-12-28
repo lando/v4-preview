@@ -103,8 +103,10 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
     acquisition ??= acquire();
     return acquisition;
   };
-  const specs = new Map<string, Promise<PluginCommandRow>>();
-  const loaded = new Map<string, GraphCommandCandidate>();
+  const specs = new Map<
+    string,
+    { readonly candidate: GraphCommandCandidate; readonly row: Promise<PluginCommandRow> }
+  >();
   // A fresh index stays fresh for this invocation; a miss is re-read because a rebuild may follow it.
   let freshRead: Extract<AppCommandCacheReadResult, { readonly status: "fresh" }> | undefined;
   const invocationRoots = () =>
@@ -158,14 +160,13 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
     result.status === "available" ? index(result) : buildCommandCatalog([], await appView());
   const load = (candidate: GraphCommandCandidate): Promise<PluginCommandRow> => {
     const cached = specs.get(candidate.id);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return cached.row;
     const pending = run(
       Effect.scoped(
         Effect.gen(function* () {
           const result = yield* Effect.result(
             loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor),
           );
-          if (result._tag === "Success") loaded.set(candidate.id, candidate);
           const identity = {
             id: candidate.id,
             pluginName: candidate.pluginName,
@@ -182,12 +183,12 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
         }).pipe(Effect.provide(RedactionService.layer)),
       ),
     );
-    specs.set(candidate.id, pending);
+    specs.set(candidate.id, { candidate, row: pending });
     return pending;
   };
   return {
     async recordInputs(spec: ResolvedPluginCommandSpec): Promise<void> {
-      const candidate = loaded.get(spec.id);
+      const candidate = specs.get(spec.id)?.candidate;
       const { context } = options;
       if (candidate === undefined || context === undefined) return;
       const { withUserDataInUse } = await import("./command-in-use");
