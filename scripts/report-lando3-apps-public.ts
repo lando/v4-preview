@@ -1,6 +1,6 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { isPathWithin, makeLandoPaths } from "@lando/paths";
+import { lstat, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { isErrnoCode } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
@@ -21,15 +21,6 @@ type PublicApp = typeof PublicApp.Type;
 
 class PublicSampleError extends Error {
   override readonly name = "PublicSampleError";
-}
-
-async function resolveCachePath(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if (!isErrnoCode(error, "ENOENT")) throw error;
-    return join(await resolveCachePath(dirname(path)), basename(path));
-  }
 }
 
 const infoIfPresent = (path: string) =>
@@ -92,10 +83,7 @@ export async function preparePublicApps(manifest: unknown) {
   }
   if (apps.length === 0) throw new PublicSampleError("Empty public Lando 3 sample.");
 
-  const cache = await resolveCachePath(join(makeLandoPaths().roots.userCacheRoot, "dev", "lando3-public"));
-  if (isPathWithin(await realpath(resolve(import.meta.dir, "..")), cache)) {
-    throw new PublicSampleError("The public Lando 3 cache must be outside the repository.");
-  }
+  const cache = join(makeLandoPaths().roots.userCacheRoot, "dev", "lando3-public");
   const paths = new Map<string, string>();
   const unavailable: string[] = [];
   const concurrency = 8;
