@@ -58,12 +58,19 @@ describe("owner-only private file access", () => {
       "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
     );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("WindowsIdentity]::GetCurrent()");
-    // The protocol runs over the redirected handles directly, never the
-    // console host binding that left PowerShell 5.1 silent on Windows x64
-    // after the parent consumed its stdin (PR #4295).
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardInput()");
+    // The protocol runs over a loopback TCP connection the worker listens
+    // on itself, never its standard handles: on Windows x64, PowerShell 5.1
+    // reached ReadLine on a stdin pipe the request bytes never arrived on
+    // after the parent consumed its own stdin (PR #4295), while stdout
+    // wiring worked, so only the port announcement uses stdout. The first
+    // connection line must present the per-worker environment token.
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)",
+    );
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_TOKEN");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
@@ -93,8 +100,11 @@ describe("owner-only private file access", () => {
       (access) => access.enforce("D:\\tmp\\private.json"),
     );
 
-    // Then only the worker's built-in module path is used, without changing the parent
-    expect(childEnv).toEqual({
+    // Then only the worker's built-in module path is used, without changing
+    // the parent; the only addition is the per-worker protocol token
+    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
+    const { LANDO_PRIVATE_FILE_WORKER_TOKEN: _token, ...restEnv } = childEnv ?? {};
+    expect(restEnv).toEqual({
       SystemRoot: "D:\\Windows",
       LANDO_TEST_MARKER: "retained",
       PSModulePath: "D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
@@ -145,7 +155,10 @@ describe("owner-only private file access", () => {
       (access) => access.enforce("D:\\tmp\\private.json"),
     );
 
-    expect(childEnv).toBe(env);
+    // The parent module path is retained; the only addition is the token
+    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
+    const { LANDO_PRIVATE_FILE_WORKER_TOKEN: _token, ...restEnv } = childEnv ?? {};
+    expect(restEnv).toEqual(env);
   });
 
   test("fails closed on Windows ARM when Program Files is unavailable", async () => {

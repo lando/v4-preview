@@ -61,7 +61,7 @@ describe("private-file ACL worker lifecycle", () => {
     ).toBeUndefined();
   });
 
-  test.each(["write", "flush"] as const)("bounds a stalled stdin %s", async (method) => {
+  test("bounds a worker that never announces its port", async () => {
     const spawn = makeRecordingWorkerSpawn();
     const worker = makePrivateFileAccessWorker({
       systemRoot: "D:\\Windows",
@@ -69,7 +69,7 @@ describe("private-file ACL worker lifecycle", () => {
       timeoutMs: 25,
       spawn: (command, options) => {
         const child = spawn.spawn(command, options);
-        return { ...child, stdin: { ...child.stdin, [method]: () => new Promise<number>(() => undefined) } };
+        return { ...child, stdout: new ReadableStream<Uint8Array>({ start: () => undefined }) };
       },
     });
     try {
@@ -82,6 +82,50 @@ describe("private-file ACL worker lifecycle", () => {
       ]);
       expect(outcome).toBe("rejected");
       expect(spawn.killCount()).toBe(1);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  test("bounds a stalled loopback connect", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      timeoutMs: 25,
+      spawn: spawn.spawn,
+      connect: () => new Promise(() => undefined),
+    });
+    try {
+      const outcome = await Promise.race([
+        worker.enforce("D:\\tmp\\lock").then(
+          () => "accepted",
+          () => "rejected",
+        ),
+        Bun.sleep(1000).then(() => "stalled"),
+      ]);
+      expect(outcome).toBe("rejected");
+      expect(spawn.killCount()).toBe(1);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  test("presents the environment token as the first connection line", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    let childEnv: Readonly<Record<string, string | undefined>> | undefined;
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      spawn: (command, options) => {
+        childEnv = options.env;
+        return spawn.spawn(command, options);
+      },
+    });
+    try {
+      await worker.enforce("D:\\tmp\\token.json");
+      expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
+      expect(spawn.tokens).toEqual([childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN]);
     } finally {
       await worker.close();
     }
@@ -310,27 +354,22 @@ describe("private-file ACL worker lifecycle", () => {
 });
 
 describe("child-process ACL worker spawn", () => {
-  test("wires the protocol pipes to a real child and settles exit", async () => {
-    // Given a child that answers each stdin line on stdout, like the
-    // PowerShell worker loop
+  test("announces on stdout with stdin ignored and settles exit", async () => {
+    // Given a child that announces a port on stdout and reports stdin EOF,
+    // like the PowerShell worker announcing its loopback listener
     const script =
-      "let buffer='';process.stdin.on('data',(chunk)=>{buffer+=chunk;let i;while((i=buffer.indexOf('\\n'))>=0){const line=buffer.slice(0,i);buffer=buffer.slice(i+1);process.stdout.write('ack:'+line+'\\n');}});";
+      "process.stdout.write('49152\\n');process.stdin.resume();process.stdin.on('end',()=>process.stdout.write('stdin-eof\\n'));";
     const child = childProcessPrivateFileAccessSpawn([process.execPath, "-e", script], { env: process.env });
     try {
-      // When a request line is written and flushed
-      await child.stdin.write("ping\n");
-      await child.stdin.flush();
-
-      // Then the response arrives on the stdout pipe
       const reader = child.stdout.getReader();
       const decoder = new TextDecoder();
       let received = "";
-      while (!received.includes("\n")) {
+      while (!received.includes("stdin-eof")) {
         const next = await reader.read();
         if (next.done || next.value === undefined) break;
         received += decoder.decode(next.value, { stream: true });
       }
-      expect(received).toBe("ack:ping\n");
+      expect(received).toBe("49152\nstdin-eof\n");
       expect(child.exitCode).toBeNull();
     } finally {
       child.kill();
