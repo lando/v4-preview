@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { mergeValuesWithOrigins } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
-import { type ProjectHostInventoryInput, inventoryProjectHostAccess } from "../src/project-host-inventory.ts";
+import {
+  type ProjectHostInventoryInput,
+  inspectOfflineProjectHostAccess,
+  inventoryProjectHostAccess,
+} from "../src/project-host-inventory.ts";
 import { authoredDocumentFrom } from "../src/provenance.ts";
 
 const authored = (
@@ -35,6 +39,68 @@ const observation = (path: readonly (number | string)[], source: string | null) 
   ] as const;
 
 describe("project host inventory", () => {
+  test.each([
+    ["cmd with malformed vars", {}, { service: ":host", cmd: "echo ok", vars: "bad" }, true],
+    [
+      "cmd with inherited host target",
+      { service: ":host", env: "bad" },
+      { cmd: ["echo", "ok"], vars: { invalid: [] } },
+      true,
+    ],
+    [
+      "host step with malformed env and sibling command",
+      {},
+      { service: "web", cmds: [{ cmd: "echo ok", service: ":host", env: "bad" }, { cmd: 42 }] },
+      true,
+    ],
+    [
+      "shell variable with malformed env and sibling variable",
+      {},
+      { service: "web", vars: { capture: { sh: "echo ok", service: ":host", env: "bad" }, invalid: [] } },
+      true,
+    ],
+    ["disabled host task", {}, { disabled: true, service: ":host", cmd: "echo ok", vars: "bad" }, false],
+    ["host selector without a valid command", {}, { service: ":host", cmd: 42 }, false],
+    ["invalid task selector", { service: ":host" }, { service: false, cmd: "echo ok", env: "bad" }, false],
+    [
+      "invalid step selector",
+      { service: ":host" },
+      { cmds: [{ cmd: "echo ok", service: null, env: "bad" }] },
+      false,
+    ],
+    [
+      "explicit container step",
+      { service: ":host", env: "bad" },
+      { cmds: [{ cmd: "echo ok", service: "web" }], vars: "bad" },
+      false,
+    ],
+    [
+      "illegal shell variable in defaults",
+      { vars: { capture: { sh: "echo ok", service: ":host" } } },
+      { cmd: "echo ok", service: "web" },
+      false,
+    ],
+  ] as const)(
+    "keeps offline host evidence separate from dispatch: %s",
+    (_, defaults, deploy, reachesHost) => {
+      const inspection = inspectOfflineProjectHostAccess({
+        identity: "fixture-snapshot",
+        document: authored({
+          toolingDefaults: defaults,
+          tooling: { deploy },
+          events: { "post-start": [{ task: "deploy" }] },
+        }),
+        layers: [],
+        scripts: [],
+        outsideFiles: new Map(),
+        unavailable: [],
+      });
+      expect(inspection.opaquePaths).toContainEqual(["tooling", "deploy"]);
+      expect(inspection.unconfirmedGrants).toEqual(reachesHost ? [] : [["tooling", "deploy"]]);
+      expect(inspection.items.filter(({ kind }) => kind === "event-command")).toEqual([]);
+    },
+  );
+
   test("finds project host commands, inherited selectors and deferred events without exposing payloads", () => {
     const sentinel = "fixture-payload";
     const items = inspect({

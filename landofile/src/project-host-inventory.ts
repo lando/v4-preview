@@ -162,20 +162,36 @@ type Report = (
   status?: ProjectHostItem["status"],
 ) => void;
 
-const toolingItems = ({ defaultsValid, tooling }: ReturnType<typeof projectHostCode>, report: Report) => {
-  if (!defaultsValid) report("unavailable-authority", ["toolingDefaults"], [], "unresolved");
+interface OfflineAuthorityFacts {
+  readonly opaquePaths: ValidationIssuePath[];
+  readonly unconfirmedGrants: ValidationIssuePath[];
+}
+
+const toolingItems = (
+  { defaultsValid, tooling }: ReturnType<typeof projectHostCode>,
+  report: Report,
+  offline?: OfflineAuthorityFacts,
+) => {
+  if (!defaultsValid) {
+    report("unavailable-authority", ["toolingDefaults"], [], "unresolved");
+    offline?.opaquePaths.push(["toolingDefaults"]);
+  }
   for (const { name, entry, own, task } of tooling) {
     const path = ["tooling", name];
     if (own === undefined || task === undefined) {
       report("unavailable-authority", path, [], "unresolved");
+      offline?.opaquePaths.push(path);
       continue;
     }
     const sites = toolingHostSites(task);
-    if (
-      sites.some(({ reach }) => reach === "unresolved") ||
-      (task.disabled !== true && Result.isFailure(inspectToolingTask(name, task)))
-    ) {
+    const dynamic = sites.some(({ reach }) => reach === "unresolved");
+    const invalid =
+      (!dynamic || offline !== undefined) &&
+      task.disabled !== true &&
+      Result.isFailure(inspectToolingTask(name, task));
+    if (dynamic || invalid) {
       report("unavailable-authority", path, [], "unresolved");
+      if (invalid) offline?.opaquePaths.push(path);
       continue;
     }
     const inherited = own.service === undefined ? ["toolingDefaults", "service"] : [...path, "service"];
@@ -204,14 +220,20 @@ const eventStepSites = (
 const eventItems = (
   declared: unknown,
   { events, targets }: ReturnType<typeof projectHostCode>,
-  report: Report,
+  reporting: { readonly report: Report; readonly offline?: OfflineAuthorityFacts | undefined },
 ) => {
+  const { report, offline } = reporting;
   for (const [name, event] of entries(declared))
-    if (!Array.isArray(event)) report("unavailable-authority", ["events", name], [], "unresolved");
+    if (!Array.isArray(event)) {
+      report("unavailable-authority", ["events", name], [], "unresolved");
+      offline?.opaquePaths.push(["events", name]);
+    }
   for (const { event, index, step } of events) {
     const path = ["events", event, index];
     if (step === undefined) {
       report("unavailable-authority", path, [], "unresolved");
+      offline?.opaquePaths.push(path);
+      offline?.unconfirmedGrants.push(path);
       continue;
     }
     if (typeof step === "string") continue;
@@ -447,7 +469,10 @@ const exposureItems = (
 };
 
 /** Classify supplied facts only. Paths and provenance are reported without authored payloads. */
-export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput): ProjectHostInventory => {
+const collectProjectHostAccess = (
+  input: ProjectHostInventoryInput,
+  offline?: OfflineAuthorityFacts,
+): ProjectHostInventory => {
   const { document, identity } = input;
   const evidence = identity !== "" && identity === input.evidence?.identity ? input.evidence : undefined;
   const gaps: ProjectHostInventory["gaps"][number][] = [];
@@ -476,16 +501,25 @@ export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput): Pr
     });
   };
   for (const field of ["tooling", "events", "services", "router", "agent"] as const) {
-    if (document.value[field] !== undefined && !isPlainRecord(document.value[field]))
+    if (document.value[field] !== undefined && !isPlainRecord(document.value[field])) {
       report("unavailable-authority", [field], [], "unresolved");
+      if (field === "tooling" || field === "events") offline?.opaquePaths.push([field]);
+    }
   }
   const hostCode = projectHostCode(
     document.value,
     input.scripts.map(({ path }) => path),
     input.outsideFiles,
+    offline === undefined
+      ? undefined
+      : {
+          onUndecodableTask: (name, reachesHost) => {
+            if (!reachesHost) offline.unconfirmedGrants.push(["tooling", name]);
+          },
+        },
   );
-  toolingItems(hostCode, report);
-  eventItems(document.value.events, hostCode, report);
+  toolingItems(hostCode, report, offline);
+  eventItems(document.value.events, hostCode, { report, offline });
   serviceItems(document.value, report, usable);
   exposureItems(document.value, report, usable?.agentForwarding);
   const agent = record(document.value.agent);
@@ -526,4 +560,13 @@ export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput): Pr
     items.push({ ...authoredLocation(path, source), kind: "unavailable-authority", status: "unresolved" });
   if (items.some(({ status }) => status === "unresolved")) gaps.push("unresolved-authority");
   return { identity, completeness: gaps.length === 0 ? "complete" : "incomplete", gaps, items };
+};
+
+export const inventoryProjectHostAccess = (input: ProjectHostInventoryInput) =>
+  collectProjectHostAccess(input);
+
+/** Keep comparison facts separate from the inventory's serialized shape. */
+export const inspectOfflineProjectHostAccess = (input: ProjectHostInventoryInput) => {
+  const facts: OfflineAuthorityFacts = { opaquePaths: [], unconfirmedGrants: [] };
+  return { items: collectProjectHostAccess(input, facts).items, ...facts };
 };

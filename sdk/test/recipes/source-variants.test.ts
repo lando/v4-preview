@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { encodeLandofileSourceValue, override } from "@lando/sdk/landofile";
+import { encodeLandofileSourceValue, override, reset } from "@lando/sdk/landofile";
 import {
   compileRecipeSource,
   renderCompiledRecipeSnapshot,
@@ -126,6 +126,28 @@ test("preserves key order when a variant replaces an object with reordered keys"
       ),
     ).toBe(JSON.stringify({ "x-value": enabled ? after : before }));
   }
+});
+
+const buildArgs = (args: unknown) => ({ services: { web: { build: { args } } } });
+
+test.each([
+  ["overrides", override(["A={{ recipe.value }}"]), buildArgs({ A: "{{ recipe.value }}" })],
+  ["clears", [], buildArgs([])],
+  ["resets", reset(), { services: { web: { build: {} } } }],
+] as const)("drops malformed build arguments when a selected variant %s the list", (_, args, expected) => {
+  const fragment = encodeLandofileSourceValue({
+    ...buildArgs(["BROKEN"]),
+    variants: [{ config: buildArgs(args) }],
+  });
+  expect(Result.getOrThrow(selectRecipeVariants(fragment, { value: "resolved" }))).toEqual(expected);
+});
+
+test("rejects a malformed build argument that survives an ordinary variant merge", () => {
+  const fragment = encodeLandofileSourceValue({
+    ...buildArgs(["BROKEN"]),
+    variants: [{ config: buildArgs(["A=1"]) }],
+  });
+  expect(Result.isFailure(selectRecipeVariants(fragment, {}))).toBe(true);
 });
 
 test("renders overlapping nested conditions in every combination", () => {

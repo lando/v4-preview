@@ -38,6 +38,7 @@ import {
   finishLoadStage,
 } from "../load-failures.ts";
 import { loadVersionConstraints } from "../load-version-constraints.ts";
+import { normalizeAssignmentDocument, recordInvalidAssignments } from "../normalize-environment-sites.ts";
 import {
   type AuthoredDocument,
   type LandofileProvenance,
@@ -109,7 +110,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
     value: composed !== undefined && isPlainRecord(composed.document) ? composed.document : document.value,
     provenance: document.provenance,
   };
-  const materialized = yield* materializeLandofileLayer(file, composedDocument, {
+  const materialized = yield* materializeLandofileLayer(file, normalizeAssignmentDocument(composedDocument), {
     ...scope,
     siteFilter: (site) => site.path[0] !== "lando",
   });
@@ -207,6 +208,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
       versionConstraints: constraints,
     },
   };
+  recordInvalidAssignments(assembled, recorder);
   context.onAssembled?.(assembled);
   const effectiveOrigins = assembled.provenance.origins;
   const effectiveSites = survivingSites(effectiveOrigins, scope.pendingSites ?? []);

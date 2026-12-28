@@ -27,6 +27,7 @@ import {
 } from "./load-expression.ts";
 import type { LandofileLoadPolicy } from "./load-expression-file.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
+import { checkInvalidAssignments, normalizeAssignmentDocument } from "./normalize-environment-sites.ts";
 import { parseLandofile, withLandofileParseLayer } from "./parser.ts";
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { prepareOverlay } from "./pipeline/prepare.ts";
@@ -151,6 +152,7 @@ export const loadFragment = Effect.fnUntraced(function* (
     policy: context.loadPolicy,
     pendingSites: context.loadScope.pendingSites,
     recorder: context.recorder,
+    deferUnkeyableAssignmentExpressions: true,
     environmentRecorder: context.loadScope.environmentRecorder,
   });
   const onRelaxedRead = context.onRelaxedRead;
@@ -177,7 +179,9 @@ export const loadFragment = Effect.fnUntraced(function* (
     scope: context.loadScope,
     ...(context.onRelaxedRead === undefined ? {} : { onRelaxedRead: context.onRelaxedRead }),
   });
-  const materialized = yield* materializeLandofileLayer(filePath, conditioned, context.loadScope);
+  const normalized = normalizeAssignmentDocument(conditioned);
+  yield* checkInvalidAssignments(normalized, context.recorder);
+  const materialized = yield* materializeLandofileLayer(filePath, normalized, context.loadScope);
   const effective = yield* assertToolingFragment(
     mergeLandofiles([materialized.value]),
     entry.source,
