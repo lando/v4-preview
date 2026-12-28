@@ -1,4 +1,4 @@
-// Run from machine.py's disposable SDK stage. The plugin resolves packages
+// Run from the disposable SDK stage. The plugin resolves packages
 // relative to its own files, so stage the actual renderer sources here too.
 import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -25,7 +25,7 @@ const { QuietTreeLedger } = await import(join(stage, "task-tree-quiet.ts"));
 const { TaskTreeViewModel } = await import(join(stage, "task-tree-tail.ts"));
 const { renderTreeFrame } = await import(join(stage, "task-tree-render.ts"));
 
-function observe(events: LandoEvent[]) {
+export function observe(events: LandoEvent[]) {
   const plain: string[] = [];
   const frames: string[][] = [];
   const wrapped: string[][][] = [];
@@ -72,4 +72,4 @@ const scenarios: LandoEvent[][] = [
     { ...close, succeeded: 1, failed: 0, durationMs: 5 },
   ],
 ];
-console.log(JSON.stringify(scenarios.map(observe)));
+if (import.meta.main) console.log(JSON.stringify(scenarios.map(observe)));

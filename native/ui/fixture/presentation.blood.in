@@ -1,0 +1,57 @@
+namespace lando
+
+// The only input to the planner is a built-in recipe. No project discovery,
+// executor, terminal probes or interactive callbacks are linked here.
+priv fn preview(inv: Invocation, events: bool, columns: u64) -> Vec<ui.Write>
+    fails { app.Issue, app.SelectionError, ui.TaskError, std.json.Bad, ui.YamlError } {
+    let config = app.recipe("node-postgres", "demo", "example.invalid")?
+    let plan = app.plan(config, app.builtins())?
+    let ids = app.select(plan, .Start, ["web"])?
+    if ids != ["database", "web"] { fail ui.TaskError.InvalidEvent }
+
+    let writes: Vec<ui.Write> = []
+    let result = std.json.Value.parse(std.json.encode(ids))?
+    let doc = ui.Envelope { command: "fixture", outcome: .Success(result) }
+    let response = match inv.format {
+        "json" => ui.json_envelope(doc),
+        "ndjson" => ui.result_frame(doc),
+        "yaml" => ui.yaml_envelope(doc)?,
+        _ => "null",
+    }
+    let human = inv.format == "text" || inv.format == "table"
+    let renderer = inv.policy.renderer
+    if events && human && !inv.has_jq && inv.fields.is_empty() && (renderer == "lando" || renderer == "plain") {
+        let specs: Vec<ui.TaskSpec> = []
+        for id in ids { specs.push(ui.TaskSpec { id: id.clone(), label: id.clone() }) }
+        let width = if renderer == "lando" { columns } else { 0 }
+        let view = ui.task_view(width, 24)
+        let out = view.update(.Open { label: "Preview", children: specs }, 0)?
+        out.push(view.update(.Start { index: 0, label: ids[0].clone() }, 0)?)
+        out.push(view.update(.Detail { index: 0, channel: .Stdout, line: "50%" }, 0)?)
+        let painted = !view.is_plain()
+        out.push(view.release_cursor())
+        if !view.is_plain() || !view.release_cursor().is_empty() { fail ui.TaskError.InvalidEvent }
+        writes.push(.Text { channel: .Stderr, text: out })
+        // A test observation only. Never print this panel in the actual CLI.
+        if painted && inv.policy.interactive {
+            let prompt = ui.SelectPrompt { message: "Service", matches: ids.len(), total: ids.len() }
+            response = std.json.encode(ui.select_panel(prompt, width, 24))
+        }
+    }
+    writes.push(ui.line(.Stdout, response))
+    writes
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 3 || (args[0] != "events" && args[0] != "control") { return 2 }
+    let columns: u64 = match args[1] {
+        "wide" => 80, "no-input" => 80, "tiny" => 15, "pipe" => 0, _ => return 2,
+    }
+    let tty = columns > 0
+    let inv = parse(args.slice(2, args.len()), ui.Host { stdin_tty: tty && args[1] != "no-input", stderr_tty: tty })
+    if !inv.error.is_empty() || inv.command != "fixture" { return 2 }
+    let writes = try { preview(inv, args[0] == "events", columns)? } catch { _ => return 3 }
+    let terminal = ui.committer()
+    terminal.commit(writes, 0)
+}
