@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 export class LandoInUseError extends Schema.TaggedError<LandoInUseError>()("LandoInUseError", {
   message: Schema.String,
-  remediation: Schema.String,
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   reason: Schema.Literals(["command-running", "uninstall-running", "unavailable"]),
 }) {}
 
