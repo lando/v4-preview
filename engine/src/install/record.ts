@@ -36,7 +36,7 @@ export type InstallRecord = typeof InstallRecord.Type;
 export class InstallRecordError extends Schema.TaggedError<InstallRecordError>()("InstallRecordError", {
   reason: Schema.Literals(["invalid-json", "schema", "unsupported-version", "not-regular-file", "io"]),
   file: Schema.String,
-  detail: Schema.String,
+  message: Schema.String,
   cause: Schema.optional(Schema.Unknown),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
 }) {}
@@ -44,9 +44,9 @@ export class InstallRecordError extends Schema.TaggedError<InstallRecordError>()
 const recordError = ({
   reason,
   file,
-  detail,
+  message,
   cause,
-}: Pick<InstallRecordError, "reason" | "file" | "detail" | "cause">): InstallRecordError => {
+}: Pick<InstallRecordError, "reason" | "file" | "message" | "cause">): InstallRecordError => {
   const remediation = (() => {
     switch (reason) {
       case "io":
@@ -59,7 +59,7 @@ const recordError = ({
         return `Close other Lando commands. Restore a trusted backup of the install record at ${file} that matches the existing Lando executable, or move the unreadable record aside and run a verified release binary with \`meta:install --dir <empty-directory>\`. Leave the existing executable untouched.`;
     }
   })();
-  return new InstallRecordError({ reason, file, detail, cause, remediation });
+  return new InstallRecordError({ reason, file, message, cause, remediation });
 };
 
 export const decodeInstallRecord = Effect.fnUntraced(function* (
@@ -68,14 +68,14 @@ export const decodeInstallRecord = Effect.fnUntraced(function* (
 ): Effect.fn.Return<InstallRecord, InstallRecordError> {
   const value: unknown = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(json).pipe(
     mapFailures(() =>
-      recordError({ reason: "invalid-json", file, detail: "Install record is not valid JSON." }),
+      recordError({ reason: "invalid-json", file, message: "Install record is not valid JSON." }),
     ),
   );
   if (typeof value === "object" && value !== null && "version" in value && value.version !== 1) {
     return yield* recordError({
       reason: "unsupported-version",
       file,
-      detail: "Only install record version 1 is supported.",
+      message: "Only install record version 1 is supported.",
     });
   }
   return yield* Schema.decodeUnknownEffect(InstallRecord)(value, { onExcessProperty: "error" }).pipe(
@@ -83,7 +83,7 @@ export const decodeInstallRecord = Effect.fnUntraced(function* (
       recordError({
         reason: "schema",
         file,
-        detail: "Install record does not match the version 1 schema.",
+        message: "Install record does not match the version 1 schema.",
       }),
     ),
   );
@@ -98,7 +98,7 @@ export const readInstallRecord = (file: string) =>
         throw recordError({
           reason: "not-regular-file",
           file,
-          detail: "Install record must be a regular file.",
+          message: "Install record must be a regular file.",
         });
       }
       return readFileSync(file, "utf8");
@@ -106,7 +106,7 @@ export const readInstallRecord = (file: string) =>
     catch: (cause) =>
       cause instanceof InstallRecordError
         ? cause
-        : recordError({ reason: "io", file, detail: "Cannot read install record.", cause }),
+        : recordError({ reason: "io", file, message: "Cannot read install record.", cause }),
   }).pipe(
     Effect.catch((cause) =>
       isErrnoCode(cause.cause, "ENOENT") ? Effect.succeed(undefined) : Effect.fail(cause),
@@ -119,7 +119,7 @@ export const readInstallRecord = (file: string) =>
 export const writeInstallRecord = (file: string, record: InstallRecord) =>
   Effect.tryPromise({
     try: () => writeFileAtomicViaRename(file, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 }),
-    catch: (cause) => recordError({ reason: "io", file, detail: "Cannot rewrite install record.", cause }),
+    catch: (cause) => recordError({ reason: "io", file, message: "Cannot rewrite install record.", cause }),
   }).pipe(Effect.uninterruptible);
 
 export const restoreInstallRecord = (file: string, record: InstallRecord | undefined) =>
@@ -134,7 +134,8 @@ export const restoreInstallRecord = (file: string, record: InstallRecord | undef
           }
           await syncDirectory(dirname(file));
         },
-        catch: (cause) => recordError({ reason: "io", file, detail: "Cannot remove install record.", cause }),
+        catch: (cause) =>
+          recordError({ reason: "io", file, message: "Cannot remove install record.", cause }),
       })
     : writeInstallRecord(file, record);
 
@@ -151,7 +152,7 @@ export const recordInstallShellProfile = (
   FileSystem.pipe(
     Effect.flatMap((fs) => fs.exists(file)),
     mapFailures((cause) =>
-      recordError({ reason: "io", file, detail: "Cannot inspect install record.", cause }),
+      recordError({ reason: "io", file, message: "Cannot inspect install record.", cause }),
     ),
     Effect.flatMap((exists) => (exists ? lockedRecordShellProfile(file, profile) : Effect.succeed(false))),
   );
@@ -184,7 +185,7 @@ const lockedRecordShellProfile = (file: string, profile: InstallRecord["data"]["
     mapFailures((cause: InstallRecordError | StateStoreError) =>
       cause instanceof InstallRecordError
         ? cause
-        : recordError({ reason: "io", file, detail: "Cannot lock install record.", cause }),
+        : recordError({ reason: "io", file, message: "Cannot lock install record.", cause }),
     ),
   );
 

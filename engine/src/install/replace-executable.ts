@@ -229,7 +229,7 @@ export const replaceExecutable = (location: ReplacementLocation, intent: Replace
       cause instanceof InstallRecordError
         ? new UpdatePermissionError({
             path: cause.file,
-            message: cause.detail,
+            message: cause.message,
             remediation: cause.remediation,
             cause,
           })

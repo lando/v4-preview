@@ -140,7 +140,7 @@ export const inspectOwnedExecutable = ({
 }: Omit<ExecutableLocation, "destination"> & { readonly destination?: string }) => {
   const decoded = Effect.runSync(Effect.result(readInstallRecord(recordFile)));
   if (Result.isFailure(decoded)) {
-    return Result.fail(installOwnershipError(recordFile, "record-invalid", decoded.failure.detail));
+    return Result.fail(installOwnershipError(recordFile, "record-invalid", decoded.failure.message));
   }
   const record = decoded.success;
   if (record === undefined)

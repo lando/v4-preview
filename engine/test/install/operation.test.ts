@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { landoExecutableName } from "@lando/paths/executable";
 import { Effect } from "effect";
 import { install } from "../../src/install/operation";
@@ -65,3 +65,22 @@ test.skipIf(process.platform === "win32").each(["data/bin", "alias/bin", "data-t
     expect(await Bun.file(path).exists()).toBe(true);
   },
 );
+
+test("refuses a directory that would break the PATH list", async () => {
+  await using f = await fixture();
+  const directory = `tools${delimiter}more`;
+  await expect(f.install(directory)).rejects.toMatchObject({ _tag: "PathEnvironmentError" });
+  expect(await Bun.file(join(f.root, directory, executableName)).exists()).toBe(false);
+});
+
+test("says what is wrong with an unreadable install record", async () => {
+  await using f = await fixture();
+  const record = join(f.roots.data, "install", "record.json");
+  await mkdir(dirname(record), { recursive: true });
+  await writeFile(record, "{");
+  await expect(f.install()).rejects.toMatchObject({
+    _tag: "UpdatePermissionError",
+    path: record,
+    message: "Install record is not valid JSON.",
+  });
+});
