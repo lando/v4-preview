@@ -27,7 +27,19 @@ cosign verify-blob \
   install.sh
 ```
 
-Replace `install.sh` with `install.ps1` in all three commands to verify the Windows script. In PowerShell, use `curl.exe` for the downloads. `cosign verify-blob` prints `Verified OK` when the bundle matches the script and the release workflow signed it. If verification fails, don't run the script. Download both files again from the release and try again.
+On Windows, verify `install.ps1` in PowerShell. Use `curl.exe`, because `curl` alone is an alias for another command in Windows PowerShell 5.1, and continue lines with a backtick:
+
+```powershell
+curl.exe -fsSLO https://github.com/lando/v4-preview/releases/download/<tag>/install.ps1
+curl.exe -fsSLO https://github.com/lando/v4-preview/releases/download/<tag>/install.ps1.sigstore.json
+cosign verify-blob `
+  --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' `
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' `
+  --bundle install.ps1.sigstore.json `
+  install.ps1
+```
+
+`cosign verify-blob` prints `Verified OK` when the bundle matches the script and the release workflow signed it. If verification fails, don't run the script. Download both files again from the release and try again.
 
 Run the verified file, not a fresh download:
 
