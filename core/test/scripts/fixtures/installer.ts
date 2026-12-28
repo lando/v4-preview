@@ -106,8 +106,13 @@ export type InstallerFixture = {
   readonly leftovers: () => Promise<readonly string[]>;
 };
 
-export const runBootstrap = async (cmd: string[], fixture: InstallerFixture, env: NodeJS.ProcessEnv) => {
-  const deadline = AbortSignal.timeout(15_000);
+export const runBootstrap = async (
+  cmd: string[],
+  fixture: InstallerFixture,
+  env: NodeJS.ProcessEnv,
+  timeout = 15_000,
+) => {
+  const deadline = AbortSignal.timeout(timeout);
   const proc = Bun.spawn(cmd, {
     cwd: fixture.workspace,
     env: { ...fixture.env, ...env },
@@ -137,6 +142,7 @@ export const runPowerShell = (
   fixture: InstallerFixture,
   env: NodeJS.ProcessEnv,
   shell = "powershell.exe",
+  timeout?: number,
 ) =>
   runBootstrap(
     [
@@ -150,4 +156,5 @@ export const runPowerShell = (
     ],
     fixture,
     { ...env, FIXTURE_INSTALLER: fixture.windows },
+    timeout,
   );
