@@ -332,8 +332,9 @@ const runCompiledCli = async (
   const saveHeldApprovals = async () => {
     if (heldProjectApprovals.entries.length === 0) return;
     const { saveRoutedProjectApprovals } = await import("./project-typescript-approval.ts");
+    const { withUserDataInUse } = await import("./command-in-use");
     const saved = await Effect.runPromiseExit(
-      saveRoutedProjectApprovals(heldProjectApprovals, context),
+      withUserDataInUse(saveRoutedProjectApprovals(heldProjectApprovals, context), context),
       signal === undefined ? undefined : { signal },
     );
     if (saved._tag === "Failure") throw saved.cause;

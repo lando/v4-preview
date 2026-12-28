@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+export class LandoInUseError extends Schema.TaggedError<LandoInUseError>()("LandoInUseError", {
+  message: Schema.String,
+  remediation: Schema.String,
+  reason: Schema.Literals(["command-running", "uninstall-running", "unavailable"]),
+}) {}
+
 /** A command's requested process data stream cannot be used or could not be read. */
 export class CommandStdioError extends Schema.TaggedError<CommandStdioError>()("CommandStdioError", {
   message: Schema.String,

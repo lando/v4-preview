@@ -144,8 +144,10 @@ describe("record-backed uninstall", () => {
             } else if (scenario === "owned" || scenario === "missing") {
               expect(existsSync(binary)).toBe(false);
               expect(existsSync(record)).toBe(false);
-              if (scenario === "owned")
-                expect(removals).toEqual(purge ? [binary, record, roots.userDataRoot] : [binary, record]);
+              if (scenario === "owned") {
+                expect(removals).toEqual([binary, record]);
+                if (purge) expect(existsSync(roots.userDataRoot)).toBe(false);
+              }
               removals.length = 0;
               const repeated = await Effect.runPromise(
                 uninstall(
@@ -841,16 +843,19 @@ describe("uninstall purge with coinciding roots", () => {
     test(`keeps a user's own file in the data root's bin with ${layout}`, async () => {
       const roots = makeRoots();
       const tool = join(roots.userDataRoot, "bin", "my-own-tool");
+      const state = join(roots.userDataRoot, "owned-state");
       try {
         mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
         writeFileSync(tool, "mine");
+        writeFileSync(state, "purge me");
 
         const result = await Effect.runPromise(
           uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
         );
 
         expect(readFileSync(tool, "utf8")).toBe("mine");
-        expect(result.steps.find((step) => step.id === "user-data-root")?.outcome).toBe("manual");
+        expect(existsSync(state)).toBe(false);
+        expect(result.steps.find((step) => step.id === "user-data-root")?.outcome).toBe("completed");
       } finally {
         rmSync(roots.root, { recursive: true, force: true });
       }
@@ -1156,7 +1161,7 @@ describe("uninstall shellenv profile strip", () => {
       expect(readFileSync(legacy, "utf8")).toBe("legacy executable");
       expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
         status: "owned",
-        outcome: "manual",
+        outcome: "completed",
       });
       expect(result.steps.filter((step) => step.outcome === "completed").at(-1)?.id).toBe("install-record");
     } finally {

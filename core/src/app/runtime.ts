@@ -1,10 +1,13 @@
 import type { ResolvedAppTarget } from "@lando/engine/landofile/app-resolution";
 import { provideRuntime, runtimeServiceContext } from "@lando/engine/runtime/observability";
+import { bootstrapError, runtimeConfigInputs } from "@lando/engine/runtime/runtime-options";
 import { acquireScratchAppWithPlan, scratchProjectRoot } from "@lando/engine/scratch-app/service";
+import { resolveLandoRoots } from "@lando/paths";
 import type { App, AppSelector, LandoRuntime, ScratchAcquireError } from "@lando/sdk/app";
 import {
   AppResolveError,
   type ConfigError,
+  type LandoInUseError,
   LandoRuntimeBootstrapError,
   ScratchAppError,
 } from "@lando/sdk/errors";
@@ -75,6 +78,16 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
     });
   }
 
+  if (bootstrap !== "none") {
+    const root = yield* Effect.try({
+      try: () =>
+        resolveLandoRoots(runtimeConfigInputs(runtimeOptions, process.env), ["userDataRoot"]).userDataRoot,
+      catch: (cause) => bootstrapError("Could not resolve Lando's data directory.", cause),
+    });
+    const { holdLandoRuntimeInUse } = yield* Effect.promise(() => import("@lando/state-store/in-use-lock"));
+    yield* holdLandoRuntimeInUse(root);
+  }
+
   if (bootstrap === "scratch") {
     const context = runtimeServiceContext(
       yield* Layer.build(makeLandoRuntime({ ...runtimeOptions, bootstrap })),
@@ -128,7 +141,7 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
 
 type OpenRuntime<Level extends BootstrapLevel> = Effect.Effect<
   LandoRuntime<Exclude<GuaranteedBootstrapServices<Level>, Scope.Scope | Tracer.ParentSpan>>,
-  ConfigError | LandoRuntimeBootstrapError | ScratchAcquireError,
+  ConfigError | LandoInUseError | LandoRuntimeBootstrapError | ScratchAcquireError,
   Scope.Scope
 >;
 

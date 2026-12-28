@@ -68,17 +68,25 @@ export const removeUninstallExecutable = (
       Effect.gen(function* () {
         const current = inspectOwnedExecutable({ recordFile, platform, destination: step.target });
         if (Result.isFailure(current)) return installedBinaryStep(recordFile, step.target);
-        yield* Effect.tryPromise({
-          try: () => {
+        const detail = yield* Effect.tryPromise({
+          try: async () => {
             const stat = lstatSync(step.target, { throwIfNoEntry: false });
             if (stat === undefined || !sameExecutableFile(stat, current.success.stat)) {
               throw new Error(`The executable at ${step.target} changed during uninstall.`);
             }
-            return removeInstallFile(step.target);
+            if (platform === "win32") {
+              const running = lstatSync(process.execPath, { throwIfNoEntry: false });
+              if (running !== undefined && sameExecutableFile(running, stat)) {
+                const { removeRunningWindowsExecutable } = await import("../install/windows-self-uninstall");
+                return removeRunningWindowsExecutable(step.target);
+              }
+            }
+            await removeInstallFile(step.target);
+            return undefined;
           },
           catch: (cause) => cause,
         });
-        return step;
+        return detail === undefined ? step : { ...step, detail };
       }),
     ),
   );

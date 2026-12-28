@@ -1,0 +1,120 @@
+import { rmdir, unlink } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { isPathWithin } from "@lando/paths";
+import { LandoInUseError, isErrnoCode } from "@lando/sdk/errors";
+import { Context, Effect, Scope } from "effect";
+import { acquireAdvisoryLockAt } from "./lock.ts";
+
+const SharedUseRoots = Context.Reference<ReadonlySet<string>>("@lando/state-store/SharedUseRoots", {
+  defaultValue: () => new Set(),
+});
+
+// The sentinel stores no command input or user data. POSIX mode and inode checks
+// still happen in the native primitive; Windows need not start an ACL worker.
+const lockOnlyAccess = {
+  enforce: () => Promise.resolve(),
+  verify: () => Promise.resolve(),
+};
+
+const sentinelPath = (root: string) => join(root, "in-use.lck");
+
+const commandInUse = () =>
+  new LandoInUseError({
+    reason: "command-running",
+    message: "Another Lando command is running.",
+    remediation:
+      "Look for a Lando command such as start or logs --follow, an open Lando shell, or an editor using Lando MCP. Stop it, then run lando uninstall again.",
+  });
+
+const uninstallInProgress = () =>
+  new LandoInUseError({
+    reason: "uninstall-running",
+    message: "Lando is being uninstalled.",
+    remediation: "Wait for uninstall to finish, then try again.",
+  });
+
+const lockUnavailable = () =>
+  new LandoInUseError({
+    reason: "unavailable",
+    message: "Lando could not lock its data directory for uninstall. Nothing was removed.",
+    remediation:
+      "Check that the data directory is writable and is on a filesystem that supports file locking.",
+  });
+
+const acquire = (sentinel: string, mode: "shared" | "exclusive") =>
+  acquireAdvisoryLockAt(sentinel, mode === "exclusive" ? "uninstall" : "command", {
+    mode,
+    timeoutMs: mode === "exclusive" ? 0 : 250,
+    privateFileAccess: lockOnlyAccess,
+    retiringParent: true,
+  });
+
+export const withLandoInUse = <A, E, R>(root: string, body: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(SharedUseRoots, (roots) =>
+    roots.has(root)
+      ? body
+      : Effect.scopedWith((scope) =>
+          Effect.provideService(holdShared(root), Scope.Scope, scope).pipe(
+            Effect.andThen(Effect.provideService(body, SharedUseRoots, new Set([...roots, root]))),
+          ),
+        ),
+  );
+
+const holdShared = (root: string) =>
+  acquire(sentinelPath(root), "shared").pipe(
+    Effect.catch((error) =>
+      error.lockFailure === "timeout" ? Effect.fail(uninstallInProgress()) : Effect.void,
+    ),
+  );
+
+export const holdLandoRuntimeInUse = holdShared;
+
+const retireRoot = async (root: string, sentinel: string, through: string | null): Promise<void> => {
+  if (process.platform === "win32") {
+    try {
+      await unlink(sentinel);
+    } catch (cause) {
+      if (isErrnoCode(cause, "EACCES") || isErrnoCode(cause, "EPERM") || isErrnoCode(cause, "EBUSY")) return; // Another opener denies delete-sharing, including between open and lock.
+      if (!isErrnoCode(cause, "ENOENT")) throw cause;
+    }
+  }
+  if (through === null) return;
+  let directory = root;
+  while (true) {
+    try {
+      await rmdir(directory);
+    } catch (cause) {
+      if (isErrnoCode(cause, "ENOTEMPTY") || isErrnoCode(cause, "ENOTDIR")) return;
+      if (!isErrnoCode(cause, "ENOENT")) throw cause;
+    }
+    const parent = dirname(directory);
+    if (parent === directory || !isPathWithin(through, parent)) return;
+    directory = parent;
+  }
+};
+
+export const holdExclusiveLandoUse = Effect.fnUntraced(function* (root: string) {
+  if ((yield* SharedUseRoots).has(root)) return yield* commandInUse();
+  const sentinel = sentinelPath(root);
+  let retireThrough: string | null | undefined;
+  // Registered before acquisition so it runs after the kernel handle closes.
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() =>
+      retireThrough === undefined ? Promise.resolve() : retireRoot(root, sentinel, retireThrough),
+    ),
+  );
+  yield* acquire(sentinel, "exclusive").pipe(
+    Effect.catch((error) => (error.lockFailure === "timeout" ? commandInUse() : lockUnavailable())),
+  );
+  return {
+    sentinel,
+    retireDataRoot: (through: string | null = root) => {
+      if (
+        retireThrough === undefined ||
+        (through !== null && (retireThrough === null || isPathWithin(through, retireThrough)))
+      ) {
+        retireThrough = through;
+      }
+    },
+  };
+});

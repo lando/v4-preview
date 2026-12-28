@@ -3,6 +3,7 @@ import { type ColdConfigSnapshot, normalizeHostPlatform } from "@lando/paths";
 import {
   type ConfigError,
   type HostChangeFailedError,
+  type LandoInUseError,
   type PrivilegeError,
   causeMessage,
 } from "@lando/sdk/errors";
@@ -17,9 +18,10 @@ import {
   UninstallStepResult,
 } from "@lando/sdk/schema";
 import { PrivilegeService, ProcessRunner } from "@lando/sdk/services";
+import { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
-import { type Context, Effect, Option, Result, Schema } from "effect";
+import { type Context, Effect, Option, Result, Schema, type Scope } from "effect";
 import { configRootFailure } from "../config/roots.ts";
 import { privilegePurpose } from "../host-changes/plan.ts";
 import {
@@ -247,7 +249,7 @@ const privilegedPurpose = (build: UninstallPlanBuild): string | undefined => {
   return summaries.length === 0 ? undefined : privilegePurpose(summaries);
 };
 
-export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
+const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
   options: UninstallOptions = {},
   coldConfig?: ColdConfigSnapshot,
 ): Effect.fn.Return<
@@ -262,13 +264,16 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | UninstallUnattributableRecordsError
   | UninstallRelocatedStorageError
   | PrivilegeError
-  | HostChangeFailedError,
-  PrivateFileAccessService
+  | HostChangeFailedError
+  | LandoInUseError,
+  PrivateFileAccessService | Scope.Scope
 > {
   const paths = yield* Effect.try({
     try: () => uninstallPaths(options, coldConfig),
     catch: configRootFailure,
   });
+  const dryRun = options.dryRun === true;
+  const lock = dryRun ? undefined : yield* holdExclusiveLandoUse(paths.roots.userDataRoot);
   const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
   const privilege = yield* Effect.serviceOption(PrivilegeService);
   const runner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
@@ -288,7 +293,6 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     ...(elevate === undefined ? {} : { elevate }),
     teardownHostProxySessions,
   };
-  const dryRun = options.dryRun === true;
   const yes = options.yes === true;
   const requestedMode: UninstallMode | undefined =
     options.purge === true ? "purge" : options.keepData === true ? "keep-data" : undefined;
@@ -351,13 +355,26 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
         if (purpose !== undefined && options.elevate === undefined && Option.isSome(privilege)) {
           sessionElevate = (yield* privilege.value.openSession(purpose)).elevate;
         }
-        return yield* Effect.promise(() =>
-          executeUninstall(resolvedOptions, mode, hostMaintenanceRegistry, sessionElevate, {
-            receipts,
-            receiptStore,
-            ...(runner === undefined ? {} : { runner }),
-            ...(planBuild === undefined ? {} : { planBuild }),
-          }),
+        let pending: Promise<UninstallResult> | undefined;
+        return yield* Effect.promise(
+          (signal) =>
+            (pending = executeUninstall(resolvedOptions, mode, hostMaintenanceRegistry, sessionElevate, {
+              receipts,
+              receiptStore,
+              signal,
+              ...(lock === undefined ? {} : { lock }),
+              ...(runner === undefined ? {} : { runner }),
+              ...(planBuild === undefined ? {} : { planBuild }),
+            })),
+        ).pipe(
+          Effect.ensuring(
+            Effect.promise(async () => {
+              await pending?.then(
+                () => undefined,
+                () => undefined,
+              );
+            }),
+          ),
         );
       }),
     );
@@ -401,3 +418,6 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     throw cause;
   }
 });
+
+export const uninstall = (options?: UninstallOptions, coldConfig?: ColdConfigSnapshot) =>
+  Effect.scoped(runUninstall(options, coldConfig));

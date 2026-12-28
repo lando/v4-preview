@@ -29,6 +29,8 @@ const resolvePath = async (path: string): Promise<string | undefined> => {
 export interface ResolvedProtectedPath {
   readonly path: string;
   readonly canonical: string;
+  /** An entry kept by name, even when it is a dangling symlink. */
+  readonly literal?: true;
 }
 
 export type PurgeProtection =
@@ -58,6 +60,8 @@ export const removeExcept = async (
     throw unresolved(`Could not resolve "${target}".`, `Make "${target}" accessible, then rerun uninstall.`);
   });
   if (stats === undefined) return [];
+  const exact = holes.find((hole) => hole.literal === true && hole.path === target);
+  if (exact !== undefined) return [exact.path];
   if (stats.isSymbolicLink()) {
     const canonical = await resolvePath(target);
     if (canonical === undefined) {
@@ -75,7 +79,10 @@ export const removeExcept = async (
   if (covering !== undefined) return [covering.path];
   // A symlink child can point at a hole outside this directory. `rm -rf` would unlink that
   // alias without resolving it, and the next protection read would then treat the hole as absent.
-  if (!stats.isDirectory() || holes.length === 0) {
+  if (
+    !stats.isDirectory() ||
+    holes.every((hole) => hole.literal === true && !isPathWithin(canonical, hole.canonical))
+  ) {
     await rm(target, { recursive: true, force: true });
     return [];
   }

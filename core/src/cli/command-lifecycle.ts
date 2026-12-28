@@ -10,6 +10,7 @@ import {
   resolveCommandCompletion,
   structuralRedaction,
 } from "@lando/sdk/command-result";
+import type { LandoInUseError } from "@lando/sdk/errors";
 import { CliCommandErrorEvent, CliCommandInitEvent, CliCommandRunEvent } from "@lando/sdk/events";
 import type { CommandCompletion } from "@lando/sdk/schema";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
@@ -17,6 +18,7 @@ import { EventService, type LandoEvent, Logger, OnlineAcquisition } from "@lando
 import { Cause, Clock, Context, DateTime, Effect, Exit, Option, Schema } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BUILT_IN_COMMAND_META_BY_ID } from "./built-in-command-meta";
+import { withCommandInUse } from "./command-in-use";
 import {
   summarizeInvocationArgv,
   summarizeInvocationFlags,
@@ -152,10 +154,12 @@ const publishRedacted = Effect.fnUntraced(
   ),
 );
 
+type LifecycleExit<A, E> = Exit.Exit<CompletedCommandResult<A>, E | LandoInUseError>;
+
 export const runCommandLifecycle: <A, E, R>(
   command: Effect.Effect<A, E, R>,
   options: CommandLifecycleOptions<A>,
-) => Effect.Effect<Exit.Exit<CompletedCommandResult<A>, E>, never, R | RedactionService> = Effect.fnUntraced(
+) => Effect.Effect<LifecycleExit<A, E>, never, R | RedactionService> = Effect.fnUntraced(
   function* <A, E, R>(command: Effect.Effect<A, E, R>, options: CommandLifecycleOptions<A>) {
     const startedAt = yield* Clock.currentTimeMillis;
     const invocationId = options.invocation.invocationId ?? newInvocationId();
@@ -250,4 +254,8 @@ export const runCommandLifecycle: <A, E, R>(
       ),
     ),
   withCommandEventService,
+  (body, _command, options) =>
+    withCommandInUse(options.invocation.commandId, body).pipe(
+      Effect.catch((error) => Effect.succeed(Exit.fail(error))),
+    ),
 );
