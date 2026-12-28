@@ -180,3 +180,37 @@ pub fn inferNode(facts: NodeFacts) -> NodeSelection fails { Issue } {
     if chosen == 0 { fail unknownNode() }
     NodeSelection { typeId: "node", artifact: "node:$chosen", source: "package.json" }
 }
+
+// One shared package root. The observer validates the manifest before
+// projecting engines.node and must rule out manager and linker overrides.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct NodeProject {
+    pub facts: NodeFacts,
+    pub packageManagerAbsent: bool,
+    pub yarnRcAbsent: bool,
+}
+
+fn planNodeProject(config: Config, project: NodeProject) -> Plan fails { Issue } {
+    if !project.packageManagerAbsent || !project.yarnRcAbsent ||
+        project.facts.nvmrc.value.len() > 1048576 || project.facts.engine.value.len() > 1048576 {
+        fail unknownNode()
+    }
+    let found = false
+    for service in config.services {
+        if service.reference != "node" { continue }
+        if !service.image.is_empty() { fail unknownNode() }
+        found = true
+    }
+    if !found { fail unknownNode() }
+    let selected = inferNode(project.facts)?
+    let registry = builtins()
+    // Install only this root's inferred pin, keeping the bare listener policy.
+    for i in 0..registry.len() {
+        if registry[i].id != selected.typeId { continue }
+        registry[i].adapter = ""
+        registry[i].defaultImage = selected.artifact.clone()
+        return plan(config, registry)?
+    }
+    fail unknownNode()
+}

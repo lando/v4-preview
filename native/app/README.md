@@ -50,8 +50,9 @@ leftovers, stop selection and lifecycle execution are outside this API.
 ## Coverage
 
 `builtins()` lists 73 registry IDs. **72** have at least one tested static
-projection. Bare node requires project inference. Use a versioned Node ID
-when the version is known. The other conditional cases include
+projection without project observations. The 73rd, bare Node, requires
+explicit project observations. Use a versioned Node ID when the version is
+known. The other conditional cases include
 
 - Explicit images for lando, compose and minio. Compose accepts argv only.
 - Python 3.11 through 3.15 with appMount false. Other configurations need
@@ -109,6 +110,21 @@ resolution or registry override. Bare Node still refuses general planning.
 
 ```json
 {"nodeFacts":{"nvmrc":{"present":true,"value":"v24.2.1"},"engine":{"present":true,"value":">=22 <26"}}}
+```
+
+The linked `fromStrictWithNode(content, project)` resolves bare Node for a
+single shared root. Supply a `NodeProject` containing those same validated
+`facts`, with `packageManagerAbsent` and `yarnRcAbsent` both confirmed true.
+The observer must validate the manifest structure and enforce the 1 MiB
+limit per project file before extracting facts. Confirm the absence of
+`packageManager`, `devEngines.packageManager` and `.yarnrc.yml`.
+Unknown observations, custom package roots and image overrides on bare Node
+are outside this subset. The opaque result supports graph selection only.
+The linked diagnostic accepts this input and emits only the service count
+and status.
+
+```json
+{"yaml":"name: demo\nservices:\n  web:\n    type: node\n","nodeProject":{"packageManagerAbsent":true,"yarnRcAbsent":true,"facts":{"nvmrc":{"present":true,"value":"v24.1.2"},"engine":{"present":false,"value":""}}}}
 ```
 
 Supported pins include major, minor, exact, LTS codename, lts/* and LTS

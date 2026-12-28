@@ -1,5 +1,5 @@
 // Test and code generation only. Never plan a caller-supplied Landofile here.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Registry from "@lando/engine/plugins/registry";
@@ -55,11 +55,15 @@ export async function defaults(id) {
   return { name: "fixture", ...(doc.primary ? { primary: doc.primary } : {}), services };
 }
 
-export async function reference(config, includeMounts = false) {
+export async function reference(config, includeMounts = false, nodeFiles = {}) {
   const cwd = process.cwd();
   const root = mkdtempSync(join(tmpdir(), "lando-static-"));
   try {
     process.chdir(root);
+    // Synthetic inputs only, at fixed locations inside this fresh directory.
+    if (nodeFiles.nvmrc !== undefined) writeFileSync(".nvmrc", nodeFiles.nvmrc);
+    if (nodeFiles.engine !== undefined)
+      writeFileSync("package.json", JSON.stringify({ engines: { node: nodeFiles.engine } }));
     const services = Object.fromEntries(
       Object.entries(config.services).map(([key, s]) => [
         key,

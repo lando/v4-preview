@@ -24,6 +24,7 @@ struct Preview {
 @std.Json(deny_unknown_fields)
 struct StrictRequest {
     yaml: str,
+    nodeProject: Option<NodeProject> = .None,
 }
 
 @derive(Copy, std.Json)
@@ -66,7 +67,7 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
         }
         let strict = try std.json.decode<StrictRequest>(input)
         if strict is .Ok(request) {
-            let state = fromStrict(request.yaml)?
+            let state = strictState(request.yaml, request.nodeProject)?
             let targets = state.targets(.Info, [])?
             std.sys.Stdio.write_out("{\"conclusive\":true,\"services\":${targets.len()}}")?
             return 0u8

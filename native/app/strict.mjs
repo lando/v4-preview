@@ -33,6 +33,32 @@ function check(binary, input, status, tag) {
 }
 check(standalone, { yaml }, 2, "Unsupported");
 check(linked, { yaml }, 0);
+const bare = yaml.replace("node:24", "node");
+const nodeProject = {
+  packageManagerAbsent: true,
+  yarnRcAbsent: true,
+  facts: {
+    nvmrc: { present: true, value: "v24.1.2" },
+    engine: { present: true, value: ">=22 <26" },
+  },
+};
+check(linked, { yaml: bare, nodeProject }, 0);
+check(linked, { yaml: bare.replace('"8080"', '"8081"'), nodeProject }, 1, "LandofileValidationError");
+for (const input of [
+  { yaml: bare },
+  { yaml: bare.replace("type: node", "type: node\n    packageRoot: nested"), nodeProject },
+  { yaml, nodeProject },
+  { yaml: bare.replace("type: node", "type: node\n    image: fixture:1"), nodeProject },
+  { yaml: bare, nodeProject: { ...nodeProject, packageManagerAbsent: false } },
+  { yaml: bare, nodeProject: { ...nodeProject, yarnRcAbsent: false } },
+  { yaml: bare, nodeProject: { ...nodeProject, yarnRcAbsent: undefined } },
+  {
+    yaml: bare,
+    nodeProject: { ...nodeProject, facts: { ...nodeProject.facts, engine: { present: true, value: "<22" } } },
+  },
+])
+  check(linked, input, 2, "Unsupported");
+check(standalone, { yaml: bare, nodeProject }, 2, "Unsupported");
 for (const binary of [standalone, linked]) {
   for (const raw of [
     { name: "demo", services: { web: { type: "postgres" } } },

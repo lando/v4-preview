@@ -128,7 +128,7 @@ test "constructed nginx plans cannot omit the backend edge" {
 }
 
 test "decoded projection preserves order and infers database dependencies" {
-    let graph = projectionPlan("{\"name\":\"demo\",\"services\":{\"ui\":{\"type\":\"phpmyadmin\"},\"db\":{\"type\":\"mysql\"}}}")?
+    let graph = projectionPlan("{\"name\":\"demo\",\"services\":{\"ui\":{\"type\":\"phpmyadmin\"},\"db\":{\"type\":\"mysql\"}}}", .None)?
     assert std.text.join(select(graph, .Info, [])?, ",") == "ui,db"
     assert std.text.join(select(graph, .Rebuild, ["ui"])?, ",") == "db,ui"
 }

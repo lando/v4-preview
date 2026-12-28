@@ -4,6 +4,7 @@ namespace app
 @std.Json(deny_unknown_fields)
 struct Request {
     config: Config,
+    nodeProject: Option<NodeProject> = .None,
     recipeId: str,
     inspectDraft: bool = false,
     domain: str,
@@ -30,8 +31,10 @@ fn evaluate(input: str) -> str fails { std.json.Bad, Issue, SelectionError } {
     }
     let config = if request.recipeId.is_empty() { request.config.clone() }
         else { recipe(request.recipeId, request.config.name, request.domain)? }
-    let registry = request.registry ?? builtins()
-    let result = plan(config, registry)?
+    let result = if request.nodeProject is .Some(project) {
+        if request.registry.is_some() || !request.recipeId.is_empty() { fail unknownNode() }
+        planNodeProject(config, project)?
+    } else { plan(config, request.registry ?? builtins())? }
     let selected = select(result, request.operation, request.requested)?
     std.json.encode(Response { plan: result, selected })
 }

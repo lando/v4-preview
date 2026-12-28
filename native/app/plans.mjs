@@ -22,11 +22,12 @@ const recipes = new Set([
   "hugo",
 ]);
 const fixture = "fixture";
-function run(services, recipeId = "", refusal = null, inspectDraft = false) {
+function run(services, recipeId = "", refusal = null, inspectDraft = false, nodeProject = null) {
   const input = {
     config: { name: fixture, services },
     recipeId,
     inspectDraft,
+    nodeProject,
     domain: "example.test",
     registry: null,
     operation: "Info",
@@ -99,7 +100,49 @@ for (const id of serviceTypes.keys()) {
   const family = id.split(":")[0];
   if (conditional.has(family) && !id.startsWith("node:")) {
     run([service], "", family === "python" || id === "node" ? "Unsupported" : "LandofileValidationError");
-    if (id === "node") continue;
+    if (id === "node") {
+      const observation = (value) => ({ present: value !== undefined, value: value ?? "" });
+      for (const [nvmrc, engine, port] of [
+        ["v24.1.2", undefined, undefined],
+        ["lts/*", ">=22", 8080],
+        [undefined, ">=22 <26", 3100],
+        ["22.12", "22.x", 9000],
+      ]) {
+        const project = {
+          facts: { nvmrc: observation(nvmrc), engine: observation(engine) },
+          packageManagerAbsent: true,
+          yarnRcAbsent: true,
+        };
+        const actual = run(
+          [
+            { ...service, port, dependencies: [{ service: "db" }] },
+            { name: "db", reference: "postgres" },
+            { name: "worker", reference: "node" },
+            { name: "pinned", reference: "node:22" },
+          ],
+          "",
+          null,
+          false,
+          project,
+        );
+        const expected = await reference(
+          {
+            name: fixture,
+            services: {
+              web: { type: id, ...(port ? { port } : {}), depends_on: ["db"] },
+              db: { type: "postgres" },
+              worker: { type: "node" },
+              pinned: { type: "node:22" },
+            },
+          },
+          false,
+          { nvmrc, engine },
+        );
+        assert.deepEqual(summary(actual), expected);
+      }
+      planned++;
+      continue;
+    }
     const image = ["minio", "compose"].includes(family) ? "fixture:1" : undefined;
     const backend = family === "varnish" ? "db" : undefined;
     const python = family === "python";

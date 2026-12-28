@@ -37,15 +37,23 @@ pub fn Desired.targets(state: Desired, op: Operation, requested: Vec<str>) -> Ve
 }
 
 pub fn fromStrict(content: str) -> Desired fails { Issue } {
+    strictState(content, .None)?
+}
+
+pub fn fromStrictWithNode(content: str, project: NodeProject) -> Desired fails { Issue } {
+    strictState(content, .Some(project.clone()))?
+}
+
+fn strictState(content: str, project: Option<NodeProject>) -> Desired fails { Issue } {
     let projection = strictProjection(content)?
     // config.json emits canonical strings after YAML escapes have been decoded.
     if projection.contains("{{") || projection.contains("$${") {
         fail unsupported("document", "Resolve all templates before planning.")
     }
-    Desired { graph: projectionPlan(projection)? }
+    Desired { graph: projectionPlan(projection, project)? }
 }
 
-priv fn projectionPlan(document: str) -> Plan fails { Issue } {
+priv fn projectionPlan(document: str, project: Option<NodeProject>) -> Plan fails { Issue } {
     checkDocument(document)?
     let input = try { std.json.decode<Authored>(document)? } catch {
         std.json.Bad { .. } => fail unsupported("document", "Provide a supported strict config projection."),
@@ -71,7 +79,10 @@ priv fn projectionPlan(document: str) -> Plan fails { Issue } {
         })
     }
     let config = Config { name: input.name.clone(), primary: input.primary.clone(), services }
-    let graph = try { plan(config, builtins())? } catch {
+    let graph = try {
+        if project is .Some(observed) { planNodeProject(config, observed)? }
+        else { plan(config, builtins())? }
+    } catch {
         Issue { tag, .. } => fail Issue {
             tag, path: ["services"], message: "Cannot plan the supplied services.",
             remediation: "Check service types, dependencies, listeners and required adapters.",

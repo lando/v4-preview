@@ -23,3 +23,19 @@ test "linked canonical decode preserves declaration and rebuild order" {
     assert std.text.join(state.targets(.Info, [])?, ",") == "ui,db"
     assert std.text.join(state.targets(.Rebuild, ["ui"])?, ",") == "db,ui"
 }
+
+test "linked bare Node facts are scoped to the current graph" {
+    let yaml = "name: demo\nservices:\n  web:\n    type: node\n    depends_on: [db]\n  db:\n    type: postgres\n"
+    let project = NodeProject {
+        packageManagerAbsent: true, yarnRcAbsent: true,
+        facts: NodeFacts {
+            nvmrc: Observation { present: true, value: "v24.1.2" },
+            engine: Observation { present: true, value: ">=22 <26" },
+        },
+    }
+    let state = fromStrictWithNode(yaml, project)?
+    assert std.text.join(state.targets(.Rebuild, ["web"])?, ",") == "db,web"
+    let result = try fromStrict(yaml)
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}

@@ -48,14 +48,18 @@ for (const [id, type] of serviceTypes) {
   );
   if (versions.length) fields.push(`versions: ${vector(versions)}`);
   if (id === "node") fields.push('adapter: "project version inference"');
-  else if (id !== "lando") {
+  if (id !== "lando") {
     const fixture = async (options) => {
       const sibling = ["adminer", "phpmyadmin", "varnish"].includes(family);
       const services = {
         web: { type: id, ...cases[family], ...options },
         ...(sibling ? { db: { type: "mysql" } } : {}),
       };
-      const plan = await reference({ name: "fixture", services });
+      const plan = await reference(
+        { name: "fixture", services },
+        false,
+        id === "node" ? { nvmrc: "lts/*" } : {},
+      );
       assert.deepEqual(
         plan.services.map((s) => s.name),
         Object.keys(services),
@@ -80,7 +84,7 @@ for (const [id, type] of serviceTypes) {
     };
     const s = await fixture({});
     if (id !== s.typeId) fields.push(`canonical: ${literal(s.typeId)}`);
-    if (!cases[family]?.image) fields.push(`defaultImage: ${literal(s.artifact)}`);
+    if (id !== "node" && !cases[family]?.image) fields.push(`defaultImage: ${literal(s.artifact)}`);
     if (s.plannedPort) fields.push(`defaultPort: .Some(${s.plannedPort})`);
     const listener = listeners[family];
     if (listener?.variables) fields.push(`portVariables: ${vector(listener.variables.map(literal))}`);
