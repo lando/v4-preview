@@ -211,14 +211,18 @@ describe("workflow job-level env contexts", () => {
     const unreported = (await readWorkflows()).flatMap(([file, { on, jobs = {} }]) => {
       const entries = Object.entries(jobs);
       if (on?.schedule === undefined) return [];
-      if (entries.some(([, job]) => job.uses === "./.github/workflows/_maintenance.yml")) return [];
       const reported = new Set(
         entries
           .filter(([, job]) => job.uses === "./.github/workflows/_report-failure.yml")
           .flatMap(([id, job]) => [id, ...[job.needs ?? []].flat()]),
       );
       return entries
-        .filter(([id, job]) => !reported.has(id) && !String(job.if).includes("== 'pull_request'"))
+        .filter(
+          ([id, job]) =>
+            !reported.has(id) &&
+            job.uses !== "./.github/workflows/_maintenance.yml" &&
+            !String(job.if).includes("== 'pull_request'"),
+        )
         .map(([id]) => `${file}: ${id}`);
     });
 

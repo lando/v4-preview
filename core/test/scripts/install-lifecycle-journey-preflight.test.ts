@@ -51,23 +51,21 @@ test("rejects malformed uninstall safety evidence", () => {
   expect(check).toThrow();
 });
 
-test.each([0, 1, 2, 3, 4, 5, 6])(
-  "refuses pre-existing runtime resources from query %d",
-  async (foreignIndex) => {
-    // Given one protected resource family is nonempty.
-    let index = 0;
-    const calls: string[][] = [];
-    const run = async (_id: string, argv: readonly string[]) => {
-      calls.push([...argv]);
-      return index++ === foreignIndex ? "foreign-resource\n" : "";
-    };
-    // When runtime preflight enumerates the same resource families uninstall sweeps.
-    const result = assertLifecycleRuntimeIsolation("docker", run);
-    // Then it refuses, using read-only queries only.
-    await expect(result).rejects.toThrow("Fresh runtime required");
-    expect(calls.every((argv) => argv.includes("ls") || argv.includes("ps"))).toBe(true);
-  },
-);
+test.each([
+  ["an app container", ["ps", "-aq"], "dev.lando.app"],
+  ["a Lando 3 container", ["ps", "-aq"], "com.lando.app"],
+  ["a shared network", ["network", "ls", "-q"], "dev.lando.network"],
+  ["an app volume", ["volume", "ls", "-q"], "dev.lando.data-root"],
+  ["a global cache volume", ["volume", "ls", "-q"], "dev.lando.volume-owner"],
+])("refuses a runtime that already has %s", async (_name, list, label) => {
+  const calls: string[][] = [];
+  const result = assertLifecycleRuntimeIsolation("docker", async (_id, argv) => {
+    calls.push([...argv]);
+    return Bun.deepEquals(argv, ["docker", ...list, "--filter", `label=${label}`]) ? "existing\n" : "";
+  });
+  await expect(result).rejects.toThrow("Fresh runtime required");
+  expect(calls.every((argv) => argv.includes("ls") || argv.includes("ps"))).toBe(true);
+});
 
 test("propagates runtime discovery failure instead of treating it as empty", async () => {
   // Given the runtime cannot answer read-only inventory.
