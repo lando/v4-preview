@@ -1,11 +1,26 @@
+import type { AssignmentSyntax } from "../schema/layer-merge.ts";
 import { isLandofileOverride, isLandofileReset } from "./merge-directives.ts";
 import { isPlainRecord } from "./record.ts";
+
+export interface InvalidAssignmentList<Source> {
+  readonly value: readonly unknown[];
+  readonly origins: ValueOrigins<Source>;
+  readonly path: readonly (string | number)[];
+  readonly syntax: AssignmentSyntax;
+  readonly invalid: readonly number[];
+}
 
 export interface ValueOrigins<Source> {
   readonly source: Source;
   readonly deleted: boolean;
+  /** Address inside a value produced by the source expression, not part of its authored path. */
+  readonly generatedPath?: readonly (string | number)[];
+  /** Transformed authored text is literal data, including decoded escapes. */
+  readonly literalText?: true;
   /** A consumed directive or form change replaced this subtree during composition. */
   readonly replaced?: true;
+  /** Malformed assignments survive ordinary map merges, not replacement of the subtree. */
+  readonly unkeyed?: readonly InvalidAssignmentList<Source>[];
   readonly children: ReadonlyMap<string | number, ValueOrigins<Source>>;
 }
 

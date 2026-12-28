@@ -271,20 +271,13 @@ const ReservedDependencyMapInput = Schema.Record(Schema.String, ServiceDependenc
   userNamedKeys,
 );
 
-const reservedMapKeyFailure = (input: unknown) =>
-  Effect.fail(
-    new SchemaIssue.InvalidValue(
-      {
-        message: 'The key "__proto__" is reserved and cannot be used in a Landofile map; choose another key.',
-      },
-      input,
-    ),
-  );
+const reservedMapKeyMessage =
+  'The key "__proto__" is reserved and cannot be used in a Landofile map; choose another key.';
 
 const reservedMapKeyCheck = Schema.makeFilter(
   (input: unknown) => !(typeof input === "object" && input !== null && Object.hasOwn(input, "__proto__")),
   {
-    message: 'The key "__proto__" is reserved and cannot be used in a Landofile map; choose another key.',
+    message: reservedMapKeyMessage,
     toJsonSchema: () => ({ propertyNames: RESERVED_KEY_PROPERTY_NAMES }),
   },
 );
@@ -311,7 +304,18 @@ const ComposeScalarMapInput = mapInputWithPrecheck(
 const COMPOSE_LABELS_DESCRIPTION =
   "Service labels as a map or a Compose-style KEY=value list; canonicalized to a map, with null and bare entries becoming empty strings.";
 
-const ComposeLabelsInput = Schema.Union([ComposeScalarMapInput, Schema.Array(Schema.String)])
+const ComposeLabelsInput = Schema.Union([
+  ComposeScalarMapInput,
+  Schema.Array(
+    Schema.String.check(
+      Schema.isPattern(/^(?!__proto__(?:=|$))/u, { message: reservedMapKeyMessage }),
+      Schema.isPattern(/^[^=]/u, {
+        message: "Label names cannot be empty.",
+        "lando/issue-reason": "labels.empty-name",
+      }),
+    ),
+  ),
+])
   .annotate({ description: COMPOSE_LABELS_DESCRIPTION })
   .pipe(
     Schema.decodeTo(
@@ -334,7 +338,6 @@ const ComposeLabelsInput = Schema.Union([ComposeScalarMapInput, Schema.Array(Sch
               return separator < 0 ? [entry, ""] : [entry.slice(0, separator), entry.slice(separator + 1)];
             }),
           );
-          if (Object.hasOwn(record, "__proto__")) return reservedMapKeyFailure(record);
           return Effect.succeed(record);
         },
         encode: (record) => Effect.succeed(record),
@@ -801,11 +804,7 @@ const ServiceConfigWithExtensions = Schema.StructWithRest(
       description:
         'PHP database client selection: "auto" detects database service families, false installs none, or "<family>:<version>" forces one client.',
     }),
-    environment: Schema.optionalKey(
-      ComposeEnvironmentInput.pipe(Schema.annotateEncoded(assignmentMerge("environment"))).annotateKey(
-        assignmentMerge("environment"),
-      ),
-    ),
+    environment: Schema.optionalKey(ComposeEnvironmentInput),
     env_file: Schema.optionalKey(ComposeEnvFileInput),
     dotenv: Schema.optionalKey(ServiceDotenvConfig).annotate({
       description:

@@ -780,10 +780,8 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
     })),
   ];
   const attachStdin = spec.stdinStream !== undefined;
-  const logConfig =
-    logStorage === "bounded"
-      ? { LogConfig: (options.dialect ?? libpodLifecycleDialect).defaultLogConfig }
-      : {};
+  const dialect = options.dialect ?? libpodLifecycleDialect;
+  const logConfig = logStorage === "bounded" ? { LogConfig: dialect.defaultLogConfig } : {};
   yield* ensureStaleHelperSweep(options);
   // Stamp the creating process before the POST so cleanup can prove when it exits, and mark
   // the name live first so a concurrent sweep in this process never takes a helper mid-create.
@@ -826,6 +824,9 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
                   ...(spec.entrypoint === undefined ? {} : { Entrypoint: spec.entrypoint }),
                   HostConfig: {
                     ...logConfig,
+                    ...(Object.keys(dialect.defaultSysctls).length === 0
+                      ? {}
+                      : { Sysctls: dialect.defaultSysctls }),
                     ...(spec.usernsMode === undefined ? {} : { UsernsMode: spec.usernsMode }),
                     Binds: binds,
                     ...(mounts.length === 0 ? {} : { Mounts: mounts }),

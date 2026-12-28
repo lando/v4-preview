@@ -23,6 +23,8 @@ const identities = [
 describe("mergeLandofiles", () => {
   const assignments = (value: unknown) => ({
     services: { web: { environment: value, labels: value, build: { args: value } } },
+    tooling: { check: { env: value, vars: { captured: { sh: "echo data", env: value } } } },
+    toolingDefaults: { env: value },
   });
   test.each([
     [
@@ -35,7 +37,7 @@ describe("mergeLandofiles", () => {
       ["A=1", "B=old"],
       ["B=new", "C=x=y"],
     ],
-  ] as const)("merges service assignments by name (%j with %j)", (base, local) => {
+  ] as const)("merges service and tooling assignments by name (%j with %j)", (base, local) => {
     expect(mergeLandofiles([assignments(base), assignments(local)])).toEqual(
       assignments({ A: "1", B: "new", C: "x=y" }),
     );
@@ -55,13 +57,13 @@ describe("mergeLandofiles", () => {
       tooling: {
         test: {
           cmds: [
-            { service: "a", cmd: "old-a" },
+            { service: "a", cmd: "old-a", env: ["LOWER=old"] },
             { service: "b", cmd: "b" },
           ],
         },
       },
     };
-    const local = { tooling: { test: { cmds: [{ service: "a", cmd: "new-a" }] } } };
+    const local = { tooling: { test: { cmds: [{ service: "a", cmd: "new-a", env: { UPPER: "new" } }] } } };
     // When a local layer supplies its step list.
     const result = mergeLandofiles([base, local]);
     // Then only the local steps remain.

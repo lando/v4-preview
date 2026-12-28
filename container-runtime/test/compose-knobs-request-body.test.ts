@@ -101,6 +101,36 @@ const captureCreateRequest = async (
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 
+test.each([
+  {
+    name: "Podman without authored sysctls",
+    dialect: libpodLifecycleDialect,
+    compose: {},
+    expected: { "net.ipv4.ip_unprivileged_port_start": "0" },
+  },
+  {
+    name: "Podman with an authored threshold",
+    dialect: libpodLifecycleDialect,
+    compose: { sysctls: { "net.ipv4.ip_unprivileged_port_start": 1024 } },
+    expected: { "net.ipv4.ip_unprivileged_port_start": "1024" },
+  },
+  {
+    name: "Podman with an additional sysctl",
+    dialect: libpodLifecycleDialect,
+    compose: { sysctls: { "net.core.somaxconn": 1024 } },
+    expected: { "net.ipv4.ip_unprivileged_port_start": "0", "net.core.somaxconn": "1024" },
+  },
+  {
+    name: "Docker without authored sysctls",
+    dialect: dockerLifecycleDialect,
+    compose: {},
+    expected: undefined,
+  },
+])("$name applies the expected container port policy", async ({ dialect, compose, expected }) => {
+  const request = await captureCreateRequest(compose, [], { dialect });
+  expect(field(field(request.body, "HostConfig"), "Sysctls")).toEqual(expected);
+});
+
 describe("Podman Compose knob create request", () => {
   test.each([...HOST_ALIAS_FIXTURES])(
     "realizes host aliases in the create request when $name",
@@ -126,6 +156,7 @@ describe("Podman Compose knob create request", () => {
     });
     const fixtures = new Map(Object.entries(KNOB_FIXTURES_BY_DIALECT[dialect.engine]));
     for (const knob of composeKnobsForDialect(dialect.engine)) {
+      if (knob === "sysctls" && dialect.engine === "libpod") continue;
       test(`${dialect.engine}: ${knob} produces its expected Engine request fields`, async () => {
         const fixture = fixtures.get(knob);
         expect(fixture).toBeDefined();

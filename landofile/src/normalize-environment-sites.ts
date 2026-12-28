@@ -1,82 +1,148 @@
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { normalizeEnvironmentSites as normalizeSites, valueOriginAt } from "@lando/sdk/landofile";
-import { ToolingEnvironment, type ValidationIssuePath } from "@lando/sdk/schema";
-import { Result, Schema, SchemaIssue } from "effect";
-import type { LoadFailureRecorder } from "./load-failures.ts";
-import type { PreparedOverlay } from "./pipeline/prepare.ts";
-import type { SourceDocument } from "./provenance.ts";
+import {
+  type InvalidAssignmentList,
+  type ValueOrigins,
+  classifyAssignmentEntry,
+  isPlainRecord,
+  normalizeEnvironmentSites as normalizeSites,
+} from "@lando/sdk/landofile";
+import { decideAuthoredValue } from "@lando/sdk/landofile/execution-sites";
+import { BuildBlock, ServiceConfig, ToolingEnvironment } from "@lando/sdk/schema";
+import { Effect, Result, Schema } from "effect";
+import { authoredSiteId } from "./compiled-sites.ts";
+import { refusedValueError } from "./load-expression-refusal.ts";
+import { type LoadFailureRecorder, createLoadFailureRecorder, finishLoadStage } from "./load-failures.ts";
+import type { AuthoredDocument, AuthoredOrigin, SourceDocument } from "./provenance.ts";
 import { issueCoordinates } from "./source-coordinates.ts";
-import { landofileIssuesFromSchema } from "./validation-suggestions.ts";
+import { landofileIssuesFromSchema, valueAtPath } from "./validation-suggestions.ts";
 
-type EnvironmentOverlay = PreparedOverlay & {
-  readonly recorder?: LoadFailureRecorder | undefined;
-  readonly documents?: readonly SourceDocument[];
+export { normalizeSites as normalizeEnvironmentSites };
+
+export const normalizeAssignmentDocument = (document: AuthoredDocument): AuthoredDocument => {
+  const normalized = normalizeSites({ value: document.value, origins: document.provenance.origins });
+  return {
+    value: isPlainRecord(normalized.value) ? normalized.value : document.value,
+    provenance: { ...document.provenance, origins: normalized.origins },
+  };
 };
 
-const assignmentLocation = (input: EnvironmentOverlay, path: ValidationIssuePath) => {
-  const source = valueOriginAt(input.origins, path).source;
-  return input.documents === undefined
-    ? { path, source }
-    : { path: source.path, source, ...issueCoordinates(source, input.documents) };
-};
+type AssignmentSyntax = InvalidAssignmentList<AuthoredOrigin>["syntax"];
+const assignmentField = (syntax: AssignmentSyntax) => (syntax === "args" ? "build.args" : syntax);
+const assignmentMessage = (syntax: AssignmentSyntax) =>
+  syntax === "labels"
+    ? "Use a label name or a nonreserved KEY=value entry."
+    : `Each ${assignmentField(syntax)} list entry must use KEY=value with a nonempty, nonreserved name.`;
 
-export const normalizeEnvironmentSites = (input: EnvironmentOverlay) =>
-  normalizeSites(input, ({ value, path, origins, environment, invalid }) => {
-    // One canonical environment diagnostic per list; only the invalid entries stop later
-    // load work, so valid siblings still report their own independent failures.
-    const canonical = environment && canonicalEnvironmentError(input, value, path, origins.source.file);
-    const field = environment ? "environment" : path[2] === "labels" ? "labels" : "build.args";
-    const message =
-      field === "labels"
-        ? "Use a label name or a nonreserved KEY=value entry."
-        : `Each ${field} list entry must use KEY=value with a nonempty, nonreserved name.`;
-    for (const index of invalid) {
-      const origin = origins.children.get(index) ?? origins;
-      const error =
-        canonical ||
-        new LandofileValidationError({
-          file: origin.source.file,
-          message,
-          issues: [
-            {
-              ...assignmentLocation(input, [...path, index]),
-              message,
-            },
-          ],
-          remediation: `Use KEY=value entries or a mapping for ${field}.`,
-        });
-      if (input.recorder === undefined) throw error;
-      if (input.recorder.failures.includes(error)) input.recorder.block(origin.source);
-      else
-        input.recorder.record(error, {
-          kind: "local",
-          source: origin.source,
-          normalizedContainer: origins.source,
-        });
-    }
-  });
+const isLiteral = (origin: ValueOrigins<AuthoredOrigin>) =>
+  origin.generatedPath !== undefined || origin.literalText === true;
 
-const canonicalEnvironmentError = (
-  input: EnvironmentOverlay,
+const assignmentIssues = (
+  syntax: AssignmentSyntax,
   value: readonly unknown[],
-  path: ValidationIssuePath,
-  file: string,
-): LandofileValidationError | false => {
-  const decoded = Schema.decodeUnknownResult(ToolingEnvironment)(value, {
-    errors: "all",
-    onExcessProperty: "error",
+  origins?: ValueOrigins<AuthoredOrigin>,
+) => {
+  // Diagnose the list payload, not an enclosing directive or the normalized map.
+  const schema = { environment: ToolingEnvironment, labels: ServiceConfig.fields.labels, args: BuildBlock }[
+    syntax
+  ];
+  const payload = syntax === "args" ? { args: value } : value;
+  const decoded = Schema.decodeUnknownResult(schema)(payload, { errors: "all", onExcessProperty: "error" });
+  const issues = new Map<number, ReturnType<typeof landofileIssuesFromSchema>[number]>();
+  if (Result.isFailure(decoded)) {
+    // Keep the decoder's indices and reasons, but offer repairs only from authored text.
+    const evidence =
+      origins === undefined
+        ? value
+        : value.map((entry, index) =>
+            isLiteral(origins.children.get(index) ?? origins) ? undefined : entry,
+          );
+    for (const issue of landofileIssuesFromSchema(
+      decoded.failure.issue,
+      syntax === "args" ? { args: evidence } : evidence,
+    )) {
+      const index = issue.path.at(-1);
+      if (typeof index === "number" && !issues.has(index)) issues.set(index, issue);
+    }
+  }
+  return issues;
+};
+
+export const assignmentNameIssue = (syntax: AssignmentSyntax, value: string) => ({
+  message: assignmentMessage(syntax),
+  ...assignmentIssues(syntax, [value]).get(0),
+  rule: "landofile.validation" as const,
+});
+
+const assignmentFindings = (
+  { value, origins, syntax, invalid }: InvalidAssignmentList<AuthoredOrigin>,
+  documents: readonly SourceDocument[],
+  onlyExpressions: boolean,
+) => {
+  const issues = onlyExpressions ? undefined : assignmentIssues(syntax, value, origins);
+  const message = assignmentMessage(syntax);
+  return invalid.flatMap((index) => {
+    const origin = origins.children.get(index) ?? origins;
+    const { source, generatedPath } = origin;
+    const path = generatedPath === undefined ? source.path : [...source.path, ...generatedPath];
+    const id = JSON.stringify([authoredSiteId(source), generatedPath ?? []]);
+    const authored = documents.find(({ file, layer }) => file === source.file && layer === source.layer);
+    const item = authored === undefined ? value[index] : valueAtPath(authored.document, source.path);
+    const decision =
+      !isLiteral(origin) && typeof item === "string" && classifyAssignmentEntry(item, syntax).kind === "bare"
+        ? decideAuthoredValue(item, source.path, { filePath: source.file })
+        : undefined;
+    const coordinates = { path, source, ...issueCoordinates(source, documents) };
+    const keyIssue =
+      decision?._tag === "Refused" && decision.refusal.reason === "key-expression"
+        ? refusedValueError({ sourcePath: source.file, layer: source.layer }, source.path, decision.refusal)
+            .issues[0]
+        : undefined;
+    if (keyIssue === undefined && onlyExpressions) return [];
+    const issue = keyIssue ?? { message, ...issues?.get(index), rule: "landofile.validation" as const };
+    return [{ id, issue: { ...issue, ...coordinates } }];
   });
-  if (Result.isSuccess(decoded)) return false;
-  return new LandofileValidationError({
-    file,
-    message: "Environment list entries require a nonreserved KEY=value.",
-    issues: landofileIssuesFromSchema(new SchemaIssue.Pointer(path, decoded.failure.issue), input.value).map(
-      (issue) => ({
-        ...issue,
-        rule: "landofile.validation" as const,
-        ...assignmentLocation(input, issue.path),
-      }),
-    ),
-    remediation: "Use KEY=value entries or an environment mapping.",
-  });
+};
+
+/** Discover surviving lists once the caller's effective document is known. */
+export const recordInvalidAssignments = (
+  document: AuthoredDocument,
+  recorder: LoadFailureRecorder,
+  view: "strict" | "merged" = "strict",
+) => {
+  const { documents, origins } = document.provenance;
+  const record = (list: InvalidAssignmentList<AuthoredOrigin>, onlyExpressions: boolean) => {
+    recorder.recordAssignments(
+      assignmentFindings(list, documents, onlyExpressions),
+      ({ issue: first }, fresh) => {
+        const error = new LandofileValidationError({
+          file: first.source.file,
+          message: first.rule === "unsupported-expression" ? first.message : assignmentMessage(list.syntax),
+          issues: fresh.map(({ issue }) => issue),
+          remediation:
+            first.suggestion ?? `Use KEY=value entries or a mapping for ${assignmentField(list.syntax)}.`,
+        });
+        recorder.record(error, { kind: "local", source: first.source, assignment: true });
+      },
+    );
+  };
+  const visit = (node: ValueOrigins<AuthoredOrigin>) => {
+    if (node.deleted) return;
+    for (const list of node.unkeyed ?? []) record(list, false);
+    for (const child of node.children.values()) visit(child);
+  };
+  visit(origins);
+  // Do not replace the merged view's raw lists while checking deferred key-expression refusals.
+  if (view === "merged") normalizeSites({ value: document.value, origins }, (list) => record(list, true));
+};
+
+export const checkInvalidAssignments = (
+  document: AuthoredDocument,
+  recorder?: LoadFailureRecorder,
+  view: "strict" | "merged" = "strict",
+) => {
+  const failures = recorder ?? createLoadFailureRecorder();
+  recordInvalidAssignments(document, failures, view);
+  return recorder === undefined
+    ? finishLoadStage(document.provenance.origins.source.file, failures)
+    : Effect.void;
 };

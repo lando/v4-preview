@@ -240,7 +240,7 @@ Inspect the effective result with `lando app:config --format=json`. A bad local 
 
 Compare individual layers with `lando app:config --source raw --format=json`, or inspect their authored composition with `--source merged`. Both can show values that effective validation rejects. See [Inspect each stage of your Landofile](./config-views.mdx). To change a layer from the command line instead of an editor, see [Set, unset, and edit from the CLI](#set-unset-and-edit-from-the-cli).
 
-- Service `environment`, `labels`, and `build.args` merge by name across files. Each file can use a map or a list. If `.lando.yml` sets `environment: [A=1, B=2]` and `.lando.local.yml` sets `environment: {B: "3"}`, you get `A=1` and `B=3`. An empty map keeps inherited names. An empty list clears them. Use `environment: !override [B=3]` to keep only `B`.
+- Service `environment`, `labels`, and `build.args` merge by name across files. `env` follows the same rule in tooling tasks, shell-computed tooling variables, and `toolingDefaults`. Each file can use a map or a list. If `.lando.yml` sets `environment: [A=1, B=2]` and `.lando.local.yml` sets `environment: {B: "3"}`, you get `A=1` and `B=3`. An empty map keeps inherited names. An empty list clears them. Use `environment: !override [B=3]` to keep only `B`.
 - Routes match by scheme, case-insensitive hostname, and path prefix in either shorthand or object spelling. Omitted scheme means HTTPS and omitted path means `/`. A `both` route participates in both scheme identities; an HTTPS-only overlay leaves its HTTP route alone. Backends and filters are not route identity.
 - `depends_on` matches by service, as a list of names or a condition map. Logs match by `id`, which defaults to the path basename.
 - Route filters match by `name`, otherwise by `type`. Named filters never match unnamed ones. Changing a matched filter's type replaces that entry.
@@ -354,7 +354,9 @@ Lando applies settings in this order:
 3. Every matching variant in list order. A later match wins for the same scalar.
 4. Higher layers. For example, `.lando.local.yml` can override a variant in `.lando.yml`.
 
-Within one file, matching variants merge `environment`, `labels`, `build.args` and tooling environment entries by name, just like included fragments. If the file sets `A=1` and a variant sets `B=2`, you get both, whether you use lists or maps. Use `!override` to replace the whole value. The [root layer rules](#override-a-list-in-a-local-layer) still apply between files such as `.lando.yml` and `.lando.local.yml`.
+Matching variants and included fragments follow the same [merge rules](#override-a-list-in-a-local-layer) as files. If the file sets `A=1` and a variant sets `B=2` in the same environment field, you get both, whether you use lists or maps.
+
+If a variant lists `DEBUG` without a value, adding `DEBUG=true` in another layer doesn't fix that entry. Edit it in the variant. If a higher layer replaces the whole list with `!override`, the app uses the replacement, but `lando app:config:lint` still points to the original `DEBUG`.
 
 Keep `name`, `lando`, and `recipe` at the top level. Put another variant beside the first one, not inside `config`. To switch a separate file on or off, put [`when` on the include](./includes-and-lockfile.mdx#include-a-fragment-only-when-a-condition-holds) instead of putting `includes` inside `config`.
 
@@ -2020,17 +2022,25 @@ expect(yield* Effect.promise(() => file.text())).toBe(
       <Cleanup />
     </Step>
   </Scenario>
-  <Scenario id="service-assignment-layers" render={false} reason="An empty local map keeps inherited list assignments after the last local key is removed">
+  <Scenario id="service-assignment-layers" render={false} reason="Mixed service and tooling assignments keep inherited names, including an empty service overlay">
     <Step name="write-assignment-layers">
-      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: assignments\\nservices:\\n  web:\\n    type: node:22\\n    environment: [A=1]\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: {B: \\\"2\\\"}\\n")'`} />
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: assignments\\nservices:\\n  web:\\n    type: node:22\\n    environment: [A=1]\\ntooling:\\n  check:\\n    cmd: echo ok\\n    env: [A=one, D=old]\\ntoolingDefaults:\\n  env: [BASE=yes]\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: {B: \\\"2\\\"}\\ntooling:\\n  check:\\n    env: {D: new, C: added}\\ntoolingDefaults:\\n  env: {D: new, C: added}\\n")'`} />
     </Step>
     <Step name="check-inherited-assignments">
+      <Verify command="lando app:config --format=json --jq '.result.landofile | [(.tooling.check.env | [.A, .D, .C]), (.toolingDefaults.env | [.BASE, .D, .C])]'" expect={{ stdout: { regex: "^\\[\\[\"one\",\"new\",\"added\"\\],\\[\"yes\",\"new\",\"added\"\\]\\]\\s*$" } }} />
       <Verify command="lando app:config get services.web.environment --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\{\"A\":\"1\",\"B\":\"2\"\\}\\s*$" } }} />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: {}\\n")'`} />
       <Verify command="lando app:config get services.web.environment --format=json --jq '.result.value'" expect={{ stdout: { regex: "^\\{\"A\":\"1\"\\}\\s*$" } }} />
     </Step>
     <Step name="cleanup-assignment-layers">
       <Cleanup />
+    </Step>
+  </Scenario>
+  <Scenario id="replaced-variant-assignment" render={false} reason="Replacing a variant's environment removes its load failure but preserves the original lint location">
+    <Step name="replace-the-list">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: guide\\nservices:\\n  web:\\n    image: alpine\\n    environment: [A=1]\\nvariants:\\n  - config:\\n      services:\\n        web:\\n          environment: [B=2, DEBUG]\\n"); await Bun.write(".lando.local.yml", "services:\\n  web:\\n    environment: !override [C=3]\\n")'`} />
+      <Verify command="lando app:config get services.web.environment --format=json --jq '.result.value'" expect={{ stdout: "{\"C\":\"3\"}\n" }} />
+      <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.reason == "environment.bare-entry") | [.path, .scopes]'`} expectExit={1} expect={{ stdout: "[[\"variants\",0,\"config\",\"services\",\"web\",\"environment\",1],[\"fragment\"]]\n" }} />
     </Step>
   </Scenario>
   <Scenario id="settings-and-extension-layers" render={false} reason="A local layer merges cnf by option name and PHP extensions by extension name">

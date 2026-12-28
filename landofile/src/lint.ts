@@ -1,9 +1,5 @@
 import { dirname } from "node:path";
-import type {
-  LandofileFormConflictError,
-  LandofileLoadFailure,
-  LandofileNotFoundError,
-} from "@lando/sdk/errors";
+import type { LandofileFormConflictError, LandofileNotFoundError } from "@lando/sdk/errors";
 import { landofileLoadFailures } from "@lando/sdk/errors";
 import { isMarkedLando4 } from "@lando/sdk/landofile";
 import {
@@ -19,6 +15,7 @@ import { folderAppName } from "./app-name.ts";
 import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession } from "./include-session.ts";
 import type { PresentLandofileLayer } from "./layers.ts";
+import { scopeAssignmentValueFindings } from "./lint-deferred-expressions.ts";
 import { type LandofileLintDiagnostic, overlapsUnavailable } from "./lint-diagnostic.ts";
 import { fragmentIssues, isToolingRefusal, unreportedToolingRefusals } from "./lint-fragments.ts";
 import { healthcheckWarnings } from "./lint-healthcheck.ts";
@@ -47,7 +44,7 @@ export { unavailableEntryPath } from "./validation-path.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { type SurvivingServiceType, survivingRootServiceTypes } from "./lint-surviving-types.ts";
 import { appNameOf } from "./lint-violations.ts";
-import type { DeferredLoadRefusal, RecordedLoadFailure } from "./load-failures.ts";
+import type { LoadFailureRecorder, RecordedLoadFailure } from "./load-failures.ts";
 import { checkLocalOverrideGit } from "./local-override-git.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
@@ -141,8 +138,14 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   let knownDocuments: ReadonlySet<SourceDocument> = new Set();
   let scope: "fragment" | "effective" = "fragment";
   const violations: ConfigLintViolation[] = [];
-  let recordedFailures: readonly LandofileLoadFailure[] = [];
-  let deferredRefusals: readonly DeferredLoadRefusal[] = [];
+  const assignmentValueFindings: ConfigLintViolation[] = [];
+  const inspectFragments = (sources: readonly SourceDocument[]) =>
+    sources.flatMap((source) => {
+      const fragment = fragmentIssues(source);
+      assignmentValueFindings.push(...fragment.assignmentValueFindings);
+      return fragment.issues;
+    });
+  let recorder: LoadFailureRecorder | undefined;
   let composed: Record<string, unknown> | undefined;
   let assembled: AuthoredDocument | undefined;
   let diagnostic: LandofileLintDiagnostic | undefined;
@@ -152,9 +155,6 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
   const includeSkips: UnavailableSkipFact[] = [];
   // A lint that never fetches skips an include its cache lacks; any other lint reports the failure.
   const readOnly = candidate !== undefined || options.layers !== undefined || inputs?.readOnly === true;
-  let refusedReads: ReadonlySet<string> = new Set();
-  const unavailableInclude = (error: { readonly _tag: string }) =>
-    readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   const finalized = yield* Effect.gen(function* () {
     const layerInputs = templates === undefined ? inputs : { ...inputs, templates };
     const acquired =
@@ -164,12 +164,10 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
           ? yield* inspectLandofileLayerContents(dirname(file), options.layers, layerInputs)
           : yield* inspectLandofileRootLayers(dirname(file), layerInputs);
     layers = acquired.layers;
-    recordedFailures = acquired.runtime.recorder?.failures ?? [];
-    refusedReads = acquired.runtime.recorder?.refusedReads ?? new Set();
-    deferredRefusals = acquired.runtime.recorder?.deferredRefusals ?? [];
+    recorder = acquired.runtime.recorder;
     const { prepared, rootDocuments } = yield* prepareRootSources(acquired);
     documents = rootDocuments;
-    violations.push(...documents.flatMap(fragmentIssues));
+    violations.push(...inspectFragments(documents));
     scope = "effective";
     const session = yield* createIncludeResolutionSession({
       appRoot: dirname(file),
@@ -183,7 +181,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     composed = merged.value;
     const roots = new Set(documents.map((document) => document.file));
     const retained = merged.provenance.documents;
-    violations.push(...retained.filter((document) => !roots.has(document.file)).flatMap(fragmentIssues));
+    violations.push(...inspectFragments(retained.filter((document) => !roots.has(document.file))));
     documents = retained;
     knownDocuments = new Set(documents);
     const dialect = {
@@ -221,7 +219,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       survivingServiceTypes = survivingRootServiceTypes(assembled, acquired.layers);
     const finalizedDocuments = merged.provenance.documents;
     violations.push(
-      ...finalizedDocuments.filter((document) => !knownDocuments.has(document)).flatMap(fragmentIssues),
+      ...inspectFragments(finalizedDocuments.filter((document) => !knownDocuments.has(document))),
     );
     documents = finalizedDocuments;
     const available = Result.isSuccess(effective) ? effective.success : diagnostic?.landofile;
@@ -257,6 +255,14 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     }
     return yield* Effect.fromResult(effective);
   }).pipe(Effect.result);
+  const {
+    failures: recordedFailures = [],
+    entries: loadEntries = [],
+    deferredRefusals = [],
+    refusedReads = new Set<string>(),
+  } = recorder ?? {};
+  const unavailableInclude = (error: { readonly _tag: string }) =>
+    readOnly ? unavailableIncludeOf(error, refusedReads) : undefined;
   if (Result.isFailure(finalized)) {
     if (finalized.failure._tag === "LandofileFormConflictError") return yield* Effect.fail(finalized.failure);
     const errors =
@@ -278,7 +284,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
     const assembledValue = assembled?.value ?? composed;
     const assembledDocuments = assembled?.provenance.documents ?? documents;
     violations.push(
-      ...assembledDocuments.filter((document) => !knownDocuments.has(document)).flatMap(fragmentIssues),
+      ...inspectFragments(assembledDocuments.filter((document) => !knownDocuments.has(document))),
     );
     if (
       deferredRefusals.length > 0 ||
@@ -336,6 +342,7 @@ export const lintLandofileSnapshot = Effect.fn("Landofile.lintSnapshot")(functio
       source: { file, layer, path: [] },
     });
   violations.push(
+    ...scopeAssignmentValueFindings(assignmentValueFindings, loadEntries),
     ...deferredRefusals.map((refusal) =>
       attributeLintIssue(deferredRefusalFinding(refusal), "fragment", documents),
     ),
