@@ -97,7 +97,7 @@ const literalHole = (path: string): ResolvedProtectedPath => ({
 
 const foreignBinEntries = (
   binDir: string,
-  managed: ReadonlySet<string>,
+  pendingPaths: ReadonlySet<string>,
 ): readonly ResolvedProtectedPath[] => {
   let names: string[];
   try {
@@ -108,7 +108,7 @@ const foreignBinEntries = (
   }
   const canonical = canonicalRoot(binDir);
   return names
-    .filter((name) => !managed.has(join(canonical, name)))
+    .filter((name) => !MANAGED_BIN_ENTRY_NAMES.has(name) && !pendingPaths.has(join(canonical, name)))
     .map((name) => ({ path: join(binDir, name), canonical: join(canonical, name), literal: true }));
 };
 
@@ -215,50 +215,26 @@ export const executeUninstall = async (
   );
   const binaryStep = steps.find((step) => step.id === "installed-binary");
   const recordStep = steps.find((step) => step.id === "install-record");
-  const installDirectory =
-    binaryStep === undefined || binaryStep.target === recordFile ? undefined : dirname(binaryStep.target);
   const pendingInstallHoles =
     recordStep?.status !== "owned"
       ? []
       : [
           literalHole(recordFile),
-          ...(installDirectory === undefined || binaryStep === undefined
+          ...(binaryStep === undefined || binaryStep.target === recordFile
             ? []
             : [literalHole(binaryStep.target), literalHole(installWorkspace(binaryStep.target))]),
         ];
-  const foreignInstallHoles = (target: string): readonly ResolvedProtectedPath[] => {
+  const retirementHoles = [...lockHoles, ...pendingInstallHoles];
+  const retirementPaths = new Set(retirementHoles.map((hole) => hole.canonical));
+  const foreignBinHoles = (target: string): readonly ResolvedProtectedPath[] => {
     if (mode !== "purge") return [];
     const bin = canonicalRoot(paths.binDir);
-    const managed = new Set([
-      ...[...MANAGED_BIN_ENTRY_NAMES].map((name) => join(bin, name)),
-      ...[paths.configFile, paths.globalConfigFile, paths.pluginTrustFile, paths.userIncludesDir].map(
-        (path) => literalHole(path).canonical,
-      ),
-    ]);
-    const directories = new Set([paths.binDir]);
-    if (installDirectory !== undefined) {
-      directories.add(installDirectory);
-      const canonical = canonicalRoot(installDirectory);
-      for (const step of steps) {
-        if (!step.destructive) continue;
-        const path = canonicalRoot(step.target);
-        if (dirname(path) === canonical) managed.add(path);
-      }
-      if (dirname(canonicalRoot(recordFile)) !== canonical) {
-        managed.add(canonicalRoot(dirname(recordFile)));
-      }
-      for (const hole of lockHoles) managed.add(hole.canonical);
-      for (const hole of pendingInstallHoles) managed.add(hole.canonical);
-    }
-    return [...directories].flatMap((directory) => {
-      const canonical = canonicalRoot(directory);
-      return isPathWithin(target, canonical) || isPathWithin(canonical, target)
-        ? overlappingHoles(target, foreignBinEntries(directory, managed))
-        : [];
-    });
+    return isPathWithin(target, bin) || isPathWithin(bin, target)
+      ? overlappingHoles(target, foreignBinEntries(paths.binDir, retirementPaths))
+      : [];
   };
   let dataRootCleared = false;
-  const purgedRoots = new Set<string>();
+  let purgedThrough: string | undefined;
   const refreshProtection = async (): Promise<PurgeProtection | undefined> => {
     if (protection === undefined) return undefined;
     protectionState = await protection.read();
@@ -266,9 +242,8 @@ export const executeUninstall = async (
   };
   const holesFor = (holes: readonly ResolvedProtectedPath[]): readonly ResolvedProtectedPath[] => [
     ...holes,
-    ...pendingInstallHoles,
     ...(keptStorage === undefined ? [] : [keptStorage]),
-    ...lockHoles,
+    ...retirementHoles,
   ];
   const removeTree = async (target: string): Promise<readonly string[]> => {
     if (unresolvedContainment !== undefined) throw unresolvedContainment;
@@ -276,13 +251,13 @@ export const executeUninstall = async (
     if (state?._tag === "blocked") throw state.error;
     const canonical = canonicalRoot(target);
     const holdsDataRoot = isPathWithin(canonical, canonicalRoot(userDataRoot));
-    const foreign = foreignInstallHoles(canonical);
-    if (state?._tag === "open" || overlappingHoles(canonical, holesFor(foreign)).length > 0) {
-      const retained = await removeExcept(target, holesFor([...(state?.holes ?? []), ...foreign]));
-      const remaining = retained.filter(
-        (path) => ![...lockHoles, ...pendingInstallHoles].some((hole) => hole.path === path),
-      );
-      if (holdsDataRoot) purgedRoots.add(canonical);
+    const holes = holesFor([...(state?.holes ?? []), ...foreignBinHoles(canonical)]);
+    if (state?._tag === "open" || overlappingHoles(canonical, holes).length > 0) {
+      const retained = await removeExcept(target, holes);
+      const remaining = retained.filter((path) => !retirementHoles.some((hole) => hole.path === path));
+      if (holdsDataRoot && (purgedThrough === undefined || isPathWithin(canonical, purgedThrough))) {
+        purgedThrough = canonical;
+      }
       if (target === userDataRoot) dataRootCleared = remaining.length === 0;
       return remaining;
     }
@@ -396,10 +371,9 @@ export const executeUninstall = async (
           const kept =
             canonical === undefined
               ? []
-              : overlappingHoles(
-                  canonical,
-                  holesFor([...state.holes, ...foreignInstallHoles(canonical)]),
-                ).map((hole) => hole.path);
+              : overlappingHoles(canonical, holesFor([...state.holes, ...foreignBinHoles(canonical)])).map(
+                  (hole) => hole.path,
+                );
           if (canonical !== undefined && kept.length > 0) {
             keptStorage = { path: runtimeStorage, canonical };
             executed.push({
@@ -597,7 +571,7 @@ export const executeUninstall = async (
           exists,
           refreshProtection,
           privateRuntimeResolution,
-          holesFor: (holes) => holesFor([...holes, ...foreignInstallHoles(canonicalRoot(step.target))]),
+          holesFor: (holes) => holesFor([...holes, ...foreignBinHoles(canonicalRoot(step.target))]),
         });
         if (runtimeRetained !== undefined) {
           executed.push(removalDetail(step, [...new Set(runtimeRetained)]));
@@ -634,7 +608,7 @@ export const executeUninstall = async (
     for (const { index, step } of heldByDataRoot) {
       execution.signal.throwIfAborted();
       try {
-        if (!purgedRoots.has(dataRoot) && !dataRootCleared && existsSync(userDataRoot)) {
+        if (purgedThrough === undefined && existsSync(userDataRoot)) {
           executed[index] = {
             ...step,
             outcome: "manual",
@@ -704,9 +678,8 @@ export const executeUninstall = async (
     );
   }
 
-  // Recursive cleanup is over. Only prune empty directories left by the retirement holes.
   execution.signal.throwIfAborted();
-  if (purgedRoots.size > 0 && protection !== undefined) {
+  if (purgedThrough !== undefined && protection !== undefined) {
     const state = await refreshProtection();
     const index = executed.findIndex((step) => step.id === "user-data-root" && step.outcome === "completed");
     const step = executed[index];
@@ -716,23 +689,20 @@ export const executeUninstall = async (
         executed[index] = { ...step, detail: keptDetail(retained.map((hole) => hole.path)) };
     }
   }
-  for (const hole of pendingInstallHoles) {
-    for (let dir = dirname(hole.path); dir !== dirname(dir) && dir !== userDataRoot; dir = dirname(dir)) {
-      if (![...purgedRoots].some((root) => isPathWithin(root, canonicalRoot(dir)))) break;
-      execution.signal.throwIfAborted();
-      try {
-        await rmdir(dir);
-      } catch {
-        // A foreign entry or a new opener can keep the directory; never recurse here.
-        break;
+  if (purgedThrough !== undefined) {
+    for (const parent of new Set(pendingInstallHoles.map((hole) => dirname(hole.path)))) {
+      for (let dir = parent; dir !== dirname(dir) && dir !== userDataRoot; dir = dirname(dir)) {
+        if (!isPathWithin(purgedThrough, canonicalRoot(dir))) break;
+        execution.signal.throwIfAborted();
+        try {
+          await rmdir(dir);
+        } catch {
+          // A foreign entry or a new opener can keep the directory; never recurse here.
+          break;
+        }
       }
     }
-  }
-  if (purgedRoots.size > 0) {
-    const outermost = [...purgedRoots].find((root) =>
-      [...purgedRoots].every((other) => isPathWithin(root, other)),
-    );
-    execution.lock?.retireDataRoot(outermost ?? null);
+    execution.lock?.retireDataRoot(purgedThrough);
   }
 
   const failed = executed.some((step) => step.outcome === "failed");

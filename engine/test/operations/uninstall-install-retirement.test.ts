@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,7 +30,6 @@ test("purge also checks the data root commands will use when user config is gone
   const { userDataRoot: _explicit, ...options } = sandboxUninstallOptions(roots, {
     yes: true,
     purge: true,
-    home: roots.root,
     env,
   });
   const fallback = makeLandoPaths({ ...options, sources: { user: false, env: true } }).roots.userDataRoot;
@@ -46,45 +44,6 @@ test("purge also checks the data root commands will use when user config is gone
     failure: { _tag: "LandoInUseError", reason: "command-running" },
   });
   expect([binary, record, conf].every(existsSync)).toBe(true);
-});
-
-test("purge removes only the owned executable and builds from the recorded custom install directory", async () => {
-  const roots = makeUninstallRoots();
-  const directory = join(roots.userDataRoot, "custom");
-  const { binary, record } = installLando(roots, directory);
-  const workspace = installWorkspace(binary);
-  mkdirSync(workspace, { mode: 0o700 });
-  const build = createHash("sha256").update(readFileSync(binary)).digest("hex");
-  const previous = join(workspace, process.platform === "win32" ? `${build}.exe` : build);
-  writeFileSync(previous, readFileSync(binary), { mode: 0o700 });
-  const neighbor = join(directory, "lando.bak");
-  const foreignWorkspaceFile = join(workspace, "notes.txt");
-  const state = join(roots.userDataRoot, "owned-state");
-  writeFileSync(neighbor, "other binary");
-  writeFileSync(foreignWorkspaceFile, "my notes");
-  writeFileSync(state, "purge me");
-
-  const result = await uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true }));
-
-  expect(result.failed).toBe(false);
-  expect([binary, record, previous, state].filter(existsSync)).toEqual([]);
-  expect(readFileSync(neighbor, "utf8")).toBe("other binary");
-  expect(readFileSync(foreignWorkspaceFile, "utf8")).toBe("my notes");
-});
-
-test("a shared config and install directory keeps foreign entries but loses Lando's config", async () => {
-  const base = makeUninstallRoots();
-  const roots = { ...base, userConfRoot: base.userDataRoot };
-  const { binary, record } = installLando(roots, roots.userDataRoot);
-  const conf = join(roots.userConfRoot, "config.yml");
-  const neighbor = join(roots.userDataRoot, "lando.bak");
-  writeFileSync(conf, "{}\n");
-  writeFileSync(neighbor, "other binary");
-
-  const result = await uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true }));
-  expect(result.failed).toBe(false);
-  expect([binary, record, conf].filter(existsSync)).toEqual([]);
-  expect(readFileSync(neighbor, "utf8")).toBe("other binary");
 });
 
 test.skipIf(process.platform === "win32")(

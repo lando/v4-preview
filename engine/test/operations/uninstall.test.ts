@@ -22,6 +22,7 @@ import {
   LANDO_SHELLENV_END,
   defaultShellProfilePath,
 } from "../../src/host/shell-profile.ts";
+import { installWorkspace } from "../../src/install/previous-builds";
 import {
   type RemoveRuntimeDirDeps,
   UninstallRuntimeDirError,
@@ -35,6 +36,7 @@ import {
   uninstallRuntimeDirRemediation,
 } from "../../src/operations/uninstall.ts";
 import {
+  installLando,
   makeDarwinDefaultUninstallRoots,
   makeUninstallRoots,
   privateRuntimeTestDeps,
@@ -1111,59 +1113,41 @@ describe("uninstall shellenv profile strip", () => {
     }
   });
 
-  test("purge does not delete a foreign lando.bak in the data root's bin directory", async () => {
+  test("purge preserves foreign files in the default bin with and without an install record", async () => {
     const roots = makeUninstallRoots("lando-uninstall-purge-bin-");
-    const binary = join(roots.userDataRoot, "bin", "lando");
-    const record = join(roots.userDataRoot, "install", "record.json");
     const sentinel = join(roots.userDataRoot, "bin", "lando.bak");
     const legacy = join(roots.root, "lando");
     try {
-      mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
-      mkdirSync(join(roots.userDataRoot, "install"), { recursive: true });
-      writeFileSync(binary, "v4 executable", { mode: 0o755 });
+      const { binary, record } = installLando(roots);
+      const workspace = installWorkspace(binary);
+      const bytes = readFileSync(binary);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const previous = join(workspace, process.platform === "win32" ? `${digest}.exe` : digest);
+      const notes = join(workspace, "notes.txt");
+      mkdirSync(workspace, { mode: 0o700 });
+      writeFileSync(previous, bytes, { mode: 0o700 });
+      writeFileSync(notes, "foreign workspace file");
       writeFileSync(sentinel, "previous binary");
       writeFileSync(legacy, "legacy executable", { mode: 0o755 });
-      const bytes = readFileSync(binary);
-      writeFileSync(
-        record,
-        JSON.stringify({
-          version: 1,
-          data: {
-            executable: {
-              path: binary,
-              builds: [
-                {
-                  sha256: createHash("sha256").update(bytes).digest("hex"),
-                  size: bytes.length,
-                  version: "4.2.0",
-                },
-              ],
-            },
-            shellProfiles: [],
-          },
-        }),
-      );
 
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            purge: true,
-            listDiscoveredApps: async () => [],
-          }),
-        ),
-      );
+      const purge = () =>
+        Effect.runPromise(uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })));
+      const result = await purge();
 
       expect(result.failed).toBe(false);
-      expect(existsSync(binary)).toBe(false);
-      expect(existsSync(record)).toBe(false);
+      expect([binary, record, previous].filter(existsSync)).toEqual([]);
       expect(readFileSync(sentinel, "utf8")).toBe("previous binary");
+      expect(readFileSync(notes, "utf8")).toBe("foreign workspace file");
       expect(readFileSync(legacy, "utf8")).toBe("legacy executable");
       expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
         status: "owned",
         outcome: "completed",
       });
       expect(result.steps.filter((step) => step.outcome === "completed").at(-1)?.id).toBe("install-record");
+
+      expect((await purge()).failed).toBe(false);
+      expect(readFileSync(sentinel, "utf8")).toBe("previous binary");
+      expect(readFileSync(notes, "utf8")).toBe("foreign workspace file");
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }
