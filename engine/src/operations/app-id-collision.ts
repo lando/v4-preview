@@ -1,45 +1,32 @@
-import { basename, dirname, join } from "node:path";
-import { APP_LABEL, APP_ROOT_LABEL, VOLUME_OWNER_LABEL } from "@lando/container-runtime/labels";
+import { APP_ROOT_LABEL } from "@lando/container-runtime/labels";
 import { landofileNameSource } from "@lando/landofile/app-name";
-import { reservedAppNameError } from "@lando/landofile/app-resolution";
-import { provenanceOf } from "@lando/landofile/provenance";
 import { shellArg } from "@lando/paths/shell-quote";
 import { mapFailureCause } from "@lando/sdk/command-result";
 import { AppIdCollisionError, VolumeOperationError } from "@lando/sdk/errors";
-import { valueOriginAt } from "@lando/sdk/landofile";
 import {
-  APP_SLUG_MAX_LENGTH,
   type AppPlanBase,
   type AppliedAppPlan,
   LANDO_DATA_ROOT_LABEL,
-  normalizeAppSlug,
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { FileSystem, type RuntimeProviderShape } from "@lando/sdk/services";
-import { yamlScalarText } from "@lando/sdk/yaml";
+import { FileSystem } from "@lando/sdk/services";
 import { Cause, Effect } from "effect";
 import type { DesiredAppTarget } from "../landofile/app-resolution.ts";
 import { ForeignVolumeError } from "../lifecycle/volume-location.ts";
+import {
+  type CollisionNameAdvice,
+  type EngineInventory,
+  collisionNameAdvice,
+} from "./app-id-collision-name.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { recordedDataName } from "./data-identity-reconcile.ts";
 
 /** What a container's or volume's labels say about the app that already uses the id. */
-interface CollisionEvidence {
-  readonly appId: string;
-  readonly resource: "container" | "volume";
+interface CollisionEvidence
+  extends Pick<AppIdCollisionError, "appId" | "resource" | "ownerRoot" | "ownerDataRoot"> {
   /** The refused volume's native name. */
   readonly volume?: string;
-  readonly ownerRoot: string;
-  /** Set only when it differs from this app's data root. */
-  readonly ownerDataRoot?: string;
-}
-
-/** Where a new `name:` goes so that it wins over every other layer. */
-interface NameEdit {
-  readonly verb: "add" | "change";
-  readonly file: string;
-  readonly line: string;
 }
 
 interface CollisionFacts extends CollisionEvidence {
@@ -51,76 +38,12 @@ interface CollisionFacts extends CollisionEvidence {
   /** This folder's volumes keep the taken name whatever the app is called. */
   readonly pinned: boolean;
   /** Absent when this app's current name is not the taken one. */
-  readonly rename?: { readonly name: string; readonly edit: NameEdit };
+  readonly rename: CollisionNameAdvice | undefined;
 }
 
 /** The app is named after its folder, because no Landofile layer sets a name. */
 export const appIsUnnamed = (target: DesiredAppTarget): boolean =>
   target.landofile !== undefined && landofileNameSource(target.landofile).kind === "folder";
-
-type EngineInventory = Pick<RuntimeProviderShape, "list" | "listVolumes">;
-
-/** The app ids that apps in other folders hold, in the engine or in Lando's records, as far as both answer. */
-const idsInUse = Effect.fnUntraced(function* (provider: EngineInventory, appRoot: string) {
-  const containers = yield* provider
-    .list({ includeUnplanned: true })
-    .pipe(Effect.catch(() => Effect.succeed([])));
-  const volumes = yield* provider.listVolumes({}).pipe(Effect.catch(() => Effect.succeed([])));
-  return [
-    // A recorded service without a container has no labels, only its recorded folder.
-    ...containers.map(({ app, appRoot: recorded, labels }) => ({
-      id: String(app),
-      root: labels?.[APP_ROOT_LABEL] ?? recorded,
-    })),
-    ...volumes.map(({ labels }) => ({ id: labels?.[APP_LABEL], root: labels?.[VOLUME_OWNER_LABEL] })),
-  ].flatMap(({ id, root }) => (id === undefined || root === appRoot ? [] : [id]));
-});
-
-/** A name for the app at `plan`'s root that is a valid app id and is not one of the taken ones. */
-const suggestedAppName = (taken: ReadonlySet<string>, plan: AppPlanBase): string => {
-  const { appRoot, ownerKey } = planAppIdentity(plan);
-  const folder = basename(appRoot);
-  const own = normalizeAppSlug(folder, appRoot);
-  const name = taken.has(own) ? normalizeAppSlug(`${basename(dirname(appRoot))}-${folder}`, appRoot) : own;
-  // A cut name can end one character short, because a slug never ends in a hyphen.
-  const cut = name.length >= APP_SLUG_MAX_LENGTH - 1;
-  if (!taken.has(name) && !cut && reservedAppNameError(name) === undefined) return name;
-  const suffix = `-${ownerKey.slice(0, 8)}`;
-  return `${name.slice(0, APP_SLUG_MAX_LENGTH - suffix.length).replace(/-+$/u, "")}${suffix}`;
-};
-
-const nameEditStep = ({ verb, file }: NameEdit): string => {
-  if (verb === "change") return `change \`name:\` in ${file} to this line`;
-  return file.endsWith(".ts")
-    ? `add this line to the object that ${file} exports`
-    : `add this line to ${file}`;
-};
-
-const nameEdit = Effect.fnUntraced(function* (target: DesiredAppTarget, name: string) {
-  const { source } = target;
-  const yaml = `name: ${yamlScalarText(name)}`;
-  const typescript = `name: ${JSON.stringify(name)},`;
-  // A `!reset` leaves the app unnamed but keeps its `name:` key, and a second key would not load.
-  const named = target.landofile && landofileNameSource(target.landofile);
-  const verb = named?.kind === "folder" && named.reset !== true ? "add" : "change";
-  if (source !== undefined) {
-    const file = source.kind === "file" ? source.name : "the Landofile you passed";
-    return { verb, file, line: file.endsWith(".ts") ? typescript : yaml } satisfies NameEdit;
-  }
-  const provenance = provenanceOf(target.landofile);
-  const origin = provenance === undefined ? undefined : valueOriginAt(provenance.origins, ["name"]).source;
-  if (origin !== undefined && (origin.layer === "local" || origin.layer === "user")) {
-    const file = basename(origin.file);
-    return { verb, file, line: file.endsWith(".ts") ? typescript : yaml } satisfies NameEdit;
-  }
-  // The YAML and TypeScript forms of one layer cannot exist together.
-  const local = yield* pathExists(join(target.root, ".lando.local.ts"), false);
-  return (
-    local
-      ? { verb: "add", file: ".lando.local.ts", line: typescript }
-      : { verb: "add", file: ".lando.local.yml", line: yaml }
-  ) satisfies NameEdit;
-});
 
 const pathExists = (path: string, whenUnknown: boolean) =>
   Effect.flatMap(FileSystem, (files) => files.exists(path)).pipe(
@@ -154,64 +77,91 @@ const collisionMessage = (facts: CollisionFacts): string => {
   ].join(" ");
 };
 
-interface CollisionAdvice {
-  readonly remediation: string;
-  /** Set only when a new name alone fixes the collision, so a caller can apply it. */
-  readonly suggested?: string;
-}
+type CollisionAdvice = Pick<AppIdCollisionError, "recovery" | "remediation" | "suggested">;
 
 const collisionAdvice = (facts: CollisionFacts): CollisionAdvice => {
-  const { appId, ownerRoot, ownerDataRoot, pinned, rename } = facts;
-  const sameFolder = ownerRoot === facts.appRoot;
+  const { appId, appRoot, ownerRoot, ownerDataRoot, ownerFolderNow, pinned, rename } = facts;
+  const sameFolder = ownerRoot === appRoot;
+  const dataRoot = facts.ownerDataRootExists ? ownerDataRoot : undefined;
   const otherInstallation =
-    ownerDataRoot === undefined || !facts.ownerDataRootExists
-      ? undefined
-      : `with LANDO_USER_DATA_ROOT=${shellArg(ownerDataRoot)} set`;
+    dataRoot === undefined ? "" : ` with LANDO_USER_DATA_ROOT=${shellArg(dataRoot)} set`;
   const retry = "Then run `lando start` again.";
-  const renameSteps =
-    rename === undefined
-      ? undefined
-      : `${nameEditStep(rename.edit)}, then run \`lando start\` again.\n${rename.edit.line}`;
 
   // Both installations read this folder's Landofile, so a new name would reach the other one too.
-  if (sameFolder && otherInstallation !== undefined)
+  if (sameFolder && dataRoot !== undefined)
     return {
-      remediation: `To use that installation, run \`lando start\` ${otherInstallation}.\nTo run this folder's app here instead, first run \`lando destroy\` ${otherInstallation}, which deletes its data. ${retry}`,
+      recovery: {
+        kind: "other-installation",
+        requiresChoice: true,
+        cleanup: { kind: "destroy-app", root: ownerRoot, dataRoot, dataLoss: true },
+      },
+      remediation: `To use that installation, run \`lando start\`${otherInstallation}.\nTo run this folder's app here instead, first run \`lando destroy\`${otherInstallation}, which deletes its data. ${retry}`,
     };
-  if (
-    !sameFolder &&
-    facts.ownerFolderNow !== ownerRoot &&
-    (ownerDataRoot === undefined || otherInstallation !== undefined)
-  ) {
-    const now = facts.ownerFolderNow;
-    const destroy = `run \`lando destroy --root ${shellArg(ownerRoot)} --volumes\`${otherInstallation === undefined ? "" : ` ${otherInstallation}`}`;
+  const canReachOwner = ownerDataRoot === undefined || dataRoot !== undefined;
+  if (!sameFolder && ownerFolderNow !== ownerRoot && canReachOwner) {
+    const alternative = pinned ? undefined : rename;
+    const destroy = `run \`lando destroy --root ${shellArg(ownerRoot)} --volumes\`${otherInstallation}`;
     return {
+      recovery: {
+        kind: "restore-folder",
+        requiresChoice: true,
+        ...(ownerFolderNow === undefined ? {} : { resolvesTo: ownerFolderNow }),
+        ...(alternative === undefined ? {} : { renameIfDifferentApp: alternative.edit }),
+        cleanup: {
+          kind: "destroy-missing-app",
+          root: ownerRoot,
+          ...(dataRoot === undefined ? {} : { dataRoot }),
+          dataLoss: true,
+        },
+      },
       remediation: [
-        now === undefined
+        ownerFolderNow === undefined
           ? "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data."
-          : `That path now leads to ${now}. If you moved or renamed this app's folder, put it back, in place of any link you left there, to keep its data.`,
-        ...(renameSteps === undefined || pinned
+          : `That path now leads to ${ownerFolderNow}. If you moved or renamed this app's folder, put it back, in place of any link you left there, to keep its data.`,
+        ...(alternative === undefined
           ? []
-          : [`If this is a different app, give it its own name: ${renameSteps}`]),
-        `To delete what the app in that folder left behind, including its data, ${now === undefined ? "" : "remove that link and "}${destroy}. ${retry}`,
+          : [`If this is a different app, give it its own name: ${alternative.steps}`]),
+        `To delete what the app in that folder left behind, including its data, ${ownerFolderNow === undefined ? "" : "remove that link and "}${destroy}. ${retry}`,
       ].join("\n"),
     };
   }
   if (pinned || rename === undefined) {
     const cannotRename = `Renaming this app can't help, because this folder's data keeps the name "${appId}".`;
+    if (sameFolder && facts.volume !== undefined)
+      return {
+        recovery: {
+          kind: "pinned-data",
+          requiresChoice: true,
+          cleanup: { kind: "remove-volume", volume: facts.volume, dataLoss: true },
+        },
+        remediation: `${cannotRename} That data root no longer exists. Remove the volume ${facts.volume} with your container engine, which deletes its data. ${retry}`,
+      };
     return {
-      remediation: sameFolder
-        ? `${cannotRename} That data root no longer exists. Remove the volume ${facts.volume} with your container engine, which deletes its data. ${retry}`
-        : `${cannotRename} Run \`lando destroy --volumes\` in this folder, which deletes this app's data and forgets that name. ${renameSteps === undefined ? retry : `Then give this app its own name: ${renameSteps}`}`,
+      recovery: {
+        kind: "pinned-data",
+        requiresChoice: true,
+        cleanup: {
+          kind: "destroy-volumes",
+          root: appRoot,
+          dataLoss: true,
+          ...(rename === undefined ? {} : { thenRename: rename.edit }),
+        },
+      },
+      remediation: `${cannotRename} Run \`lando destroy --volumes\` in this folder, which deletes this app's data and forgets that name. ${rename === undefined ? retry : `Then give this app its own name: ${rename.steps}`}`,
     };
   }
-  const giveName = `Give this app its own name: ${renameSteps}`;
+  const giveName = `Give this app its own name: ${rename.steps}`;
   return {
     suggested: rename.name,
+    recovery: {
+      kind: "rename",
+      rename: rename.edit,
+      ...(dataRoot === undefined ? {} : { manageOwnerWithDataRoot: dataRoot }),
+    },
     remediation:
-      otherInstallation === undefined
+      dataRoot === undefined
         ? giveName
-        : `${giveName}\nTo manage the other app, run Lando in its folder ${otherInstallation}.`,
+        : `${giveName}\nTo manage the other app, run Lando in its folder${otherInstallation}.`,
   };
 };
 
@@ -229,10 +179,8 @@ const explainCollision = Effect.fnUntraced(function* (
 ) {
   const { plan } = target;
   const { appRoot } = planAppIdentity(plan);
-  const name =
-    String(plan.id) === evidence.appId
-      ? suggestedAppName(new Set([evidence.appId, ...(yield* idsInUse(provider, appRoot))]), plan)
-      : undefined;
+  const { volume, ...ownership } = evidence;
+  const rename = yield* collisionNameAdvice(target, provider, evidence.appId);
   const facts: CollisionFacts = {
     ...evidence,
     appRoot,
@@ -241,16 +189,13 @@ const explainCollision = Effect.fnUntraced(function* (
     // An unreadable data root is not worth naming.
     ownerDataRootExists:
       evidence.ownerDataRoot !== undefined && (yield* pathExists(evidence.ownerDataRoot, false)),
-    pinned: evidence.volume !== undefined && (name === undefined || (yield* keepsRecordedName(plan))),
-    ...(name === undefined ? {} : { rename: { name, edit: yield* nameEdit(target, name) } }),
+    pinned: volume !== undefined && (rename === undefined || (yield* keepsRecordedName(plan))),
+    rename,
   };
   return new AppIdCollisionError({
     message: collisionMessage(facts),
-    appId: evidence.appId,
-    appRoot: facts.appRoot,
-    ownerRoot: evidence.ownerRoot,
-    ...(evidence.ownerDataRoot === undefined ? {} : { ownerDataRoot: evidence.ownerDataRoot }),
-    resource: evidence.resource,
+    ...ownership,
+    appRoot,
     ...collisionAdvice(facts),
   });
 });

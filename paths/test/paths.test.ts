@@ -234,12 +234,12 @@ describe("plugin state paths", () => {
     });
 
     // When: plugin state roots are derived.
-    // Then: they use the canonical durable-state subtree, not the app-plugin directory.
+    // Then: they use the canonical durable-state subtree, separate from plugins/.
     expect(linux.pluginStateDir("@lando/notify-lando")).toBe(
-      "/home/tester/.local/share/lando/plugins/@lando/notify-lando",
+      "/home/tester/.local/share/lando/plugin-state/@lando/notify-lando",
     );
     expect(windows.pluginStateDir("notify-lando")).toBe(
-      "C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\plugins\\notify-lando",
+      "C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\plugin-state\\notify-lando",
     );
   });
 });
