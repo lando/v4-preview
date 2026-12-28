@@ -1,0 +1,71 @@
+namespace plugin
+
+pub extern service GreetingHost {
+    fn greet(name: [u8], mut out: [u8]) -> u64 = "lando_greet_v1"
+}
+
+@derive(Copy, Eq, Show)
+pub enum PluginError { CommandRefused, InvalidName, InvocationFailed }
+
+fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 32 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { continue }
+        return false
+    }
+    true
+}
+
+pub fn invoke(command: str, name: str) -> str needs { GreetingHost } fails { PluginError } {
+    if command != "demo:greet" { fail .CommandRefused }
+    if !valid_name(name) { fail .InvalidName }
+    let out = [0u8; 40]
+    let size = GreetingHost.greet(name, mut out)
+    if size == 0 || size > out.len() { fail .InvocationFailed }
+    let message = try { std.bytes.to_str(out[..size])? } catch {
+        std.Malformed { .. } => fail .InvocationFailed,
+    }
+    // The v1 response grammar is closed, so the message needs no JSON escaping.
+    if message != "Hello, $name!" { fail .InvocationFailed }
+    message
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("Usage: plugin demo:greet NAME")
+        return 2
+    }
+    provide { GreetingHost } {
+        let message = try { invoke(args[0], args[1])? } catch {
+            PluginError.CommandRefused => { std.sys.Stdio.eprintln("CommandRefused: use demo:greet"); return 2 },
+            PluginError.InvalidName => { std.sys.Stdio.eprintln("InvalidName: use 1-32 ASCII letters"); return 2 },
+            PluginError.InvocationFailed => { std.sys.Stdio.eprintln("InvocationFailed: check the bundled plugin"); return 1 },
+        }
+        try {
+            std.sys.Stdio.write_out("{\"api\":1,\"message\":\"$message\"}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("OutputError"); 1 },
+        }
+    }
+}
+
+test "reject unknown command and invalid name before entering JS" {
+    provide { GreetingHost } {
+        assert (try invoke("other", "Ada")) == .Err(PluginError.CommandRefused)
+        assert (try invoke("demo:greet", "A\"")) == .Err(PluginError.InvalidName)
+        assert (try invoke("demo:greet", "abcdefghijklmnopqrstuvwxyzABCDEFG")) == .Err(PluginError.InvalidName)
+    }
+}
+
+test "release VM after throw or short output buffer and re-register cleanly" {
+    provide { GreetingHost } {
+        let out = [0u8; 40]
+        assert GreetingHost.greet("", mut out) == 0
+        assert invoke("demo:greet", "Ada")? == "Hello, Ada!"
+        assert GreetingHost.greet("Bob", mut out[..2]) == 0
+        assert invoke("demo:greet", "abcdefghijklmnopqrstuvwxyzABCDEF")? == "Hello, abcdefghijklmnopqrstuvwxyzABCDEF!"
+    }
+}
