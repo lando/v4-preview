@@ -141,7 +141,7 @@ First attempts for main pushes share a CI concurrency group. GitHub lets the run
 
 For pushes to `main`, the `report-failure` job in `ci.yml` waits for every job the `ci` check validates, plus `ci` and `deploy-docs`. It reports any result other than `success` or `skipped`, including a runner lost before its first step, even though CI reruns that attempt automatically. It comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. When every job passes, it closes the open issue with a link to the green run, so the next failure starts a new one. It leaves the issue open if a newer push to `main` has already failed, and a failed close only logs a warning, so the green run still gets its dev prerelease. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report.
 
-Only the reporter receives `issues: write` (with `actions: read` to quote job logs). If you change how failures are reported, check the separate `report-failure` jobs in `ci.yml`, `nightly.yml`, and `_maintenance.yml`.
+Only the reporter receives `issues: write` (with `actions: read` to quote job logs). Scheduled workflows share a separate reporter, `.github/workflows/_report-failure.yml`. If you change how failures are reported, check both.
 
 General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build on Ubuntu 24.04 for their older glibc baseline. The focused install/use/uninstall lifecycle also keeps Ubuntu 24.04 coverage without duplicating the broad test suite.
 
@@ -1193,6 +1193,8 @@ bun run test:selection nightly-provider-e2e
 
 A failed cell uploads `guide-e2e-diagnostics-<platform>-shard<n>` or `provider-lando-e2e-diagnostics-<platform>` with the `lando doctor` report, the Podman service log, Lando's logs, and recent journal output. Diagnostics are collected before teardown, so `lando doctor` reports on the running provider. Guide cells also include the internal transcripts, where a failed scenario [records its service logs](./guide-authoring.md#where-a-scenario-ends-up).
 
+Every scheduled workflow reports its failures through `.github/workflows/_report-failure.yml`, in an issue titled `<workflow> automation failure`. `core/test/build/workflow-job-env-contexts.test.ts` fails when a scheduled workflow has a job the reporter doesn't cover.
+
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 
 The reporter searches open issues for the exact title `nightly automation failure`, comments on the oldest match, and creates an issue assigned to `AaronFeledy` only when none is open. A scheduled run where every job passes closes the open issue, unless a newer scheduled run has already failed. The issue or comment names the failed jobs, links the workflow run, and quotes the failing step's last log lines for up to five failed jobs. Only the reporter receives `issues: write` (with `actions: read` to read those logs); the workflow keeps `contents: read`.
@@ -1363,7 +1365,7 @@ The `install-lifecycle` workflow runs on Ubuntu 24.04 (`linux-x64`). Scheduled r
 
 The scenario installs the current compiled payload outside the checkout through the real installer, checks checksum and installer ownership, runs setup, starts nginx, checks its HTTP response through `lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies removal of the executable, install record, runtime directory, and Windows machine registration. Each run uploads its JSON evidence, including failures.
 
-A scheduled failure opens or updates the `install-lifecycle automation failure` issue with the run link. A passing scheduled run closes it unless a newer scheduled run has already failed. Manual runs provide the same evidence artifact but do not change the issue.
+Only scheduled runs open, update, or close the `install-lifecycle automation failure` issue. Manual runs upload the same evidence.
 
 Distribution signatures use an explicitly labeled test-only verifier fixture. This checks installer publication and ownership with real SHA256, not release-signature validity. Signature trust remains covered independently by installer tests.
 

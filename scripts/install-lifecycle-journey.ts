@@ -126,12 +126,16 @@ services:
       }
       const preview = [source, "uninstall", "--dry-run", "--purge", "--format=json"];
       assertLifecycleHostIsolation(await command("uninstall-safety-preflight", preview));
+      const inspect = async (runtime: string, context: Parameters<typeof command>[2]) => {
+        if (Bun.which(runtime))
+          await assertLifecycleRuntimeIsolation(runtime, (id, argv) => command(id, argv, context));
+      };
       // Inspect the host's real engine stores, not the empty HOME/XDG roots of the test install.
       const host = { env: process.env, cwd: process.cwd() };
-      for (const runtime of ["docker", "podman"]) {
-        if (Bun.which(runtime))
-          await assertLifecycleRuntimeIsolation(runtime, (id, argv) => command(id, argv, host));
-      }
+      await inspect("podman", host);
+      await inspect("docker", host);
+      // The test install doesn't see the host's Docker context, so it may reach another daemon.
+      await inspect("docker", { env, cwd: appDir });
       if (windows) await assertFreshWindowsLifecycleHost(options.provider, command);
     },
     install: async () => {
