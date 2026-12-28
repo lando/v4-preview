@@ -88,6 +88,12 @@ export const catalogTypeId = (legacyId: string): string => {
 export const typeId = (type: unknown): string =>
   typeof type === "string" ? catalogTypeId(type.split(":")[0] ?? type) : "";
 
+/** Of the legacy catalog builders, only PHP read `image` outside `overrides`. */
+export const readsLegacyTopLevelImage = (type: unknown): boolean => {
+  const id = typeId(type);
+  return id === "php" || id === "compose" || id === "lando" || !Object.hasOwn(CATALOG, id);
+};
+
 /** Whether a service of the type reads this slot of `configFiles`. */
 export const readsConfigFile = (id: string, slot: string): boolean =>
   Object.hasOwn(CATALOG, id) &&

@@ -4,6 +4,7 @@ import {
   type ConfigTranslateExpectation,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
+import { readsLegacyTopLevelImage } from "./catalog.ts";
 import type { ClaimCursor } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts, LegacyOccurrence } from "./contract.ts";
 import { mapping } from "./recipe-layer-choices.ts";
@@ -80,11 +81,17 @@ export const hasPlainObjectPrototype = (value: unknown): value is Record<string,
   return prototype === Object.prototype || prototype === null;
 };
 
-/** Whether a Lando 3 service runs an image the app names or builds, not the one its type picks. */
-export const hasOwnImage = ({ image, overrides, build }: V4Wire): boolean =>
-  [image, mapping(overrides).image, mapping(overrides).build, mapping(build).context].some(
-    (own) => own !== undefined && own !== null,
-  );
+/** Whether the service runs an image the app names or builds, not the one its type picks. */
+export const hasOwnImage = (
+  { api, type, image, overrides, build }: V4Wire,
+  source: "legacy" | "established" = "legacy",
+): boolean =>
+  [
+    source === "established" || api === 4 || readsLegacyTopLevelImage(type) ? image : undefined,
+    mapping(overrides).image,
+    mapping(overrides).build,
+    mapping(build).context,
+  ].some((own) => own !== undefined && own !== null);
 
 export const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 

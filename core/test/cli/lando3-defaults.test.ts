@@ -650,14 +650,18 @@ test.each(
   },
 );
 
-test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides: {build: ./docker}"])(
-  "an app's own image decides the version, so nothing is said about one: %s",
-  async (own) => {
+test.each([
+  ["image: 'my/image:1'", "node:22", "mysql:8.0", false],
+  ["overrides: {image: 'my/image:1'}", "node:lts", "mysql", true],
+  ["overrides: {build: ./docker}", "node:lts", "mysql", true],
+] as const)(
+  "only an image the builder read decides the version: %s",
+  async (own, node, mysql, allReadImage) => {
     for (const [type, converted] of [
       // Lando 4 has no php type without a version, and reads project files for a bare node one.
       ["php", `php:${DEFAULT_PHP_VERSION}`],
-      ["node", "node:lts"],
-      ["mysql", "mysql"],
+      ["node", node],
+      ["mysql", mysql],
     ]) {
       // With excludes, no file here is one that Lando 4 could read as it is.
       const { type: written, notes } = await service(
@@ -665,7 +669,12 @@ test.each(["image: 'my/image:1'", "overrides: {image: 'my/image:1'}", "overrides
         "web",
       );
       expect(written).toBe(converted);
-      expect(notes.filter((note) => /version|Lando 3 used/u.test(note))).toEqual([]);
+      const versionNotes = notes.filter((note) => /version|Lando 3 used/u.test(note));
+      if (allReadImage || type === "php") expect(versionNotes).toEqual([]);
+      else
+        expect(versionNotes).toEqual([
+          expect.stringContaining(type === "node" ? "Node.js 14 to 22" : "MySQL 5.7 to 8.0"),
+        ]);
     }
   },
 );

@@ -126,28 +126,40 @@ test("groups version changes across files separately from exact release narrowin
 });
 
 test.each([
-  ["mysql:5.6", "mysql", "overrides: {image: 'example/custom:1'}"],
-  ["php:7.4", "php:8.1", "overrides: {image: 'example/custom:1'}"],
-  ["node:23", "node:24", "overrides: {image: 'example/custom:1'}"],
-  ["go:1.20", "go:1.22", "overrides: {image: 'example/custom:1'}"],
-  ["python:2.7", "python:3.12", "overrides: {image: 'example/custom:1'}"],
-  ["ruby:custom", "ruby:3.3", "overrides: {image: 'example/custom:1'}"],
-  ["solr:custom", "solr", "api: 3, image: 'example/custom:1'"],
-] as const)("keeps the authored image while translating %s to %s", async (type, selected, image) => {
+  ["mysql:5.6", "mysql", "overrides: {image: 'example/custom:1'}", undefined],
+  ["php:7.4", "php:8.1", "overrides: {image: 'example/custom:1'}", undefined],
+  ["php:7.4", "php:8.1", "api: 3, image: 'example/custom:1'", undefined],
+  ["node:23", "node:24", "overrides: {image: 'example/custom:1'}", undefined],
+  ["go:1.20", "go:1.22", "overrides: {image: 'example/custom:1'}", undefined],
+  ["python:2.7", "python:3.12", "overrides: {image: 'example/custom:1'}", undefined],
+  ["ruby:custom", "ruby:3.3", "overrides: {image: 'example/custom:1'}", undefined],
+  ["solr:custom", "solr", "overrides: {image: 'example/custom:1'}", undefined],
+  ["node:18", "node:22", "api: 3, image: 'example/custom:1'", "Node.js 18 to 22"],
+] as const)("translates %s to %s with the image the builder read", async (type, selected, image, move) => {
   const result = await Effect.runPromise(
     makeTestTranslator().translate(
       documentSet([document(".lando.yml", `services: {app: {type: '${type}', ${image}}}`)]),
     ),
   );
-  expect(result.outputs[0]?.fragment).toMatchObject({
-    services: { app: { type: selected, image: "example/custom:1" } },
-  });
-  expect(
-    result.diagnostics.filter(
-      ({ kind, keyPath, compatibility }) =>
-        kind === "needs-review" && !compatibility && (keyPath.at(-1) === "type" || keyPath.length === 0),
-    ),
-  ).toEqual([]);
+  const fragment = result.outputs[0]?.fragment;
+  expect(fragment).toHaveProperty("services.app.type", selected);
+  const reviews = result.diagnostics.filter(
+    ({ kind, keyPath, compatibility }) =>
+      kind === "needs-review" && !compatibility && (keyPath.at(-1) === "type" || keyPath.length === 0),
+  );
+  if (move === undefined) {
+    expect(fragment).toHaveProperty("services.app.image", "example/custom:1");
+    expect(reviews).toEqual([]);
+  } else {
+    expect(fragment).not.toHaveProperty("services.app.image");
+    expect(reviews).toEqual([expect.objectContaining({ message: expect.stringContaining(move) })]);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        kind: "dropped",
+        keyPath: ["services", "app", "image"],
+      }),
+    );
+  }
 });
 
 test("strictly decodes every translated layer with version notes and no residual diagnostics", async () => {

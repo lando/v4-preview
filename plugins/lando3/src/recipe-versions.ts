@@ -25,7 +25,7 @@ export const serviceVersionChanges = (
       typeof settings.type !== "string" ||
       settings.api === 4 ||
       hasOwnImage(settings) ||
-      hasOwnImage(mapping(established[target]))
+      hasOwnImage(mapping(established[target]), "established")
     )
       return [];
     const resolved = resolveCatalogType(settings.type, serviceFacts);
@@ -94,9 +94,11 @@ export const settleVersions = (
     return type !== undefined && optionValueMatchesDescriptor(type, value);
   };
   // The app's own service or image decides its version, whatever the recipe's config says.
-  const decides = (name: string): boolean => {
+  const decides = (name: string, type: string): boolean => {
     const service = app.services[name];
-    return mapping(service).type !== undefined || hasOwnImage(mapping(service)) || service === false;
+    return (
+      mapping(service).type !== undefined || hasOwnImage({ ...mapping(service), type }) || service === false
+    );
   };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
 
@@ -135,7 +137,7 @@ export const settleVersions = (
     if (selected === undefined) continue;
     config[key] = selected.version;
     const { version: to, kind } = selected;
-    if (kind !== "kept" && !decides("appserver") && (key !== "node" || !decides("api")))
+    if (kind !== "kept" && !decides("appserver", key) && (key !== "node" || !decides("api", key)))
       reviews.push({ key, id: key, kind, from, to, setting: `recipe.options.${key}`, phpUpgrade });
   }
   // Every Lando 3 recipe served the app root unless `config` named a folder.
@@ -152,7 +154,7 @@ export const settleVersions = (
       if (selected !== undefined) {
         config.cache = `${id}:${selected.version}`;
         const { version: to, kind } = selected;
-        if (kind !== "kept" && !decides("cache"))
+        if (kind !== "kept" && !decides("cache", id))
           reviews.push({ key: "cache", id, kind, from, to, setting: "services.cache.type" });
       }
     }
@@ -203,10 +205,10 @@ export const settleVersions = (
   const { id, from, type, version: to, kind } = selected;
   const isOffered = accepts("database", type);
   const hasDatabaseOption = hasOption("database");
-  const hasImage = hasOwnImage(mapping(app.services.database));
+  const hasImage = hasOwnImage({ ...mapping(app.services.database), type: own ?? id });
   const isServiceSetting = !isOffered || (app.databaseBelow !== undefined && app.databaseBelow !== type);
   config.database = !hasDatabaseOption || isOffered ? type : fallbackOption();
-  if (kind !== "kept" && !decides("database"))
+  if (kind !== "kept" && !decides("database", id))
     reviews.push({
       key: "database",
       id,

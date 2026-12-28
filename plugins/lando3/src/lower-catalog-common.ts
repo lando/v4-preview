@@ -68,7 +68,7 @@ export const lowerCatalogCommon = (
     typeof service.type === "string" ? service.type : (inheritedType ?? ""),
     ctx.serviceFacts,
     inheritedType === undefined ? "legacy" : "established",
-    hasOwnImage(service) || (ctx.inherited !== undefined && hasOwnImage(ctx.inherited)),
+    hasOwnImage(service) || (ctx.inherited !== undefined && hasOwnImage(ctx.inherited, "established")),
   );
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];

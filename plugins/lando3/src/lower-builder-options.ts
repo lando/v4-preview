@@ -3,7 +3,7 @@
  * Every API 3 service passed through one base builder, so most of these worked on any type.
  */
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
-import { CATALOG, catalogTypeId, isLando3Builder } from "./catalog.ts";
+import { CATALOG, catalogTypeId, isLando3Builder, readsLegacyTopLevelImage } from "./catalog.ts";
 import { serviceCursor } from "./claims.ts";
 import { lowerComposeFields } from "./compose-fields.ts";
 import { volumeSource, volumeTarget } from "./compose-volume-entries.ts";
@@ -30,7 +30,6 @@ const APP_BUILDERS = ["php", "node", "python", "ruby", "dotnet"];
 /** Options only these builders read; every other catalog type ignored them. */
 const READ_BY: Readonly<Record<string, readonly string[]>> = {
   volumes: APP_BUILDERS,
-  image: ["php"],
   path: [...APP_BUILDERS, "mssql"],
   dataDir: ["solr"],
   command: [...SHELL_BUILDERS, ...COMPOSE_BUILDERS],
@@ -185,14 +184,13 @@ export const lowerBuilderOptions = (
     (service.via === undefined
       ? ctx.inherited?.via === "fpm" || ctx.inheritedNginxFrontend !== undefined
       : String(service.via).startsWith("nginx"));
-  // A custom tag in Lando 3 could be paired with an app-supplied image.
-  const version = typeof service.type === "string" ? service.type.split(":").slice(1).join(":") : "";
-  const keepsImage = version !== "" && ctx.serviceFacts[type.id]?.versions.includes(version) === false;
   const isIgnored = (key: string) =>
-    (ignoredByBuilder(type.id, key) && !(key === "image" && keepsImage)) || (key === "command" && isFpm);
+    key === "image"
+      ? !readsLegacyTopLevelImage(type.id)
+      : ignoredByBuilder(type.id, key) || (key === "command" && isFpm);
   const applies = (key: string) => has(key) && !isIgnored(key);
 
-  for (const key of Object.keys(READ_BY))
+  for (const key of ["image", ...Object.keys(READ_BY)])
     if (has(key) && isIgnored(key))
       diagnostics.push(
         cursor.dropTree(

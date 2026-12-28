@@ -471,7 +471,7 @@ The same goes for a service that names no version. Lando 3 used its plugin's def
 
 One `needs-review` note lists every version that changed and the setting that picks each one. Conversion doesn't move database data. If the database version changes, export the data from Lando 3 before the first Lando 4 start, then import it and check that the app works.
 
-If your file names an image, the image decides the version. Conversion keeps it and leaves the service out of the version note.
+If a service sets `overrides.image`, the image decides the version. Conversion keeps it and leaves the service out of the version note. A top-level `image` does the same on a PHP service only. Node, Solr, database, and other typed services ignore it, so use `overrides.image` there, or set `image` on the converted Lando 4 service.
 
 Some Lando 4 types come in one version, such as `memcached` and `nginx`. A version on one of those, as in `memcached:1.6`, is removed with a `rewritten` note.
 
