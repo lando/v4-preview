@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { createStandaloneRedactor } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/sdk/schema";
 import { Effect, Layer, Schema } from "effect";
+import { maskOutputLayouts } from "../../src/cli/commands/app-config-translate-layout.ts";
 import {
   type AppConfigTranslateResult,
   AppConfigTranslateResultSchema,
@@ -160,4 +162,23 @@ test("ends a successful write with receipt, backup locations, review counts and 
   expect(text).toEndWith(
     "# Receipt: 1 written, 1 removed, 2 backups\n# backup: .lando.yml.bak.abc\n# backup: compose.yml.bak.def\n# Review: 1 needs-review, 4 dropped\n# Next: lando app:config:lint",
   );
+});
+
+test("previews a masked comment without changing the line around the secret", () => {
+  // Given: an unquoted secret at the end of a comment line, with another line after it.
+  const redactor = createStandaloneRedactor("secrets");
+  // When
+  const [output] = maskOutputLayouts(
+    [
+      {
+        targetLayer: "canonical",
+        sourceIds: [],
+        fragment: { name: "demo" },
+        layout: [{ path: ["name"], above: ["# API_TOKEN=equalsecret", "# service: web"] }],
+      },
+    ],
+    redactor,
+  );
+  // Then
+  expect(output?.layout).toEqual([{ path: ["name"], above: ["# API_TOKEN=[redacted]", "# service: web"] }]);
 });

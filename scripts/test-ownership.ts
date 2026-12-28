@@ -47,7 +47,7 @@ const matrixChecks: readonly MatrixTestCheck[] = PROVIDER_ACCEPTANCE_CELLS.flatM
   cell.checks.map((check) => ({
     id: `provider-matrix:${cell.id}:${check.id}`,
     command: check.command,
-    advisory: cell.setup === "advisory" || !cell.releaseBlocking,
+    advisory: !cell.releaseBlocking,
   })),
 );
 
@@ -147,7 +147,7 @@ const inventorySnapshot = async (options: TestInventoryOptions) => {
       ...(needs.length ? { needs: needs.join("; ") } : {}),
     };
   });
-  return { entries, unknown, files, selections, manual, expectedSkips, root };
+  return { entries, unknown, files, selections, manual, expectedSkips, checks, root };
 };
 
 export const collectTestInventory = async (

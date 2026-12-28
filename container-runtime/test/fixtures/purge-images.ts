@@ -37,6 +37,12 @@ export const purgeImages = (initial: readonly Image[]) => {
             })),
         );
       }
+      if (method === "POST" && ref === "create") {
+        const name = `${params.get("repo")}:${params.get("tag")}`;
+        for (const { tags } of images.values()) tags.delete(name);
+        images.set("sha256:empty", { id: "sha256:empty", store: "", tags: new Set([name]) });
+        return json({});
+      }
       const image = images.get(ref) ?? [...images.values()].find(({ tags }) => tags.has(ref));
       if (!image) return json(null, 404);
       if (method === "GET") {

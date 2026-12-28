@@ -71,17 +71,18 @@ test.each([false, true])(
       const result = await Effect.runPromiseExit(
         writeHostProxyCredentials(directory, credentials).pipe(
           Effect.provideService(PrivateFileAccessService, {
-            enforce: async (path) => {
-              calls.push(`enforce:${path}`);
+            enforce: async (path, kind) => {
+              // Windows entries created in a directory inherit its rule, so the rule comes first.
+              calls.push(`enforce:${kind}:${path}:${(await readdir(path)).length}`);
             },
-            verify: async (path) => {
-              calls.push(`verify:${path}`);
+            verify: async (path, kind) => {
+              calls.push(`verify:${kind}:${path}`);
               if (deny) throw new Error("private ACL verification denied");
             },
           }),
         ),
       );
-      expect(calls).toEqual([`enforce:${directory}`, `verify:${directory}`]);
+      expect(calls).toEqual([`enforce:directory:${directory}:0`, `verify:directory:${directory}`]);
       expect(result._tag).toBe(deny ? "Failure" : "Success");
       expect(await Bun.file(join(directory, "container", "credentials")).exists()).toBe(!deny);
       expect(JSON.stringify(result)).not.toContain(credentials.token);

@@ -9,9 +9,12 @@ import { PromptValidationError, RecipePromptValidationError } from "@lando/sdk/e
 import { PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
 import { previewBuiltinRecipe } from "../_support/recipe-output.ts";
+
+const defaultPhpType = `php:${DEFAULT_PHP_VERSION}`;
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const cliEntry = resolve(repoRoot, "core/bin/lando.ts");
@@ -81,7 +84,7 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe(defaultPhpType);
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe(".");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
@@ -111,7 +114,7 @@ describe("recipe option parity", () => {
       expect(yaml).toBe(expected.text);
       const landofile = await discoverFrom(join(dir, "option-parity-lamp"));
       expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe(defaultPhpType);
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe(".");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
@@ -126,7 +129,7 @@ describe("recipe option parity", () => {
         nonInteractive: true,
         answers: {
           name: "drupal-edge",
-          php: "8.5",
+          php: "8.6",
           webserver: "nginx",
           database: "postgres:18",
           composer: "2",
@@ -140,7 +143,7 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       const appserver = landofile.services?.[ServiceName.make("appserver")];
-      expect(appserver).toMatchObject({ type: "php:8.5", composer: "2", via: "fpm", webroot: "web" });
+      expect(appserver).toMatchObject({ type: "php:8.6", composer: "2", via: "fpm", webroot: "web" });
       expect(appserver?.allowOverride).toBeUndefined();
       const appserverBuild = appserver?.build;
       expect(appserverBuild?.app).toStrictEqual([
@@ -193,8 +196,7 @@ describe("recipe option parity", () => {
       const laravelFile = await discoverFrom(laravel.directory);
       expect(laravelFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
       expect(laravelFile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
-      expect(laravelFile.services?.[ServiceName.make("worker")]?.via).toBe("cli");
-      expect(laravelFile.services?.[ServiceName.make("worker")]?.type).toBe("php:8.3");
+      expect(laravelFile.services?.[ServiceName.make("worker")]?.from).toBe(ServiceName.make("appserver"));
     });
   });
 
@@ -209,7 +211,7 @@ describe("recipe option parity", () => {
       });
       const landofile = await discoverFrom(result.directory);
       const appserver = landofile.services?.[ServiceName.make("appserver")];
-      expect(appserver).toMatchObject({ type: "php:8.4", webroot: "web", allowOverride: true });
+      expect(appserver).toMatchObject({ type: defaultPhpType, webroot: "web", allowOverride: true });
       expect(appserver?.via).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("edge")]).toBeUndefined();
       expect(landofile.tooling?.drush?.cmd).toEqual([":drupal-local", "drush"]);
@@ -253,7 +255,7 @@ describe("recipe option parity", () => {
       expect(yaml).not.toContain("recommended-project");
       const landofile = await discoverFrom(result.directory);
       const appserver = landofile.services?.[ServiceName.make("appserver")];
-      expect(appserver).toMatchObject({ type: "php:8.4", webroot: "web", allowOverride: true });
+      expect(appserver).toMatchObject({ type: defaultPhpType, webroot: "web", allowOverride: true });
       expect(appserver?.via).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("edge")]).toBeUndefined();
       expect(landofile.tooling?.drush?.cmd).toEqual([":drupal-local", "drush"]);
@@ -302,16 +304,8 @@ describe("recipe option parity", () => {
   });
 
   test.each([
-    { drupal: "12", php: "8.4", database: "postgres:18", notices: ["recipe.options.php", "issues/3596"] },
-    {
-      drupal: "12.1",
-      php: "8.5",
-      database: "postgres:16",
-      notices: ["recipe.options.database", "issues/3596"],
-    },
     { drupal: "12", php: "8.6", database: "mariadb:11.4", notices: ["issues/3596"] },
     { drupal: "11.4", php: "8.4", database: "postgres:16", notices: [] },
-    { drupal: "11", php: "8.2", database: "mariadb:11.4", notices: ["recipe.options.php"] },
   ])("drupal-contrib init selects notices for $drupal on PHP $php and $database", async (entry) => {
     await withTempCwd(async (dir) => {
       const { notices, ...answers } = entry;
@@ -328,6 +322,68 @@ describe("recipe option parity", () => {
     });
   });
 
+  test("drupal-contrib init with Drupal 12 and default PHP writes PHP 8.5 and emits the PHPUnit notice", async () => {
+    await withTempCwd(async (dir) => {
+      const result = await initApp({
+        cwd: dir,
+        recipe: "drupal-contrib",
+        nonInteractive: true,
+        yes: true,
+        answers: { name: "contrib-d12-default", drupal: "12" },
+      });
+      const landofile = await discoverFrom(result.directory);
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe(defaultPhpType);
+      expect(
+        result.messages.flatMap((message) => message.match(/recipe\.options\.\w+|issues\/3596/g) ?? []),
+      ).toEqual(["issues/3596"]);
+    });
+  });
+
+  test.each([
+    {
+      drupal: "12",
+      php: "8.4",
+      database: "postgres:18",
+      expected: "Drupal 12 needs PHP 8.5 or newer.",
+    },
+    {
+      drupal: "12.1",
+      php: "8.5",
+      database: "postgres:16",
+      expected: "Drupal 12 needs PostgreSQL 18 or newer.",
+    },
+    {
+      drupal: "12",
+      php: "8.5",
+      database: "postgres:17",
+      expected: "Drupal 12 needs PostgreSQL 18 or newer.",
+    },
+    {
+      drupal: "11",
+      php: "8.2",
+      database: "mariadb:11.4",
+      expected: "Drupal 11 needs PHP 8.3 or newer.",
+    },
+  ])(
+    "drupal-contrib init rejects incompatible $drupal on PHP $php and $database",
+    async ({ expected, ...answers }) => {
+      await withTempCwd(async (dir) => {
+        const promise = initApp({
+          cwd: dir,
+          recipe: "drupal-contrib",
+          nonInteractive: true,
+          yes: true,
+          answers: { name: "contrib-invalid", ...answers },
+        });
+        await expect(promise).rejects.toBeInstanceOf(PromptValidationError);
+        const error = await promise.catch((cause: unknown) => cause);
+        if (!(error instanceof PromptValidationError)) {
+          throw new Error(`expected PromptValidationError, got ${String(error)}`);
+        }
+        expect(`${error.message}\n${error.issue}`).toContain(expected);
+      });
+    },
+  );
   test("wordpress-plugin init writes a nested app mount, /app site volume, and helper tooling", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
@@ -378,7 +434,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("laravel --yes fills php, composer, public webroot, versioned mariadb, and redis", async () => {
+  test("laravel --yes fills php, composer, public webroot, versioned mariadb, and no redis", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -393,11 +449,11 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe(defaultPhpType);
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("public");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
-      expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("worker")]).toBeUndefined();
       expect(landofile.services?.[ServiceName.make("appserver")]?.schedule).toBeUndefined();
       expect(landofile.tooling?.artisan).toBeDefined();
@@ -405,7 +461,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("symfony --yes fills php, composer, public webroot, versioned postgres, and redis", async () => {
+  test("symfony --yes fills php, composer, public webroot, versioned postgres, and no redis", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -420,17 +476,17 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       expect(landofile.services?.[ServiceName.make("appserver")]?.via).toBeUndefined();
-      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.4");
+      expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe(defaultPhpType);
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2");
       expect(String(landofile.services?.[ServiceName.make("appserver")]?.webroot ?? "")).toBe("public");
-      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
-      expect(landofile.services?.[ServiceName.make("cache")]?.type).toBe("redis");
+      expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:18");
+      expect(landofile.services?.[ServiceName.make("cache")]).toBeUndefined();
       expect(landofile.tooling?.console).toBeDefined();
       expect(landofile.tooling?.["create-project"]).toBeDefined();
     });
   });
 
-  test("laravel worker uses via cli and honors non-default stack answers", async () => {
+  test("laravel worker derives from appserver with non-default stack answers", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -452,11 +508,11 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       const worker = landofile.services?.[ServiceName.make("worker")];
-      expect(worker?.type).toBe("php:8.1");
-      expect(worker?.via).toBe("cli");
-      expect(worker?.command).toBe("php artisan queue:work");
-      expect(worker?.allowOverride).toBeUndefined();
-      expect(worker?.port).toBeUndefined();
+      expect(worker).toEqual({
+        from: ServiceName.make("appserver"),
+        command: "php artisan queue:work",
+        restart: "unless-stopped",
+      });
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.1");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2.7.7");
@@ -530,7 +586,12 @@ describe("recipe option parity", () => {
       expect(settings).toContain('"password":"lando"');
       expect(appserver?.via).toBeUndefined();
       expect(appserver?.framework).toBeUndefined();
-      expect(appserver).toMatchObject({ type: "php:8.4", composer: "2", webroot: ".", allowOverride: true });
+      expect(appserver).toMatchObject({
+        type: defaultPhpType,
+        composer: "2",
+        webroot: ".",
+        allowOverride: true,
+      });
       expect(landofile.tooling?.bee).toBeDefined();
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
     });
@@ -552,13 +613,13 @@ describe("recipe option parity", () => {
       const appserver = landofile.services?.[ServiceName.make("appserver")];
       expect(appserver?.via).toBeUndefined();
       expect(appserver?.framework).toBeUndefined();
-      expect(appserver).toMatchObject({ type: "php:8.4", composer: "2", webroot: "." });
+      expect(appserver).toMatchObject({ type: defaultPhpType, composer: "2", webroot: "." });
       expect(landofile.tooling?.joomla?.cmd).toEqual([":php-local", "cli/joomla.php"]);
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb:11.4");
     });
   });
 
-  test("bedrock --yes fills php 8.4, webroot web, mariadb, and no cache", async () => {
+  test("bedrock --yes fills default php, webroot web, mariadb, and no cache", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -569,7 +630,7 @@ describe("recipe option parity", () => {
       });
       const landofile = await discoverFrom(result.directory);
       const appserver = landofile.services?.[ServiceName.make("appserver")];
-      expect(appserver?.type).toBe("php:8.4");
+      expect(appserver?.type).toBe(defaultPhpType);
       expect(String(appserver?.webroot ?? "")).toBe("web");
       expect(appserver?.uploadDirs).toEqual(["app/uploads"]);
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("mariadb");
@@ -577,7 +638,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("craft --yes fills php 8.4, webroot web, mysql dotenv, and craft cli", async () => {
+  test("craft --yes fills default php, webroot web, mysql dotenv, and craft cli", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -594,7 +655,7 @@ describe("recipe option parity", () => {
       expect(appserver?.via).toBeUndefined();
       expect(appserver?.framework).toBeUndefined();
       expect(appserver).toMatchObject({
-        type: "php:8.4",
+        type: defaultPhpType,
         composer: "2",
         webroot: "web",
         dotenv: { values: { CRAFT_DB_DRIVER: "mysql" } },

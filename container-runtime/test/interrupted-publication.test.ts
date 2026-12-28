@@ -170,7 +170,7 @@ test("no record costs no engine call", async () => {
 test("a recorded half swap is finished and its record cleared", async () => {
   await halfSwapped();
   const { result, calls, recorded } = await setup({});
-  expect(result).toEqual({ kind: "reconciled", outcome: "finished-swap" });
+  expect(result).toEqual({ kind: "reconciled", operation: "restore-archive", outcome: "finished-swap" });
   expect((await readdir(volume)).sort()).toEqual(["a", "b"]);
   // Nothing slow sits between the last holder check and the helper.
   expect(calls).toEqual(["locate", "pull", "holders", "run"]);
@@ -181,14 +181,14 @@ test("unused staging is discarded and the old data kept", async () => {
   await writeFile(join(volume, "old"), "old");
   await mkdir(join(volume, `.lando-import-${tx}`));
   const { result, recorded } = await setup({});
-  expect(result).toEqual({ kind: "reconciled", outcome: "discarded-staging" });
+  expect(result).toEqual({ kind: "reconciled", operation: "restore-archive", outcome: "discarded-staging" });
   expect(await readdir(volume)).toEqual(["old"]);
   expect(recorded).toBe(false);
 });
 
 test("a complete volume reports nothing to do and clears the record", async () => {
   const { result, recorded } = await setup({});
-  expect(result).toEqual({ kind: "reconciled", outcome: "nothing-to-do" });
+  expect(result).toEqual({ kind: "reconciled", operation: "restore-archive", outcome: "nothing-to-do" });
   expect(recorded).toBe(false);
 });
 
@@ -219,7 +219,7 @@ test("another generation retires the record, but a marker seen on it is still fi
   });
   await halfSwapped();
   expect(await setup({ provider, force: true })).toMatchObject({
-    result: { kind: "reconciled", outcome: "finished-swap" },
+    result: { kind: "reconciled", operation: "restore-archive", outcome: "finished-swap" },
     recorded: false,
   });
 });
@@ -227,7 +227,7 @@ test("another generation retires the record, but a marker seen on it is still fi
 test("a volume whose generation cannot be read is reconciled, not assumed replaced", async () => {
   await halfSwapped();
   const { result } = await setup({ provider: { locateVolume: () => Effect.succeed(located()) } });
-  expect(result).toEqual({ kind: "reconciled", outcome: "finished-swap" });
+  expect(result).toEqual({ kind: "reconciled", operation: "restore-archive", outcome: "finished-swap" });
 });
 
 test.each([
@@ -255,7 +255,7 @@ const own = { id: "own-container", name: "db" };
 test("the app's own stopped container does not block recovery", async () => {
   await halfSwapped();
   const { result } = await setup({ provider: { volumeHolders: () => Effect.succeed([own]) } });
-  expect(result).toEqual({ kind: "reconciled", outcome: "finished-swap" });
+  expect(result).toEqual({ kind: "reconciled", operation: "restore-archive", outcome: "finished-swap" });
 });
 
 test.each(["running", "paused", "restarting", "unknown"] as const)(

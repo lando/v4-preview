@@ -1,3 +1,4 @@
+export { MYSQL_CNF_KEY_PATTERN, mysqlCnfDialect } from "./mysql-cnf.ts";
 export { INI_KEY_PATTERN, phpIniDialect } from "./php-ini.ts";
 export {
   type SettingsDialect,

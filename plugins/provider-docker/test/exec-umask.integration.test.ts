@@ -208,7 +208,7 @@ describe("docker exec umask mode", () => {
           parseProcSelfStatusUmask((await run(usersApi, loose, ["cat", "/proc/self/status"])).stdout),
         ).toBe("0022");
       } finally {
-        for (const container of created) await docker(["rm", "--force", container]);
+        if (created.length > 0) await docker(["rm", "--force", ...created]);
       }
     },
     120_000,

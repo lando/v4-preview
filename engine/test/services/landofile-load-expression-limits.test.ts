@@ -3,14 +3,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveLandofileLoadExpressions } from "@lando/landofile/load-expression";
 
-import { LandofileLoadLimitError } from "@lando/sdk/errors";
 import { GlobalConfig } from "@lando/sdk/schema";
 import { ConfigService, LandofileService } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as TestLandofileServiceLayer from "./landofile-layer.ts";
 import { IMPORTED_PEM, PEM, withApp } from "./landofile-load-expression-support.ts";
 
-test("enforces the configured recursion limit", async () => {
+test("refuses load calls nested deeper than the fixed limit", async () => {
   await withApp(async (appRoot) => {
     // Given
     await writeFile(join(appRoot, "corp.pem"), PEM);
@@ -20,13 +19,14 @@ test("enforces the configured recursion limit", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load(load('./corp.pem')) }}\"",
+        "        certs:",
+        "          - \"{{ load(load(load(load(load('./corp.pem'))))) }}\"",
         "",
       ].join("\n"),
     );
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ loadMaxRecursionDepth: 1 });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({});
     const layer = Layer.merge(
       TestLandofileServiceLayer.layer,
       Layer.succeed(
@@ -45,7 +45,12 @@ test("enforces the configured recursion limit", async () => {
 
     // Then
     if (Exit.isSuccess(exit)) throw new Error("expected limit failure");
-    expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toBeInstanceOf(LandofileLoadLimitError);
+    expect(Option.getOrThrow(Cause.findErrorOption(exit.cause))).toMatchObject({
+      _tag: "LandofileLoadLimitError",
+      kind: "recursion-depth",
+      limit: 4,
+      observed: 5,
+    });
   });
 });
 

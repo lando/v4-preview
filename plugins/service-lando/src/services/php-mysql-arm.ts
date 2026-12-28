@@ -1,3 +1,5 @@
+import { buildDownload } from "./_build-download.ts";
+
 const packages = ["common", "libs", "client-plugins", "client"] as const;
 
 const releases = {
@@ -54,13 +56,10 @@ export const phpMysqlArmSource = (series: string) => {
       "set -eux",
       "export DEBIAN_FRONTEND=noninteractive",
       "apt-get update",
-      "apt-get install -y --no-install-recommends ca-certificates libarchive-tools libaio1 libnuma1 libncurses6 libtinfo6 libssl3 libstdc++6 zlib1g libgssapi-krb5-2",
+      "apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1 libnuma1 libncurses6 libtinfo6 libssl3 libstdc++6 zlib1g libgssapi-krb5-2",
       "work=$(mktemp -d) && export work",
       `trap 'rm -rf "$work"' EXIT`,
-      ...artifacts.map(
-        (artifact) =>
-          `php -r 'if (copy("${artifact.url}", getenv("work") . "/${artifact.filename}") !== true) { exit(1); }'`,
-      ),
+      ...artifacts.map((artifact) => buildDownload(`"${artifact.url}"`, `"$work/${artifact.filename}"`)),
       `printf '%s\\n' ${artifacts.map((artifact) => `"${artifact.sha256}  $work/${artifact.filename}"`).join(" ")} | sha256sum -c -`,
       'mkdir "$work/payload"',
       ...artifacts.map((artifact) => `bsdtar -xf "$work/${artifact.filename}" -C "$work/payload"`),

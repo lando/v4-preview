@@ -52,7 +52,7 @@ const decodePackageJson = (content: string, packageDir: string): PluginManifestS
     throw new PluginManifestError({
       message: `Plugin manifest validation failed${name === undefined ? "" : ` for ${name}`}.`,
       ...(name === undefined ? {} : { pluginName: name }),
-      issues: validationIssuesFromCause(decoded.failure),
+      issues: validationIssuesFromCause(decoded.failure, { renamedKeys: "none" }),
       remediation: `Correct the reported manifest fields in ${join(packageDir, "package.json")} and retry.`,
     });
   }

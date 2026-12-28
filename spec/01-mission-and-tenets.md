@@ -58,6 +58,7 @@ Core owns:
 - Opt-in composition of environments, operations, and explicit lifetime ownership (§22).
 - Global-app identity, lifecycle, CLI, plugin enablement, and required-service integration; plugins own contributed services (§20).
 - Scratch-app identity, scoped lifecycle, isolation transforms, registry, and orphan cleanup; plugins MAY contribute inputs, not scratch ownership (§21).
+- Workspaces placement, resource admission, per-container ceiling application, SSH peer protocol, Git bundle/patch transfer, recovery, and built-in `apps:workspace:*` commands ([Workspaces](./workspaces.md), §24.8); runtime execution, agent sandboxes, and private tunnels remain pluggable (§4).
 - Container egress isolation (`egress`, `internalNetwork`, and the host-side `EgressProxy`, §6.2.8, §10.1, §10.15) and the agent-based development foundation: service profiles, `AgentProvider` registration and sandbox compilation, Streamable HTTP MCP, sensitive-target tunnel visibility, app checkpoints over `DataMover`, parallel worktree environments, verification-browser trust/projection, and onboarding (§24).
 - The embedded Bun user surface, its allowed verbs, redaction, recursion, and host-proxy policy (§2.1, §8.2.4, §10.10).
 - The canonical service-type catalog and recipe set. Recipes MUST decompose into ordinary Landofile data with inert provenance (§6.12, §8.8).
@@ -84,7 +85,7 @@ Bundled plugins remain separate packages governed by the public plugin contract.
 | Canonical `lando4` translation | `@lando/lando4` | Bundled, two-way; explicit conversion and encoding for declared refresh (§7.4.2) only. MUST depend only on `@lando/sdk` and MUST NOT participate in discovery/ordinary loading. |
 | Lando 3 conversion | `@lando/lando3` | Bundled, decode-only, explicit-only; also contributes the read-only `lando3-leftovers` / `lando3-shadow` doctor checks (§10.9); MUST depend only on `@lando/sdk` and `@lando/paths` and MUST NOT participate in normal bootstrap |
 | Proxy / CA | `@lando/proxy-traefik`, `@lando/ca-mkcert` | Optional |
-| Service base | `@lando/service-lando` | Required for `type: lando` |
+| Service base | `@lando/service-lando` | Required for `type: lando`. Contributes the `profile:list` and `profile:show` commands (§8.2.9). |
 | Logger | Built-in Effect logger | Always available |
 | Renderer | `@lando/renderer-lando` | Bundled default |
 | Notifications | `@lando/notify-lando` | Bundled optional policy plugin |

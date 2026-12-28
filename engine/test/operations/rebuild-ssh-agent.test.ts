@@ -83,7 +83,7 @@ test.each(["sidecar", "host"] as const)(
                   {
                     name: selected.name,
                     services: {},
-                    sshAgent: { sidecar: mode === "sidecar", socket: socketPath },
+                    sshAgent: { mode: mode === "sidecar" ? "managed" : "host", socket: socketPath },
                   },
                   selected.root,
                 ),
@@ -177,7 +177,7 @@ test.each(["sidecar", "host"] as const)(
               {
                 name: selected.name,
                 services: {},
-                sshAgent: { sidecar: mode === "sidecar" },
+                sshAgent: { mode: mode === "sidecar" ? "managed" : "host" },
               },
               selected.root,
             ),

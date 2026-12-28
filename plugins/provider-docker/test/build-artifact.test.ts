@@ -136,7 +136,9 @@ test("buildArtifact applies build steps after a context build", async () => {
         Effect.promise(async () => {
           requests.push(request);
           bodies.push(await collect(request.stdin));
-          return { status: 200, body: '{"aux":{"ID":"sha256:base-image"}}' };
+          return request.method === "GET"
+            ? { status: 200, body: '{"Os":"linux","Architecture":"arm64","Config":{}}' }
+            : { status: 200, body: "" };
         }),
     };
     const provider = await Effect.runPromise(makeRuntimeProvider({ dockerApi, platform: "linux", env: {} }));
@@ -170,21 +172,20 @@ test("buildArtifact applies build steps after a context build", async () => {
       ),
     );
 
-    expect(requests).toHaveLength(4);
-    expect(new URL(requests[0]?.path ?? "", "http://engine").searchParams.has("t")).toBe(false);
-    expect(requests[0]?.path).toContain("target=runtime");
-    expect(requests[1]).toEqual({
-      method: "GET",
-      path: "/images/base-image/json",
-    });
-    expect(requests[2]?.path).toContain("t=lando-build-docker-web-derived-key");
-    expect(requests[2]?.path).not.toContain("target=runtime");
-    expect(requests[3]).toEqual({
-      method: "GET",
-      path: "/images/lando-build-docker-web-derived-key/json",
-    });
-    expect(bodies[2]).toContain("FROM sha256:base-image");
-    expect(bodies[2]).toContain(
+    const builds = requests.flatMap((request, index) =>
+      request.path.startsWith("/build?")
+        ? [{ query: new URL(request.path, "http://engine").searchParams, body: bodies[index] }]
+        : [],
+    );
+    expect(builds.map(({ query }) => query.get("version"))).toEqual(["2", "2"]);
+    expect(builds.map(({ query }) => query.get("target"))).toEqual(["runtime", null]);
+    const base = builds[0]?.query.get("t") ?? "";
+    expect(base).toStartWith("lando-build-docker-web-derived-key:base-");
+    expect(builds[1]?.query.get("t")).toBe("lando-build-docker-web-derived-key");
+    expect(builds[1]?.query.get("platform")).toBe("linux/arm64");
+    expect(requests.at(-1)).toEqual({ method: "DELETE", path: `/images/${encodeURIComponent(base)}` });
+    expect(builds[1]?.body).toContain(`FROM ${base}\n`);
+    expect(builds[1]?.body).toContain(
       'RUN ["mkdir","-p","/logs"]\nRUN ["ln","-sf","/dev/stdout","/logs/access.log"]',
     );
   } finally {
@@ -194,12 +195,14 @@ test("buildArtifact applies build steps after a context build", async () => {
 
 test("buildArtifact derives a Dockerfile for ref builds with build steps", async () => {
   let requestBody = "";
+  let tagged = "";
   const dockerApi: DockerApiClient = {
     info: Effect.succeed({ Architecture: "x86_64" }),
     request: (request) =>
       Effect.promise(async () => {
-        if (request.method === "POST") requestBody = await collect(request.stdin);
-        return { status: 200, body: "" };
+        if (request.path.startsWith("/build?")) requestBody = await collect(request.stdin);
+        if (request.path.includes("/tag?")) tagged = request.path;
+        return { status: 200, body: request.method === "GET" ? '{"Config":{}}' : "" };
       }),
   };
   const provider = await Effect.runPromise(makeRuntimeProvider({ dockerApi, platform: "linux", env: {} }));
@@ -228,7 +231,9 @@ test("buildArtifact derives a Dockerfile for ref builds with build steps", async
     ),
   );
 
-  expect(requestBody).toContain("FROM debian:12.11-slim");
+  expect(tagged).toStartWith("/images/debian%3A12.11-slim/tag?repo=lando-build-docker-web-redirect-key&");
+  const tag = new URL(tagged, "http://engine").searchParams.get("tag");
+  expect(requestBody).toContain(`FROM lando-build-docker-web-redirect-key:${tag}\n`);
   expect(requestBody).toContain(
     'RUN ["mkdir","-p","/logs"]\nRUN ["ln","-sf","/dev/stdout","/logs/access.log"]',
   );

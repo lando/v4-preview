@@ -93,10 +93,6 @@ export const linuxResourceControl = (platform: HostPlatform, host: DelegatedScop
  * Service-level Compose fields that stay undeclared so the planner's
  * fail-closed capability gate rejects them before provider execution:
  *
- * - `secrets` — content comes from top-level entries (`file`,
- *   `content`, `environment`, or `external`). Those entries survive only in
- *   `AppPlanBase.extensions.compose`; they are never normalized into provider
- *   input, so there is no source content to mount.
  * - `profiles` — Compose starts a profiled service only when its profile is
  *   activated. Lando has no profile-activation surface, so declaring support
  *   would promise activation that does not exist.
@@ -140,6 +136,7 @@ export const providerLandoCapabilitiesForPlatform = (
     serializesVolumeCopyUp: true,
     volumeSnapshot: "native",
     dataRootResources: true,
+    volumeSubpath: true,
     serviceFileCopy: "native",
     artifactExport: true,
     artifactImport: true,
@@ -150,6 +147,8 @@ export const providerLandoCapabilitiesForPlatform = (
     bindOwnership,
     composeSpec: "native",
     composeKnobs: { supported: withheldResourceComposeKnobs },
+    buildSecrets: true,
+    secretFiles: "any-root",
     composeServiceFields: { supported: ["labels", "configs"] },
     authoredNetworks: true,
     // The Windows machine's published-port recovery proves router ownership from exactly one

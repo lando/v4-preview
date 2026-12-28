@@ -12,6 +12,9 @@ export const RESERVED_EVENT_NAMES: ReadonlySet<string> = new Set([
   ...REMOTE_HOOK_EVENT_NAMES,
 ]);
 
+/** Whether steps of `event` get `event.*`. The steps before and after a task don't. */
+export const eventHasData = (event: string): boolean => RESERVED_EVENT_NAMES.has(event);
+
 /** The reserved app or remote-hook events a tooling task's brackets would also bind. */
 export const reservedEventCollisions = (taskName: string): ReadonlyArray<string> =>
   [`pre-${taskName}`, `post-${taskName}`].filter((event) => RESERVED_EVENT_NAMES.has(event));

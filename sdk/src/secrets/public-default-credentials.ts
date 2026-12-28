@@ -37,7 +37,14 @@ const ENV_CREDENTIAL_TUPLES: ReadonlyArray<CredentialFields<string>> = [
 const read = (environment: Readonly<Record<string, unknown>>, key: string | undefined): unknown =>
   key === undefined ? undefined : environment[key];
 
-/** A password is public only when it equals its own credential's user or database name. */
+/** Git's `GIT_CONFIG_KEY_<n>` holds a setting's name, which can embed a credential (`url.<url>.insteadOf`). */
+const GIT_CONFIG_KEY_NAME = /^GIT_CONFIG_KEY_\d+$/u;
+export const GIT_SAFE_DIRECTORY = "safe.directory";
+
+/**
+ * A password is public only when it equals its own credential's user or database name. The git setting
+ * Lando plans for an app mount is public under its own key.
+ */
 export const collectPublicCredentialValues = (
   environment: Readonly<Record<string, unknown>> | undefined,
   creds?: CredentialFields<unknown>,
@@ -54,6 +61,9 @@ export const collectPublicCredentialValues = (
     }
   }
   const values = new Set<string>();
+  for (const [key, value] of Object.entries(environment ?? {})) {
+    if (value === GIT_SAFE_DIRECTORY && GIT_CONFIG_KEY_NAME.test(key)) values.add(value);
+  }
   for (const tuple of tuples) {
     for (const password of [tuple.password, tuple.rootPassword]) {
       if (

@@ -17,18 +17,18 @@ LANDO_CONFIG__telemetry__enabled=true
 A single underscore inside a segment maps to a camelCase key:
 
 ```sh
-LANDO_CONFIG__default_provider_id
+LANDO_CONFIG__default_provider
 ```
 
 JSON-parseable values become objects and arrays. Values that are not valid JSON stay as strings:
 
 ```sh
-LANDO_CONFIG__default_provider_id=podman
+LANDO_CONFIG__default_provider=podman
 ```
 
 Some keys also have short aliases, such as `LANDO_ROUTER_HTTP_PORT` for `router.httpPort` and `LANDO_NOTIFY_ENABLED` for `notify.enabled`. Root vars (`LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, `LANDO_USER_CACHE_ROOT`, `LANDO_SYSTEM_PLUGIN_ROOT`) sit in the same layer. Aliases of the same setting must agree after parsing. Empty root variables count as unset. A more specific variable can override a member of a JSON object, but a nested assignment under a non-object value is a conflict.
 
-An override that fails validation stops every command that needs config with a `ConfigError` that names the variable and the number of issues. The individual issues show what the schema expected and how to fix it, never the value you exported. For example, an invalid `LANDO_ROUTER_HTTP_PORT` reports that `router.httpPort` expects a value between 1 and 65535. `lando config validate` reports the same error, so you can check without running anything else. An invalid `LANDO_CONFIG__RENDERER` or `LANDO_CONFIG__LOG_LEVEL` is reported the same way while the command falls back to the default renderer and log level; `LANDO_RENDERER` is not a config override and an invalid value there fails before dispatch.
+An override that fails validation stops every command that needs config with a `ConfigError` that names the variable and the number of issues. The individual issues show what the schema expected and how to fix it, never the value you exported. For example, an invalid `LANDO_ROUTER_HTTP_PORT` reports that `router.httpPort` expects a value between 1 and 65535. `lando config validate` reports the same error, so you can check without running anything else. An invalid `LANDO_CONFIG__DEFAULT_RENDERER` or `LANDO_CONFIG__LOG_LEVEL` is reported the same way while the command falls back to the default renderer and log level; `LANDO_RENDERER` is not a config override and an invalid value there fails before dispatch.
 
 ## Read precedence
 
@@ -118,7 +118,7 @@ Lint warns when decoding changes a double-quoted value or when an unquoted or do
 
 ```sh
 lando config
-lando config get defaultProviderId
+lando config get defaultProvider
 lando config --format=json
 ```
 

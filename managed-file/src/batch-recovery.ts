@@ -1,4 +1,4 @@
-import { unlink } from "node:fs/promises";
+import { readdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
@@ -45,6 +45,36 @@ const collectBackups = (entries: readonly BatchEntry[]): readonly string[] =>
   entries.flatMap((entry) =>
     entry.before.present && entry.before.backup !== undefined ? [entry.before.backup] : [],
   );
+
+/** Uninterruptible as a whole: a journal that outlives its staged files can never be finished. */
+export const clearBatch: (
+  journal: BatchJournal,
+  store: BatchJournalStore,
+  lock: BatchLock,
+) => Effect.Effect<void, ManagedFileTransactionError> = Effect.fnUntraced(function* (journal, store, lock) {
+  yield* batchIO("cleanup", () => bumpGeneration(store.dir));
+  yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir));
+  yield* store.finish(lock);
+}, Effect.uninterruptible);
+
+/**
+ * Clear a pending batch that has nothing left to finish: it never changed a target, or its root is empty
+ * now. Rolling a batch forward into an emptied root would bring back files the user deleted.
+ */
+export const clearAbandonedBatch: (
+  root: string,
+  journal: BatchJournal,
+  store: BatchJournalStore,
+  lock: BatchLock,
+) => Effect.Effect<
+  { readonly id: string; readonly action: "cleaned" | "discarded" } | undefined,
+  ManagedFileTransactionError
+> = Effect.fnUntraced(function* (root, journal, store, lock) {
+  const staging = journal.state === "staging";
+  if (!staging && (yield* batchIO("recover", () => readdir(root))).length > 0) return undefined;
+  yield* clearBatch(journal, store, lock);
+  return { id: journal.id, action: staging ? "cleaned" : "discarded" };
+});
 
 export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
   const checkpoint = (point: BatchCheckpoint, index = -1) =>
@@ -177,18 +207,11 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
     if (touchedPaths.length > 0) {
       yield* batchIO("recover", () => syncUniqueDirectories(touchedPaths)).pipe(Effect.uninterruptible);
     }
-    yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
-    yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(
-      Effect.uninterruptible,
-    );
-    yield* store.finish(lock);
+    yield* clearBatch(journal, store, lock);
     yield* checkpoint("recovered");
   });
 
-  const recover = Effect.fn("ManagedFileBatch.recover")(function* (
-    appRoot: string,
-    expected?: Pick<BatchJournal, "id" | "state">,
-  ) {
+  const recover = Effect.fn("ManagedFileBatch.recover")(function* (appRoot: string) {
     const root = yield* batchIO("recover", () => canonicalRoot(appRoot));
     const store = yield* openBatchJournal({
       root,
@@ -199,16 +222,9 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
     });
     const lock = yield* store.acquireLock("recover");
     const journal = yield* store.read;
-    if (expected !== undefined && (journal?.id !== expected.id || journal.state !== expected.state))
-      return yield* Effect.fail(batchError("pending-transaction", "recover", { path: root }));
     if (journal === null) return null;
-    if (journal.state === "staging") {
-      yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(
-        Effect.uninterruptible,
-      );
-      yield* store.finish(lock);
-      return { id: journal.id, action: "cleaned" } satisfies BatchRecoveryOutcome;
-    }
+    const abandoned = yield* clearAbandonedBatch(root, journal, store, lock);
+    if (abandoned !== undefined) return abandoned;
     yield* rollForward(root, journal, store, lock);
     return { id: journal.id, action: "recovered" } satisfies BatchRecoveryOutcome;
   });
@@ -226,11 +242,7 @@ export const makeBatchRecovery = (options: BatchRecoveryOptions) => {
     const journal = yield* store.read;
     if (journal === null) return null;
     yield* batchIO("cleanup", () => cleanupCrossFsTemps(root, journal)).pipe(Effect.uninterruptible);
-    yield* batchIO("cleanup", () => bumpGeneration(store.dir)).pipe(Effect.uninterruptible);
-    yield* batchIO("cleanup", () => removeStagingWorkspace(journal.stagingDir, store.dir)).pipe(
-      Effect.uninterruptible,
-    );
-    yield* store.finish(lock);
+    yield* clearBatch(journal, store, lock);
     return { id: journal.id, action: "discarded" } satisfies BatchRecoveryOutcome;
   });
 

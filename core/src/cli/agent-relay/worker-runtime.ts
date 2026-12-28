@@ -232,7 +232,7 @@ export const runAgentRelayWorkerProcess = async (
   signals.once("SIGINT", onSignal);
   const owner = makeRedactionOwner();
   const context = options.context ?? processInvocationContext();
-  const sourceEnv = context.env;
+  const hostEnv = context.env;
   const redactionLayer = Layer.succeed(RedactionService, owner.service);
   try {
     const readInput = options.readInput ?? (() => new Response(context.io.stdin).text());
@@ -267,7 +267,7 @@ export const runAgentRelayWorkerProcess = async (
       ),
     );
   } catch (cause) {
-    const redactor = await Effect.runPromise(owner.service.forProfile("secrets", { sourceEnv }));
+    const redactor = await Effect.runPromise(owner.service.forProfile("secrets", { hostEnv }));
     throw new Error(redactor.redactString(String(cause)));
   } finally {
     owner.dispose();

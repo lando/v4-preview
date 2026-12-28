@@ -7,7 +7,7 @@ import { catalogServiceConfig, catalogServiceType } from "./_catalog.ts";
 // ============================================================================
 
 export const PhpMyAdminServiceConfig = catalogServiceConfig({
-  extraKeys: ["certs", "hosts", "creds"],
+  extraKeys: ["hosts", "creds"],
   type: catalogServiceType(
     Schema.Literals(["phpmyadmin", "phpmyadmin:5", "phpmyadmin:latest"]),
     "phpMyAdmin catalog service type and supported version aliases.",

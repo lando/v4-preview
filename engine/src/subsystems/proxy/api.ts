@@ -20,7 +20,7 @@ const noRouterInstalledReason = new ProxyError({
   message:
     "RouterService is not selected. Install and select the bundled Traefik router plugin, then run `lando setup` to provision the global app.",
   proxyId: UNAVAILABLE_ID,
-  remediation: "Install a RouterService plugin and set `defaultRouterService` to an installed router id.",
+  remediation: "Install a RouterService plugin and set `defaultRouter` to an installed router id.",
 });
 
 /** Withdraws an owner's persisted routes without a selected router. */

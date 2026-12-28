@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createRedactor, findOpenSecretConstruct } from "@lando/sdk/secrets";
+import { createRedactor } from "@lando/sdk/secrets";
 
 const redactor = createRedactor("secrets");
-/** The detector runs on the prefix-redacted held block, never complete text. */
-const open = (text: string) => findOpenSecretConstruct(redactor.redactPrefix(text));
+const open = (text: string) => redactor.redactPrefix(text).open;
 
-describe("findOpenSecretConstruct", () => {
+describe("the construct a prefix leaves open", () => {
   test("reports an unclosed quoted assignment value", () => {
     expect(open('password="first')).toEqual({
       start: 0,
@@ -30,6 +29,7 @@ describe("findOpenSecretConstruct", () => {
       valueStart: 10,
       quote: '"',
       keepsValueQuoting: true,
+      startsLine: true,
     });
   });
 
@@ -60,12 +60,14 @@ describe("findOpenSecretConstruct", () => {
       valueStart: 15,
       quote: '"',
       keepsValueQuoting: true,
+      startsLine: true,
     });
     expect(open('- api_key: "first')).toEqual({
       start: 0,
       valueStart: 11,
       quote: '"',
       keepsValueQuoting: true,
+      startsLine: true,
     });
   });
 
@@ -74,7 +76,7 @@ describe("findOpenSecretConstruct", () => {
     const result = open('password=\\"first');
     // Then the detector reports the opener quote, and the held value starts at the backslash run.
     expect(result).toEqual({ start: 0, valueStart: 9, quote: '"', keepsValueQuoting: false });
-    expect(redactor.redactPrefix('password=\\"first')[result?.valueStart ?? 0]).toBe("\\");
+    expect(redactor.redactPrefix('password=\\"first').text[result?.valueStart ?? 0]).toBe("\\");
   });
 
   test("does not hold a value that a closing shell quote follows", () => {
@@ -82,6 +84,13 @@ describe("findOpenSecretConstruct", () => {
       'RUN sh -c "mysql --password=[redacted]"',
     );
     expect(open('RUN sh -c "mysql --password=secret"')).toBeUndefined();
+  });
+
+  test("keeps an introducer held open as written, whatever a second look at the text finds", () => {
+    const text = String.raw`log\nBearer Bearer `;
+    const prefix = redactor.redactPrefix(text);
+    expect(prefix.text).toBe(text);
+    expect(prefix.open?.start).toBeLessThan(text.length);
   });
 
   test("reports a bearer introducer followed only by whitespace", () => {

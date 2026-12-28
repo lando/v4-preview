@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { effectiveToolingForPlan } from "@lando/engine/planner/effective-tooling";
-import { LandofileValidationError } from "@lando/sdk/errors";
 import { ServiceName, landoServiceHomeStoreName as homeStoreName } from "@lando/sdk/schema";
 import { Schema } from "effect";
 
@@ -9,21 +8,18 @@ import { planMysqlApp } from "./support/mysql-planner.ts";
 
 describe("MySQL managed versions", () => {
   test.each([
-    ["mysql", "mysql", "mysql:8.0"],
-    ["mysql:8.0", "mysql:8.0", "mysql:8.0"],
-    ["mysql:8.4", "mysql:8.4", "mysql:8.4"],
-    ["mysql:9.7", "mysql:9.7", "mysql:9.7"],
-  ] as const)(
-    "Given %s, when planning, then it retains type %s and artifact %s",
-    async (type, expectedType, ref) => {
-      const appPlan = await planMysqlApp({ [ServiceName.make("db")]: { type } });
+    ["mysql", "mysql:8.0"],
+    ["mysql:8.0", "mysql:8.0"],
+    ["mysql:8.4", "mysql:8.4"],
+    ["mysql:9.7", "mysql:9.7"],
+  ] as const)("Given %s, when planning, then it is a mysql service running %s", async (type, ref) => {
+    const appPlan = await planMysqlApp({ [ServiceName.make("db")]: { type } });
 
-      expect(appPlan.services[ServiceName.make("db")]?.type).toBe(expectedType);
-      expect(appPlan.services[ServiceName.make("db")]?.artifact).toEqual({ kind: "ref", ref });
-      expect(appPlan.identity?.ownerKey).toBeDefined();
-      expect(effectiveToolingForPlan(appPlan)?.mysql?.service).toBe("db");
-    },
-  );
+    expect(appPlan.services[ServiceName.make("db")]?.type).toBe("mysql");
+    expect(appPlan.services[ServiceName.make("db")]?.artifact).toEqual({ kind: "ref", ref });
+    expect(appPlan.identity?.ownerKey).toBeDefined();
+    expect(effectiveToolingForPlan(appPlan)?.mysql?.service).toBe("db");
+  });
 
   test("Given an unsupported MySQL suffix, when planning, then it fails closed", async () => {
     const planned = planMysqlApp({ [ServiceName.make("db")]: { type: "mysql:5.7" } });
@@ -39,19 +35,33 @@ describe("MySQL managed versions", () => {
     });
   });
 
-  test("Given a versioned MySQL type and image, when planning, then it rejects conflicting intent", async () => {
-    const planned = planMysqlApp({
-      [ServiceName.make("db")]: { type: "mysql:8.4", image: "mysql:9.7" },
-    });
+  test.each(["mysql:8.0.36", "docker.io/library/mysql:8.0-debian", `mysql@sha256:${"ab".repeat(32)}`])(
+    "Given mysql:8.0 with the official image %s, when planning, then it runs that image the way it runs its own",
+    async (image) => {
+      const db = ServiceName.make("db");
+      const settings = { extraArgs: ["--max-connections=77"], cnf: { max_allowed_packet: "256M" } };
+      const [pinned, own] = await Promise.all(
+        [{ image }, {}].map(async (authored) => {
+          const plan = await planMysqlApp({ [db]: { type: "mysql:8.0", ...settings, ...authored } });
+          return plan.services[db];
+        }),
+      );
 
-    const failure = await planned.catch((error: unknown) => {
-      if (!(error instanceof LandofileValidationError)) throw error;
-      return error;
-    });
-    if (!(failure instanceof LandofileValidationError)) throw new Error("Expected validation failure");
-    expect(failure.issues[0]?.path).toEqual(["services", "db", "image"]);
-    expect(failure.issues[0]?.message).toMatch(/versioned MySQL type.*image/);
-    expect(failure.issues[0]?.suggestion).toContain("Remove image or use unversioned type: mysql");
+      expect(pinned?.type).toBe("mysql");
+      expect(pinned?.artifact).toEqual({ kind: "ref", ref: image });
+      expect(pinned?.command).toEqual(own?.command);
+      expect(pinned?.command).toContain("--socket=/var/run/mysqld/mysqld.sock");
+      expect(pinned?.command).toContain("--skip-log-bin");
+      expect(pinned?.healthcheck).toEqual(own?.healthcheck);
+    },
+  );
+
+  test("Given mysql:8.4 with a custom image, when planning, then the image keeps its own command", async () => {
+    const db = ServiceName.make("db");
+    const plan = await planMysqlApp({ [db]: { type: "mysql:8.4", image: "example/mysql:8", home: false } });
+
+    expect(plan.services[db]?.artifact).toEqual({ kind: "ref", ref: "example/mysql:8" });
+    expect(plan.services[db]?.command).toBeUndefined();
   });
 
   test("Given two MySQL services, when planning, then their stores are isolated and version-independent", async () => {

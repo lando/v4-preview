@@ -2,9 +2,10 @@ import type { CommandLoadError } from "@lando/engine/cache/command-index";
 import { boundedDiagnosticSummary, projectToolingDiagnostic } from "@lando/sdk/command-result";
 import { ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
+import type { UiDocument } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import { isToolingDiagnostic } from "./tooling-unavailable";
-import type { UiDocumentResult } from "./ui-render";
+import type { RenderContext, UiDocumentResult } from "./ui-render";
 
 /**
  * Human text for structured diagnostics, redacted one component at a time.
@@ -27,8 +28,43 @@ export interface DiagnosticReport {
   readonly compose: (redact: RedactComponent) => string;
 }
 
-/** A human result render: free text the boundary rescans, a diagnostic report, or a UI document. */
-export type RenderedResult = string | DiagnosticReport | UiDocumentResult | undefined;
+/**
+ * A document serialized from the command's own result. The boundary encodes the result, masks it value by
+ * value under the JSON envelope's policy, and does not rescan the text: read as free text, an escaped line
+ * break in a quoted scalar becomes part of the secret before it and takes the next word with it.
+ */
+export interface ResultDocument {
+  readonly _tag: "ResultDocument";
+  /** Receives the masked result in its encoded form, and the redactor for text the result schema omits. */
+  readonly serialize: (result: unknown, redact: RedactComponent) => string;
+  /** The terminal panel, built from the same masked result; `serialize` is then its plain fallback. */
+  readonly doc?: (result: unknown, redact: RedactComponent) => UiDocument;
+}
+
+/** The text `render` builds from the masked result, for a schema whose encoded and decoded forms are the same. */
+export const maskedResultText = <A>(
+  render: (result: A, ctx: RenderContext | undefined) => string,
+  ctx: RenderContext | undefined,
+): ResultDocument => ({
+  _tag: "ResultDocument",
+  serialize: (result) => {
+    if (ctx === undefined) return render(result as A, undefined);
+    const { redact: _alreadyMasked, ...paint } = ctx;
+    return render(result as A, paint);
+  },
+});
+
+/** A UI document whose plain fallback is serialized from the command's own result. */
+export type ResultUiDocument = Omit<UiDocumentResult, "plain"> & { readonly plain: ResultDocument };
+
+/** A human result render: free text the boundary rescans, a composed report or document, or a UI document. */
+export type RenderedResult =
+  | string
+  | DiagnosticReport
+  | ResultDocument
+  | UiDocumentResult
+  | ResultUiDocument
+  | undefined;
 
 export const formatDiagnosticPath = (value: unknown): string | undefined =>
   Schema.is(ValidationIssuePath)(value) ? formatValidationIssuePath(value) : undefined;

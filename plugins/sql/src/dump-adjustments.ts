@@ -1,4 +1,5 @@
 import type { MysqlFamily } from "@lando/sdk/database-creds";
+import { MYSQL_DUMP_SANDBOX_LINE } from "./dump-completeness.ts";
 import { unsupportedDumpError } from "./dump-incompatible.ts";
 import { type MysqlServer, judgeCollation } from "./mysql-collations.ts";
 import { judgeSqlModes } from "./mysql-sql-modes.ts";
@@ -59,8 +60,6 @@ export type MysqlDumpTarget = {
   readonly database: string;
   readonly server: MysqlServer;
 };
-
-const sandbox = /^\/\*M?!999999\\- enable the sandbox mode \*\/ ?\r?\n$/;
 
 /**
  * Client character sets in which a byte below 0x80 always means its ASCII character. In the others a
@@ -439,11 +438,11 @@ export const makeMysqlDumpAdjuster = (
       picksDatabase = true;
     },
     dropFirstLine: (line) => {
-      if (!sandbox.test(byteText(line))) return false;
+      if (!MYSQL_DUMP_SANDBOX_LINE.test(byteText(line))) return false;
       removals["sandbox-line"] += 1;
       return true;
     },
-    isClientLine: (line) => sandbox.test(byteText(line)),
+    isClientLine: (line) => MYSQL_DUMP_SANDBOX_LINE.test(byteText(line)),
   });
 
   return {
@@ -459,13 +458,3 @@ export const makeMysqlDumpAdjuster = (
     ],
   };
 };
-
-export const adjustDumpStream = (adjuster: DumpAdjuster): TransformStream<Uint8Array, Uint8Array> =>
-  new TransformStream({
-    transform: (chunk, controller) => {
-      for (const bytes of adjuster.push(chunk)) controller.enqueue(bytes);
-    },
-    flush: (controller) => {
-      for (const bytes of adjuster.end()) controller.enqueue(bytes);
-    },
-  });

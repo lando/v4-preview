@@ -105,10 +105,9 @@ const start = Effect.fnUntraced(function* (
       join(scenario.testDir, ".lando.yml"),
       [
         `name: ${name}`,
-        "runtime: 4",
         "provider: podman",
         "sshAgent:",
-        "  sidecar: true",
+        "  mode: managed",
         "services:",
         "  web:",
         "    type: nginx",

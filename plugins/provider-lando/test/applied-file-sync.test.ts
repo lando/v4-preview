@@ -100,8 +100,8 @@ describe("verifiedFileSyncSessions", () => {
     }
   });
 
-  test("accepts volume overlays when their relative targets are ignored", () => {
-    // Given a session covering node_modules without an app-mount exclude.
+  test("accepts a session recorded before a mount's pattern was anchored to the root", () => {
+    // Given a volume overlay whose recorded pattern is the bare name `node_modules`, not `/node_modules`.
     const prior = acceleratedPlan(AbsolutePath.make("/repo"), AbsolutePath.make("/repo"));
     const service = prior.services[web.name];
     if (service === undefined) throw new Error("Expected service");
@@ -131,7 +131,7 @@ describe("verifiedFileSyncSessions", () => {
     });
     // When verifying the persisted sessions.
     const sessions = verifiedFileSyncSessions(stored);
-    // Then the volume overlay is recognized as covered via bindSyncIgnores.
+    // Then stop and destroy can still act on the recorded session.
     expect(sessions).toEqual(prior.fileSync.map(({ session }) => session));
   });
 

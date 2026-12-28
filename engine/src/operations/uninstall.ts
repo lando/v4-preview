@@ -58,8 +58,11 @@ import {
   relocatedStorageRefusalDetail,
 } from "../install/relocated-storage-refusal";
 import {
+  type HostMaintainersTeardown,
   HostMaintenanceRegistry,
   type HostMaintenanceRegistryShape,
+  notStoppedMessage,
+  nothingToTearDown,
   teardownHostMaintainers,
 } from "../runtime/host-maintenance";
 import {
@@ -184,9 +187,7 @@ export interface UninstallOptions {
   readonly userConfRoot?: string;
   readonly exists?: (path: string) => boolean;
   readonly remove?: (path: string) => Promise<void>;
-  readonly teardownRuntimeService?: (
-    userDataRoot: string,
-  ) => Promise<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly teardownRuntimeService?: (userDataRoot: string) => Promise<HostMaintainersTeardown>;
   readonly readManagedProviderMachine?: (userDataRoot: string) => ManagedProviderMachineClassification;
   readonly teardownProviderMachines?: (
     userDataRoot: string,
@@ -463,9 +464,9 @@ const defaultTeardownRuntimeService = (
   registry: Option.Option<HostMaintenanceRegistryShape>,
   paths: LandoPaths,
   env: Readonly<Record<string, string | undefined>> = process.env,
-): Promise<{ readonly terminated: boolean; readonly pid?: number }> => {
+): Promise<HostMaintainersTeardown> => {
   return Option.match(registry, {
-    onNone: () => Promise.resolve({ terminated: false }),
+    onNone: () => Promise.resolve(nothingToTearDown),
     onSome: (service) =>
       Effect.runPromise(
         Effect.gen(function* () {
@@ -1168,6 +1169,15 @@ const executeUninstall = async (
   const teardownRuntimeService =
     options.teardownRuntimeService ??
     (() => defaultTeardownRuntimeService(hostMaintenanceRegistry, paths, options.env ?? process.env));
+  let hostProcesses: Promise<void> | undefined;
+  // Whichever of the runtime and the plugin binaries is removed first, their processes stop once, before it.
+  const stopHostProcesses = () => {
+    hostProcesses ??= teardownRuntimeService(userDataRoot).then((result) => {
+      const problem = notStoppedMessage(result, "lando uninstall --purge");
+      if (problem !== undefined) throw new Error(problem);
+    });
+    return hostProcesses;
+  };
   const teardownProviderMachines =
     options.teardownProviderMachines ?? ((root: string) => teardownManagedProviderMachine(root));
   const failureText = (cause: unknown): string =>
@@ -1558,12 +1568,10 @@ const executeUninstall = async (
           const placement = await inspectUninstallStorage({ runtimeDir: paths.runtimeDir, userDataRoot });
           if (placement instanceof UninstallRelocatedStorageError) throw placement;
         }
-        const result = await teardownRuntimeService(userDataRoot);
-        if (!result.terminated && result.pid !== undefined) {
-          throw new Error("managed runtime service was not terminated");
-        }
+        await stopHostProcesses();
         await terminateRuntimeBinProcesses(step.target);
       }
+      if (step.id === "mutagen-binary") await stopHostProcesses();
       if (step.id === "managed-provider-machines") {
         // The target is a machine NAME, not a filesystem path: tear it down via the
         // provider-machine seam and never fall through to remove(step.target).
@@ -1702,11 +1710,14 @@ const executeUninstall = async (
           ? formatUninstallRuntimeDirStepError(cause)
           : cause instanceof UninstallRelocatedStorageError
             ? relocatedStorageRefusalDetail(cause)
-            : cause instanceof Error
-              ? cause.message
-              : String(cause);
+            : step.id === "mutagen-binary" && (isErrnoCode(cause, "EBUSY") || isErrnoCode(cause, "EPERM"))
+              ? `Another process is using ${step.target}. End it, then run \`lando uninstall --purge\` again.`
+              : cause instanceof Error
+                ? cause.message
+                : String(cause);
       executed.push({ ...step, outcome: "failed", error });
-      if (step.id === "managed-provider-machines" || step.id === "runtime-service") break;
+      // The user has to run uninstall again after these, so Lando and its install record must survive.
+      if (["managed-provider-machines", "runtime-service", "mutagen-binary"].includes(step.id)) break;
     }
   }
 

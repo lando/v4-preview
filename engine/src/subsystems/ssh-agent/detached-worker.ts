@@ -60,7 +60,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
   options: DetachedAgentRelayWorkerOptions,
 ): Effect.fn.Return<AgentRelaySession, SshAgentTransportError> {
   const redaction = yield* Effect.serviceOption(RedactionService);
-  const redactorOptions = { sourceEnv: { ...process.env } };
+  const redactorOptions = { hostEnv: { ...process.env } };
   const redactor =
     redaction._tag === "Some"
       ? yield* redaction.value.forProfile("secrets", redactorOptions)
@@ -182,7 +182,7 @@ export const startDetachedAgentRelayWorker = Effect.fn("AgentRelay.startDetached
                       if (!(yield* isOwnerOnlyRecordFile(closing.path, options.privateFileAccess)))
                         return yield* Effect.fail(workerError("Worker record is not private."));
                       yield* Effect.promise(() => worker.terminate());
-                      yield* disposeAgentRelayWorker(closing, options.app, options);
+                      yield* disposeAgentRelayWorker(closing, options.app, options, "stop");
                     }),
                   ),
                 ),

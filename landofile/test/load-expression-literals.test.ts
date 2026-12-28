@@ -80,7 +80,7 @@ test("renders whole numeric expressions in environment list entries as decimal t
 });
 
 test.each(["{{ app.name }}", "{{ env.QA_UNSET }}"])(
-  "preserves opaque security ImportRef contents %s and reference metadata",
+  "preserves opaque trusted CA ImportRef contents %s and reference metadata",
   async (content) => {
     // Given
     const basename = "ca{{ opaque }}.pem";
@@ -88,7 +88,7 @@ test.each(["{{ app.name }}", "{{ env.QA_UNSET }}"])(
     const file = join(root, ".lando.yml");
     await writeFile(
       file,
-      `name: literal\nservices:\n  web:\n    security:\n      ca:\n        - "{{ import('./${basename}') }}"\n`,
+      `name: literal\nservices:\n  web:\n    tls:\n      ca:\n        certs:\n          - "{{ import('./${basename}') }}"\n`,
     );
     // When
     const loaded = await Effect.runPromise(loadLandofileFile(file));
@@ -99,7 +99,7 @@ test.each(["{{ app.name }}", "{{ env.QA_UNSET }}"])(
       scopes: PLAN_IDENTITY_EXPRESSION_SCOPES,
     });
     // Then
-    expect(loaded.document.services?.[ServiceName.make("web")]?.security?.ca).toMatchObject([
+    expect(loaded.document.services?.[ServiceName.make("web")]?.tls?.ca?.certs).toMatchObject([
       { _tag: "ImportRef", path: `./${basename}`, basename, value: content },
     ]);
     expect(materialized).toMatchObject({

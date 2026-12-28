@@ -23,7 +23,6 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect } from "effect";
 
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
 import { readGlobalLandofile } from "../global-app/catalog.ts";
 import { selectGlobalCreateProvider, withGlobalMutation } from "../global-app/placement.ts";
@@ -117,7 +116,7 @@ export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>
           services: [...required],
           message: `Plan router ${plan.router.id} differs from the active router ${router.id}.`,
           remediation:
-            "Retry startup to plan with the selected router, or restore defaultRouterService to the plan's router.",
+            "Retry startup to plan with the selected router, or restore defaultRouter to the plan's router.",
         }),
       );
   }
@@ -125,10 +124,7 @@ export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>
     return yield* interruptOnAbort(
       Effect.gen(function* () {
         const router = yield* RouterService;
-        const config = {
-          defaultDomain: yield* resolveProxyDefaultDomain,
-          ...(yield* resolveRouterConfigForApp(request.landofileRouter)),
-        };
+        const config = yield* resolveRouterConfigForApp(request.landofileRouter);
         if (router.prepare !== undefined) yield* router.prepare(config);
         if (request.setupRouter) yield* Effect.scoped(router.setup(config));
         return yield* body;
@@ -157,12 +153,7 @@ export const withGlobalConsumerAdmission = Effect.fnUntraced(function* <A, E, R>
         // Legacy applied plans have no selected identity; retain their authored requirements.
         if (router !== undefined && plan.router?.id === undefined) required.add(router.id);
         const config =
-          router === undefined
-            ? undefined
-            : {
-                defaultDomain: yield* resolveProxyDefaultDomain,
-                ...(yield* resolveRouterConfigForApp(request.landofileRouter)),
-              };
+          router === undefined ? undefined : yield* resolveRouterConfigForApp(request.landofileRouter);
         if (router?.prepare !== undefined && config !== undefined) yield* router.prepare(config);
         const verify = Effect.gen(function* () {
           const { providerId, provider } = yield* selectGlobalCreateProvider();

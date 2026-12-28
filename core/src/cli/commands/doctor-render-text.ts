@@ -102,7 +102,11 @@ const groupFields = (
       !group.every((check) => JSON.stringify(check.context[label]) === JSON.stringify(value))
     )
       continue;
-    fields.push({ label, value: doctorContextValue(value, all) });
+    const lines =
+      label === "message" && group.length === 1 && head.details !== undefined && "detail" in head.details
+        ? (head.details.detail ?? [])
+        : [];
+    fields.push({ label, value: [doctorContextValue(value, all), ...lines].join("\n") });
   }
   for (const check of group) {
     const details = check.details;

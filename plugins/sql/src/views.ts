@@ -18,6 +18,8 @@ import type { SqlFamily } from "./families.ts";
 export type SqlLandofileService = {
   readonly type?: string;
   readonly image?: string;
+  /** The service's image comes from its own Dockerfile. */
+  readonly buildsImage?: true;
   readonly creds?: Partial<SqlCreds>;
   readonly environment?: Readonly<Record<string, string>>;
   readonly sqlite?: { readonly path: string };
@@ -143,6 +145,7 @@ export const toSqlLandofile = (value: unknown): SqlLandofile => {
     mapped[serviceName] = {
       ...(type === undefined ? {} : { type }),
       ...(image === undefined ? {} : { image }),
+      ...(objectOrArray(service.build) && "context" in service.build ? { buildsImage: true as const } : {}),
       ...(creds === undefined ? {} : { creds }),
       ...(environment === undefined ? {} : { environment }),
       ...(sqlitePath === undefined ? {} : { sqlite: { path: sqlitePath } }),

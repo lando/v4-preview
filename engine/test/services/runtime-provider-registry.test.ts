@@ -44,7 +44,7 @@ const dockerAppPlan: AppPlan = makeAppPlanFixture({
 });
 
 const registryLayer = (
-  defaultProviderId: "lando" | "docker" | "missing",
+  defaultProvider: "lando" | "docker" | "missing",
   options: {
     userDataRoot?: string;
     eventService?: Context.Service.Shape<typeof EventService>;
@@ -54,7 +54,7 @@ const registryLayer = (
   const userDataRoot =
     options.userDataRoot === undefined ? undefined : AbsolutePath.make(options.userDataRoot);
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId,
+    defaultProvider,
     telemetry: { enabled: false },
     ...(userDataRoot === undefined ? {} : { userDataRoot }),
   });
@@ -84,7 +84,10 @@ const registryLayer = (
     Layer.provideMerge(
       Layer.succeed(
         ContainerHelperAssets,
-        ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+        ContainerHelperAssets.of({
+          locate: () => Effect.die("unused helper"),
+          resolve: () => Effect.die("unused helper"),
+        }),
       ),
     ),
     Layer.provideMerge(Layer.succeed(ManagedFileService, managedFiles.service)),
@@ -111,10 +114,10 @@ const registryLayer = (
 };
 
 const runWithRegistry = <A, E>(
-  defaultProviderId: "lando" | "docker" | "missing",
+  defaultProvider: "lando" | "docker" | "missing",
   effect: Effect.Effect<A, E, RuntimeProviderRegistry>,
   options: { userDataRoot?: string } = {},
-) => Effect.runPromise(effect.pipe(Effect.provide(registryLayer(defaultProviderId, options))));
+) => Effect.runPromise(effect.pipe(Effect.provide(registryLayer(defaultProvider, options))));
 
 describe("RuntimeProviderRegistryLayer.layer", () => {
   // The docker provider follows the host's Docker context; pin the default so a host TLS context cannot fail selection.

@@ -22,6 +22,7 @@ import { PARKED_HEALTHCHECK, PARKED_PROCESS_KNOBS, PARKED_STOP } from "./parking
 import { physicalListenerPorts, physicalPublications } from "./physical-publications.ts";
 import { type PodmanComposeKnobRealization, realizePodmanComposeKnobs } from "./podman/compose-knobs.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
+import { SECRET_FILES_DIRECTORY, inSecretFilesDirectory, targetCovers } from "./secret-file-targets.ts";
 import { type ServiceCreateLabels, serviceCreateLabels } from "./service-create-labels.ts";
 import type { ServiceLoweringError } from "./service-lowering-error.ts";
 
@@ -138,6 +139,24 @@ const createStop = (process: ServiceProcessIntent, knobs: PodmanComposeKnobReali
   }
 };
 
+/**
+ * Fedora and RHEL make Podman bind a directory over `/run/secrets`, which would hide the files Lando
+ * wrote there. A tmpfs of our own replaces that bind, and Podman copies the written files up into it.
+ * Docker does not copy them, so there it would hide them.
+ */
+const withSecretFilesDirectory = (
+  service: ServicePlan,
+  dialect: Pick<LifecycleDialect, "engine">,
+  mounts: ContainerMountIntent,
+): ContainerMountIntent =>
+  dialect.engine === "libpod" &&
+  service.secretFiles?.some(({ target }) => inSecretFilesDirectory(target)) === true &&
+  !service.mounts.some(
+    ({ target }) => targetCovers(target, SECRET_FILES_DIRECTORY) && inSecretFilesDirectory(target),
+  )
+    ? { ...mounts, tmpfs: { ...mounts.tmpfs, [SECRET_FILES_DIRECTORY]: "mode=755" } }
+    : mounts;
+
 export const lowerServiceCreate = (
   plan: AppPlanBase,
   service: ServicePlan,
@@ -154,7 +173,11 @@ export const lowerServiceCreate = (
       dialect.engine,
       parked ? PARKED_PROCESS_KNOBS : [],
     );
-    const mounts = yield* containerMountIntent(plan, service, inputs.stage);
+    const mounts = withSecretFilesDirectory(
+      service,
+      dialect,
+      yield* containerMountIntent(plan, service, inputs.stage),
+    );
     const healthcheck = parked
       ? PARKED_HEALTHCHECK
       : yield* containerHealthcheck(service.healthcheck, plan, service);

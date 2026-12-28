@@ -249,6 +249,12 @@ export const CODEGEN_CATALOG = [
     workspace: "repo",
   },
   {
+    id: "php-extension-reference",
+    ownership: "derived",
+    script: "build-php-extension-reference.ts",
+    workspace: "repo",
+  },
+  {
     id: "opentui-native-stubs",
     ownership: "derived",
     script: "build-opentui-native-stubs.ts",

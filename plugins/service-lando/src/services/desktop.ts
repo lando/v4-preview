@@ -280,6 +280,7 @@ export const desktopServiceType: ServiceType = {
     "Desktop",
     "Put flags in command: or remove extraArgs.",
   ),
+  artifacts: { default: DESKTOP_IMAGE },
   identity: rootIdentity(),
   schema: DesktopServiceConfig,
   resolve: (input) =>

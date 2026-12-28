@@ -32,19 +32,19 @@ export const LANDOFILE_EXPRESSION_SCOPES: ReadonlyArray<string> = [
   "answers",
   "destination",
   "cwd",
-  "proxy",
+  "router",
   "item",
   "key",
 ];
 
 /**
  * Scopes every Landofile value site reads: `recipe` and `env`, which load resolves, and the
- * planner-filled `app`, `proxy`, and `services`. A site adds invocation, self, and secret scopes.
+ * planner-filled `app`, `router`, and `services`. A site adds invocation, self, and secret scopes.
  */
-export const LANDOFILE_VALUE_SCOPES: ReadonlyArray<string> = ["app", "proxy", "recipe", "env", "services"];
+export const LANDOFILE_VALUE_SCOPES: ReadonlyArray<string> = ["app", "router", "recipe", "env", "services"];
 
 /** Scopes the planner fills after validation, always with text. */
-export const LANDOFILE_PLAN_TIME_SCOPES: ReadonlyArray<string> = ["app", "proxy", "service", "services"];
+export const LANDOFILE_PLAN_TIME_SCOPES: ReadonlyArray<string> = ["app", "router", "service", "services"];
 
 // ==== Why a parsed template is refused. Syntax failures stay the parser's own result.
 const Names = Schema.Array(Schema.String);

@@ -1,3 +1,4 @@
+import { isEngineSilent } from "@lando/container-runtime/engine-liveness";
 import {
   type CommandWarning,
   type HostPlatform,
@@ -75,7 +76,8 @@ export const providerUnavailableCheck = (input: {
     description: redactDoctorMessage(input.cause.remediation, input.redact),
   };
   // The provider's remediation names its own fix; setup follows it and keeps its structured command.
-  const solutions = [own, setupRemediationFor(input.providerId)];
+  // Setup alone does not restart every silent engine, so there the provider's steps stand alone.
+  const solutions = isEngineSilent(input.cause) ? [own] : [own, setupRemediationFor(input.providerId)];
   return {
     name: "selected-provider",
     status: "fail",

@@ -24,7 +24,6 @@ const parseEnvelope = <A>(stdout: string): A => {
 
 const landofile = [
   "name: compose-spellings",
-  "runtime: 4",
   "services:",
   "  web:",
   "    type: node:lts",

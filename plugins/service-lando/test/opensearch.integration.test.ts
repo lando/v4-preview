@@ -26,8 +26,9 @@ const waitForOpenSearch = async (port: number, timeoutMs: number): Promise<void>
   while ((await Effect.runPromise(Clock.currentTimeMillis)) < deadline) {
     try {
       const resp = await fetch(`http://127.0.0.1:${port}/_cluster/health`);
-      if (resp.ok) return;
-      lastError = new Error(`HTTP ${resp.status}`);
+      const body = (await resp.json()) as Record<string, unknown>;
+      if (body.status === "green" || body.status === "yellow") return;
+      lastError = new Error(`HTTP ${resp.status}, cluster status ${String(body.status)}`);
     } catch (err) {
       lastError = err;
     }

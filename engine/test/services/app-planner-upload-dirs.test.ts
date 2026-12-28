@@ -31,8 +31,8 @@ const plan = (service: typeof ServiceConfig.Encoded) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "upload-dirs-contract",
     services: {
-      appserver: { type: "php:8.3", home: false, certs: false },
-      web: { home: false, certs: false, ...service },
+      appserver: { type: "php:8.3", home: false, tls: { cert: false } },
+      web: { home: false, tls: { cert: false }, ...service },
     },
   });
   return planWithCapabilities(literalTestLandofile(landofile, process.cwd()), {

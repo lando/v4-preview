@@ -8,6 +8,8 @@ import { evaluateLandofileRootLayers } from "./root-compile.ts";
 
 export type RootLoadInputs = LandofileRuntimeInputs & {
   readonly overrides?: LandofileFinalizeOverrides | undefined;
+  /** The name of the folder a copied root came from, for a Landofile that sets no `name`. */
+  readonly folderName?: string;
 };
 
 const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
@@ -23,6 +25,7 @@ const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
     rootDocuments: evaluated.rootDocuments,
     recorder: runtime.recorder,
     overrides: inputs?.overrides,
+    folderName: inputs?.folderName,
     pendingSites: runtime.pendingSites,
     env: runtime.compilationContext?.env,
     loadPolicy: runtime.policy,

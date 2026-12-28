@@ -23,9 +23,9 @@ const withEnv = async <T>(vars: Record<string, string>, body: (dir: string) => P
     "LANDO_NOTIFY_ENABLED",
     "LANDO_NOTIFY_THRESHOLD_MS",
     "LANDO_NOTIFY_COMMANDS",
-    "LANDO_NETWORK_CA_CERTS",
-    "LANDO_NETWORK_CA_INJECT_INTO_SERVICES",
-    "LANDO_NETWORK_PROXY_INJECT_INTO_SERVICES",
+    "LANDO_TLS_CA_CERTS",
+    "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT",
+    "LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT",
     "LANDO_ROUTER_HTTP_PORT",
     "LANDO_ROUTER_HTTPS_PORT",
     "LANDO_ROUTER_BIND_ADDRESS",
@@ -113,18 +113,18 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
   });
 
   test("env overlay overrides a scalar from config.yml (env > file)", async () => {
-    await withEnv({ LANDO_CONFIG__default_provider_id: "podman" }, async (dir) => {
-      await writeConfig(dir, ["defaultProviderId: docker"]);
+    await withEnv({ LANDO_CONFIG__default_provider: "podman" }, async (dir) => {
+      await writeConfig(dir, ["defaultProvider: docker"]);
       const config = await loadConfig();
-      expect(config.defaultProviderId).toBe(ProviderId.make("podman"));
+      expect(config.defaultProvider).toBe(ProviderId.make("podman"));
     });
   });
 
   test("UPPER_SNAKE segment maps to camelCase key", async () => {
-    await withEnv({ LANDO_CONFIG__DEFAULT_PROVIDER_ID: "podman" }, async (dir) => {
-      await writeConfig(dir, ["defaultProviderId: docker"]);
+    await withEnv({ LANDO_CONFIG__DEFAULT_PROVIDER: "podman" }, async (dir) => {
+      await writeConfig(dir, ["defaultProvider: docker"]);
       const config = await loadConfig();
-      expect(config.defaultProviderId).toBe(ProviderId.make("podman"));
+      expect(config.defaultProvider).toBe(ProviderId.make("podman"));
     });
   });
 
@@ -156,34 +156,34 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
     });
   });
 
-  test("a null literal sets defaultProviderId to null", async () => {
-    await withEnv({ LANDO_CONFIG__default_provider_id: "null" }, async (dir) => {
-      await writeConfig(dir, ["defaultProviderId: docker"]);
+  test("a null literal sets defaultProvider to null", async () => {
+    await withEnv({ LANDO_CONFIG__default_provider: "null" }, async (dir) => {
+      await writeConfig(dir, ["defaultProvider: docker"]);
       const config = await loadConfig();
-      expect(config.defaultProviderId).toBeNull();
+      expect(config.defaultProvider).toBeNull();
     });
   });
 
-  test("an empty defaultProviderId overlay clears the provider default", async () => {
-    await withEnv({ LANDO_CONFIG__default_provider_id: "" }, async (dir) => {
-      await writeConfig(dir, ["defaultProviderId: docker"]);
+  test("an empty defaultProvider overlay clears the provider default", async () => {
+    await withEnv({ LANDO_CONFIG__default_provider: "" }, async (dir) => {
+      await writeConfig(dir, ["defaultProvider: docker"]);
       const config = await loadConfig();
-      expect(config.defaultProviderId).toBeNull();
+      expect(config.defaultProvider).toBeNull();
     });
   });
 
   test("non-JSON values are kept as raw strings", async () => {
-    await withEnv({ LANDO_CONFIG__default_provider_id: "podman" }, async () => {
+    await withEnv({ LANDO_CONFIG__default_provider: "podman" }, async () => {
       const config = await loadConfig();
-      expect(config.defaultProviderId).toBe(ProviderId.make("podman"));
+      expect(config.defaultProvider).toBe(ProviderId.make("podman"));
     });
   });
 
   test("no LANDO_CONFIG__ vars leaves config.yml values intact (file > defaults)", async () => {
     await withEnv({}, async (dir) => {
-      await writeConfig(dir, ["defaultProviderId: docker"]);
+      await writeConfig(dir, ["defaultProvider: docker"]);
       const config = await loadConfig();
-      expect(config.defaultProviderId).toBe(ProviderId.make("docker"));
+      expect(config.defaultProvider).toBe(ProviderId.make("docker"));
     });
   });
 
@@ -193,7 +193,7 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
       expect(config.userConfRoot === dir).toBe(true);
       expect(config.telemetry.enabled).toBe(true);
       // An unauthored provider stays absent so selection can tell it from an authored `lando`.
-      expect(config.defaultProviderId).toBeUndefined();
+      expect(config.defaultProvider).toBeUndefined();
     });
   });
 
@@ -219,13 +219,13 @@ describe("LANDO_CONFIG__ generic env overlay", () => {
       try {
         delete process.env.LANDO_USER_CONF_ROOT;
         process.env.LANDO_CONFIG__user_conf_root = overlayRoot;
-        await writeConfig(envRoot, ["defaultProviderId: docker"]);
-        await writeConfig(overlayRoot, ["defaultProviderId: podman"]);
+        await writeConfig(envRoot, ["defaultProvider: docker"]);
+        await writeConfig(overlayRoot, ["defaultProvider: podman"]);
 
         const config = await loadConfig();
 
         expect(config.userConfRoot).toBe(AbsolutePath.make(overlayRoot));
-        expect(config.defaultProviderId).toBe(ProviderId.make("podman"));
+        expect(config.defaultProvider).toBe(ProviderId.make("podman"));
       } finally {
         await rm(overlayRoot, { recursive: true, force: true });
       }
@@ -385,26 +385,26 @@ describe("router environment overrides", () => {
   });
 });
 
-describe("network inject environment overrides", () => {
+describe("service inherit environment overrides", () => {
   for (const [name, configLines, select] of [
     [
-      "LANDO_NETWORK_CA_INJECT_INTO_SERVICES",
-      ["network:", "  ca:", "    injectIntoServices: false"],
-      (config: Awaited<ReturnType<typeof loadConfig>>) => config.network?.ca?.injectIntoServices,
+      "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT",
+      ["serviceDefaults:", "  tls:", "    ca:", "      inherit: false"],
+      (config: Awaited<ReturnType<typeof loadConfig>>) => config.serviceDefaults?.tls?.ca?.inherit,
     ],
     [
-      "LANDO_NETWORK_PROXY_INJECT_INTO_SERVICES",
-      ["network:", "  proxy:", "    injectIntoServices: false"],
-      (config: Awaited<ReturnType<typeof loadConfig>>) => config.network?.proxy?.injectIntoServices,
+      "LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT",
+      ["serviceDefaults:", "  outboundProxy:", "    inherit: false"],
+      (config: Awaited<ReturnType<typeof loadConfig>>) => config.serviceDefaults?.outboundProxy?.inherit,
     ],
   ] as const) {
     for (const value of ["true", "false"] as const) {
       test(`${name} maps ${value} to a typed boolean`, async () => {
         await withEnv({ [name]: value }, async (dir) => {
-          await writeConfig(dir, [
-            ...configLines.slice(0, -1),
-            `    injectIntoServices: ${value === "false"}`,
-          ]);
+          await writeConfig(
+            dir,
+            configLines.map((line) => line.replace("false", String(value === "false"))),
+          );
 
           const config = await loadConfig();
 
@@ -425,9 +425,9 @@ describe("network inject environment overrides", () => {
 
     test(`${name} agrees with its equivalent generic overlay`, async () => {
       const genericName =
-        name === "LANDO_NETWORK_CA_INJECT_INTO_SERVICES"
-          ? "LANDO_CONFIG__network__ca__inject_into_services"
-          : "LANDO_CONFIG__network__proxy__inject_into_services";
+        name === "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT"
+          ? "LANDO_CONFIG__service_defaults__tls__ca__inherit"
+          : "LANDO_CONFIG__service_defaults__outbound_proxy__inherit";
       await withEnv({ [genericName]: "true", [name]: "true" }, async () => {
         const config = await loadConfig();
 
@@ -453,9 +453,9 @@ describe("network inject environment overrides", () => {
               expect(failure.value.message).toContain(name);
               expect(failure.value.message).toContain("environment override");
               expect(failure.value.issues?.[0]?.path).toEqual([
-                "network",
-                name === "LANDO_NETWORK_CA_INJECT_INTO_SERVICES" ? "ca" : "proxy",
-                "injectIntoServices",
+                "serviceDefaults",
+                ...(name === "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT" ? ["tls", "ca"] : ["outboundProxy"]),
+                "inherit",
               ]);
               expect(failure.value.remediation).toContain(`Set ${name} to "true" or "false", or unset it.`);
               expect(failure.value.path).toBe(join(dir, "config.yml"));
@@ -466,17 +466,17 @@ describe("network inject environment overrides", () => {
     });
   }
 
-  test("the helper clears ambient network aliases", async () => {
-    const name = "LANDO_NETWORK_CA_INJECT_INTO_SERVICES";
+  test("the helper clears ambient variables", async () => {
+    const name = "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT";
     const previous = process.env[name];
     process.env[name] = "true";
     try {
       await withEnv({}, async (dir) => {
-        await writeConfig(dir, ["network:", "  ca:", "    injectIntoServices: false"]);
+        await writeConfig(dir, ["serviceDefaults:", "  tls:", "    ca:", "      inherit: false"]);
 
         const config = await loadConfig();
 
-        expect(config.network?.ca?.injectIntoServices).toBe(false);
+        expect(config.serviceDefaults?.tls?.ca?.inherit).toBe(false);
       });
     } finally {
       if (previous === undefined) delete process.env[name];
@@ -484,13 +484,13 @@ describe("network inject environment overrides", () => {
     }
   });
 
-  test("LANDO_NETWORK_CA_CERTS remains outside the config overlay", async () => {
-    await withEnv({ LANDO_NETWORK_CA_CERTS: '["/env.pem"]' }, async (dir) => {
-      await writeConfig(dir, ["network:", "  ca:", '    certs: ["/file.pem"]']);
+  test("LANDO_TLS_CA_CERTS remains outside the config overlay", async () => {
+    await withEnv({ LANDO_TLS_CA_CERTS: '["/env.pem"]' }, async (dir) => {
+      await writeConfig(dir, ["tls:", "  ca:", '    certs: ["/file.pem"]']);
 
       const config = await loadConfig();
 
-      expect(config.network?.ca?.certs).toEqual(["/file.pem"]);
+      expect(config.tls?.ca?.certs).toEqual(["/file.pem"]);
     });
   });
 });

@@ -79,7 +79,7 @@ export const reuseAgentRelayWorker = Effect.fnUntraced(
             Effect.fnUntraced(function* (claim) {
               const current = yield* readAgentRelayWorkerRecord(app, options);
               if (current?.sessionId === record.sessionId && current.pid === record.pid)
-                yield* disposeAgentRelayWorker(claim, app, options);
+                yield* disposeAgentRelayWorker(claim, app, options, "stop");
             }),
           ),
         ),

@@ -14,17 +14,39 @@ import { isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import {
   LandofileAuthoringFragment,
   LandofileAuthoringFragmentNative,
+  type PromptAnswer,
   type RecipeOptionValue,
+  type RecipePrompt,
 } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import { BUNDLED_RECIPE_SOURCES } from "../../src/recipes/builtin/source-catalog.ts";
 import { resolveBundledRecipeSource } from "../../src/recipes/bundled-resolution.ts";
 import { compileResolvedRecipe } from "../../src/recipes/compiled-source.ts";
 import { prepareRecipeInit } from "../../src/recipes/prepared-init.ts";
+import { evaluatePromptConstraints, excludedAnswerMessage } from "../../src/recipes/prompts/constraints.ts";
 import { resolveRecipeSource } from "../../src/recipes/resolved-source.ts";
 import type { ResolvedRecipeSource } from "../../src/recipes/resolved-source-types.ts";
 import { resolveRecipeRef } from "../../src/recipes/source.ts";
 import { recipeTsConsent } from "../../src/recipes/ts-consent.ts";
+
+const isConstrainedOut = (
+  options: Readonly<Record<string, RecipeOptionValue>>,
+  prompts: readonly RecipePrompt[],
+): boolean => {
+  const promptNames = new Set(prompts.map(({ name }) => name));
+  const resolved: Record<string, PromptAnswer> = Object.fromEntries(
+    Object.entries(options).filter(([name]) => !promptNames.has(name)),
+  );
+  for (const prompt of prompts) {
+    const evaluated = evaluatePromptConstraints(prompt, resolved);
+    if (evaluated.kind !== "ok") return true;
+    const value = options[prompt.name];
+    if (value === undefined) continue;
+    if (excludedAnswerMessage(value, evaluated.excluded) !== undefined) return true;
+    resolved[prompt.name] = value;
+  }
+  return false;
+};
 
 const check = async (resolution: ResolvedRecipeSource, root: string) => {
   const compiled = await Effect.runPromise(compileResolvedRecipe(resolution));
@@ -81,7 +103,14 @@ const check = async (resolution: ResolvedRecipeSource, root: string) => {
     });
     const edited = await load({ ...original, recipe });
     expect(edited, JSON.stringify(options)).toEqual(expected);
-    expect(await load(await init(options)), JSON.stringify(options)).toEqual(edited);
+    if (isConstrainedOut(options, compiled.manifest.prompts ?? [])) {
+      await expect(init(options)).rejects.toMatchObject({
+        _tag: "RecipeInitBlockedError",
+        stage: "validate",
+      });
+    } else {
+      expect(await load(await init(options)), JSON.stringify(options)).toEqual(edited);
+    }
   }
   return original;
 };
@@ -156,7 +185,7 @@ variants:
       extends: "../parent",
       options: { child: { type: { kind: "boolean" }, default: true } },
       config: {
-        runtime: 4,
+        lando: "^4",
         services: {
           web: {
             image: "alpine:3.21",
@@ -191,7 +220,7 @@ variants:
     );
     const original = await check(resolution, root);
     expect(original).toMatchObject({
-      runtime: 4,
+      lando: "^4",
       services: { web: { image: "alpine:3.19", command: "sleep infinity" } },
     });
     expect(original.variants).toMatchObject([

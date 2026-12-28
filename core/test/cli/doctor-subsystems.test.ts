@@ -300,8 +300,7 @@ describe("meta:doctor subsystem checks", () => {
         new ProxyError({
           message: "Router service missing is not installed.",
           proxyId: "missing",
-          remediation:
-            "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+          remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
         }),
       );
       const layer = Layer.mergeAll(DefaultSubsystemDoctorLayer, Layer.succeed(RouterService, router));
@@ -326,7 +325,7 @@ describe("meta:doctor subsystem checks", () => {
           {
             kind: "manual",
             description:
-              "Router service missing is not installed. Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+              "Router service missing is not installed. Install a RouterService plugin or configure `defaultRouter` to an installed id.",
           },
         ],
       });

@@ -6,6 +6,7 @@ import { php83ServiceType } from "../src/services/php.ts";
 const tooling = async (input: Readonly<Record<string, unknown>> = {}) => {
   const resolution = await Effect.runPromise(
     php83ServiceType.resolve({
+      appName: "myapp",
       name: "web",
       service: Schema.decodeUnknownSync(ServiceConfig)({ type: "php:8.3", ...input }),
       appRoot: "/srv/apps/php-composer",

@@ -213,20 +213,6 @@ describe("route normalization", () => {
     },
   );
 
-  test("uses proxy.<svc>[i] key paths for top-level proxy routes", () => {
-    // Given
-    const routes = ["app.lndo.site", "app:65536"];
-    // When
-    const result = Result.all(
-      routes.map((route, index) => normalizeRoute(route, { path: ["proxy", "web", index] })),
-    );
-    // Then
-    expect(Result.isFailure(result)).toBe(true);
-    if (Result.isFailure(result)) {
-      expect(result.failure).toMatchObject([{ path: ["proxy", "web", 1] }]);
-    }
-  });
-
   test("normalizes ordered lists including port boundaries", () => {
     // Given
     const routes = ["app:1", "app:65535"];

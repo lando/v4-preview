@@ -106,7 +106,7 @@ export const makeSetupReadinessRecorder = (
   userDataRoot: string | undefined,
   selectedProviderId: string,
   redaction?: RedactionServiceShape,
-  sourceEnv: Readonly<Record<string, string | undefined>> = process.env,
+  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
   /** Write nothing until `start`, as when setup must first give root-owned roots back. */
   deferred = false,
 ): AccumulatingSetupReadinessRecorder => {
@@ -128,8 +128,8 @@ export const makeSetupReadinessRecorder = (
     const service = redaction ?? Option.getOrUndefined(inherited);
     const redactor =
       service === undefined
-        ? createStandaloneRedactor("secrets", { sourceEnv })
-        : yield* service.forProfile("secrets", { sourceEnv });
+        ? createStandaloneRedactor("secrets", { hostEnv })
+        : yield* service.forProfile("secrets", { hostEnv });
     const safeStep = {
       ...step,
       evidence: redactor.redactString(step.evidence),
@@ -145,8 +145,8 @@ export const makeSetupReadinessRecorder = (
     const service = redaction ?? Option.getOrUndefined(inherited);
     const redactor =
       service === undefined
-        ? createStandaloneRedactor("secrets", { sourceEnv })
-        : yield* service.forProfile("secrets", { sourceEnv });
+        ? createStandaloneRedactor("secrets", { hostEnv })
+        : yield* service.forProfile("secrets", { hostEnv });
     yield* record({
       id,
       status: "failed",
@@ -159,8 +159,8 @@ export const makeSetupReadinessRecorder = (
     const service = redaction ?? Option.getOrUndefined(inherited);
     const redactor =
       service === undefined
-        ? createStandaloneRedactor("secrets", { sourceEnv })
-        : yield* service.forProfile("secrets", { sourceEnv });
+        ? createStandaloneRedactor("secrets", { hostEnv })
+        : yield* service.forProfile("secrets", { hostEnv });
     const message = `${serviceName} setup service is not available.`;
     yield* record({
       id,
@@ -309,7 +309,7 @@ export const runFileSyncSetupStep = Effect.fn("SetupCommand.runFileSyncSetupStep
   }
 
   if (fileSync._tag === "Some") {
-    yield* Effect.scoped(fileSync.value.setup({ force: false, network })).pipe(
+    yield* Effect.scoped(fileSync.value.setup({ force: false, ...network })).pipe(
       Effect.provideService(NetworkTrust, networkTrustFromResolved(network)),
       Effect.tapError((cause) => recorder.recordFailure("file-sync", cause)),
     );

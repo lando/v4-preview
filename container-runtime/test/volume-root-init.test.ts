@@ -1207,7 +1207,7 @@ describe("initializeFreshVolumeRoots", () => {
       }) => Promise<void>,
       engineOptions: Parameters<typeof makeHelperEngine>[0] = {},
       ensureImage: NonNullable<Parameters<typeof initializeFreshVolumeRoots>[0]["ensureImage"]> = () =>
-        Effect.void,
+        Effect.succeed(undefined),
     ) =>
       withLiveStateStore(async (stateStore) => {
         const identity = identityFor(storeName);
@@ -1426,7 +1426,7 @@ describe("initializeFreshVolumeRoots", () => {
                   remediation: "Check the image name.",
                 }),
               )
-            : Effect.void,
+            : Effect.succeed(undefined),
       ));
 
     test("removes the marker when the start is interrupted between the two passes", () =>

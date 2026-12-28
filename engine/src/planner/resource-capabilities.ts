@@ -205,7 +205,7 @@ export const agentSocketCapabilityErrors = (
         intent.name,
         SSH_AGENT_FEATURE_ID,
         "agentSocket",
-        "Select a provider that advertises agentSocket delivery or set sshAgent.sidecar to true to use best-effort sidecar forwarding.",
+        "Select a provider that advertises agentSocket delivery or set sshAgent.mode to managed to use the agent Lando runs.",
       ),
     );
   if (intent.gpgForward)

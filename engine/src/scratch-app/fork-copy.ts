@@ -1,6 +1,7 @@
 import { chmod } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { type HostTreeCopyEntry, HostTreeCopyGuard } from "@lando/data-mover/host-tree-copy-guard";
+import { folderAppName } from "@lando/landofile/app-name";
 import { isLocalOverrideLayer, landofileLayerPaths } from "@lando/landofile/layers";
 import { OperationDiscovery, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import type { LandofileRuntimeInputs } from "@lando/landofile/ports";
@@ -11,7 +12,7 @@ import { DataTransferError, ScratchAppError } from "@lando/sdk/errors";
 import { AbsolutePath, type DataTransferSpec } from "@lando/sdk/schema";
 import type { DataMover, EventService, ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { pinProjectApprovalRoot } from "../project-approval/authorize.ts";
+import type { PinnedRoot } from "../project-approval/scratch-approval.ts";
 import { withScratchTypeScriptApproval } from "../project-approval/scratch-typescript.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { AdmittedScratchConfigSource } from "./config-source.ts";
@@ -236,27 +237,15 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     readonly source: Effect.Success<ReturnType<typeof selectLandofileRoot>>;
     readonly copy: Parameters<typeof copyScratchFork>[1];
     readonly inputs: LandofileRuntimeInputs;
+    readonly pins: Record<"source" | "managed", PinnedRoot>;
   },
   services: Parameters<typeof copyScratchFork>[2] & {
     readonly events: Pick<typeof EventService.Service, "publish">;
   },
 ) {
-  const { source, copy, inputs } = request;
+  const { source, copy, inputs, pins } = request;
   const sourceFiles = source.layers.flatMap(({ filePath }) => (filePath.endsWith(".ts") ? [filePath] : []));
   const runner = services.runner;
-  const pins =
-    sourceFiles.length === 0 || runner === undefined
-      ? undefined
-      : yield* Effect.tryPromise({
-          try: () => Promise.all([pinProjectApprovalRoot(source.appRoot), pinProjectApprovalRoot(copy.root)]),
-          catch: (cause) =>
-            new ScratchAppError({
-              operation: "materialize",
-              message: "Unable to verify both roots for the copied TypeScript configuration.",
-              remediation: "Check that the source and managed scratch workspace are readable.",
-              cause,
-            }),
-        });
   const { edges, copiedRelative, findRule, result } = yield* copyScratchFork(source, copy, services);
   yield* publishCommandWarnings(scratchForkCopyWarnings(result), { events: services.events });
   const copied = yield* selectCopiedScratchRoot({
@@ -265,18 +254,20 @@ export const materializeScratchFork = Effect.fnUntraced(function* (
     inputs,
     omitLocalOverrides: copy.omitLocalOverrides,
   });
-  const compileCopied = compileScratchForkRoot(copied, inputs, "publish").pipe(
+  // The copy sits in Lando's own folder, so an unnamed app keeps the name of the folder it came from.
+  const folderName = yield* folderAppName(source.appRoot);
+  const compileCopied = compileScratchForkRoot(copied, { ...inputs, folderName }, "publish").pipe(
     mapFailures((error) => explainExcludedForkInputs(error, copied.appRoot, findRule)),
   );
   const compile =
-    pins === undefined || runner === undefined
+    sourceFiles.length === 0 || runner === undefined
       ? compileCopied
       : withScratchTypeScriptApproval(
           {
             sourceRoot: source.appRoot,
             copiedRoot: copied.appRoot,
-            sourcePin: pins[0],
-            copiedPin: pins[1],
+            sourcePin: pins.source.pin,
+            copiedPin: pins.managed.pin,
             sourceFiles,
             ...(copiedRelative === undefined ? {} : { copiedRelative }),
             runner,

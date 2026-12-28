@@ -15,7 +15,7 @@ const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps
 const reason = new ProxyError({
   message: "Router service missing is not installed.",
   proxyId: "missing",
-  remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+  remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
 });
 const route = (hostname: string, scheme: RoutePlan["scheme"], service = "web"): RoutePlan => {
   const name = ServiceName.make(service);

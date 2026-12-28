@@ -87,6 +87,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
     builtInEventCommands: { refused: new Map(), asks: new Set() },
+    recordedCommandInputs: async () => new Map(),
     landofileRuntimeInputs: inputs,
     landofileSourcePorts: () => ({ sources: inputs.ports.sources }),
     hostProxyWorkerEntry: () => ({
@@ -94,6 +95,7 @@ services: { authored: { type: "compose", image: "authored:" + (++evaluations) } 
       entryPath: undefined,
       bunSourceEntryPath: "unused",
     }),
+    locateContainerHelper: () => Effect.die("Unused container helper"),
     resolveContainerHelper: () => Effect.die("Unused helper"),
   });
 });
@@ -217,7 +219,7 @@ test("warm pinned dry-run reads cached includes without publication", async () =
 
 test("invalid finalization never publishes newly acquired pins", async () => {
   // Given
-  await writeFile(join(fixture.root, ".lando.local.yml"), "runtime: wrong\n");
+  await writeFile(join(fixture.root, ".lando.local.yml"), "toolingEngine: 3\n");
   // When
   const result = await run(Effect.result(globalInstall()));
   // Then
@@ -255,7 +257,7 @@ test("failed generated publication never publishes acquired pins", async () => {
 
 test("unchanged reconciliation retains failed compilation without reevaluating its candidate", async () => {
   // Given
-  await writeFile(join(fixture.root, ".lando.local.yml"), "runtime: wrong\n");
+  await writeFile(join(fixture.root, ".lando.local.yml"), "toolingEngine: 3\n");
   // When
   const result = await run(Effect.result(globalReconcile()));
   // Then

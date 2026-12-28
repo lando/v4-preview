@@ -1,0 +1,17 @@
+# lando-lint: expect-invalid secret text, a host-variable config, and a source on an inline mount
+name: compose-inline-files-refused
+configs:
+  token:
+    content: ${secret:TOKEN}
+  fromenv:
+    environment: TOKEN
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    appMount: false
+    mounts:
+      - type: inline
+        target: /etc/demo/settings.ini
+        content: text
+        source: ./settings.ini

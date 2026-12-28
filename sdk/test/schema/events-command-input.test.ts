@@ -8,7 +8,7 @@ describe("EventCommandStep flags/args input values", () => {
   test("decodes scalar and homogeneous typed-array flag and arg values", () => {
     // Given
     const step = {
-      command: "app:info",
+      lando: "app:info",
       flags: {
         format: "json",
         deep: true,
@@ -37,9 +37,9 @@ describe("EventCommandStep flags/args input values", () => {
   test("decodes repeated typed command values in deferred and looped steps", () => {
     // Given
     const steps = [
-      { command: "app:info", defer: true, flags: { retries: [1, 2] }, args: { enabled: [true] } },
+      { lando: "app:info", defer: true, flags: { retries: [1, 2] }, args: { enabled: [true] } },
       {
-        command: "app:info",
+        lando: "app:info",
         for: ["web", "db"],
         flags: { enabled: [true, false] },
         args: { retries: [1, 2] },
@@ -74,7 +74,7 @@ describe("EventCommandStep flags/args input values", () => {
   test("preserves bare string and raw-only command forms", () => {
     // Given
     const stringStep = "echo host";
-    const rawOnly = { command: "app:info", raw: ["--json"] } as const;
+    const rawOnly = { lando: "app:info", raw: ["--json"] } as const;
 
     // When / Then
     for (const options of decodeOptions) {
@@ -86,11 +86,11 @@ describe("EventCommandStep flags/args input values", () => {
   test("rejects object and mixed-array flag or arg values", () => {
     // Given
     const invalid = [
-      { command: "app:info", flags: { meta: { nested: true } } },
-      { command: "app:info", flags: { tag: ["a", 1] } },
-      { command: "app:info", flags: { tag: ["a", true] } },
-      { command: "app:info", args: { service: { name: "web" } } },
-      { command: "app:info", args: { ports: [80, "443"] } },
+      { lando: "app:info", flags: { meta: { nested: true } } },
+      { lando: "app:info", flags: { tag: ["a", 1] } },
+      { lando: "app:info", flags: { tag: ["a", true] } },
+      { lando: "app:info", args: { service: { name: "web" } } },
+      { lando: "app:info", args: { ports: [80, "443"] } },
     ] as const;
 
     // When / Then

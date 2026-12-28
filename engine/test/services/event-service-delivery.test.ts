@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DownloadProgressEvent } from "@lando/sdk/events";
-import { GlobalConfig } from "@lando/sdk/schema";
-import { ConfigService, EventService } from "@lando/sdk/services";
-import { type Context, DateTime, Effect, Layer, Queue, Schema } from "effect";
+import { EventService } from "@lando/sdk/services";
+import { DateTime, Effect, Queue, Schema } from "effect";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { EventDeliveryMetrics, EventDispatchControl } from "../../src/services/event-service.ts";
 
@@ -16,34 +15,6 @@ const progressEvent = (bytesDownloaded: number): DownloadProgressEvent =>
   });
 
 describe("EventService bounded delivery", () => {
-  test("uses the delivery capacity from GlobalConfig", async () => {
-    const loaded = Schema.decodeUnknownSync(GlobalConfig)({
-      events: { deliveryQueueCapacity: 1 },
-    });
-    const configService: Context.Service.Shape<typeof ConfigService> = ConfigService.of({
-      load: Effect.succeed(loaded),
-      get: (key) => Effect.succeed(loaded[key]),
-    });
-    const layer = LandoEventService.layerRuntimeWithConfig().pipe(
-      Layer.provide(Layer.succeed(ConfigService, configService)),
-    );
-
-    const delivered = await Effect.runPromise(
-      Effect.flatMap(EventService, (events) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const queue = yield* events.subscribeQueue;
-            yield* events.publish(progressEvent(1));
-            yield* events.publish(progressEvent(2));
-            return yield* Queue.clear(queue);
-          }),
-        ),
-      ).pipe(Effect.provide(layer)),
-    );
-
-    expect(delivered.map((event) => event.bytesDownloaded)).toEqual([1]);
-  });
-
   test("publish completes without waiting when a stalled subscriber reaches capacity", async () => {
     const layer = LandoEventService.layerWith(8, {}, 2);
 

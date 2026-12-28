@@ -139,7 +139,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
         { cmd: "event={{ event.name }}" },
         { for: { var: "records" }, cmd: "cmd={{ key }}:{{ item }}" },
         { task: "task-{{ vars.suffix }}" },
-        { command: "info-{{ vars.suffix }}" },
+        { lando: "info-{{ vars.suffix }}" },
       ],
       tools,
       { records: { z: "last", a: "first" }, suffix: "x" },
@@ -252,7 +252,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
     const program = await Effect.runPromise(
       compileEventStepProgram([
         {
-          command: "info",
+          lando: "info",
           args: { target: "{{ vars.target }}", retries: 2, enabled: true },
         },
       ]),
@@ -286,7 +286,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
     const program = await Effect.runPromise(
       compileEventStepProgram([
         {
-          command: "info",
+          lando: "info",
           flags: {
             tag: ["alpha", "{{ vars.tag }}"],
             retries: [1, 2],
@@ -353,7 +353,7 @@ describe("runToolingStepProgram conditions and leaves", () => {
 
     // When
     const exit = await run(
-      [{ command: "ignored", ignoreError: true }, { cmd: "quiet", silent: true }, { cmd: "shown" }],
+      [{ lando: "ignored", ignoreError: true }, { cmd: "quiet", silent: true }, { cmd: "shown" }],
       tools,
     );
 

@@ -21,7 +21,6 @@ const capabilities = TestRuntimeProvider.capabilities;
 const withoutNativeInit = { ...capabilities, serviceInit: false };
 const document = (type: string, init?: boolean) => ({
   name: "service-init",
-  runtime: 4,
   services: {
     web: {
       type: type === "node" ? "node:22" : type,
@@ -68,6 +67,7 @@ test.each([true, false])("authored init %s wins over an opposing service feature
   // When
   const result = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: { name, type: "node", provider: ProviderId.make("test"), primary: true, defaultFeatures: [] },
       baseKind: "lando",
       appRoot: "/tmp/init",

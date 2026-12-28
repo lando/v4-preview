@@ -20,6 +20,11 @@ export interface PullDialect {
   readonly frameError: (frame: unknown) => string | undefined;
   readonly inspect?: {
     readonly request: (reference: string) => EngineHttpRequest;
+    /**
+     * Asks about one platform of an image, for an image store that keeps several under one id. A 404
+     * means the store lacks it. Any other answer proves nothing, because an older engine cannot say.
+     */
+    readonly platformRequest?: (reference: string, platform: ImagePlatform) => EngineHttpRequest;
     readonly decodeDigest: (json: unknown, reference: string) => string | undefined;
   };
 }
@@ -235,6 +240,12 @@ export const dockerPullDialect: PullDialect = {
     request: (reference) => ({
       method: "GET",
       path: `/images/${encodeURIComponent(reference)}/json`,
+    }),
+    // A daemon older than API 1.49 ignores the parameter and answers for any platform it holds.
+    platformRequest: (reference, platform) => ({
+      method: "GET",
+      path: `/images/${encodeURIComponent(reference)}/json?platform=${encodeURIComponent(JSON.stringify(platform))}`,
+      minimumApiVersions: ["1.49"],
     }),
     decodeDigest: decodeImageInspectDigest,
   },

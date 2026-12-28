@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,12 +38,19 @@ import {
   TestRouterService,
   makeAppPlanFixture,
   makeServicePlanFixture,
+  makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { preparedFileSyncTargets } from "../_support/prepared-sync-targets.ts";
 import { withCwd, withEnvVar } from "../_support/temp-cwd.ts";
 import { lifecycleFileSyncPlugin } from "./lifecycle-file-sync-plugin.ts";
+
+// Every test starts "embedded-app" in its own folder, and one engine holds one app per name.
+let testProvider: RuntimeProviderShape;
+beforeEach(() => {
+  testProvider = makeTestRuntimeProvider();
+});
 
 const fixedDateTime = DateTime.makeUnsafe("2026-06-22T00:00:00Z");
 
@@ -275,7 +282,7 @@ const appLayer = (
   engine: FileSyncEngineShape,
   root: string,
   plan: AppPlan = planWithFileSync(root),
-  provider: RuntimeProviderShape = TestRuntimeProvider,
+  provider: RuntimeProviderShape = testProvider,
 ) => {
   const fixtureProvider = lifecycleProvider(provider);
   return makeLandoRuntime({
@@ -313,7 +320,7 @@ const appLayer = (
   });
 };
 
-const landofileYaml = `name: embedded-app\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n`;
+const landofileYaml = `name: embedded-app\nprovider: ${TestRuntimeProvider.id}\nprimary: web\nservices:\n  web:\n    image: node:lts\n`;
 
 const withTempApp = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-lifecycle-")));
@@ -359,9 +366,9 @@ describe("App handle managed lifecycle scopes", () => {
       },
     };
     const provider: RuntimeProviderShape = {
-      ...TestRuntimeProvider,
+      ...testProvider,
       capabilities: {
-        ...TestRuntimeProvider.capabilities,
+        ...testProvider.capabilities,
         hostReachability: "emulated",
         hostProxy: { containerTargets: targets },
       },
@@ -476,10 +483,10 @@ describe("App handle managed lifecycle scopes", () => {
               remediation: "Repair and retry start.",
             });
             const provider: RuntimeProviderShape = {
-              ...TestRuntimeProvider,
+              ...testProvider,
               apply: (plan, options) =>
                 !failApply
-                  ? TestRuntimeProvider.apply(plan, options)
+                  ? testProvider.apply(plan, options)
                   : resume && mode === "interrupt"
                     ? Deferred.succeed(applying, undefined).pipe(Effect.andThen(Effect.never))
                     : Effect.fail(primary),
@@ -561,10 +568,10 @@ describe("App handle managed lifecycle scopes", () => {
             remediation: "Repair and retry start.",
           });
           const provider: RuntimeProviderShape = {
-            ...TestRuntimeProvider,
+            ...testProvider,
             apply: (plan, options) =>
               !failApply
-                ? TestRuntimeProvider.apply(plan, options)
+                ? testProvider.apply(plan, options)
                 : mode === "failure"
                   ? Effect.fail(primary)
                   : Deferred.succeed(applying, undefined).pipe(Effect.andThen(Effect.never)),
@@ -835,11 +842,11 @@ describe("App handle managed lifecycle scopes", () => {
       const tracking = makeTrackingEngine();
       const destroys: Array<BringDownOptions> = [];
       const provider: RuntimeProviderShape = {
-        ...TestRuntimeProvider,
+        ...testProvider,
         bringDown: (selector, options) =>
           Effect.sync(() => {
             destroys.push(options);
-          }).pipe(Effect.andThen(TestRuntimeProvider.bringDown(selector, options))),
+          }).pipe(Effect.andThen(testProvider.bringDown(selector, options))),
       };
       const secondStop = await Effect.runPromise(
         Effect.scoped(
@@ -865,7 +872,7 @@ describe("App handle managed lifecycle scopes", () => {
         let destroyCalls = 0;
         let finalizerCalls = 0;
         const provider: RuntimeProviderShape = {
-          ...TestRuntimeProvider,
+          ...testProvider,
           bringDown: Effect.fnUntraced(function* () {
             destroyCalls += 1;
             return yield* Effect.fail(
@@ -948,11 +955,11 @@ describe("App handle managed lifecycle scopes", () => {
       let destroyCalls = 0;
       let finalizerCalls = 0;
       const provider: RuntimeProviderShape = {
-        ...TestRuntimeProvider,
+        ...testProvider,
         bringDown: (selector, options) =>
           Effect.sync(() => {
             destroyCalls += 1;
-            return TestRuntimeProvider.bringDown(selector, options);
+            return testProvider.bringDown(selector, options);
           }).pipe(Effect.flatten),
       };
       const engine: FileSyncEngineShape = {
@@ -1196,7 +1203,7 @@ describe("App handle managed lifecycle scopes", () => {
       let createCalls = 0;
       let finalizerCalls = 0;
       const provider: RuntimeProviderShape = {
-        ...TestRuntimeProvider,
+        ...testProvider,
         apply: Effect.fnUntraced(function* (plan, options) {
           applyCalls += 1;
           if (applyCalls === 2) {
@@ -1210,7 +1217,7 @@ describe("App handle managed lifecycle scopes", () => {
               }),
             );
           }
-          return yield* TestRuntimeProvider.apply(plan, options);
+          return yield* testProvider.apply(plan, options);
         }),
       };
       const engine: FileSyncEngineShape = {
@@ -1416,7 +1423,7 @@ describe("App handle managed lifecycle scopes", () => {
   test("retained runtime app() handle tears down file-sync sessions when the runtime scope closes", async () => {
     await withTempApp(async (dir) => {
       const tracking = makeTrackingEngine();
-      const fixtureProvider = lifecycleProvider(TestRuntimeProvider);
+      const fixtureProvider = lifecycleProvider(testProvider);
       const insideScope = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {

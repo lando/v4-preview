@@ -1,5 +1,7 @@
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
+import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Scope, Stream, absurd, flow } from "effect";
 
 // allow: SIZE_OK — This command dispatcher keeps confirmation, recovery, and result publication in one ordered action state machine; family policy, readiness, seeding, and compatibility are separate modules.
@@ -43,7 +45,13 @@ import {
   registerSqlLiteralCredentials,
 } from "./environment.ts";
 import { ensureExportDestination } from "./export-destination.ts";
-import { type SqlFamily, countCommand, dumpAdjuster, dumpCompleteness } from "./families.ts";
+import {
+  type SqlFamily,
+  countCommand,
+  dumpAdjuster,
+  dumpCompleteness,
+  readinessCommand,
+} from "./families.ts";
 import { publishTree } from "./progress.ts";
 import { pruneQuestion } from "./prune-question.ts";
 import { waitForSqlDatabase } from "./readiness.ts";
@@ -51,6 +59,7 @@ import { runPhysicalOperation, withPhysicalVolumeLock } from "./recovery.ts";
 import {
   planRestoreResume,
   planSeriesRestore,
+  restoresAppliedSeries,
   startAfterRestore,
   undoPrerequisiteFor,
 } from "./restore-data-series.ts";
@@ -58,7 +67,7 @@ import { type ObservedSqlRuntime, observeDatabaseVersion, resumeSqlRuntime } fro
 import type { DbCommandResult, DbCommandStep } from "./schemas.ts";
 import { executeSeed } from "./seed.ts";
 import { precheckSeedEligibility } from "./seed-eligibility.ts";
-import { resolveSeedSource } from "./seed-source.ts";
+import { prepareAppSeedDump, resolveSeedSource } from "./seed-source.ts";
 import { requireRestoreCompatibleSnapshot } from "./snapshot-compatibility.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST, removeConfirmedSnapshots } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
@@ -164,7 +173,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         );
       const waitForDatabase = waitForSqlDatabase(exec, {
         service: target.name,
-        command: countCommand(target.family, creds),
+        command: readinessCommand(target.family, creds),
         env,
       });
       clientRuntime = { creds, env, session, protectedEnvironment, exec, waitForDatabase };
@@ -300,20 +309,18 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     ),
   );
 
-  if (action === "seed" && readsDump)
+  if (action === "seed" && (readsDump || seedSource !== undefined))
     yield* precheckSeedEligibility(recoveryDeps, {
       plan: rawDeps.plan,
       service,
       serviceName: target.name,
-      count: probeCount.pipe(Effect.map(parseCount)),
+      count: probeCount.pipe(Effect.map((stdout) => parseCount(target.family, stdout))),
       failedSeedResetTarget: (store) =>
         rawDeps.failedSeedResetTarget?.(target.name, store) ?? Effect.succeed(undefined),
     });
 
   if (action === "import" && !readsStdin) {
     const count = yield* probeCount;
-    // No tables means no data to lose. A view or routine the count misses is in the recovery
-    // snapshot every import takes first. Any other output than a plain 0 asks.
     if (count.trim() !== "0") yield* rawDeps.confirm(importQuestion(target, input.dump));
   }
   if (action === "reset") yield* rawDeps.confirm(resetQuestion(target));
@@ -383,8 +390,22 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           secrets: eagerClient.protectedEnvironment.secrets,
         };
 
+  const appDump =
+    seedSource === undefined || eagerClient === undefined
+      ? undefined
+      : yield* prepareAppSeedDump(rawDeps, seedSource, eagerClient.session);
+  const dumpSource =
+    appDump !== undefined
+      ? { source: appDump.dump }
+      : readsDump
+        ? {
+            file: dump.path,
+            completeness: dumpCompleteness(target.family),
+            ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
+          }
+        : undefined;
   const dumpTarget =
-    readsDump &&
+    dumpSource !== undefined &&
     eagerClient !== undefined &&
     clientIo !== undefined &&
     (target.family === "mysql" || target.family === "mariadb")
@@ -392,19 +413,16 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           Effect.provideService(SqlEnvironmentSession, eagerClient.session),
         )
       : undefined;
-  // The whole dump is read (stdin, decompression, completeness, digest) after confirmation and
-  // before the recovery snapshot, so a bad dump fails without touching the database.
+  // Read and verify the whole dump before a recovery snapshot or seed claim.
   const prepared =
-    readsDump && eagerClient !== undefined && clientIo !== undefined
+    dumpSource !== undefined && eagerClient !== undefined && clientIo !== undefined
       ? yield* prepareServiceDump(recoveryDeps, {
-          file: dump.path,
-          completeness: dumpCompleteness(target.family),
+          ...dumpSource,
           adjuster: dumpAdjuster(target.family, dumpTarget),
-          to: yield* importTarget(clientIo).pipe(
+          to: yield* importTarget({ ...clientIo, sourceDatabase: appDump?.database }).pipe(
             Effect.provideService(SqlEnvironmentSession, eagerClient.session),
           ),
-          ...(dump.stdio?._tag === "stdin" ? { stdin: dump.stdio.stream } : {}),
-        }).pipe(Effect.provideService(SqlEnvironmentSession, eagerClient.session))
+        })
       : undefined;
   if (prepared !== undefined) yield* warnAboutDump(rawDeps.publish, target.name, prepared);
   let snapshotId: string | undefined;
@@ -526,8 +544,13 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         const contract =
           rawDeps.desiredDataVersion === undefined
             ? service.dataVersion
-            : yield* rawDeps.desiredDataVersion(target.name);
-        restoreMatch = contract?.series?.image === undefined ? "image" : "version-series";
+            : yield* rawDeps
+                .desiredDataVersion(target.name, "never")
+                .pipe(Effect.catch(({ contract }) => Effect.succeed(contract)));
+        const series = contract?.series;
+        // An image that isn't local yet still states its version once `db:restore` pulls it.
+        const unstated = series?.imageId !== undefined && series.image === undefined;
+        restoreMatch = series === undefined || unstated ? "image" : "version-series";
       }
       break;
     }
@@ -554,25 +577,42 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       yield* requireExclusiveRestoreVolume(rawDeps.plan, service, restoreMount);
       snapshotId = restoreSource.id;
       const handle = snapshotHandle(restoreSource);
-      const seriesRestore = yield* planSeriesRestore({
+      const authored = rawDeps.landofile.services?.[target.name];
+      const match = yield* planSeriesRestore({
         source: restoreSource,
         service,
         desiredDataVersion: rawDeps.desiredDataVersion,
         desiredImageRef: rawDeps.desiredImageRef,
         anySeries: input.anySeries === true,
-        versionKey: rawDeps.landofile.services?.[target.name]?.image === undefined ? "type" : "image",
+        versionKey:
+          authored?.buildsImage === true ? "build" : authored?.image === undefined ? "type" : "image",
       });
-      const restoreTarget =
-        seriesRestore !== undefined
-          ? ({ kind: "series", source: restoreSource, plan: seriesRestore } as const)
-          : ({ kind: "exact", source: restoreSource } as const);
+      const seriesRestore = match.kind === "series" ? match.plan : undefined;
       let resumeAfterRestore = true;
       const { result: databaseLeftStopped, undoMetadata } = yield* runPhysical({
         reason: "restore",
-        body: Effect.fnUntraced(function* ({ runtime, volume }, _recoveryId, quiet) {
+        body: Effect.fnUntraced(function* ({ runtime, volume, volumeIdentity }, _recoveryId, quiet) {
           yield* quiet.confirm;
+          const record =
+            seriesRestore !== undefined && !restoresAppliedSeries(seriesRestore)
+              ? rawDeps.recordRestoredData(volumeIdentity).pipe(
+                  mapFailures(
+                    (cause) =>
+                      new SqlRecoveryUnavailableError({
+                        message: `Lando did not restore ${target.name}.`,
+                        service: target.name,
+                        reason: "Lando could not record that the next start must check the data's version.",
+                        remediation: storeErrorRemediation(
+                          cause,
+                          "Check permissions and free space in Lando's data directory, then retry.",
+                        ),
+                        cause,
+                      }),
+                  ),
+                )
+              : Effect.void;
           yield* rawDeps.restore(handle, volume, {
-            beforeCommit: quiet.beforeCommit,
+            beforeCommit: record.pipe(Effect.andThen(quiet.beforeCommit)),
             onCommit: quiet.onCommit,
           });
           if (runtime.kind !== "container" || !runtime.running || !resumeAfterRestore) return true;
@@ -581,7 +621,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         }),
         resumeAfterSnapshot: false,
         preflight: Effect.fnUntraced(function* (context) {
-          yield* requireRestoreCompatibleSnapshot(restoreSource, context, seriesRestore?.desiredSeries);
+          yield* requireRestoreCompatibleSnapshot(restoreSource, context, match);
           if (seriesRestore === undefined) return;
           resumeAfterRestore = yield* planRestoreResume({
             source: restoreSource,
@@ -594,7 +634,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
         }),
         // The snapshot just restored from may itself be an automatic recovery snapshot.
         retainSnapshotIds: [restoreSource.id],
-        restore: restoreTarget,
+        restore: { ...match, source: restoreSource },
       });
       if (seriesRestore !== undefined) {
         const { restoredSeries, startCommands } = seriesRestore;
@@ -602,13 +642,17 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
           serviceName: target.name,
           family: target.family,
           desiredSeries: seriesRestore.desiredSeries,
+          restoredSeries,
           undoMetadata,
         });
         restoreOutcome = {
           databaseLeftStopped,
           ...(restoredSeries === undefined
             ? {}
-            : { restoredSeries, ...(databaseLeftStopped ? { startCommands } : {}) }),
+            : {
+                restoredSeries,
+                ...(databaseLeftStopped && startCommands.length > 0 ? { startCommands } : {}),
+              }),
           ...(undoPrerequisite === undefined ? {} : { undoPrerequisite }),
         };
         if (databaseLeftStopped) nextStep = startAfterRestore(seriesRestore);
@@ -627,13 +671,11 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       if (eagerClient === undefined || clientIo === undefined)
         return yield* Effect.die("Seed client runtime was not prepared.");
       const source =
-        seedSource !== undefined
-          ? { kind: "app" as const, app: seedSource }
-          : restoreSource !== undefined
-            ? { kind: "snapshot" as const, snapshot: restoreSource }
-            : prepared === undefined
-              ? undefined
-              : { kind: "dump" as const, prepared: prepared.transfer };
+        restoreSource !== undefined
+          ? { kind: "snapshot" as const, snapshot: restoreSource }
+          : prepared === undefined
+            ? undefined
+            : { kind: "dump" as const, prepared: prepared.transfer };
       if (source === undefined) return yield* Effect.die("Seed source was not prepared.");
       transfer = yield* withPhysicalVolumeLock({
         deps: recoveryDeps,
@@ -689,7 +731,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
     service: target.name,
     family: target.family,
     steps,
-    redactionTokens: [...redactionTokens, ...(seedSource?.redactionTokens ?? [])],
+    redactionTokens: [...redactionTokens, ...(appDump?.tokens() ?? [])],
     ...(dump === undefined ? {} : { file: dump.path }),
     ...(snapshotId === undefined ? {} : { snapshotId }),
     ...(nextStep === undefined ? {} : { nextStep }),

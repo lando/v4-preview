@@ -20,6 +20,7 @@ import { normalizeEnvironmentSites } from "@lando/landofile/normalize-environmen
 import type { SourceDocument } from "@lando/landofile/provenance";
 import { composeProjectLandofileDocument } from "@lando/landofile/root-compile";
 import { landofileSourceDigest } from "@lando/landofile/source-file";
+import { isCreateStageName } from "@lando/managed-file/staged-create";
 import { isPathWithin } from "@lando/paths";
 import { TemplateProjectReadError, type TemplateScopes } from "@lando/scaffold/template";
 import { isErrnoCode } from "@lando/sdk/errors";
@@ -259,6 +260,8 @@ function destinationReader(
       const entries = opendirSync(directory);
       try {
         for (let entry = entries.readSync(); entry !== null; entry = entries.readSync()) {
+          // What a killed create left behind is not part of the project.
+          if (name === "" && entry.isDirectory() && isCreateStageName(entry.name)) continue;
           visit();
           if (entry.name.includes("\uFFFD"))
             throw projectError("Project glob encountered an ambiguous directory entry.");

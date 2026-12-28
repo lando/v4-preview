@@ -181,7 +181,7 @@ runs:
         mkdir -p "$XDG_RUNTIME_DIR"
         # shellcheck disable=SC2086
         "$LANDO_BIN" setup --yes --provider=lando --skip-install-ca --skip-shell-integration --skip-file-sync $SETUP_FLAGS
-        echo "LANDO_CONFIG__default_provider_id=lando" >> "$GITHUB_ENV"
+        echo "LANDO_CONFIG__default_provider=lando" >> "$GITHUB_ENV"
 
     - name: Verify managed runtime socket
       if: inputs.verify-socket == 'true'

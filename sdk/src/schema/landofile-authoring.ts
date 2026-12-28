@@ -5,6 +5,7 @@ import { type DeriveAuthoringOptions, deriveAuthoringAst } from "./landofile-aut
 import {
   type AuthoringExpression,
   type AuthoringExpressionExpectedType,
+  type SecretAdmission,
   authoringExpressionSlot,
 } from "./landofile-authoring-expression.ts";
 import { authoringSelfScope } from "./landofile-authoring-self.ts";
@@ -97,7 +98,7 @@ type AuthoringRootValue<T extends object> = {
 export type AuthoringRootEncoded<T extends object> = {
   readonly [K in keyof T]: K extends LandofileInertField ? T[K] : AuthoringEncoded<T[K]>;
 };
-const slotFor = (kind: AuthoringExpressionExpectedType, admitSecrets = false): AST.AST =>
+const slotFor = (kind: AuthoringExpressionExpectedType, admitSecrets?: SecretAdmission): AST.AST =>
   authoringExpressionSlot(kind, { admitSecrets }).ast;
 // Variants are authoring syntax, not fields of the resolved Landofile. Only their
 // config is partial: each entry still requires a mapping, even in a fragment.

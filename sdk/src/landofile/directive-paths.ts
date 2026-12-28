@@ -72,9 +72,10 @@ export const directivePathProblem = (input: unknown, authored: DirectivePath): s
       if (index > 0 && typeof path[index - 1] === "number") {
         const rule = resolveLayerMergeRule(LandofileShape, path.slice(0, index - 1)).descriptor;
         if (rule.kind === "keyed") {
-          const identityFields = {
+          const identityFields: Readonly<Record<typeof rule.identity, readonly string[]>> = {
             "route-match": ["hostname", "scheme", "pathPrefix"],
             "dependency-service": ["service"],
+            "extension-name": [],
             "filter-name-or-kind": ["name", "kind"],
             "endpoint-name": ["name"],
             "port-name": ["name"],
@@ -87,11 +88,6 @@ export const directivePathProblem = (input: unknown, authored: DirectivePath): s
       }
       if (prefix.at(-1) === "depends_on" && !Array.isArray(current))
         return "Directive crosses the dependency-map decode boundary.";
-      if (
-        prefix.at(-1) === "security" &&
-        ["cas", "certificate-authority", "certificate-authorities"].includes(segment)
-      )
-        return "Directives on security CA aliases are unsupported; override security using canonical ca.";
       current = current[segment];
       if (isLandofileOverride(current)) current = current.value;
     }

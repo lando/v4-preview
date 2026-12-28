@@ -1,12 +1,7 @@
-import { createStandaloneRedactor } from "@lando/redaction/service";
 import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../renderer-boundary";
-import { configRedactionTokens } from "./config-redaction";
+import type { RedactComponent, ResultDocument } from "../diagnostic-report";
+import { type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
+import { resultPanel, resultValue } from "./config-text";
 
 const displayValue = (value: unknown): string => {
   const kind =
@@ -41,12 +36,7 @@ export interface ConfigWriteRenderInput {
   readonly editSavedLabel: string;
 }
 
-/**
- * A plain no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
- * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
- * elsewhere in the file.
- */
-export const presentConfigWriteResult = (input: ConfigWriteRenderInput): UiDocumentResult | undefined => {
+const writeFacts = (input: ConfigWriteRenderInput) => {
   const { file, key } = input;
   const dryRun = input.dryRun === true;
   const paths = input.affectedPaths ?? [];
@@ -67,36 +57,47 @@ export const presentConfigWriteResult = (input: ConfigWriteRenderInput): UiDocum
   const dryRunCallout = dryRun
     ? uiCallout("Dry run — no changes were written.", { tone: "warn", title: "Preview" })
     : undefined;
-  switch (input.subcommand) {
-    case "set": {
-      const redactor = createStandaloneRedactor("secrets", { redactionTokens: configRedactionTokens(input) });
-      const value = displayValue(redactor.redactValue(input.value));
-      const noChange = input.changed === false;
-      const diff: UiDiffEntry[] =
-        key === undefined
-          ? []
-          : [
-              { kind: noChange ? "unchanged" : "change", path: key, after: value },
-              ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
-            ];
-      return uiDocumentResult(
-        uiVerdict({
-          title: noChange ? "Config unchanged" : dryRun ? "Config set (dry run)" : "Config updated",
-          tone: noChange ? "info" : "ok",
-          ...(!dryRun ? { variant: "compact" as const } : {}),
-          ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
-          diff,
-          kv: [{ label: "File", value: file }],
-        }),
-        () => {
-          if (noChange) return `${file}: ${key} is already set to ${value} (no change).`;
-          return (
-            (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
-            pathSummary
-          );
-        },
+  return { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout };
+};
+
+const composeSetResult = (input: ConfigWriteRenderInput): UiDocumentResult => {
+  const { file, key, dryRun, additionalPaths, pathSummary, dryRunCallout } = writeFacts(input);
+  const value = displayValue(input.value);
+  const noChange = input.changed === false;
+  const diff: UiDiffEntry[] =
+    key === undefined
+      ? []
+      : [
+          { kind: noChange ? "unchanged" : "change", path: key, after: value },
+          ...additionalPaths.map((path) => ({ kind: "change" as const, path })),
+        ];
+  return uiDocumentResult(
+    uiVerdict({
+      title: noChange ? "Config unchanged" : dryRun ? "Config set (dry run)" : "Config updated",
+      tone: noChange ? "info" : "ok",
+      ...(!dryRun ? { variant: "compact" as const } : {}),
+      ...(dryRunCallout !== undefined && !noChange ? { callout: dryRunCallout } : {}),
+      diff,
+      kv: [{ label: "File", value: file }],
+    }),
+    () => {
+      if (noChange) return `${file}: ${key} is already set to ${value} (no change).`;
+      return (
+        (dryRun ? `${file}: would set ${key} = ${value} (dry run).` : `${file}: set ${key} = ${value}.`) +
+        pathSummary
       );
-    }
+    },
+  );
+};
+
+/**
+ * A plain no-op (`changed: false`) ends with `(no change)` whether or not it was a dry run, since nothing would
+ * be written either way, and never claims validity: a repair-tolerant write can leave pre-existing issues
+ * elsewhere in the file.
+ */
+const composeConfigWriteResult = (input: ConfigWriteRenderInput): UiDocumentResult | undefined => {
+  const { file, key, dryRun, additionalPaths, pathSummary, extraPathKv, dryRunCallout } = writeFacts(input);
+  switch (input.subcommand) {
     case "unset": {
       const noChange = input.changed !== true;
       const diff: UiDiffEntry[] =
@@ -168,10 +169,18 @@ export const presentConfigWriteResult = (input: ConfigWriteRenderInput): UiDocum
   }
 };
 
-export const renderConfigWriteResult = (
+/** `set` prints the value the boundary masked, so nothing rescans the JSON text it becomes. */
+export const presentConfigWriteResult = (
   input: ConfigWriteRenderInput,
-  ctx?: RenderContext,
-): string | undefined => {
-  const presented = presentConfigWriteResult(input);
-  return presented === undefined ? undefined : renderDocumentOrText(presented, ctx);
+): UiDocumentResult | ResultDocument | undefined => {
+  if (input.subcommand !== "set") return composeConfigWriteResult(input);
+  const compose = (result: unknown, redact: RedactComponent) =>
+    composeSetResult({
+      ...input,
+      file: redact(input.file),
+      key: input.key === undefined ? undefined : redact(input.key),
+      affectedPaths: input.affectedPaths?.map(redact),
+      value: resultValue(result),
+    });
+  return resultPanel(compose);
 };

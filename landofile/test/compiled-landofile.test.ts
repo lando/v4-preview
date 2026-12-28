@@ -202,59 +202,55 @@ test("keeps namespaced tooling pending IDs and original fragment source paths", 
   }
 });
 
-test.each([
-  ["includes", "echo hi"],
-  ["toolingIncludes", "echo hi"],
-  ["includes", "echo {{ app.name }}"],
-  ["toolingIncludes", "echo {{ app.name }}"],
-])("retains deferred include vars from %s on scalar task %s", async (form, cmd) => {
-  // Given
-  const root = await mkdtemp(join(tmpdir(), "lando-compiled-tooling-vars-"));
-  try {
-    await Bun.write(join(root, "tasks.yml"), `tooling:\n  task: "${cmd}"\n`);
-    const entry =
-      form === "includes"
-        ? 'includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n    aliases: [alias]\n    vars:\n      NAME: "{{ app.name }}"\n'
-        : 'toolingIncludes:\n  ns:\n    file: ./tasks.yml\n    aliases: [alias]\n    vars:\n      NAME: "{{ app.name }}"\n';
-    await Bun.write(join(root, ".lando.yml"), entry);
-    // When
-    const compiled = await Effect.runPromise(
-      loadLandofileLayers(root, join(root, ".lando.yml"), {
-        ports: makeTestLandofilePorts(join(root, "cache")),
-        stateStore: makeTestLandofileStateStore(),
-        templates: { modules: [] },
-      }),
-    );
-    const result = advance(compiled);
-    // Then
-    const sites = compiled.pendingSites;
-    const paths = ["ns:task", "alias:task"].flatMap((name) => [
-      ...(cmd.includes("{{") ? [["tooling", name, "cmd"]] : []),
-      ["tooling", name, "vars", "NAME"],
-    ]);
-    expect(sites.map((site) => site.path)).toEqual(expect.arrayContaining(paths));
-    expect(sites).toHaveLength(paths.length);
-    expect(sites.find((site) => site.path.at(-1) === "NAME")?.source).toMatchObject({
-      file: join(root, ".lando.yml"),
-      path: form === "includes" ? ["includes", 0, "vars", "NAME"] : ["toolingIncludes", "ns", "vars", "NAME"],
-    });
-    if (cmd.includes("{{"))
-      expect(sites.find((site) => site.path.at(-1) === "cmd")?.source).toMatchObject({
-        file: join(root, "tasks.yml"),
-        path: ["tooling", "task"],
+test.each(["echo hi", "echo {{ app.name }}"])(
+  "retains deferred include vars on scalar task %s",
+  async (cmd) => {
+    // Given
+    const root = await mkdtemp(join(tmpdir(), "lando-compiled-tooling-vars-"));
+    try {
+      await Bun.write(join(root, "tasks.yml"), `tooling:\n  task: "${cmd}"\n`);
+      const entry =
+        'includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n    aliases: [alias]\n    vars:\n      NAME: "{{ app.name }}"\n';
+      await Bun.write(join(root, ".lando.yml"), entry);
+      // When
+      const compiled = await Effect.runPromise(
+        loadLandofileLayers(root, join(root, ".lando.yml"), {
+          ports: makeTestLandofilePorts(join(root, "cache")),
+          stateStore: makeTestLandofileStateStore(),
+          templates: { modules: [] },
+        }),
+      );
+      const result = advance(compiled);
+      // Then
+      const sites = compiled.pendingSites;
+      const paths = ["ns:task", "alias:task"].flatMap((name) => [
+        ...(cmd.includes("{{") ? [["tooling", name, "cmd"]] : []),
+        ["tooling", name, "vars", "NAME"],
+      ]);
+      expect(sites.map((site) => site.path)).toEqual(expect.arrayContaining(paths));
+      expect(sites).toHaveLength(paths.length);
+      expect(sites.find((site) => site.path.at(-1) === "NAME")?.source).toMatchObject({
+        file: join(root, ".lando.yml"),
+        path: ["includes", 0, "vars", "NAME"],
       });
-    expect(Result.isSuccess(result)).toBe(true);
-    if (Result.isSuccess(result))
-      expect(result.success.document).toMatchObject({
-        tooling: {
-          "ns:task": { cmd: cmd === "echo hi" ? cmd : "echo resolved", vars: { NAME: "resolved" } },
-          "alias:task": { cmd: cmd === "echo hi" ? cmd : "echo resolved", vars: { NAME: "resolved" } },
-        },
-      });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+      if (cmd.includes("{{"))
+        expect(sites.find((site) => site.path.at(-1) === "cmd")?.source).toMatchObject({
+          file: join(root, "tasks.yml"),
+          path: ["tooling", "task"],
+        });
+      expect(Result.isSuccess(result)).toBe(true);
+      if (Result.isSuccess(result))
+        expect(result.success.document).toMatchObject({
+          tooling: {
+            "ns:task": { cmd: cmd === "echo hi" ? cmd : "echo resolved", vars: { NAME: "resolved" } },
+            "alias:task": { cmd: cmd === "echo hi" ? cmd : "echo resolved", vars: { NAME: "resolved" } },
+          },
+        });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("uses the same captured environment for mixed-scope sites", async () => {
   const before = process.env.LANE_B_SNAPSHOT;
@@ -279,7 +275,7 @@ test("maps schema-transform destinations from surviving origins rather than equa
         appMount: "{{ app.name }}",
         env_file: "{{ app.name }}",
         healthcheck: { test: ["CMD-SHELL", "echo {{ app.name }}"] },
-        security: { cas: "{{ app.name }}" },
+        tls: { ca: { certs: ["{{ app.name }}"] } },
         configs: ["{{ app.name }}"],
       },
     },
@@ -289,7 +285,7 @@ test("maps schema-transform destinations from surviving origins rather than equa
     ["services", "web", "appMount", "target"],
     ["services", "web", "env_file", 0],
     ["services", "web", "healthcheck", "command"],
-    ["services", "web", "security", "ca", 0],
+    ["services", "web", "tls", "ca", "certs", 0],
     ["services", "web", "configs", 0, "source"],
   ]);
   const result = advance(compiled);

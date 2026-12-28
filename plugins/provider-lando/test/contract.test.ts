@@ -8,6 +8,7 @@ import type {
   EngineHttpResponse,
   PodmanApiClient,
 } from "@lando/container-runtime/engine-api";
+import { installBuildSecretSteps } from "@lando/container-runtime/testing/build-secret-steps";
 import {
   installSupervisedExecFixture,
   profileSnapshotPutResponse,
@@ -18,11 +19,14 @@ import {
   createsUnavailableImage,
   settleContainerWait,
 } from "@lando/container-runtime/testing/park-holder";
+import { installSecretFileArchives } from "@lando/container-runtime/testing/secret-file-archives";
 import {
   type VolumeArchiveSnapshot,
   inspectNamedVolumeBinds,
   makeVolumeArchiveFakeState,
+  volumeArchiveFakeFill,
   volumeArchiveFakeReadsStdin,
+  volumeArchiveFakeRefusesMount,
   volumeArchiveFakeStart,
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
@@ -40,7 +44,11 @@ import {
 import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
 import { IntelMacUnsupportedError } from "../src/host-support.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
-import { makeProviderLayer } from "./support/contract-provider-layer.ts";
+import { makeProviderLayer as makeContractProviderLayer } from "./support/contract-provider-layer.ts";
+import { contractTest } from "./support/contract-timeout.ts";
+
+const makeProviderLayer = (options: Parameters<typeof makeContractProviderLayer>[0]) =>
+  makeContractProviderLayer(options, { isolateRoots: true });
 
 const textEncoder = new TextEncoder();
 
@@ -422,6 +430,8 @@ const makeFakeApi = (
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
+  installBuildSecretSteps(api);
   return { api, calls, reclaimableVolumes };
 };
 
@@ -591,6 +601,7 @@ const makeFakeApiWithHooks = () => {
     },
   };
 
+  installSupervisedExecFixture(api);
   return { api, calls, existing, running, createdVolumes, retentionHooks };
 };
 
@@ -654,6 +665,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
         }
         if (request.path.startsWith("/containers/create?name=")) {
           const name = decodeURIComponent(request.path.slice("/containers/create?name=".length));
+          if (volumeArchiveFakeRefusesMount(volumeArchive, request.body))
+            return { status: 500, body: JSON.stringify({ message: "no such file or directory" }) };
           const createBody = request.body as { Cmd?: ReadonlyArray<string> } | undefined;
           let resolveStdin: (() => void) | undefined;
           const stdinDone = volumeArchiveFakeReadsStdin(createBody?.Cmd ?? [])
@@ -839,6 +852,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
             const stdinBytes =
               request.stdin === undefined ? undefined : await collectAsyncBytes(request.stdin);
+            if (stdinBytes !== undefined)
+              volumeArchiveFakeFill({ state: volumeArchive, create: container?.body, bytes: stdinBytes });
             if (volume !== undefined && stdinBytes !== undefined) {
               if (body?.Cmd?.join(" ") === "sh -c cat > /data/payload") {
                 volumes.set(volume, stdinBytes);
@@ -877,6 +892,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   };
 
   installSupervisedExecFixture(api);
+  installSecretFileArchives(api);
   return { api, calls };
 };
 
@@ -913,9 +929,9 @@ describe("provider-lando RuntimeProvider contract", () => {
     expect(archiveForBindTarget(binds, "/elsewhere/strict.ini")).toBeUndefined();
   });
 
-  test("passes the SDK provider contract suite", async () => {
+  contractTest("passes the SDK provider contract suite", async ({ runContract }) => {
     const fake = makeFakeApi();
-    const provider = await Effect.runPromise(
+    const provider = await runContract(
       RuntimeProvider.pipe(
         Effect.provide(
           makeProviderLayer({
@@ -925,84 +941,99 @@ describe("provider-lando RuntimeProvider contract", () => {
             socketPath: "/tmp/lando-contract-podman.sock",
           }),
         ),
+        Effect.withSpan("construct fake Lando provider"),
       ),
     );
 
-    await Effect.runPromise(runProviderContract(provider));
-    await Effect.runPromise(
+    await runContract(runProviderContract(provider).pipe(Effect.withSpan("SDK provider contract")));
+    await runContract(
       runProviderVolumeCreationContract(
         provider,
         () =>
           fake.calls.filter(
             (call) => call.method === "POST" && /\/containers\/[^/]+\/start$/u.test(call.path),
           ).length,
-      ),
+      ).pipe(Effect.withSpan("volume creation contract")),
     );
     expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => call.path === "/networks/lando-myapp")).toBe(true);
+    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
   });
 
-  test("passes the SDK provider contract on a verified managed Linux socket", async () => {
-    const base = await mkdtemp(join(tmpdir(), "lando-contract-managed-"));
-    try {
-      const storageDir = join(base, "runtime", "storage");
-      await mkdir(storageDir, { recursive: true });
-      const graphRoot = await realpath(storageDir);
-      const fake = makeFakeApi({
-        info: { host: { hostname: "linux-host" }, store: { graphRoot } },
-        reclaimableVolumes: ["contract-reclaim-approved", "contract-reclaim-retained"],
-      });
-      const provider = await Effect.runPromise(
+  contractTest(
+    "passes the SDK provider contract on a verified managed Linux socket",
+    async ({ runContract }) => {
+      const base = await mkdtemp(join(tmpdir(), "lando-contract-managed-"));
+      try {
+        const storageDir = join(base, "runtime", "storage");
+        await mkdir(storageDir, { recursive: true });
+        const graphRoot = await realpath(storageDir);
+        const fake = makeFakeApi({
+          info: { host: { hostname: "linux-host" }, store: { graphRoot } },
+          reclaimableVolumes: ["contract-reclaim-approved", "contract-reclaim-retained"],
+        });
+        const provider = await runContract(
+          RuntimeProvider.pipe(
+            Effect.provide(
+              makeProviderLayer({
+                sanitizeAppliedPlan: stripHostProxyRunLando,
+                platform: "linux",
+                // The contract models a set-up Linux host whatever OS runs the test.
+                providerSocketPath: "/unused/podman.sock",
+                rootlessProbes: {
+                  probe: () => ({
+                    subidConfigured: true,
+                    subidRangeSufficient: true,
+                    subidRangesDisjoint: true,
+                    hasUidmapTools: true,
+                    cgroupsV2Delegated: true,
+                    xdgRuntimeDir: { base: "/unused", privateRuntimeDir: "/unused/lando", rejected: [] },
+                  }),
+                },
+                runtimeStorageDir: storageDir,
+                podmanApi: fake.api,
+              }),
+            ),
+            Effect.withSpan("construct fake Lando provider"),
+          ),
+        );
+        expect(provider.capabilities.privateStorageReclaim).toBe(true);
+        expect(provider.inspectReclaimableStorage).toBeDefined();
+        expect(provider.removeReclaimableStorage).toBeDefined();
+        await runContract(
+          runProviderContract(provider, undefined, { privateStorageReclaim: "verified" }).pipe(
+            Effect.withSpan("verified managed socket contract"),
+          ),
+        );
+        expect([...fake.reclaimableVolumes.keys()]).toEqual(["contract-reclaim-retained"]);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  contractTest(
+    "runs the provider start-retention contract through the managed Podman API",
+    async ({ runContract }) => {
+      const fake = makeFakeApiWithHooks();
+      const provider = await runContract(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               sanitizeAppliedPlan: stripHostProxyRunLando,
               platform: "linux",
-              // The contract models a set-up Linux host whatever OS runs the test.
-              providerSocketPath: "/unused/podman.sock",
-              rootlessProbes: {
-                probe: () => ({
-                  subidConfigured: true,
-                  subidRangeSufficient: true,
-                  subidRangesDisjoint: true,
-                  hasUidmapTools: true,
-                  cgroupsV2Delegated: true,
-                  xdgRuntimeDir: { base: "/unused", privateRuntimeDir: "/unused/lando", rejected: [] },
-                }),
-              },
-              runtimeStorageDir: storageDir,
               podmanApi: fake.api,
             }),
           ),
+          Effect.withSpan("construct fake Lando provider"),
         ),
       );
-      expect(provider.capabilities.privateStorageReclaim).toBe(true);
-      expect(provider.inspectReclaimableStorage).toBeDefined();
-      expect(provider.removeReclaimableStorage).toBeDefined();
-      await Effect.runPromise(
-        runProviderContract(provider, undefined, { privateStorageReclaim: "verified" }),
-      );
-      expect([...fake.reclaimableVolumes.keys()]).toEqual(["contract-reclaim-retained"]);
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  test("runs the provider start-retention contract through the managed Podman API", async () => {
-    const fake = makeFakeApiWithHooks();
-    const provider = await Effect.runPromise(
-      RuntimeProvider.pipe(
-        Effect.provide(
-          makeProviderLayer({
-            sanitizeAppliedPlan: stripHostProxyRunLando,
-            platform: "linux",
-            podmanApi: fake.api,
-          }),
+      await runContract(
+        runProviderStartRetentionContract(provider, fake.retentionHooks).pipe(
+          Effect.withSpan("start-retention contract"),
         ),
-      ),
-    );
-    await Effect.runPromise(runProviderStartRetentionContract(provider, fake.retentionHooks));
-  });
+      );
+    },
+  );
 
   test("lists volumes through the Podman API", async () => {
     const provider = await Effect.runPromise(

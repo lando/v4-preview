@@ -13,7 +13,7 @@ lando start
 lando info
 ```
 
-`--yes` keeps Drupal 11, PHP 8.4, Apache, MariaDB 11.4, Composer 2, type
+`--yes` keeps Drupal 11, PHP 8.5, Apache, MariaDB 11.4, Composer 2, type
 `module`, and machine name `example`. The site's webroot is always `/app/web`.
 Change the machine name with `--answer=project=my_module` so it matches
 `my_module.info.yml`. Use `--answer=type=theme` or `--answer=type=profile` when
@@ -59,10 +59,11 @@ The Drupal version is a major such as `11` or `12`, or a major and minor such
 as `11.4` to stay on one minor release. In `.lando.yml`, quote the version,
 for example `drupal: "12"`.
 
-Drupal 12 needs PHP 8.5 or newer, so pair `--answer=drupal=12` with
-`--answer=php=8.5` or later. With PostgreSQL it also needs
-`--answer=database=postgres:18`. `lando phpunit` doesn't run on Drupal 12 yet.
-Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
+Drupal 12 needs PHP 8.5 or newer, which is the recipe default. Pass
+`--answer=drupal=12`. With PostgreSQL it needs version 18 or newer, so
+it rejects the `postgres:16` and `postgres:17` choices. Init rejects incompatible
+PHP or PostgreSQL answers before writing `.lando.yml`. `lando phpunit` doesn't
+run on Drupal 12 yet. Follow [issue #3596](https://github.com/lando/v4-preview/issues/3596).
 
 This example keeps Drupal 11 on its 11.4 minor:
 
@@ -70,9 +71,9 @@ This example keeps Drupal 11 on its 11.4 minor:
 lando init . --recipe drupal-contrib --name=example --yes \
   --answer=project=example \
   --answer=type=module \
-  --answer=php=8.5 \
+  --answer=php=8.4 \
   --answer=webserver=nginx \
-  --answer=database=postgres:16 \
+  --answer=database=postgres:18 \
   --answer=drupal=11.4
 ```
 
@@ -98,7 +99,7 @@ lando app:config --format=json
 ## 3. init
 
 ```bash
-lando init --recipe drupal-contrib --name=example-theme --yes --answer=project=hello --answer=type=theme --answer=php=8.5 --answer=webserver=nginx --answer=database=postgres:16 --answer=drupal=11.4
+lando init --recipe drupal-contrib --name=example-theme --yes --answer=project=hello --answer=type=theme --answer=php=8.4 --answer=webserver=nginx --answer=database=postgres:18 --answer=drupal=11.4
 ```
 
 ## 4. inspect

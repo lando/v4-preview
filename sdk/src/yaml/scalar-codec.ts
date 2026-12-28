@@ -185,6 +185,7 @@ export const plainYamlScalarProblem = (
   if (/^[@`]/.test(text)) return problem(0, "This leading character is reserved by YAML.");
   if (text.startsWith("%"))
     return problem(0, "YAML reserves this leading character as a directive indicator.");
+  if (text.startsWith("#")) return problem(0, "YAML reads this leading character as a comment.");
   if (/^[|>]/.test(text))
     return problem(0, "YAML reads this as a block scalar indicator, not a plain scalar.");
   if (/^[,\]}]/.test(text)) return problem(0, "YAML reads this leading character as flow punctuation.");

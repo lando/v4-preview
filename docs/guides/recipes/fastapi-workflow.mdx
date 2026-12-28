@@ -85,7 +85,7 @@ For Lando's own diagnostics, put the flag before the task name, as in `lando --d
 | `cache` | `type: redis` |
 | Tooling | `lando uvicorn` and `lando pip` on `web`, plus `lando psql` (from `database`) and `lando redis-cli` (from `cache`) |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. The recipe declares no options. Pass an `--answer` anyway and init fails instead of quietly ignoring it.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. The recipe declares no options. Pass an `--answer` anyway and init fails instead of quietly ignoring it.
 
 ## Init, start, and tear down
 

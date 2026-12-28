@@ -12,7 +12,7 @@ const withTempConfigRoot = async <T>(run: (dir: string) => Promise<T>): Promise<
   const dir = await mkdtemp(join(tmpdir(), "lando-config-service-"));
   const previousRoot = process.env.LANDO_USER_CONF_ROOT;
   const previousDataRoot = process.env.LANDO_USER_DATA_ROOT;
-  const previousOverride = process.env.LANDO_CONFIG__default_provider_id;
+  const previousOverride = process.env.LANDO_CONFIG__default_provider;
   try {
     process.env.LANDO_USER_CONF_ROOT = dir;
     delete process.env.LANDO_USER_DATA_ROOT;
@@ -22,8 +22,8 @@ const withTempConfigRoot = async <T>(run: (dir: string) => Promise<T>): Promise<
     else process.env.LANDO_USER_CONF_ROOT = previousRoot;
     if (previousDataRoot === undefined) delete process.env.LANDO_USER_DATA_ROOT;
     else process.env.LANDO_USER_DATA_ROOT = previousDataRoot;
-    if (previousOverride === undefined) delete process.env.LANDO_CONFIG__default_provider_id;
-    else process.env.LANDO_CONFIG__default_provider_id = previousOverride;
+    if (previousOverride === undefined) delete process.env.LANDO_CONFIG__default_provider;
+    else process.env.LANDO_CONFIG__default_provider = previousOverride;
     await rm(dir, { recursive: true, force: true });
   }
 };
@@ -78,7 +78,7 @@ describe("LandoConfigService.layer", () => {
   test.each([
     "LANDO_CONFIG__ROUTER__HTTP_PORT",
     "LANDO_ROUTER_HTTP_PORT",
-    "LANDO_NETWORK_CA_INJECT_INTO_SERVICES",
+    "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT",
   ])("attributes invalid values to the environment when %s overrides a valid file", async (name) => {
     await withTempConfigRoot(async (dir) => {
       // Given a valid file and an invalid generic or friendly override.
@@ -98,8 +98,8 @@ describe("LandoConfigService.layer", () => {
         expect(result._tag).toBe("Failure");
         if (result._tag !== "Failure") return;
         expect(result.failure.issues?.[0]?.path).toEqual(
-          name === "LANDO_NETWORK_CA_INJECT_INTO_SERVICES"
-            ? ["network", "ca", "injectIntoServices"]
+          name === "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT"
+            ? ["serviceDefaults", "tls", "ca", "inherit"]
             : ["router", "httpPort"],
         );
         expect(result.failure.message).not.toContain("Invalid config file");
@@ -117,7 +117,7 @@ describe("LandoConfigService.layer", () => {
         join(dir, "config.yml"),
         [
           "userDataRoot: /tmp/lando-data",
-          "defaultProviderId: docker",
+          "defaultProvider: docker",
           "telemetry:",
           "  enabled: true",
           "",
@@ -125,12 +125,12 @@ describe("LandoConfigService.layer", () => {
       );
       const config = await loadConfig({
         LANDO_USER_CONF_ROOT: dir,
-        LANDO_CONFIG__default_provider_id: "lando",
+        LANDO_CONFIG__default_provider: "lando",
       });
 
       expect(config.userConfRoot === dir).toBe(true);
       expect(config.userDataRoot === "/tmp/lando-data").toBe(true);
-      expect(config.defaultProviderId === "lando").toBe(true);
+      expect(config.defaultProvider === "lando").toBe(true);
       expect(config.telemetry.enabled).toBe(true);
     });
   });
@@ -138,7 +138,7 @@ describe("LandoConfigService.layer", () => {
   test("reports multiple fields and does not blame an unrelated environment override", async () => {
     await withTempConfigRoot(async (dir) => {
       await writeFile(join(dir, "config.yml"), "router:\n  httpPort: 99999\n  httpsPort: 99999\n");
-      process.env.LANDO_CONFIG__default_provider_id = "docker";
+      process.env.LANDO_CONFIG__default_provider = "docker";
       const result = await Effect.runPromise(
         Effect.result(
           Effect.flatMap(ConfigService, (service) => service.load).pipe(
@@ -160,7 +160,7 @@ describe("LandoConfigService.layer", () => {
   test("mixed file and environment issues retain both repair paths", async () => {
     await withTempConfigRoot(async (dir) => {
       await writeFile(join(dir, "config.yml"), "router:\n  httpPort: 99999\n");
-      process.env.LANDO_CONFIG__default_provider_id = "42";
+      process.env.LANDO_CONFIG__default_provider = "42";
       const result = await Effect.runPromise(
         Effect.result(
           Effect.flatMap(ConfigService, (service) => service.load).pipe(
@@ -171,7 +171,7 @@ describe("LandoConfigService.layer", () => {
       expect(result._tag).toBe("Failure");
       if (result._tag !== "Failure") return;
       expect(result.failure.issues?.length).toBe(2);
-      expect(result.failure.remediation).toContain("environment override for defaultProviderId");
+      expect(result.failure.remediation).toContain("environment override for defaultProvider");
       expect(result.failure.remediation).toContain("lando config edit");
       expect(result.failure.message).toMatch(/\(\S+\/config\.yml and environment override LANDO_\w+\)/);
     });
@@ -179,7 +179,7 @@ describe("LandoConfigService.layer", () => {
 
   test("mixed errors name both sources when the first issue comes from the file", async () => {
     await withTempConfigRoot(async (dir) => {
-      await writeFile(join(dir, "config.yml"), "defaultProviderId: 42\n");
+      await writeFile(join(dir, "config.yml"), "defaultProvider: 42\n");
       const name = "LANDO_ROUTER_HTTP_PORT";
       const previous = process.env[name];
       process.env[name] = "99999";
@@ -193,7 +193,7 @@ describe("LandoConfigService.layer", () => {
         );
         expect(result._tag).toBe("Failure");
         if (result._tag !== "Failure") return;
-        expect(result.failure.issues?.[0]?.path).toEqual(["defaultProviderId"]);
+        expect(result.failure.issues?.[0]?.path).toEqual(["defaultProvider"]);
         expect(result.failure.message).toMatch(/\(\S+\/config\.yml and environment override LANDO_\w+\)/);
         expect(result.failure.remediation).toContain("environment override for router.httpPort");
       } finally {
@@ -218,7 +218,7 @@ describe("LandoConfigService.layer", () => {
         join(dir, "config.yml"),
         [
           "# Lando global config",
-          "defaultProviderId: docker",
+          "defaultProvider: docker",
           "# another comment",
           "telemetry:",
           "  enabled: true",
@@ -228,7 +228,7 @@ describe("LandoConfigService.layer", () => {
 
       const config = await loadConfig({ LANDO_USER_CONF_ROOT: dir });
 
-      expect(config.defaultProviderId).toBe(ProviderId.make("docker"));
+      expect(config.defaultProvider).toBe(ProviderId.make("docker"));
       expect(config.telemetry.enabled).toBe(true);
     });
   });
@@ -251,7 +251,7 @@ describe("LandoConfigService.layer", () => {
         if (failure._tag === "Some") {
           expect(failure.value).toBeInstanceOf(ConfigError);
           expect(failure.value.path).toBe(filePath);
-          expect(failure.value.remediation).toContain("lando config edit");
+          expect(failure.value.remediation).toContain(filePath);
         }
       }
     });
@@ -259,11 +259,11 @@ describe("LandoConfigService.layer", () => {
 
   test("get returns values from the merged config", async () => {
     await withTempConfigRoot(async (dir) => {
-      await writeFile(join(dir, "config.yml"), "defaultProviderId: docker\n");
-      process.env.LANDO_CONFIG__default_provider_id = "lando";
+      await writeFile(join(dir, "config.yml"), "defaultProvider: docker\n");
+      process.env.LANDO_CONFIG__default_provider = "lando";
 
       const value = await Effect.runPromise(
-        Effect.flatMap(ConfigService, (configService) => configService.get("defaultProviderId")).pipe(
+        Effect.flatMap(ConfigService, (configService) => configService.get("defaultProvider")).pipe(
           Effect.provide(LandoConfigService.layer),
         ),
       );

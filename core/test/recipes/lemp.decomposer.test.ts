@@ -3,7 +3,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
-import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { DEFAULT_PHP_VERSION, createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest } from "../_support/bundled-recipe.ts";
 
 const {
@@ -15,7 +15,7 @@ const {
 
 const validInput: RecipeDecomposeInput = {
   producer: lempProducer,
-  options: { php: "8.4" },
+  options: { php: DEFAULT_PHP_VERSION },
   secrets: {},
 };
 const typedOptionFailureInput: RecipeDecomposeInput = { ...validInput, options: { php: 83 } };
@@ -24,17 +24,21 @@ const missingRecipeInput: RecipeDecomposeInput = {
   producer: { ...lempProducer, recipeId: "missing" },
 };
 const decomposer = lempDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const authoring = {
-  runtime: 4,
+  lando: "^4",
   primary: "appserver",
   services: {
     web: {
       type: "nginx",
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     },
     appserver: {
       type: "php:{{ recipe.php }}",
@@ -73,7 +77,7 @@ describe("lemp decomposition", () => {
       type: "nginx",
       backend: "appserver",
       webroot: ".",
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
     });
     expect(fragment.services?.web).not.toHaveProperty("uploadDirs");
     expect(fragment.services?.appserver).toMatchObject({ via: "fpm", webroot: "." });
@@ -134,8 +138,8 @@ describe("lemp decomposition", () => {
     expect(manifest.snapshot?.optionTypes).toEqual({
       php: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
     });
-    expect(manifest.snapshot?.defaults).toEqual({ php: "8.4" });
-    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
+    expect(manifest.snapshot?.defaults).toEqual({ php: DEFAULT_PHP_VERSION });
+    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe(DEFAULT_PHP_VERSION);
   });
 
   test("publishes a self-consistent migratable snapshot", async () => {

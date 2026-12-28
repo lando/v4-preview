@@ -8,7 +8,7 @@ describe("composed template steps", () => {
   test("file sets accept an omitted or explicit directory and common metadata", () => {
     const decode = Schema.decodeUnknownSync(ComposedTemplateFileStep);
     expect(decode({ files: {} }, strict)).toEqual({ files: {} });
-    const value = { id: "extras", when: "answers.extra", group: "project", files: { directory: "extras" } };
+    const value = { id: "extras", when: "answers.extra", files: { directory: "extras" } };
     expect(decode(value, strict)).toEqual(value);
     expect(Schema.encodeSync(ComposedTemplateFileStep)(value)).toEqual(value);
   });
@@ -17,7 +17,6 @@ describe("composed template steps", () => {
     const value = {
       id: "welcome",
       when: "answers.verbose",
-      group: "project",
       message: "Welcome {{ answers.name }}",
     };
     expect(Schema.decodeUnknownSync(ComposedTemplateMessageStep)(value, strict)).toEqual(value);
@@ -30,6 +29,7 @@ describe("composed template steps", () => {
     { files: { directory: "" } },
     { files: { extra: "value" } },
     { files: {}, extra: "value" },
+    { files: {}, group: "project" },
     { files: {}, message: "Hello" },
     { files: {}, before: "base" },
   ])("rejects malformed file declarations: %j", (value) => {
@@ -41,7 +41,7 @@ describe("composed template steps", () => {
     { message: 4 },
     { message: "Hello", extra: "value" },
     { message: "Hello", files: {} },
-    { message: "Hello", group: 4 },
+    { message: "Hello", group: "project" },
     { message: "Hello", after: "base" },
   ])("rejects malformed message declarations: %j", (value) => {
     expect(Result.isFailure(Schema.decodeUnknownResult(ComposedTemplateMessageStep)(value, strict))).toBe(

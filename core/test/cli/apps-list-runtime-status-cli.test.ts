@@ -308,6 +308,70 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "source CLI warns once per provider it cannot observe, with the reason, and still lists its apps",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-list-cli-unobserved-"));
+    const paths = makeLandoPaths({
+      userDataRoot: join(root, "data"),
+      userCacheRoot: join(root, "cache"),
+      userConfRoot: join(root, "conf"),
+    });
+    const server = createServer((_request, response) => {
+      response.statusCode = 500;
+      response.end(JSON.stringify({ message: "engine is broken" }));
+    });
+    try {
+      const dir = appliedPlansDirectory(paths.roots.userDataRoot);
+      await mkdir(dir, { recursive: true });
+      await mkdir(dirname(paths.providerSocketPath), { recursive: true });
+      for (const id of ["first", "second"])
+        await writeFile(join(dir, `${id}.json`), JSON.stringify(makeAppliedPlanEnvelope(id, root)));
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(paths.providerSocketPath, resolve);
+      });
+      const env = {
+        ...process.env,
+        LANDO_USER_DATA_ROOT: paths.roots.userDataRoot,
+        LANDO_USER_CACHE_ROOT: paths.roots.userCacheRoot,
+        LANDO_USER_CONF_ROOT: paths.roots.userConfRoot,
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
+        DOCKER_HOST: `unix://${paths.providerSocketPath}`,
+        XDG_RUNTIME_DIR: root,
+      };
+
+      const json = await runSourceAppsList(["list", "--format=json"], env, root);
+      expect(json.exitCode).toBe(0);
+      const envelope = Schema.decodeUnknownSync(
+        Schema.fromJsonString(
+          Schema.Struct({ result: AppsListResultSchema, warnings: Schema.Array(CommandWarning) }),
+        ),
+      )(json.stdout);
+      expect(envelope.result.apps.map(({ appId, status }) => ({ appId, status }))).toEqual([
+        { appId: "first", status: "unknown" },
+        { appId: "second", status: "unknown" },
+      ]);
+      expect(envelope.warnings).toEqual([
+        {
+          code: "LANDO_PROVIDER_NOT_OBSERVED",
+          message: expect.stringMatching(/^Provider lando: .*HTTP 500/u),
+          remediation: expect.stringContaining("lando doctor"),
+          context: { providerId: "lando" },
+        },
+      ]);
+
+      const text = await runSourceAppsList(["list"], env, root);
+      expect(text.exitCode).toBe(0);
+      expect(`${text.stdout}${text.stderr}`.match(/Provider lando: .*HTTP 500/gu)).toHaveLength(1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
   "source CLI silently ignores missing ownership receipts and warns when the inventory becomes unreadable",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "lando-list-cli-pre-upgrade-"));

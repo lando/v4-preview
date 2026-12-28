@@ -62,12 +62,12 @@ test("global Mailpit preserves its expression in dist and replans it after a dom
     );
     if (!initial.materialized) throw new Error("Global app was not materialized");
     expect(initial.landofile.document.services?.[mail]?.routes).toEqual([
-      { hostname: "mailpit.{{ proxy.defaultDomain }}", endpoint: 8025 },
+      { hostname: "mailpit.{{ router.defaultDomain }}", endpoint: 8025 },
     ]);
     expect(initial.plan.routes.map((route) => route.hostname)).toEqual(["mailpit.lndo.site"]);
     config = Schema.decodeUnknownSync(GlobalConfig)({
       userDataRoot: root,
-      proxy: { defaultDomain: "custom.test" },
+      router: { defaultDomain: "custom.test" },
     });
 
     // When: the unchanged dist file is planned and published with the new global domain.

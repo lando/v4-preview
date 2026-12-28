@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 
-import { AbsolutePath } from "../schema/primitives.ts";
 import { ValidationIssue } from "../schema/validation-issue.ts";
 import { FetchFailureReason } from "./fetch-failure-reason.ts";
 
@@ -82,9 +81,4 @@ export class TemplateRequirementError extends Schema.TaggedError<TemplateRequire
     remediation: Remediation,
     cause: Schema.optionalKey(Schema.Unknown),
   },
-) {}
-
-export class TemplateRunStateError extends Schema.TaggedError<TemplateRunStateError>()(
-  "TemplateRunStateError",
-  { destination: AbsolutePath, message: Schema.String, remediation: Remediation },
 ) {}

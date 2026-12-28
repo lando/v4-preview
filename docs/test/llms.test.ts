@@ -69,7 +69,7 @@ describe("llms serializer", () => {
       '    <Step name="s">',
       '      <Variable name="app" value="my-app" display="demo" />',
       '      <Run command="lando start {{app}}" />',
-      '      <Verify command="lando info" expect="ok" />',
+      '      <Verify command="lando info" expect={{ stdout: "ok" }} />',
       '      <Inline code="echo hi" lang="sh" justification="Illustrative command" />',
       "      <Cleanup />",
       "    </Step>",
@@ -90,7 +90,7 @@ describe("llms serializer", () => {
     expect(out).toContain("`demo`");
     expect(out).toContain("```sh\nlando start demo\n```");
     expect(out).toContain("```ts\nconst y = 1;\n```");
-    expect(out).toContain('expect: command `lando info` `expect="ok"`');
+    expect(out).toContain('expect: command `lando info` `expect={"stdout":"ok"}`');
     expect(out).toContain("```sh\necho hi\n```");
     expect(out.match(/expect:/g)).toHaveLength(1);
     expect(out).not.toContain("secret-");
@@ -219,13 +219,13 @@ tabs: [one, two]
 <Guide>
 <Scenario id="a"><Tabs>
 <Tab name="one"><Step name="one"><Variable name="app" value="runtime-one" display="public-one" /><Run command="echo {{app}}" /></Step></Tab>
-<Tab name="two"><Step name="two"><Variable name="app" value="runtime-two" display="public-two" /><Verify command="echo {{app}}" expect="{{app}}" /></Step></Tab>
+<Tab name="two"><Step name="two"><Variable name="app" value="runtime-two" display="public-two" /><Verify command="echo {{app}}" expect={{ stdout: "{{app}}" }} /></Step></Tab>
 </Tabs></Scenario>
 <Scenario id="b"><Step name="other"><Variable name="app" value="runtime-b" display="public-b" /><Run command="echo {{app}}" /></Step></Scenario>
 </Guide>`;
     const out = serializeDocsPage(source, { file: "/x/v.mdx" });
     expect(out).toContain("echo public-one");
-    expect(out).toContain('expect: command `echo public-two` `expect="{{app}}"`');
+    expect(out).toContain('expect: command `echo public-two` `expect={"stdout":"{{app}}"}`');
     expect(out).toContain("echo public-b");
     expect(out).not.toContain("runtime-");
     expect(out).not.toContain("echo {{app}}");

@@ -174,7 +174,7 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   if (token === undefined) return { _tag: "not-tooling" } as const;
   if (builtInCommandEntries.some((entry) => entry.id === token)) return { _tag: "not-tooling" } as const;
   // Flags are never tooling tokens; bail before app-root/cache so enabled:false
-  // and disabled lists cannot capture --help/-h/--version/-V/-v.
+  // and `excludes` lists cannot capture --help/-h/--version/-V/-v.
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
   // A reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`) and a fixed alias (`start`
   // for `app:start`) are their built-in's under every alias policy, so they route before any app

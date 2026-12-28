@@ -67,7 +67,11 @@ test.skipIf(socket === undefined)(
                 HostConfig: { NetworkMode: "none" },
               },
             }).pipe(Effect.tap((response) => Effect.sync(() => expect(response.status).toBe(201)))),
-            () => request(buildContainerRemoveRequest(name)).pipe(Effect.orDie, Effect.asVoid),
+            () =>
+              request(buildContainerRemoveRequest(name)).pipe(
+                Effect.map((response) => expect([200, 204, 404]).toContain(response.status)),
+                Effect.orDie,
+              ),
           );
           const started = yield* request({ method: "POST", path: `/containers/${name}/start` });
           expect(started.status).toBe(204);

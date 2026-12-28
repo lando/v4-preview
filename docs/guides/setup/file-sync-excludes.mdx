@@ -122,7 +122,9 @@ If you replace an app-mount overlay with a different data volume at the same pat
 
 With `--format=json`, look for `LANDO_DATA_VOLUME_NOT_CARRIED` in `warnings`. Its `context` identifies the `service`, the `target` path, and the old volume as `store`.
 
-An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file remains visible through an ordinary bind. Every accelerated file-sync session leaves it out, along with every other path mounted beneath the app mount, including nested binds, because the engine receives the derived exclusion patterns.
+An overlay can only cover a directory. When an excluded path is a file on the host, Lando skips the overlay and the file remains visible through an ordinary bind. Every accelerated file-sync session leaves it out. The session also leaves out every other path mounted beneath the app mount, including nested binds.
+
+The two kinds of path match at different depths. An excluded name such as `node_modules`, like the default `.git`, stays out of sync in every folder. A mounted path stays out only where it is mounted: with a volume at `/app/data`, the host's `data/` folder doesn't sync, but `src/data/` does.
 
 Overlays and sync exclusions are two different things. Overlays decide what the container sees at each directory. Exclusion patterns decide what the engine copies. Every eligible accelerated engine must support exclusion patterns and `two-way-safe` synchronization; Lando does not substitute overlays for transport filtering. If automatic selection finds no compatible engine, it uses ordinary binds with directory overlays instead. Those binds do not hide excluded files or `.git`. An explicitly named incompatible engine fails selection rather than weakening exclusions.
 
@@ -140,7 +142,18 @@ With `--format=json`, the warning is in `warnings` with code `LANDO_VOLUME_REPLA
 
 Accelerated app mounts exclude `.git` from sync by default. On ordinary bind mounts, whether from a provider that needs no acceleration, an opt-out, or no compatible engine, Lando does not hide `.git`, so the container sees the directory. `git status`, `git log`, and anything that shells out to git work at `/app` there. If you need `.git` with Mutagen, `includes: [.git]` turns the exclusion off; synchronizing a large repository can be slow.
 
-In a `git worktree`, `.git` is a one-line file that points at the main checkout's `.git` directory. On Linux, Lando mounts that directory into the container at the same path, so git works in the worktree too. Inside the container, `git worktree list` shows the worktree as `prunable` because the container can't see the worktree folder at its host path, and a plain `git worktree prune` there drops the worktree's entry. Prune from the host. `git gc` is safe: it only prunes worktrees idle for months. A checkout that is itself a git submodule is different: its git config pins the working tree to the host path, so git stays a host-side tool there.
+Git works as whichever user runs it, including root. Git normally refuses a repository that belongs to someone else, so Lando tells it, through `GIT_CONFIG_*` variables in the container, that the app mount is safe. Any `GIT_CONFIG_*` settings of your own in `environment` or `env_file` still apply. Lando trusts only the app mount, not other repositories in the container.
+
+Git works in a `git worktree` too. There, `.git` is a one-line file that points at the main checkout's `.git` directory, so Lando mounts that directory into the container as well and leaves the worktree's own `.git` file as it is. It does this only when the main checkout lists your app folder as one of its worktrees, which `git worktree add` takes care of. On Windows the mounted directory appears under a `/mnt/<drive>` path, such as `/mnt/c/Users/you/shop/.git`, which is what `git rev-parse --git-common-dir` prints in the container. With Mutagen, `includes: [.git]` works in a worktree as well: the `.git` directory is mounted rather than synced, so its size doesn't matter.
+
+A few things behave differently inside the container:
+
+- `git worktree list` marks the worktree as `prunable`, because the container can't see its host path. Don't run `git worktree prune` there: it drops the worktree's entry. Prune from the host. `git gc` is safe, since it only prunes worktrees idle for months.
+- A worktree you added with `--relative-paths` needs Git 2.48 or newer in the container, and so does its main checkout. Older versions stop with `unknown repository extension found: relativeworktrees`.
+- Git versions older than 2.38 can ignore the setting that makes the app mount safe, and stop with `detected dubious ownership in repository`.
+- If you moved the worktree's folder without `git worktree move`, git fails in the container and `lando start` warns, naming the repository. If it's the right one, run `git worktree repair` in the folder on the host, then `lando start` again.
+- In a checkout that is itself a Git submodule, run git on the host. Its Git config names a working tree the container doesn't have. Do the same in a worktree of a submodule, because Lando doesn't mount a repository that sits inside another one.
+- A checkout made with `git init --separate-git-dir` or `git clone --separate-git-dir` needs its Git directory mounted at the same path. On Linux and macOS, add `mounts: ["/home/you/git/shop.git:/home/you/git/shop.git"]` to the service. Lando asks you to approve it, because the directory is outside your app.
 
 ## Verify
 
@@ -297,6 +310,21 @@ Lint the excludes before you start. The check reads the Landofile. It does not b
     <Step name="write-shadows">
       <Run command="lando exec app -- sh -c 'echo ok > /var/cache/written.txt && echo ok > /var/custom/written.txt'" />
       <Verify command="lando exec app -- sh -c 'cat /var/cache/written.txt && cat /var/custom/written.txt'" expect={{ stdout: "ok\nok\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+  <Scenario id="git-any-user" layer="e2e" platforms={["linux"]} tags={["@smoke"]} timeout={300000} render={false} reason="Git works at the app mount as root and as a user who does not own the files">
+    <Step name="start">
+      <UseFixture name="git-any-user" />
+      <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+      <Run command="lando exec app -- git init --quiet --initial-branch=main /app" />
+    </Step>
+    <Step name="run-git-as-each-user">
+      <Verify command="lando exec app --user 0 -- git -C /app branch --show-current" expect={{ stdout: "main\n" }} />
+      <Verify command="lando exec app --user 1000 -- git -C /app branch --show-current" expect={{ stdout: "main\n" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />

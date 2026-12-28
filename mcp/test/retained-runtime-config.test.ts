@@ -11,7 +11,7 @@ import { serverLayer, startServer } from "./server";
 test("retained MCP runtime keeps its startup global config until restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-mcp-config-"));
   const configFile = join(root, "config.yml");
-  const writeConfig = (domain: string) => writeFile(configFile, `proxy:\n  defaultDomain: ${domain}\n`);
+  const writeConfig = (domain: string) => writeFile(configFile, `router:\n  defaultDomain: ${domain}\n`);
   const configLayer = ConfigLayer.layerWith({
     env: {},
     sources: { user: true, env: false },
@@ -29,7 +29,7 @@ test("retained MCP runtime keeps its startup global config until restart", async
       resultSchema: Schema.Unknown,
       run: () =>
         Effect.flatMap(ConfigService, (config) =>
-          Effect.map(config.get("proxy"), (proxy) => proxy?.defaultDomain),
+          Effect.map(config.get("router"), (router) => router?.defaultDomain),
         ),
     },
   };

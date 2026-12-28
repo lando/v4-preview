@@ -9,12 +9,8 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Stream } from "effect";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
-import { ProjectApprovalWrites } from "../../src/project-approval/authorize.ts";
-import {
-  admitProjectExposures,
-  projectExposureApprovalLayer,
-  rememberProjectExposure,
-} from "../../src/project-approval/exposure.ts";
+import { projectApprovalLayer } from "../../src/project-approval/authorize.ts";
+import { admitProjectExposures, rememberProjectExposure } from "../../src/project-approval/exposure.ts";
 import { planWith } from "../services/build-app-runner-test-support.ts";
 
 test.each(["host", "user"])("readiness dispatch honors %s execution", async (mode) => {
@@ -68,11 +64,9 @@ services:
     },
   };
   // When
-  const writes: string[] = [];
   const wait = (target: typeof plan, explicitRoot?: string) =>
     waitForServiceReadiness({ provider, plan: target, services: [web] }).pipe(
-      Effect.provide(projectExposureApprovalLayer(explicitRoot)),
-      Effect.provideService(ProjectApprovalWrites, ({ scope }) => writes.push(scope)),
+      Effect.provide(projectApprovalLayer(explicitRoot)),
       Effect.provideService(StateStore, store),
       Effect.provideService(
         ProcessRunner,
@@ -90,7 +84,9 @@ services:
   if (mode === "host") {
     expect((await Effect.runPromise(Effect.flip(wait(plan))))._tag).toBe("HostApprovalRequiredError");
     expect(calls).toEqual([]);
-    await Effect.runPromise(admitProjectExposures(landofile).pipe(Effect.provideService(StateStore, store)));
+    await Effect.runPromise(
+      admitProjectExposures({ landofile }).pipe(Effect.provideService(StateStore, store)),
+    );
     const service = plan.services[web];
     if (service === undefined) throw new Error("Missing readiness test service");
     const changed = {
@@ -119,7 +115,6 @@ services:
       ],
     });
     expect(calls).toEqual([]);
-    expect(writes).toEqual([]);
     await Bun.write(file, authoredHost);
     const { readiness, ...withoutReadiness } = service;
     const fallback = {

@@ -1,15 +1,12 @@
-import type {
-  ObserveProjectApprovalWrite,
-  ProjectApprovalRootPin,
-} from "@lando/engine/project-approval/authorize";
-import type { BatchPhase } from "@lando/managed-file/batch";
+import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "@lando/engine/project-approval/authorize";
+import type { PendingApprovals } from "@lando/engine/project-approval/store";
 import type { ColdConfigSnapshot } from "@lando/paths";
 import type { RendererIO } from "@lando/renderer/io";
 import { createStdioRendererIO } from "@lando/renderer/io";
 import type { LandoEvent, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Context, type Layer } from "effect";
 
-export type AuthoringPhase = "kit-payload" | "kit-materialization" | "kit-readback" | BatchPhase;
+export type AuthoringPhase = "kit-payload" | "kit-materialization";
 
 export type AuthoringEvidence =
   | { readonly phase: AuthoringPhase; readonly kind: "start" }
@@ -19,17 +16,19 @@ export type AuthoringEvidence =
       readonly kind: "payload";
       readonly payload: "files" | "archive";
       readonly count: number;
-    }
-  | { readonly phase: "kit-readback"; readonly kind: "count"; readonly count: number };
+    };
 
 /** Host-owned resources for one CLI invocation. */
 export interface CliInvocationContext {
   readonly coldConfig?: ColdConfigSnapshot;
   readonly cwd: string;
   readonly explicitlyTrustedProjectRoot?: string;
+  /** `--trust-project` approves the scratch app this command starts, and saves nothing. */
+  readonly trustScratch?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
-  readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
-  readonly reserveProjectApprovalPrompt?: () => boolean;
+  /** Holds approvals in memory until routing knows which command they are for. */
+  readonly heldProjectApprovals?: PendingApprovals;
+  readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly io: RendererIO;
   readonly setExitCode: (code: number) => void;

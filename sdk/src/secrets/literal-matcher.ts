@@ -18,14 +18,39 @@ export const isRedactionTokenBoundaryUnit = (unit: number | undefined): boolean 
     unit === 47
   );
 
+/** Most nodes have one child, which is kept inline: a map for every unit of a long value costs far more. */
 type Node = {
-  readonly children: Map<number, Node>;
-  terminal?: RedactionMatch;
+  unit: number;
+  child: Node | undefined;
+  children: Map<number, Node> | undefined;
+  terminal: RedactionMatch | undefined;
   substringBelow: boolean;
   wholeTokenBelow: boolean;
 };
 
-const makeNode = (): Node => ({ children: new Map(), substringBelow: false, wholeTokenBelow: false });
+const makeNode = (): Node => ({
+  unit: -1,
+  child: undefined,
+  children: undefined,
+  terminal: undefined,
+  substringBelow: false,
+  wholeTokenBelow: false,
+});
+
+const childOf = (node: Node, unit: number): Node | undefined =>
+  node.unit === unit ? node.child : node.children?.get(unit);
+
+const addChild = (node: Node, unit: number): Node => {
+  const child = makeNode();
+  if (node.child === undefined) {
+    node.unit = unit;
+    node.child = child;
+  } else {
+    node.children ??= new Map();
+    node.children.set(unit, child);
+  }
+  return child;
+};
 
 /** Strings are indexed by UTF-16 code unit, never by Unicode code point. */
 export function* stringUnits(value: string): Iterable<number> {
@@ -47,19 +72,15 @@ export class LiteralMatcher {
         for (const unit of value) {
           if (mode === "substring") node.substringBelow = true;
           else node.wholeTokenBelow = true;
-          let next = node.children.get(unit);
-          if (next === undefined) {
-            next = makeNode();
-            node.children.set(unit, next);
-          }
-          node = next;
+          node = childOf(node, unit) ?? addChild(node, unit);
         }
         if (node !== this.#root) node.terminal = mode;
       }
     }
     // Native candidate search skips runs that cannot start any value, without
     // allocating or byte-counting no-match string input.
-    const units = [...this.#root.children.keys()].map((unit) => `\\u${unit.toString(16).padStart(4, "0")}`);
+    const starts = this.empty ? [] : [this.#root.unit, ...(this.#root.children?.keys() ?? [])];
+    const units = starts.map((unit) => `\\u${unit.toString(16).padStart(4, "0")}`);
     this.#starts = new RegExp(units.length === 0 ? "(?!)" : `[${units.join("")}]`, "g");
   }
 
@@ -69,12 +90,12 @@ export class LiteralMatcher {
   }
 
   get empty(): boolean {
-    return this.#root.children.size === 0;
+    return this.#root.child === undefined;
   }
 
   /** Cheap pre-check so scans skip units that cannot begin any value. */
   canStart(unit: number | undefined): boolean {
-    return unit !== undefined && this.#root.children.has(unit);
+    return unit !== undefined && childOf(this.#root, unit) !== undefined;
   }
 
   matchAt(
@@ -107,7 +128,7 @@ export class LiteralMatcher {
         return { end: cursor, partial: false };
       }
       const unit = typeof input === "string" ? input.charCodeAt(cursor) : input[cursor];
-      const next = unit === undefined ? undefined : node.children.get(unit);
+      const next = unit === undefined ? undefined : childOf(node, unit);
       if (next === undefined) return { end, partial: false };
       node = next;
       cursor += 1;

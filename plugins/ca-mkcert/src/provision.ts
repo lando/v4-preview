@@ -5,7 +5,7 @@
  * `ToolManifest` (`mkcert-versions.json`). Upstream publishes plain,
  * unarchived binaries, so every artifact entry omits `archive`/`member` and the
  * downloaded bytes are the executable itself. Verified bytes come from
- * `Downloader` (and therefore honor `network.ca` / `network.proxy` through
+ * `Downloader` (and therefore honor `tls.ca` / `outboundProxy` through
  * `HttpClient`); placement, containment, and the version marker come from the
  * shared tool-provisioning helper.
  */

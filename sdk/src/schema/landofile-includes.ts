@@ -2,41 +2,12 @@ import { Schema } from "effect";
 import { ToolingVarLiteral } from "./primitives.ts";
 
 const INCLUDE_WHEN_DESCRIPTION =
-  "Boolean or whole-value {{ ... }} expression over recipe and env, checked at Landofile load time. False skips the include before acquisition; includes update and verify ignore this condition.";
+  "Boolean or whole-value {{ ... }} expression over recipe and env, checked at Landofile load time. False skips the include before acquisition, and for kind: tooling also turns off the entry with the same namespace and source from a lower Landofile layer; includes update and verify ignore this condition.";
 
 const IncludeWhen = Schema.Union([
   Schema.Boolean.annotate({ description: INCLUDE_WHEN_DESCRIPTION }),
   Schema.String.annotate({ description: INCLUDE_WHEN_DESCRIPTION }),
 ]).annotate({ description: INCLUDE_WHEN_DESCRIPTION });
-
-export const ToolingIncludeShape = Schema.Struct({
-  file: Schema.String.annotate({
-    description:
-      "Path to the tooling fragment, resolved relative to the file that declares the include and contained under the app root.",
-  }),
-  when: Schema.optionalKey(IncludeWhen).annotateKey({ description: INCLUDE_WHEN_DESCRIPTION }),
-  optional: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "When true, a missing fragment file is skipped instead of failing the load.",
-  }),
-  flatten: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "When true, included task names register unprefixed instead of under the include namespace.",
-  }),
-  internal: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "When true, every task contributed by this include is registered hidden.",
-  }),
-  aliases: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Additional namespaces the included tasks also register under.",
-  }),
-  excludes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
-    description: "Fragment task names dropped before flattening or namespace registration.",
-  }),
-  vars: Schema.optionalKey(Schema.Record(Schema.String, ToolingVarLiteral)).annotate({
-    description: "Literal vars applied to every included task unless the task defines its own value.",
-  }),
-}).annotate({
-  description: "External tooling fragment included into a Landofile.",
-});
-export type ToolingIncludeShape = typeof ToolingIncludeShape.Type;
 
 export const IncludeEntry = Schema.Union([
   Schema.String,
@@ -47,7 +18,7 @@ export const IncludeEntry = Schema.Union([
     when: Schema.optionalKey(IncludeWhen).annotateKey({ description: INCLUDE_WHEN_DESCRIPTION }),
     kind: Schema.optionalKey(Schema.Literals(["landofile", "compose", "tooling"])).annotate({
       description:
-        'The fragment content semantics: "landofile" is a Landofile fragment; "compose" is a Compose fragment routed through the same parser, rejection, and decode path; "tooling" is a tooling fragment carrying only tooling: and toolingIncludes:. This is not source transport.',
+        'The fragment content semantics: "landofile" is a Landofile fragment; "compose" is a Compose fragment routed through the same parser, rejection, and decode path; "tooling" is a tooling fragment carrying only tooling: and nested kind: tooling includes:. This is not source transport.',
     }),
     path: Schema.optionalKey(Schema.String).annotateKey({
       description: "Path to the fragment within the acquired remote source.",

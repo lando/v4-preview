@@ -25,20 +25,25 @@ export const normalizeEnvironmentSites = (input: EnvironmentOverlay) =>
     // One canonical environment diagnostic per list; only the invalid entries stop later
     // load work, so valid siblings still report their own independent failures.
     const canonical = environment && canonicalEnvironmentError(input, value, path, origins.source.file);
+    const field = environment ? "environment" : path[2] === "labels" ? "labels" : "build.args";
+    const message =
+      field === "labels"
+        ? "Use a label name or a nonreserved KEY=value entry."
+        : `Each ${field} list entry must use KEY=value with a nonempty, nonreserved name.`;
     for (const index of invalid) {
       const origin = origins.children.get(index) ?? origins;
       const error =
         canonical ||
         new LandofileValidationError({
           file: origin.source.file,
-          message: "Environment list entries require a nonreserved KEY=value.",
+          message,
           issues: [
             {
               ...assignmentLocation(input, [...path, index]),
-              message: "Expected a nonreserved KEY=value.",
+              message,
             },
           ],
-          remediation: "Use KEY=value entries or an environment mapping.",
+          remediation: `Use KEY=value entries or a mapping for ${field}.`,
         });
       if (input.recorder === undefined) throw error;
       if (input.recorder.failures.includes(error)) input.recorder.block(origin.source);

@@ -51,7 +51,6 @@ test("reports an array-position expression failure with a numeric path segment a
       join(root, ".lando.yml"),
       [
         "name: expression-lint",
-        "runtime: 4",
         "services:",
         "  database:",
         "    type: mariadb",
@@ -100,7 +99,6 @@ test("reports a deferred expression failure as a lint violation", async () => {
       join(root, ".lando.yml"),
       [
         "name: expression-lint",
-        "runtime: 4",
         "services:",
         "  database:",
         "    type: mariadb",

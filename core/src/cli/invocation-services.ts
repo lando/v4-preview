@@ -22,10 +22,10 @@ export const withInvocationServices = <A, E, R>(
     readonly command: string | undefined;
     readonly context: CliInvocationContext | undefined;
     readonly realIO: RendererIO;
-    readonly sourceEnv: Readonly<Record<string, string | undefined>>;
+    readonly hostEnv: Readonly<Record<string, string | undefined>>;
   },
 ) => {
-  const { command, context, realIO, sourceEnv } = invocation;
+  const { command, context, realIO, hostEnv } = invocation;
   const withHost =
     context === undefined
       ? program
@@ -39,8 +39,8 @@ export const withInvocationServices = <A, E, R>(
           }),
         );
   return withHost.pipe(
-    Effect.provideService(HostEnvironment, context?.env ?? sourceEnv),
-    Effect.provideService(RendererHost, { io: realIO, env: sourceEnv }),
+    Effect.provideService(HostEnvironment, context?.env ?? hostEnv),
+    Effect.provideService(RendererHost, { io: realIO, env: hostEnv }),
     Effect.provideService(LockHolder, command === undefined ? {} : { command: holderCommandLabel(command) }),
     Effect.provideService(DeprecationRecorder, makeDeprecationRecorder()),
   );

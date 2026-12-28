@@ -27,6 +27,7 @@ import {
   unionValueMessage,
 } from "./validation-union.ts";
 
+export { renamedConfigKey } from "./renamed-keys.ts";
 export {
   ConfigSelectorSegment,
   formatValidationIssueLine,
@@ -46,8 +47,8 @@ export const validationIssue = (
 export interface SchemaValidationIssueOptions {
   readonly fallback?: string;
   readonly extraAllowedKeys?: (path: ValidationIssuePath) => readonly string[];
-  /** Disable Landofile-only rename guidance for other document formats. */
-  readonly landofileKeyRenames?: boolean;
+  /** Whose renamed keys to name the replacement for; `landofile` by default. */
+  readonly renamedKeys?: "landofile" | "config" | "none";
   /** The decoded input, used for union selection and JSON-kind classification. */
   readonly input?: unknown;
 }
@@ -85,6 +86,25 @@ const distinctLeaves = (leaves: ReadonlyArray<ProjectedLeaf>): ReadonlyArray<Pro
   });
 };
 
+/**
+ * A key every union member rejects is wrong whichever member the author meant, so only what all members
+ * agree on is worth reporting. Otherwise each member would also list the keys it alone misses or refuses.
+ */
+const sharedUnionLeaves = (
+  members: ReadonlyArray<ReadonlyArray<ProjectedLeaf>>,
+): ReadonlyArray<ProjectedLeaf> => {
+  const key = (leaf: ProjectedLeaf) => JSON.stringify([leaf._tag, leaf.path.map(String)]);
+  const all = members.flat();
+  const [first = [], ...rest] = members.map((leaves) => new Set(leaves.map(key)));
+  const shared = new Set([...first].filter((leaf) => rest.every((member) => member.has(leaf))));
+  return rest.length > 0 && all.some((leaf) => leaf._tag === "Unexpected" && shared.has(key(leaf)))
+    ? [...shared].flatMap((id) => {
+        const same = all.filter((leaf) => key(leaf) === id);
+        return same.find(({ suggestion }) => suggestion !== undefined) ?? same[0] ?? [];
+      })
+    : all;
+};
+
 /** The identity and remediation of the cause an expression slot attached, if any. */
 const expressionCauseFields = (issue: SchemaIssue.Issue): Pick<ProjectedLeaf, "cause" | "suggestion"> => {
   if (issue._tag !== "InvalidValue") return {};
@@ -108,7 +128,9 @@ const schemaIssueLeavesInner = (
   );
   const classification = kind === undefined ? {} : { kind };
   const unionLeaves = (children: readonly SchemaIssue.Issue[], candidateKind = kind) =>
-    distinctLeaves(selectByKeyPresence(children, valueAt(options?.input, path)).flatMap(walk)).map((leaf) => {
+    distinctLeaves(
+      sharedUnionLeaves(selectByKeyPresence(children, valueAt(options?.input, path)).map(walk)),
+    ).map((leaf) => {
       if (leaf.path.length !== path.length) return leaf;
       const { kind: _kind, ...rest } = leaf;
       return { ...rest, ...(candidateKind === undefined ? {} : { kind: candidateKind }) };
@@ -243,9 +265,9 @@ export const schemaIssueLeaves = (
 ): ReadonlyArray<SchemaIssueLeaf> =>
   distinctLeaves(
     schemaIssueLeavesInner(issue, path, options).map((leaf) =>
-      options?.landofileKeyRenames === false
+      options?.renamedKeys === "none"
         ? leaf
-        : applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path)),
+        : applyRenamedConfigKey(leaf, valueAt(options?.input, leaf.path), options?.renamedKeys),
     ),
   ).map(({ cause: _cause, ...leaf }) => leaf);
 

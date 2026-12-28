@@ -19,9 +19,14 @@ import { PlanfulVolumeCoverage } from "../src/teardown-volumes.ts";
 import { volumeCreationLabels } from "../src/volume-creation.ts";
 
 test.each([
-  { status: 409, reason: "in use" },
-  { status: 500, reason: "shared cache could not be safely removed" },
-])("shared cache DELETE $status does not block app cleanup", async ({ status, reason }) => {
+  { creator: "test", status: 409, reason: "in use" },
+  { creator: "test", status: 500, reason: "shared cache could not be safely removed" },
+  {
+    creator: "docker",
+    status: undefined,
+    reason: "shared cache was created by provider docker. Use that provider to purge it",
+  },
+])("shared cache skip ($reason) does not block app cleanup", async ({ creator, status, reason }) => {
   const root = AbsolutePath.make("/apps/consumer");
   const providerId = ProviderId.make("test");
   const appId = AppId.make("consumer");
@@ -34,7 +39,12 @@ test.each([
     [
       "shared",
       volumeCreationLabels(
-        { ...plan, id: AppId.make("creator"), root: AbsolutePath.make("/apps/creator") },
+        {
+          ...plan,
+          provider: ProviderId.make(creator),
+          id: AppId.make("creator"),
+          root: AbsolutePath.make("/apps/creator"),
+        },
         cache,
       ),
     ],
@@ -84,7 +94,7 @@ test.each([
           const name = path.slice("/volumes/".length);
           if (method === "GET")
             return { status: 200, body: JSON.stringify({ Name: name, Labels: volumes.get(name) }) };
-          if (name === "shared") return { status, body: "volume is in use" };
+          if (name === "shared" && status !== undefined) return { status, body: "volume is in use" };
           volumes.delete(name);
           return { status: 204, body: "" };
         }),

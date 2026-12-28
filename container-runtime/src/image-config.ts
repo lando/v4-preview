@@ -11,14 +11,18 @@ export type ImageConfigInspectionInput = {
   readonly providerId: string;
   readonly request: NonNullable<ContainerBuildHttpApi["request"]>;
   /** Operation named by a failure; defaults to the image-build path. */
-  readonly operation?: "buildArtifact" | "bringUp.create";
+  readonly operation?: "buildArtifact" | "bringUp.create" | "readContainerSecrets";
   /** Subject named by a failure, for example "inherited image". */
   readonly subject?: string;
 };
 
 const ImageInspect = Schema.Struct({
+  Os: Schema.optionalKey(Schema.String),
+  Architecture: Schema.optionalKey(Schema.String),
+  Variant: Schema.optionalKey(Schema.String),
   Config: Schema.Struct({
     User: Schema.optionalKey(Schema.String),
+    Env: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
     Entrypoint: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
     Volumes: Schema.optionalKey(Schema.Unknown),
   }),
@@ -26,10 +30,14 @@ const ImageInspect = Schema.Struct({
 
 export interface ImageConfig {
   readonly user: string | undefined;
+  /** The image's own `NAME=value` entries. */
+  readonly environment: ReadonlyArray<string>;
   /** The image's own ENTRYPOINT; absent and null both mean none. */
   readonly entrypoint: ReadonlyArray<string> | undefined;
   /** Container paths the image declares with VOLUME; malformed metadata reads as none. */
   readonly volumes: ReadonlyArray<string>;
+  /** The image's own `os/architecture[/variant]`, when the engine reports the first two. */
+  readonly platform: string | undefined;
 }
 
 const remediation = (input: ImageConfigInspectionInput): string =>
@@ -89,18 +97,23 @@ export const inspectImageConfig = (
       ),
       Effect.flatMap((value) => {
         const decoded = Schema.decodeUnknownResult(ImageInspect)(value);
-        return Result.isSuccess(decoded)
-          ? Effect.succeed({
-              user: decoded.success.Config.User,
-              entrypoint: decoded.success.Config.Entrypoint ?? undefined,
-              volumes: imageVolumePaths(decoded.success.Config.Volumes),
-            })
-          : Effect.fail(
-              configError(
-                input,
-                `${input.subject ?? "Image"} configuration inspection returned malformed configuration.`,
-                decoded.failure,
-              ),
-            );
+        if (Result.isFailure(decoded)) {
+          return Effect.fail(
+            configError(
+              input,
+              `${input.subject ?? "Image"} configuration inspection returned malformed configuration.`,
+              decoded.failure,
+            ),
+          );
+        }
+        const { Os: os, Architecture: architecture, Variant: variant, Config: config } = decoded.success;
+        return Effect.succeed({
+          user: config.User,
+          environment: config.Env ?? [],
+          entrypoint: config.Entrypoint ?? undefined,
+          volumes: imageVolumePaths(config.Volumes),
+          platform:
+            os && architecture ? [os, architecture, ...(variant ? [variant] : [])].join("/") : undefined,
+        });
       }),
     );

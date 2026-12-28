@@ -53,13 +53,13 @@ describe("sveltekit decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "node:{{ recipe.node }}",
           port: 5173,
           environment: { SVELTEKIT_ADAPTER: "{{ recipe.adapter }}" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
       tooling: {
@@ -78,7 +78,7 @@ describe("sveltekit decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

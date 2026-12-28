@@ -98,6 +98,12 @@ const runLayoutScenario = Effect.fnUntraced(function* (
   const checked = (input: EngineHttpRequest, status: number) =>
     request(input).pipe(Effect.tap((response) => Effect.sync(() => expect(response.status).toBe(status))));
 
+  const remove = (path: `/${string}`) =>
+    request({ method: "DELETE", path }).pipe(
+      Effect.map((response) => expect([200, 204, 404]).toContain(response.status)),
+      Effect.orDie,
+    );
+
   const traefikImage = `docker.io/library/${TRAEFIK_IMAGE}`;
   const nodeImage = "docker.io/library/node:22-alpine";
   yield* ensureImage(api, traefikImage);
@@ -118,7 +124,7 @@ const runLayoutScenario = Effect.fnUntraced(function* (
       },
       201,
     ),
-    () => request({ method: "DELETE", path: `/networks/${networkName}` }).pipe(Effect.asVoid, Effect.orDie),
+    () => remove(`/networks/${networkName}`),
   );
 
   // Echo backend returning caller IP and forwarded headers.
@@ -143,11 +149,7 @@ const runLayoutScenario = Effect.fnUntraced(function* (
       },
       201,
     ),
-    () =>
-      request({ method: "DELETE", path: `/containers/${backendName}?force=true&v=true` }).pipe(
-        Effect.asVoid,
-        Effect.orDie,
-      ),
+    () => remove(`/containers/${backendName}?force=true&v=true`),
   );
   yield* checked({ method: "POST", path: `/containers/${backendName}/start` }, 204);
 
@@ -205,11 +207,7 @@ const runLayoutScenario = Effect.fnUntraced(function* (
       },
       201,
     ),
-    () =>
-      request({ method: "DELETE", path: `/containers/${traefikName}?force=true&v=true` }).pipe(
-        Effect.asVoid,
-        Effect.orDie,
-      ),
+    () => remove(`/containers/${traefikName}?force=true&v=true`),
   );
   yield* checked({ method: "POST", path: `/containers/${traefikName}/start` }, 204);
 
@@ -288,11 +286,7 @@ const runLayoutScenario = Effect.fnUntraced(function* (
       },
       201,
     ),
-    () =>
-      request({ method: "DELETE", path: `/containers/${clientName}?force=true&v=true` }).pipe(
-        Effect.asVoid,
-        Effect.orDie,
-      ),
+    () => remove(`/containers/${clientName}?force=true&v=true`),
   );
   yield* checked({ method: "POST", path: `/containers/${clientName}/start` }, 204);
   yield* checked({ method: "POST", path: `/containers/${clientName}/wait` }, 200);

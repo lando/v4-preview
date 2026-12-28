@@ -7,10 +7,13 @@ import type { BuildOwner } from "./build-owner.ts";
 
 export { BuildOwner } from "./build-owner.ts";
 
+/** The operation of a failure to read or write build results, which no build caused. */
+export const BUILD_RESULTS_OPERATION = "buildResults";
+
 export const buildResultsError = (providerId: string, cause: unknown) =>
   new ProviderInternalError({
     providerId,
-    operation: "buildResults",
+    operation: BUILD_RESULTS_OPERATION,
     message: "Unable to access the build-results cache.",
     cause,
     remediation: storeErrorRemediation(

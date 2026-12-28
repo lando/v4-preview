@@ -284,18 +284,4 @@ describe("socket HTTP transport upload bodies", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(connected).toBe(0);
   });
-
-  test("keeps tolerant end-of-stream handling for streams without an upload", async () => {
-    // Given: the chunked body has no terminal zero chunk.
-    const connection = new UploadConnection([
-      bytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello"),
-    ]);
-    const client = clientFor(connection);
-
-    // When
-    const chunks = await Array.fromAsync(client.stream({ method: "GET", path: "/events" }));
-
-    // Then
-    expect(chunks.map((chunk) => decoder.decode(chunk))).toEqual(["hello"]);
-  });
 });

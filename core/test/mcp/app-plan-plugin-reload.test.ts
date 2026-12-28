@@ -9,7 +9,7 @@ import { PluginContributionGraph } from "@lando/engine/plugins/contribution-grap
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
+import { AbsolutePath, LoadScopedLandofile, NamedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, CacheService, PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, Effect, Layer, Queue, Result, Schema } from "effect";
@@ -26,7 +26,7 @@ const planIn = (context: Context.Context<unknown>, root: string) =>
   planWithCapabilities(
     LoadScopedLandofile.make({
       stage: "load-scoped",
-      document: Schema.decodeUnknownSync(LandofileShape)({
+      document: Schema.decodeUnknownSync(NamedLandofile)({
         name: "implementation-cache",
         router: { enabled: false },
         services: { web: { type: "implementation-type", image: "alpine", home: false } },

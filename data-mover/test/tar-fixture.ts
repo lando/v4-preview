@@ -1,4 +1,6 @@
 import { TAR_BLOCK_SIZE } from "@lando/container-runtime/tar";
+import type { VolumeImportSpec } from "@lando/sdk/services";
+import { Stream } from "effect";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -99,3 +101,7 @@ export const decompressArchive = (archive: Uint8Array, format: "tar" | "tar.gz" 
     : format === "tar.gz"
       ? Bun.gunzipSync(new Uint8Array(archive))
       : Bun.zstdDecompressSync(new Uint8Array(archive));
+
+/** The archive an import was given, for a fake provider that only takes one. */
+export const importedArchive = <E, R>({ archive }: VolumeImportSpec<E, R>): Stream.Stream<Uint8Array, E, R> =>
+  archive ?? Stream.die("The fixture provider takes only an archive.");

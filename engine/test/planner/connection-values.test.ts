@@ -29,6 +29,7 @@ const connection: DatabaseConnection = {
 };
 const compose = () =>
   composeService({
+    appName: "myapp",
     base: {
       name: ServiceName.make("db"),
       type: "postgres",
@@ -72,6 +73,7 @@ test("carries typed connection through service and app feature views and finaliz
   // When
   await Effect.runPromise(
     composeAppFeatures({
+      appName: "myapp",
       appRoot: "/tmp/connection",
       services: [draft],
       features: [

@@ -11,7 +11,7 @@ test.each(["source", "composed", "load-scoped", "identity-scoped", "service-scop
     if (Result.isFailure(parsed)) throw parsed.failure;
     const input = {
       stage,
-      document: { services: { db: { type: "postgres" } } },
+      document: { name: "carrier", services: { db: { type: "postgres" } } },
       context: { appRoot: "/app", env: { CAPTURED: "literal ${secret:X}" } },
       pendingSites: [
         {

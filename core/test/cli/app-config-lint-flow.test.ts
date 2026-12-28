@@ -8,7 +8,8 @@ import { Schema } from "effect";
 const cliEntry = resolve(import.meta.dirname, "../../bin/lando.ts");
 
 test.each([
-  { style: "flow object", endpoints: "[{kind: internal, protocol: http, port: 80}]", valid: false },
+  { style: "flow object", endpoints: "[{kind: internal, protocol: http, port: 80}]", valid: true },
+  { style: "flow pair", endpoints: "[kind: internal]", valid: false },
   { style: "flow scalar", endpoints: "[http:80]", valid: true },
   {
     style: "block object",
@@ -52,9 +53,8 @@ test.each([
       if (valid) expect(envelope.result.violations).toEqual([]);
       else {
         expect(envelope.result.violations).toHaveLength(1);
-        expect(envelope.result.violations[0]).toMatchObject({ path: [], line: 7, column: 17 });
-        expect(envelope.result.violations[0]?.message).toMatch(/block/i);
-        expect(envelope.result.violations[0]?.suggestion).toMatch(/block mapping/i);
+        expect(envelope.result.violations[0]).toMatchObject({ path: [], line: 7, column: 21 });
+        expect(envelope.result.violations[0]?.suggestion).toContain("[{ key: value }]");
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -90,10 +90,17 @@ test.each([
   },
   {
     style: "populated next-line flow mapping",
-    content: issue1834.replace("[]", "{enabled: true}"),
+    content: issue1834.replace("configs:\n      []", "healthcheck:\n      {disable: true}"),
+    valid: true,
+    line: undefined,
+    column: undefined,
+  },
+  {
+    style: "an unknown key inside a flow mapping",
+    content: issue1834.replace("configs:\n      []", "healthcheck: {interval: 5s, retrys: 3}"),
     valid: false,
-    line: 7,
-    column: 7,
+    line: 6,
+    column: 33,
   },
 ])(
   "lint handles $style without a provider",
@@ -126,7 +133,7 @@ test.each([
       if (valid) expect(envelope.result.violations).toEqual([]);
       else {
         expect(envelope.result.violations).toHaveLength(1);
-        expect(envelope.result.violations[0]).toMatchObject({ path: [], line, column });
+        expect(envelope.result.violations[0]).toMatchObject({ line, column });
         expect(envelope.result.violations[0]?.suggestion).toBeTruthy();
       }
     } finally {
@@ -136,11 +143,11 @@ test.each([
   15_000,
 );
 
-test("lint presents a multiline rewrite in text and preserves its raw JSON suggestion", async () => {
+test("lint shows the quoted form of an unquoted expression in text and JSON", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "lando-lint-rewrite-")));
-  const suggestion = "Rewrite the flow mapping as a block mapping:\nx-demo:\n  a: 1";
+  const suggestion = 'Quote the whole value: "{{ app.name }}/web"';
   try {
-    await writeFile(join(dir, ".lando.yml"), "name: demo\nx-demo:\n  {a: 1}\n");
+    await writeFile(join(dir, ".lando.yml"), "name: demo\nx-demo:\n  - {{ app.name }}/web\n");
     for (const mode of ["json", "plain", "lando"]) {
       const proc = Bun.spawn({
         cmd: [
@@ -180,19 +187,12 @@ test("lint presents a multiline rewrite in text and preserves its raw JSON sugge
           rule: "landofile.load",
           reason: "LandofileParseError",
           line: 3,
-          column: 3,
-          message:
-            "Inline objects are not supported in Landofiles at line 3. Use an indented block mapping instead.",
+          column: 5,
+          message: expect.stringContaining("{{ }} expression"),
           suggestion,
         });
       } else {
-        expect(stdout).toContain(
-          "Inline objects are not supported in Landofiles at line 3. Use an indented block mapping instead.",
-        );
-        expect(stdout).toContain(
-          "    fix: Rewrite the flow mapping as a block mapping:\n       | x-demo:\n       |   a: 1",
-        );
-        expect(stdout).not.toContain("\\u000a");
+        expect(stdout).toContain(`fix: ${suggestion}`);
       }
     }
   } finally {

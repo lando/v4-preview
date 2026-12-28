@@ -135,7 +135,7 @@ lando psql -c 'SELECT title FROM posts'
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGHOST\":\\s*\"database\"", not: { regex: "\"(RAILS_ENV|DATABASE_URL)\"" } } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGPORT\":\\s*\"\\{\\{ services\\.database\\.port \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGUSER\":\\s*\"\\{\\{ services\\.database\\.creds\\.user \\}\\}\"" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGPASSWORD\":\\s*\"\\[redacted\\]\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"PGPASSWORD\":\\s*\"\\{\\{ services\\.database\\.creds\\.password \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\"app_development\"" } }} />
       <Run command="lando destroy -y" />
     </Step>

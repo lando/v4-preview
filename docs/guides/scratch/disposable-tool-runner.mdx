@@ -36,7 +36,7 @@ fixing the reported problem.
 ## Pick a recipe and service
 
 ```sh
-lando run --from lamp --yes -- composer --version
+lando run --from lamp -- composer --version
 lando run --from lamp --service appserver -- composer --version
 ```
 
@@ -47,6 +47,8 @@ A local `recipe.ts` runs TypeScript on your host, so `lando run` asks before it 
 ```sh
 lando run --from ./tool-runner-ts --trust -- busybox --help
 ```
+
+A recipe that mounts a folder from outside the scratch app, reads a secret file, or changes container security settings also needs [your approval](./scratch-from-recipe.mdx#approve-what-a-recipe-uses-on-your-computer). Without a terminal, pass `--trust-project` to approve that one run.
 
 `--service` selects the service. Without it, Lando uses the
 [primary service](../landofile/your-landofile.mdx#choose-the-default-service).

@@ -113,7 +113,7 @@ export const mcpDoctor = Effect.fn("McpDoctor.check")(function* (): Effect.fn.Re
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", {
     redactionTokens: [MCP_DOCTOR_CANARY_SECRET],
-    sourceEnv: (yield* CliInvocation).env,
+    hostEnv: (yield* CliInvocation).env,
   });
 
   const allowlistFreshResult = yield* Effect.result(

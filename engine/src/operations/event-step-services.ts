@@ -1,3 +1,6 @@
+import { sitesUnder } from "@lando/landofile/compiled-sites";
+import { stepNamesHost } from "@lando/landofile/host-code";
+import type { ToolingCompileError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import {
   type AppPlan,
@@ -6,22 +9,25 @@ import {
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
-import { invocationAuthorityForPlan, sitesUnder } from "../planner/invocation-authority.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { hostByExpressionError } from "../tooling/event-errors.ts";
 import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
 import { compileEventStepProgram } from "../tooling/step-compiler.ts";
 import { resolveStepServices } from "../tooling/step-runner.ts";
 
-/** One service a step runs in, or why Lando can't tell which. */
+/** One service a step runs in, or why Lando can't use what it names. */
 export type EventStepService =
   /** `name` is undefined when the step names none and the app has no primary service. */
   | { readonly kind: "known"; readonly name: string | undefined }
   | { readonly kind: "unknown"; readonly name: string; readonly remediation: string }
-  /** The authored `service` text, and each different reason it can't be resolved. Neither is redacted. */
+  /** The authored `service` text, and each different reason Lando can't use it. Neither is redacted. */
   | {
       readonly kind: "unresolved";
       readonly expression: string;
       readonly reasons: readonly string[];
       readonly remediation: string;
+      /** Set when an expression picked `:host`, which must stop the event before its first step. */
+      readonly refusal?: ToolingCompileError;
     };
 
 /**
@@ -46,7 +52,17 @@ export const eventStepServices = Effect.fnUntraced(function* (
     Effect.option,
   );
   if (resolved._tag === "None") return undefined;
-  const runs = resolved.value.flat();
+  const refusal =
+    entry.source === "project" && !stepNamesHost(entry.step)
+      ? hostByExpressionError([...at, "service"])
+      : undefined;
+  const runs = resolved.value
+    .flat()
+    .map((run) =>
+      refusal !== undefined && Result.isSuccess(run.service) && run.service.success === ":host"
+        ? { ...run, service: Result.fail({ field: "service" as const, error: refusal }) }
+        : run,
+    );
   const unresolved = runs.flatMap(({ key, service }) =>
     Result.isFailure(service) ? [{ key, ...service.failure }] : [],
   );
@@ -81,6 +97,7 @@ export const eventStepServices = Effect.fnUntraced(function* (
     services.set(name, { target, items: new Set([key]) });
   }
   if (failure === undefined) return [...services.values()];
+  const refused = unresolved.some(({ error }) => error === refusal);
   const path = formatValidationIssuePath([...at, failure.field]);
   const names = [...serviceNames(plan.services), '":host"'].join(", ");
   const { step } = entry;
@@ -88,10 +105,13 @@ export const eventStepServices = Effect.fnUntraced(function* (
     kind: "unresolved",
     expression: typeof step !== "string" && "service" in step ? (step.service ?? "") : "",
     reasons: [...new Set(unresolved.map(({ error }) => error.message))],
+    ...(refused && refusal !== undefined ? { refusal } : {}),
     remediation:
-      failure.field === "for"
-        ? `Change ${path} to values Lando can resolve when ${event} runs.`
-        : `Change ${path} to one of: ${names}, or to an expression Lando can resolve when ${event} runs.`,
+      refused && refusal?.remediation !== undefined
+        ? refusal.remediation
+        : failure.field === "for"
+          ? `Change ${path} to values Lando can resolve when ${event} runs.`
+          : `Change ${path} to one of: ${names}, or to an expression Lando can resolve when ${event} runs.`,
   };
   return [...services.values(), { target, items: new Set<unknown>(unresolved.map(({ key }) => key)) }];
 });

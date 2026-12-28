@@ -11,8 +11,7 @@ const FRIENDLY_ENV_OVERLAYS = [
   ["LANDO_NOTIFY_ENABLED", ["notify", "enabled"]],
   ["LANDO_NOTIFY_THRESHOLD_MS", ["notify", "thresholdMs"]],
   ["LANDO_NOTIFY_COMMANDS", ["notify", "commands"]],
-  ["LANDO_NETWORK_CA_INJECT_INTO_SERVICES", ["network", "ca", "injectIntoServices"]],
-  ["LANDO_NETWORK_PROXY_INJECT_INTO_SERVICES", ["network", "proxy", "injectIntoServices"]],
+  ["LANDO_ROUTER_DEFAULT_DOMAIN", ["router", "defaultDomain"]],
   ["LANDO_ROUTER_HTTP_PORT", ["router", "httpPort"]],
   ["LANDO_ROUTER_HTTPS_PORT", ["router", "httpsPort"]],
   ["LANDO_ROUTER_BIND_ADDRESS", ["router", "bindAddress"]],
@@ -20,9 +19,11 @@ const FRIENDLY_ENV_OVERLAYS = [
   ["LANDO_ROUTER_HTTPS_FALLBACKS", ["router", "httpsFallbacks"]],
   ["LANDO_SERVICE_DEFAULTS_ENVIRONMENT", ["serviceDefaults", "environment"]],
   ["LANDO_SERVICE_DEFAULTS_LABELS", ["serviceDefaults", "labels"]],
+  ["LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT", ["serviceDefaults", "tls", "ca", "inherit"]],
+  ["LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT", ["serviceDefaults", "outboundProxy", "inherit"]],
 ] as const;
 
-// `default_provider_id` / `DEFAULT_PROVIDER_ID` -> camelCase key `defaultProviderId`.
+// `default_provider` / `DEFAULT_PROVIDER` -> camelCase key `defaultProvider`.
 const segmentToKey = (segment: string): string =>
   segment.toLowerCase().replace(/_+([a-z0-9])/g, (_match, char: string) => char.toUpperCase());
 
@@ -34,7 +35,7 @@ const parseTelemetryEnabledOverlay = (raw: string): boolean => raw === "1" || ra
 // JSON-parseable values become objects/arrays/numbers/booleans/null; anything
 // else (e.g. a bare `podman`) is kept verbatim as a string.
 const parseOverlayValue = (raw: string, path: ReadonlyArray<string>): unknown => {
-  if (raw === "" && path.length === 1 && path[0] === "defaultProviderId") return null;
+  if (raw === "" && path.length === 1 && path[0] === "defaultProvider") return null;
   if (isTelemetryEnabledPath(path)) return parseTelemetryEnabledOverlay(raw);
   try {
     return JSON.parse(raw) as unknown;
@@ -77,13 +78,16 @@ export interface RejectedEnvSetting {
   readonly related?: ReadonlyArray<{ readonly variable: string; readonly path: readonly string[] }>;
 }
 
-/** Keys an environment variable sets only whole, as one JSON value of this shape, never entry by entry. */
-/** Keys whose value every layer supplies whole: a later layer replaces it, never merges into it. */
+/**
+ * Keys whose value every layer supplies whole: a later layer replaces it, never merges into it, and an
+ * environment variable sets it as one JSON value of this shape, never entry by entry.
+ */
 const WHOLE_VALUE_KEYS = [
   [["serviceDefaults", "environment"], "object"],
   [["serviceDefaults", "labels"], "object"],
   [["commandAliases", "custom"], "object"],
-  [["commandAliases", "disabled"], "array"],
+  [["commandAliases", "excludes"], "array"],
+  [["registryMirrors"], "object"],
 ] as const;
 
 export const isWholeValuePath = (path: readonly string[]): boolean =>
@@ -204,11 +208,6 @@ export const envOverlayWithVariables = (
       return;
     }
     if (
-      path[0] === "serviceDefaults" &&
-      !(path.length === 2 && (path[1] === "environment" || path[1] === "labels"))
-    )
-      return;
-    if (
       path.length === 1 &&
       path[0] !== undefined &&
       Object.hasOwn(ROOT_ENV_VARIABLES, path[0]) &&
@@ -236,7 +235,6 @@ export const envOverlayWithVariables = (
     const path = name.slice(ENV_OVERLAY_PREFIX.length).split("__").filter(Boolean).map(segmentToKey);
     if (path.length === 0) continue;
     if (path[0] === "hostEvents") continue;
-    if (path[0] === "appEnv" || path[0] === "appLabels") continue;
     if (path[0] === "router" && path[1] === "portHelper") continue;
     let parsed = parseOverlayValue(value, path);
     if (path.length === 1 && path[0] === "router" && isNonArrayObject(parsed)) {

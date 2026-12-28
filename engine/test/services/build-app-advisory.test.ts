@@ -274,7 +274,6 @@ const planHttpsApp = async (root: string): Promise<AppPlan> => {
       literalTestLandofile(
         Schema.decodeUnknownSync(LandofileShape)({
           name: "https-app",
-          runtime: 4,
           services: { web: { type: "node:22" }, db: { type: "postgres" } },
         }),
         appRoot,

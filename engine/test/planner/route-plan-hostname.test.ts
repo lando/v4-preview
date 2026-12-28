@@ -15,7 +15,7 @@ import { pathsServiceLayer } from "../paths-service.ts";
 const planService = (service: string, certs: boolean) => {
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "route-plan",
-    services: { [service]: { type: "nginx", certs, healthcheck: { kind: "none" } } },
+    services: { [service]: { type: "nginx", tls: { cert: certs }, healthcheck: { kind: "none" } } },
   });
   return Effect.flatMap(AppPlanner, (planner) =>
     planTestLandofile(planner, landofile, TestRuntimeProvider.capabilities),
@@ -43,7 +43,7 @@ test.each([
 });
 
 test.each([false, true])(
-  "rejects a valid key whose derived internal DNS name is too long (certs: %s)",
+  "rejects a valid key whose derived internal DNS name is too long (tls.cert: %s)",
   async (certs) => {
     const service = Array.from({ length: 4 }, () => "a".repeat(60)).join(".");
     const result = await Effect.runPromise(planService(service, certs).pipe(Effect.result));

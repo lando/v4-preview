@@ -12,7 +12,7 @@ import { type PresentLandofileLayer, landofileLayerPaths, presentLandofileLayers
 import { assertReadableRoot, loadContext } from "./load-context.ts";
 import { composePreparedLayers } from "./pipeline/compose.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
-import type { LandofileFinalizeOverrides } from "./pipeline/finalize-overrides.ts";
+import { type LandofileFinalizeOverrides, generatedLayerAt } from "./pipeline/finalize-overrides.ts";
 import type { LandofileRuntimeInputs } from "./ports.ts";
 import { prepareLandofileSource, prepareLandofileValue } from "./source.ts";
 import { authoredSelector } from "./source-coordinates.ts";
@@ -70,7 +70,10 @@ export const compileLandofileReplacement = Effect.fn("Landofile.compileReplaceme
         { ...runtime, layer: layer.layer },
         {
           templates: inputs.templates,
-          sourceReplacement: layer.filePath === replacement.targetFile ? replacement : undefined,
+          sourceReplacement:
+            layer.filePath === replacement.targetFile
+              ? replacement
+              : generatedLayerAt(layer.filePath, inputs.overrides),
         },
       ).pipe(
         Effect.catchTag("LandofileParseError", (error) =>

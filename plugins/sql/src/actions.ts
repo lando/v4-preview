@@ -4,7 +4,6 @@ import {
   AppId,
   type DataEndpoint,
   type DataTransferResult,
-  type DataTransferSpec,
   type Environment,
   PortablePath,
   type PrunePolicy,
@@ -30,20 +29,19 @@ import { normalizeCommandFailure } from "./command-failure.ts";
 import type { DumpCompression } from "./compression.ts";
 import type { SqlCreds } from "./creds.ts";
 import type { MysqlDumpTarget } from "./dump-adjustments.ts";
+import { requireCompleteDump } from "./dump-completeness.ts";
 import { rejectedDumpError } from "./dump-incompatible.ts";
 import { type ExportDestination, publishDump } from "./dump-publication.ts";
-import {
-  type SqlCredentialSecrets,
-  type SqlEnvironmentSession,
-  resolveSqlEnvironment,
-} from "./environment.ts";
-import { type SqlFamily, dumpCommand, loadCommand, resetCommand } from "./families.ts";
+import { type SqlCredentialSecrets, SqlEnvironmentSession, resolveSqlEnvironment } from "./environment.ts";
+import { type SqlFamily, loadCommand, resetCommand } from "./families.ts";
 import {
   mssqlBackupCommand,
   mssqlBackupServicePath,
   mssqlPrepareBackupCommand,
   mssqlRestoreCommand,
 } from "./mssql.ts";
+import { packetLimitError } from "./packet-limit.ts";
+import { serviceDump } from "./service-dump.ts";
 import type { SqlPlan, SqlPlanService } from "./views.ts";
 import { requireDatabaseMount, volumeRefForMount } from "./volume-target.ts";
 
@@ -53,12 +51,17 @@ export type SqlExec = (
   env?: Environment,
 ) => Stream.Stream<ExecChunk, unknown, Scope.Scope>;
 
+export type SqlConcreteExec = (
+  service: string,
+  command: ReadonlyArray<string>,
+  env?: Readonly<Record<string, string>>,
+) => ReturnType<SqlExec>;
+
 export type PreparedSqlTransfer = Omit<PreparedServiceTransfer, "deliver"> & {
   readonly deliver: Effect.Effect<DataTransferResult, unknown>;
 };
 
 export type SqlMover = {
-  readonly transfer: (spec: DataTransferSpec) => Effect.Effect<DataTransferResult, unknown>;
   readonly prepareServiceTransfer: <E, R>(
     input: ServiceTransferInput<E, R>,
   ) => Effect.Effect<PreparedSqlTransfer, unknown, Scope.Scope | R>;
@@ -105,40 +108,47 @@ export const runExport = Effect.fn("Sql.export")(function* (
 ) {
   const app = AppId.make(input.plan.id);
   const service = ServiceName.make(input.service);
+  const session = yield* SqlEnvironmentSession;
+  const logical =
+    input.family === "mssql"
+      ? undefined
+      : serviceDump(mover, exec, {
+          ...input,
+          family: input.family,
+          app,
+          service,
+          session,
+          retry: "`lando db:export`",
+        });
   // SQL Server writes its backup inside the service first; other families stream the dump client.
-  const dumpSource = Effect.fn("Sql.export.source")(function* () {
-    if (input.family === "mssql") {
-      const prepare = mssqlPrepareBackupCommand(input.creds.database);
-      yield* checkedSqlExecution(exec(input.service, prepare, input.env), {
-        ...input,
-        command: prepare,
-        stdout: "discard",
-      });
-      const backup = mssqlBackupCommand(input.creds.database, input.creds.port);
-      yield* checkedSqlExecution(exec(input.service, backup, input.env), {
-        ...input,
-        command: backup,
-        stdout: "discard",
-        live: true,
-      });
-      return {
-        _tag: "servicePath",
-        app,
-        service,
-        path: PortablePath.make(mssqlBackupServicePath(input.creds.database)),
-      } satisfies DataEndpoint;
-    }
-    return {
-      _tag: "serviceCmd",
-      app,
-      service,
-      command: dumpCommand(input.family, input.creds),
-      env: yield* resolveSqlEnvironment(input.env),
-      secrets: input.secrets(),
-    } satisfies DataEndpoint;
-  });
+  const source =
+    logical === undefined
+      ? Stream.unwrap(
+          Effect.gen(function* () {
+            const prepare = mssqlPrepareBackupCommand(input.creds.database);
+            yield* checkedSqlExecution(exec(input.service, prepare, input.env), {
+              ...input,
+              command: prepare,
+              stdout: "discard",
+            });
+            const backup = mssqlBackupCommand(input.creds.database, input.creds.port);
+            yield* checkedSqlExecution(exec(input.service, backup, input.env), {
+              ...input,
+              command: backup,
+              stdout: "discard",
+              live: true,
+            });
+            return mover.read({
+              _tag: "servicePath",
+              app,
+              service,
+              path: PortablePath.make(mssqlBackupServicePath(input.creds.database)),
+            });
+          }),
+        )
+      : requireCompleteDump(logical.body, logical.completion);
   return yield* publishDump({
-    source: Stream.unwrap(Effect.map(dumpSource(), (from) => mover.read(from))),
+    source,
     destination: input.destination,
     compression: input.compression,
     ...(input.compressionLevel === undefined ? {} : { compressionLevel: input.compressionLevel }),
@@ -155,7 +165,7 @@ type SqlClientInput = {
 
 /** Where an import or seed dump goes: the backup file SQL Server restores, or the client's stdin. */
 export const importTarget = Effect.fnUntraced(function* (
-  input: SqlClientInput & { readonly plan: SqlPlan },
+  input: SqlClientInput & { readonly plan: SqlPlan; readonly sourceDatabase?: string | undefined },
 ): Effect.fn.Return<ServiceTransferTarget, unknown, SqlEnvironmentSession> {
   const app = AppId.make(input.plan.id);
   const service = ServiceName.make(input.service);
@@ -172,7 +182,7 @@ export const importTarget = Effect.fnUntraced(function* (
     _tag: "serviceCmd",
     app,
     service,
-    command: loadCommand(input.family, input.creds),
+    command: loadCommand(input.family, input.creds, input.sourceDatabase),
     env,
     secrets: input.secrets(),
   };
@@ -197,7 +207,9 @@ export const runImport = Effect.fn("Sql.import")(function* (
         return failure?._tag === "DataTransferError" &&
           failure.operation === "exec" &&
           failure.reason === "exit"
-          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ?? error)
+          ? (rejectedDumpError(input.service, family, failure, input.dumpTarget?.server) ??
+              packetLimitError(input.service, failure) ??
+              error)
           : error;
       }),
     );

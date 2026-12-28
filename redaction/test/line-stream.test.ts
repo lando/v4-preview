@@ -418,6 +418,23 @@ describe("redactLineSequence", () => {
     expect(result).toEqual(["first", "password=[redacted]", undefined, undefined, "last"]);
   });
 
+  test("keeps the position of a line held behind two values that share a line and span others", () => {
+    // The second value reads as one only once the first is masked, so a later pass merges its lines. The
+    // introducer at the end holds the block open, so the line after it is released with the values.
+    const lines = ['token: "a', 'b" DB_PASSWORD=";,', ';," Bearer', "is a word", "last"];
+    const result = redactLineSequence(
+      { redactor: createRedactor("secrets"), payloadValues: () => [] },
+      lines,
+    );
+    expect(result).toEqual([
+      'token: "[redacted]" DB_PASSWORD=[redacted] Bearer',
+      undefined,
+      undefined,
+      "is a word",
+      "last",
+    ]);
+  });
+
   test("masks a registered value that spans lines before the line-stream runs", () => {
     // Given a registered value written across two of four lines.
     const values = ["left\nright"];

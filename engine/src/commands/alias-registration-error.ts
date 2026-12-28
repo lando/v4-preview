@@ -15,7 +15,7 @@ export const aliasRegistrationError = (
       // Only a built-in alias can be handed back; a canonical id or reserved token can't.
       const remediation =
         reason === "built-in-alias"
-          ? `Rename the .bun.sh script that registers ${safeId}, map the name to it with commandAliases.custom.${safeName}: ${safeId}, or add ${safeName} to commandAliases.disabled so lando ${safeName} stops running ${safeOwner}.`
+          ? `Rename the .bun.sh script that registers ${safeId}, map the name to it with commandAliases.custom.${safeName}: ${safeId}, or add ${safeName} to commandAliases.excludes so lando ${safeName} stops running ${safeOwner}.`
           : `Rename the .bun.sh script that registers ${safeId}. ${escapeText(alias)} belongs to Lando, so commandAliases can't free it.`;
       return new CommandAliasConflictError({
         message: `Script command ${safeId} conflicts with built-in command ${safeOwner}.`,

@@ -10,6 +10,7 @@ import { TestClock } from "effect/testing";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
 import type { EngineHttpApi } from "../src/engine-api.ts";
 import { engineApiFailure } from "../src/engine-errors.ts";
+import { makeEngineLiveness, whileEngineAnswers } from "../src/engine-liveness.ts";
 import { exec, execStream } from "../src/podman/exec-transport.ts";
 import { makeSocketHttpClient, socketHttpConnection } from "../src/transport.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -329,6 +330,46 @@ test("named-pipe completion cannot turn a stalled partial frame into an exit cod
   );
   expect(result).toBeInstanceOf(ServiceExecError);
   expect(result).toMatchObject({ details: { framePart: "payload", receivedBytes: 10, expectedBytes: 18 } });
+});
+
+test.each([
+  { silentPolls: 1, outcome: "keeps the command's exit code" },
+  { silentPolls: 2, outcome: "fails" },
+])("$silentPolls silent completion poll(s) in a row $outcome", async ({ silentPolls }) => {
+  const { ctx, plan, target, request } = fixture();
+  let polls = 0;
+  const silent = makeEngineLiveness({
+    engine: "Podman",
+    endpoint: crypto.randomUUID(),
+    ping: () => new Promise<never>(() => undefined),
+  });
+  const api: EngineHttpApi = {
+    execAttachNeedsInspectCompletion: true,
+    request: (input) =>
+      input.path === "/exec/exec-1/json" && ++polls <= silentPolls
+        ? whileEngineAnswers(Effect.never, silent, ctx, input)
+        : request(input),
+    stream: (input) =>
+      Stream.suspend(() => {
+        input.onResponseHead?.(101);
+        return Stream.concat(Stream.make(attachFrame(1, "done\n")), Stream.never);
+      }),
+  };
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* exec(plan, target, { command: ["example"], raw: true }, { api, ctx }).pipe(
+        Effect.result,
+        Effect.forkChild,
+      );
+      for (let second = 0; second < 125; second++) yield* TestClock.adjust("1 second");
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+  if (silentPolls === 1) expect(result).toMatchObject({ success: { stdout: "done\n", exitCode: 0 } });
+  else
+    expect(result).toMatchObject({
+      failure: { message: expect.stringContaining("Podman stopped answering") },
+    });
 });
 
 test("an ephemeral command attach rejects a truncated frame rather than returning its exit code", async () => {

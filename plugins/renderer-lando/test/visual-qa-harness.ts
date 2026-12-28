@@ -248,7 +248,7 @@ export const TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
       start("proxy", "Probe corporate proxy and custom CA trust"),
       detail(
         "proxy",
-        "using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org",
+        "using LANDO_TLS_CA_CERTS=/very/long/path/to/the/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org",
       ),
       complete("proxy", "Proxy and CA trust ready"),
       start("state", "Persist setup readiness summary"),
@@ -279,7 +279,7 @@ export const TREE_FIXTURES: ReadonlyArray<TreeFixture> = [
       start("proxy", "Probe corporate proxy and custom CA trust with a long operational label"),
       detail(
         "proxy",
-        "using LANDO_NETWORK_CA_CERTS=/very/long/path/to/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
+        "using LANDO_TLS_CA_CERTS=/very/long/path/to/the/corporate/root/authority.pem with NO_PROXY=github.com,registry.npmjs.org,packages.example.internal",
       ),
       treeComplete("Lando runtime ready after validating proxy and CA configuration", 1, 0),
     ],

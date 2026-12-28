@@ -216,7 +216,7 @@ describe("verifyOwnedRuntimePid", () => {
       }),
     );
 
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
     expect(terminatedPids).toEqual([123]);
     expect(unlinkedPaths).toEqual([spec.socketPath, spec.pidPath]);
   });
@@ -302,7 +302,9 @@ describe("terminateOwnedRuntimeService", () => {
         ),
       );
       expect(result).toEqual({
-        terminated: true,
+        ...(state === "service-alive"
+          ? { state: "running", executable: baseSpec.command }
+          : { state: "stopped" }),
         pid: 123,
         ...(["exited", "concurrent-admission"].includes(state) ? { quiescent: true } : {}),
       });
@@ -352,7 +354,7 @@ describe("terminateOwnedRuntimeService", () => {
         }),
       );
 
-      expect(result).toEqual({ terminated: true, pid: 123, quiescent: true });
+      expect(result).toEqual({ state: "stopped", pid: 123, quiescent: true });
       expect(paused).toEqual([join(xdg, privateRuntimeDirName(runtimeDir))]);
     } finally {
       if (previous === undefined) Reflect.deleteProperty(process.env, "XDG_RUNTIME_DIR");
@@ -412,7 +414,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     expect(baseStats).toBe(2);
     expect(paused).toEqual([]);
-    expect(result.terminated).toBe(true);
+    expect(result.state).toBe("stopped");
     expect(result.quiescent).toBeUndefined();
     expect(result.warning).toContain("Skipped private pause cleanup");
     expect(result.warning).toContain(`chmod g-w '${xdg}'`);
@@ -447,7 +449,7 @@ describe("terminateOwnedRuntimeService", () => {
         }),
       ),
     );
-    expect(result).toMatchObject({ terminated: true, pid: 123 });
+    expect(result).toMatchObject({ state: "stopped", pid: 123 });
     expect(actions).toEqual(["SIGTERM"]);
   });
   test("removes only storage containers sequentially before SIGTERM", async () => {
@@ -488,7 +490,7 @@ describe("terminateOwnedRuntimeService", () => {
         },
       }),
     );
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
     expect(actions).toEqual([
       "GET /libpod/containers/json?all=true&external=true",
       "DELETE /libpod/containers/build%2Fone?force=true",
@@ -519,7 +521,7 @@ describe("terminateOwnedRuntimeService", () => {
         return yield* Fiber.join(fiber);
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
   });
 
   for (const processOverride of [
@@ -597,7 +599,7 @@ describe("terminateOwnedRuntimeService", () => {
         }),
       );
       expect(result).toEqual({
-        terminated: true,
+        state: "stopped",
         pid: 123,
         ...(["delete", "delete-status"].includes(failure) ? { quiescent: true } : {}),
       });
@@ -627,7 +629,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, execConmon }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
     expect(killedPids).toEqual([10]);
   });
 
@@ -649,7 +651,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: true, pid: 123 });
+    expect(result).toEqual({ state: "stopped", pid: 123 });
     expect(terminatedPids).toEqual([123]);
     expect(unlinkedPaths).toEqual([baseSpec.socketPath, baseSpec.pidPath]);
   });
@@ -673,7 +675,7 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
     expect(terminatedPids).toEqual([]);
     expect(unlinkedPaths).toEqual([]);
   });
@@ -692,8 +694,26 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false, pid: 123 });
+    expect(result).toEqual({ state: "running", executable: baseSpec.command, pid: 123 });
     expect(unlinkedPaths).toEqual([]);
+  });
+
+  test("counts a service that exited before the signal as stopped", async () => {
+    let alive = true;
+    const processSeam = makeProcessSeam({
+      isAlive: () => Effect.sync(() => alive),
+      terminate: () =>
+        Effect.suspend(() => {
+          alive = false;
+          return Effect.fail(new Error("ESRCH"));
+        }),
+    });
+
+    const result = await run(
+      terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: { unlink: () => Effect.void } }),
+    );
+
+    expect(result).toEqual({ state: "stopped", pid: 123 });
   });
 
   test("is idempotent when pid and socket files are already missing", async () => {
@@ -706,6 +726,6 @@ describe("terminateOwnedRuntimeService", () => {
 
     const result = await run(terminateOwnedRuntimeService(baseSpec, { process: processSeam, fs: fsSeam }));
 
-    expect(result).toEqual({ terminated: false });
+    expect(result).toEqual({ state: "idle" });
   });
 });

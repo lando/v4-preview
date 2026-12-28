@@ -21,7 +21,7 @@ title: Remote Recipe
 description: A tarball sourced recipe.
 version: 0.1.0
 config:
-  runtime: 4
+  lando: "^4"
 `;
 
 const withTempRoot = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {

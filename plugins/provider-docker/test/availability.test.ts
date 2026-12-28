@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   dockerApiVersionUnavailable,
   negotiateDockerApiVersion,
 } from "@lando/container-runtime/docker/api-version";
 import { layer as makeProviderLayer } from "@lando/provider-docker";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect } from "effect";
 
@@ -68,6 +72,23 @@ describe("provider-docker isAvailable", () => {
     expect(status.remediation).toContain("DOCKER_API_VERSION");
   });
 
+  test("fails with the engine's own message when a connected Docker stops answering", async () => {
+    const silent = new ProviderUnavailableError({
+      providerId: "docker",
+      operation: "engine-liveness",
+      message: "Docker stopped answering: no reply for 60 seconds while checking the engine.",
+      remediation: "Restart Docker.",
+    });
+    let infoCalls = 0;
+    const info = Effect.suspend(() => (infoCalls++ === 0 ? Effect.succeed({}) : Effect.fail(silent)));
+    const provider = await Effect.runPromise(
+      RuntimeProvider.pipe(
+        Effect.provide(makeProviderLayer({ platform: "linux", env: {}, dockerApi: { info } })),
+      ),
+    );
+    expect(await Effect.runPromise(provider.isAvailable.pipe(Effect.flip))).toEqual(silent);
+  });
+
   test("an operation that cannot connect names the runtime to start", async () => {
     // Given a Colima socket that does not exist, reached through the real transport
     const dockerHost = `/tmp/lando-${process.pid}-absent/.colima/default/docker.sock`;
@@ -89,4 +110,29 @@ describe("provider-docker isAvailable", () => {
       expect(error.remediation).toStartWith("Start Colima (`colima start`)");
     }
   });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "an operation refused by the socket's permissions says how to get access",
+    async () => {
+      // Given a socket path this user may not open
+      const root = await mkdtemp(join(tmpdir(), "lando-docker-denied-"));
+      const dockerHost = join(root, "docker.sock");
+      try {
+        await writeFile(dockerHost, "", { mode: 0o000 });
+        const provider = await Effect.runPromise(
+          RuntimeProvider.pipe(Effect.provide(makeProviderLayer({ platform: "linux", env: {}, dockerHost }))),
+        );
+
+        // When
+        const error = await Effect.runPromise(Effect.flip(provider.getStatus));
+
+        // Then
+        expect(error.message).toContain("Permission denied");
+        expect(error.remediation).toContain("`docker` group");
+        expect(error.remediation).not.toContain("Start Docker");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

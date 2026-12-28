@@ -95,9 +95,17 @@ const exactRejectedAdvice: ReadonlyArray<readonly [paths: ReadonlyArray<string>,
   [
     ["configs.uid", "configs.gid"],
     {
-      rationale: "Config grants mount a read-only copy of a host file; Lando cannot change its owner.",
+      rationale: "Config grants mount a read-only file; Lando cannot change its owner.",
       remediation: (path) =>
         `Remove ${path} and set the grant's mode (for example "0444") so the service user can read the file.`,
+    },
+  ],
+  [
+    ["configs.*.environment"],
+    {
+      rationale: "Lando reads a host variable where the Landofile writes it, not through a config source.",
+      remediation: (path) =>
+        `Replace ${path} with content: "{{ env.NAME }}", where NAME is the host variable.`,
     },
   ],
   [
@@ -259,7 +267,7 @@ const exactRejectedAdvice: ReadonlyArray<readonly [paths: ReadonlyArray<string>,
     {
       rationale: "Lando's image builds cannot reach your SSH agent or keys.",
       remediation: () =>
-        "Remove build.ssh. Add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service runs: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts.",
+        "Remove build.ssh. Add the repository to the sources: list of a build.artifact step (git: git@github.com:acme/tool.git, path: /opt/tool), and Lando fetches it on your host with your own git and SSH setup. Or clone it once the service runs: Lando connects your SSH agent to every service except those on the l337 base, such as type: compose, so a post-start event can run git clone git@github.com:acme/private.git vendor/acme there, and so can a build.app step. A service on the l337 base, such as type: compose, gets no SSH agent: clone the repository on your host into the app folder the service mounts. For a deploy key the build itself needs, declare it under top-level secrets and name it in build.secrets.",
     },
   ],
   [
@@ -327,13 +335,20 @@ const normalizedServicePaths = [
   ["networks", ["networking"]],
   ["networks.*", ["networking"]],
   ["networks.*.aliases", ["networking"]],
-  ["build", ["artifact"]],
-  ["build.args"],
-  ["build.args.*"],
-  ["build.context"],
-  ["build.dockerfile"],
-  ["build.dockerfile_inline"],
-  ["build.target"],
+  ["build", ["artifact", "buildSecrets"]],
+  ["build.args", ["artifact"]],
+  ["build.args.*", ["artifact"]],
+  ["build.context", ["artifact"]],
+  ["build.dockerfile", ["artifact"]],
+  ["build.dockerfile_inline", ["artifact"]],
+  ["build.target", ["artifact"]],
+  ["build.secrets", ["buildSecrets"]],
+  ["build.secrets.gid", ["buildSecrets"]],
+  ["build.secrets.mode", ["buildSecrets"]],
+  ["build.secrets.source", ["buildSecrets"]],
+  ["build.secrets.target", ["buildSecrets"]],
+  ["build.secrets.uid", ["buildSecrets"]],
+  ["build.secrets.x-*", ["buildSecrets"]],
   ["command", ["command"]],
   ["pull_policy", ["pullPolicy"]],
   ["depends_on", ["dependsOn"]],
@@ -359,6 +374,13 @@ const normalizedServicePaths = [
   ["configs.source"],
   ["configs.target"],
   ["configs.x-*"],
+  ["secrets", ["secretFiles"]],
+  ["secrets.gid"],
+  ["secrets.mode"],
+  ["secrets.source"],
+  ["secrets.target"],
+  ["secrets.uid"],
+  ["secrets.x-*"],
   ["ports", ["endpoints"]],
   ["ports.app_protocol"],
   ["ports.host_ip"],
@@ -441,13 +463,6 @@ const preservedServicePaths = [
   "profiles",
   "read_only",
   "restart",
-  "secrets",
-  "secrets.gid",
-  "secrets.mode",
-  "secrets.source",
-  "secrets.target",
-  "secrets.uid",
-  "secrets.x-*",
   "security_opt",
   "shm_size",
   "stop_grace_period",
@@ -492,7 +507,6 @@ const rejectedServicePaths = [
   "build.provenance",
   "build.pull",
   "build.sbom",
-  "build.secrets",
   "build.shm_size",
   "build.ssh",
   "build.tags",
@@ -641,6 +655,7 @@ export const composeDispositionFor = (
   return undefined;
 };
 
+/** Every top-level key, plus the nested keys whose disposition differs from the entry that holds them. */
 export const composeTopLevelDispositions: Readonly<Record<string, ComposeDispositionEntry>> = {
   services: {
     disposition: "normalized",
@@ -659,18 +674,25 @@ export const composeTopLevelDispositions: Readonly<Record<string, ComposeDisposi
     rationale:
       "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare configs.",
   },
-  secrets: {
-    disposition: "preserved",
+  "configs.*.content": {
+    disposition: "normalized",
     rationale:
-      "Preserved losslessly in AppPlan.extensions.compose and capability-checked against composeProjectFields; creating a container fails with CapabilityError when the provider does not declare secrets.",
+      "Each service grant mounts the text as a read-only file; the text is not kept in AppPlan.extensions.compose.",
+  },
+  "configs.*.environment": rejectedEntry("configs.*.environment"),
+  secrets: {
+    disposition: "normalized",
+    rationale:
+      "Normalizes into ServicePlan.secretFiles for the services that name the secret, and ServicePlan.buildSecrets for the image builds that do.",
   },
   include: {
     disposition: "normalized",
-    rationale: "Normalizes into Lando includes.",
+    rationale:
+      "Accepted only in a Compose fragment, where each path becomes a Lando includes entry with kind: compose.",
   },
   version: {
     disposition: "normalized",
-    rationale: "Accepted and ignored after a deprecation notice as normalized compatibility handling.",
+    rationale: "Accepted only in a Compose fragment, where Lando ignores it.",
   },
   name: {
     disposition: "normalized",

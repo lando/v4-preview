@@ -1,9 +1,8 @@
 name: php-customization-extra-extension
-primary: app
 services:
   app:
     type: "php:8.3"
     build:
       artifact:
-        - "pecl install imagick"
-        - "docker-php-ext-enable imagick"
+        - "pecl install ast-1.1.4"
+        - "docker-php-ext-enable ast"

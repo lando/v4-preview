@@ -98,12 +98,17 @@ test("source cache refresh preserves authored catalog endpoints, layer merging, 
         services: {
           cache: { type: "redis", port: 6380, endpoints: [cacheWire] },
           php: { type: "php:8.3", via: "fpm", port: 9070, endpoints: [fpmWire] },
-          web: { type: "nginx", backend: "php", port: 8080, endpoints: [httpWire] },
+          web: {
+            type: "nginx",
+            backend: "php",
+            port: 8080,
+            endpoints: [httpWire],
+            routes: [{ hostname: "authored.lndo.site", endpoint: "browser" }],
+          },
           hidden: { type: "nginx", endpoints: [] },
           inbox: { type: "mailpit", endpoints: [], mailFrom: false },
           queue: { type: "rabbitmq", endpoints: [wireEndpoint("http", 15672, "dashboard")] },
         },
-        proxy: { web: [{ hostname: "authored.lndo.site", endpoint: "browser" }] },
       }),
     );
     // When
@@ -152,8 +157,7 @@ test("source cache refresh rejects portless routes to explicitly removed catalog
       join(root, ".lando.yml"),
       stringify({
         name,
-        services: { web: { type: "nginx", endpoints: [] } },
-        proxy: { web: [{ hostname: "removed.lndo.site" }] },
+        services: { web: { type: "nginx", endpoints: [], routes: [{ hostname: "removed.lndo.site" }] } },
       }),
     );
     // When

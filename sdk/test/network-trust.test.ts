@@ -41,7 +41,7 @@ describe("shouldBypassProxy", () => {
   test.each(["", " ", "\t\n"])("ignores blank configured NO_PROXY entry %j", (entry) => {
     for (const url of ["https://example.com/", "https://example.com./"]) {
       const plan = resolveNetworkTrustPlan(
-        { network: { proxy: { https: "http://proxy:3128", noProxy: [entry], injectIntoServices: false } } },
+        { outboundProxy: { https: "http://proxy:3128", noProxy: [entry] } },
         {},
       );
       expect(shouldBypassProxy(url, plan.proxy.noProxy)).toBe(false);
@@ -165,13 +165,10 @@ describe("resolveNetworkTrustPlan", () => {
   test("config proxy takes precedence over env proxy", () => {
     const plan = resolveNetworkTrustPlan(
       {
-        network: {
-          proxy: {
-            http: "http://cfg:1",
-            https: "http://cfg:2",
-            noProxy: ["a.com"],
-            injectIntoServices: false,
-          },
+        outboundProxy: {
+          http: "http://cfg:1",
+          https: "http://cfg:2",
+          noProxy: ["a.com"],
         },
       },
       {
@@ -218,7 +215,7 @@ describe("resolveNetworkTrustPlan", () => {
   test("all-null config disables every ambient proxy", () => {
     // Given explicit disabled proxies and an ambient fallback.
     const config = {
-      network: { proxy: { http: null, https: null, noProxy: [], injectIntoServices: false } },
+      outboundProxy: { http: null, https: null, noProxy: [] },
     };
     // When resolving configuration precedence.
     const plan = resolveNetworkTrustPlan(config, { ALL_PROXY: "http://all:7", HTTP_PROXY: "http://env:9" });
@@ -229,9 +226,7 @@ describe("resolveNetworkTrustPlan", () => {
   test("config null proxy value disables that proxy without falling back to env", () => {
     const plan = resolveNetworkTrustPlan(
       {
-        network: {
-          proxy: { http: null, https: "http://cfg:2", noProxy: [], injectIntoServices: false },
-        },
+        outboundProxy: { http: null, https: "http://cfg:2", noProxy: [] },
       },
       { HTTP_PROXY: "http://env:9" },
     );
@@ -241,8 +236,8 @@ describe("resolveNetworkTrustPlan", () => {
 
   test("collects CA cert paths from config and env, config first", () => {
     const plan = resolveNetworkTrustPlan(
-      { network: { ca: { certs: ["/cfg/a.pem"], trustHost: false, injectIntoServices: true } } },
-      { LANDO_NETWORK_CA_CERTS: JSON.stringify(["/env/b.pem"]) },
+      { tls: { ca: { certs: ["/cfg/a.pem"], trustHost: false } } },
+      { LANDO_TLS_CA_CERTS: JSON.stringify(["/env/b.pem"]) },
     );
     expect(plan.caCertPaths).toEqual(["/cfg/a.pem", "/env/b.pem"]);
     expect(plan.trustHost).toBe(false);
@@ -254,7 +249,7 @@ describe("resolveNetworkTrustPlan", () => {
     expect(plan.caCertPaths).toEqual([]);
   });
 
-  test("invalid LANDO_NETWORK_CA_CERTS throws a tagged error", () => {
-    expect(() => resolveNetworkTrustPlan({}, { LANDO_NETWORK_CA_CERTS: "not-json" })).toThrow();
+  test("invalid LANDO_TLS_CA_CERTS throws a tagged error", () => {
+    expect(() => resolveNetworkTrustPlan({}, { LANDO_TLS_CA_CERTS: "not-json" })).toThrow();
   });
 });

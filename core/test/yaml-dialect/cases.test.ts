@@ -200,8 +200,17 @@ const CASES: ReadonlyArray<DialectCase> = [
   {
     name: "a JSON flow mapping",
     input: 'x: {"a": 1}',
-    expect: err("{"),
+    expect: ok({ x: { a: 1 } }),
   },
+  {
+    name: "a nested flow mapping",
+    input: "x: {a: {b: [1, {c: 2}]}, d: http://h:80,}",
+    expect: ok({ x: { a: { b: [1, { c: 2 }] }, d: "http://h:80" } }),
+  },
+  { name: "a flow mapping key without a value", input: "x: {a, b: 1}", expect: err("a,") },
+  { name: "a repeated flow mapping key", input: "x: {a: 1, 'a': 2}", expect: err("'a'") },
+  { name: "an unquoted expression", input: "x: {{ a }}/b", expect: err("{{") },
+  { name: "a flow collection over several lines", input: "x: {\n  a: 1\n}", expect: err("{") },
   {
     name: "an empty flow mapping",
     input: "x: {}",

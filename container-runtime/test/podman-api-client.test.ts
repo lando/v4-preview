@@ -173,7 +173,7 @@ describe("Podman API client", () => {
 
   test("classifies malformed transport responses as internal with provider context", async () => {
     await withSocketServer(
-      () => "not-http",
+      () => "not-http\r\n\r\n",
       async ({ endpoint }) => {
         // Given
         const request = makePodmanApiClient(endpoint, ctx).request;

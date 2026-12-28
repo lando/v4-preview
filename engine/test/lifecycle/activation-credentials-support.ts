@@ -191,6 +191,8 @@ export const activation = (
       desiredPlan,
       provider: { ...provider, execStream },
       session: {
+        resolveSecretFiles: () => Effect.succeed([]),
+        resolveBuildSecrets: () => Effect.succeed([]),
         resolveEnvironment:
           options.resolveEnvironment ??
           ((env) =>

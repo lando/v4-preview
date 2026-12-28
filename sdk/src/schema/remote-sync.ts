@@ -63,12 +63,18 @@ export const DatasetBinding = Schema.Struct({
 export type DatasetBinding = typeof DatasetBinding.Type;
 
 export const RemoteEnvironment = Schema.Struct({
-  id: RemoteEnvId,
-  label: Schema.optionalKey(Schema.String),
-  protected: Schema.optionalKey(Schema.Boolean),
-  default: Schema.optionalKey(Schema.Boolean),
-  datasets: Schema.optionalKey(Schema.Array(DatasetKind)),
-});
+  id: RemoteEnvId.annotate({ description: "Identifier that selects this environment on the remote." }),
+  label: Schema.optionalKey(Schema.String).annotate({ description: "Display name of the environment." }),
+  protected: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether the remote marks this environment as protected.",
+  }),
+  default: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "Whether this is the default environment of the remote.",
+  }),
+  datasets: Schema.optionalKey(Schema.Array(DatasetKind)).annotate({
+    description: "Kinds of data this environment offers.",
+  }),
+}).annotate({ description: "An environment reported by a remote source." });
 export type RemoteEnvironment = typeof RemoteEnvironment.Type;
 
 export const RemoteLocator = Schema.Struct({
@@ -94,11 +100,15 @@ export const RemoteSendOptions = Schema.Struct({
 export type RemoteSendOptions = typeof RemoteSendOptions.Type;
 
 export const RemoteTestResult = Schema.Struct({
-  ok: Schema.Boolean,
-  env: Schema.optionalKey(RemoteEnvId),
-  message: Schema.optionalKey(Schema.String),
-  remediation: Schema.optionalKey(Schema.String),
-});
+  ok: Schema.Boolean.annotate({ description: "Whether the remote passed its check." }),
+  env: Schema.optionalKey(RemoteEnvId).annotate({
+    description: "Environment that was checked, when reported.",
+  }),
+  message: Schema.optionalKey(Schema.String).annotate({ description: "Explanation of the outcome." }),
+  remediation: Schema.optionalKey(Schema.String).annotate({
+    description: "Suggested action when the check did not pass.",
+  }),
+}).annotate({ description: "Outcome of testing or setting up an app remote." });
 export type RemoteTestResult = typeof RemoteTestResult.Type;
 
 export const DatasetCapabilities = Schema.Struct({
@@ -147,15 +157,23 @@ export const DatasetApplyResult = Schema.Struct({
 export type DatasetApplyResult = typeof DatasetApplyResult.Type;
 
 export const SyncResult = Schema.Struct({
-  direction: Schema.Literals(["pull", "push"]),
-  remote: Schema.String,
-  env: RemoteEnvId,
-  datasets: Schema.Array(DatasetKind),
-  changed: Schema.Boolean,
-  artifacts: Schema.optionalKey(Schema.Array(DataEndpoint)),
-  snapshots: Schema.optionalKey(Schema.Array(SnapshotHandle)),
-  summary: Schema.optionalKey(Schema.String),
-});
+  direction: Schema.Literals(["pull", "push"]).annotate({
+    description: "Whether data was pulled from or pushed to the remote.",
+  }),
+  remote: Schema.String.annotate({ description: "Name of the remote that took part." }),
+  env: RemoteEnvId.annotate({ description: "Remote environment that took part." }),
+  datasets: Schema.Array(DatasetKind).annotate({ description: "Kinds of data the operation covered." }),
+  changed: Schema.Boolean.annotate({ description: "Whether the operation changed the destination." }),
+  artifacts: Schema.optionalKey(Schema.Array(DataEndpoint)).annotate({
+    description: "Data artifacts the operation transferred, when reported.",
+  }),
+  snapshots: Schema.optionalKey(Schema.Array(SnapshotHandle)).annotate({
+    description: "Snapshots saved before local data was overwritten, when taken.",
+  }),
+  summary: Schema.optionalKey(Schema.String).annotate({
+    description: "Short description of what was synchronized.",
+  }),
+}).annotate({ description: "Data moved between an app and a remote by a pull or push." });
 export type SyncResult = typeof SyncResult.Type;
 
 export const RemoteSourceContribution = Schema.Struct({

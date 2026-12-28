@@ -1,13 +1,15 @@
+// allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   DATABASE_FAMILY_LOCAL_CLIENT_ARGS,
   type DatabaseFamily,
   type MysqlFamily,
   mysqlFamilyToolArgv,
+  mysqlFamilyToolNames,
+  mysqlFamilyToolShellWord,
   quoteMysqlIdentifier,
   quotePostgresIdentifier,
 } from "@lando/sdk/database-creds";
 import { type DumpAdjuster, type MysqlDumpTarget, makeMysqlDumpAdjuster } from "./dump-adjustments.ts";
-// allow: SIZE_OK — Declarative family switches keep client commands and dump policies together; streaming mechanics live in separate modules.
 import {
   type DumpCompletenessRule,
   mongoDumpCompleteness,
@@ -166,7 +168,18 @@ export const dumpCommand = (
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlFamilyToolArgv(family, "dump", [
+      // MySQL 9.7 dumps server-wide policies even for one database. Older clients warn
+      // even with --loose-, so ask the actual tool in the same container invocation.
+      return [
+        "sh",
+        "-c",
+        `tool=${mysqlFamilyToolShellWord(family, "dump")}
+help=$("$tool" --no-defaults --help) || exit $?
+case "$help" in
+  *"  --masking-policies "*) set -- --skip-masking-policies "$@" ;;
+esac
+exec "$tool" "$@"`,
+        mysqlFamilyToolNames(family, "dump")[0],
         "-h",
         "127.0.0.1",
         "-P",
@@ -180,9 +193,14 @@ export const dumpCommand = (
         "--max-allowed-packet=1G",
         ...(family === "mysql" ? ["--set-gtid-purged=OFF"] : []),
         "--no-tablespaces",
+        // Preserve the native preamble even when client option files suppress it.
+        "--skip-compact",
+        "--comments",
+        "--set-charset",
+        "--routines",
         "--",
         creds.database,
-      ]);
+      ];
     case "postgres":
       return [
         "pg_dump",
@@ -229,22 +247,40 @@ export const loadCommand = (
   }
 };
 
+// Keep the catalog lookup by schema, but don't let a case-insensitive metadata collation
+// match a different database on a server where schema names are case-sensitive.
+const mysqlHasObject = (kind: "table" | "routine" | "event") =>
+  `EXISTS (SELECT 1 FROM information_schema.${kind}s WHERE ${kind}_schema=DATABASE() ` +
+  `AND (@@lower_case_table_names <> 0 OR ${kind}_schema=CAST(DATABASE() AS BINARY)))`;
+
+const MYSQL_OCCUPANCY_QUERY =
+  `SELECT ${mysqlHasObject("table")} OR ${mysqlHasObject("routine")} OR ${mysqlHasObject("event")} ` +
+  "FROM DUAL WHERE DATABASE() IS NOT NULL";
+
+// Object OIDs are local to each catalog. Match both parts of the address when
+// excluding extension members, even when the extension lives in a user schema.
+const POSTGRES_OCCUPANCY_QUERY = `SELECT EXISTS (
+  SELECT 1 FROM (
+    SELECT 'pg_catalog.pg_class'::regclass AS classid, oid AS objid, relnamespace AS nsp
+    FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+    UNION ALL
+    SELECT 'pg_catalog.pg_proc'::regclass, oid, pronamespace FROM pg_catalog.pg_proc
+  ) obj
+  JOIN pg_catalog.pg_namespace n ON n.oid = obj.nsp
+  WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_depend d
+      WHERE d.classid = obj.classid AND d.objid = obj.objid AND d.deptype = 'e'
+    )
+)::int`;
+
 export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
   switch (family) {
     case "mysql":
     case "mariadb":
-      return mysqlClient(family, creds, [
-        "-D",
-        creds.database,
-        "-N",
-        "-e",
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'",
-      ]);
+      return mysqlClient(family, creds, ["-D", creds.database, "-N", "-e", MYSQL_OCCUPANCY_QUERY]);
     case "postgres":
-      return postgresClient(creds, [
-        "-tAc",
-        "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')",
-      ]);
+      return postgresClient(creds, ["-tAc", POSTGRES_OCCUPANCY_QUERY]);
     case "mongodb":
       return mongoShell("db.getCollectionNames().length");
     case "mssql":
@@ -261,9 +297,37 @@ export const countCommand = (family: SqlFamily, creds: SqlCommandCreds): Readonl
   }
 };
 
+export const readinessCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
+  switch (family) {
+    case "mysql":
+    case "mariadb":
+      return mysqlClient(family, creds, ["-D", creds.database, "-N", "-e", "SELECT 1"]);
+    case "postgres":
+      return postgresClient(creds, ["-tAc", "SELECT 1"]);
+    case "mongodb":
+    case "mssql":
+      return countCommand(family, creds);
+    default:
+      return assertNever(family);
+  }
+};
+
 /** Asks the server an import goes to what it supports, as the load client connects to it. */
 export const mysqlServerCommand = (family: MysqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> =>
   mysqlClient(family, creds, ["-N", "-B", "-e", MYSQL_SERVER_QUERY]);
+
+export const mysqlDatabaseDefaultsCommand = (
+  family: MysqlFamily,
+  creds: SqlCommandCreds,
+): ReadonlyArray<string> =>
+  mysqlClient(family, creds, [
+    "-D",
+    creds.database,
+    "-N",
+    "-B",
+    "-e",
+    "SELECT @@session.character_set_database, @@session.collation_database",
+  ]);
 
 export const versionCommand = (family: SqlFamily, creds: SqlCommandCreds): ReadonlyArray<string> => {
   switch (family) {

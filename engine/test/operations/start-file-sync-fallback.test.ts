@@ -618,7 +618,13 @@ describe("file-sync session reconciliation", () => {
     const engine = {
       ...TestFileSyncEngine,
       id: "mutagen",
-      listSessions: () => Effect.succeed([listed(entry.session, "errored")]),
+      listSessions: () =>
+        Effect.succeed([
+          {
+            ...listed(entry.session, "errored"),
+            detail: "Sync stopped itself. The volume may hold the only copy.",
+          },
+        ]),
       resumeSession: () => Effect.sync(() => calls.push("resume")),
       flushSession: () => Effect.sync(() => calls.push("flush")),
       terminateSession: () => Effect.sync(() => calls.push("terminate")),
@@ -627,7 +633,13 @@ describe("file-sync session reconciliation", () => {
       Effect.result(startFileSyncSessions(singleSessionPlan, events).pipe(provideFileSyncEngine(engine))),
     );
     expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") expect(result.failure._tag).toBe("FileSyncStartError");
+    if (result._tag === "Failure") {
+      expect(result.failure._tag).toBe("FileSyncStartError");
+      // The engine's own explanation is what tells the user which files to protect.
+      expect(result.failure).toMatchObject({
+        remediation: "Sync stopped itself. The volume may hold the only copy.",
+      });
+    }
     expect(calls).toEqual([]);
   });
 

@@ -100,7 +100,8 @@ export class LandofileFileSession {
         authoredPath,
         resolvedPath: absolutePath,
         appRoot: this.source.appRoot,
-        remediation: "Move the file under the app root or enable allowLoadOutsideRoot in global config.",
+        remediation:
+          "Move the file under the app root or run `lando config set landofileLoad.allowOutsideRoot true`.",
       });
     }
     if (inCandidate && mountedEntry(absolutePath) === undefined) {
@@ -118,13 +119,13 @@ export class LandofileFileSession {
     this.#expressionPaths.add(absolutePath);
     if (this.#expressionPaths.size > this.policy.maxFilesPerExpression) {
       throw new LandofileLoadLimitError({
-        message: "Landofile expression references too many files.",
+        message: `Landofile expression references more than ${this.policy.maxFilesPerExpression} files.`,
         kind: "files-per-expression",
         limit: this.policy.maxFilesPerExpression,
         observed: this.#expressionPaths.size,
         sourcePath: this.source.sourcePath,
         authoredPath,
-        remediation: "Raise loadMaxFilesPerExpression or split the expression.",
+        remediation: "Split the expression into several that each reference fewer files.",
       });
     }
     const cached = this.#loaded.get(absolutePath);
@@ -138,13 +139,13 @@ export class LandofileFileSession {
       (mounted === undefined ? statSync(absolutePath) : { size: mounted.byteLength, mtimeMs: 0 });
     if (stat.size > this.policy.maxFileBytes) {
       throw new LandofileLoadLimitError({
-        message: `Landofile load file ${authoredPath} exceeds the byte limit.`,
+        message: `Landofile load file ${authoredPath} is ${stat.size} bytes, over the ${this.policy.maxFileBytes}-byte limit.`,
         kind: "file-bytes",
         limit: this.policy.maxFileBytes,
         observed: stat.size,
         sourcePath: this.source.sourcePath,
         authoredPath,
-        remediation: "Raise loadMaxFileBytes or use a smaller local file.",
+        remediation: "Use a smaller local file.",
       });
     }
     const bytes = observed?.read() ?? mounted ?? readFileSync(absolutePath);

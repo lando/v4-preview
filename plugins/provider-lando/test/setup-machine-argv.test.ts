@@ -3,7 +3,6 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { HostPlatform } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
 
-import { classifyWindowsManagedSetupResult } from "../../../scripts/windows-managed-setup-acceptance.ts";
 import {
   type MachineSpawn,
   WindowsMachinePrerequisiteError,
@@ -148,18 +147,6 @@ describe("provider-lando system machine runner argv", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(WindowsMachinePrerequisiteError);
-        expect(
-          classifyWindowsManagedSetupResult({
-            exitCode: 1,
-            stdout: JSON.stringify({
-              apiVersion: "v4",
-              command: "meta:setup",
-              ok: false,
-              error: { _tag: failure.value._tag, message: failure.value.message },
-            }),
-            stderr: "",
-          }),
-        ).toMatchObject({ outcome: "skipped", exitCode: 0 });
       }
     }
   });
@@ -175,7 +162,11 @@ describe("provider-lando system machine runner argv", () => {
       "",
       Array.from("WSL 2 requires an update to its kernel component.").join("\0"),
     ],
-    ["WSL guest OS import failure", "", "Error: the WSL import of guest OS failed: exit status 0xffffffff"],
+    [
+      "WSL guest OS import failure",
+      "",
+      "Error: the WSL import of guest OS failed: command C:\\WINDOWS\\system32\\wsl.exe [C:\\WINDOWS\\system32\\wsl.exe --import podman-lando dist rootfs.tar --version 2] failed: exit status 0xffffffff",
+    ],
   ] as const) {
     test(`win32 create recognizes Podman's ${name} as a virtualization prerequisite`, async () => {
       const failingSpawn: MachineSpawn = () => ({
@@ -192,18 +183,6 @@ describe("provider-lando system machine runner argv", () => {
         expect(failure._tag).toBe("Some");
         if (failure._tag === "Some") {
           expect(failure.value).toBeInstanceOf(WindowsMachinePrerequisiteError);
-          expect(
-            classifyWindowsManagedSetupResult({
-              exitCode: 1,
-              stdout: JSON.stringify({
-                apiVersion: "v4",
-                command: "meta:setup",
-                ok: false,
-                error: { _tag: failure.value._tag, message: failure.value.message },
-              }),
-              stderr: "",
-            }),
-          ).toMatchObject({ outcome: "skipped", exitCode: 0 });
         }
       }
     });
@@ -273,18 +252,6 @@ describe("provider-lando system machine runner argv", () => {
         expect(failure.value.message).toBe(
           "Podman machine start failed.\nPodman output:\nwin-sshproxy WSL connection failed",
         );
-        expect(
-          classifyWindowsManagedSetupResult({
-            exitCode: 2,
-            stdout: "",
-            stderr: JSON.stringify({
-              apiVersion: "v4",
-              command: "meta:setup",
-              ok: false,
-              error: { _tag: failure.value._tag, message: failure.value.message },
-            }),
-          }),
-        ).toMatchObject({ outcome: "failed", exitCode: 1 });
       }
     }
   });

@@ -10,7 +10,7 @@ services:
     depends_on:
       - database
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
   database:
     type: mariadb:11.4
   node:

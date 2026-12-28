@@ -4,5 +4,6 @@
  */
 export { sdkVendorFileName } from "./catalog.ts";
 export { authoringManifestPins } from "./dependencies.ts";
+export { refusedWrite } from "./manifest.ts";
 export { preparePluginAuthoring, validatePluginAuthoring } from "./prepare.ts";
 export { type AuthoringKitSource, loadAuthoringKitSource } from "./source.ts";

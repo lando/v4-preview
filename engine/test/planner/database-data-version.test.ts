@@ -6,6 +6,7 @@ import {
   ServiceName,
   classifyDataVersionRefusal,
   evaluateDataVersionRecords,
+  stampDataVersionImage,
 } from "@lando/sdk/schema";
 import type { AppFeatureDefinition, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
@@ -76,7 +77,10 @@ const plan = (services: Readonly<Record<string, unknown>>, overrides = false) =>
     }),
   );
 
-test("plans version contracts only for stock database processes and the pinned PostgreSQL data path", async () => {
+/** PostgreSQL cannot open another major version's files, so its contract carries the commands that move them. */
+const moves = { dump: { command: expect.any(Array) }, load: { command: expect.any(Array) } };
+
+test("plans a version contract for any database image and launch command, on the pinned PostgreSQL data path", async () => {
   const { services } = await plan({
     mariadb: { type: "mariadb:10.11" },
     mysql: { type: "mysql:8.4" },
@@ -93,25 +97,51 @@ test("plans version contracts only for stock database processes and the pinned P
     pinned: { type: "postgres:16", environment: { PGDATA: "/var/lib/postgresql/data" } },
   });
   const version = (name: string) => services[ServiceName.make(name)]?.dataVersion;
-  expect(version("mariadb")).toMatchObject({ target: "/var/lib/mysql", series: { image: "10.11" } });
-  expect(version("mysql")).toMatchObject({ target: "/var/lib/mysql", series: { image: "8.4" } });
+  expect(version("mariadb")).toMatchObject({
+    target: "/var/lib/mysql",
+    series: { imageVersion: { env: "MARIADB_VERSION" }, depth: 2, upgrade: "in-place" },
+  });
+  expect(version("mysql")).toMatchObject({
+    target: "/var/lib/mysql",
+    series: { imageVersion: { env: "MYSQL_VERSION" }, depth: 2, upgrade: "in-place" },
+  });
   expect(version("postgres")).toMatchObject({
     target: "/var/lib/postgresql/data",
-    series: { image: "17", upgrade: "unsupported" },
+    series: { imageVersion: { env: "PG_MAJOR" }, depth: 1, upgrade: moves },
   });
-  expect(version("pinned")?.series?.image).toBe("16");
+  expect(version("custom")).toEqual(version("postgres"));
+  expect(version("customTag")).toEqual(version("postgres"));
+  expect(version("pinned")).toEqual(version("postgres"));
+  for (const name of ["command", "digest"]) expect(version(name)).toEqual(version("mariadb"));
+  for (const name of ["entrypoint", "latest"]) expect(version(name)).toEqual(version("mysql"));
+  // Only the acquired image says which version it is.
+  for (const { dataVersion } of Object.values(services)) expect(dataVersion?.series?.image).toBeUndefined();
   expect(String(version("mongo")?.target)).toBe("/data/db");
+  expect(version("built")).toEqual(version("mongo"));
   expect(version("mongo")?.series).toBeUndefined();
-  for (const name of ["custom", "command", "entrypoint", "built"]) expect(version(name)).toBeUndefined();
-  for (const name of ["digest", "latest", "customTag"]) {
-    expect(version(name)?.series?.records).not.toBeEmpty();
-    expect(version(name)?.series?.image).toBeUndefined();
-  }
   expect(version("pgdata")?.series).toBeUndefined();
   expect(version("pgdata")?.refusals).not.toBeEmpty();
 });
 
-test("keeps startup refusals but drops series after a child launcher or app feature replaces its inputs", async () => {
+test.each([
+  ["mysql", { MYSQL_VERSION: "26.10.0.1-1.el9", MYSQL_MAJOR: "innovation" }, "26.10"],
+  ["mysql", { MYSQL_VERSION: "8" }, undefined],
+  ["mariadb", { MARIADB_VERSION: "1:13.1.2+maria~ubu2404" }, "13.1"],
+  ["mariadb", { MARIADB_VERSION: "11.4.2" }, "11.4"],
+  ["postgres", { PG_MAJOR: "19", PG_VERSION: "19.0-1.pgdg13+1" }, "19"],
+  ["postgres", { PG_VERSION: "19.0" }, undefined],
+] as const)("reads the %s version an image states in %j", async (type, env, expected) => {
+  const { services } = await plan({ db: { type } });
+  const contract = services[ServiceName.make("db")]?.dataVersion;
+  if (contract === undefined) throw new Error("Expected a planned database contract");
+  const read = stampDataVersionImage(contract, { imageId: "sha256:new", env });
+  expect(read.series?.image).toBe(expected);
+  expect(read.series?.imageId).toBe("sha256:new");
+  // Another image never inherits what the last one said.
+  expect(stampDataVersionImage(read, {}).series).toEqual(contract.series);
+});
+
+test("keeps the version contract after a child launcher or app feature replaces its inputs", async () => {
   const { services } = await plan(
     {
       child: { type: child.id },
@@ -125,21 +155,31 @@ test("keeps startup refusals but drops series after a child launcher or app feat
   expect(artifact?.artifact).toEqual({ kind: "ref", ref: "example/postgres:17" });
   for (const service of [process, artifact]) {
     expect(service?.dataVersion?.refusals).not.toBeEmpty();
-    expect(service?.dataVersion?.series).toBeUndefined();
+    expect(service?.dataVersion?.series?.imageVersion?.env).toBe("PG_MAJOR");
   }
 });
 
 test.each([
-  ["mariadb:10.11", ["--max-connections=77"], "10.11"],
-  ["mysql:8.4", ["--max-connections=77"], "8.4"],
-  ["postgres:17", ["-c", "max_connections=77"], "17"],
-  ["postgres:19", ["-c", "max_connections=77"], "19"],
-] as const)("keeps %s series when extraArgs extend its stock launcher", async (type, extraArgs, image) => {
-  const { services } = await plan({ db: { type, extraArgs } });
-  const db = services[ServiceName.make("db")];
-  expect(db?.command?.slice(-extraArgs.length)).toEqual([...extraArgs]);
-  expect(db?.dataVersion?.series?.image).toBe(image);
-});
+  ["mariadb:10.11", ["--max-connections=77"]],
+  ["mysql:8.4", ["--max-connections=77"]],
+  ["postgres:17", ["-c", "max_connections=77"]],
+  ["postgres:19", ["-c", "max_connections=77"]],
+] as const)(
+  "keeps the %s version contract when extraArgs extend its stock launcher",
+  async (type, extraArgs) => {
+    const { services } = await plan({ db: { type, extraArgs }, plain: { type } });
+    const db = services[ServiceName.make("db")];
+    expect(db?.command?.slice(-extraArgs.length)).toEqual([...extraArgs]);
+    // Moving the data takes the server's settings along, so only those commands may differ.
+    const contract = (name: string) => {
+      const found = services[ServiceName.make(name)]?.dataVersion;
+      if (found?.series === undefined) throw new Error(`Expected a version contract for ${name}`);
+      const { upgrade, ...series } = found.series;
+      return { ...found, series: { ...series, inPlace: upgrade === "in-place" } };
+    };
+    expect(contract("db")).toEqual(contract("plain"));
+  },
+);
 
 test("rejects database extraArgs when a later feature replaces the stock launcher", async () => {
   await expect(
@@ -220,7 +260,7 @@ test("classifies actual database startup diagnostics and reads MySQL upgrade his
   expect(classifyDataVersionRefusal(mongo, { exitCode: 1, lines })).toBeUndefined();
 });
 
-test("classifies PostgreSQL 18 and 19 cross-major data directories as unsupported", async () => {
+test("classifies PostgreSQL 18 and 19 cross-major data directories as ones to move", async () => {
   const { services } = await plan({
     pg19: { type: "postgres:19" },
     pg18: { type: "postgres:18" },
@@ -231,7 +271,7 @@ test("classifies PostgreSQL 18 and 19 cross-major data directories as unsupporte
   if (pg19 === undefined || pg18 === undefined)
     throw new Error("Expected planned PostgreSQL 18 and 19 data-version contracts");
   expect(pg19Service?.artifact).toEqual({ kind: "ref", ref: "postgres:19" });
-  expect(pg19.series).toMatchObject({ image: "19", upgrade: "unsupported", depth: 1 });
+  expect(pg19.series).toMatchObject({ upgrade: moves, depth: 1 });
   expect(
     evaluateDataVersionRecords(new Map([["/var/lib/postgresql/data/PG_VERSION", "18\n"]]), pg19),
   ).toEqual({

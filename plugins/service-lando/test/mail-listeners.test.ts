@@ -15,6 +15,7 @@ const validate = (type: "mailpit" | "mailhog", service: typeof ServiceConfig.Typ
   const feature = type === "mailpit" ? mailpitServiceFeature : mailhogServiceFeature;
   if (feature.validateEffective === undefined) throw new Error("Missing effective validation");
   return feature.validateEffective({
+    appName: "myapp",
     serviceName: "mail",
     serviceType: type,
     appRoot: "/srv/apps/myapp",

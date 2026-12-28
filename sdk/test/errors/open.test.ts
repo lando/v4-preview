@@ -8,14 +8,14 @@ describe("OpenTargetUnresolvedError", () => {
       message: "No openable target for app myapp.",
       app: "myapp",
       services: ["web", "db"],
-      remediation: "Declare a route under `proxy:` in your Landofile.",
+      remediation: "Declare a route under `services.web.routes` in your Landofile.",
     });
 
     expect(error._tag).toBe("OpenTargetUnresolvedError");
     expect(error.message).toBe("No openable target for app myapp.");
     expect(error.app).toBe("myapp");
     expect(error.services).toEqual(["web", "db"]);
-    expect(error.remediation).toContain("proxy:");
+    expect(error.remediation).toContain("services.web.routes");
   });
 
   test("decodes through schema preserving fields", () => {

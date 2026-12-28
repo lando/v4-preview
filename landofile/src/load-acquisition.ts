@@ -11,21 +11,25 @@ import {
 import { LandofileShape } from "@lando/sdk/schema";
 import { Result } from "effect";
 import { attributeIncludeError } from "./include-guard.ts";
-import { decodeIncludeAcquisition, includeAcquisitionView } from "./include-layer-overlays.ts";
+import {
+  ACQUISITION_KEYS,
+  acquisitionProjection,
+  decodeIncludeAcquisition,
+  includeAcquisitionView,
+} from "./include-layer-overlays.ts";
 import { type LoadFailureRecorder, loadPathBlocked } from "./load-failures.ts";
 import type { AuthoredDocument, AuthoredOrigin } from "./provenance.ts";
 import { assertCompatibleIncludeFields } from "./tooling-include-entries.ts";
 import { validationErrorFromCause } from "./validation.ts";
-
-const ACQUISITION_KEYS = ["includes", "include", "toolingIncludes", "lando"] as const;
 
 export const prepareIncludeAcquisition = (
   document: AuthoredDocument,
   context: { readonly recorder: LoadFailureRecorder; readonly source: AuthoredOrigin },
 ): AuthoredDocument => {
   if (ACQUISITION_KEYS.every((key) => document.value[key] === undefined)) return document;
+  const authored = acquisitionProjection(document.value);
   if (context.recorder.blocked.length === 0) {
-    const acquisition = decodeIncludeAcquisition(document.value);
+    const acquisition = decodeIncludeAcquisition(authored);
     if (Result.isSuccess(acquisition) && assertCompatibleIncludeFields(acquisition.success) === undefined)
       return document;
   }
@@ -37,11 +41,7 @@ export const prepareIncludeAcquisition = (
     LandofileShape,
     withValueOrigins({}, () => origins.source),
     {
-      value: Object.fromEntries(
-        ACQUISITION_KEYS.flatMap((key) =>
-          Object.hasOwn(document.value, key) ? [[key, document.value[key]]] : [],
-        ),
-      ),
+      value: authored,
       origins: {
         ...origins,
         children: new Map(
@@ -58,20 +58,16 @@ export const prepareIncludeAcquisition = (
   for (const key of ACQUISITION_KEYS) {
     const value = projected[key];
     if (value === undefined) continue;
-    let parts: [string | number | undefined, unknown][];
-    if (Array.isArray(value)) parts = value.map((entry, index) => [index, entry]);
-    else if (key === "toolingIncludes" && isPlainRecord(value)) parts = Object.entries(value);
-    else parts = [[undefined, value]];
-    const accepted: [string | number | undefined, unknown][] = [];
+    const parts: readonly (readonly [number | undefined, unknown])[] = Array.isArray(value)
+      ? value.map((entry, index) => [index, entry] as const)
+      : [[undefined, value]];
+    const accepted: unknown[] = [];
     const entryOrigins = new Map<string | number, ValueOrigins<AuthoredOrigin>>();
     for (const [part, entry] of parts) {
       const path = part === undefined ? [key] : [key, part];
       const source = valueOriginAt(projection.origins, path).source;
       if (loadPathBlocked(context.recorder, source)) continue;
-      let candidateValue = entry;
-      if (typeof part === "number") candidateValue = [entry];
-      else if (part !== undefined) candidateValue = { [part]: entry };
-      const candidate = { [key]: candidateValue };
+      const candidate = { [key]: part === undefined ? entry : [entry] };
       const decoded = Result.try({
         try: () => includeAcquisitionView(candidate),
         catch: (cause) => validationErrorFromCause(context.source.file, candidate, cause),
@@ -109,23 +105,15 @@ export const prepareIncludeAcquisition = (
         );
         continue;
       }
-      if (part !== undefined)
-        entryOrigins.set(
-          typeof part === "number" ? accepted.length : part,
-          valueOriginAt(projection.origins, [key, part]),
-        );
-      accepted.push([part, entry]);
+      if (part !== undefined) entryOrigins.set(accepted.length, valueOriginAt(projection.origins, path));
+      accepted.push(entry);
     }
-    if (Array.isArray(value)) {
-      const entries = accepted.map(([, entry]) => entry);
-      result[key] = isLandofileOverride(document.value[key]) ? override(entries) : entries;
-    } else if (key === "toolingIncludes" && isPlainRecord(value))
-      result[key] = Object.fromEntries(accepted.map(([part, entry]) => [part, entry]));
+    if (Array.isArray(value))
+      result[key] = isLandofileOverride(document.value[key]) ? override(accepted) : accepted;
     else if (accepted.length === 0) delete result[key];
     else result[key] = value;
     const node = projection.origins.children.get(key);
-    if (node !== undefined && (Array.isArray(value) || key === "toolingIncludes"))
-      children.set(key, { ...node, children: entryOrigins });
+    if (node !== undefined && Array.isArray(value)) children.set(key, { ...node, children: entryOrigins });
   }
   return { value: result, provenance: { ...document.provenance, origins: { ...origins, children } } };
 };

@@ -1,5 +1,4 @@
 name: command-aliases-demo
-runtime: 4
 primary: web
 services:
   web:

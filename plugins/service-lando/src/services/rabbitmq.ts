@@ -1,4 +1,5 @@
 import {
+  AbsolutePath,
   PortNumber,
   PortablePath,
   type ServiceConfig,
@@ -9,6 +10,7 @@ import { RabbitMQServiceConfig } from "@lando/sdk/schema/services/rabbitmq";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { dataNameFor } from "../app-name.ts";
 import { IMAGE_DEFAULT_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import {
   ServiceConfigIssue,
@@ -85,11 +87,10 @@ export const RABBITMQ_FEATURE_ID = "service-lando.rabbitmq";
  */
 const applyDataNodeName = (ctx: ServiceFeatureContext): void => {
   const host = (name: string) =>
-    landoServiceContainerName(normalizeAppSlug(name, ctx.appRoot), ctx.serviceName);
-  const appName = ctx.appName ?? "app";
-  const node = host(ctx.dataName ?? appName);
+    landoServiceContainerName(normalizeAppSlug(name, AbsolutePath.make(ctx.appRoot)), ctx.serviceName);
+  const node = host(dataNameFor(ctx));
   ctx.addEnv("RABBITMQ_NODENAME", `rabbit@${node}`);
-  if (node !== host(appName)) ctx.addHostAlias({ hostname: node, ip: "127.0.0.1" });
+  if (node !== host(ctx.appName)) ctx.addHostAlias({ hostname: node, ip: "127.0.0.1" });
 };
 
 const applyRabbitMQFeature = (ctx: ServiceFeatureContext): void => {

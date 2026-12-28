@@ -293,10 +293,15 @@ describe("provider-podman apply image pull", () => {
     );
   });
 
-  test("re-pulls a Variant-less registry inspect against a linux/arm/v7 pin", async () => {
+  test("re-pulls a registry image of another variant against a linux/arm/v7 pin", async () => {
     const fake = makeFakeApi({
       inspectStatus: 200,
-      inspectBody: { Os: "linux", Architecture: "arm", RepoDigests: [`${mailpitRef}@sha256:test`] },
+      inspectBody: {
+        Os: "linux",
+        Architecture: "arm",
+        Variant: "v6",
+        RepoDigests: [`${mailpitRef}@sha256:test`],
+      },
     });
     const plan = makePlan([makeService("mailpit", mailpitRef, { platform: "linux/arm/v7" })]);
 
@@ -307,17 +312,17 @@ describe("provider-podman apply image pull", () => {
     );
   });
 
-  test("fails a Variant-less local build against a variant pin without pulling", async () => {
+  test("fails a local build of another variant against a variant pin without pulling", async () => {
     const fake = makeFakeApi({
       inspectStatus: 200,
-      inspectBody: { Os: "linux", Architecture: "arm", RepoDigests: [] },
+      inspectBody: { Os: "linux", Architecture: "arm", Variant: "v6", RepoDigests: [] },
     });
     const plan = makePlan([makeService("mailpit", mailpitRef, { platform: "linux/arm/v7" })]);
 
     const failure = await applyFailure(plan, fake.api);
 
     expect(failure).toBeInstanceOf(ProviderUnavailableError);
-    expect((failure as ProviderUnavailableError).message).toContain("linux/arm");
+    expect((failure as ProviderUnavailableError).message).toContain("linux/arm/v6");
     expect((failure as ProviderUnavailableError).message).toContain("linux/arm/v7");
     expect(fake.requests.some((entry) => entry.startsWith("POST /libpod/images/pull"))).toBe(false);
     expect(fake.requests.some((entry) => entry.startsWith("POST /containers/create"))).toBe(false);

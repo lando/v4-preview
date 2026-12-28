@@ -1,6 +1,6 @@
 name: host-agent-1password
 sshAgent:
-  sidecar: false
+  mode: host
 primary: app
 services:
   app:

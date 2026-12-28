@@ -32,19 +32,23 @@ const adjustmentNote = (adjustment: DumpAdjustment): string => {
 };
 
 type UndoGuidance =
-  | { readonly kind: "commands"; readonly commands: ReadonlyArray<string> }
+  | { readonly kind: "command"; readonly command: string }
   | { readonly kind: "unverified"; readonly note: string };
 
 /** How to reverse the operation. An unverified undo point gets no command to paste. */
 const undoGuidance = (result: DbCommandResult): UndoGuidance | undefined => {
   const id = result.recoverySnapshotId;
   if (id === undefined) return undefined;
-  const restore = `lando db:restore ${id} --service ${result.service} --yes`;
+  const command = `lando db:restore ${id} --service ${result.service} --yes`;
+  // The Landofile can select another version than the undo point holds, now or after the start commands.
+  // The restore itself then says which version to select, so undoing stays one command.
+  const anyVersion = { kind: "command", command: `${command} --any-series` } as const;
   const prerequisite = result.undoPrerequisite;
-  if (prerequisite === undefined) return { kind: "commands", commands: [restore] };
+  if (prerequisite === undefined)
+    return (result.startCommands ?? []).length > 1 ? anyVersion : { kind: "command", command };
   switch (prerequisite.step) {
     case "select-data-series":
-      return { kind: "commands", commands: [prerequisite.command, restore] };
+      return anyVersion;
     case "verify-data-series":
       return {
         kind: "unverified",
@@ -83,12 +87,12 @@ export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument |
     notes.push({ text: "The database was left stopped.", ...(attention ? { tone: "warn" as const } : {}) });
   if (undo?.kind === "unverified") notes.push({ text: undo.note, tone: "warn" });
   else if (undo !== undefined && stopped)
-    notes.push(`To undo this restore: ${undo.commands.map((command) => `\`${command}\``).join(", then ")}.`);
+    notes.push(`To undo this restore instead, run \`${undo.command}\`.`);
   for (const adjustment of adjustments) notes.push(adjustmentNote(adjustment));
   if (result.nextStep !== undefined && startCommands.length === 0) {
     notes.push(result.nextStep);
   }
-  const nextSteps = stopped ? startCommands : undo?.kind === "commands" ? undo.commands : [];
+  const nextSteps = stopped ? startCommands : undo?.kind === "command" ? [undo.command] : [];
   const title =
     result.snapshotId !== undefined
       ? `Restored snapshot ${result.snapshotId}`
@@ -100,7 +104,7 @@ export const buildRecoveryHintDocument = (result: DbCommandResult): UiDocument |
   return uiVerdict({
     title,
     tone: attention ? "warn" : "ok",
-    ...(result.restoredSeries === undefined ? {} : { subtitle: `data series ${result.restoredSeries}` }),
+    ...(result.restoredSeries === undefined ? {} : { subtitle: `version ${result.restoredSeries} data` }),
     kv,
     ...(notes.length === 0 ? {} : { notes }),
     ...(nextSteps.length === 0 ? {} : { nextSteps }),

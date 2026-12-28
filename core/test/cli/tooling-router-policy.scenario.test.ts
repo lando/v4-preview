@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 
-import type { LandofileShape } from "@lando/sdk/schema";
+import type { NamedLandofile } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -49,7 +49,7 @@ const writeTask = async (fixture: PolicyFixture, name: string, marker: string): 
 const writeFreshCache = async (
   fixture: PolicyFixture,
   taskName: string,
-  landofile: LandofileShape,
+  landofile: NamedLandofile,
 ): Promise<void> => {
   await Effect.runPromise(
     writeAppCommandCacheStrict({
@@ -111,7 +111,7 @@ test("Given a fresh cached task with an unsatisfied version constraint, command-
   const sourceMarker = join(source.root, "task-ran");
   const compiledMarker = join(compiled.root, "task-ran");
   try {
-    const landofile: LandofileShape = { name: "version-policy", lando: ">=99" };
+    const landofile: NamedLandofile = { name: "version-policy", lando: ">=99" };
     for (const [fixture, marker] of [
       [source, sourceMarker],
       [compiled, compiledMarker],

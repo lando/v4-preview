@@ -25,9 +25,9 @@ const SetupAppliedResultSchema = Schema.Struct({
   providerId: Schema.String,
   installDir: Schema.String,
   fileSyncStatus: Schema.Literals(["deferred", "installed", "satisfied", "unavailable"]),
-  networkCaInjectionConfigured: Schema.Boolean.annotate({
+  caInheritConfigured: Schema.Boolean.annotate({
     description:
-      "Host-global CA injection configuration: true when setup resolved at least one host CA file and network.ca.injectIntoServices is enabled, so configured host CAs are set to inject into eligible type: lando services. This is setup-level configuration, not the CA set of any particular service; content de-duplication and per-service security.inheritNetworkCa opt-out are resolved when an app is planned.",
+      "Host-global CA configuration for services: true when setup resolved at least one host CA file and serviceDefaults.tls.ca.inherit is on, so configured host CAs are set to inject into eligible type: lando services. This is setup-level configuration, not the CA set of any particular service; content de-duplication and app and service tls.ca.inherit settings are resolved when an app is planned.",
   }),
   trustStores: Schema.optionalKey(Schema.Array(TrustStoreChange)).annotate({
     description:

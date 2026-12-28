@@ -28,6 +28,14 @@ const article = (kind: string): string => `${kind === "array" || kind === "objec
 const closest = (name: string | undefined, candidates: Iterable<string>): string | undefined =>
   name === undefined ? undefined : suggestionForUnknownKey(name, [...candidates]);
 
+/** Scopes that were renamed, each with the read that replaced it. */
+const RENAMED_SCOPES: Readonly<Record<string, string>> = { proxy: "{{ router.defaultDomain }}" };
+
+const renamedScope = (names: ReadonlyArray<string>): string | undefined => {
+  const name = names.find((candidate) => Object.hasOwn(RENAMED_SCOPES, candidate));
+  return name === undefined ? undefined : `Use ${RENAMED_SCOPES[name]} instead of the ${name} scope.`;
+};
+
 const PURE_HELPER_EXAMPLES = "default, lower, upper, join, and replace";
 
 const shellSuggestion = (name: string, shell: CommandShell | undefined): string => {
@@ -51,6 +59,7 @@ export const expressionCauseText = (
       return {
         message: `Expression references unknown ${plural(cause.names, "scope", "scopes")} ${quoted(cause.names)}.`,
         suggestion:
+          renamedScope(cause.names) ??
           closest(cause.names[0], context.knownScopes ?? LANDOFILE_EXPRESSION_SCOPES) ??
           "Check the scope name. Common scopes are env, app, recipe, and services.",
       };

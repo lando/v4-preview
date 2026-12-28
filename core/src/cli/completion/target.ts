@@ -9,6 +9,7 @@ import {
   toolingPolicy,
 } from "../invocation-parse";
 import type { PluginCommandInputs } from "../plugin-command-inputs";
+import { pluginFlagDefinitions } from "../plugin-flag-definitions";
 import {
   UNIVERSAL_FORMAT_FLAG_NAMES,
   UNIVERSAL_RESULT_FORMATS,
@@ -137,26 +138,28 @@ const builtInTarget = (commandId: string): CompletionTarget | undefined => {
   };
 };
 
-const pluginTarget = (commandId: string, inputs: PluginCommandInputs | undefined): CompletionTarget =>
-  inputs === undefined
-    ? {
-        policy: nonePolicy(true),
-        flags: [],
-        args: [],
-        acceptsMore: true,
-        formats: UNIVERSAL_RESULT_FORMATS,
-        landoFlags: "output",
-        usesAppServices: false,
-      }
-    : {
-        policy: specOwnerPolicy({ id: commandId, ...inputs }, inputs.flags),
-        flags: declaredFlags(inputs.flags),
-        args: declaredArgs(inputs.args),
-        acceptsMore: inputs.strict === false,
-        formats: inputs.flags.format?.options ?? UNIVERSAL_RESULT_FORMATS,
-        landoFlags: "all",
-        usesAppServices: true,
-      };
+const pluginTarget = (commandId: string, inputs: PluginCommandInputs | undefined): CompletionTarget => {
+  if (inputs === undefined)
+    return {
+      policy: nonePolicy(true),
+      flags: [],
+      args: [],
+      acceptsMore: true,
+      formats: UNIVERSAL_RESULT_FORMATS,
+      landoFlags: "output",
+      usesAppServices: false,
+    };
+  const flags = pluginFlagDefinitions(inputs);
+  return {
+    policy: specOwnerPolicy({ id: commandId, ...inputs }, flags),
+    flags: declaredFlags(flags),
+    args: declaredArgs(inputs.args),
+    acceptsMore: inputs.strict === false,
+    formats: commandResultFormats(inputs),
+    landoFlags: "all",
+    usesAppServices: true,
+  };
+};
 
 const toolingInput = (
   input: ToolingInputDeclaration["flags"][number] | ToolingInputDeclaration["args"][number],

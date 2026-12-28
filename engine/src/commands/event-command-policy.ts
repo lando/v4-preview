@@ -109,6 +109,6 @@ export const reenteredEvent = <Event extends string>(
       );
 };
 
-/** How a step approves a destructive task or command. A block mapping, because Landofiles allow no other. */
+/** How a step approves a destructive task or command. */
 export const approveStepAdvice = (flag = "yes"): string =>
   `Set flags.${flag} to true on this step to approve it.`;

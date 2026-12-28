@@ -1,5 +1,6 @@
 import { withConfigRootResolution } from "@lando/engine/config/roots";
 import * as BunFileSystem from "@lando/engine/services/file-system";
+import { defaultStoreOmitsHostRoots } from "@lando/http-client/network-trust";
 import { makeLandoPaths } from "@lando/paths";
 import {
   type NetworkTrustPlan,
@@ -24,20 +25,21 @@ export interface BunChildNetworkProjectionInput {
   readonly verb: string;
   readonly plan?: NetworkTrustPlan;
   readonly parentEnv?: Readonly<Record<string, string | undefined>>;
+  readonly platform?: string;
 }
 
 const resolvePlan = Effect.fnUntraced(function* (input: BunChildNetworkProjectionInput) {
   if (input.plan !== undefined) return input.plan;
   const config = yield* Effect.serviceOption(ConfigService);
-  const network = config._tag === "Some" ? yield* config.value.get("network") : undefined;
+  const globalConfig = config._tag === "Some" ? yield* config.value.load : {};
   return yield* Effect.try({
-    try: () => resolveNetworkTrustPlan({ network }, input.env),
+    try: () => resolveNetworkTrustPlan(globalConfig, input.env),
     catch: (cause) => {
       if (!(cause instanceof NetworkTrustResolutionError)) throw cause;
       return new BunChildNetworkPolicyError({
         kind: "invalid-ca",
         message: cause.message,
-        remediation: "Set LANDO_NETWORK_CA_CERTS to a JSON array of readable PEM certificate paths.",
+        remediation: cause.remediation,
       });
     },
   });
@@ -82,6 +84,10 @@ export const projectBunChildNetwork = Effect.fn("BunChildNetwork.project")(funct
   const applied = yield* applyBunCaMode(env, input.argv, mode);
   return {
     ...applied,
+    env:
+      plan.trustHost && defaultStoreOmitsHostRoots(input.platform)
+        ? { ...applied.env, NODE_USE_SYSTEM_CA: "1" }
+        : applied.env,
     plan,
     ...(bundle === undefined ? {} : { bundlePath: bundle.bundlePath, bundleDigest: bundle.digest }),
   };

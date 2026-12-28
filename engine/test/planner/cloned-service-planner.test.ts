@@ -542,6 +542,32 @@ describe("cloned services in a planned app", () => {
     },
   );
 
+  const claimedStep: ServiceBuildStepIntent = { id: "authored-artifact:9", phase: "build", command: "env" };
+  test.each([
+    [
+      "addBuildStep",
+      {
+        id: "test.step",
+        priority: 500,
+        selectors: { names: ["web"] },
+        apply: (ctx) =>
+          Effect.sync(() => {
+            ctx.forEachMutable((service) => service.addBuildStep(claimedStep));
+          }),
+      } satisfies AppFeatureDefinition,
+    ],
+    ["addClonedService", cloneFeature({ ...cloneRequest, extraBuildSteps: [claimedStep] })],
+  ] as const)("an app feature's %s cannot claim an authored step's build secrets", async (_path, feature) => {
+    const exit = await Effect.runPromiseExit(
+      planWithClone({ name: "clones", services: { web: { type: "cloned:3.22" } } }, feature, {
+        ...TestRuntimeProvider.capabilities,
+        artifactBuild: true,
+      }),
+    );
+    if (exit._tag !== "Failure") throw new Error("expected planning to fail");
+    expect(Cause.pretty(exit.cause)).toContain("authored-artifact:9");
+  });
+
   test("clones carry no log sources and keep their own extra build steps last", async () => {
     const extraStep: ServiceBuildStepIntent = {
       id: "clone.extra",

@@ -88,7 +88,7 @@ export type ServiceBuildStepAdvisory = typeof ServiceBuildStepAdvisory.Type;
  *   target to, which a fresh volume inherits and which therefore need no
  *   initialization.
  * - `each-writer`: the provider initializes a fresh volume root as `0:0`, mode
- *   `1777`, so each writer can create its own directory without requiring an
+ *   `1777`, so any process can create entries in it without requiring an
  *   image build step.
  */
 export const DataStoreOwnershipIntent = Schema.Union([
@@ -184,6 +184,12 @@ export interface ServiceBuildStepIntent {
   readonly buildKeyInputs?: Readonly<Record<string, unknown>>;
   /** Verified host CA files copied into the derived build context for this step. */
   readonly caFiles?: ReadonlyArray<ServiceCaFileDescriptor>;
+  /**
+   * Build phase only: variables every later image build step runs with. They stay out of the built
+   * image, so a service that needs them at runtime also adds them to its environment. A value is one
+   * word of letters, digits, and `_ . / : -`.
+   */
+  readonly laterStepEnvironment?: Readonly<Record<string, string>>;
   readonly acquisitions?: ReadonlyArray<ServiceBuildAcquisition>;
   /** Step ids this step depends on, if any. */
   readonly dependsOn?: ReadonlyArray<string>;
@@ -216,8 +222,8 @@ export interface ServiceFeatureContext {
   readonly base: "l337" | "lando";
   /** Whether this is the app's primary service. */
   readonly primary: boolean;
-  /** The app name, when known. */
-  readonly appName?: string | undefined;
+  /** The app name. */
+  readonly appName: string;
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string | undefined;
   /** Absolute host path of the app root. */

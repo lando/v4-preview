@@ -143,7 +143,11 @@ export const collectComposeServiceKeyPaths = (schema: unknown): ReadonlyArray<st
   return sorted(paths);
 };
 
-export const collectComposeTopLevelKeyPaths = (schema: unknown): ReadonlyArray<string> => {
+/** Project-level keys, plus each requested nested path the schema declares. */
+export const collectComposeTopLevelKeyPaths = (
+  schema: unknown,
+  nested: ReadonlyArray<string> = [],
+): ReadonlyArray<string> => {
   const root = requireObject(schema, "root must be an object");
   const paths = new Set<string>();
   const properties = requireObject(root.properties, "root properties must be an object");
@@ -155,6 +159,13 @@ export const collectComposeTopLevelKeyPaths = (schema: unknown): ReadonlyArray<s
     )) {
       paths.add(patternSegment(pattern));
     }
+  }
+
+  for (const key of new Set(nested.map((path) => path.slice(0, path.indexOf("."))))) {
+    if (!(key in properties)) continue;
+    const declared = new Set<string>();
+    walkSchema(schema, properties[key], [key], declared, new Set());
+    for (const path of nested) if (declared.has(path)) paths.add(path);
   }
 
   return sorted(paths);

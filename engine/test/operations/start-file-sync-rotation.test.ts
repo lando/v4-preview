@@ -1,17 +1,26 @@
 import { expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
+  AbsolutePath,
   type AppPlan,
   FileSyncSessionRef,
   PortNumber,
   PortablePath,
   ServiceName,
+  type ServicePlan,
   SnapshotId,
   type SnapshotInfo,
   appliedPlanRecord,
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { DataMover, type FileSyncEngineShape, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  DataMover,
+  type FileSyncEngineShape,
+  RuntimeProviderRegistry,
+  ToolingEngine,
+} from "@lando/sdk/services";
 import { TestFileSyncEngine, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Cause, DateTime, Effect, Exit, Layer } from "effect";
 import {
@@ -21,7 +30,12 @@ import {
 import { startApp } from "../../src/operations/start.ts";
 import { app } from "./accelerated-start-recovery-support.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
-import { databaseRuntime, databaseVolume, versionedPlan } from "./data-version-support.ts";
+import {
+  databaseRuntime,
+  databaseVolume,
+  pulledDatabaseImage,
+  versionedPlan,
+} from "./data-version-support.ts";
 import {
   type FailurePoint,
   changedPlan,
@@ -72,6 +86,7 @@ test("rotates the complete old session set before init and preserves named volum
   await Effect.runPromise(start(harness));
   expect(harness.calls).toEqual([
     "quiesce",
+    "ready",
     "drain",
     "dispose",
     "targets",
@@ -142,7 +157,7 @@ test.each(["includes", "tmpfs", "store", "source", "removed-session"] as const)(
   },
 );
 
-test.each(["quiesce", "drain", "conflict"] as const)(
+test.each(["quiesce", "ready", "drain", "conflict"] as const)(
   "%s failure preserves old history and targets and permits retry",
   async (failAt) => {
     const harness = await Effect.runPromise(rotationHarness({ failAt }));
@@ -226,8 +241,7 @@ test.each([
         ),
       providerOverrides: {
         capabilities: { ...harnessCapabilities, artifactPull: true },
-        pullArtifact: ({ ref }) =>
-          Effect.succeed({ ref, providerId: desired.provider, digest: ref.slice(ref.indexOf("@") + 1) }),
+        pullArtifact: (spec) => Effect.succeed(pulledDatabaseImage(spec, desired.provider)),
         run: () => Effect.succeed({ exitCode: 0, stdout: "populated\0+10.11.19-MariaDB\n\0", stderr: "" }),
         suspend: () =>
           Effect.sync(() => {
@@ -383,7 +397,15 @@ test("ordinary opt-out cannot supersede an unfinished accelerated journal", asyn
 test("rotates accelerated-to-ordinary through old engine and creates zero sessions", async () => {
   const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan }));
   await Effect.runPromise(start(harness));
-  expect(harness.calls.slice(0, 6)).toEqual(["quiesce", "drain", "dispose", "targets", "complete", "retire"]);
+  expect(harness.calls.slice(0, 7)).toEqual([
+    "quiesce",
+    "ready",
+    "drain",
+    "dispose",
+    "targets",
+    "complete",
+    "retire",
+  ]);
   expect(harness.cleanedPlans).toEqual([appliedPlanRecord(oldPlan)]);
   expect(harness.sessions).toEqual([]);
   expect(harness.applied()?.fileSync).toEqual([]);
@@ -393,7 +415,7 @@ test("rotates accelerated-to-ordinary through old engine and creates zero sessio
   expect(harness.calls).toEqual(["init", "apply"]);
 });
 
-test.each(["quiesce", "drain", "conflict"] as const)(
+test.each(["quiesce", "ready", "drain", "conflict"] as const)(
   "ordinary opt-out refuses %s failure without disposing targets",
   async (failAt) => {
     const harness = await Effect.runPromise(rotationHarness({ desired: ordinaryPlan, failAt }));
@@ -443,7 +465,15 @@ test("engine switch drains through old engine A before creating sessions on engi
   const harness = await Effect.runPromise(rotationHarness({ desired, alternateEngines: [engineB] }));
   await Effect.runPromise(start(harness));
   // Old engine A quiesce/drain/dispose precede any B session creation.
-  expect(harness.calls.slice(0, 6)).toEqual(["quiesce", "drain", "dispose", "targets", "complete", "retire"]);
+  expect(harness.calls.slice(0, 7)).toEqual([
+    "quiesce",
+    "ready",
+    "drain",
+    "dispose",
+    "targets",
+    "complete",
+    "retire",
+  ]);
   expect(harness.calls.filter((call) => call.startsWith("create:"))).toEqual([]);
   expect(bCalls).toEqual(["create:web", "create:worker"]);
   expect(harness.calls.indexOf("create-b:web")).toBeGreaterThan(harness.calls.indexOf("complete"));
@@ -510,3 +540,103 @@ test.each([true, false])(
     expect(harness.applied()).toEqual(fresh ? undefined : appliedPlanRecord(oldPlan));
   },
 );
+
+const secretSource = join(changedPlan.root, "rotation-token.txt");
+const secretEntry = {
+  name: "token",
+  uid: 0,
+  gid: 0,
+  mode: 0o444,
+  source: { kind: "file", path: AbsolutePath.make(secretSource) },
+} as const;
+const web = changedPlan.services[ServiceName.make("web")];
+if (web === undefined) throw new Error("Missing web service");
+const secretServices = [
+  [
+    "a secret file",
+    { ...web, secretFiles: [{ ...secretEntry, target: PortablePath.make("/run/secrets/token") }] },
+  ],
+  [
+    "a build secret",
+    {
+      ...web,
+      artifact: { kind: "build" as const, context: changedPlan.root },
+      buildSecrets: [{ ...secretEntry, id: "token" }],
+    },
+  ],
+] as const;
+const rotationWith = (service: ServicePlan, events: AppPlan["events"]) =>
+  Effect.runPromise(
+    rotationHarness({
+      desired: {
+        ...syncPlan({ ...changedPlan, services: { ...changedPlan.services, [service.name]: service } }),
+        events,
+      },
+    }),
+  );
+
+test.each(secretServices)(
+  "a rotation waits for the pre-start step that writes the source of %s",
+  async (_, service) => {
+    const harness = await rotationWith(service, {
+      "pre-start": [
+        { step: { cmd: "write-token", service: "web" }, source: "host", sourceIndex: 0, status: "active" },
+      ],
+    });
+    const steps = Layer.succeed(
+      ToolingEngine,
+      ToolingEngine.of({
+        id: "test",
+        run: ({ tool }) =>
+          Effect.sync(() => {
+            writeFileSync(secretSource, "token");
+            return { tool, service: ":host", exitCode: 0, stdout: "", stderr: "" };
+          }),
+      }),
+    );
+    try {
+      await Effect.runPromise(start(harness).pipe(Effect.provide(steps)));
+    } finally {
+      rmSync(secretSource, { force: true });
+    }
+    expect(harness.calls).toContain("retire");
+    expect(harness.calls.at(-1)).toBe("apply");
+  },
+);
+
+test.each(secretServices)("a rotation keeps the old app when nothing can write %s", async (_, service) => {
+  const harness = await rotationWith(service, {});
+  expect(await Effect.runPromise(Effect.flip(start(harness)))).toMatchObject({
+    _tag: "SecretNotFoundError",
+    secret: "token",
+  });
+  expect(harness.calls).toEqual([]);
+});
+
+test("a rotation leaves a file that an earlier service's build can write to the apply that needs it", async () => {
+  const worker = changedPlan.services[ServiceName.make("worker")];
+  if (worker === undefined) throw new Error("Missing worker service");
+  const harness = await Effect.runPromise(
+    rotationHarness({
+      desired: syncPlan({
+        ...changedPlan,
+        services: {
+          [web.name]: {
+            ...web,
+            extensions: {
+              ...web.extensions,
+              "@lando/core/service-features": { buildSteps: [{ phase: "app", command: "install" }] },
+            },
+          },
+          [worker.name]: {
+            ...worker,
+            provenance: { derivedFrom: web.name },
+            secretFiles: [{ ...secretEntry, target: PortablePath.make("/run/secrets/token") }],
+          },
+        },
+      }),
+    }),
+  );
+  await Effect.runPromiseExit(start(harness));
+  expect(harness.calls).toContain("apply");
+});

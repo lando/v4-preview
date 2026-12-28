@@ -69,6 +69,44 @@ export const shellWord = (arg: string): string =>
 export const resetDatabaseStorageCommand = (service: string, target: string): string =>
   `lando storage:reset -s ${shellWord(service)} --path ${shellWord(target)}`;
 
+/** The service key that decides which version of the database runs, and the image it selects now. */
+type VersionKey = {
+  readonly key: "image" | "type";
+  readonly image: string | undefined;
+  /** An image the service ran before at the version wanted. */
+  readonly used?: string | undefined;
+};
+
+/** What decides which version of the database runs. No command can edit a Dockerfile. */
+export type VersionSource = VersionKey | { readonly key: "build" };
+
+/**
+ * An authored image keeps its registry and variant: PostgreSQL text indexes built on Alpine can be wrong
+ * on Debian. The image the service itself used is the surest one, and one that doesn't say its variant
+ * falls back to the official image.
+ */
+export const selectVersionCommand = (
+  service: string,
+  { key, image, used }: VersionKey,
+  family: string,
+  version: string,
+): string => {
+  const variant =
+    key === "type" || image === undefined ? undefined : (used ?? imageReferenceWithVersion(image, version));
+  return `lando app:config:set services.${service}.${key} ${variant ?? `${family}:${version}`}`;
+};
+
+/** The step that selects `version`, for the middle of a sentence. The next command follows it. */
+export const selectVersionThen = (
+  service: string,
+  source: VersionSource,
+  { family, label }: { readonly family: string; readonly label: string },
+  version: string,
+): string =>
+  source.key === "build"
+    ? `select ${label} ${version} in the Dockerfile of ${service}, then run`
+    : `run \`${selectVersionCommand(service, source, family, version)}\`, then`;
+
 /** Where to select `version`. A Debian and an Alpine image can sort text differently, so a variant is kept. */
 const versionPinAdvice = (service: ServicePlan, family: string, version: string): string => {
   const image = service.artifact?.kind === "ref" ? service.artifact.ref : undefined;
@@ -89,11 +127,18 @@ export const dataVersionRemediation = (
   const current =
     finding.dataVersion === undefined ? `the previous ${label} version` : `${label} ${finding.dataVersion}`;
   const family = service.serviceTypeId?.split(":")[0] ?? service.type;
+  const { artifact } = service;
   const versionPin =
     finding.dataVersion !== undefined && (family === "mariadb" || family === "mysql" || family === "postgres")
       ? versionPinAdvice(service, family, finding.dataVersion)
       : "";
-  const restore = `${versionPin}restore the previous compatible \`image:\` under \`services.${service.name}\` with an unversioned type.`;
+  // A plan does not say what an image it built was built from: a Dockerfile, or build steps on an image.
+  const restore =
+    artifact?.kind === "build"
+      ? `select ${current} again in the Dockerfile of ${service.name}.`
+      : artifact?.origin === "build"
+        ? `select ${current} again where \`services.${service.name}\` sets it: \`type\`, \`image\`, or the Dockerfile that \`build\` uses.`
+        : `${versionPin}restore the previous compatible \`image:\` under \`services.${service.name}\` with an unversioned type.`;
   const extra = hint === undefined ? "" : ` ${hint}`;
   if (plan.extensions["@lando/core/scratch"] !== undefined)
     return `Use ${current} in the scratch source configuration before creating another scratch.${extra}`;

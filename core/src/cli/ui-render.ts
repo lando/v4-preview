@@ -11,7 +11,7 @@ export interface RenderContext {
   readonly format: ResultFormat;
   readonly columns: number | undefined;
   readonly isTTY: boolean;
-  readonly proxyDefaultDomain?: string;
+  readonly routerDefaultDomain?: string;
   readonly colorMode: ColorMode;
   /** Exact-value redactor for summary fields; apply before paint, never after. */
   readonly redact?: (text: string) => string;

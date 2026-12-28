@@ -24,7 +24,7 @@ import type { SqlMover } from "./actions.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 import type { SqlFamily } from "./families.ts";
 import type { InterruptedRestoreFinisher } from "./interrupted-restore.ts";
-import type { SeriesRestorePlan } from "./restore-data-series.ts";
+import type { RestoreMatch } from "./restore-data-series.ts";
 import {
   type DatabaseVolumeDeps,
   type OfflineSeriesReader,
@@ -63,6 +63,8 @@ export type SqlRecoveryDeps = SqlMover &
       request: { readonly key: string; readonly name: string },
       body: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | unknown>;
+    /** Has the next start read the data's version instead of trusting the applied plan's. */
+    readonly recordRestoredData: (volume: VolumeIdentity) => Effect.Effect<void, unknown>;
     readonly initialization: (identity: VolumeIdentity) => Effect.Effect<VolumeInitialization, unknown>;
   };
 
@@ -124,16 +126,7 @@ export type SqlRecoveryContext = {
   readonly proveQuiet: (purpose: QuietVolumePurpose) => Effect.Effect<QuietDatabaseVolume, unknown>;
 };
 
-export type SqlPhysicalRestore =
-  | {
-      readonly kind: "series";
-      readonly source: SnapshotInfo;
-      readonly plan: SeriesRestorePlan;
-    }
-  | {
-      readonly kind: "exact";
-      readonly source: SnapshotInfo;
-    };
+export type SqlPhysicalRestore = RestoreMatch & { readonly source: SnapshotInfo };
 
 export type SqlPhysicalContextInput = {
   readonly deps: SqlRecoveryDeps;
@@ -225,6 +218,7 @@ export const resolvePhysicalTarget = Effect.fnUntraced(function* (
             service: input.serviceName,
             family: input.family,
             source: input.restore.source,
+            takesAnySeries: input.restore.takesAnySeries,
           }),
         );
       }

@@ -16,6 +16,7 @@ import {
   resolveManagedRuntimeTeardown,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
 import { type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
 import { Duration, Effect, Result, Schema } from "effect";
@@ -75,9 +76,7 @@ export interface RuntimeServiceSeams {
   readonly terminatePause?: (privateRuntimeDir: string) => Effect.Effect<boolean>;
 }
 
-type TerminationResult = {
-  readonly terminated: boolean;
-  readonly pid?: number;
+type TerminationResult = HostTeardownResult & {
   readonly quiescent?: true;
   readonly warning?: string;
 };
@@ -228,8 +227,8 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
     const pid = yield* ownedRuntimePid(spec, processSeam);
     let quiescent = false;
     let exited = false;
-    const result = yield* Effect.gen(function* () {
-      if (pid === undefined) return { terminated: false };
+    const result = yield* Effect.gen(function* (): Effect.fn.Return<HostTeardownResult> {
+      if (pid === undefined) return { state: "idle" };
 
       const api = (seams.apiClient ?? defaultApiClient)(spec.socketPath);
       quiescent = yield* Effect.gen(function* () {
@@ -265,11 +264,14 @@ export const terminateOwnedRuntimeService = Effect.fn("ProviderLando.terminateOw
           processSeam.isAlive(pid),
         ).pipe(Effect.catch(() => Effect.succeed(undefined)));
         exited = probe?.outcome === "green";
+      } else {
+        // It may have exited before the signal reached it.
+        exited = !(yield* processSeam.isAlive(pid).pipe(Effect.catch(() => Effect.succeed(true))));
       }
-      return terminated ? { terminated: true, pid } : { terminated: false, pid };
+      return exited ? { state: "stopped", pid } : { state: "running", executable: spec.command, pid };
     });
 
-    if (result.terminated && exited) {
+    if (exited) {
       yield* bestEffortUnlink(fsSeam, spec.socketPath);
       yield* bestEffortUnlink(fsSeam, spec.pidPath);
     }

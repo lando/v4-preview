@@ -12,6 +12,7 @@ export const serviceWarnings = (
     Effect.gen(function* () {
       const appRoot = "/srv/apps/warnings";
       const resolution = yield* serviceType.resolve({
+        appName: "myapp",
         name: "web",
         service: Schema.decodeUnknownSync(ServiceConfig)(authored),
         appRoot,
@@ -20,6 +21,7 @@ export const serviceWarnings = (
       const { validateEffective } = feature;
       if (validateEffective === undefined) throw new Error(`${feature.id} has no effective validation`);
       const result = yield* validateEffective({
+        appName: "myapp",
         serviceName: "web",
         serviceType: serviceType.id,
         base: resolution.base,

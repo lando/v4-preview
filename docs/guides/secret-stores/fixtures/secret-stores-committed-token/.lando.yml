@@ -1,0 +1,9 @@
+name: committed-token
+primary: app
+services:
+  app:
+    type: "node:22"
+    environment:
+      NOTIFY: ghp_0123456789abcdefghijABCDEFGHIJ012345
+      EXAMPLE: ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+      MAX_TOKENS: 128000

@@ -14,7 +14,7 @@ import { decodeInfoCliEnvelope } from "./convergence-cli.ts";
 import { selectCatalogHomes } from "./home-persistence-fixture.ts";
 
 const socket = resolveLiveProviderSocket();
-const providerId = process.env.LANDO_CONFIG__default_provider_id ?? "podman";
+const providerId = process.env.LANDO_CONFIG__default_provider ?? "podman";
 const imageList = Schema.Array(
   Schema.Struct({
     Id: Schema.String,
@@ -132,7 +132,6 @@ test.skipIf(socket === undefined)(
     const landofile = (nodeUser: "node" | "root") =>
       [
         `name: ${name}`,
-        "runtime: 4",
         `provider: ${providerId}`,
         "router:",
         "  enabled: false",
@@ -155,7 +154,8 @@ test.skipIf(socket === undefined)(
           `  ${service}:`,
           `    type: ${type}`,
           "    appMount: false",
-          "    certs: false",
+          "    tls:",
+          "      cert: false",
           "    healthcheck: false",
           "    entrypoint: []",
           "    command: [sh, -c, 'trap \"exit 0\" TERM INT; while :; do sleep 1; done']",

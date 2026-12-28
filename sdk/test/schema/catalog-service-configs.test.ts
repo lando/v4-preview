@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceConfig, ServiceCreds, ServiceCredsConfig } from "@lando/sdk/schema";
+import * as catalog from "@lando/sdk/schema/services";
 import { AdminerServiceConfig } from "@lando/sdk/schema/services/adminer";
 import { DesktopServiceConfig } from "@lando/sdk/schema/services/desktop";
 import { DotnetServiceConfig } from "@lando/sdk/schema/services/dotnet";
@@ -14,12 +15,29 @@ import { PhpMyAdminServiceConfig } from "@lando/sdk/schema/services/phpmyadmin";
 import { RabbitMQServiceConfig } from "@lando/sdk/schema/services/rabbitmq";
 import { TomcatServiceConfig } from "@lando/sdk/schema/services/tomcat";
 import { VarnishServiceConfig } from "@lando/sdk/schema/services/varnish";
+import { XhguiServiceConfig } from "@lando/sdk/schema/services/xhgui";
 import { Schema } from "effect";
 
 const strictDecode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: unknown) =>
   Schema.decodeUnknownResult(schema, { onExcessProperty: "error" })(input);
 
 describe("catalog service config schemas", () => {
+  test.each(
+    Object.entries(catalog).flatMap(([name, value]) =>
+      name.endsWith("ServiceConfig") && Schema.isSchema(value) ? [[name, value] as const] : [],
+    ),
+  )("%s accepts tls and outboundProxy", (name, schema) => {
+    const service = {
+      ...(name === "VarnishServiceConfig" ? { backend: "app" } : {}),
+      tls: { cert: true, ca: { certs: ["./corp.pem"], inherit: false } },
+      outboundProxy: { inherit: true },
+    };
+    expect(strictDecode(schema as Schema.ConstraintDecoder<unknown>, service)).toMatchObject({
+      _tag: "Success",
+      success: service,
+    });
+  });
+
   test.each(["rabbitmq", "rabbitmq:3", "rabbitmq:4"] as const)(
     "Given RabbitMQ type %s, when decoding shared service fields, then it succeeds",
     (type) => {
@@ -48,7 +66,7 @@ describe("catalog service config schemas", () => {
         image: "tomcat:11-jre21",
         port: 8080,
         webroot: "/usr/local/tomcat/webapps/ROOT",
-        certs: true,
+        tls: { cert: true },
       };
 
       // When
@@ -94,7 +112,7 @@ describe("catalog service config schemas", () => {
         type,
         image: "mcr.microsoft.com/dotnet/sdk:9.0",
         port: 5000,
-        certs: true,
+        tls: { cert: true },
       };
 
       // When
@@ -151,7 +169,7 @@ describe("catalog service config schemas", () => {
         image: "phpmyadmin:5",
         port: 80,
         hosts: ["database"],
-        certs: true,
+        tls: { cert: true },
       };
 
       // When
@@ -161,6 +179,17 @@ describe("catalog service config schemas", () => {
       expect(result._tag).toBe("Success");
     },
   );
+
+  test("Given XHGui shared service fields, when decoding, then it succeeds", () => {
+    // Given
+    const input = { type: "xhgui", image: "ghcr.io/perftools/xhgui:0.26", port: 8080 };
+
+    // When
+    const result = strictDecode(XhguiServiceConfig, input);
+
+    // Then
+    expect(result._tag).toBe("Success");
+  });
 
   test("Given Desktop shared service fields, when decoding, then it succeeds", () => {
     // Given
@@ -255,6 +284,7 @@ describe("catalog service config schemas", () => {
     ["PhpMyAdminServiceConfig", PhpMyAdminServiceConfig, { type: "php" }],
     ["AdminerServiceConfig", AdminerServiceConfig, { type: "phpmyadmin" }],
     ["DesktopServiceConfig", DesktopServiceConfig, { type: "adminer" }],
+    ["XhguiServiceConfig", XhguiServiceConfig, { type: "adminer" }],
   ] as const)("Given %s with another catalog type, when decoding, then it fails", (_name, schema, input) => {
     // Given / When
     const result = strictDecode(schema, input);
@@ -306,7 +336,6 @@ describe("catalog service config schemas", () => {
     ["MysqlServiceConfig", MysqlServiceConfig, { type: "mysql", socket: "/tmp/mysql.sock" }],
     ["PhpMyAdminServiceConfig", PhpMyAdminServiceConfig, { type: "phpmyadmin", uploadLimit: "64M" }],
     ["AdminerServiceConfig", AdminerServiceConfig, { type: "adminer", uploadLimit: "64M" }],
-    ["AdminerServiceConfig", AdminerServiceConfig, { type: "adminer", certs: true }],
   ] as const)(
     "Given %s with an unknown key, when strictly decoding, then it fails",
     (_name, schema, input) => {

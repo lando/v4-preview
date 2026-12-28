@@ -93,7 +93,7 @@ Init writes only `.lando.yml`. Add application code with the scaffold steps belo
 | `database` | omitted by default; `postgres` with `--answer=database=postgres`; `mariadb` with `--answer=database=mariadb` |
 | Tooling | `lando svelte` and `lando dev` on `web`, which run your project's installed `svelte-kit` and `vite` binaries. The `web` service adds `lando npm` and `lando npx` |
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. Pick a database and `web` waits on that service. `SVELTEKIT_ADAPTER` is an environment hint (`node` or `auto`); install and wire the matching `@sveltejs/adapter-*` package yourself.
 
 ## Init, start, and tear down
 

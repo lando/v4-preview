@@ -3,6 +3,58 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFixtureRoot, withFixtureCleanup } from "../../../scripts/test-fixture-cleanup.ts";
+import { terminateWindowsProcessTree } from "./fixtures/opentui-prompt.ts";
+
+const winptyPid = 1048;
+const stoppedDescendant =
+  "SUCCESS: The process with PID 8544 (child process of PID 1048) has been terminated.\n";
+const unsupported =
+  "ERROR: The process with PID 1048 (child process of PID 8084) could not be terminated.\n" +
+  "Reason: The operation attempted is not supported.\n";
+
+test("Windows PTY cleanup accepts a taskkill failure when the original child exits", async () => {
+  const childExit = Promise.withResolvers<number>();
+  await terminateWindowsProcessTree({ pid: winptyPid, exited: childExit.promise }, async (cmd) => {
+    expect(cmd).toEqual(["taskkill.exe", "/PID", String(winptyPid), "/T", "/F"]);
+    setImmediate(() => childExit.resolve(0));
+    return [255, stoppedDescendant, unsupported];
+  });
+});
+
+test("Windows PTY cleanup accepts a taskkill failure after the original child has exited", async () => {
+  await terminateWindowsProcessTree({ pid: winptyPid, exited: Promise.resolve(1) }, async () => [
+    128,
+    "",
+    "",
+  ]);
+});
+
+test.each([
+  ["unsupported operation", 255, unsupported],
+  ["no running instance", 255, "ERROR: There is no running instance of the task.\n"],
+  ["exit 128", 128, ""],
+])(
+  "Windows PTY cleanup reports %s while the original child is still running",
+  async (_description, code, stderr) => {
+    await expect(
+      terminateWindowsProcessTree({ pid: winptyPid, exited: new Promise<number>(() => {}) }, async () => [
+        code,
+        stoppedDescendant,
+        stderr,
+      ]),
+    ).rejects.toThrow(
+      `Failed to terminate Windows PTY process tree ${winptyPid} (exit ${code}): ${stderr}${stoppedDescendant}`,
+    );
+  },
+);
+
+test("Windows PTY cleanup accepts a successful taskkill without waiting again", async () => {
+  await terminateWindowsProcessTree({ pid: winptyPid, exited: new Promise<number>(() => {}) }, async () => [
+    0,
+    stoppedDescendant,
+    "",
+  ]);
+});
 
 for (const code of ["EACCES", "EBUSY", "ENOTEMPTY", "EPERM"]) {
   test(`Windows acceptance cleanup retries transient ${code} and requires removal`, async () => {

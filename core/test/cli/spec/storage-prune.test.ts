@@ -168,9 +168,19 @@ test("prune and reset refuse a question too long to show whole instead of cuttin
     Effect.scoped(
       Effect.gen(function* () {
         const app = yield* storageTestApp;
-        const volumes = Array.from({ length: 180 }, (_, index) => `/data/${"deep-".repeat(8)}${index}`);
-        const many = `  many:\n    type: compose\n    image: alpine\n    volumes:\n${volumes.map((path) => `      - ${path}\n`).join("")}`;
-        yield* Effect.promise(() => Bun.write(app.file, `${app.landofile}${many}`));
+        // Long names reach the size limit with fewer volumes. A service without a healthcheck must
+        // run for two seconds before a start finishes.
+        const service = (name: string) =>
+          `  ${name}:\n    type: compose\n    image: alpine\n    healthcheck:\n      command: "true"\n`;
+        const many = "many-".repeat(8).slice(0, -1);
+        const base = `name: ${"long-".repeat(8)}app\nservices:\n${service("base")}`;
+        const volumes = Array.from(
+          { length: 120 },
+          (_, index) => `      - /data/${"deep-".repeat(8)}${index}\n`,
+        );
+        yield* Effect.promise(() =>
+          Bun.write(app.file, `${base}${service(many)}    volumes:\n${volumes.join("")}`),
+        );
         yield* atApp(app, startApp());
         const seeded = makeTestInteractionService({ answers: { confirm: "yes" } });
         const interaction = Effect.provideService(
@@ -183,13 +193,13 @@ test("prune and reset refuse a question too long to show whole instead of cuttin
           message: expect.stringContaining("too long to show in full"),
           remediation: expect.stringMatching(/--yes[\s\S]*lando storage:list/u),
         };
-        const reset = storageResetSpec.run({ flags: { service: ["many"] } });
+        const reset = storageResetSpec.run({ flags: { service: [many] } });
         expect(yield* atApp(app, reset.pipe(interaction, Effect.flip))).toMatchObject(refusal);
 
-        yield* Effect.promise(() => Bun.write(app.file, app.landofile));
+        yield* Effect.promise(() => Bun.write(app.file, base));
         yield* atApp(app, startApp());
         const unused = yield* unusedVolumes(app);
-        expect(unused?.length).toBeGreaterThanOrEqual(180);
+        expect(unused?.length).toBe(120);
         const refused = yield* atApp(app, storagePruneSpec.run({ flags: {} }).pipe(interaction, Effect.flip));
         expect(refused).toMatchObject(refusal);
         if (!("steps" in refused)) throw new TypeError("The refusal lists no steps");

@@ -11,7 +11,7 @@ const identityRedaction = Layer.succeed(
   RedactionService.of({
     ...makeRedactionService(),
     payloadValues: () => Effect.succeed(() => ({ substring: [], wholeToken: [] })),
-    forProfile: () => Effect.succeed(createStandaloneRedactor("secrets", { sourceEnv: {} })),
+    forProfile: () => Effect.succeed(createStandaloneRedactor("secrets", { hostEnv: {} })),
   }),
 );
 

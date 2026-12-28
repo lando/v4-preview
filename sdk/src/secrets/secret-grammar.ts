@@ -7,6 +7,7 @@
  * call it, so a construct is classified the same way wherever it is reached.
  */
 import { type ScanContext, type SecretConstruct, matchAssignment, matchMember } from "./secret-constructs.ts";
+import { matchFlag } from "./secret-flag.ts";
 import { isNameCode, nameRunEnd } from "./secret-lexeme.ts";
 import { matchYaml, yamlPrefixStart } from "./secret-yaml-key.ts";
 
@@ -31,5 +32,5 @@ export const grammarAt = (
     const yaml = matchYaml(text, at, runEnd, name, prefix);
     if (yaml !== undefined) return yaml;
   }
-  return matchAssignment(text, at, runEnd, name, context);
+  return matchAssignment(text, at, runEnd, name, context) ?? matchFlag(text, at, runEnd, name, context);
 };

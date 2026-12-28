@@ -484,6 +484,13 @@ describe("transcript profile placeholders", () => {
       expect(tr.redactString(input), input).toContain(REDACTED);
   });
 
+  test("masks a flag value that holds an assignment on its next line", () => {
+    const tr = createRedactor("transcript");
+    expect(tr.redactString(`mysql --password "hunter2\ntoken='q'"x db`)).toBe(
+      `mysql --password ${REDACTED} db`,
+    );
+  });
+
   test("masks env home root to <HOME> when env supplied", () => {
     const tr = createRedactor("transcript", { env: { home: "/home/alice" } });
     expect(tr.redactString("/home/alice/app")).toContain("<HOME>");
@@ -676,7 +683,7 @@ describe("assignment grammar forms (#2399)", () => {
     { input: "- api_key: abc", expected: "- api_key: [redacted]" },
     { input: "db_password: s3cret", expected: "db_password: [redacted]" },
     { input: "Token: expired", expected: "Token: [redacted]" },
-    { input: "PASSWORD=true", expected: "PASSWORD=[redacted]" },
+    { input: "PASSWORD=trueish", expected: "PASSWORD=[redacted]" },
     // A whole-name secret that is not a strong substring.
     { input: "auth=hunter2", expected: "auth=[redacted]" },
     { input: "authorization=hunter2", expected: "authorization=[redacted]" },
@@ -690,6 +697,7 @@ describe("assignment grammar forms (#2399)", () => {
   ] as const;
 
   const unchanged = [
+    "PASSWORD=true",
     "The password is required",
     "Failed to read token: file not found",
     "SecretNotFoundError: missing DB_PASSWORD",
@@ -806,7 +814,7 @@ describe("assignment grammar forms (#2399)", () => {
       ['?token="a"leftKNOWNright&keep=yes', "?token=[redacted]&keep=yes"],
     ] as const) {
       expect(known.redactString(input), input).toBe(expected);
-      expect(known.redactPrefix(input), input).toBe(expected);
+      expect(known.redactPrefix(input).text, input).toBe(expected);
       expect(known.redactStringBounded?.(input, 4_096), input).toBe(expected);
     }
   });
@@ -848,7 +856,7 @@ describe("complete-text secret values (#2395)", () => {
 
   test("leaves an unterminated opener intact in prefix redaction", () => {
     for (const input of ['password="hunter2', "api_token='hunter2", 'password=\\"first', 'password: "first'])
-      expect(r.redactPrefix(input), input).toBe(input);
+      expect(r.redactPrefix(input).text, input).toBe(input);
   });
 
   test("a shell string whose closing quote follows the name still masks one value", () => {
@@ -880,15 +888,21 @@ describe("redaction idempotence and bounded equivalence (R7)", () => {
     'a password="first\ncanary\nlast" b',
     'password="x"suffix',
     '?token="x"suffix',
+    // Each first mask takes a backslash or an unpaired quote with it, so the rest reads differently.
+    String.raw`"\\\\?\u0041TOKEN=\,"`,
+    String.raw`"secret=\ 'password: \"x\""`,
+    String.raw`'"\nprivate_key: "x"\ttoken="`,
+    String.raw`password: \""password\"::`,
   ] as const;
 
   test("secrets output is a fixed point, including a registered quoted sentinel", () => {
     // Given the sentinel itself registered with quotes, as a value layer would mask it.
-    const r = createRedactor("secrets", { values: ['"[redacted]"'] });
-    for (const input of [...forms, '{"password":"[redacted]"}', 'k="[redacted]"']) {
-      const once = r.redactString(input);
-      expect(r.redactString(once), input).toBe(once);
-    }
+    const quotedSentinel = createRedactor("secrets", { values: ['"[redacted]"'] });
+    for (const r of [createRedactor("secrets"), quotedSentinel])
+      for (const input of [...forms, '{"password":"[redacted]"}', 'k="[redacted]"']) {
+        const once = r.redactString(input);
+        expect(r.redactString(once), input).toBe(once);
+      }
   });
 
   test("bounded redaction masks exactly what unbounded redaction masks", () => {
@@ -902,6 +916,86 @@ describe("redaction idempotence and bounded equivalence (R7)", () => {
 
 describe("assignment grammar stays linear on adversarial input (R6)", () => {
   const r = createRedactor("secrets");
+
+  // Every head puts the scanner in front of one pattern or loop; the units are what it accepts, the tail what it rejects.
+  test.each([
+    [
+      "call path",
+      ["token = ", "token = f(x)"],
+      ["a", ".a", "a.", "->a", "::a", "?.a", "$", "_", "(", ")", "(x)", "[0]", "{", "a="],
+    ],
+    [
+      "call arguments",
+      ["token = f(", "token = f(x)["],
+      ["a", "1", ".", "-", " ", "\t", ", ", "a ", "a =", "()", "[", "$"],
+    ],
+    [
+      "code after an operator",
+      ["token =", "token ==", "token == 1", "tokens = "],
+      ["=", "~", ">", "1", ".1", " ", "[", "{", "(", ")", "[]"],
+    ],
+    [
+      "flag value",
+      ["x --token ", "x --token Bearer "],
+      [".", ")", "(", "<", ">", "]", "[", "}", ",", ":", "!", "?", " ", "a", "Bearer ", "Token ", "Basic\t"],
+    ],
+    [
+      "type and count",
+      ["token: ", "tokens: ", "token: string"],
+      ["string", "string|", " | string", "|", " ", "[]", "1", "1.", ")", "null "],
+    ],
+    [
+      "vendor token",
+      ["", "x "],
+      [
+        "ghp_",
+        "ghp_-",
+        "ghs_a.",
+        "glpat-",
+        "glpat-a.",
+        "xoxb-1",
+        "sk_live_",
+        "sk-ant-a1-",
+        "sk-proj-",
+        "SG.",
+        "AIza",
+        "pypi-AgE",
+        "npm_",
+        "shpat_",
+        "github_pat_",
+      ],
+    ],
+    [
+      "terminal sequence",
+      ["", "\u001b[32mtoken: "],
+      [
+        "\u001b",
+        "\u001b[",
+        "\u001b]",
+        "\u001b]0;",
+        "\u001b(",
+        "\u009b",
+        "\u009b0;",
+        "\u009d",
+        "\u009da",
+        "\u009c",
+      ],
+    ],
+  ] as const)(
+    "reads a long run once: %s",
+    (_name, heads, units) => {
+      for (const head of heads)
+        for (const unit of units)
+          for (const tail of ["", "a", "a(", "!", "\n"]) {
+            const input = `${head}${unit.repeat(Math.ceil((128 * 1024) / unit.length))}${tail}`;
+            const started = performance.now();
+            r.redactString(input);
+            r.redactPrefix(input);
+            expect(performance.now() - started, JSON.stringify([head, unit, tail])).toBeLessThan(1_000);
+          }
+    },
+    60_000,
+  );
 
   test("scans a repeated secret-word run once", () => {
     // Given a long run of secret words with no separator, the old name pattern
@@ -960,5 +1054,46 @@ describe("assignment grammar stays linear on adversarial input (R6)", () => {
     // Then the separator is consumed once.
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(output.endsWith("[redacted]")).toBe(true);
+  });
+});
+
+describe("the 256 characters a call may span", () => {
+  const { redactString } = createRedactor("secrets");
+  const call = (length: number): string => `readToken(${"a".repeat(length - 11)})`;
+  const quoted = (length: number): string => `SecretStr("${"a".repeat(length - 13)}")`;
+
+  test.each([";", "", " next", "\n", ".trim();"])("reads a call up to the limit before %j", (after) => {
+    const room = after.startsWith(".") ? ".trim()".length : 0;
+    for (const length of [253, 254, 255, 256]) {
+      const line = `token = ${call(length - room)}${after}`;
+      expect(redactString(line)).toBe(line);
+    }
+    expect(redactString(`token = ${call(257 - room)}${after}`)).toContain(REDACTED);
+  });
+
+  test("masks a call that holds a quote whole up to the limit", () => {
+    for (const length of [254, 255, 256])
+      expect(redactString(`password = ${quoted(length)}; next`)).toBe(`password = ${REDACTED}; next`);
+    expect(redactString(`password = ${quoted(257)}; next`)).not.toBe(`password = ${REDACTED}; next`);
+  });
+
+  test("an opening bracket may end the line at the limit", () => {
+    const opened = (length: number): string => `token = ${"a".repeat(length - 1)}(\n  input,`;
+    for (const length of [254, 255, 256]) expect(redactString(opened(length))).toBe(opened(length));
+    expect(redactString(opened(257))).toContain(REDACTED);
+  });
+});
+
+describe("a mask that cuts a color code", () => {
+  const { redactString, redactStringBounded } = createRedactor("secrets");
+
+  test.each([
+    "\u001b[36m?a=1&\u001b[2Kaccess_token=abc1\u001b[m&page=2\u001b[38;2;1;2;3m",
+    "?a=1&\u009b2Kaccess_token=abc1\u009b38;2;1;2;3m",
+  ])("leaves a text that reads the same again: %j", (text) => {
+    const once = redactString(text);
+    expect(once).not.toContain("abc1");
+    expect(redactString(once)).toBe(once);
+    expect(redactStringBounded?.(text, 10_000)).toBe(once);
   });
 });

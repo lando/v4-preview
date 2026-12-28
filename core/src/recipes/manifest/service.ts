@@ -66,7 +66,10 @@ const rejectUnsupportedSections = (
 const recipeSourceLabel = (source: string): string => source.split(/[\\/]/).filter(Boolean).at(-1) ?? source;
 
 const validationIssues = (source: string, cause: unknown): ReadonlyArray<ValidationIssue> =>
-  validationIssuesFromCause(cause, { fallback: `Invalid ${recipeSourceLabel(source)}.` });
+  validationIssuesFromCause(cause, {
+    fallback: `Invalid ${recipeSourceLabel(source)}.`,
+    renamedKeys: "none",
+  });
 
 const validateManifest = (
   source: string,

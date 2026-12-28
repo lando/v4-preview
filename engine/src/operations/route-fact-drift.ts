@@ -1,5 +1,6 @@
+import { recordedRouteFacts } from "@lando/container-runtime/recorded-route-urls";
 import type { AppPlanBase, LandoCommandWarning } from "@lando/sdk/schema";
-import { boundRouteFacts, changedRouteFacts, recordedRouteFacts } from "../lifecycle/route-url-evidence.ts";
+import { boundRouteFacts, changedRouteFacts } from "../lifecycle/route-url-evidence.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { RouteFacts } from "./connection-url.ts";
 

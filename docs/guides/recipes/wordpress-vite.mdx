@@ -30,7 +30,7 @@ services:
       DEV_SERVER_SCHEME: "{{ service.scheme }}"
       WORDPRESS_ORIGIN: "{{ services.appserver.origin }}"
     routes:
-      - hostname: "vite.{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "vite.{{ app.name }}.{{ router.defaultDomain }}"
 tooling:
   npm:
     cmds:
@@ -279,7 +279,7 @@ lando app:config --format=json
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"type\":\\s*\"node:22\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"port\":\\s*5173" } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"vite\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ proxy\\.defaultDomain \\}\\}\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"vite\\.\\{\\{ app\\.name \\}\\}\\.\\{\\{ router\\.defaultDomain \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_DEV_SERVER_URL\":\\s*\"\\{\\{ services\\.node\\.url \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_ORIGIN\":\\s*\"\\{\\{ service\\.origin \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DEV_SERVER_HOST\":\\s*\"\\{\\{ service\\.hostname \\}\\}\"" } }} />

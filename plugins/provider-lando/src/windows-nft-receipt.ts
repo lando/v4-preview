@@ -195,6 +195,8 @@ export const openPublishedContainerReceipt = (
     lock: "advisory",
     onCorrupt: "discard",
     onVersionMismatch: "discard",
+    // It describes a container that can be inspected again, so a newer format is not worth failing on.
+    onNewerVersion: "discard",
   });
 
 export const loadPublishedContainerReceipt = (

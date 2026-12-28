@@ -25,6 +25,7 @@ import {
 } from "../project-approval/global-defaults.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { loadLandofileLayers } from "../services/landofile-live.ts";
+import { loadPastOlderGlobalDist } from "./dist-content.ts";
 import { commitGlobalPolicy, prepareGlobalPolicy } from "./enablement.ts";
 import { resolveGlobalPlacement, selectGlobalCreateProvider, withGlobalMutation } from "./placement.ts";
 import { prepareGlobalConfiguration } from "./preparation.ts";
@@ -82,11 +83,18 @@ export const readGlobalLandofile = Effect.fn("GlobalApp.readLandofile")(function
 
   const rootPin = yield* pinManagedGlobalRoot(paths.root);
   const resolution = options.resolution ?? (yield* readGlobalResolution());
-  const landofile = yield* loadLandofileLayers(paths.root, paths.userLandofile, {
-    name: "global",
-    provider: yield* hostProviderId,
-    excludedServices: resolution.directlyExcludedIds,
-  });
+  const provider = yield* hostProviderId;
+  const landofile = yield* loadPastOlderGlobalDist(
+    paths.distLandofile,
+    resolution.composableServices,
+    (generatedLayer) =>
+      loadLandofileLayers(paths.root, paths.userLandofile, {
+        name: "global",
+        provider,
+        excludedServices: resolution.directlyExcludedIds,
+        generatedLayer,
+      }),
+  );
   const effective = projectEffectiveGlobalResolution(
     resolution,
     landofile.document.services ?? {},

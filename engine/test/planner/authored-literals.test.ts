@@ -85,7 +85,7 @@ const runPlan = (
 const database = (password: string, rootPassword = true) =>
   `name: proof\nservices:\n  db:\n    type: mariadb\n    home: false\n    creds:\n      user: wp\n      database: app\n${rootPassword ? "      rootPassword: lando\n" : ""}      password: ${JSON.stringify(password)}\n`;
 
-test("preserves convergence eligibility for all catalog database versions and image spellings", () =>
+test("preserves convergence eligibility for all catalog database versions, image spellings, and settings maps", () =>
   withRoot(async (root) => {
     const catalogFamilies = ["postgres", "mysql", "mariadb", "mongodb", "mssql"] as const;
     const services = await Effect.runPromise(
@@ -107,9 +107,18 @@ test("preserves convergence eligibility for all catalog database versions and im
         });
       }).pipe(Effect.provide(Registry.layer)),
     );
+    const tuned = [
+      { type: "mysql", key: "cnf" },
+      { type: "mariadb", key: "cnf" },
+      { type: "postgres", key: "conf" },
+    ];
     await writeFile(
       join(root, ".lando.yml"),
-      `name: proof\nservices:\n${services
+      `name: proof\nservices:\n${tuned
+        .map(
+          ({ type, key }) => `  tuned-${type}:\n    type: ${type}\n    ${key}:\n      max_connections: 50\n`,
+        )
+        .join("")}${services
         .map(
           (entry, i) =>
             `  db${i}:\n    type: ${entry.type}${"image" in entry ? `\n    image: ${entry.image}` : ""}`,
@@ -126,7 +135,9 @@ test("preserves convergence eligibility for all catalog database versions and im
         ),
       ).pipe(Effect.provideService(StateStore, makeTestStateStore().service)),
     );
-    expect(eligible.flat().sort()).toEqual(services.map((_, i) => `db${i}`).sort());
+    expect(eligible.flat().sort()).toEqual(
+      [...services.map((_, i) => `db${i}`), ...tuned.map(({ type }) => `tuned-${type}`)].sort(),
+    );
   }));
 
 test.each([

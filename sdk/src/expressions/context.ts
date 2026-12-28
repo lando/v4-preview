@@ -9,7 +9,7 @@ export interface ExpressionContext {
   readonly env?: Readonly<Record<string, string>> | undefined;
   readonly paths?: Readonly<Record<string, unknown>> | undefined;
   readonly app?: Readonly<Record<string, unknown>> | undefined;
-  readonly proxy?: Readonly<Record<string, unknown>> | undefined;
+  readonly router?: Readonly<Record<string, unknown>> | undefined;
   readonly global?: Readonly<Record<string, unknown>> | undefined;
   readonly vars?: Readonly<Record<string, unknown>> | undefined;
   readonly flags?: Readonly<Record<string, string | boolean>> | undefined;
@@ -36,7 +36,7 @@ export const ExpressionContext: Schema.Codec<ExpressionContext> = Schema.Struct(
   env: Schema.optionalKey(StringRecord),
   paths: Schema.optionalKey(UnknownRecord),
   app: Schema.optionalKey(UnknownRecord),
-  proxy: Schema.optionalKey(UnknownRecord),
+  router: Schema.optionalKey(UnknownRecord),
   global: Schema.optionalKey(UnknownRecord),
   vars: Schema.optionalKey(UnknownRecord),
   flags: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean]))),

@@ -3,6 +3,7 @@ import { AppPlacementError, RouteUrlBindingError, ScratchAppError } from "@lando
 import type { AppPlan, AppPlanBase, RouterConfig } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
+  type EnvironmentValueResolverSession,
   RouterService,
   type RouterServiceShape,
   StateStore,
@@ -31,6 +32,8 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     readonly certificates: PreparedCertificates;
     readonly landofileRouter?: RouterConfig;
     readonly preparedOverlays?: PreparedDebuggerOverlay;
+    /** The session a secret check opened, so the apply asks no store twice. */
+    readonly environment?: EnvironmentValueResolverSession;
     readonly admitRuntimePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
     readonly admitWorkspacePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
     /** The recorded scratch plan on a restart; a new scratch has none. */
@@ -77,6 +80,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
       plan: runtimePlan,
       certificates: request.certificates,
       reconcile: false,
+      ...(request.environment === undefined ? {} : { environment: request.environment }),
       ...(request.volumeBaseline === undefined ? {} : { volumeBaseline: request.volumeBaseline }),
       beforeApply: verifyGlobalConsumerAdmission,
       ...(request.admitWorkspacePlan === undefined

@@ -114,7 +114,7 @@ const privateError = (redirectingOrigin: string, targetHost: string): RedirectEr
     reason: "private",
     targetHost,
     remediation:
-      "If the private mirror is trusted, add its exact hostname to network.redirects.allowPrivateHosts; otherwise redirect to a public endpoint.",
+      "If the private mirror is trusted, add its exact hostname to outboundRedirects.allowPrivateHosts; otherwise redirect to a public endpoint.",
   });
 
 const nextLocality = (current: HopLocality, target: IpAddressClass): HopLocality => {

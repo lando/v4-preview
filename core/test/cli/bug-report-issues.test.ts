@@ -54,7 +54,7 @@ test("renders failure members once with paths, locations, issues and individual 
   const report = buildBugReport({
     error,
     context: { commandId: "app:start", cacheRoot: "/tmp/lando-cache" },
-    sourceEnv: { SECRET_TOKEN: "private-token" },
+    hostEnv: { SECRET_TOKEN: "private-token" },
   });
   const output = renderPlainBugReport(report);
   // Then each member is actionable without duplicating the list or becoming a Cause peer.
@@ -207,7 +207,7 @@ describe("diagnostics at secret-named paths (#3191)", () => {
       buildBugReport({
         error,
         context: { commandId: "app:start", cacheRoot: "/tmp/lando-cache" },
-        sourceEnv: { SECRET_TOKEN: "registered-secret" },
+        hostEnv: { SECRET_TOKEN: "registered-secret" },
       }),
     );
 
@@ -234,4 +234,22 @@ describe("diagnostics at secret-named paths (#3191)", () => {
     for (const secret of ["hunter2", "registered-secret", "first", "second-line"])
       expect(output).not.toContain(secret);
   });
+});
+
+test("a refused template shows which SSH agent setting reaches the host", () => {
+  const text = renderPlainBugReport(
+    buildBugReport(
+      {
+        error: {
+          _tag: "TemplatePolicyError",
+          message: "The template exposes the host.",
+          hostExposures: ["agent-forwarding: sshAgent.mode"],
+        },
+        context: { commandId: "apps:create" },
+      },
+      true,
+    ),
+  );
+  expect(text).toContain("  - agent-forwarding: sshAgent.mode");
+  expect(text).not.toContain("omitted");
 });

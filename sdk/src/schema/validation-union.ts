@@ -76,7 +76,16 @@ const fitsMember = (member: SchemaAST.AST, value: Readonly<Record<string, unknow
   }
 };
 
+const taggedMember = (issue: SchemaIssue.Issue, value: Readonly<Record<string, unknown>>): boolean => {
+  const derived = candidateAst(issue);
+  const tags = derived === undefined ? [] : sentinelsOf(authoringSource(derived) ?? derived);
+  return tags.length > 0 && tags.every(({ key, literal }) => Reflect.get(value, key) === literal);
+};
+
 /**
+ * A struct member whose required literal tag the authored object carries is the one
+ * its author meant, even when another member could omit that tag.
+ *
  * Struct members told apart by which keys are present (each requires its own
  * key and forbids the others) have no literal sentinel. When exactly one
  * candidate fits the authored object, its issues are the whole story. Without
@@ -89,6 +98,8 @@ export const selectByKeyPresence = (
 ): readonly SchemaIssue.Issue[] => {
   if (candidates.length < 2) return candidates;
   if (isPlainRecord(value)) {
+    const tagged = candidates.filter((candidate) => taggedMember(candidate, value));
+    if (tagged.length === 1) return tagged;
     const fitting = candidates.filter((candidate) => {
       const derived = candidateAst(candidate);
       return derived !== undefined && fitsMember(authoringSource(derived) ?? derived, value);

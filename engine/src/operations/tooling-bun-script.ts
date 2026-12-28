@@ -1,6 +1,5 @@
 import type { DiscoveredBunShellScript } from "@lando/landofile/bun-sh-discovery";
 import { resolveBunShellScript } from "@lando/landofile/bun-sh-script";
-
 import type { ToolingResult } from "@lando/sdk/app";
 import {
   type ShellExecError,
@@ -17,7 +16,6 @@ import type {
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
-import { confirmProjectHostApproval, missingProjectApproval } from "../project-approval/authorize.ts";
 import { readApprovedProjectScript, stageApprovedProjectScript } from "../project-approval/scripts.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
@@ -82,15 +80,10 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
   options: BunShellScriptOptions,
 ) {
   const { script } = prepared;
-  const authorize = yield* readApprovedProjectScript;
-  const decide = options.hostIo === "terminal" ? confirmProjectHostApproval : undefined;
-  if (authorize === undefined) {
-    return yield* missingProjectApproval(appRoot, [{ kind: "script", file: script.path, path: [] }]);
-  }
   const staged = yield* stageApprovedProjectScript(
     appRoot,
     script.path,
-    yield* authorize(appRoot, script.path, script.relativePath, decide),
+    yield* readApprovedProjectScript(appRoot, script.path, script.relativePath),
   );
   const signal = options.signal ?? (yield* EventInvocationSignal);
   const cwd = options.cwd ?? appRoot;

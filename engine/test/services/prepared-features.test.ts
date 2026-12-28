@@ -14,6 +14,7 @@ import {
 } from "../../src/services/feature-preparation.ts";
 
 const inputFor = (definition: ServiceFeatureDefinition): ComposeServiceInput => ({
+  appName: "myapp",
   base: {
     name: ServiceName.make("web"),
     type: "custom",

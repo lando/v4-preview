@@ -31,8 +31,8 @@ Do not call `fetch` yourself. A bare `fetch` skips the user's proxy, ignores the
 
 ## What Lando adds to every request
 
-- **Proxy and `NO_PROXY`.** Lando reads `network.proxy` from global config plus the usual `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` variables.
-- **Private CAs.** Certificates from `network.ca.certs` or `LANDO_NETWORK_CA_CERTS` are trusted for that request. `network.ca.trustHost: false` drops the system roots and trusts only those certificates.
+- **Proxy and `NO_PROXY`.** Lando reads `outboundProxy` from global config plus the usual `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` variables.
+- **Private CAs.** Certificates from `tls.ca.certs` or `LANDO_TLS_CA_CERTS` are trusted for that request. `tls.ca.trustHost: false` drops the system roots and trusts only those certificates.
 - **Trust resolution per request.** Lando resolves trust when the request runs,
   using the configuration service in that request's Effect context unless an
   explicit `NetworkTrust` is supplied. A standard runtime keeps a configuration

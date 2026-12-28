@@ -43,7 +43,7 @@ test("indexContributions routes duplicate id failures through onIndexError witho
     proxyId: "test",
     cause: original.failure,
     remediation:
-      "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+      "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
   });
   const seen: unknown[] = [];
   const result = await Effect.runPromise(
@@ -63,7 +63,7 @@ test("indexContributions routes descriptor mismatches through onIndexError", asy
     message: "descriptor failed",
     proxyId: "test",
     remediation:
-      "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+      "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
   });
   const result = await Effect.runPromise(
     indexContributions([{ ...module, routerServices: new Map() }], "routerServices", () => failure).pipe(
@@ -83,8 +83,7 @@ test("selectRegistration returns the requested id and original registration", as
         new ProxyError({
           message: "missing",
           proxyId: id,
-          remediation:
-            "Install a RouterService plugin and set `defaultRouterService` to an installed router id.",
+          remediation: "Install a RouterService plugin and set `defaultRouter` to an installed router id.",
         }),
     }),
   );
@@ -101,7 +100,7 @@ test("selectRegistration forwards a missing id to the caller error factory", asy
         new ProxyError({
           message: "not installed",
           proxyId: id,
-          remediation: `Install or repair the \`${id}\` router plugin and ensure \`defaultRouterService\` points at an installed id.`,
+          remediation: `Install or repair the \`${id}\` router plugin and ensure \`defaultRouter\` points at an installed id.`,
         }),
     }).pipe(Effect.result),
   );
@@ -111,7 +110,7 @@ test("selectRegistration forwards a missing id to the caller error factory", asy
         message: "not installed",
         proxyId: "missing",
         remediation:
-          "Install or repair the `missing` router plugin and ensure `defaultRouterService` points at an installed id.",
+          "Install or repair the `missing` router plugin and ensure `defaultRouter` points at an installed id.",
       }),
     ),
   );

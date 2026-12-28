@@ -10,7 +10,7 @@ describe("canonical guide projections", () => {
         scenario(
           step(`<Variable name="target" value="internal" display="shown" />
 <Run command="lando info {{target}}" answers={{ choice: "{{opaque}} {{ opaque }}" }} />
-<Verify command="lando status {{target}}" expect={{ regex: "{{opaque}}" }} />
+<Verify command="lando status {{target}}" expect={{ stdout: { regex: "{{opaque}}" } }} />
 <Verify file="{{target}}.txt" />
 <Inspect file="{{target}}.json" />
 <Inspect json="{{target}}.field" />`),
@@ -121,7 +121,7 @@ describe("canonical guide projections", () => {
         ),
         scenario(
           step(
-            '<Run command="lando info &apos;{{foreign.value}} {{ foreign.path }}&apos;" /><Verify command="lando version" expect={{ regex: "{{matcher}} {{ matcher }}" }} />',
+            '<Run command="lando info &apos;{{foreign.value}} {{ foreign.path }}&apos;" /><Verify command="lando version" expect={{ stdout: { regex: "{{matcher}} {{ matcher }}" } }} />',
           ),
           "foreign",
         ),

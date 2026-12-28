@@ -13,7 +13,7 @@ import {
 import { bindMountSources, checkManagedGlobalDist, renderGlobalDist } from "./dist-content.ts";
 
 export { GlobalAppService } from "@lando/sdk/services";
-export { renderGlobalDist } from "./dist-content.ts";
+export { loadPastOlderGlobalDist, renderGlobalDist } from "./dist-content.ts";
 
 export const GLOBAL_APP_ID = "global";
 

@@ -39,7 +39,7 @@ const buildConfigService = (
   overrides: Partial<GlobalConfig> = {},
 ): Context.Service.Shape<typeof ConfigService> => {
   const config: GlobalConfig = {
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
     ...overrides,
   } as GlobalConfig;

@@ -1,5 +1,6 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
-
+import { buildDownload } from "./_build-download.ts";
+import { type AptSigningKey, MARIADB_APT_KEY, MYSQL_APT_KEY, PGDG_APT_KEY } from "./php-apt-keys.ts";
 import type { PhpDbClientFamily } from "./php-db-client.ts";
 import { phpMysqlArmSource } from "./php-mysql-arm.ts";
 
@@ -18,26 +19,12 @@ export const PHP_MONGOSH_RELEASE = {
   },
 } as const;
 
-const MYSQL_KEY = {
-  url: "https://repo.mysql.com/RPM-GPG-KEY-mysql-2025",
-  fingerprint: "BCA43417C3B485DD128EC6D4B7B3B788A8D3785C",
-} as const;
-const MARIADB_KEY = {
-  url: "https://supplychain.mariadb.com/mariadb-keyring-2019.gpg",
-  fingerprint: "177F4010FE56CA3336300305F1656F24C74CD1D8",
-} as const;
-const PGDG_KEY = {
-  url: "https://www.postgresql.org/media/keys/ACCC4CF8.asc",
-  fingerprint: "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8",
-} as const;
-
 type ClientInstall = { readonly family: PhpDbClientFamily; readonly version: string };
 
 type AptInstall = {
   readonly listName: string;
   readonly sourceLine: string;
-  readonly keyUrl: string;
-  readonly keyFingerprint: string;
+  readonly key: AptSigningKey;
   readonly packageName: string;
   readonly packageSpec?: string;
 };
@@ -47,14 +34,13 @@ const aptCommand = (install: AptInstall): string =>
     "set -eux",
     "export DEBIAN_FRONTEND=noninteractive",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
-    "apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates gnupg",
-    `php -r '$url = "${install.keyUrl}"; $target = "/tmp/lando-db-client.key"; if (copy($url, $target) !== true) { exit(1); }'`,
-    `gpg --show-keys --with-colons /tmp/lando-db-client.key | grep -F "fpr:::::::::${install.keyFingerprint}:"`,
-    `gpg --dearmor < /tmp/lando-db-client.key > /etc/apt/keyrings/${install.listName}.gpg`,
+    "apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates",
+    "mkdir -p /etc/apt/keyrings",
+    `printf '%s' '${install.key.keyring}' | base64 -d > /etc/apt/keyrings/${install.listName}.gpg`,
     `printf '%s\\n' "${install.sourceLine}" > /etc/apt/sources.list.d/${install.listName}.list`,
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${install.packageSpec ?? install.packageName}`,
-    `rm -rf /var/lib/apt/lists/* /tmp/lando-db-client.key /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg`,
+    `rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/${install.listName}.list /etc/apt/keyrings/${install.listName}.gpg`,
   ].join(" && ");
 
 const mysqlComponent = (version: string): string => {
@@ -79,19 +65,17 @@ const mysqlSource = (version: string) => {
     package: "mysql-community-client",
     packageVersion: version,
     repository: `https://repo.mysql.com/apt/debian bookworm ${component}`,
-    signingKeyFingerprint: MYSQL_KEY.fingerprint,
+    signingKeyFingerprint: MYSQL_APT_KEY.fingerprint,
     architectures: ["amd64", "arm64"] as const,
     artifacts: { arm64: armArtifact },
     verification: {
       kind: "apt-release-signature" as const,
-      signingKeyUrl: MYSQL_KEY.url,
-      signingKeyFingerprint: MYSQL_KEY.fingerprint,
+      signingKeyFingerprint: MYSQL_APT_KEY.fingerprint,
     },
     command: `arch=$(dpkg --print-architecture) && case "$arch" in amd64) ${aptCommand({
       listName: "mysql",
       sourceLine,
-      keyUrl: MYSQL_KEY.url,
-      keyFingerprint: MYSQL_KEY.fingerprint,
+      key: MYSQL_APT_KEY,
       packageName: "mysql-community-client",
     })} ;; arm64) ${armCommand} ;; *) echo "Unsupported architecture $arch for Oracle MySQL clients. Supported: amd64, arm64." >&2; exit 1 ;; esac`,
   };
@@ -102,12 +86,11 @@ const mariadbSource = (version: string) => ({
   package: "mariadb-client",
   packageVersion: version,
   repository: `https://deb.mariadb.org/${version}/debian bookworm main`,
-  signingKeyFingerprint: MARIADB_KEY.fingerprint,
+  signingKeyFingerprint: MARIADB_APT_KEY.fingerprint,
   command: aptCommand({
     listName: "mariadb",
     sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/${version}/debian bookworm main`,
-    keyUrl: MARIADB_KEY.url,
-    keyFingerprint: MARIADB_KEY.fingerprint,
+    key: MARIADB_APT_KEY,
     packageName: "mariadb-client",
     packageSpec: `'mariadb-client=1:${version}.*'`,
   }),
@@ -118,13 +101,12 @@ const postgresSource = (version: string) => ({
   package: `postgresql-client-${version}`,
   packageVersion: version,
   repository: "https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main",
-  signingKeyFingerprint: PGDG_KEY.fingerprint,
+  signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
   command: aptCommand({
     listName: "pgdg",
     sourceLine:
       "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main",
-    keyUrl: PGDG_KEY.url,
-    keyFingerprint: PGDG_KEY.fingerprint,
+    key: PGDG_APT_KEY,
     packageName: `postgresql-client-${version}`,
   }),
 });
@@ -136,7 +118,8 @@ const mongodbCommand = (): string => {
     "set -eux",
     "arch=$(dpkg --print-architecture)",
     `if [ "$arch" = amd64 ]; then url="${amd64.url}"; sha="${amd64.sha256}"; elif [ "$arch" = arm64 ]; then url="${arm64.url}"; sha="${arm64.sha256}"; else echo "Unsupported architecture $arch for mongodb client. Supported: amd64, arm64."; exit 1; fi`,
-    'LANDO_MONGOSH_URL="$url" LANDO_MONGOSH_SHA="$sha" php -r \'$url = getenv("LANDO_MONGOSH_URL"); $sha = getenv("LANDO_MONGOSH_SHA"); $target = "/tmp/mongosh.deb"; if ($url === false || $sha === false || copy($url, $target) !== true) { exit(1); } $actual = hash_file("sha256", $target); if ($actual === false || !hash_equals($sha, $actual)) { fwrite(STDERR, "mongosh checksum mismatch\\n"); exit(1); }\'',
+    buildDownload('"$url"', "/tmp/mongosh.deb"),
+    'echo "$sha  /tmp/mongosh.deb" | sha256sum -c -',
     "dpkg -i /tmp/mongosh.deb",
     "rm -f /tmp/mongosh.deb",
   ].join(" && ");

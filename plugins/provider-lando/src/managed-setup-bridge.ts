@@ -1,5 +1,6 @@
 import type { PodmanApiClient } from "@lando/container-runtime/engine-api";
 import type { BringUpOptions } from "@lando/container-runtime/podman/bring-up";
+import { findSshClient } from "@lando/container-runtime/podman/machine-ssh-bridge";
 import { ProviderUnavailableError, type StateStoreError } from "@lando/sdk/errors";
 import type { RetryPolicy } from "@lando/sdk/probe";
 import { type HostPlatform, type ProviderCapabilities, hostPlatformFamily } from "@lando/sdk/schema";
@@ -34,6 +35,7 @@ export interface ManagedSetupBridgeDeps {
   readonly platform: HostPlatform;
   readonly arch: string;
   readonly effectiveEnv: Readonly<Record<string, string | undefined>>;
+  readonly machineCreateEnv: Readonly<Record<string, string | undefined>>;
   readonly shouldManageRuntime: boolean;
   readonly canEnsure: boolean;
   readonly skipSetupSocketProbe: boolean;
@@ -82,6 +84,7 @@ export const makeManagedSetupOperations = (
     platform,
     arch,
     effectiveEnv,
+    machineCreateEnv,
     shouldManageRuntime,
     canEnsure,
     skipSetupSocketProbe,
@@ -156,7 +159,7 @@ export const makeManagedSetupOperations = (
         shouldManageRuntime &&
         family === "win32" &&
         process.platform === "win32" &&
-        Bun.which("ssh.exe") === null
+        findSshClient("ssh.exe") === undefined
       ) {
         return yield* Effect.fail(
           new ProviderUnavailableError({
@@ -181,6 +184,7 @@ export const makeManagedSetupOperations = (
         withRuntimeLock: withLaunchLock,
         endpointOwnership: shouldManageRuntime ? "managed" : "external",
         env: effectiveEnv,
+        machineCreateEnv,
         ...(podmanApi === undefined ? {} : { podmanApi }),
         ...(podmanCommand === undefined ? {} : { podmanCommand }),
         ...(podmanMachine === undefined ? {} : { podmanMachine }),

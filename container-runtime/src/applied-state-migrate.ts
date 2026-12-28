@@ -29,8 +29,13 @@ import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "./project-user-realization.t
  * v23 adds optional `ServicePlan.documentRoot`.
  * v24 adds the `innodb-dictionary-header` union member on `ServiceDataVersionRecord`.
  * v25 adds optional `ServicePlan.keyValueEndpoint`.
+ * v26 adds optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`: where each secret goes and
+ * what it is read from.
+ * v27 adds the scratch-app file-sync policy reason.
+ * v28 adds optional `imageVersion` and `imageId` on `ServiceDataVersion.series`, the image a service was
+ * applied with, and lets `series.upgrade` be a migration. Older records leave the image unknown.
  */
-export const APPLIED_STATE_VERSION = 25;
+export const APPLIED_STATE_VERSION = 28;
 
 const APP_MOUNT_KEY = "app-mount";
 

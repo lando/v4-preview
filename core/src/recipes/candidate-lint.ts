@@ -38,6 +38,7 @@ const atDestination = (result: ConfigLintResult, root: string, destination: stri
     violations: result.violations.map((violation) => ({
       ...violation,
       message: text(violation.message),
+      ...(violation.detail === undefined ? {} : { detail: violation.detail.map(text) }),
       ...(violation.suggestion === undefined ? {} : { suggestion: text(violation.suggestion) }),
       ...(violation.source === undefined ? {} : { source: source(violation.source) }),
       ...(violation.related === undefined

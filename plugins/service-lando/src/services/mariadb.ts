@@ -20,19 +20,16 @@ import type { ServiceFeatureContext, ServiceFeatureDefinition, ServiceType } fro
 import { Effect, Schema } from "effect";
 import { dataNameFor } from "../app-name.ts";
 import { connectionFor } from "./_connection-helpers.ts";
-import { claimsCreds, familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
+import { familyEnvFor, landoDbEnvFor, resolveServiceCreds } from "./_creds-helpers.ts";
 import {
   MYSQL_DATA as DATA_TARGET,
   applyDatabaseVersion,
   databaseClientVersionMetadata,
   databaseVersionFeature,
-  stockDatabaseImage,
+  hasKnownLauncher,
 } from "./_data-version.ts";
-import {
-  MYSQL_FAMILY_EXTRA_ARGS,
-  configFileDbExtraArgsRemediation,
-  isNonCatalogArtifact,
-} from "./_extra-args.ts";
+import { applyDatabaseCnf, claimsCredsAndCnf, validateDatabaseCnf } from "./_database-cnf.ts";
+import { MYSQL_FAMILY_EXTRA_ARGS, configFileDbExtraArgsRemediation } from "./_extra-args.ts";
 import {
   addEnvRecord,
   commandHealthcheck,
@@ -42,7 +39,7 @@ import {
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
-import { addServerConfigMount } from "./_volume-helpers.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 
 export const MARIADB_VERSIONS = ["10.11", "11.4", "11.8"] as const;
 const ARTIFACTS = {
@@ -51,7 +48,6 @@ const ARTIFACTS = {
   "11.8": "mariadb:11.8",
 } as const;
 const DEFAULT_IMAGE = ARTIFACTS["11.4"];
-const CATALOG_IMAGES = Object.values(ARTIFACTS);
 export const MARIADB_LISTENER = {
   port: 3306,
   variables: ["MYSQL_TCP_PORT"],
@@ -103,7 +99,7 @@ const MARIADB_LOG_SOURCES: ReadonlyArray<LogSource> = [
 
 const mariadbCreds = (
   input: {
-    readonly appName?: string | undefined;
+    readonly appName: string;
     readonly dataName?: string | undefined;
     readonly appRoot: string;
   },
@@ -155,17 +151,15 @@ const applyMariadbFeature = (ctx: ServiceFeatureContext): void => {
   applyAuthoredProcessFields(ctx);
 
   const processOwned = service.command !== undefined || service.entrypoint !== undefined;
-  const serverConfig = addServerConfigMount(ctx, MARIADB_CONFIG_TARGET);
+  const serverConfig = addConfigFileMount(ctx, "server", MARIADB_CONFIG_TARGET);
+  applyDatabaseCnf(ctx, "mariadb");
   if (!processOwned) {
-    const custom = isNonCatalogArtifact(service, CATALOG_IMAGES);
-    const official = stockDatabaseImage(service, image, "mariadb") !== undefined;
     const listen = `--port=${port}`;
-    const commandOptions = custom ? undefined : MYSQL_FAMILY_EXTRA_ARGS;
-    if (official) {
+    if (hasKnownLauncher(service, "mariadb")) {
       // Options alone: the official entrypoint prepends the daemon name its own image ships.
-      ctx.setCommand(["sh", "-c", GUARD_SCRIPT, "lando-mariadb", listen], commandOptions);
-    } else if (serverConfig || (!custom && (service.extraArgs?.length ?? 0) > 0)) {
-      ctx.setCommand([mysqlFamilyToolNames("mariadb", "server")[0], listen], commandOptions);
+      ctx.setCommand(["sh", "-c", GUARD_SCRIPT, "lando-mariadb", listen], MYSQL_FAMILY_EXTRA_ARGS);
+    } else if (serverConfig) {
+      ctx.setCommand([mysqlFamilyToolNames("mariadb", "server")[0], listen]);
     }
   }
   applyDatabaseVersion(ctx);
@@ -175,7 +169,7 @@ export const mariadbServiceFeature: ServiceFeatureDefinition = {
   id: MARIADB_FEATURE_ID,
   schema: Schema.Unknown,
   priority: 600,
-  validateEffective: claimsCreds(MARIADB_FEATURE_ID),
+  validateEffective: claimsCredsAndCnf(MARIADB_FEATURE_ID),
   declareEndpoints: (ctx) =>
     Effect.sync(() => servicePortEndpoints(ctx, { port: connectionFor(ctx).port, protocol: "tcp" })),
   apply: serviceFeatureApply(
@@ -214,7 +208,7 @@ export const mariadbServiceType: ServiceType = {
   name: "mariadb",
   base: "lando",
   plannedPort: selectPort,
-  extraArgsRemediation: configFileDbExtraArgsRemediation(CATALOG_IMAGES, "MariaDB"),
+  extraArgsRemediation: configFileDbExtraArgsRemediation("mariadb", "MariaDB"),
   versions: MARIADB_VERSIONS,
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
@@ -225,6 +219,7 @@ export const mariadbServiceType: ServiceType = {
       const creds = mariadbCreds(input, input.service);
       const port = selectPort(input.service);
       assertListenerConfig(input.service, MARIADB_LISTENER);
+      validateDatabaseCnf(input.service, "mariadb");
       const clientVersionMetadata = databaseClientVersionMetadata("mariadb", input.service);
       return {
         base: "lando",
@@ -239,13 +234,7 @@ export const mariadbServiceType: ServiceType = {
           },
         },
         logSources: MARIADB_LOG_SOURCES,
-        features: [
-          databaseVersionFeature("mariadb", {
-            id: MARIADB_FEATURE_ID,
-            service: input.service,
-            image: input.service.image ?? DEFAULT_IMAGE,
-          }),
-        ],
+        features: [databaseVersionFeature("mariadb", MARIADB_FEATURE_ID)],
         tooling: mariadbToolingForConnection(ServiceName.make(input.name), {
           family: "mariadb",
           creds,

@@ -15,10 +15,10 @@ The Landofile knob is top-level `sshAgent`. Leaving it out is the same as this:
 ```yaml
 name: myapp
 sshAgent:
-  sidecar: true
+  mode: managed
 ```
 
-`sidecar: true` selects the Lando-managed `ssh-agent` global service. It runs `ssh-agent` and loads your `~/.ssh` keys through `ssh-add` when the global app starts. It lives on the host provider with the rest of the global app, even when a Landofile pins the app itself somewhere else; see [Where the global app runs](../setup/provider-selection.mdx#where-the-global-app-runs). `sidecar: false` switches the app to host mode; that page is linked above. There is no per-service `sshAgent` key.
+`mode: managed` selects the Lando-managed `ssh-agent` global service. It runs `ssh-agent` and loads your `~/.ssh` keys through `ssh-add` when the global app starts. It lives on the host provider with the rest of the global app, even when a Landofile pins the app itself somewhere else; see [Where the global app runs](../setup/provider-selection.mdx#where-the-global-app-runs). `mode: host` switches the app to host mode; that page is linked above. There is no per-service `sshAgent` key.
 
 Lando checks your current host home when it regenerates the global app's configuration. If `~/.ssh` is missing, the sidecar starts without host keys. The sidecar does not create your home or `~/.ssh`. If you add the directory or change your home, Lando picks up the new mount the next time it starts, restarts, or rebuilds the sidecar as part of the global app. Starting a regular app can reuse a healthy sidecar without refreshing the mount.
 
@@ -34,7 +34,7 @@ Every `type: lando` service gets the `lando.ssh-agent` feature (priority 1200) i
 SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock
 ```
 
-When the agent overlay applies and your host `~/.ssh/known_hosts` is a regular file, services also trust its hosts through a read-only bind at `/etc/ssh/ssh_known_hosts`. This works in sidecar and host-agent modes, including services with `home: false`. OpenSSH checks this system file alongside the service user's own known hosts, so you can still add hosts inside the service. Lando never copies or rewrites your host file.
+When the agent overlay applies and your host `~/.ssh/known_hosts` is a regular file, services also trust its hosts through a read-only bind at `/etc/ssh/ssh_known_hosts`. This works in managed and host modes, including services with `home: false`. OpenSSH checks this system file alongside the service user's own known hosts, so you can still add hosts inside the service. Lando never copies or rewrites your host file.
 
 If you create or replace the host file after the app started, your next `lando start` recreates the affected service with the current bind. This includes an atomic replacement by `ssh-keygen -R` or a symlink retarget. Appending entries keeps the existing bind without a restart; a missing or inaccessible file is omitted at the next start. The file must be readable by the service user; OpenSSH creates it with mode `0644`. A service that mounts its own `/etc/ssh/ssh_known_hosts` or an ancestor directory such as `/etc/ssh`, `/etc`, or `/` keeps that mount instead.
 
@@ -44,11 +44,11 @@ The sidecar publishes `agent.sock` at the volume root with mode `0666` and a tra
 
 Apps pinned to a different provider than the global app keep the host-relay path. A second sidecar listener preserves `<userDataRoot>/ssh/ssh-agent.sock`; the per-app worker probes and relays it through the selected provider's existing delivery mechanism. A plugin without `runtimeVolume` also uses that path. Cross-provider delivery still depends on the host being able to connect to the sidecar's host-facing socket.
 
-The planner records only the eligible services and the selected mode under the plan extension `@lando/core/ssh-agent` (`{ mode: "sidecar" | "host" }`). The socket and known-hosts mounts and `SSH_AUTH_SOCK` are a start-time overlay applied by start, restart, and rebuild; they never enter the plan cache or the recorded applied plan. Runtime-volume sessions need no per-app cleanup. App stop, destroy, and volume pruning leave the globally owned store alone. Global destroy or uninstall may remove it. Host-relay sessions retain their existing cleanup on stop or destroy.
+The planner records only the eligible services and the selected mode under the plan extension `@lando/core/ssh-agent`. The socket and known-hosts mounts and `SSH_AUTH_SOCK` are a start-time overlay applied by start, restart, and rebuild; they never enter the plan cache or the recorded applied plan. Runtime-volume sessions need no per-app cleanup. App stop, destroy, and volume pruning leave the globally owned store alone. Global destroy or uninstall may remove it. Host-relay sessions retain their existing cleanup on stop or destroy.
 
 ## When the sidecar is missing
 
-Sidecar mode is best-effort. If the provider does not advertise `agentSocket`, no sidecar service is installed, the sidecar cannot start or its agent never answers within the wait, or a required relay or bridge fails, `lando start` still succeeds. Lando publishes a warning that names the cause and starts the app without the `SSH_AUTH_SOCK` overlay. The fix depends on the cause:
+Managed mode is best-effort. If the provider does not advertise `agentSocket`, no sidecar service is installed, the sidecar cannot start or its agent never answers within the wait, or a required relay or bridge fails, `lando start` still succeeds. Lando publishes a warning that names the cause and starts the app without the `SSH_AUTH_SOCK` overlay. The fix depends on the cause:
 
 - The sidecar could not start: fix the cause, then run `lando restart`. `lando global:logs --service ssh-agent` shows the sidecar's output.
 - It stopped, or its agent did not answer within the wait: run `lando global:logs --service ssh-agent` to see why, fix the cause, then run `lando restart`.
@@ -84,7 +84,7 @@ This is not a user how-to. For a shell inside a service, see [Open a shell in a 
     </Step>
   </Scenario>
 
-  <Scenario id="ssh-sidecar-landofile-lint" render={false} reason="Regression: an explicit sidecar: true Landofile passes lint and stays the default shape.">
+  <Scenario id="ssh-sidecar-landofile-lint" render={false} reason="Regression: an explicit mode: managed Landofile passes lint and stays the default shape.">
     <Step name="lint-explicit-sidecar">
       <UseFixture name="sidecar-default" />
       <Run command="lando app:config:lint --format=json" />

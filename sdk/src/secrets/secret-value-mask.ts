@@ -57,3 +57,25 @@ export const sentinelInQuotesOf = (value: string, fallbackRun: string, fallbackQ
 export const openConstructReplacement = (value: string, keepsValueQuoting: boolean): string => {
   return keepsValueQuoting ? sentinelInQuotesOf(value, "", "") : SENTINEL;
 };
+
+const isAsciiLetter = (code: number): boolean => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+/**
+ * A `Bearer` or `--password` value is masked when it looks like a credential: not a plain
+ * lowercase or uppercase alphabetic word shorter than 16 characters. A plain
+ * word is prose (`Bearer token expected in the Authorization header`), while a
+ * digit, any other separator, mixed case, a masked sentinel, or length proves a
+ * credential. Registered values are still masked by the value layer.
+ */
+export const looksLikeCredential = (token: string): boolean => {
+  if (token.length >= 16) return true;
+  let lower = false;
+  let upper = false;
+  for (let index = 0; index < token.length; index += 1) {
+    const code = token.charCodeAt(index);
+    if (!isAsciiLetter(code)) return true;
+    if (code >= 97) lower = true;
+    else upper = true;
+  }
+  return lower && upper;
+};

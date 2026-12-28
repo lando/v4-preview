@@ -23,6 +23,7 @@ export const inspectIncludeComposition = Effect.fnUntraced(function* (
   const folded = foldAuthoredOverlays(
     resolved.flatMap(({ overlays }) => overlays),
     { file, layer: "canonical", path: [] },
+    context.appRoot,
   );
   const document: AuthoredDocument = {
     value: isPlainRecord(folded.value) ? folded.value : {},

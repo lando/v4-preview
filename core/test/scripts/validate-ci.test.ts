@@ -11,6 +11,7 @@ test("the CI gate reports abandoned and failed jobs and exits nonzero", () => {
         CI_BROAD: "false",
         CI_MERGE_QUEUE: "false",
         CI_ARM64_PLANNING_CHANGES: "false",
+        CI_WINDOWS_APP_CHANGES: "false",
         CI_NEEDS: JSON.stringify({
           "process-signal-tests-darwin": { result: "abandoned", outputs: {} },
           "docs-build": { result: "failure" },
@@ -39,6 +40,7 @@ test.each([
           CI_BROAD: "false",
           CI_MERGE_QUEUE: mergeQueue,
           CI_ARM64_PLANNING_CHANGES: arm64PlanningChanges,
+          CI_WINDOWS_APP_CHANGES: "false",
           CI_NEEDS: JSON.stringify({ "guide-scenarios-linux-arm64": { result: "skipped" } }),
         },
       },
@@ -48,5 +50,30 @@ test.each([
       exitCode,
       stderr: exitCode === 1 ? "guide-scenarios-linux-arm64: skipped\n" : "",
     });
+  },
+);
+
+test.each([
+  ["true", 1],
+  ["false", 0],
+] as const)(
+  "the CI gate with Windows app changes=%s exits %d when the Windows app job was skipped",
+  (windowsAppChanges, exitCode) => {
+    const result = Bun.spawnSync(
+      [process.execPath, resolve(import.meta.dirname, "../../../scripts/validate-ci.ts")],
+      {
+        env: {
+          ...process.env,
+          CI_PROFILE: "providers",
+          CI_BROAD: "false",
+          CI_MERGE_QUEUE: "false",
+          CI_ARM64_PLANNING_CHANGES: "false",
+          CI_WINDOWS_APP_CHANGES: windowsAppChanges,
+          CI_NEEDS: JSON.stringify({ "provider-integration-windows-x64": { result: "skipped" } }),
+        },
+      },
+    );
+
+    expect(result.exitCode).toBe(exitCode);
   },
 );

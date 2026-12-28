@@ -6,6 +6,7 @@ import { buildInfoSummary, infoApp, renderInfoAppResult } from "@lando/core/cli/
 import { ProviderUnavailableError } from "@lando/core/errors";
 import {
   AbsolutePath,
+  type AppAgentEnvConfig,
   AppId,
   type AppPlan,
   LogSource,
@@ -200,7 +201,7 @@ const runCli = (args: ReadonlyArray<string>, cwd: string): Promise<RunResult> =>
 const makeInfoLayer = (
   state: "running" | "stopped",
   options?: {
-    readonly landofile?: { readonly agentEnv?: boolean };
+    readonly landofile?: { readonly agentEnv?: AppAgentEnvConfig };
     readonly onDiscover?: () => void;
     readonly config?: Layer.Layer<ConfigService>;
     readonly plannedApp?: AppPlan;
@@ -244,6 +245,7 @@ const makeInfoLayer = (
           remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
         }),
       ),
+    findArtifact: () => Effect.succeed(undefined),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
@@ -252,7 +254,7 @@ const makeInfoLayer = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -708,11 +710,11 @@ describe("lando info --deep — agent-context env audit", () => {
     }
   });
 
-  test("reports disabled + empty when the app opts out via agentEnv:false", async () => {
+  test("reports disabled + empty when the app opts out via agentEnv.enabled:false", async () => {
     const result = await withAgentEnvOff(undefined, () =>
       Effect.runPromise(
         infoApp({ deep: true }).pipe(
-          Effect.provide(makeInfoLayer("running", { landofile: { agentEnv: false } })),
+          Effect.provide(makeInfoLayer("running", { landofile: { agentEnv: { enabled: false } } })),
         ),
       ),
     );
@@ -732,14 +734,14 @@ describe("lando info --deep — agent-context env audit", () => {
             root: AbsolutePath.make(process.cwd()),
             app: { kind: "user", id: plan.id, root: plan.root },
             landofile: literalLandofile(
-              { name: "test-info", ...(enabled ? {} : { agentEnv: false }) },
+              { name: "test-info", ...(enabled ? {} : { agentEnv: { enabled: false } }) },
               plan.root,
             ),
           },
         ).pipe(
           Effect.provide(
             makeInfoLayer("running", {
-              landofile: { agentEnv: !enabled },
+              landofile: { agentEnv: { enabled: !enabled } },
               onDiscover: () => {
                 discoveries++;
               },
@@ -804,6 +806,7 @@ describe("lando info — resolved log sources", () => {
             remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
           }),
         ),
+      findArtifact: () => Effect.succeed(undefined),
       removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
       listArtifacts: () => Effect.succeed([]),
       apply: () => Effect.succeed({ changed: false }),
@@ -813,7 +816,7 @@ describe("lando info — resolved log sources", () => {
         Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
       bringDownObserved: (observed) =>
         Effect.succeed({ service: observed.service, action: "absent" as const }),
-      readAppEnvironment: () => Effect.succeed([]),
+      readContainerSecrets: () => Effect.succeed([]),
       exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
       execStream: () => Stream.die("not used"),
       run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),

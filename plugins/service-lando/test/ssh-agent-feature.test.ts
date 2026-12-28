@@ -13,6 +13,7 @@ for (const mode of ["sidecar", "host"] as const) {
     // When
     const plan = await Effect.runPromise(
       composeService({
+        appName: "myapp",
         base: {
           name: ServiceName.make("web"),
           type: "lando",

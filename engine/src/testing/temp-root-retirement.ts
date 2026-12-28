@@ -65,7 +65,7 @@ export const tempPodmanRootEnv = (directory: string, endpoint: string) => ({
   GIT_CONFIG_GLOBAL: join(directory, "gitconfig"),
   XDG_CONFIG_HOME: join(directory, "xdg"),
   LANDO_PROVIDER: "podman",
-  LANDO_CONFIG__default_provider_id: "podman",
+  LANDO_CONFIG__default_provider: "podman",
   LANDO_CONFIG__TELEMETRY__ENABLED: "0",
   LANDO_TEST_PODMAN_SOCKET: endpoint,
   DOCKER_HOST: `unix://${endpoint}`,

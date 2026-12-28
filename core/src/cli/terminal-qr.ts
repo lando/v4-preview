@@ -10,13 +10,13 @@ export interface TerminalQrDecision {
   readonly isTTY: boolean;
   readonly format?: string;
   readonly force?: boolean;
-  readonly proxyDefaultDomain?: string;
+  readonly routerDefaultDomain?: string;
 }
 
-export const isLocalQrUrl = (value: string, proxyDefaultDomain = DEFAULT_LOCAL_QR_DOMAIN): boolean => {
+export const isLocalQrUrl = (value: string, routerDefaultDomain = DEFAULT_LOCAL_QR_DOMAIN): boolean => {
   try {
     const hostname = new URL(value).hostname.toLowerCase().replace(/\.$/u, "");
-    const domain = proxyDefaultDomain.toLowerCase();
+    const domain = routerDefaultDomain.toLowerCase();
     return (
       LOCAL_QR_HOSTS.has(hostname) ||
       [DEFAULT_LOCAL_QR_DOMAIN, domain].some(
@@ -33,7 +33,7 @@ export const shouldRenderTerminalQr = (decision: TerminalQrDecision): boolean =>
   if (decision.format !== undefined && ENVELOPE_FORMATS.has(decision.format)) return false;
   if (!decision.isTTY) return false;
   if (decision.force === true) return true;
-  return !isLocalQrUrl(decision.url, decision.proxyDefaultDomain);
+  return !isLocalQrUrl(decision.url, decision.routerDefaultDomain);
 };
 
 export const renderTerminalQr = (value: string): string | undefined => {

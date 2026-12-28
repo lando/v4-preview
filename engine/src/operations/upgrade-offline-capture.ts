@@ -5,7 +5,7 @@ import type { OfflineVolumeDataUpgrade } from "./data-version-types.ts";
 import { databaseVolumeMount } from "./database-convergence/target.ts";
 import {
   type CaptureContext,
-  STORAGE_REMEDIATION,
+  STORAGE_RETRY,
   acquireCaptureHelper,
   captureError,
   decideCapture,
@@ -16,7 +16,7 @@ export const decideOfflineVolumeCapture = Effect.fn("AppActivation.decideOffline
   context: CaptureContext,
   upgrade: OfflineVolumeDataUpgrade,
 ) {
-  const { plan, desiredPlan, provider, undos, handles } = context;
+  const { plan, desiredPlan, provider, addUndo, handles } = context;
   const volumePlan = upgrade.appliedPlan ?? plan;
   const service = desiredPlan.services[upgrade.service];
   const family = service?.connection?.family;
@@ -31,15 +31,14 @@ export const decideOfflineVolumeCapture = Effect.fn("AppActivation.decideOffline
     store === undefined ||
     locked === undefined
   )
-    return yield* captureError(
-      plan.name,
-      upgrade,
-      "the provider could not prove the coordinated database storage.",
-      STORAGE_REMEDIATION,
-    );
+    return yield* captureError(plan.name, upgrade, {
+      problem: "the provider could not prove the coordinated database storage.",
+      retry: STORAGE_RETRY,
+    });
   const expected = yield* lockedBinding(plan.name, upgrade, locked);
   yield* acquireCaptureHelper(context, upgrade);
-  undos.push(
+  addUndo(
+    upgrade.service,
     Effect.sync(() => {
       const handle = handles.get(upgrade.service);
       return handle === undefined

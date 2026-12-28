@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Dirent } from "node:fs";
 import { lstat, readFile, readdir, readlink } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { TAR_BLOCK_SIZE, type UstarHeaderInput, encodeUstarHeader, endOfArchive, padToBlock } from "./tar.ts";
@@ -28,6 +29,8 @@ type DockerignorePattern = {
   readonly negated: boolean;
   readonly dirOnly: boolean;
   readonly regex: RegExp;
+  /** The pattern's path segments, or `undefined` when it matches a name at any depth. */
+  readonly segments: ReadonlyArray<RegExp | "**"> | undefined;
 };
 
 export interface PackedBuildContext {
@@ -65,9 +68,20 @@ const compileDockerignorePattern = (line: string): DockerignorePattern | undefin
   const rawPattern = withoutNegation.replace(/^\/+|\/+$/gu, "");
   if (rawPattern.length === 0) return undefined;
   const body = pathPattern(rawPattern);
-  const source = rawPattern.includes("/") ? `^${body}(?:/.*)?$` : `^(?:.*/)?${body}(?:/.*)?$`;
-  return { negated, dirOnly, regex: new RegExp(source, "u") };
+  const anchored = rawPattern.includes("/");
+  const source = anchored ? `^${body}(?:/.*)?$` : `^(?:.*/)?${body}(?:/.*)?$`;
+  const segments = anchored
+    ? rawPattern
+        .split("/")
+        .map((segment) =>
+          segment === "**" ? ("**" as const) : new RegExp(`^${segmentPattern(segment)}$`, "u"),
+        )
+    : undefined;
+  return { negated, dirOnly, regex: new RegExp(source, "u"), segments };
 };
+
+const isGone = (cause: unknown): boolean =>
+  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 const readDockerignore = async (root: string): Promise<ReadonlyArray<DockerignorePattern>> => {
   try {
@@ -77,7 +91,7 @@ const readDockerignore = async (root: string): Promise<ReadonlyArray<Dockerignor
       .map(compileDockerignorePattern)
       .filter((pattern) => pattern !== undefined);
   } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
+    if (isGone(cause)) return [];
     throw cause;
   }
 };
@@ -95,6 +109,27 @@ const ignoredBy = (
   return ignored;
 };
 
+/** Whether a pattern could match something below a directory that it does not match itself. */
+const reachesBelow = ({ segments }: DockerignorePattern, directory: string): boolean => {
+  if (segments === undefined) return true;
+  for (const [index, name] of directory.split("/").entries()) {
+    const segment = segments[index];
+    if (segment === "**") return true;
+    if (segment === undefined || !segment.test(name)) return false;
+  }
+  return true;
+};
+
+const skipsDirectory = (patterns: ReadonlyArray<DockerignorePattern>, path: string): boolean =>
+  ignoredBy(patterns, path, "directory") &&
+  !patterns.some((pattern) => pattern.negated && reachesBelow(pattern, path));
+
+/** The app can write to its context during the walk, so an entry that disappears counts as absent. */
+const absentWhenGone = (cause: unknown): BuildContextEntry[] => {
+  if (isGone(cause)) return [];
+  throw cause;
+};
+
 const walkContext = async (
   root: string,
   dir: string,
@@ -102,32 +137,28 @@ const walkContext = async (
 ): Promise<BuildContextEntry[]> => {
   const dirents = await readdir(dir, { withFileTypes: true });
   const entries = await Promise.all(
-    dirents.map(async (dirent) => {
-      const path = join(dir, dirent.name);
-      const name = normalizePath(relative(root, path));
-      if (dirent.isDirectory()) return walkContext(root, path, patterns);
-      const stats = await lstat(path);
-      if (stats.isSymbolicLink()) {
-        if (ignoredBy(patterns, name, "symlink")) return [];
-        const entry: BuildContextEntry = {
-          kind: "symlink",
-          name,
-          mode: stats.mode & 0o777,
-          linkName: await readlink(path),
-        };
-        return [entry];
-      }
-      if (!stats.isFile() || ignoredBy(patterns, name, "file")) return [];
-      const entry: BuildContextEntry = {
-        kind: "file",
-        name,
-        mode: stats.mode & 0o777,
-        content: await readFile(path),
-      };
-      return [entry];
-    }),
+    dirents.map((dirent) =>
+      readContextEntry(root, join(dir, dirent.name), dirent, patterns).catch(absentWhenGone),
+    ),
   );
   return entries.flat();
+};
+
+const readContextEntry = async (
+  root: string,
+  path: string,
+  dirent: Dirent,
+  patterns: ReadonlyArray<DockerignorePattern>,
+): Promise<BuildContextEntry[]> => {
+  const name = normalizePath(relative(root, path));
+  if (dirent.isDirectory()) return skipsDirectory(patterns, name) ? [] : walkContext(root, path, patterns);
+  const stats = await lstat(path);
+  if (stats.isSymbolicLink())
+    return ignoredBy(patterns, name, "symlink")
+      ? []
+      : [{ kind: "symlink", name, mode: stats.mode & 0o777, linkName: await readlink(path) }];
+  if (!stats.isFile() || ignoredBy(patterns, name, "file")) return [];
+  return [{ kind: "file", name, mode: stats.mode & 0o777, content: await readFile(path) }];
 };
 
 const tarEntry = (entry: BuildContextEntry): Uint8Array => {

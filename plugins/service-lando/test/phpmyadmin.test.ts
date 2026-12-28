@@ -233,7 +233,7 @@ describe("phpmyadmin ServiceType", () => {
       test("enables certs by default", async () => {
         const resolution = await resolvePhpMyAdminService(serviceType, { type: id });
 
-        expect(resolution.normalizedConfig.certs).toBe(true);
+        expect(resolution.normalizedConfig.tls?.cert).toBe(true);
       });
 
       test("does not discover mysql siblings in resolve", async () => {

@@ -53,7 +53,7 @@ describe("renderShareResult", () => {
     // Given
     const url = "https://web.dev.example.test";
     const runtime = makeTestRuntime({
-      config: Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "dev.example.test" } }),
+      config: Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "dev.example.test" } }),
     });
     const output: string[] = [];
     const spec: LandoCommandSpec = {
@@ -105,7 +105,7 @@ describe("renderShareResult", () => {
   ]) {
     test(`suppresses automatic QR for ${url} with a custom domain`, () => {
       // Given
-      const context = ctx({ proxyDefaultDomain: "Dev.Example.Test" });
+      const context = ctx({ routerDefaultDomain: "Dev.Example.Test" });
       // When
       const output = renderShareResult(session({ publicUrl: url }), "text", context);
       // Then
@@ -117,7 +117,7 @@ describe("renderShareResult", () => {
   for (const url of [PUBLIC_URL, "https://notdev.example.test", "https://dev.example.test.public.test"]) {
     test(`preserves automatic public QR for ${url} with a custom domain`, () => {
       // Given
-      const context = ctx({ proxyDefaultDomain: "dev.example.test" });
+      const context = ctx({ routerDefaultDomain: "dev.example.test" });
       // When
       const output = renderShareResult(session({ publicUrl: url }), "text", context);
       // Then
@@ -128,7 +128,7 @@ describe("renderShareResult", () => {
     // Given
     const url = "https://web.dev.example.test";
     const runtime = makeTestRuntime({
-      config: Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "Dev.Example.Test" } }),
+      config: Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "Dev.Example.Test" } }),
     });
     const io = createBufferedRendererIO({ isTTY: true });
     // When

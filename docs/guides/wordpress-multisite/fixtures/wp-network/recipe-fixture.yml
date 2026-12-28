@@ -4,4 +4,4 @@ overlay:
   services:
     appserver:
       routes:
-        - hostname: "*.{{ app.name }}.{{ proxy.defaultDomain }}"
+        - hostname: "*.{{ app.name }}.{{ router.defaultDomain }}"

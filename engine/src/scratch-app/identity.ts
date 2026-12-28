@@ -1,12 +1,15 @@
 import { basename, dirname, join } from "node:path";
-import { AbsolutePath, type AppPlanBase, type LoadScopedLandofile } from "@lando/sdk/schema";
+import { landofileNameSource } from "@lando/landofile/app-name";
+import {
+  AbsolutePath,
+  type AppPlanBase,
+  type LoadScopedLandofile,
+  isLandoScratchSlug,
+} from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
+import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "../planner/naming.ts";
 
 export const SCRATCH_EXTENSION_KEY = "@lando/core/scratch";
-
-const CANONICAL_SCRATCH_ID = /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u;
-
-export const isCanonicalScratchId = (id: string): boolean => CANONICAL_SCRATCH_ID.test(id);
 
 /** Reject ids that `join` could use to escape `<userDataRoot>/scratch/<id>/`. */
 export const isUnsafeScratchId = (id: string): boolean =>
@@ -40,12 +43,13 @@ export const scratchPathsFor = (scratchDir: string, id: string): ScratchPaths =>
  */
 export const scratchIdForInstanceRoot = (scratchDir: string, root: string): string | undefined => {
   const id = basename(dirname(root));
-  return isCanonicalScratchId(id) && scratchPathsFor(scratchDir, id).root === root ? id : undefined;
+  return isLandoScratchSlug(id) && scratchPathsFor(scratchDir, id).root === root ? id : undefined;
 };
 
 export const ScratchPlanExtension = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   projectRoot: Schema.optionalKey(AbsolutePath),
+  projectIdentity: Schema.optionalKey(Schema.String),
   shareGlobalStorage: Schema.optionalKey(Schema.Boolean),
 });
 export type ScratchPlanExtension = typeof ScratchPlanExtension.Type;
@@ -64,9 +68,27 @@ export const isManagedScratchPlan = (plan: Pick<AppPlanBase, "extensions">): boo
 export const scratchProjectRoot = (plan: Pick<AppPlanBase, "root" | "extensions">): string =>
   decodeScratchExtension(plan)?.projectRoot ?? String(plan.root);
 
+/**
+ * What two copies of one project share: its authored name. Unrelated projects can sit in folders with
+ * the same name, so a name taken from the folder identifies nothing and the root is used instead.
+ */
+export const projectIdentity = (
+  landofile: Pick<LoadScopedLandofile, "document" | "provenance">,
+  root: string,
+): string => (landofileNameSource(landofile).kind === "folder" ? root : landofile.document.name);
+
+/** The identity of the project a plan runs; a scratch plan itself is named for the scratch id. */
+export const planProjectIdentity = (plan: Pick<AppPlanBase, "name" | "root" | "extensions">): string =>
+  decodeScratchExtension(plan)?.projectIdentity ??
+  (plan.extensions[FOLDER_NAMED_PLAN_EXTENSION_KEY] === true ? plan.root : plan.name);
+
 export const stampScratchExtension = <P extends AppPlanBase>(
   plan: P,
-  input: { readonly id: string; readonly projectRoot: AbsolutePath },
+  input: {
+    readonly id: string;
+    readonly projectRoot: AbsolutePath;
+    readonly projectIdentity: string;
+  },
 ): P => {
   const existing = decodeScratchExtension(plan);
   return {
@@ -77,6 +99,7 @@ export const stampScratchExtension = <P extends AppPlanBase>(
         ...(existing?.shareGlobalStorage === true ? { shareGlobalStorage: true } : {}),
         id: input.id,
         projectRoot: input.projectRoot,
+        projectIdentity: input.projectIdentity,
       },
     },
   };

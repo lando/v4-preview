@@ -12,7 +12,7 @@ import { startupLogsCommand, startupRetryCommand } from "./data-version-diagnost
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import type { NotRunningContainer } from "./exec-refusal.ts";
 import { redactDetails, redactResponseDetails, redactString, redactorFor, withApiReason } from "./redact.ts";
-import { ContainerTransportError } from "./transport.ts";
+import { ContainerTransportError, isPermissionDenied } from "./transport-error.ts";
 
 export const missingApi = (
   ctx: ProviderErrorContext,
@@ -82,6 +82,11 @@ export const apiResponseFailure = (
     remediation: ctx.remediation,
   });
 
+const connectRemediation = (ctx: ProviderErrorContext, cause: ContainerTransportError): string =>
+  (isPermissionDenied(cause.cause) ? ctx.socketAccessRemediation : undefined) ??
+  ctx.unreachableRemediation ??
+  ctx.remediation;
+
 export const transportFailure = (
   ctx: ProviderErrorContext,
   operation: string,
@@ -92,7 +97,7 @@ export const transportFailure = (
     operation,
     message: redactString(withApiReason(cause.message, cause.details, redactorFor(ctx)), redactorFor(ctx)),
     ...(cause.details === undefined ? {} : { details: redactDetails(cause.details, redactorFor(ctx)) }),
-    remediation: cause.kind === "connect" ? (ctx.unreachableRemediation ?? ctx.remediation) : ctx.remediation,
+    remediation: cause.kind === "connect" ? connectRemediation(ctx, cause) : ctx.remediation,
     cause,
   };
   return cause.kind === "parse" ? new ProviderInternalError(input) : new ProviderUnavailableError(input);

@@ -18,7 +18,7 @@ const plan = (service: typeof ServiceConfig.Encoded) =>
     literalTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
         name: "console-support",
-        services: { web: { home: false, certs: false, ...service } },
+        services: { web: { home: false, tls: { cert: false }, ...service } },
       }),
       process.cwd(),
     ),

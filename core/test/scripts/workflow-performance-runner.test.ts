@@ -7,14 +7,17 @@ import { join } from "node:path";
 import type { WorkflowPerformanceCommand } from "../../../scripts/workflow-performance-command.ts";
 import { evaluateWorkflowPerformanceReport } from "../../../scripts/workflow-performance-report.ts";
 import { runWorkflowPerformance } from "../../../scripts/workflow-performance-runner.ts";
+import { removeRetainedStores } from "./workflow-performance-retained-stores.ts";
 
 let rootDir: string;
+const retainedBy: WorkflowPerformanceCommand[] = [];
 
 beforeEach(async () => {
   rootDir = await mkdtemp(join(tmpdir(), "workflow-performance-runner-"));
 });
 
 afterEach(async () => {
+  await removeRetainedStores(retainedBy.splice(0));
   await rm(rootDir, { force: true, recursive: true });
 });
 
@@ -45,7 +48,7 @@ const setupStdout = (fileSyncStatus?: "deferred" | "installed" | "satisfied" | "
       providerId: "lando",
       installDir: "/opt/lando",
       fileSyncStatus,
-      networkCaInjectionConfigured: false,
+      caInheritConfigured: false,
       hostChanges: [],
     },
     warnings: [],
@@ -116,13 +119,16 @@ describe("workflow performance runner", () => {
     async (failureId) => {
       const report = await runWorkflowPerformance({
         ...options(),
-        runCommand: async (command) => ({
-          id: command.id,
-          durationMs: 12,
-          exitCode: command.id === failureId && command.cwd.includes("drupal-journey") ? 9 : 0,
-          stdout: setupStdout("unavailable"),
-          stderr: command.id === failureId ? "command failed" : "",
-        }),
+        runCommand: async (command) => {
+          retainedBy.push(command);
+          return {
+            id: command.id,
+            durationMs: 12,
+            exitCode: command.id === failureId && command.cwd.includes("drupal-journey") ? 9 : 0,
+            stdout: setupStdout("unavailable"),
+            stderr: command.id === failureId ? "command failed" : "",
+          };
+        },
       });
       const lane = report.lanes.find((candidate) => candidate.id === "drupal-journey");
       expect(lane?.outcome).toBe("failed");
@@ -144,6 +150,7 @@ describe("workflow performance runner", () => {
       ...options(),
       runCommand: async (command) => {
         commands.push(command.id);
+        retainedBy.push(command);
         return {
           id: command.id,
           durationMs: 12,

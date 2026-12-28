@@ -81,6 +81,7 @@ describe("Compose field lowering", () => {
       build: "./php",
       platform: "linux/amd64",
       environment: { A: "1" },
+      secrets: ["token"],
       volumes: [".:/app", "data:/data"],
       ports: ["8080:80", { target: 443, published: "8443" }],
       logging: { driver: "json-file" },
@@ -104,6 +105,13 @@ describe("Compose field lowering", () => {
     expect(result.diagnostics.every((entry) => Boolean(entry.remediation))).toBe(true);
   });
 
+  test("keeps build secrets beside the Dockerfile that reads them", () => {
+    const build = { context: "./php", secrets: ["token"] };
+    const result = lowerComposeFields({ build }, ctx, options);
+    expect(result.patch).toEqual({ build });
+    expect(result.diagnostics).toEqual([]);
+  });
+
   const rejected: ReadonlyArray<readonly [Record<string, unknown>, Lando3Path]> = [
     [{ tty: true }, ["tty"]],
     [{ stdin_open: true }, ["stdin_open"]],
@@ -113,7 +121,7 @@ describe("Compose field lowering", () => {
     [{ ports: ["80:80", { target: 80, mode: "host" }] }, ["ports", 1, "mode"]],
     [{ volumes: [{ source: ".", target: "/app", consistency: "cached" }] }, ["volumes", 0, "consistency"]],
     [{ networks: { backend: { ipv4_address: "10.9.9.9" } } }, ["networks", "backend", "ipv4_address"]],
-    ...["ssh", "secrets", "cache_from"].map((key): readonly [Record<string, unknown>, Lando3Path] => [
+    ...["ssh", "cache_from"].map((key): readonly [Record<string, unknown>, Lando3Path] => [
       { build: { context: ".", [key]: true } },
       ["build", key],
     ]),

@@ -413,8 +413,10 @@ const execInspectAfterEof = {
   "still running": { status: 200, body: JSON.stringify({ Running: true, ExitCode: 0 }) },
 } as const;
 
+type ExecInspectAnswer = { readonly status: number; readonly body: string };
+
 const restartFixture = (
-  execInspect: { readonly status: number; readonly body: string },
+  execInspect: ExecInspectAnswer | (() => ExecInspectAnswer),
   after: (typeof containerAfterExit)[keyof typeof containerAfterExit],
   namedPipe: boolean,
 ) => {
@@ -425,7 +427,8 @@ const restartFixture = (
     request: (request) =>
       Effect.sync(() => {
         requests.push(`${request.method} ${request.path}`);
-        if (request.path === "/exec/exec/json") return execInspect;
+        if (request.path === "/exec/exec/json")
+          return typeof execInspect === "function" ? execInspect() : execInspect;
         if (request.path === "/exec/control/json")
           return { status: 200, body: JSON.stringify({ Running: false, ExitCode: 3 }) };
         if (request.method === "POST") {
@@ -522,6 +525,25 @@ describe.each([
       });
     },
   );
+});
+
+test("cancelling an exec Docker reports as running waits until it has stopped", async () => {
+  // Docker sends a null exit code until the exec exits.
+  const answers = [
+    ...Array.from({ length: 3 }, () => ({ Running: true, ExitCode: null, Pid: 42 })),
+    { Running: false, ExitCode: 137, Pid: 42 },
+  ];
+  let inspections = 0;
+  const f = restartFixture(
+    () => ({ status: 200, body: JSON.stringify(answers[Math.min(inspections++, answers.length - 1)]) }),
+    containerAfterExit.unchanged,
+    false,
+  );
+  const exit = await Effect.runPromiseExit(
+    Stream.runCollect(supervisedExecStream(plan, target, { command: ["payload"] }, f.options)),
+  );
+  expect(Exit.isFailure(exit) && exit.cause.reasons.map((reason) => reason._tag)).toEqual(["Fail"]);
+  expect(inspections).toBe(answers.length);
 });
 
 test.each(Object.entries(containerAfterExit))(

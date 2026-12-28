@@ -6,16 +6,17 @@ import { describeState } from "../src/stopped-database.ts";
 const plan = {
   desiredSeries: { anySeries: false },
   restoredSeries: "8.0",
+  service: "db",
   startCommands: ["lando app:config:set services.db.type mysql:8.0", "lando start"],
 } as unknown as SeriesRestorePlan;
 const source = { id: "snap" } as never;
 const series = { kind: "series", source, plan } as const;
 const unverified = { kind: "series", source, plan: { ...plan, restoredSeries: undefined } } as const;
-const exact = { kind: "exact", source } as const;
+const exact = { kind: "exact", source, takesAnySeries: false } as const;
 
 const STATES: readonly DatabaseState[] = ["running", "restarted", "stopped", "still-stopped"];
 const START = "Run `lando start` to start it.";
-const FINISHES = "`lando start` finishes or discards the restore.";
+const FINISHES = "Run `lando start` to finish or discard the restore.";
 const REMOVED =
   "its volume was removed while Lando was restoring it. Check what removed it. `lando start` creates an empty database.";
 const REPLACED =
@@ -73,6 +74,14 @@ describe("what a failed or cancelled command says about the database", () => {
     ),
   )("replacement $replacement, database $state", ({ replacement, state }) => {
     expect(line({ service: "db", state, replacement, restore: exact })).toBe(EXPECTED[replacement][state]);
+  });
+
+  test("an old copy that Lando could not remove is not left unsaid", () => {
+    const input = { service: "db", state: "stopped", replacement: "replaced", restore: exact } as const;
+    expect(line({ ...input, oldCopy: "kept" })).toBe(
+      `db is stopped and holds the snapshot's data. The old data still takes up disk space until the next \`lando start\`. ${START}`,
+    );
+    expect(line({ ...input, oldCopy: "removed" })).toBe(EXPECTED.replaced.stopped);
   });
 
   test.each([

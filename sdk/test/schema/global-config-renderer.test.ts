@@ -3,14 +3,14 @@ import { Schema } from "effect";
 
 import { GlobalConfig } from "../../src/schema/config.ts";
 
-describe("GlobalConfig.renderer", () => {
-  test("decodes an optional renderer field", () => {
-    const decoded = Schema.decodeUnknownSync(GlobalConfig)({ renderer: "json" });
-    expect(decoded.renderer).toBe("json");
+describe("GlobalConfig.defaultRenderer", () => {
+  test("decodes an optional defaultRenderer field", () => {
+    const decoded = Schema.decodeUnknownSync(GlobalConfig)({ defaultRenderer: "json" });
+    expect(decoded.defaultRenderer).toBe("json");
   });
 
-  test("renderer is optional (undefined when absent)", () => {
+  test("defaultRenderer is optional (undefined when absent)", () => {
     const decoded = Schema.decodeUnknownSync(GlobalConfig)({});
-    expect(decoded.renderer).toBeUndefined();
+    expect(decoded.defaultRenderer).toBeUndefined();
   });
 });

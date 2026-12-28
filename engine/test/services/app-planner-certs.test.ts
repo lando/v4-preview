@@ -27,17 +27,15 @@ test("plans a generated leaf certificate with the documented SAN coverage withou
       resolver: untouchable.resolver,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-app",
-        runtime: 4,
         services: {
           web: {
             type: "node:22",
-            certs: true,
+            tls: { cert: true },
             hostnames: ["web.internal.test"],
-            routes: [{ hostname: "certs-app.lndo.site" }],
+            routes: [{ hostname: "certs-app.lndo.site" }, { hostname: "alias.lndo.site" }],
           },
-          edge: { type: "compose", image: "nginx:alpine", certs: true, home: false },
+          edge: { type: "compose", image: "nginx:alpine", tls: { cert: true }, home: false },
         },
-        proxy: { web: [{ hostname: "alias.lndo.site" }] },
       }),
     });
 
@@ -82,7 +80,7 @@ test("plans a generated leaf certificate with the documented SAN coverage withou
       ]),
     );
 
-    // l337-base services never compose lando.certs, so `certs: true` there plans nothing.
+    // l337-base services never compose lando.certs, so `tls: { cert: true }` there plans nothing.
     const edge = appPlan.services[ServiceName.make("edge")];
     expect(edge?.certs).toBeUndefined();
     expect(edge?.environment.LANDO_SERVICE_CERT).toBeUndefined();
@@ -105,10 +103,9 @@ test("plans distinct leaf binds for services whose former file stems collided (#
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-collision",
-        runtime: 4,
         services: {
-          [first]: { type: "node:22", certs: true },
-          [second]: { type: "node:22", certs: true },
+          [first]: { type: "node:22", tls: { cert: true } },
+          [second]: { type: "node:22", tls: { cert: true } },
         },
       }),
     });
@@ -144,8 +141,7 @@ test("covers the generated default proxy hostname", async () => {
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-default-route",
-        runtime: 4,
-        services: { web: { type: "node:22", certs: true } },
+        services: { web: { type: "node:22", tls: { cert: true } } },
       }),
     });
 
@@ -159,7 +155,7 @@ test("covers the generated default proxy hostname", async () => {
 });
 
 test.each(["certs-configured-domain", "global"])(
-  "uses proxy.defaultDomain for the default route and certificate SANs of %s",
+  "uses router.defaultDomain for the default route and certificate SANs of %s",
   async (name) => {
     // Given
     const root = await mkdtemp(join(tmpdir(), "lando-planner-certs-domain-"));
@@ -170,11 +166,10 @@ test.each(["certs-configured-domain", "global"])(
       const appPlan = await planAppPlannerCerts({
         appRoot,
         cacheRoot: join(root, "cache"),
-        config: Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "lndo.test" } }),
+        config: Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "lndo.test" } }),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name,
-          runtime: 4,
-          services: { web: { type: "node:22", certs: true } },
+          services: { web: { type: "node:22", tls: { cert: true } } },
         }),
       });
       // Then
@@ -199,7 +194,6 @@ test("plans a generated leaf certificate for default type: tomcat without author
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "tomcat-certs",
-        runtime: 4,
         services: { appserver: { type: "tomcat" } },
       }),
     });
@@ -213,7 +207,7 @@ test("plans a generated leaf certificate for default type: tomcat without author
   }
 });
 
-test("honors authored certs: false on type: tomcat", async () => {
+test("honors authored tls: { cert: false } on type: tomcat", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-planner-certs-tomcat-off-"));
   const appRoot = join(root, "app");
   const cacheRoot = join(root, "cache");
@@ -225,8 +219,7 @@ test("honors authored certs: false on type: tomcat", async () => {
       cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "tomcat-certs-off",
-        runtime: 4,
-        services: { appserver: { type: "tomcat", certs: false } },
+        services: { appserver: { type: "tomcat", tls: { cert: false } } },
       }),
     });
 

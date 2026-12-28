@@ -64,7 +64,6 @@ const resolve = (
   unavailableSites: NonNullable<Parameters<typeof resolveLandofileForPlanning>[0]["unavailableSites"]> = [],
   extra: {
     readonly networks?: LandofileShape["networks"];
-    readonly proxy?: LandofileShape["proxy"];
   } = {},
 ) =>
   Effect.runPromise(
@@ -75,7 +74,6 @@ const resolve = (
             name: "partial",
             services,
             ...(extra.networks === undefined ? {} : { networks: extra.networks }),
-            ...(extra.proxy === undefined ? {} : { proxy: extra.proxy }),
           },
           root,
         ),
@@ -207,31 +205,6 @@ test("blocked network entry is treated as declared and suppresses external+name 
     appSlug: "app",
   });
   expect(membership.issues.some((issue) => String(issue.message).includes("undeclared network"))).toBe(false);
-});
-
-test("blocked proxy entry is not reported as undeclared", () => {
-  const landofile = Schema.decodeUnknownSync(LandofileShape)({
-    services: { web: { type: "l337" } },
-    proxy: { other: ["other.lndo.site"] },
-  });
-  const open = validateResolvedLandofile({
-    landofile,
-    landofilePath: "/app/.lando.yml",
-    blocked: [],
-    appSlug: "app",
-  });
-  expect(open.issues.some((issue) => String(issue.message).includes("undeclared service other"))).toBe(true);
-
-  const blocked = validateResolvedLandofile({
-    landofile,
-    landofilePath: "/app/.lando.yml",
-    blocked: [],
-    loadBlocked: [["proxy", "other"]],
-    appSlug: "app",
-  });
-  expect(blocked.issues.some((issue) => String(issue.message).includes("undeclared service other"))).toBe(
-    false,
-  );
 });
 
 test("blocked readiness.command drops probe findings at the readiness parent", () => {

@@ -50,7 +50,7 @@ test.each([
   // When converting without inventing a TLS listener.
   const result = await translate(text);
   // Then only certificates are mapped; publication gets an actionable review.
-  expect(result.outputs[0]?.fragment).toHaveProperty("services.s", { type: "nginx", certs: true });
+  expect(result.outputs[0]?.fragment).toHaveProperty("services.s", { type: "nginx", tls: { cert: true } });
   expect(result.diagnostics).toHaveLength(exposed ? 1 : 0);
   if (exposed) {
     expect(result.diagnostics[0]).toMatchObject({ kind: "needs-review", keyPath: ["services", "s", "ssl"] });
@@ -69,7 +69,7 @@ test.each(["ssl: false, sport: 8443", "sport: 8443", "sslExpose: true", "ssl: fa
     // Then there is no certificate output and the ignored option is explained once.
     expect(result.outputs[0]?.fragment).toHaveProperty("services.s", {
       type: "nginx",
-      ...(fields.includes("ssl: false") ? { certs: false } : {}),
+      ...(fields.includes("ssl: false") ? { tls: { cert: false } } : {}),
     });
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.kind).toBe("dropped");
@@ -153,7 +153,7 @@ test.each([
   const result = await translate(text);
   // Then
   expect(result.outputs[0]?.fragment).toMatchObject({
-    services: { web: { certs: true, endpoints: [endpoint] } },
+    services: { web: { tls: { cert: true }, endpoints: [endpoint] } },
   });
   expect(result.diagnostics).toContainEqual(
     expect.objectContaining({ kind: "rewritten", keyPath: ["services", "web", "ssl"] }),
@@ -167,7 +167,7 @@ test("keeps Lando 3's 443 fallback for a quoted node ssl port", async () => {
   // When
   const result = await translate(text);
   // Then
-  expect(result.outputs[0]?.fragment).toMatchObject({ services: { web: { certs: true } } });
+  expect(result.outputs[0]?.fragment).toMatchObject({ services: { web: { tls: { cert: true } } } });
   expect(result.outputs[0]?.fragment).not.toMatchObject({
     services: { web: { endpoints: expect.anything() } },
   });

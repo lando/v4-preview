@@ -28,6 +28,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Stream } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 
 const stateStoreLayer = StateStoreLayer.layer.pipe(
   Layer.provide(Layer.mergeAll(BunProcessRunner.layer, PrivateFileAccessService.layer)),
@@ -71,7 +72,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -273,7 +273,7 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
       if (appliedPlan === undefined) throw new Error("scratch recipe acquire did not apply a plan");
       const rendered = await readFile(join(appliedPlan.root, ".lando.yml"), "utf8");
       expect(rendered).toContain('    php: "8.2"');
-      expect(rendered).not.toContain('    php: "8.4"');
+      expect(rendered).not.toContain(`    php: "${DEFAULT_PHP_VERSION}"`);
       expect(rendered).toContain('    type: "php:{{ recipe.php }}"');
     });
   });
@@ -292,7 +292,7 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
       const appliedPlan = appliedPlans.at(0);
       if (appliedPlan === undefined) throw new Error("scratch recipe acquire did not apply a plan");
       const rendered = await readFile(join(appliedPlan.root, ".lando.yml"), "utf8");
-      expect(rendered).toContain('    php: "8.4"');
+      expect(rendered).toContain(`    php: "${DEFAULT_PHP_VERSION}"`);
       expect(rendered).toContain('    type: "php:{{ recipe.php }}"');
     });
   });
@@ -359,7 +359,6 @@ describe("ScratchAppServiceLayer.layer recipe acquire", () => {
 });
 
 const toolsConfig = {
-  runtime: 4,
   services: { tools: { type: "lando", image: "busybox:1.37", command: "sleep infinity" } },
 };
 
@@ -373,7 +372,6 @@ const writeLocalRecipe = async (cwd: string, id: string, format: "yml" | "ts") =
       : [
           ...Object.entries(metadata).map(([key, value]) => `${key}: ${value}`),
           "config:",
-          "  runtime: 4",
           "  services:",
           "    tools:",
           "      type: lando",

@@ -77,6 +77,7 @@ describe("tomcat ServiceType", () => {
     const result = await Effect.runPromise(
       Effect.result(
         composeService({
+          appName: "myapp",
           base: {
             name: ServiceName.make("appserver"),
             type: "tomcat",
@@ -147,7 +148,7 @@ describe("tomcat ServiceType", () => {
       test("resolves the default webroot and enables certs", async () => {
         const resolution = await resolveTomcatService(serviceType, { type: id });
 
-        expect(resolution.normalizedConfig.certs).toBe(true);
+        expect(resolution.normalizedConfig.tls?.cert).toBe(true);
         expect(resolution.normalizedConfig.webroot).toBeUndefined();
       });
 

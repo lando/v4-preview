@@ -23,18 +23,19 @@ export const resolveBindSource = (source: string, appRoot: string): string => {
   return resolvePath(appRoot, expanded);
 };
 
-export const addServerConfigMount = (
+export const addConfigFileMount = (
   ctx: ServiceFeatureContext,
+  key: "server" | "php",
   target: Parameters<ServiceFeatureContext["addMount"]>[0]["target"],
 ): boolean => {
-  const server = ctx.normalizedConfig.config?.server;
-  if (server === undefined || server.length === 0) return false;
+  const file = ctx.normalizedConfig.configFiles?.[key];
+  if (file === undefined || file.length === 0) return false;
   ctx.addMount({
     type: "bind",
-    source: resolveBindSource(server, ctx.appRoot),
+    source: resolveBindSource(file, ctx.appRoot),
     target,
     readOnly: true,
-    ...(isAppRelativeSource(server) ? { relativeTo: "app" as const } : {}),
+    ...(isAppRelativeSource(file) ? { relativeTo: "app" as const } : {}),
   });
   return true;
 };

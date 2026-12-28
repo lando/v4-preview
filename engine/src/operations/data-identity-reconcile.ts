@@ -37,17 +37,22 @@ const dataNameMismatch = (appRoot: AppPlanBase["root"], dataName: string): AppDa
   });
 
 /**
- * The folder's data name: the durable record, else an unambiguous same-root user applied plan
- * name on any provider, else the target plan's identity.dataName ?? name.
+ * The data name this folder already has, which a new app name does not change: the durable record,
+ * else an unambiguous same-root user applied plan name on any provider.
+ */
+export const recordedDataName = Effect.fnUntraced(function* (plan: AppPlanBase) {
+  const identity = planAppIdentity(plan);
+  const record = yield* readAppDataIdentity(identity);
+  return record?.name ?? (yield* unambiguousAppliedDataName(identity.appRoot));
+});
+
+/**
+ * The folder's data name: the recorded one, else the target plan's identity.dataName ?? name.
  */
 const resolveDataName = Effect.fnUntraced(function* (target: ResolvedAppTarget) {
   const identity = planAppIdentity(target.plan);
-  const record = yield* readAppDataIdentity(identity);
   const dataName =
-    record?.name ??
-    (yield* unambiguousAppliedDataName(identity.appRoot)) ??
-    target.plan.identity?.dataName ??
-    target.plan.name;
+    (yield* recordedDataName(target.plan)) ?? target.plan.identity?.dataName ?? target.plan.name;
   return {
     appRoot: identity.appRoot,
     dataName,

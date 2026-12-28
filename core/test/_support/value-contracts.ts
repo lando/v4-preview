@@ -25,7 +25,7 @@ export const literalLandofile = (
 ): LoadScopedLandofile =>
   LoadScopedLandofile.make({
     stage: "load-scoped",
-    document,
+    document: { ...document, name: document.name ?? "app" },
     pendingSites: [],
     context: { appRoot: AbsolutePath.make(root), env: {} },
     ...(provenance === undefined ? {} : { provenance }),

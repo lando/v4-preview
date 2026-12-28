@@ -1,15 +1,27 @@
 import { expect, test } from "bun:test";
 import { ServiceExecError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { type CommandSpec, DataMover, type ExecTarget } from "@lando/sdk/services";
+import { type ArtifactPullSpec, type CommandSpec, DataMover, type ExecTarget } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Context, Effect } from "effect";
 import { withAppActivation, withStorageResetActivation } from "../../src/operations/app-activation.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
-import { databaseRuntime, databaseVolume, versionedPlan, versionedService } from "./data-version-support.ts";
-import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
+import {
+  databaseRuntime,
+  databaseVolume,
+  pulledDatabaseImage,
+  unstamped,
+  versionedPlan,
+  versionedService,
+} from "./data-version-support.ts";
+import { harnessCapabilities, makeHarness, plan, web } from "./start-progress-topology-support.ts";
+
+const pullsDatabaseImages = {
+  capabilities: { ...harnessCapabilities, artifactPull: true },
+  pullArtifact: (spec: ArtifactPullSpec) => Effect.succeed(pulledDatabaseImage(spec, plan.provider)),
+};
 
 const target = (desired: typeof plan) => ({
   app: { kind: "user" as const, id: desired.id, root: desired.root },
@@ -25,7 +37,7 @@ const setup = (input: {
   readonly proof?: "wrong-app" | "unowned-container" | "wrong-store" | "wrong-image" | "read-failed";
 }) => {
   const previous = versionedPlan(plan, web, input.from);
-  const desired = versionedPlan(plan, web, input.to, input.upgrade);
+  const desired = unstamped(versionedPlan(plan, web, input.to, input.upgrade));
   const observations: string[] = [];
   const mutations: string[] = [];
   const timeline: ({ readonly kind: "notice"; readonly body: string } | { readonly kind: "apply" })[] = [];
@@ -74,6 +86,7 @@ const setup = (input: {
         return runtime;
       }),
     providerOverrides: {
+      ...pullsDatabaseImages,
       observeBoundVolume: (target, destination) => {
         if (target.expectedContainerId !== "database-original" || destination !== "/var/lib/mysql")
           return Effect.die("Unbound version volume observation");
@@ -281,12 +294,13 @@ test.each([
         primaryService: plan.primaryService,
       });
     const applied = pair("11.4");
-    const desired = pair("10.11");
+    const desired = unstamped(pair("10.11"));
     const { layer } = makeHarness({
       plannedApp: desired,
       appliedPlans: [applied],
       inspect: ({ service }) => Effect.succeed(databaseRuntime(applied, service)),
       providerOverrides: {
+        ...pullsDatabaseImages,
         observeBoundVolume: ({ service }) => Effect.succeed(databaseVolume(applied, `${service}-data`)),
       },
       exec: () => Effect.succeed({ exitCode: 0, stdout: "+11.4.13-MariaDB\n\0", stderr: "" }),

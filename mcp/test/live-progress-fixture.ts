@@ -17,9 +17,9 @@ export const progressFixture = Effect.fnUntraced(function* () {
       Effect.sync(() => {
         frames.push(Schema.decodeUnknownSync(frameSchema)(frame));
       }),
-    yield* service.forProfile("secrets", { sourceEnv: {} }),
-    yield* service.payloadValues({ sourceEnv: {} }),
-    yield* service.forProfile("secrets", { sourceEnv: {}, excludeWholeTokenValues: true }),
+    yield* service.forProfile("secrets", { hostEnv: {} }),
+    yield* service.payloadValues({ hostEnv: {} }),
+    yield* service.forProfile("secrets", { hostEnv: {}, excludeWholeTokenValues: true }),
   );
   return {
     sink: owner.sink,

@@ -110,7 +110,7 @@ export const INVOCATION_SCOPES = ["event", "vars", "item", "key", "flags", "args
 export const executableExpressionPath = (path: readonly (string | number)[]): boolean => {
   const [root, name, field] = path;
   if (root === "events") return typeof name === "string" && typeof field === "number";
-  if (root === "toolingIncludes" || root === "includes") return field === "vars";
+  if (root === "includes") return field === "vars";
   if (root !== "tooling" && root !== "toolingDefaults") return false;
   const key = root === "tooling" ? field : name;
   return (
@@ -147,11 +147,9 @@ export const DERIVED_SERVICE_FIELDS: ReadonlySet<string> = new Set([
   "api",
 ]);
 
-/** An `includes.<index>` or `toolingIncludes.<name>` entry. */
+/** An `includes.<index>` entry. */
 export const includeEntryPath = (path: readonly (string | number)[]): boolean =>
-  path.length === 2 &&
-  ((path[0] === "includes" && typeof path[1] === "number") ||
-    (path[0] === "toolingIncludes" && typeof path[1] === "string"));
+  path.length === 2 && path[0] === "includes" && typeof path[1] === "number";
 
 /** A list-form `services.<name>.extra_hosts.<index>` entry. */
 export const extraHostListPath = (path: readonly (string | number)[]): boolean =>

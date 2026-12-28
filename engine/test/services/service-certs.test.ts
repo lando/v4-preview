@@ -42,7 +42,7 @@ test("reads both custom certificate files and rejects an unreadable key", async 
           appName: "certs-read",
           appRoot,
           serviceName: "web",
-          certs: { cert: "./certs/custom.crt", key: "./certs/custom.key" },
+          cert: { file: "./certs/custom.crt", key: "./certs/custom.key" },
           hostnames: [],
           routes: [],
           ...planned,
@@ -71,7 +71,7 @@ test("maps route hostnames to certificate SANs and skips uncoverable HTTP wildca
       appName,
       appRoot: "/tmp/certs-sans",
       serviceName: "web",
-      certs: true,
+      cert: true,
       hostnames: [],
       routes: [
         { hostname: "app.lndo.site", filters: [] },
@@ -106,7 +106,7 @@ test("deduplicates certificate SANs case-insensitively", async () => {
       appName: "Demo",
       appRoot: "/tmp/certs-dedupe",
       serviceName: "web",
-      certs: true,
+      cert: true,
       hostnames: ["WEB", "web.example.test"],
       routes: [
         { hostname: "Web.Example.Test", filters: [] },
@@ -140,7 +140,7 @@ test.each([
           appName,
           appRoot: "/tmp/certs-bad-identity",
           serviceName,
-          certs: true,
+          cert: true,
           hostnames: [],
           routes: [],
           ...planned,
@@ -150,10 +150,10 @@ test.each([
 
     // Then
     expect(failure).toBeInstanceOf(LandofileValidationError);
-    expect(failure.issues).toMatchObject([{ path: ["services", serviceName, "certs"] }]);
+    expect(failure.issues).toMatchObject([{ path: ["services", serviceName, "tls", "cert"] }]);
     expect(failure.issues[0]?.message).toContain(identity);
     expect(failure.remediation).toBe(
-      "Use a DNS-shaped service and app name (letters, digits, hyphens, underscores), or set certs to false.",
+      "Use a DNS-shaped service and app name (letters, digits, hyphens, underscores), or set tls.cert to false.",
     );
   },
 );

@@ -12,6 +12,7 @@ test("gpg feature records opt-in without adding a build step or overriding the s
   // When
   const plan = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: {
         name: ServiceName.make("web"),
         type: "lando",

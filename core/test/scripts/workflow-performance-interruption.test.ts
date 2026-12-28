@@ -11,6 +11,7 @@ import {
   evaluateWorkflowPerformanceReport,
 } from "../../../scripts/workflow-performance-report.ts";
 import { runWorkflowPerformance } from "../../../scripts/workflow-performance-runner.ts";
+import { removeRetainedStores } from "./workflow-performance-retained-stores.ts";
 
 test("persists each sample before the next preparation and retains prep failure duration", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "perf-incremental-"));
@@ -158,6 +159,7 @@ test("retains interrupted prep and attempts every owned cleanup with independent
       expect(command.argv).not.toContain("prune");
     }
   } finally {
+    await removeRetainedStores(commands);
     await rm(rootDir, { recursive: true, force: true });
   }
 });

@@ -6,7 +6,7 @@ import {
 } from "@lando/engine/operations/tooling";
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
-import { toolingInputError } from "@lando/landofile/tooling-input";
+import { consentTypeError } from "@lando/landofile/tooling-input";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
@@ -93,7 +93,7 @@ const readTypedConsent = (
   const values = tokens.map((token) => (token.includes("=") ? token.slice(token.indexOf("=") + 1) : "true"));
   return values.every((value) => value === "true" || value === "false")
     ? Effect.succeed(values.at(-1) === "true")
-    : Effect.fail(toolingInputError({ name }, "Boolean flag yes needs true or false.", "yes"));
+    : Effect.fail(consentTypeError({ name }));
 };
 
 /**

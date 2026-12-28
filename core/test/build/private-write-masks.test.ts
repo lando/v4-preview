@@ -45,12 +45,6 @@ const ALLOWED_WRITE_MASKS: readonly WriteMaskAllowlistEntry[] = [
       "Verifies the exact mode just written by fchmod in the descriptor-bound repair; not a refusal verdict.",
   },
   {
-    file: "engine/src/template-run/linux-managed-export.ts",
-    expression: "if (!info.isDirectory() || info.uid !== 0 || (info.mode & 0o022) !== 0) return false;",
-    reason:
-      "Trusts the root-installed export bridge only when every ancestor is root-owned with no group or other write, stricter than the user write rule.",
-  },
-  {
     file: "paths/src/testing.ts",
     expression: "if ((mode & 0o022) !== 0)",
     reason:

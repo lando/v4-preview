@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readAppEnvironment } from "@lando/container-runtime/runtime-provider";
+import { readContainerSecrets } from "@lando/container-runtime/runtime-provider";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { sha256Hex } from "@lando/sdk/digest";
 import { type AppPlan, ServiceName } from "@lando/sdk/schema";
@@ -39,25 +39,27 @@ const harness = async ({
   const redactor = await Effect.runPromise(redaction.forProfile("secrets"));
   // What the live redactor makes of each line at the moment the provider emits it.
   const emitted: string[] = [];
+  // An id per harness: what a container was created with is remembered per process.
+  const left = { ...leftover, containerId: `cid-worker-${crypto.randomUUID()}` };
+  const labels = { ...leftover.labels, "dev.lando.redacted-env": JSON.stringify(labelled) };
   const api = {
-    request: () =>
-      Effect.succeed({
-        status,
-        body: JSON.stringify({
-          Config: {
-            Labels: { ...leftover.labels, "dev.lando.redacted-env": JSON.stringify(labelled) },
-            Env: env,
-          },
-        }),
-      }),
+    request: ({ path }: { readonly path: string }) =>
+      Effect.succeed(
+        path.startsWith("/containers/json?")
+          ? { status: 200, body: JSON.stringify([{ Id: left.containerId, Labels: labels }]) }
+          : { status, body: JSON.stringify({ Config: { Labels: labels, Env: env } }) },
+      ),
   };
   const raw: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: String(applied.provider),
     capabilities: { ...TestRuntimeProvider.capabilities, serviceLogs: true },
-    list: () => Effect.succeed([leftover]),
-    readAppEnvironment: (target, names) =>
-      readAppEnvironment(target, names, { api, ctx: { providerId: "test", remediation: "Retry.", env: {} } }),
+    list: () => Effect.succeed([left]),
+    readContainerSecrets: (target, request) =>
+      readContainerSecrets(target, request, {
+        api,
+        ctx: { providerId: "test", remediation: "Retry.", env: {} },
+      }),
     logs: ({ service }) =>
       Stream.fromIterable(lines).pipe(
         Stream.map((line) => {
@@ -81,12 +83,12 @@ const harness = async ({
       select: () => Effect.succeed(provider),
     }),
   );
-  return { emitted, layer, provider };
+  return { emitted, layer, provider, left };
 };
 type Harness = Awaited<ReturnType<typeof harness>>;
 
 const options: LogsAppOptions = { services: [worker] };
-const scratch = ({ provider }: Harness) => ({ id: applied.id, provider, leftovers: [leftover] });
+const scratch = ({ provider, left }: Harness) => ({ id: applied.id, provider, leftovers: [left] });
 const readers: Readonly<
   Record<string, (h: Harness) => Effect.Effect<unknown, unknown, RuntimeProviderRegistry>>
 > = {
@@ -124,7 +126,7 @@ test.each(Object.entries(readers))(
 
     expect(failure as ProviderError).toMatchObject({
       _tag: "ProviderUnavailableError",
-      operation: "readAppEnvironment",
+      operation: "readContainerSecrets",
     });
     expect(h.emitted).toEqual([]);
   },
@@ -147,11 +149,91 @@ test("a leftover's literal keeps the plan's whole-token match, unless a secret s
     return h.emitted;
   };
 
-  // No plan knows `pecan`, so it stays masked everywhere.
-  expect(await emitted([])).toEqual([lines[0] ?? "", "token [redacted]", "[redacted]-core"]);
+  // No plan knows `pecan`, so its shape decides: a short one masks whole words.
+  expect(await emitted([])).toEqual([lines[0] ?? "", "token [redacted]", "pecan-core"]);
   expect(await emitted(["SALUTE"])).toEqual([
     "/app/web/[redacted]-core/x.php",
     "token [redacted]",
-    "[redacted]-core",
+    "pecan-core",
   ]);
 });
+
+test.each([
+  { count: 0, services: undefined, expected: ["list", "inspect"] },
+  { count: 1, services: undefined, expected: ["list", "inspect", "list", "inspect"] },
+  {
+    count: 10,
+    services: undefined,
+    expected: ["list", ...Array.from({ length: 10 }, () => "inspect"), "list", "inspect"],
+  },
+  { count: 10, services: [ServiceName.make("s3")], expected: ["list", "inspect"] },
+] satisfies ReadonlyArray<{
+  readonly count: number;
+  readonly services: ReadonlyArray<ServiceName> | undefined;
+  readonly expected: ReadonlyArray<string>;
+}>)(
+  "reading the logs of $count services and one leftover asks for each container once",
+  async ({ count, services, expected }) => {
+    const names = Array.from({ length: count }, (_, index) => `s${index}`);
+    const plan = makeAppPlanFixture({
+      ...applied,
+      services: Object.fromEntries(names.map((name) => [name, serviceNamed(name)])),
+      primaryService: undefined,
+    });
+    const run = crypto.randomUUID();
+    const containers = [...names, "left"].map((name) => ({
+      ...container(name),
+      containerId: `${name}-${run}`,
+    }));
+    const requests: string[] = [];
+    const api = {
+      request: ({ path }: { readonly path: string }) =>
+        Effect.sync(() => {
+          const listing = path.startsWith("/containers/json?");
+          requests.push(listing ? "list" : "inspect");
+          return {
+            status: 200,
+            body: JSON.stringify(
+              listing
+                ? containers.map(({ containerId, labels }) => ({ Id: containerId, Labels: labels }))
+                : { Config: { Env: [] } },
+            ),
+          };
+        }),
+    };
+    const provider: RuntimeProviderShape = {
+      ...TestRuntimeProvider,
+      id: String(plan.provider),
+      capabilities: { ...TestRuntimeProvider.capabilities, serviceLogs: true },
+      list: () => Effect.succeed(containers),
+      readContainerSecrets: (target, request) =>
+        readContainerSecrets(target, request, {
+          api,
+          ctx: { providerId: "test", remediation: "Retry.", env: {} },
+        }),
+      logs: ({ service }) => Stream.make({ service, stream: "stdout" as const, line: "x" }),
+    };
+    const layer = Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        resolveAppliedPlan: () => Effect.succeed(plan),
+        appliedPlansFor: () => Effect.succeed([plan]),
+        select: () => Effect.succeed(outputRegisteredTestProvider(provider, plan)),
+      }),
+    );
+    const read = (follow: boolean) => {
+      requests.length = 0;
+      const selection = services === undefined ? {} : { services };
+      const logs = follow ? followLogsForPlan(plan, selection) : logsForPlan(plan, selection);
+      return Effect.runPromise(logs.pipe(Effect.provide(layer)));
+    };
+
+    const { lines } = await read(false);
+    expect(lines).toHaveLength(services === undefined ? count + 1 : 1);
+    expect(requests).toEqual([...expected]);
+
+    // The same process already knows what every container was created with.
+    await read(true);
+    expect(requests).toEqual([...expected].filter((request) => request === "list"));
+  },
+);

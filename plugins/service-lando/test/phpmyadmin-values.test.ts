@@ -20,6 +20,7 @@ const database = async (
 ): Promise<AppFeatureServiceView> => {
   const resolution = await Effect.runPromise(
     mysqlServiceType.resolve({
+      appName: "myapp",
       name,
       appRoot: "/srv/myapp",
       metadata,

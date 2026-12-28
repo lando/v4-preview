@@ -66,10 +66,9 @@ test.each([
     ],
   },
   {
-    content: "toolingIncludes:\n  frag:\n    file: tasks.yml\n    vars:\n      WHO:\n        sh: echo inc\n",
-    findings: [
-      { rule: "landofile.validation", path: ["toolingIncludes", "frag", "vars", "WHO"], line: 6, column: 7 },
-    ],
+    content:
+      "includes:\n  - source: tasks.yml\n    kind: tooling\n    namespace: frag\n    vars:\n      WHO:\n        sh: echo inc\n",
+    findings: [{ rule: "landofile.validation", path: ["includes", 0, "vars", "WHO"], line: 7, column: 7 }],
   },
 ])(
   "returns located tooling load findings through appConfigLint (#2211, #2212): $content",
@@ -211,7 +210,7 @@ test.each([
 
 test.each([
   { policy: "  custom:\n    scratch: app:hi\n", path: ["commandAliases", "custom", "scratch"] },
-  { policy: "  disabled: [version, run]\n", path: ["commandAliases", "disabled", 1] },
+  { policy: "  excludes: [version, run]\n", path: ["commandAliases", "excludes", 1] },
 ])("rejects commandAliases that remap or disable a reserved name at $path", async ({ policy, path }) => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-reserved-alias-"));
@@ -236,8 +235,8 @@ test.each([
 
 test.each([
   { policy: "  custom:\n    destroy: app:hi\n", path: ["commandAliases", "custom", "destroy"] },
-  { policy: "  disabled: [version, share:list]\n", path: ["commandAliases", "disabled", 1] },
-  { policy: "  enabled: false\n  disabled: [open]\n", path: ["commandAliases", "disabled", 0] },
+  { policy: "  excludes: [version, share:list]\n", path: ["commandAliases", "excludes", 1] },
+  { policy: "  enabled: false\n  excludes: [open]\n", path: ["commandAliases", "excludes", 0] },
 ])("rejects commandAliases that remap or disable a fixed alias at $path", async ({ policy, path }) => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-fixed-alias-"));
@@ -301,7 +300,7 @@ test.each([true, false])("reserved scratch include task with internal=%s", async
   try {
     await writeFile(
       join(root, ".lando.yml"),
-      `name: tooling\ntoolingIncludes:\n  scratch:\n    file: ./tasks.yml\n    internal: ${internal}\n`,
+      `name: tooling\nincludes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: scratch\n    internal: ${internal}\n`,
     );
     await writeFile(
       join(root, "tasks.yml"),

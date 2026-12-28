@@ -31,7 +31,6 @@ import {
 } from "@lando/sdk/services";
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Option } from "effect";
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
 import {
   type DesiredAppTarget,
@@ -41,17 +40,13 @@ import {
 import { openDatabaseCredentialSession } from "../lifecycle/activation-apply.ts";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
-import {
-  type PreparedCertificates,
-  prepareServiceCertificates,
-  stampPreparedCertificates,
-} from "../lifecycle/service-certificates.ts";
+import { type PreparedCertificates, prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { readPendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { verifyPendingStartResume } from "./accelerated-start-resume.ts";
-import { activateUserServices } from "./activate-user-services.ts";
+import { activateUserServices, firstWavePlan } from "./activate-user-services.ts";
 import type { AdmittedApp } from "./app-activation.ts";
 import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 import { ensureGlobalServicesRunning, requiredGlobalServicesForPlan } from "./ensure-global-services.ts";
@@ -194,16 +189,12 @@ export const launchAdmittedApp = Effect.fnUntraced(function* (
     readonly preparedTargets?: readonly PreparedFileSyncTarget[];
     /** Start and restart announce replacements; rebuild recreates every container by design. */
     readonly announceApplyOutcome?: boolean;
-    readonly certificates?: PreparedCertificates;
+    /** Whether a missing secret can still stop this launch after its builds. */
+    readonly checkSecrets?: boolean;
   },
 ): Effect.fn.Return<StartAppResult, StartAppError, BoundStartAppServices> {
   const resolvedOptions = options ?? {};
-  const { plan, certificates } = yield* preflightAppLaunch(
-    admitted.target,
-    admitted.provider,
-    undefined,
-    execution.certificates,
-  );
+  const { plan, certificates } = yield* preflightAppLaunch(admitted.target, admitted.provider);
   return yield* withStepRelayHandoff(
     admitted.target.app,
     announceAppLaunch({ target: admitted.target, plan, options: resolvedOptions }).pipe(
@@ -225,7 +216,6 @@ export const preflightAppLaunch = Effect.fnUntraced(function* (
   target: DesiredAppTarget,
   provider: PreparedRuntimeProvider,
   services?: readonly ServiceName[],
-  certificates?: PreparedCertificates,
 ) {
   const bundle = yield* fileSyncBundle(target.plan);
   const inspectAppliedFileSync = provider.inspectAppliedFileSync;
@@ -270,10 +260,7 @@ export const preflightAppLaunch = Effect.fnUntraced(function* (
       }),
     );
   // Prepare before hooks; the activation applier requires this proof to stamp the plan it applies.
-  const prepared =
-    certificates === undefined
-      ? yield* prepareServiceCertificates(resolvedPlan)
-      : { plan: yield* stampPreparedCertificates(resolvedPlan, certificates), certificates };
+  const prepared = yield* prepareServiceCertificates(resolvedPlan);
   if (bundle.kind === "accelerated" && inspectPrior !== undefined) {
     const prior = yield* inspectPrior();
     if (prior.status === "accelerated" && prior.engineId !== bundle.id) {
@@ -330,9 +317,7 @@ export const announceAppLaunch = Effect.fnUntraced(function* (input: {
         proxy.prepare === undefined
       )
         return;
-      const defaultDomain = yield* resolveProxyDefaultDomain;
-      const config = yield* resolveRouterConfigForApp(target.landofile?.document.router);
-      yield* proxy.prepare({ defaultDomain, ...config });
+      yield* proxy.prepare(yield* resolveRouterConfigForApp(target.landofile?.document.router));
     }),
     options.signal,
   );
@@ -417,6 +402,20 @@ export const publishAppLaunchComplete = Effect.fnUntraced(function* (input: {
   );
 });
 
+/**
+ * Checks what the first apply of a start needs, before its build. The start's own hooks have run, so
+ * the files they write are there. Later waves can need files that the first one's builds write.
+ */
+export const checkStartSecrets = Effect.fnUntraced(function* (
+  { secrets, waves }: Pick<AdmittedApp, "secrets" | "waves">,
+  plan: AppPlan,
+  reconcile: boolean,
+) {
+  const first = firstWavePlan(plan, waves);
+  if (reconcile) yield* secrets.all(first, { images: "projected" });
+  else yield* secrets.changed({ plan: first, afterStop: false });
+});
+
 const activateAppLaunch = Effect.fnUntraced(function* (input: {
   readonly admitted: AdmittedApp;
   readonly plan: AppPlan;
@@ -428,6 +427,7 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
     readonly forceAppBuild?: boolean;
     readonly preparedTargets?: readonly PreparedFileSyncTarget[];
     readonly announceApplyOutcome?: boolean;
+    readonly checkSecrets?: boolean;
   };
 }) {
   const { admitted, plan, certificates, options, managed, execution } = input;
@@ -442,6 +442,12 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
     reusePolicy: "exact",
     ...(managed === undefined ? {} : { managed }),
     use: Effect.fnUntraced(function* (applyPlan: AppPlan, prepareGpgHome) {
+      if (execution.checkSecrets === true)
+        yield* checkStartSecrets(
+          admitted,
+          projectDebuggerOverlay(applyPlan, overlays),
+          options.reconcile === true,
+        );
       const { plan: builtPlan, artifacts } = yield* withBuildProvider(
         builds.build(applyPlan, execution.buildOptions),
         provider,
@@ -457,7 +463,8 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
         },
         Effect.scoped(
           Effect.gen(function* () {
-            const environment = yield* openDatabaseCredentialSession(runtimePlan);
+            const environment =
+              admitted.secrets.session() ?? (yield* openDatabaseCredentialSession(runtimePlan));
             const { pendingStart } = yield* prepareAcceleratedStart(builtPlan, provider, {
               app: target.app,
               events,
@@ -490,13 +497,14 @@ const activateAppLaunch = Effect.fnUntraced(function* (input: {
               ...(execution.announceApplyOutcome === true ? { notices: { created: false } } : {}),
               pendingStart,
               prepareUpgrade: admitted.prepareUpgrade,
+              openData: admitted.openData,
               prepareGpgHome,
               converge: convergeAppLaunch(admitted, runtimePlan),
               retire: Effect.gen(function* () {
                 // Retire only after the last apply replaced the previous realization, so a failed
                 // start keeps every worker the still-running app may still use.
-                yield* retireUnusedSshAgentWorker(plan, target.app);
-                yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent);
+                yield* retireUnusedSshAgentWorker(plan, target.app, "retire");
+                yield* retireUnusedGpgAgentWorker(plan, target.app, overlays.gpgIntent, "retire");
                 yield* retireUnusedHostProxyWorker(plan, target.app, provider.capabilities, "retire");
               }),
             });

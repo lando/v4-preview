@@ -28,7 +28,6 @@ interface ProviderAcceptanceCheckReport {
 }
 
 interface ProviderAcceptanceSkip {
-  readonly kind: "advisory" | "missing-prerequisite";
   readonly reason: string;
   readonly blocksRelease: boolean;
 }
@@ -38,7 +37,7 @@ interface ProviderAcceptanceReport {
   readonly cellId: string;
   readonly provider: string;
   readonly engine: string;
-  readonly runsOn: string;
+  readonly platform: string;
   readonly releaseBlocking: boolean;
   readonly outcome: ProviderAcceptanceOutcome;
   readonly checks: readonly ProviderAcceptanceCheckReport[];
@@ -82,12 +81,16 @@ const skippedReport = (
   cellId: cell.id,
   provider: cell.provider,
   engine: cell.engine,
-  runsOn: cell.runsOn,
+  platform: cell.platform,
   releaseBlocking: cell.releaseBlocking,
   outcome: "skipped",
   checks: [],
   skip,
 });
+
+/** `bun test` exits 0 when every test in the file skipped, which proves nothing. */
+const ranTests = ({ stderr }: CommandResult): boolean =>
+  /^\s*[1-9]\d* pass\s*$/mu.test(Bun.stripANSI(stderr));
 
 const checkReport = (
   cell: ProviderAcceptanceCellPlan,
@@ -96,7 +99,7 @@ const checkReport = (
 ): ProviderAcceptanceCheckReport => ({
   id: check.id,
   label: check.label,
-  outcome: result.exitCode === 0 ? "passed" : "failed",
+  outcome: result.exitCode === 0 && ranTests(result) ? "passed" : "failed",
   command: check.command,
   evidence: {
     id: `${cell.id}.${check.id}`,
@@ -113,17 +116,9 @@ const missingPrerequisiteSkip = (
 ): ProviderAcceptanceReport | undefined => {
   if (prerequisites.available) return undefined;
   return skippedReport(cell, {
-    kind: "missing-prerequisite",
     reason: prerequisites.reason ?? "Required provider acceptance prerequisite was not available.",
     blocksRelease: cell.releaseBlocking,
   });
-};
-
-const requiredPlatformFor = (runsOn: string): NodeJS.Platform | undefined => {
-  if (runsOn.startsWith("ubuntu-")) return "linux";
-  if (runsOn.startsWith("macos-")) return "darwin";
-  if (runsOn.startsWith("windows-")) return "win32";
-  return undefined;
 };
 
 const dockerSocketPath = (value: string): string =>
@@ -136,9 +131,8 @@ export const preflightProviderAcceptanceCell = ({
   isSocket,
   isCommand = (command) => Bun.which(command) !== null,
 }: ProviderAcceptancePreflightInput): ProviderAcceptancePrerequisites => {
-  const requiredPlatform = requiredPlatformFor(cell.runsOn);
-  if (requiredPlatform !== undefined && platform !== requiredPlatform) {
-    return { available: false, reason: `${cell.id} requires ${requiredPlatform}, received ${platform}.` };
+  if (platform !== cell.platform) {
+    return { available: false, reason: `${cell.id} requires ${cell.platform}, received ${platform}.` };
   }
   if (cell.requiredEnv === undefined) return { available: true };
   const value = env[cell.requiredEnv];
@@ -156,6 +150,7 @@ export const preflightProviderAcceptanceCell = ({
     }
     return { available: true };
   }
+  if (cell.requiredEnvValue !== undefined) return { available: true };
   const socketPath = cell.provider === "docker" ? dockerSocketPath(value) : value;
   return isSocket(socketPath)
     ? { available: true }
@@ -167,9 +162,6 @@ export const runProviderAcceptanceCell = async ({
   runCommand,
   prerequisites = { available: true },
 }: RunProviderAcceptanceCellInput): Promise<ProviderAcceptanceReport> => {
-  if (cell.advisorySkipReason !== undefined) {
-    return skippedReport(cell, { kind: "advisory", reason: cell.advisorySkipReason, blocksRelease: false });
-  }
   const skipped = missingPrerequisiteSkip(cell, prerequisites);
   if (skipped !== undefined) return skipped;
 
@@ -182,7 +174,7 @@ export const runProviderAcceptanceCell = async ({
     cellId: cell.id,
     provider: cell.provider,
     engine: cell.engine,
-    runsOn: cell.runsOn,
+    platform: cell.platform,
     releaseBlocking: cell.releaseBlocking,
     outcome: checks.every((check) => check.outcome === "passed") ? "passed" : "failed",
     checks,
@@ -192,14 +184,15 @@ export const runProviderAcceptanceCell = async ({
 export const evaluateProviderAcceptanceReport = (
   report: ProviderAcceptanceReport,
 ): ProviderAcceptanceEvaluation => {
-  if (!report.releaseBlocking) return { exitCode: 0, reason: "advisory cell" };
+  const cell = report.releaseBlocking ? "release-blocking cell" : "advisory cell";
   switch (report.outcome) {
     case "passed":
-      return { exitCode: 0, reason: "release-blocking cell passed" };
+      return { exitCode: 0, reason: `${cell} passed` };
     case "failed":
-      return { exitCode: 1, reason: "release-blocking cell failed" };
+      return { exitCode: 1, reason: `${cell} failed` };
+    // The workflow skips the job of a cell that has no runner, so a cell that got one must run.
     case "skipped":
-      return { exitCode: 1, reason: "release-blocking cell skipped" };
+      return { exitCode: 1, reason: `${cell} skipped` };
     default:
       return assertNever(report.outcome);
   }

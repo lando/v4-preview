@@ -14,6 +14,7 @@ import { MailhogServiceConfig } from "@lando/sdk/schema/services/mailhog";
 import { MailpitServiceConfig } from "@lando/sdk/schema/services/mailpit";
 import { MinIOServiceConfig } from "@lando/sdk/schema/services/minio";
 import { MysqlServiceConfig } from "@lando/sdk/schema/services/mysql";
+import { XhguiServiceConfig } from "@lando/sdk/schema/services/xhgui";
 import { Schema } from "effect";
 
 test.each([undefined, 1, 9001, 65535])("accepts optional MinIO consolePort %j", (consolePort) => {
@@ -50,6 +51,7 @@ test.each([
   [RabbitMQServiceConfig, "rabbitmq"],
   [TomcatServiceConfig, "tomcat"],
   [VarnishServiceConfig, "varnish"],
+  [XhguiServiceConfig, "xhgui"],
 ] as const)("keeps consolePort exclusive to MinIO: %j", (schema, type) => {
   // Given
   const input = type === "varnish" ? { type, backend: "web" } : { type };

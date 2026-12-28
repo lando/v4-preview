@@ -27,7 +27,7 @@ const demandFor = (input: {
     services: [{ name: "web", resolution: input.resolution ?? resolution() }],
     routes: input.routes ?? new Map(),
     routerEnabled: input.routerEnabled ?? true,
-  })[0]?.resolution.normalizedConfig.certs;
+  })[0]?.resolution.normalizedConfig.tls?.cert;
 
 test.each([
   { label: "default HTTPS discovery", routes: new Map() },
@@ -74,16 +74,18 @@ test.each([
 test.each([
   { label: "router disabled", routerEnabled: false, resolution: resolution() },
   {
-    label: "explicit certs false",
+    label: "explicit tls.cert false",
     routerEnabled: true,
-    resolution: resolution({ normalizedConfig: { type: "php:8.3", certs: false } }),
+    resolution: resolution({ normalizedConfig: { type: "php:8.3", tls: { cert: false } } }),
     expected: false,
   },
   {
     label: "custom certificate material",
     routerEnabled: true,
-    resolution: resolution({ normalizedConfig: { type: "php:8.3", certs: "certs/site.crt" } }),
-    expected: "certs/site.crt",
+    resolution: resolution({
+      normalizedConfig: { type: "php:8.3", tls: { cert: { file: "certs/site.crt", key: "certs/site.key" } } },
+    }),
+    expected: { file: "certs/site.crt", key: "certs/site.key" },
   },
   {
     label: "non-root parent",
@@ -118,9 +120,9 @@ test.each([
   expect(demandFor({ resolution: resolved, routerEnabled })).toEqual(expected);
 });
 
-test("keeps numeric root parent spellings eligible and explicit certs true untouched", () => {
+test("keeps numeric root parent spellings eligible and explicit tls.cert true untouched", () => {
   // Given
-  const explicit = resolution({ normalizedConfig: { type: "php:8.3", certs: true } });
+  const explicit = resolution({ normalizedConfig: { type: "php:8.3", tls: { cert: true } } });
   // When / Then
   expect(demandFor({ resolution: explicit })).toBe(true);
   expect(demandFor({ resolution: resolution({ normalizedConfig: { type: "php:8.3", user: "0:0" } }) })).toBe(

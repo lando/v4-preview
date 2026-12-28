@@ -3,6 +3,7 @@ import { destroyAppForTarget } from "../operations/destroy.ts";
 import { execApp } from "../operations/exec.ts";
 import { infoApp } from "../operations/info.ts";
 import { logsAppForTarget } from "../operations/logs.ts";
+import { previewAppChanges } from "../operations/preview-changes.ts";
 import { rebuildApp } from "../operations/rebuild.ts";
 import {
   appPull,
@@ -26,6 +27,7 @@ import { runTooling } from "../operations/tooling.ts";
 export const appOperations = {
   startApp: startAppForTarget,
   stopApp: stopAppForTarget,
+  previewAppChanges,
   restartApp,
   rebuildApp,
   listAppStorage,

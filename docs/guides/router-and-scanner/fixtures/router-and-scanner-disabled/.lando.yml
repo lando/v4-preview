@@ -5,6 +5,5 @@ primary: web
 services:
   web:
     type: "nginx"
-proxy:
-  web:
-    - web.router-and-scanner-disabled.lndo.site
+    routes:
+      - web.router-and-scanner-disabled.lndo.site

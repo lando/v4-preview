@@ -20,7 +20,8 @@ export const CATALOG_SERVICE_TAIL_KEYS = [
   "labels",
   "env_file",
   "networks",
-  "security",
+  "tls",
+  "outboundProxy",
   "providers",
 ] as const;
 

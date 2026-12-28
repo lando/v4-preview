@@ -5,6 +5,7 @@ import { executionSite, executionSiteKey } from "./execution-site.ts";
 import { layerMerge } from "./layer-merge.ts";
 import { PortablePath, ToolingVarLiteral } from "./primitives.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const REPLACE = { kind: "replace" } as const;
 const Forbidden = Schema.optionalKey(Schema.Never);
@@ -99,14 +100,14 @@ const EventTaskFields = {
     }),
   ).annotateKey({
     description:
-      "Set yes to true to run a task declared destructive: true. Without it the step fails before the task runs, whatever the outer command was given. Task steps take no other flags; use command: app:<task> to pass the task's own.",
+      "Set yes to true to run a task declared destructive: true. Without it the step fails before the task runs, whatever the outer command was given. Task steps take no other flags; use lando: app:<task> to pass the task's own.",
   }),
 };
 
 export const EventCommandStep = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
-  command: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
+  lando: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
     description:
       "Full id of the Lando command to run for this step, such as app:info. Aliases such as info are not accepted.",
   }),
@@ -125,7 +126,7 @@ export const EventTaskStep = Schema.Struct({
   task: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
     description: "Name of the Landofile tooling task to run for this step.",
   }),
-  command: Forbidden,
+  lando: Forbidden,
   defer: Forbidden,
   for: Forbidden,
   ...EventTaskFields,
@@ -141,7 +142,7 @@ export const EventCmdStep = Schema.Struct({
     description: "Shell command to run in the target service or on the host.",
   }),
   task: Forbidden,
-  command: Forbidden,
+  lando: Forbidden,
   defer: Forbidden,
   for: Forbidden,
   ...EventCmdFields,
@@ -155,7 +156,7 @@ export type EventCmdStep = typeof EventCmdStep.Type;
 const EventDeferredCmdShorthand = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
-  command: Forbidden,
+  lando: Forbidden,
   defer: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description:
       "Shell command registered for LIFO finalization after the rest of this event's steps finish.",
@@ -170,7 +171,7 @@ const EventDeferredCmdStep = Schema.Struct({
     description: "Shell command run during LIFO finalization for this deferred cmd step.",
   }),
   task: Forbidden,
-  command: Forbidden,
+  lando: Forbidden,
   defer: Schema.Literal(true).annotateKey({
     description: "When true, runs this cmd step during LIFO finalization instead of inline.",
   }),
@@ -184,7 +185,7 @@ const EventDeferredTaskStep = Schema.Struct({
   task: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
     description: "Tooling task run during LIFO finalization for this deferred task step.",
   }),
-  command: Forbidden,
+  lando: Forbidden,
   defer: Schema.Literal(true).annotateKey({
     description: "When true, runs this task step during LIFO finalization instead of inline.",
   }),
@@ -196,11 +197,11 @@ const EventDeferredTaskStep = Schema.Struct({
 const EventDeferredCommandStep = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
-  command: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
-    description: "Canonical Lando command run during LIFO finalization for this deferred command step.",
+  lando: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
+    description: "Canonical Lando command run during LIFO finalization for this deferred lando step.",
   }),
   defer: Schema.Literal(true).annotateKey({
-    description: "When true, runs this command step during LIFO finalization instead of inline.",
+    description: "When true, runs this lando step during LIFO finalization instead of inline.",
   }),
   for: Forbidden,
   ...EventCommandFields,
@@ -223,7 +224,7 @@ const EventForCmdStep = Schema.Struct({
     description: "Shell command repeated once per selected for-loop value.",
   }),
   task: Forbidden,
-  command: Forbidden,
+  lando: Forbidden,
   defer: Forbidden,
   for: EventForSelector,
   ...EventCmdFields,
@@ -235,7 +236,7 @@ const EventForTaskStep = Schema.Struct({
   task: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
     description: "Tooling task repeated once per selected for-loop value.",
   }),
-  command: Forbidden,
+  lando: Forbidden,
   defer: Forbidden,
   for: EventForSelector,
   ...EventTaskFields,
@@ -245,7 +246,7 @@ const EventForTaskStep = Schema.Struct({
 const EventForCommandStep = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
-  command: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
+  lando: executionSiteKey(Schema.String, "event-lando-command").annotateKey({
     description: "Canonical Lando command repeated once per selected for-loop value.",
   }),
   defer: Forbidden,
@@ -257,7 +258,7 @@ const EventForCommandStep = Schema.Struct({
 const EventForDeferredCmdStep = Schema.Struct({
   cmd: Forbidden,
   task: Forbidden,
-  command: Forbidden,
+  lando: Forbidden,
   defer: executionSiteKey(admitsSecretReference(Schema.String, "lowered-command"), "event-step").annotateKey({
     description:
       "Shell command deferred for LIFO finalization and repeated once per selected for-loop value.",
@@ -289,7 +290,7 @@ export const EventStep = Schema.Union([
   .annotate({
     identifier: "EventStep",
     description: "One ordered events-as-tasks step.",
-    message: "Expected a command string or a step with exactly one of cmd, task, command, defer, or for",
+    message: "Expected a command string or a step with exactly one of cmd, task, lando, defer, or for",
   })
   .pipe(Schema.annotateEncoded({ landoAuthoredInput: "EventStep" }));
 export type EventStep = typeof EventStep.Type;
@@ -316,6 +317,7 @@ export const LandofileEvents = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, layerMerge(Schema.Array(EventStep), REPLACE))],
 ).annotate({
+  ...userNamedKeys,
   identifier: "LandofileEvents",
   description: "Ordered tasks keyed by lifecycle or tooling event name, validated after tooling resolution.",
 });

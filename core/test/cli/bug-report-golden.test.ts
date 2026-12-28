@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AppIdReservedError } from "@lando/sdk/errors";
+import { AppIdCollisionError, AppIdReservedError } from "@lando/sdk/errors";
 import { buildBugReport, renderPlainBugReport } from "../../src/cli/bug-report";
 
 const context = { commandId: "app:start", cacheRoot: "/tmp/lando-cache" };
@@ -17,6 +17,17 @@ const logTail = {
 // These inputs exercise every former tag-specific presentation branch.
 const diagnosticGoldenErrors = [
   new AppIdReservedError({ reserved: "global", suggested: "my-app" }),
+  new AppIdCollisionError({
+    message: 'The app name "shop" is already used by the app in /home/me/shop.',
+    appId: "shop",
+    appRoot: "/home/me/shop-feature",
+    ownerRoot: "/home/me/shop",
+    ownerDataRoot: "/home/me/.lando-other",
+    resource: "container",
+    suggested: "shop-feature",
+    remediation:
+      "Give this app its own name: add this line to .lando.local.yml, then run `lando start` again.\nname: shop-feature",
+  }),
   { ...failure, _tag: "LandofileParseError", filePath: "/app/.lando.yml", line: 3 },
   { ...failure, _tag: "SqlDumpNotFoundError", path: "data.sql", appRoot: "/app" },
   { ...failure, _tag: "DataTransferError", fromEndpoint: "database:dump" },

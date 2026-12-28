@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Exit, Fiber, Scope } from "effect";
+import { Effect, Fiber } from "effect";
 import { managedStateDirForRoot } from "../src/publish.ts";
 import { failure, fixture, scoped } from "./batch-fixture.ts";
 
@@ -44,18 +44,27 @@ test("retire refuses a journal written by a newer Lando and leaves it in place",
 });
 
 test("retire waits for a batch that holds the app root", async () => {
-  const { appRoot, dataRoot, batches } = await fixture();
+  const staged = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const { appRoot, dataRoot, batches } = await fixture((point) =>
+    Effect.promise(async () => {
+      if (point !== "prepared") return;
+      staged.resolve();
+      await release.promise;
+    }),
+  );
   const dir = managedStateDirForRoot(appRoot, dataRoot);
   await Effect.runPromise(
     Effect.gen(function* () {
-      const holder = yield* Scope.make();
-      yield* batches.prepare(request(appRoot)).pipe(Effect.provideService(Scope.Scope, holder));
+      const holder = yield* batches.run(request(appRoot)).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.promise(() => staged.promise);
       const retiring = yield* Effect.scoped(batches.retire(appRoot)).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
       yield* Effect.sleep(100);
       expect(existsSync(join(dir, "transaction.json"))).toBe(true);
-      yield* Scope.close(holder, Exit.void);
+      release.resolve();
+      yield* Fiber.join(holder);
       expect(yield* Fiber.join(retiring)).toBe(true);
     }),
   );

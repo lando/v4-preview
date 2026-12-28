@@ -10,6 +10,11 @@ import * as AppPlannerLayer from "../../src/services/planner.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
+const decodeNamed = (input: { readonly name: string } & Record<string, unknown>) => ({
+  ...Schema.decodeUnknownSync(LandofileShape)(input),
+  name: input.name,
+});
+
 test("readiness changes invalidate an otherwise identical app-plan fingerprint", () => {
   // Given
   const key = (readiness?: false) =>
@@ -17,7 +22,8 @@ test("readiness changes invalidate an otherwise identical app-plan fingerprint",
       hostProvider: "test",
       appRoot: "/app",
       pluginManifests: [],
-      landofile: Schema.decodeUnknownSync(LandofileShape)({
+      landofile: decodeNamed({
+        name: "readiness",
         services: {
           web: {
             type: "python:3.12",
@@ -36,7 +42,6 @@ const runPlan = (healthcheck?: unknown) =>
     literalTestLandofile(
       Schema.decodeUnknownSync(LandofileShape)({
         name: "healthcheck-cache",
-        runtime: 4,
         services: {
           web: { type: "python:3.12", home: false, ...(healthcheck === undefined ? {} : { healthcheck }) },
         },

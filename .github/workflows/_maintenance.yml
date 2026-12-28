@@ -38,6 +38,11 @@ on:
         description: Bash snippet that verifies changes and writes MAINT_TITLE_FILE and MAINT_BODY_FILE
         required: true
         type: string
+      verify:
+        description: Optional bash snippet run with the proposal applied, on an amd64 and an arm64 runner, before publishing
+        required: false
+        default: ''
+        type: string
     secrets:
       # Optional so a missing key fails the token step, where report-failure files an issue, instead of the whole run at startup.
       LANDO_AUTOMATION_APP_PRIVATE_KEY:
@@ -108,11 +113,52 @@ jobs:
         with:
           job-index: ${{ strategy.job-index }}
 
+  # Runs the proposal on each architecture Lando supports, for callers whose pins one runner cannot prove.
+  verify:
+    needs: [bump]
+    if: needs.bump.outputs.changed == 'true' && inputs.verify != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maintenance-proposal
+          path: ${{ runner.temp }}/maintenance-proposal
+
+      - name: Apply maintenance proposal
+        env:
+          MAINT_OWNED_PATHS: ${{ inputs.owned-paths }}
+        run: |
+          bun run scripts/ci-maintenance-pr.ts apply
+          bun run codegen
+
+      - name: Verify maintenance proposal
+        env:
+          BASE_REVISION: ${{ needs.bump.outputs.base-revision }}
+          MAINT_VERIFY: ${{ inputs.verify }}
+        run: bash -euo pipefail -c "$MAINT_VERIFY"
+
   # Holds the write token, so it runs only main's publisher, with no dependencies installed, on the
   # bump job's proposal as data. Nothing the bump job or the rolling branch can change runs here.
   publish:
-    needs: [bump]
-    if: needs.bump.outputs.changed == 'true'
+    needs: [bump, verify]
+    if: >-
+      !cancelled()
+      && needs.bump.result == 'success' && needs.bump.outputs.changed == 'true'
+      && (needs.verify.result == 'success' || needs.verify.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -155,7 +201,7 @@ jobs:
         run: bun run scripts/ci-maintenance-pr.ts publish
 
   report-failure:
-    needs: [bump, publish]
+    needs: [bump, verify, publish]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { stageVerifiedStream } from "@lando/data-mover/staged-stream";
@@ -12,7 +12,6 @@ import {
 } from "@lando/sdk/errors";
 import type {
   DataEndpoint,
-  DataTransferResult,
   DataTransferSpec,
   SnapshotFilter,
   SnapshotHandle,
@@ -39,6 +38,12 @@ import { makeDatabaseVolumeDeps } from "../../src/retained-target.ts";
 import type { SqlCommandDeps } from "../../src/run.ts";
 import type { SqlLandofile, SqlPlan } from "../../src/views.ts";
 import { FakeRestoreError, FakeStartError } from "./errors.ts";
+import {
+  MARIADB_NATIVE_HEADER,
+  MYSQL_DEFAULTS_ROW,
+  MYSQL_DUMP_BODY,
+  MYSQL_NATIVE_HEADER,
+} from "./mysql-export.ts";
 import { MARIADB_10_11, MYSQL_8_4 } from "./mysql-servers.ts";
 import {
   type RecordedExec,
@@ -237,6 +242,40 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   writeFileSync(join(plan.root, "dump.sql"), "SELECT 1;\n");
   writeFileSync(join(plan.root, "dump.bak"), "x");
 
+  const stagingDir = join(root, "transfer-staging");
+  const privateFileAccess = { enforce: async () => undefined, verify: async () => undefined };
+  const deliver: SqlTestHarness["deliver"] = (spec) =>
+    Effect.sync(() => {
+      transfers.push(spec);
+      return { accelerated: true };
+    });
+  const prepareWithDelivery: SqlTestHarness["prepareWithDelivery"] = (deliverPrepared) => (input) =>
+    Effect.gen(function* () {
+      const { path, verified } = yield* stageVerifiedStream({
+        body: input.body,
+        transferStagingDir: stagingDir,
+        prefix: "service",
+        privateFileAccess,
+      });
+      return {
+        sizeBytes: verified.sizeBytes,
+        digest: verified.sha256,
+        deliver: Effect.suspend(() =>
+          deliverPrepared({
+            from: { _tag: "hostPath", path: AbsolutePath.make(path), trusted: true },
+            to: input.to,
+            ...(input.overwrite === undefined ? {} : { overwrite: input.overwrite }),
+          }),
+        ).pipe(
+          Effect.map((result) => ({
+            ...result,
+            sizeBytes: verified.sizeBytes,
+            digest: verified.sha256,
+          })),
+        ),
+      };
+    });
+
   const deps: SqlCommandDeps = {
     landofile,
     plan,
@@ -247,6 +286,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
     environmentResolver: {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (environment) =>
             Effect.sync(() =>
               Object.fromEntries(
@@ -282,6 +323,14 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
           status: "running",
           publications: { status: "unknown" as const },
         })),
+    execSource: () => (_service, command) =>
+      sqlResult({
+        exitCode: 0,
+        stdout: command.some((arg) => arg.includes("@@session.character_set_database"))
+          ? MYSQL_DEFAULTS_ROW
+          : "",
+        stderr: "",
+      }),
     resolveSnapshot(reference, scope) {
       const list = this.listSnapshots;
       return Effect.gen(function* () {
@@ -306,42 +355,31 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         );
       });
     },
-    transfer: (spec) =>
-      Effect.sync((): DataTransferResult => {
-        transfers.push(spec);
-        if (spec.to._tag === "hostPath") {
-          mkdirSync(dirname(spec.to.path), { recursive: true });
-          writeFileSync(spec.to.path, "dump");
-        }
-        return { accelerated: true, sizeBytes: 12 };
-      }),
-    // Stages like the real mover; delivery goes through `transfer`, so overriding that covers both.
-    prepareServiceTransfer(input) {
-      const { stagingDir, privateFileAccess } = this;
-      const transfer = (spec: DataTransferSpec) => this.transfer(spec);
-      return Effect.gen(function* () {
-        const { path, verified } = yield* stageVerifiedStream({
-          body: input.body,
-          transferStagingDir: stagingDir,
-          prefix: "service",
-          privateFileAccess,
-        });
-        return {
-          sizeBytes: verified.sizeBytes,
-          digest: verified.sha256,
-          deliver: transfer({
-            from: { _tag: "hostPath", path: AbsolutePath.make(path), trusted: true },
-            to: input.to,
-            ...(input.overwrite === undefined ? {} : { overwrite: input.overwrite }),
-          }),
-        };
-      });
-    },
-    read: (from) => {
-      reads.push(from);
-      const payload = options.readPayload ?? new TextEncoder().encode("dump");
-      return Stream.succeed(payload);
-    },
+    prepareServiceTransfer: prepareWithDelivery(deliver),
+    read: (from) =>
+      Stream.unwrap(
+        Effect.sync(() => {
+          reads.push(from);
+          if (options.readPayload !== undefined) return Stream.succeed(options.readPayload);
+          const family =
+            from._tag === "serviceCmd" ? familyFromServiceType(options.type ?? "mysql:8.0") : undefined;
+          if (family === "mongodb")
+            return Stream.fromEffect(
+              Effect.promise(() =>
+                Bun.file(join(import.meta.dir, "../fixtures/mongo-archive/no-collections.archive")).bytes(),
+              ),
+            );
+          const dump =
+            family === "mysql"
+              ? MYSQL_NATIVE_HEADER + MYSQL_DUMP_BODY
+              : family === "mariadb"
+                ? MARIADB_NATIVE_HEADER + MYSQL_DUMP_BODY
+                : family === "postgres"
+                  ? "--\n-- PostgreSQL database dump\n--\n\nSELECT 1;\n\n--\n-- PostgreSQL database dump complete\n--\n"
+                  : "dump";
+          return Stream.succeed(new TextEncoder().encode(dump));
+        }),
+      ),
     snapshot: (store, opts) =>
       Effect.sync((): SnapshotHandle => {
         lifecycle.push("snapshot");
@@ -395,8 +433,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       }),
     removeSnapshot: () => Effect.void,
     pruneSnapshots: () => Effect.succeed([]),
-    stagingDir: join(root, "transfer-staging"),
-    privateFileAccess: { enforce: async () => undefined, verify: async () => undefined },
+    stagingDir,
+    privateFileAccess,
     canonicalizeSourcePath: (path) =>
       Effect.try({
         try: () => AbsolutePath.make(realpathSync(path)),
@@ -410,6 +448,10 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       }),
     exec: (_service, command, env) => {
       const joined = command.join(" ");
+      if (joined.includes("@@session.character_set_database")) {
+        execs.push({ command, ...(env === undefined ? {} : { env }) });
+        return sqlResult({ exitCode: 0, stdout: MYSQL_DEFAULTS_ROW, stderr: "" });
+      }
       if (joined.includes("COLLATION_CHARACTER_SET_APPLICABILITY"))
         return sqlResult({
           exitCode: 0,
@@ -423,15 +465,16 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
         joined.includes("SHOW server_version") ||
         joined.includes("db.version()") ||
         joined.includes("SERVERPROPERTY('ProductVersion')");
-      const isCount =
-        joined.includes("information_schema") ||
+      const isProbe =
+        command.includes("SELECT 1") ||
+        joined.includes("SELECT EXISTS") ||
         joined.includes("COUNT(*)") ||
         joined.includes("db.getCollectionNames().length");
       if (isVersion) {
         execs.push({ command, ...(env === undefined ? {} : { env }) });
         return sqlResult({ exitCode: 0, stdout: options.observedVersion ?? "8.0", stderr: "" });
       }
-      if (isCount) {
+      if (isProbe) {
         return Stream.unwrap(
           Effect.map(
             Effect.sync(() => {
@@ -493,6 +536,7 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
       return fakeVolumeDeps(this, options.volumeHolders).observeMounted(input);
     },
     finishInterrupted: () => Effect.succeed({ kind: "none" }),
+    recordRestoredData: () => Effect.void,
     withVolumeLock: (_request, body) =>
       Effect.sync(() => {
         lifecycle.push("lock");
@@ -529,6 +573,8 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   const harness: SqlTestHarness = {
     root,
     deps,
+    deliver,
+    prepareWithDelivery,
     transfers: () => transfers,
     reads: () => reads,
     snapshots: () => snapshots,

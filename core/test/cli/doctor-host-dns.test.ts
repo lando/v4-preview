@@ -86,7 +86,7 @@ test("warns with IPv6-only loopback remediation when only ::1 answers", async ()
 
 test("warns for localhost with loopback remediation and no dnsmasq wildcard advice", async () => {
   // Given a localhost default domain and a resolver that returns only the IPv6 loopback address.
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain: "localhost" } });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain: "localhost" } });
   const resolver = HostDnsResolver.of({ lookup: () => Effect.succeed(["::1"]) });
   // When doctor inspects the host.
   const result = await Effect.runPromise(
@@ -137,7 +137,7 @@ test.each(["lndo.test", "LNDO.Test"])(
   "warns for an unresolved configured domain %s even when the default domain resolves",
   async (defaultDomain) => {
     // Given
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ proxy: { defaultDomain } });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ router: { defaultDomain } });
     const hostnames: string[] = [];
     const resolver = HostDnsResolver.of({
       lookup: (hostname) =>

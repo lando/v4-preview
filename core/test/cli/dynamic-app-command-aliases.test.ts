@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { decodeAppCommandIndex } from "@lando/engine/cache/command-index";
 import { writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { appToolingCompilationCachePath } from "@lando/engine/cache/paths";
-import type { LandofileShape } from "@lando/sdk/schema";
+import type { NamedLandofile } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 
 interface CacheFixtureOptions {
   readonly sourceName: string;
   readonly source: string;
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
 }
 
 interface CacheFixture {
@@ -40,7 +40,7 @@ const programmaticSource = [
 const programmaticLandofile = {
   name: "dynamic-alias",
   commandAliases: { custom: { hi: "app:greet" } },
-} satisfies LandofileShape;
+} satisfies NamedLandofile;
 
 const withEnvironment = async <T>(
   overrides: Readonly<Record<string, string>>,

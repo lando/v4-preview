@@ -112,6 +112,17 @@ describe("prepareServiceDump with a family adjuster", () => {
     expect(prepared.adjustments).toEqual(ADJUSTMENTS);
   });
 
+  test("flushes the last adjusted statement from a split stdin dump", async () => {
+    const prepared = await prepare({
+      file: "-",
+      stdin: Stream.make(
+        encode("/*M!999999\\- enable the sandbox mode */ \r\nSELECT 1;\r\nCRE"),
+        encode("ATE DEFINER=a@b PROCEDURE p()"),
+      ),
+    });
+    expect(prepared.bytes).toEqual(encode("SELECT 1;\r\nCREATE PROCEDURE p()"));
+  });
+
   test("a family without an adjuster reads the file as written", async () => {
     const path = join(root, "dump.sql");
     await writeFile(path, AS_WRITTEN);
@@ -143,12 +154,13 @@ describe("db:import and db:seed of a dump from another server", () => {
         executeDbCommand(
           {
             ...harness.deps,
-            transfer: (spec) =>
+            prepareServiceTransfer: harness.prepareWithDelivery((spec) =>
               Effect.gen(function* () {
                 if (spec.from._tag === "hostPath") imported = new Uint8Array(readFileSync(spec.from.path));
                 load = spec.to;
-                return yield* harness.deps.transfer(spec);
+                return yield* harness.deliver(spec);
               }),
+            ),
           },
           { action: input.action, file: "dump.sql" },
         ),

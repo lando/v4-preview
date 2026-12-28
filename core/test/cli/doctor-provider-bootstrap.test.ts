@@ -25,7 +25,7 @@ import { renderDoctorReportAsNdjson } from "./doctor-report-fixture";
 import { findSection, sectionRows } from "./ui-document-test-helpers.ts";
 
 describe("doctor provider-bootstrap failure", () => {
-  test.each(["mcp", "network-trust", "template-runs"])(
+  test.each(["mcp", "network-trust", "template-consents"])(
     "does not construct a provider runtime for --section %s",
     async (section) => {
       let builds = 0;

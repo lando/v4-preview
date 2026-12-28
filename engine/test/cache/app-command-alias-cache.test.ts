@@ -85,7 +85,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       const landofile = {
         name: "alias-app",
         commandAliases: {
-          disabled: ["list", "list"],
+          excludes: ["list", "list"],
           custom: { zed: "app:known", hi: "app:known" },
         },
       };
@@ -113,7 +113,7 @@ describe("writeAppCommandCacheStrict command alias policy", () => {
       // Then
       // Absent `enabled` must stay absent so a global `enabled: false` still applies beneath it.
       expect(payload?.aliasPolicy).toEqual({
-        disabled: ["list", "list"],
+        excludes: ["list", "list"],
         custom: { zed: "app:known", hi: "app:known" },
       });
     });

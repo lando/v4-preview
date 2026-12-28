@@ -51,7 +51,7 @@ describe("mean decomposition", () => {
     const provenance = { id: "mean", version: "0.1.0", producer: meanProducer, options: defaults };
     expect(result.provenance).toEqual(provenance);
     expect(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "api",
       recipe: provenance,
       services: {
@@ -63,7 +63,7 @@ describe("mean decomposition", () => {
             MONGO_URL: "{{ services.database.connectionUrl }}",
           },
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "mongodb" },
       },

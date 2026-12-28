@@ -1,0 +1,21 @@
+name: compose-inline-files
+configs:
+  greeting:
+    content: |
+      Hello from {{ app.name }}
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    user: nobody
+    appMount: false
+    command: sleep infinity
+    mounts:
+      - type: inline
+        target: /etc/demo/settings.ini
+        content: |
+          memory_limit = 1G
+    configs:
+      - source: greeting
+        target: /etc/demo/greeting
+        mode: 0444

@@ -77,14 +77,17 @@ test.each([
   [
     { context: "./site", args: ["BASE=lower"] },
     { args: ["MODE=local"] },
-    { context: "./site", args: { MODE: "local" } },
+    { context: "./site", args: { BASE: "lower", MODE: "local" } },
   ],
   [{ app: ["echo lower"] }, { app: ["echo higher"] }, { app: ["echo higher"] }],
   [{ artifact: ["echo lower"] }, { artifact: [] }, { artifact: [] }],
-])("replaces a lower build scalar or list instead of merging it (%#)", async (lower, higher, expected) => {
-  const result = await Effect.runPromise(load({ build: lower }, { build: higher }));
-  expect(result.document.services?.[ServiceName.make("web")]?.build).toEqual(expected);
-});
+])(
+  "merges build arguments by name and replaces build scripts or scalar contexts (%#)",
+  async (lower, higher, expected) => {
+    const result = await Effect.runPromise(load({ build: lower }, { build: higher }));
+    expect(result.document.services?.[ServiceName.make("web")]?.build).toEqual(expected);
+  },
+);
 
 test.each([
   [{ working_dir: "/lower" }, { working_dir: "/higher" }, { working_dir: "/higher" }],
@@ -94,14 +97,26 @@ test.each([
     { depends_on: ["cache"] },
     { depends_on: [{ service: "db" }, { service: "cache" }] },
   ],
-])("merges Compose service keys before decoding (%#)", async (lower, higher, expected) => {
+  [
+    { tls: { cert: { file: "web.crt", key: "web.key" }, ca: { certs: ["lower.pem"], inherit: false } } },
+    { tls: { ca: { certs: ["higher.pem"] } }, outboundProxy: { inherit: true } },
+    {
+      tls: { cert: { file: "web.crt", key: "web.key" }, ca: { certs: ["higher.pem"], inherit: false } },
+      outboundProxy: { inherit: true },
+    },
+  ],
+  [
+    { tls: { cert: true, ca: { certs: ["lower.pem"] } }, outboundProxy: { inherit: true } },
+    { tls: { cert: false, ca: { inherit: false } } },
+    { tls: { cert: false, ca: { certs: ["lower.pem"], inherit: false } }, outboundProxy: { inherit: true } },
+  ],
+])("merges service keys before decoding (%#)", async (lower, higher, expected) => {
   const result = await Effect.runPromise(load(lower, higher));
   expect(result.document.services?.[ServiceName.make("web")]).toMatchObject(expected);
 });
 
 test.each([
   [{ build: { dockerfile_inline: "FROM scratch" } }, { build: { dockerfileInline: "FROM busybox" } }],
-  [{ security: { ca: ["root.pem"] } }, { security: { cas: ["other.pem"] } }],
   [{ networks: ["default"] }, { networks: null }],
 ])("does not repair conflicting spellings or null by decoding layers first (%#)", async (lower, higher) => {
   const error = await Effect.runPromise(load(lower, higher).pipe(Effect.flip));
@@ -139,5 +154,18 @@ test("keyed list issue locations retain the authored index after relocation", as
         source: { file: local, layer: "local", path: ["services", "web", "logs", 0, "stream"] },
       }),
     ]),
+  });
+});
+
+test("an empty build argument name is rejected at its local list index", async () => {
+  const error = await Effect.runPromise(
+    load({ build: { args: { BASE: "1" } } }, { build: { args: ["=invalid"] } }).pipe(Effect.flip),
+  );
+  expect(error).toMatchObject({
+    _tag: "LandofileValidationError",
+    file: local,
+    message: expect.stringContaining("build.args"),
+    remediation: expect.stringContaining("build.args"),
+    issues: [expect.objectContaining({ path: ["services", "web", "build", "args", 0] })],
   });
 });

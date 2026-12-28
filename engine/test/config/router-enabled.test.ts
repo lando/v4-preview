@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import type { RouterConfig } from "@lando/sdk/schema";
+import type { InstallationRouterConfig } from "@lando/sdk/schema";
 
 import { routerEnabledFrom } from "../../src/config/router-config.ts";
 
-const router = (config: RouterConfig): RouterConfig => config;
+const machine = (enabled: boolean): InstallationRouterConfig => ({
+  defaultDomain: "lndo.site",
+  portHelper: true,
+  enabled,
+});
 
 describe("routerEnabledFrom", () => {
   test("defaults to enabled when nothing is configured", () => {
@@ -12,18 +16,18 @@ describe("routerEnabledFrom", () => {
   });
 
   test("global config can disable the router", () => {
-    expect(routerEnabledFrom(router({ enabled: false }), undefined)).toBe(false);
+    expect(routerEnabledFrom(machine(false), undefined)).toBe(false);
   });
 
   test("landofile can disable a globally enabled router", () => {
-    expect(routerEnabledFrom(router({ enabled: true }), router({ enabled: false }))).toBe(false);
+    expect(routerEnabledFrom(machine(true), { enabled: false })).toBe(false);
   });
 
   test("landofile can re-enable a globally disabled router", () => {
-    expect(routerEnabledFrom(router({ enabled: false }), router({ enabled: true }))).toBe(true);
+    expect(routerEnabledFrom(machine(false), { enabled: true })).toBe(true);
   });
 
   test("a landofile that only pins ports inherits global enablement", () => {
-    expect(routerEnabledFrom(router({ enabled: false }), router({ httpPort: 8080 }))).toBe(false);
+    expect(routerEnabledFrom(machine(false), { httpPort: 8080 })).toBe(false);
   });
 });

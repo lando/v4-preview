@@ -10,8 +10,8 @@ import {
   makeTestLandofileStateStore,
 } from "./support.ts";
 
-test("environment list normalization happens after list replacement across layers", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-list-replacement-"));
+test("environment list expressions keep their source when merged with an inherited map", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-assignment-merge-"));
   try {
     await Bun.write(
       join(root, ".lando.base.yml"),
@@ -27,7 +27,10 @@ test("environment list normalization happens after list replacement across layer
         templates: { modules: [] },
       }),
     );
-    expect(loaded.services?.[ServiceName.make("web")]?.environment).toEqual({ UPPER: "{{ app.name }}" });
+    expect(loaded.services?.[ServiceName.make("web")]?.environment).toEqual({
+      LOWER: "lower",
+      UPPER: "{{ app.name }}",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -100,7 +103,7 @@ test("the layered loader retains the authored recipe route before template mater
   try {
     await Bun.write(
       canonical,
-      'name: layered\nservices:\n  web:\n    type: nginx\n    routes:\n      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"\n        scheme: both\n',
+      'name: layered\nservices:\n  web:\n    type: nginx\n    routes:\n      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"\n        scheme: both\n',
     );
     await Bun.write(
       join(root, ".lando.local.yml"),
@@ -116,7 +119,7 @@ test("the layered loader retains the authored recipe route before template mater
     );
     // Then the recipe route stays authored and the extra route appends.
     expect(result.services?.[ServiceName.make("web")]?.routes).toEqual([
-      { hostname: "{{ app.name }}.{{ proxy.defaultDomain }}", scheme: "both" },
+      { hostname: "{{ app.name }}.{{ router.defaultDomain }}", scheme: "both" },
       { hostname: "extra.test" },
     ]);
   } finally {

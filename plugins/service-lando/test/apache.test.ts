@@ -225,7 +225,7 @@ describe("apache ServiceType", () => {
 
   test("applies AllowOverride All to both plain and TLS virtual hosts when certs is true", async () => {
     // Given / When
-    const plan = await composeApachePlan({ type: "apache", allowOverride: true, certs: true });
+    const plan = await composeApachePlan({ type: "apache", allowOverride: true, tls: { cert: true } });
 
     // Then
     const directives = apacheDirectives(plan.command);

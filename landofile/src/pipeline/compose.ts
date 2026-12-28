@@ -1,5 +1,5 @@
 import { LandofileLoadFailure } from "@lando/sdk/errors";
-import { type ValueWithOrigins, isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
+import { isPlainRecord, withValueOrigins } from "@lando/sdk/landofile";
 import { Logger } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { unionEnvironmentDependencies } from "../environment-dependencies.ts";
@@ -12,6 +12,7 @@ import type { LandofileEvaluationInputs } from "../ports.ts";
 import {
   type AuthoredDocument,
   type AuthoredOrigin,
+  type AuthoredOverlay,
   combineProvenance,
   emptyProvenance,
 } from "../provenance.ts";
@@ -88,13 +89,13 @@ export const composePreparedLayers = Effect.fn("Landofile.compose")(function* (
             value: {},
             provenance: emptyProvenance(withValueOrigins({}, () => fallback).origins),
           } satisfies AuthoredDocument,
-          overlays: [] as readonly ValueWithOrigins<AuthoredOrigin>[],
+          overlays: [] as readonly AuthoredOverlay[],
         });
       }),
     ),
   );
   const overlays = loaded.flatMap(({ overlays }) => overlays);
-  const folded = foldAuthoredOverlays(overlays, fallback);
+  const folded = foldAuthoredOverlays(overlays, fallback, context.appRoot);
   const provenance = combineProvenance(
     loaded.map(({ document }) => document.provenance),
     folded.origins,

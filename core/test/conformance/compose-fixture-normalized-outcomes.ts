@@ -6,6 +6,7 @@ import { ServiceName } from "@lando/core/schema";
 import type { ComposeDispositionMatch } from "@lando/landofile/compose/rejections";
 import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { landoAppStoreName, landoServiceStorageName } from "@lando/sdk/schema";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import {
   COMPOSE_FIXTURE_ASSERTIONS,
   type ComposePlanAssertion,
@@ -54,6 +55,7 @@ const expectedEnvironment = (serviceName: string, service: ServiceConfig) => ({
   // capability, so the plan carries the host alias variable alongside the
   // authored environment.
   LANDO_HOST_IP: "host.lando.internal",
+  ...GIT_APP_MOUNT_TRUST,
   ...Object.fromEntries((service.env_file ?? []).map((_, index) => fixtureEnvEntry(serviceName, index))),
   ...(service.environment ?? {}),
 });
@@ -213,6 +215,20 @@ export const assertNormalizedMatch = (match: ComposeDispositionMatch, context: O
         });
       }
       return true;
+    case "secrets": {
+      const files = (service.secrets ?? []).map(({ source, target }) => {
+        const name = typeof source === "string" ? source : "";
+        const file = context.landofile.secrets?.[name]?.file;
+        if (file === undefined) throw new ComposeFixtureOutcomeError("Missing file-backed secret");
+        return expect.objectContaining({
+          name,
+          target: resolve("/run/secrets", target ?? name),
+          source: { kind: "file", path: resolve(context.appRoot, file), relativeTo: "app" },
+        });
+      });
+      expect(planService.secretFiles).toEqual(files);
+      return true;
+    }
     case "networks":
       for (const [key, attachment] of Object.entries(service.networks ?? {})) {
         if (key === "default") {

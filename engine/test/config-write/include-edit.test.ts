@@ -116,15 +116,7 @@ test.each([
   ],
   ["includes:\n  - source: .lando/new.yml\n    kind: compose\n  - .lando/new.yml\n", ["includes", 0, "kind"]],
   ["includes:\n  - source: .lando/new.yml\n    optional: true\n", ["includes", 0]],
-  ["include: [./.lando/new.yml]\nincludes: [.lando/new.yml]\n", ["include", 0]],
-  ["include: [/app/.lando/new.yml]\n", ["include", 0]],
-  ["include: [../app/.lando/new.yml]\n", ["include", 0]],
-  ["toolingIncludes:\n  example:\n    file: /app/.lando/new.yml\n", ["toolingIncludes", "example", "file"]],
-  ["toolingIncludes:\n  example:\n    file: .lando/new.yml\n", ["toolingIncludes", "example", "file"]],
-  [
-    "toolingIncludes:\n  example:\n    file: !override .lando/new.yml\n",
-    ["toolingIncludes", "example", "file"],
-  ],
+  ["includes:\n  - source: /app/.lando/new.yml\n    kind: tooling\n", ["includes", 0, "kind"]],
 ] as const)("refuses same-path conflicts in %s", async (source, path) => {
   expect(await prepare(source)).toMatchObject({
     failure: {

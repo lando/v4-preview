@@ -89,14 +89,14 @@ test.each(["cause", "_tag", "message"])("does not invoke a cause's %s accessor",
   expect(calls).toBe(0);
 });
 
-test("expression failure provenance preserves literal namespace keys through the diagnostic boundary", () => {
+test("expression failure provenance preserves literal dotted keys through the diagnostic boundary", () => {
   const source = {
     file: "/app/fragment.yml",
     layer: "local" as const,
-    path: ["toolingIncludes", "docs.v2", "when"],
+    path: ["services", "docs.v2", "image"],
   };
   const error = new ConfigExpressionError({
-    message: "Missing condition value.",
+    message: "Missing image value.",
     expression: "{{ env.MISSING }}",
     filePath: source.file,
     path: source.path,

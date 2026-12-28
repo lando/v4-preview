@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { sameRealpath } from "@lando/paths";
-import { FileSyncStartError, ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
+import {
+  FileSyncStartError,
+  FileSyncStopError,
+  ProviderUnavailableError,
+  ServiceNotFoundError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -564,11 +569,12 @@ describe("selected service start", () => {
 
     expect(stateRetirements.includes(true)).toBe(false);
     expect(Object.keys(selected.applyCalls[1]?.plan.services ?? {}).sort()).toEqual(["db", "redis", "web"]);
+    // The stop in between readies the recorded target again for its last sync.
     expect(
       selected.prepared.map((syncPlan) =>
         syncPlan.fileSync.map((entry) => String(entry.session.service)).sort(),
       ),
-    ).toEqual([["web"], ["redis", "web"]]);
+    ).toEqual([["web"], ["web"], ["redis", "web"]]);
     expect(selected.runtimes.get("web")?.containerId).toBe(webId);
     expect(selected.runtimes.has("redis")).toBe(true);
     expect(rest.servicesStayedDown).toBeUndefined();
@@ -778,13 +784,36 @@ describe("selected service start", () => {
     },
   );
 
-  test.each(["restart", "stop", "destroy"] as const)(
+  test.each(["restart", "stop", "halted stop", "destroy"] as const)(
     "%s handles an open selected journal beside an applied sibling",
     async (verb) => {
       const desired = acceleratedSiblingPlan();
       const target = targetOf(desired);
       const appliedSibling = await Effect.runPromise(selectRebuildPlan(desired, [redis.name]));
-      const engine = durableMutagenEngine();
+      const durable = durableMutagenEngine();
+      const halted = new FileSyncStopError({
+        engineId: "mutagen",
+        sessionRef: "halted",
+        message: "Sync stopped itself.",
+        remediation: "Keep the volumes.",
+      });
+      const engine =
+        verb === "halted stop"
+          ? {
+              ...durable,
+              createSession: (spec: Parameters<typeof durable.createSession>[0]) =>
+                durable.createSession(spec),
+              listSessions: (filter: Parameters<typeof durable.listSessions>[0]) =>
+                durable
+                  .listSessions(filter)
+                  .pipe(
+                    Effect.map((sessions) =>
+                      sessions.map((entry) => ({ ...entry, status: "errored" as const })),
+                    ),
+                  ),
+              appLifecycle: { ...durable.appLifecycle, drain: () => Effect.fail(halted) },
+            }
+          : durable;
       const quiesced: string[][] = [];
       const disposed: string[][] = [];
       let applied = appliedPlanRecord(appliedSibling);
@@ -839,6 +868,9 @@ describe("selected service start", () => {
             case "stop":
               yield* stopApp({}, target);
               break;
+            case "halted stop":
+              expect(yield* Effect.flip(stopApp({}, target))).toBe(halted);
+              break;
             case "destroy":
               yield* destroyApp({ yes: true }, target);
               break;
@@ -851,6 +883,11 @@ describe("selected service start", () => {
       if (verb === "stop") {
         expect(record).toMatchObject({ attemptId: attempt.attemptId, phase: "apply-intent" });
         expect(quiesced).toEqual([["redis", "web"]]);
+        expect(disposed).toEqual([]);
+      } else if (verb === "halted stop") {
+        // The containers are stopped but kept: a last sync that cannot run is no reason to remove them.
+        expect(record).toMatchObject({ attemptId: attempt.attemptId, phase: "apply-intent" });
+        expect(quiesced).toEqual([]);
         expect(disposed).toEqual([]);
       } else expect(record).toBeNull();
       if (verb === "destroy") {

@@ -2,7 +2,7 @@ import { basename, dirname, posix, resolve } from "node:path";
 import { classify } from "@lando/landofile/include-source";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { containsExpressionOpener } from "@lando/sdk/expressions";
-import { isLandofileOverride, isMergeDirective, isPlainRecord } from "@lando/sdk/landofile";
+import { isMergeDirective } from "@lando/sdk/landofile";
 import {
   IncludeEntry,
   type ValidationIssue,
@@ -27,8 +27,6 @@ const isRelativeYamlPath = (path: string): boolean =>
   !/[<>:"\\|?*\p{Cc}]|\{\{|\$\{/u.test(path) &&
   path.split("/").every((part) => part === "." || (!/[. ]$/u.test(part) && !windowsDevice.test(part))) &&
   /\.ya?ml$/iu.test(path);
-
-const overrideValue = (value: unknown): unknown => (isLandofileOverride(value) ? value.value : value);
 
 /** Prepare a root source edit. The caller owns candidate validation and publication. */
 export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
@@ -102,23 +100,6 @@ export const prepareLocalInclude = Effect.fnUntraced(function* (input: {
         return yield* editManually([key, index], "This fragment path already has different include options.");
     }
     duplicate = true;
-  }
-  const compose = overrideValue(tree.include);
-  if (Array.isArray(compose)) {
-    const index = compose.findIndex(matches);
-    if (index !== -1)
-      return yield* editManually(["include", index], "This fragment path already has a Compose include.");
-  }
-  const tooling = overrideValue(tree.toolingIncludes);
-  if (isPlainRecord(tooling)) {
-    for (const [namespace, entry] of Object.entries(tooling)) {
-      const value = overrideValue(entry);
-      if (isPlainRecord(value) && matches(overrideValue(value.file)))
-        return yield* editManually(
-          ["toolingIncludes", namespace, "file"],
-          "This fragment path already has a tooling include.",
-        );
-    }
   }
   if (duplicate) {
     // Parsing resolves aliases and merges. Confirm the editor can locate the authored list.

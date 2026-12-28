@@ -7,6 +7,7 @@ import type {
   GraphCommandCandidate,
   PluginContributionGraphShape,
 } from "@lando/engine/plugins/contribution-graph";
+import { PendingProjectApprovals } from "@lando/engine/project-approval/store";
 import { RedactionService } from "@lando/redaction/service";
 import { Effect, Exit } from "effect";
 import { CliInvocation, type CliInvocationContext } from "../runtime/invocation-context";
@@ -18,7 +19,7 @@ import { type ResolvedPluginCommandSpec, loadPluginSpec } from "./event-command-
 import { interruptOnAbort } from "./interrupt-on-abort";
 import { type PluginCommandDiagnostic, type PluginMetadata, diagnostic } from "./plugin-command-diagnostic";
 import { acquirePluginCommandMetadata } from "./plugin-command-discovery";
-import { recordPluginCommandInputs } from "./plugin-command-inputs-store";
+import { recordLoadedCommandInputs } from "./plugin-command-inputs-store";
 import {
   closestCommandSpellings,
   namespaceHint,
@@ -69,7 +70,12 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
   const run = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
     const { context } = options;
     const operation =
-      context === undefined ? effect : effect.pipe(Effect.provideService(CliInvocation, context));
+      context === undefined
+        ? effect
+        : effect.pipe(
+            Effect.provideService(CliInvocation, context),
+            Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
+          );
     const exit = await Effect.runPromiseExit(interruptOnAbort(operation, signal));
     if (Exit.isFailure(exit)) throw exit.cause;
     return exit.value;
@@ -122,6 +128,11 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
     if (receipt.status === "fresh") freshRead = receipt;
     return receipt;
   };
+  const collisionServices = (token: string) => {
+    const collisions = freshRead?.payload.toolingCollisions;
+    const name = token.replace(/^app:/, "");
+    return collisions !== undefined && Object.hasOwn(collisions, name) ? collisions[name] : undefined;
+  };
   const appView = async (): Promise<CommandView> => {
     const receipt = await appIndexRead();
     // Unresolvable roots leave no index and no Landofile to read: the global policy alone names commands.
@@ -144,18 +155,6 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
   // Failed plugin discovery still leaves built-ins and this app's tasks to suggest.
   const suggestionCatalog = async (result: Awaited<ReturnType<typeof graph>>) =>
     result.status === "available" ? index(result) : buildCommandCatalog([], await appView());
-  const recordInputs = Effect.fnUntraced(function* (
-    candidate: GraphCommandCandidate,
-    spec: ResolvedPluginCommandSpec,
-  ) {
-    const implementation = yield* Effect.promise(async () => candidate.loadedImplementation?.());
-    const cacheRoot = implementation === undefined ? undefined : invocationRoots()?.userCacheRoot;
-    if (implementation === undefined || cacheRoot === undefined) return;
-    // The command is waiting to run, so a slow disk gets only this long.
-    yield* recordPluginCommandInputs({ cacheRoot, implementation, specs: [[candidate.id, spec]] }).pipe(
-      Effect.timeoutOption("1 second"),
-    );
-  });
   const load = (candidate: GraphCommandCandidate): Promise<PluginCommandRow> => {
     const cached = specs.get(candidate.id);
     if (cached !== undefined) return cached;
@@ -165,7 +164,12 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
           const result = yield* Effect.result(
             loadPluginSpec(candidate.id, candidate.pluginName, candidate.load, candidate.descriptor),
           );
-          if (result._tag === "Success") yield* recordInputs(candidate, result.success);
+          if (result._tag === "Success")
+            yield* recordLoadedCommandInputs(
+              candidate,
+              result.success,
+              () => invocationRoots()?.userCacheRoot,
+            );
           const identity = {
             id: candidate.id,
             pluginName: candidate.pluginName,
@@ -262,9 +266,12 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
       const catalog = result.status === "available" ? await index(result) : undefined;
       return pluginAliasHint(token, catalog) ?? namespaceHint(token, catalog);
     },
-    /** Whether a non-plugin command is spelled close to `argv`, even when plugin discovery failed. */
-    async hasCloseSpelling(argv: ReadonlyArray<string>): Promise<boolean> {
-      return closestCommandSpellings(argv, await suggestionCatalog(await graph())).length > 0;
+    /** Local guidance still applies when plugin discovery fails. */
+    async hasLocalGuidance(argv: ReadonlyArray<string>): Promise<boolean> {
+      const catalog = await suggestionCatalog(await graph());
+      return (
+        collisionServices(argv[0] ?? "") !== undefined || closestCommandSpellings(argv, catalog).length > 0
+      );
     },
     /** Remediation for a token no command owns: the closest routable spelling first, then topic hints. */
     async unknownCommandGuidance(argv: ReadonlyArray<string>): Promise<UnknownCommandGuidance> {
@@ -276,6 +283,13 @@ export const createPluginCommandCatalog = (options: PluginCommandCatalogOptions 
         result.status === "unavailable"
           ? `Plugin commands could not be listed: ${result.message} ${result.remediation ?? ""}`.trimEnd()
           : undefined;
+      const eligibleServices = collisionServices(argv[0] ?? "");
+      if (eligibleServices !== undefined)
+        return {
+          eligibleServices,
+          execCommand: catalog.resolve("exec")?.id === "app:exec" ? "exec" : "app:exec",
+          ...(unavailable === undefined ? {} : { remediation: unavailable }),
+        };
       return unknownCommandGuidance(argv, catalog, unavailable);
     },
   };

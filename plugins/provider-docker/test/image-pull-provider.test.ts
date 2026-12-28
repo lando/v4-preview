@@ -246,7 +246,7 @@ describe("provider-docker pullArtifact", () => {
     const result = await Effect.runPromise(provider.pullArtifact({ ref: mailpitRef, policy: "missing" }));
 
     // Then
-    expect(result).toEqual({ providerId, ref: mailpitRef, digest: "sha256:test" });
+    expect(result).toEqual({ providerId, ref: mailpitRef, digest: "sha256:test", imageId: "sha256:test" });
     expect(fake.requests).toEqual([`GET /images/${encodeURIComponent(mailpitRef)}/json`]);
   });
 

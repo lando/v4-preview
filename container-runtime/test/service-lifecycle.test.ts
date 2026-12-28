@@ -10,7 +10,8 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Duration, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
 import { postExactServiceLifecycle, postServiceLifecycle } from "../src/service-lifecycle.ts";
 
@@ -47,7 +48,7 @@ describe.each(["docker", "lando", "podman"] as const)("%s service lifecycle", (p
   } as const;
 
   for (const action of lifecycleActions) {
-    test(`issues only POST /${action} for the planned container`, async () => {
+    test(`posts /${action} once for the planned container`, async () => {
       // Given
       const calls: EngineHttpRequest[] = [];
       const api: EngineHttpApi = {
@@ -62,10 +63,9 @@ describe.each(["docker", "lando", "podman"] as const)("%s service lifecycle", (p
       await Effect.runPromise(postServiceLifecycle(plan, target, action, { api, ctx }));
 
       // Then
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.method).toBe("POST");
-      expect(calls[0]?.path).toBe(`/containers/lando-lifecycle-app--web/${action}`);
-      expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([
+        { method: "POST", path: `/containers/lando-lifecycle-app--web/${action}` },
+      ]);
     });
 
     test(`treats HTTP 304 as success for ${action}`, async () => {
@@ -215,3 +215,114 @@ describe.each(["docker", "lando", "podman"] as const)("%s exact service lifecycl
     expect(calls).toEqual([{ method: "POST", path: "/containers/sha256%3Ainspected-container/start" }]);
   });
 });
+
+test.each([
+  [
+    "restart",
+    (options: Parameters<typeof postServiceLifecycle>[3]) =>
+      postServiceLifecycle(plan, target, "restart", options),
+    120,
+    "did not restart within 120 seconds",
+  ],
+  [
+    "exact stop",
+    (options: Parameters<typeof postServiceLifecycle>[3]) =>
+      postExactServiceLifecycle(
+        target,
+        { containerId: "inspected", imageIdentity: "sha256:image" },
+        "stop",
+        options,
+      ),
+    90,
+    "did not stop within 90 seconds",
+  ],
+] as const)(
+  "an unanswered %s fails once the container's own grace has passed",
+  async (_name, run, limit, message) => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const api: EngineHttpApi = {
+          request: (request) =>
+            request.method === "GET"
+              ? Effect.succeed({
+                  status: 200,
+                  body: '{"State":{"Status":"running","Running":true},"Config":{"StopTimeout":60}}',
+                })
+              : Effect.never,
+        };
+        const child = yield* Effect.forkChild(
+          run({ api, ctx: { providerId: "podman", remediation: "repair", env: {} } }).pipe(Effect.flip),
+        );
+        yield* TestClock.adjust(Duration.seconds(limit - 1));
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        return { early, failure: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(result.early).toBeUndefined();
+    expect(result.failure).toMatchObject({
+      _tag: "ProviderUnavailableError",
+      remediation: "repair",
+      details: { service: serviceName, stopDeadlineSeconds: limit },
+      message: expect.stringContaining(message),
+    });
+  },
+);
+
+test("a restart whose inspection failed waits out the planned grace, or has no limit without one", async () => {
+  const run = (extensions: ServicePlan["extensions"]) => {
+    const service = plan.services[serviceName];
+    if (service === undefined) throw new Error("Missing planned service");
+    const planned: AppPlan = { ...plan, services: { [serviceName]: { ...service, extensions } } };
+    const api: EngineHttpApi = {
+      request: (request) =>
+        request.method === "GET"
+          ? Effect.succeed({ status: 500, body: "unavailable" })
+          : Effect.sleep("10 minutes").pipe(Effect.as({ status: 204, body: "" })),
+    };
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.forkChild(
+          postServiceLifecycle(planned, target, "restart", {
+            api,
+            ctx: { providerId: "podman", remediation: "repair", env: {} },
+          }).pipe(Effect.result),
+        );
+        yield* TestClock.adjust("359 seconds");
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("10 minutes");
+        return { early, result: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  };
+
+  const planned = await run({ compose: { stop_grace_period: "300s" } });
+  expect(planned.early).toBeUndefined();
+  expect(planned.result).toMatchObject({ failure: { details: { stopDeadlineSeconds: 360 } } });
+
+  const unplanned = await run({});
+  expect(unplanned.early).toBeUndefined();
+  expect(unplanned.result).toMatchObject({ _tag: "Success" });
+});
+
+test.each(["start", "stop", "restart"] as const)(
+  "a silent engine reaches the caller unchanged from %s",
+  async (action) => {
+    const silent = new ProviderUnavailableError({
+      providerId: "podman",
+      operation: "engine-liveness",
+      message: "Podman stopped answering: no reply for 60 seconds.",
+      remediation: "Restart it.",
+    });
+    const failure = await Effect.runPromise(
+      postServiceLifecycle(plan, target, action, {
+        api: {
+          request: (request) =>
+            request.method === "GET" ? Effect.succeed({ status: 200, body: "{}" }) : Effect.fail(silent),
+        },
+        ctx: { providerId: "podman", remediation: "repair", env: {} },
+      }).pipe(Effect.flip),
+    );
+    expect(failure).toBe(silent);
+  },
+);

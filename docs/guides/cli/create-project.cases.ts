@@ -13,17 +13,10 @@ import {
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ScenarioCliProcess, ScenarioContext } from "@lando/core/testing";
-import { layer as eventLayer } from "@lando/engine/services/event-service";
-import { withTemplateRunJournal } from "@lando/engine/template-run/journal";
-import { makeLandoPaths } from "@lando/paths";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { TemplateEvent } from "@lando/sdk/events";
-import { appIdentityKey } from "@lando/sdk/schema";
-import { PathsService } from "@lando/sdk/services";
 import { makeMintingCertificateAuthority } from "@lando/sdk/test";
-import { layerAt } from "@lando/state-store";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Layer, Redacted, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const gitTemplateSource = "# {{ answers.title }}\n";
@@ -115,19 +108,21 @@ const serveTrusted = Effect.fnUntraced(function* (
     LANDO_USER_DATA_ROOT: join(testDir, "data"),
     LANDO_USER_CACHE_ROOT: join(testDir, "cache"),
     LANDO_SYSTEM_PLUGIN_ROOT: join(testDir, "system-plugins"),
-    LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+    LANDO_TLS_CA_CERTS: JSON.stringify([caPath]),
   };
   return { origin: server.url.origin, env };
 });
 
 const reviewedHugoTitle = "Reviewed Hugo site with a deliberately long title for narrow terminal displays";
 
-/** Make the global config's index a server whose only entry is a reviewed template named `hugo`. */
+/** Serve a mixed index with one Git template that shares a bundled name. */
 const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
   const requests: string[] = [];
-  const { origin, env } = yield* serveTrusted(testDir, (request) => {
+  const { origin, env } = yield* serveTrusted(testDir, async (request) => {
     const { pathname, origin } = new URL(request.url);
     requests.push(pathname);
+    // Keep the selected source pending past the terminal notice threshold.
+    if (pathname.startsWith("/reviewed.git/")) await Bun.sleep(1300);
     if (pathname !== "/index.json") return new Response(null, { status: 404 });
     return Response.json({
       schemaVersion: 1,
@@ -138,6 +133,25 @@ const serveReviewedHugo = Effect.fnUntraced(function* (testDir: string) {
           summary: reviewedHugoTitle,
           locator: { kind: "git", url: `${origin}/reviewed.git`, commit: "a".repeat(40) },
           runnableDigest: "b".repeat(64),
+        },
+        {
+          name: "git-recipe",
+          kind: "recipe",
+          summary: "Recipe in a Git repository",
+          locator: { kind: "git", url: `${origin}/recipe.git`, commit: "a".repeat(40) },
+          runnableDigest: "c".repeat(64),
+        },
+        {
+          name: "npm-template",
+          kind: "template",
+          summary: "Template in an npm package",
+          locator: {
+            kind: "npm",
+            name: "@fixture/template",
+            version: "1.0.0",
+            integrity: { algorithm: "sha512", hex: "d".repeat(128) },
+          },
+          runnableDigest: "e".repeat(64),
         },
       ],
     });
@@ -501,41 +515,6 @@ export const cases: readonly GuideCase[] = [
     tags: ["cli", "template", "plugins"],
     layer: "scenario",
     platforms: ["linux", "darwin"],
-    id: "required-plugin-checkpoint-policy",
-    reason: "Refuse nested checkpoint output before prompting for or installing a missing plugin.",
-    run: (context) =>
-      Effect.gen(function* () {
-        const fixture = yield* requiredPluginFixture(context);
-        const nested = join(fixture.cwd, "starter", "files", "sub");
-        const license = join(fixture.destination, "LICENSE");
-        yield* Effect.promise(async () => {
-          await mkdir(nested, { recursive: true });
-          await mkdir(fixture.destination);
-          await Promise.all([
-            writeFile(join(nested, "README"), "Nested output\n"),
-            writeFile(license, "Existing license\n"),
-          ]);
-        });
-        const { exit, prompts, text } = yield* createInTerminal(
-          fixture,
-          [],
-          ["create", ...templateArgs, "--checkpoint-for-export", "--approve-export-file", "LICENSE"],
-        );
-        expect(exit, text).toBe(1);
-        expect(prompts, text).toBe(0);
-        expect(text).toContain(
-          "Checkpoint-approved creation requires new, publicly readable static root files.",
-        );
-        expect(fixture.requests).toEqual([]);
-        expect(yield* Effect.promise(() => readdir(fixture.destination))).toEqual(["LICENSE"]);
-        expect(yield* Effect.promise(() => readFile(license, "utf8"))).toBe("Existing license\n");
-        yield* expectMissing(fixture.registry, join(fixture.pluginsRoot, requiredPlugin, pluginVersion));
-      }),
-  },
-  {
-    tags: ["cli", "template", "plugins"],
-    layer: "scenario",
-    platforms: ["linux", "darwin"],
     id: "required-plugin-plan-failure",
     reason: "Report an invalid file expression before prompting for or downloading a missing plugin.",
     run: (context) =>
@@ -708,11 +687,55 @@ version: 1.0.0
       }),
   },
   {
+    id: "reviewed-index-display-metadata",
+    reason: "Keep reviewed names and titles when listing a fresh, cached or replaced index.",
+    tags: ["cli", "template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const requests = new Set<string>();
+        let available = true;
+        let name = "demo";
+        const { origin, env } = yield* serveTrusted(context.testDir, (request) => {
+          const url = new URL(request.url);
+          requests.add(url.pathname);
+          if (!available) return new Response("busy", { status: 503 });
+          const metadata = name === "demo" ? { name: "other", summary: "Other title" } : undefined;
+          return Response.json({
+            schemaVersion: 1,
+            entries: [
+              {
+                name,
+                kind: "template",
+                summary: `Reviewed ${name}`,
+                metadata,
+                locator: { kind: "git", url: `${url.origin}/example.git`, commit: "a".repeat(40) },
+                runnableDigest: "b".repeat(64),
+              },
+            ],
+          });
+        });
+        const args = ["templates", "--index-url", `${origin}/index.json`, "--format=json"];
+        for (name of ["demo", "replacement"]) {
+          for (available of [true, false]) {
+            requests.clear();
+            const { exitCode, stdout, stderr } = yield* context.runCli(args, { env });
+            expect(exitCode, stdout + stderr).toBe(0);
+            expect(requests).toEqual(new Set(["/index.json"]));
+            const rows = JSON.parse(stdout).result.templates.filter(({ id }: { id: string }) =>
+              id.startsWith("index:"),
+            );
+            expect(rows).toEqual([{ id: `index:${name}`, title: `Reviewed ${name}` }]);
+          }
+        }
+      }),
+  },
+  {
     tags: ["cli", "template"],
     layer: "scenario",
     platforms: ["linux", "darwin"],
     id: "index-template-beside-bundled-name",
-    reason: "List and pick a reviewed template that has the same name as a bundled one.",
+    reason: "Pick a reviewed Git template beside a bundled name. #2511 tracks npm and recipe entries.",
     run: ({ testDir }) =>
       Effect.gen(function* () {
         const { env, requests } = yield* serveReviewedHugo(testDir);
@@ -723,7 +746,11 @@ version: 1.0.0
         const { result, warnings } = JSON.parse(list.text);
         expect(result.templates).toContainEqual({ id: "hugo", title: "Hugo site", target: "new" });
         expect(result.templates.at(-1)).toEqual({ id: "index:hugo", title: reviewedHugoTitle });
+        const ids = result.templates.map(({ id }: { id: string }) => id);
+        expect(ids).not.toContain("index:git-recipe");
+        expect(ids).not.toContain("index:npm-template");
         expect(warnings).toEqual([]);
+        expect(new Set(requests)).toEqual(new Set(["/index.json"]));
 
         const question = "(value or index): ";
         const picked = yield* createInTerminal(
@@ -738,6 +765,7 @@ version: 1.0.0
         expect(beforeChoice).toMatch(/^ +\d+\) index:hugo \(Reviewed Hugo site/mu);
         // The fixture serves no repository, so only a pick of the reviewed source fails here.
         expect(picked.exit, picked.text).toBe(1);
+        expect(picked.text.match(/Fetching reviewed template index:hugo/g)).toHaveLength(1);
         expect(picked.text).toMatch(/^code: TemplateSourceError\r?$/mu);
         expect(requests.some((path) => path.startsWith("/reviewed.git/"))).toBe(true);
       }),
@@ -797,11 +825,11 @@ version: 1.0.0
         });
         expect(warnings[0].message).toContain("the connection was refused");
 
-        const { LANDO_NETWORK_CA_CERTS: _trusted, ...untrusted } = env;
+        const { LANDO_TLS_CA_CERTS: _trusted, ...untrusted } = env;
         const human = yield* createInTerminal({ cwd: testDir, env: untrusted }, [], ["templates"]);
         expect(human.exit, human.text).toBe(0);
         expect(human.text.replaceAll(/\s+/gu, " ")).toContain(
-          "Supply the issuer CA through network.ca.certs or LANDO_NETWORK_CA_CERTS.",
+          "Supply the issuer CA through tls.ca.certs or LANDO_TLS_CA_CERTS.",
         );
         expect(human.text).toContain("Hugo site");
         expect(requests).toEqual([]);
@@ -1237,6 +1265,47 @@ version: 1.0.0
       }),
   },
   {
+    id: "reserved-app-names",
+    reason: "A template refuses to write a Landofile whose app name Lando reserves.",
+    tags: ["create"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const root = context.testDir;
+        const starter = join(root, "starter");
+        const folder = join(root, "scratch-shop-a1b2c3");
+        yield* Effect.promise(async () => {
+          await mkdir(starter);
+          await mkdir(folder);
+          await writeFile(
+            join(starter, "template.yml"),
+            "id: starter\ntitle: Starter\ndescription: Add a service\nversion: 1.0.0\ntarget: either\nlando:\n  fragment:\n    services:\n      web:\n        type: node:22\n",
+          );
+        });
+        const run = runAddCaseCli(context);
+        for (const [name, reason] of [
+          ["Scratch-Old-Facade", "used by scratch apps"],
+          ["global", "reserved for the global Lando app"],
+        ] as const) {
+          const refused = yield* run(1, ["create", starter, "site", "--name", name, "--yes"], root);
+          expect(refused.error).toMatchObject({
+            _tag: "AppIdReservedError",
+            message: expect.stringContaining(reason),
+            remediation: expect.stringContaining("--name"),
+          });
+        }
+        yield* expectMissing(join(root, "site"));
+        const added = yield* run(1, ["create", starter, "--add", "--yes"], folder);
+        expect(added.error).toMatchObject({
+          _tag: "AppIdReservedError",
+          remediation: expect.stringContaining("Rename the project folder (such as shop-a1b2c3)"),
+        });
+        expect(yield* Effect.promise(() => readdir(folder))).toEqual([]);
+        const allowed = yield* run(0, ["create", starter, "site", "--name", "old-facade", "--yes"], root);
+        expect(allowed.ok).toBe(true);
+      }),
+  },
+  {
     id: "template-questions-keep-declared-choices",
     reason: "A template question accepts every declared choice, whatever earlier questions answered.",
     tags: ["cli", "template"],
@@ -1424,178 +1493,6 @@ questions:
         expect(
           yield* Effect.promise(() => readFile(join(destination, "news_site.info.yml"), "utf8")),
         ).toContain("name: 'news_site'");
-      }),
-  },
-  {
-    id: "inspect-approved-initial-checkpoint",
-    reason: "Exercise the guide's standalone capture and inspection in separate CLI processes.",
-    tags: ["cli", "template"],
-    layer: "scenario",
-    platforms: ["linux", "darwin"],
-    timeout: 30_000,
-    run: (context) =>
-      Effect.gen(function* () {
-        const root = yield* Effect.promise(() => realpath(context.testDir));
-        const destination = join(root, "checkpoint-project");
-        const readme = join(destination, "README.md");
-        const journal = join(
-          root,
-          "host",
-          "data",
-          "template-runs",
-          appIdentityKey("owner", destination),
-          "journal.json",
-        );
-        yield* Effect.promise(async () => {
-          await mkdir(destination);
-          await writeFile(readme, "Fixture checkpoint contents\n");
-          await chmod(readme, 0o644);
-        });
-
-        const capture = yield* context.startCli([
-          "lando",
-          "create",
-          "--capture-export-checkpoint",
-          destination,
-          "--approve-export-file",
-          "README.md",
-          "--format=json",
-        ]);
-        const captured = yield* capture.result;
-        expect(captured.exitCode, captured.stdout + captured.stderr).toBe(0);
-
-        // A live edit distinguishes verification of the saved mode from a worktree probe.
-        yield* Effect.promise(async () => {
-          await writeFile(readme, "Fixture edit after capture\n");
-          await chmod(readme, 0o600);
-        });
-        const before = yield* Effect.promise(() => stat(readme, { bigint: true }));
-        const journalBytes = yield* Effect.promise(() => readFile(journal));
-        const inspection = yield* context.startCli([
-          "lando",
-          "create",
-          "--inspect-checkpoint",
-          destination,
-          "--format=json",
-        ]);
-        const inspected = yield* inspection.result;
-        expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-        expect(JSON.parse(inspected.stdout).result).toMatchObject({
-          inspection: "verified",
-          phase: "captured",
-          entries: [{ kind: "file", path: "README.md", mode: 0o644 }],
-          exportScope: { status: "authorized", allowed: 1 },
-        });
-        expect(inspected.stdout).not.toContain("Fixture checkpoint contents");
-        expect(inspected.stdout).not.toContain("Fixture edit after capture");
-        expect(yield* Effect.promise(() => readFile(journal))).toEqual(journalBytes);
-        expect(yield* Effect.promise(() => readdir(destination))).toEqual(["README.md"]);
-        expect(yield* Effect.promise(() => readFile(readme, "utf8"))).toBe("Fixture edit after capture\n");
-        expect(yield* Effect.promise(() => stat(readme, { bigint: true }))).toMatchObject({
-          ino: before.ino,
-          mode: before.mode,
-          mtimeNs: before.mtimeNs,
-        });
-      }),
-  },
-  {
-    id: "git-template-unfinished-run",
-    reason: "Prove preview and apply leave unfinished destination state untouched.",
-    tags: ["cli", "template", "git"],
-    layer: "scenario",
-    timeout: 60_000,
-    run: (context) =>
-      Effect.gen(function* () {
-        const root = yield* Effect.promise(() => realpath(context.testDir));
-        const locator = yield* Effect.promise(() => createGitTemplate(root));
-        const destination = join(root, "project");
-        const clean = join(root, "other");
-        const dataRoot = join(root, "data");
-        const paths = makeLandoPaths({ userDataRoot: dataRoot });
-        const runs = join(dataRoot, "template-runs");
-        const runDir = join(runs, appIdentityKey("owner", destination));
-        const journal = join(runDir, "journal.json");
-        const snapshot = join(runDir, "snapshot.git");
-        const readJournal = Effect.promise(() => readFile(journal, "utf8"));
-        const run = (target: string, ...flags: string[]) =>
-          context.runCli(["lando", "create", locator, target, ...flags, "--format=json"], {
-            env: { LANDO_USER_DATA_ROOT: dataRoot },
-          });
-
-        const preview = yield* run(clean, "--dry-run", "--answer", "title=Welcome");
-        expect(preview.exitCode, preview.stdout).toBe(0);
-        expect(JSON.parse(preview.stdout).result).toMatchObject({ status: "planned" });
-        yield* expectMissing(clean, runs);
-
-        yield* withTemplateRunJournal(destination, (handle) =>
-          handle.start({
-            inputs: {
-              mode: "new",
-              templateDigest: sha256Hex("fixture-template"),
-              planDigest: sha256Hex("fixture-plan"),
-              answerDigest: sha256Hex("fixture-answers"),
-            },
-            steps: [{ id: "files" }],
-          }),
-        ).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(PathsService, paths),
-              layerAt(paths.roots),
-              eventLayer,
-              PrivateFileAccessService.layer,
-            ),
-          ),
-        );
-
-        const original = yield* readJournal;
-        for (const flags of [["--dry-run"], ["--yes"]]) {
-          const result = yield* run(destination, ...flags);
-          expect(result.exitCode, result.stdout).toBe(1);
-          expect(JSON.parse(result.stdout).error).toMatchObject({
-            _tag: "TemplateRunStateError",
-            destination,
-            remediation: "Preserve the project and its journal, or choose another empty destination.",
-          });
-          expect(yield* readJournal).toBe(original);
-        }
-
-        const created = yield* run(clean, "--yes", "--answer", "title=Welcome");
-        expect(created.exitCode, created.stdout).toBe(0);
-        expect(JSON.parse(created.stdout).result).toMatchObject({ status: "created" });
-        expect(yield* Effect.promise(() => readFile(join(clean, "README.md"), "utf8"))).toBe("# Welcome\n");
-
-        const described = yield* run(destination, "--describe");
-        expect(described.exitCode, described.stdout).toBe(0);
-        const description = JSON.parse(described.stdout).result;
-        expect(description).toMatchObject({
-          status: "described",
-          questions: [{ name: "title", type: "text" }],
-        });
-        expect(yield* readJournal).toBe(original);
-
-        const envelope = JSON.parse(original);
-        const payload = "synthetic private journal payload";
-        for (const [data, reason] of [
-          [{ ...envelope, data: payload }, "decode"],
-          [{ ...envelope, version: envelope.version + 1, data: payload }, "newer-version"],
-        ] as const) {
-          const unexpected = JSON.stringify(data);
-          yield* Effect.promise(() => writeFile(journal, unexpected));
-          const refused = yield* run(destination, "--dry-run");
-          expect(refused.exitCode, refused.stdout).toBe(1);
-          expect(JSON.parse(refused.stdout).error).toMatchObject({ _tag: "StateStoreError", reason });
-          expect(refused.stdout + refused.stderr).not.toContain(payload);
-          expect(yield* readJournal).toBe(unexpected);
-
-          const stillDescribed = yield* run(destination, "--describe");
-          expect(stillDescribed.exitCode, stillDescribed.stdout).toBe(0);
-          expect(JSON.parse(stillDescribed.stdout).result).toEqual(description);
-          expect(stillDescribed.stdout + stillDescribed.stderr).not.toContain(payload);
-          expect(yield* readJournal).toBe(unexpected);
-        }
-
-        yield* expectMissing(destination, snapshot);
       }),
   },
   {
@@ -2225,17 +2122,7 @@ questions:
           field: "approve",
           reason: "invalid",
         });
-        for (const flags of [
-          ["--trust"],
-          ["--describe"],
-          ["--dry-run"],
-          ["--inspect-checkpoint"],
-          ["--capture-export-checkpoint"],
-          ["--checkpoint-for-export"],
-          ["--export-checkpoint", "copy"],
-          ["--approve-export-file", "README.md"],
-          ["--approve-export-empty-directory", "empty"],
-        ]) {
+        for (const flags of [["--trust"], ["--describe"], ["--dry-run"]]) {
           const conflict = yield* invoke(
             2,
             ["create", locator, "conflict", ...flags, "--approve", `v1:${"0".repeat(64)}`],
@@ -2779,7 +2666,7 @@ rules:
         yield* Effect.promise(async () => {
           await mkdir(root);
           await mkdir(files, { recursive: true });
-          await writeFile(join(root, ".lando.yml"), "name: secret-add\nruntime: 4\n");
+          await writeFile(join(root, ".lando.yml"), "name: secret-add\n");
           await writeFile(join(root, ".gitignore"), "node_modules/\n");
           await writeFile(
             join(files, "..", "template.yml"),
@@ -2871,9 +2758,9 @@ merges:
           await mkdir(join(starter, "files"), { recursive: true });
           await writeFile(
             join(root, ".lando.yml"),
-            "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
+            "# project\nname: demo\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
           );
-          await writeFile(join(root, ".lando", "base.yml"), "agentEnv: false\n");
+          await writeFile(join(root, ".lando", "base.yml"), "agentEnv:\n  enabled: false\n");
           await writeFile(join(root, "README"), "unrelated\n");
           await writeFile(join(root, "package.json"), '{\n  "name": "demo"\n}\n');
           await chmod(join(root, "package.json"), 0o640);
@@ -2928,7 +2815,7 @@ lando:
           ]),
         );
         expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
-          "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
+          "# project\nname: demo\nincludes: # keep\n  - '.lando/base.yml' # retained\n",
         );
         yield* expectMissing(join(root, "first.txt"), join(root, ".lando", "first.yml"));
 
@@ -2936,7 +2823,7 @@ lando:
         const first = yield* runAdd(0, ["create", starter, "--add", "--name", "first"]);
         expect(first.result.status).toBe("created");
         const expectedAfterFirst =
-          "# project\nname: demo\nruntime: 4\nincludes: # keep\n  - '.lando/base.yml' # retained\n  - .lando/first.yml\n";
+          "# project\nname: demo\nincludes: # keep\n  - '.lando/base.yml' # retained\n  - .lando/first.yml\n";
         expect(yield* Effect.promise(() => readFile(join(root, ".lando.yml"), "utf8"))).toBe(
           expectedAfterFirst,
         );
@@ -3090,27 +2977,26 @@ merges:
           expect((yield* runAdd(1, ["create", badTpl, "--add"])).error._tag).toBe("TemplatePolicyError");
         }
 
-        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested
-        // include and a linked include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
+        // A merge into a file the configuration reaches indirectly is refused: a tooling include, a nested include,
+        // a linked include and a Compose file's own include behind a fragment, and files a templated or TypeScript layer names without being evaluated.
         const nestedProj = join(context.testDir, "nested-inc-proj");
         const nestedMergeTpl = join(context.testDir, "nested-merge-tpl");
         yield* Effect.promise(async () => {
           await mkdir(join(nestedProj, ".lando", "sub"), { recursive: true });
-          await writeFile(
-            join(nestedProj, ".lando.yml"),
-            "name: nested\nruntime: 4\nincludes:\n  - .lando/frag.yml\n",
-          );
+          await writeFile(join(nestedProj, ".lando.yml"), "name: nested\nincludes:\n  - .lando/frag.yml\n");
           await writeFile(
             join(nestedProj, ".lando", "frag.yml"),
-            "includes:\n  - sub/deep.yml\n  - linked/real.yml\ntoolingIncludes:\n  ops:\n    file: .lando/ops.yml\n",
+            "includes:\n  - sub/deep.yml\n  - linked/real.yml\n  - source: ./ops.yml\n    kind: tooling\n    namespace: ops\n  - source: ./compose.yml\n    kind: compose\n",
           );
+          await writeFile(join(nestedProj, ".lando", "compose.yml"), "include:\n  - ./compose.db.yml\n");
+          await writeFile(join(nestedProj, ".lando", "compose.db.yml"), "volumes:\n  data: {}\n");
           await writeFile(
             join(nestedProj, ".lando", "ops.yml"),
             "hello:\n  service: appserver\n  cmd: echo hi\n",
           );
-          await writeFile(join(nestedProj, ".lando", "sub", "deep.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, ".lando", "sub", "deep.yml"), "agentEnv:\n  enabled: false\n");
           await mkdir(join(nestedProj, "shared"));
-          await writeFile(join(nestedProj, "shared", "real.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, "shared", "real.yml"), "agentEnv:\n  enabled: false\n");
           await symlink(
             join(nestedProj, "shared"),
             join(nestedProj, ".lando", "linked"),
@@ -3124,18 +3010,19 @@ merges:
             join(nestedProj, ".lando.dist.yml"),
             "template: lando\nincludes:\n  - ./.lando/dist.yml\n  - source: .lando\\sub\\my größe.YML\n",
           );
-          await writeFile(join(nestedProj, ".lando", "sub", "my größe.YML"), "agentEnv: false\n");
-          await writeFile(join(nestedProj, ".lando", "local.yml"), "agentEnv: false\n");
-          await writeFile(join(nestedProj, ".lando", "dist.yml"), "agentEnv: false\n");
+          await writeFile(join(nestedProj, ".lando", "sub", "my größe.YML"), "agentEnv:\n  enabled: false\n");
+          await writeFile(join(nestedProj, ".lando", "local.yml"), "agentEnv:\n  enabled: false\n");
+          await writeFile(join(nestedProj, ".lando", "dist.yml"), "agentEnv:\n  enabled: false\n");
           await mkdir(join(nestedMergeTpl, "files"), { recursive: true });
         });
         for (const [label, targetPath, original] of [
           ["tooling-inc", ".lando/ops.yml", "hello:\n  service: appserver\n  cmd: echo hi\n"],
-          ["deep-frag", ".lando/sub/deep.yml", "agentEnv: false\n"],
-          ["ts-named", ".lando/local.yml", "agentEnv: false\n"],
-          ["template-named", ".lando/dist.yml", "agentEnv: false\n"],
-          ["template-named-odd", ".lando/sub/my größe.YML", "agentEnv: false\n"],
-          ["linked", "shared/real.yml", "agentEnv: false\n"],
+          ["deep-frag", ".lando/sub/deep.yml", "agentEnv:\n  enabled: false\n"],
+          ["compose-inc", ".lando/compose.db.yml", "volumes:\n  data: {}\n"],
+          ["ts-named", ".lando/local.yml", "agentEnv:\n  enabled: false\n"],
+          ["template-named", ".lando/dist.yml", "agentEnv:\n  enabled: false\n"],
+          ["template-named-odd", ".lando/sub/my größe.YML", "agentEnv:\n  enabled: false\n"],
+          ["linked", "shared/real.yml", "agentEnv:\n  enabled: false\n"],
         ] as const) {
           yield* Effect.promise(() =>
             writeFile(
@@ -3166,7 +3053,7 @@ merges:
         const workerTpl = join(context.testDir, "worker-tpl");
         yield* Effect.promise(async () => {
           await mkdir(multiProj, { recursive: true });
-          await writeFile(join(multiProj, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(multiProj, ".lando.yml"), "name: shop\n");
           for (const [dir, tplId] of [
             [redisTpl, "redis"],
             [workerTpl, "worker"],
@@ -3217,7 +3104,7 @@ lando:
         const write = (path: string, text: string) => Effect.promise(() => writeFile(join(root, path), text));
         const packageJson =
           '{\n\t"name": "shop",\n\t"files": ["src", "lib"],\n\t"scripts": {\n\t\t"dev": "vite --token=user-sentinel"\n\t}\n}';
-        const landofile = "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n";
+        const landofile = "name: shop\nservices:\n  web:\n    type: node:22\n";
         yield* Effect.promise(async () => {
           await mkdir(root);
           await mkdir(join(starter, "files"), { recursive: true });
@@ -3413,7 +3300,7 @@ ${Array.from({ length: 30 }, (_, index) => `      line ${index + 1}`).join("\n")
         const typed = join(context.testDir, "typed");
         yield* Effect.promise(async () => {
           await mkdir(typed);
-          await writeFile(join(typed, ".lando.ts"), "export default { name: 'typed', runtime: 4 };\n");
+          await writeFile(join(typed, ".lando.ts"), "export default { name: 'typed' };\n");
         });
         expect(yield* human([starter, "--add"], typed)).not.toContain("lando start");
         const typedRepeat = yield* human([starter, "--add"], typed);
@@ -3476,10 +3363,7 @@ ${steps(when)}`;
         yield* Effect.promise(async () => {
           for (const path of [root, empty, join(suite, "files"), join(child, "files"), join(stack, "files")])
             await mkdir(path, { recursive: true });
-          await writeFile(
-            join(root, ".lando.yml"),
-            "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
-          );
+          await writeFile(join(root, ".lando.yml"), "name: shop\nservices:\n  web:\n    type: node:22\n");
           await writeFile(join(suite, "template.yml"), suiteManifest());
           await writeFile(join(suite, "files", "services.txt.tmpl"), list);
           await writeFile(
@@ -3529,10 +3413,7 @@ rules:
           await writeFile(join(suite, "template.yml"), suiteManifest(condition));
           await rm(join(root, "cache.txt"));
           await rm(join(root, ".lando", "cache.yml"));
-          await writeFile(
-            join(root, ".lando.yml"),
-            "name: shop\nruntime: 4\nservices:\n  web:\n    type: node:22\n",
-          );
+          await writeFile(join(root, ".lando.yml"), "name: shop\nservices:\n  web:\n    type: node:22\n");
         });
         yield* add(root, child, "--name", "cache", "--answer", "size=large");
         const beside = yield* add(root, suite);
@@ -3576,7 +3457,7 @@ rules:
         yield* Effect.promise(async () => {
           await mkdir(root);
           await mkdir(join(starter, "files"), { recursive: true });
-          await writeFile(join(root, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(root, ".lando.yml"), "name: shop\n");
           await writeFile(join(root, "package.json"), '{"scripts":{"dev":"user-sentinel"}}\n');
           await writeFile(join(root, "site.yml"), "name: shop\ntags: [user-sentinel]\n");
           await writeFile(join(root, ".env"), "TOKEN=user-sentinel\n");
@@ -3659,7 +3540,7 @@ rules:
         const helperTpl = join(context.testDir, "helper-tpl");
         yield* Effect.promise(async () => {
           await mkdir(nestedCwd, { recursive: true });
-          await writeFile(join(project, ".lando.yml"), "name: drupal-site\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: drupal-site\n");
           await writeFile(join(project, "root-marker.txt"), "at-root\n");
           await mkdir(join(helperTpl, "files"), { recursive: true });
           await writeFile(
@@ -3711,7 +3592,7 @@ target: existing
         const stoppedDir = join(project, "isolated", "child");
         yield* Effect.promise(async () => {
           await mkdir(nestedApp, { recursive: true });
-          await writeFile(join(nestedApp, ".lando.yml"), "name: subapp\nruntime: 4\n");
+          await writeFile(join(nestedApp, ".lando.yml"), "name: subapp\n");
           await mkdir(stoppedDir, { recursive: true });
           await writeFile(join(project, "isolated", ".lando.stop"), "");
         });
@@ -3805,12 +3686,9 @@ lando:
         cmd: echo pong
 `,
           );
-          await writeFile(join(distOnlyDir, ".lando.dist.yml"), "name: dist-app\nruntime: 4\n");
-          await writeFile(join(tsRootDir, ".lando.ts"), "export default { name: 'ts-app', runtime: 4 };\n");
-          await writeFile(
-            join(templatedRootDir, ".lando.yml"),
-            "template: lando\nname: templated-app\nruntime: 4\n",
-          );
+          await writeFile(join(distOnlyDir, ".lando.dist.yml"), "name: dist-app\n");
+          await writeFile(join(tsRootDir, ".lando.ts"), "export default { name: 'ts-app' };\n");
+          await writeFile(join(templatedRootDir, ".lando.yml"), "template: lando\nname: templated-app\n");
         });
 
         const bareRes = yield* runJson(0, ["create", fragOnly, "--add", "--name", "extra"], bareDir);
@@ -3879,10 +3757,10 @@ lando:
         const exprNameDir = join(context.testDir, "expr-name");
         yield* Effect.promise(async () => {
           await mkdir(exprNameDir, { recursive: true });
-          await writeFile(join(exprNameDir, ".lando.dist.yml"), "name: lower\nruntime: 4\n");
+          await writeFile(join(exprNameDir, ".lando.dist.yml"), "name: lower\n");
         });
         for (const [name, canonical, app] of [
-          ["expression", 'name: "{{ env.APP_NAME }}"\nruntime: 4\n', undefined],
+          ["expression", 'name: "{{ env.APP_NAME }}"\n', undefined],
           ["unreadable", "name: higher\nagentEnv: \"{{ load('./agent.txt') }}\"\n", undefined],
           ["empty", "", "lower"],
         ] as const) {
@@ -3938,8 +3816,8 @@ lando:
           yield* Effect.promise(async () => {
             await mkdir(symUserDir, { recursive: true });
             await mkdir(symRootDir, { recursive: true });
-            await writeFile(extTarget, "name: ext\nruntime: 4\n");
-            await writeFile(join(symUserDir, ".lando.yml"), "name: sym-user\nruntime: 4\n");
+            await writeFile(extTarget, "name: ext\n");
+            await writeFile(join(symUserDir, ".lando.yml"), "name: sym-user\n");
             await symlink(extTarget, join(symUserDir, ".lando.user.yml"));
             await symlink(extTarget, join(symRootDir, ".lando.yml"));
           });
@@ -3953,7 +3831,7 @@ lando:
             root: ".lando.yml",
             fragments: [{ path: ".lando/extra.yml", included: false }],
           });
-          expect(yield* Effect.promise(() => readFile(extTarget, "utf8"))).toBe("name: ext\nruntime: 4\n");
+          expect(yield* Effect.promise(() => readFile(extTarget, "utf8"))).toBe("name: ext\n");
           const filesOnlySym = yield* runJson(
             0,
             ["create", "drupal-module", "mod_a", "--add", "--yes"],
@@ -4028,7 +3906,7 @@ lando:
         yield* Effect.promise(async () => {
           await mkdir(nested, { recursive: true });
           await mkdir(join(template, "files"), { recursive: true });
-          await writeFile(join(project, ".lando.yml"), "name: site\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: site\n");
           await writeFile(join(template, "files", "module.txt"), "module\n");
         });
         const paths = (args: readonly string[], cwd = project) =>
@@ -4104,7 +3982,7 @@ lando:
         const project = join(root, "site");
         yield* Effect.promise(async () => {
           await mkdir(join(project, "web"), { recursive: true });
-          await writeFile(join(project, ".lando.yml"), "name: site\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: site\n");
         });
         const env = {
           PATH: process.env.PATH,
@@ -4189,7 +4067,6 @@ lando:
           await writeFile(
             join(listed, ".lando.yml"),
             `name: listed
-runtime: 4
 includes:
   - .lando/early.yml
 services:
@@ -4200,7 +4077,7 @@ services:
 `,
           );
           await writeFile(join(listed, ".lando", "early.yml"), "services:\n  assets:\n    type: node:22\n");
-          await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed", runtime: 4 };\n');
+          await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed" };\n');
         });
         const stack = join(context.testDir, "stack");
         yield* Effect.promise(async () => {
@@ -4292,7 +4169,6 @@ steps:
           await writeFile(
             join(project, ".lando.yml"),
             `name: host-project
-runtime: 4
 services:
   appserver:
     image: alpine
@@ -4383,7 +4259,7 @@ ${fragmentYaml}`,
             "hijack-hook",
             `    events:
       pre-lint:
-        - command: app:deploy
+        - lando: app:deploy
 `,
             '"pre-lint" event step',
           ],
@@ -4391,20 +4267,20 @@ ${fragmentYaml}`,
             "runs-host-input",
             `    events:
       post-start:
-        - command: meta:bun
+        - lando: meta:bun
           raw: ["-e", "0"]
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "reads-a-linked-file",
             `    events:
       post-start:
-        - command: db:import
+        - lando: db:import
           args:
             file: linked.sql
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
           ],
           [
             "hidden-in-a-variant",
@@ -4421,7 +4297,7 @@ ${fragmentYaml}`,
             "hijack-command-host",
             `    events:
       post-start:
-        - command: app:deploy
+        - lando: app:deploy
 `,
             '"post-start" event step',
           ],
@@ -4429,9 +4305,18 @@ ${fragmentYaml}`,
             "hijack-command-nested-script",
             `    events:
       post-start:
-        - command: ns:run
+        - lando: ns:run
 `,
-            "may execute host code at events.post-start.0.command",
+            "may execute host code at events.post-start.0.lando",
+          ],
+          [
+            "hijack-service-expression",
+            `    events:
+      post-start:
+        - cmd: echo hijack
+          service: "{{ '{{' }} default(env.LANDO_TEST_TARGET, ':host') }}"
+`,
+            "may execute host code at events.post-start.0.service",
           ],
         ] as const;
         yield* Effect.promise(async () => {
@@ -4469,7 +4354,6 @@ ${fragmentYaml}`,
           await writeFile(
             join(gitIncProject, ".lando.yml"),
             `name: git-inc
-runtime: 4
 includes:
   - https://example.test/shared.git@0000000000000000000000000000000000000000#base.yml
 `,
@@ -4519,7 +4403,7 @@ includes:
           lando: { fragments: [{ path: ".lando/def.yml", included: true }] },
         });
 
-        // toolingIncludes creates an inspection gap even when all files are local.
+        // A tooling include creates an inspection gap even when all files are local.
         const toolingIncProject = join(context.testDir, "tooling-inc-project");
         yield* Effect.promise(async () => {
           await mkdir(join(toolingIncProject, ".lando"), { recursive: true });
@@ -4530,10 +4414,10 @@ includes:
           await writeFile(
             join(toolingIncProject, ".lando.yml"),
             `name: tooling-inc
-runtime: 4
-toolingIncludes:
-  ops:
-    file: .lando/ops.yml
+includes:
+  - source: .lando/ops.yml
+    kind: tooling
+    namespace: ops
 `,
           );
         });
@@ -4575,7 +4459,7 @@ toolingIncludes:
             await mkdir(cwd);
             await writeFile(
               join(cwd, ".lando.yml"),
-              `name: ${name}\nruntime: 4\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: "{{ (env.SHOP_STAGE | default('')) == 'live' }}"\n    config:\n      ${config}`,
+              `name: ${name}\nservices:\n  appserver:\n    image: alpine\nvariants:\n  - when: "{{ (env.SHOP_STAGE | default('')) == 'live' }}"\n    config:\n      ${config}`,
             );
           });
           for (const [template, included] of Object.entries(expected)) {
@@ -4631,7 +4515,7 @@ ${service}`,
           await mkdir(project);
           await mkdir(join(context.testDir, "outside"));
           await writeFile(join(template, "files", "config", "cache.conf"), "maxmemory 1mb\n");
-          await writeFile(join(project, ".lando.yml"), "name: shop\nruntime: 4\n");
+          await writeFile(join(project, ".lando.yml"), "name: shop\n");
         });
         yield* setFragment(mounts);
         yield* runJson(0, ["create", template, "site"], context.testDir);
@@ -4672,7 +4556,7 @@ ${service}`,
           await mkdir(redirected);
           await writeFile(
             join(redirected, ".lando.yml"),
-            "name: redirected\nruntime: 4\nincludes:\n  - ./base.yml\nservices:\n  web:\n    image: alpine\n    configs:\n      - source: settings\n        target: /etc/settings.conf\n",
+            "name: redirected\nincludes:\n  - ./base.yml\nservices:\n  web:\n    image: alpine\n    configs:\n      - source: settings\n        target: /etc/settings.conf\n",
           );
           await writeFile(join(redirected, "base.yml"), "configs:\n  settings:\n    file: ./settings.conf\n");
           await writeFile(join(redirected, "settings.conf"), "mine\n");
@@ -4710,8 +4594,8 @@ ${service}`,
             join(lando3Dir, ".lando.yml"),
             "name: old\nrecipe: drupal10\nconfig:\n  webroot: web\n",
           );
-          await writeFile(join(dualDir, ".lando.yml"), "name: dual\nruntime: 4\n");
-          await writeFile(join(dualDir, ".lando.ts"), "export default { name: 'dual', runtime: 4 };\n");
+          await writeFile(join(dualDir, ".lando.yml"), "name: dual\n");
+          await writeFile(join(dualDir, ".lando.ts"), "export default { name: 'dual' };\n");
           await writeFile(
             join(askTpl, "template.yml"),
             `id: ask-tpl
@@ -4739,7 +4623,7 @@ questions:
         const checkTpl = join(context.testDir, "check-tpl");
         yield* Effect.promise(async () => {
           await mkdir(checkProj, { recursive: true });
-          await writeFile(join(checkProj, ".lando.yml"), "name: check-proj\nruntime: 4\n");
+          await writeFile(join(checkProj, ".lando.yml"), "name: check-proj\n");
           await mkdir(join(checkTpl, "files"), { recursive: true });
           await writeFile(
             join(checkTpl, "template.yml"),
@@ -4772,7 +4656,7 @@ checks:
           await mkdir(join(conflictPeer, "files"), { recursive: true });
           await mkdir(join(consumerTpl, "files"), { recursive: true });
           await mkdir(join(relProj, "sub"), { recursive: true });
-          await writeFile(join(relProj, ".lando.yml"), "name: rel-proj\nruntime: 4\n");
+          await writeFile(join(relProj, ".lando.yml"), "name: rel-proj\n");
           await writeFile(
             join(baseDep, "template.yml"),
             `id: base-dep
@@ -4898,6 +4782,51 @@ questions:
         yield* Effect.promise(() => writeFile(join(checkProj, "ADDED.md"), "mine\n"));
         const edited = yield* runJson(1, ["create", gitUrl, "--add", "--yes", "--trust"], checkProj);
         expect(edited.error._tag).toBe("TemplateConflictError");
+      }),
+  },
+  {
+    id: "validate-without-a-destination",
+    reason: "Validating a template from its parent folder must not judge the template as a destination.",
+    tags: ["template"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const runJson = runAddCaseCli(context);
+        const cwd = context.testDir;
+        const shop = join(cwd, "shop");
+        yield* Effect.promise(async () => {
+          await mkdir(join(shop, "files"), { recursive: true });
+          await writeFile(
+            join(shop, "template.yml"),
+            "id: shop\ntitle: Shop\ndescription: Named after its folder\nversion: 1.0.0\n",
+          );
+          await writeFile(
+            join(shop, "files", "README.md.tmpl"),
+            '{{ instance }} {{ fs.exists("template.yml") }}\n',
+          );
+        });
+
+        // The plan is the one a missing ./shop gets, so it doesn't read the template as a project.
+        const validated = yield* runJson(0, ["templates:validate", "./shop", "--yes"], cwd);
+        expect(validated.result).toMatchObject({
+          status: "planned",
+          instance: "shop",
+          destination: shop,
+          files: [{ path: "README.md", digest: sha256Hex("shop false\n") }],
+        });
+        yield* Effect.promise(() => writeFile(join(cwd, "taken"), "a file\n"));
+        const named = yield* runJson(0, ["templates:validate", "./shop", "--name", "taken", "--yes"], cwd);
+        expect(named.result).toMatchObject({ instance: "taken", destination: join(cwd, "taken") });
+
+        for (const args of [
+          ["templates:validate", "./shop", "shop", "--yes"],
+          ["create", "./shop", "--yes"],
+          ["create", "./shop", "--yes", "--dry-run"],
+        ]) {
+          const refused = yield* runJson(1, args, cwd);
+          expect(refused.error).toMatchObject({ _tag: "TemplateTargetError", destination: shop });
+        }
+        expect((yield* Effect.promise(() => readdir(shop))).sort()).toEqual(["files", "template.yml"]);
       }),
   },
 ];

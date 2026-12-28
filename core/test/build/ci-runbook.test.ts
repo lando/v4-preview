@@ -122,7 +122,7 @@ describe("ci runbook", () => {
     expect(runbook).toContain(
       "asserts that its feature checks `exec-umask-mode` and `health-start-interval` passed",
     );
-    expect(runbook).toContain("release-blocking cells fail the workflow when they fail or skip");
+    expect(runbook).toContain("its job fails unless the outcome is `passed`");
     expect(runbook).toContain("Docker Desktop, Docker Engine, Podman Desktop, Podman, Lima, and OrbStack");
     expect(runbook).toContain("provider-matrix-diagnostics-<cell>");
     expect(runbook).toContain("not listed as a per-PR branch-protection check");

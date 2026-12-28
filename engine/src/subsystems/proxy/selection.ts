@@ -32,7 +32,7 @@ export const selectRouterContribution = <
         options.configured === undefined
           ? "No RouterService plugin could be selected unambiguously."
           : `Router service ${options.configured} is not installed.`,
-      remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+      remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
     }),
   );
 };

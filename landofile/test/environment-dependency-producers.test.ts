@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { TemplateRenderContext } from "@lando/sdk/schema";
 import type { CompiledTemplate, TemplateEngine } from "@lando/sdk/template";
 import { Effect } from "effect";
+import { makeProcessTestDir } from "../../scripts/test-preload-teardown.ts";
 import { recordEnvironment } from "../src/environment-dependencies.ts";
 import { resolveLandofileLoadExpressions } from "../src/load-expression.ts";
 import { DEFAULT_LANDOFILE_LOAD_POLICY } from "../src/load-expression-file.ts";
@@ -191,7 +192,7 @@ describe("typescript producer records ctx.env reads", () => {
       helper?: string;
       dependencies: unknown;
     }) => {
-      const dir = await mkdtemp(join(tmpdir(), "lando-env-deps-"));
+      const dir = makeProcessTestDir("lando-env-deps-");
       const filePath = join(dir, ".lando.ts");
       if (helper !== undefined) await writeFile(join(dir, "helper.ts"), helper);
       await writeFile(

@@ -240,7 +240,7 @@ export const makeRecordingAppFeatureContext = (input: {
 
   const context: AppFeatureContext = Object.freeze<AppFeatureContext>({
     featureId: input.harness.feature.id,
-    ...(input.harness.appName === undefined ? {} : { appName: input.harness.appName }),
+    appName: input.harness.appName ?? "myapp",
     appRoot: input.harness.appRoot ?? "/srv/apps/myapp",
     config: freezeAppFeatureValue(input.harness.config ?? {}),
     selected: Object.freeze(selected.map((entry) => entry.view)),

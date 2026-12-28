@@ -27,6 +27,7 @@ import {
   volumeArchivePublishScript,
   volumeArchiveReconcileCommand,
   volumeArchiveReconcileScript,
+  volumeArchiveStageCommand,
   volumeSnapshotCaptureCommand,
   volumeSnapshotExtractCommand,
 } from "../src/volume-archive.ts";
@@ -71,9 +72,16 @@ const runShellWithStdin = async (cwd: string, script: string, input: Uint8Array)
     stdout: "pipe",
     stderr: "pipe",
   });
-  child.stdin.write(input);
-  child.stdin.end();
-  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  const send = async () => {
+    try {
+      await child.stdin.write(input);
+      await child.stdin.end();
+    } catch (cause) {
+      // A script may exit without reading all of its input; its exit code and output decide the test.
+      if (!(cause instanceof Error && "code" in cause && cause.code === "EPIPE")) throw cause;
+    }
+  };
+  const [stderr, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited, send()]);
   return { stderr, exitCode };
 };
 
@@ -596,6 +604,7 @@ describe("helpers on a volume in use", () => {
   const helpers = [
     ["export", volumeArchiveExportCommand({ inUse: true })],
     ["extract", volumeArchiveExtractCommand(id, { inUse: true })],
+    ["stage", volumeArchiveStageCommand(id, { inUse: true })],
     ["snapshot-capture", volumeSnapshotCaptureCommand({ inUse: true })],
     ["snapshot-extract", volumeSnapshotExtractCommand(id, { inUse: true })],
   ] as const;
@@ -635,9 +644,12 @@ describe("helpers on a volume in use", () => {
 
         expect((await run(root, command)).exitCode).toBe(0);
         expect((await readdir(root)).sort()).toEqual(
-          kind === "extract" || kind === "snapshot-extract" ? [importName, "live.txt"] : ["live.txt"],
+          kind === "extract" || kind === "stage" || kind === "snapshot-extract"
+            ? [importName, "live.txt"]
+            : ["live.txt"],
         );
         expect(await readFile(join(root, "live.txt"), "utf8")).toBe("live");
+        if (kind === "stage") expect(await readdir(join(root, importName))).toEqual([]);
         if (kind === "snapshot-capture") expect(await readdir(snapshot)).toEqual(["live.txt"]);
       } finally {
         await rm(snapshot, { recursive: true, force: true });
@@ -658,6 +670,7 @@ describe("volume archive helper classification", () => {
   test("classifies every transactional command with its transaction id", () => {
     const calls = [
       [volumeArchiveExtractCommand(id), "extract"],
+      [volumeArchiveStageCommand(id), "stage"],
       [volumeArchivePublishCommand(id), "publish"],
       [volumeArchiveDisposeCommand(id), "dispose"],
       [volumeArchiveDiscardStagingCommand(id), "discard"],
@@ -713,6 +726,7 @@ describe("volume archive discard", () => {
 test.each([
   ["reconcile", volumeArchiveReconcileCommand()],
   ["extract", volumeArchiveExtractCommand(id)],
+  ["stage", volumeArchiveStageCommand(id)],
   ["publish", volumeArchivePublishCommand(id)],
   ["dispose", volumeArchiveDisposeCommand(id)],
   ["discard", volumeArchiveDiscardStagingCommand(id)],

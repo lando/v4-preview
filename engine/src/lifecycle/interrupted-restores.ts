@@ -4,6 +4,7 @@ import { volumeUsers } from "@lando/container-runtime/ephemeral-data-helpers";
 import {
   finishInterruptedPublication,
   interruptedPublicationRefusalText,
+  publicationAction,
 } from "@lando/container-runtime/interrupted-publication";
 import type { QuietVolumeHolder } from "@lando/container-runtime/quiet-volume";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
@@ -53,9 +54,6 @@ interface InterruptedRestore {
   /** Absent when only the volume shows the interruption. */
   readonly record: VolumePublicationRecord | undefined;
 }
-
-const actionOf = (record: VolumePublicationRecord | undefined) =>
-  record === undefined ? "restore or import" : record.operation === "import" ? "import" : "restore";
 
 /** The service whose data this is, or the volume when no single service stands for it. */
 const subjectOf = (plans: readonly AppPlanBase[], store: string): string => {
@@ -140,7 +138,7 @@ const settleInterruptedRestore = Effect.fnUntraced(function* (
   { plan, ref, coordinationKey, record }: InterruptedRestore,
 ): Effect.fn.Return<void, VolumeOperationError> {
   const { provider, stateStore, plans, returning } = scope;
-  const action = actionOf(record);
+  const action = publicationAction(record?.operation);
   const subject = subjectOf(plans, ref.store);
   const unfinished = (why: {
     readonly reason: string;

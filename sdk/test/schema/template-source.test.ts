@@ -32,17 +32,16 @@ describe("standalone template author source", () => {
         { path: ".gitignore", format: "text", block: "node_modules/" },
       ],
       steps: [
-        { id: "base", group: "setup", when: "{{ true }}", files: {} },
+        { id: "base", when: "{{ true }}", files: {} },
         {
           id: "module",
           template: "drupal-module",
           instance: "news",
           when: "{{ true }}",
-          group: "setup",
           answers: { project: "{{ lower(answers.name) }}", enabled: true, count: 2, options: ["first", 2] },
         },
         { id: "sidebar", template: "drupal-module", instance: "sidebar" },
-        { id: "welcome", group: "setup", message: "Welcome {{ answers.name }}" },
+        { id: "welcome", message: "Welcome {{ answers.name }}" },
       ],
     } satisfies typeof TemplateSource.Encoded;
     const decoded = Result.getOrThrow(decode(source, strict));

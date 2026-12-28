@@ -8,8 +8,8 @@ import { LandofileValidationError, ProviderUnavailableError } from "@lando/sdk/e
 import {
   AbsolutePath,
   AppId,
-  LandofileShape,
   LoadScopedLandofile,
+  NamedLandofile,
   PortNumber,
   PortablePath,
   ProviderId,
@@ -21,6 +21,7 @@ import {
 } from "@lando/sdk/schema";
 import {
   AppPlanner,
+  type ArtifactPullSpec,
   CommandConfirmation,
   DataMover,
   EnvironmentValueResolver,
@@ -48,19 +49,19 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("restore reads the desired series even when create planning would refuse the app", async () => {
+test("restore reads the desired series from the image, even when create planning would refuse the app", async () => {
   const root = mkdtempSync(join(tmpdir(), "lando-sql-plan-purpose-"));
   roots.push(root);
   const providerId = ProviderId.make("test");
   const serviceName = ServiceName.make("database");
   const identity = planAppIdentity({ root: AbsolutePath.make(root) });
-  const services = {
+  const database = (stated: { readonly image?: string }) => ({
     database: makeServicePlanFixture({
       name: serviceName,
       type: "mysql:8.0",
       serviceTypeId: "mysql",
       provider: providerId,
-      artifact: { kind: "ref", ref: "mysql:8.0" },
+      artifact: { kind: "ref", ref: "mysql:latest" },
       mounts: [
         {
           type: "volume",
@@ -87,11 +88,17 @@ test("restore reads the desired series even when create planning would refuse th
       dataVersion: {
         label: "MySQL",
         target: PortablePath.make("/var/lib/mysql"),
-        series: { image: "8.0", depth: 2, records: [], upgrade: "in-place" },
+        series: {
+          imageVersion: { env: "MYSQL_VERSION", pattern: String.raw`^(\d+\.\d+)` },
+          ...stated,
+          depth: 2,
+          records: [],
+          upgrade: "in-place",
+        },
         refusals: [],
       } satisfies ServiceDataVersion,
     }),
-  };
+  });
   const desired = makeExecutableAppPlanFixture({
     id: AppId.make("sql-app"),
     name: "sql-app",
@@ -99,10 +106,11 @@ test("restore reads the desired series even when create planning would refuse th
     root: AbsolutePath.make(root),
     identity,
     provider: providerId,
-    services,
+    services: database({}),
     primaryService: undefined,
   });
-  const recorded = appliedPlanRecord(desired);
+  const recorded = appliedPlanRecord({ ...desired, services: database({ image: "8.0" }) });
+  const pulls: ArtifactPullSpec[] = [];
   const snapshot = SnapshotInfo.make({
     owner: identity,
     id: "snap-1",
@@ -129,6 +137,15 @@ test("restore reads the desired series even when create planning would refuse th
   const provider = {
     ...TestRuntimeProvider,
     id: providerId,
+    pullArtifact: (spec: ArtifactPullSpec) => {
+      pulls.push(spec);
+      return Effect.succeed({
+        providerId,
+        ref: spec.ref,
+        imageId: "sha256:mysql-runtime",
+        env: { MYSQL_VERSION: "8.0.46-1.el9" },
+      });
+    },
     observeVolume: () =>
       Effect.succeed({
         ref: { app: AppId.make("sql-app"), store: "sql-app_database_data" },
@@ -153,7 +170,7 @@ test("restore reads the desired series even when create planning would refuse th
   };
   const landofile = LoadScopedLandofile.make({
     stage: "load-scoped",
-    document: Schema.decodeUnknownSync(LandofileShape)({
+    document: Schema.decodeUnknownSync(NamedLandofile)({
       name: "sql-app",
       services: { database: { type: "mysql:8.0" } },
     }),
@@ -193,6 +210,8 @@ test("restore reads the desired series even when create planning would refuse th
     Layer.succeed(EnvironmentValueResolver, {
       openSession: () =>
         Effect.succeed({
+          resolveSecretFiles: () => Effect.succeed([]),
+          resolveBuildSecrets: () => Effect.succeed([]),
           resolveEnvironment: (environment: Readonly<Record<string, unknown>>) =>
             Effect.succeed(
               Object.fromEntries(Object.entries(environment).map(([key, value]) => [key, String(value)])),
@@ -240,4 +259,5 @@ test("restore reads the desired series even when create planning would refuse th
       operation: "inspect",
     },
   });
+  expect(pulls).toEqual([{ ref: "mysql:latest", policy: "missing", readEnv: ["MYSQL_VERSION"] }]);
 });

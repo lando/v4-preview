@@ -42,10 +42,10 @@ const databases = [
 const landofile = (name: string, type: string, password: string) =>
   [
     `name: ${name}`,
-    "runtime: 4",
-    "agentEnv: false",
+    "agentEnv:",
+    "  enabled: false",
     "sshAgent:",
-    "  sidecar: true",
+    "  mode: managed",
     "gpgAgent:",
     "  forward: false",
     "router:",
@@ -92,7 +92,7 @@ for (const provider of providers)
           LANDO_USER_CACHE_ROOT: join(directory, "cache"),
           LANDO_SYSTEM_PLUGIN_ROOT: join(directory, "system-plugins"),
           LANDO_PROVIDER: provider.id,
-          LANDO_CONFIG__default_provider_id: provider.id,
+          LANDO_CONFIG__default_provider: provider.id,
           LANDO_TEST_PODMAN_SOCKET: undefined,
           DOCKER_HOST: `unix://${provider.socketPath}`,
         };

@@ -309,6 +309,18 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
       const merged = mergeAppsListEntries([...persisted, ...legacyPersisted, ...running, ...stopped]);
       const runningIdentities = new Set(running.map(appsListIdentity));
 
+      const appProviderIds = new Set(merged.map((app) => app.providerId));
+      const unobservedWarnings = new Map<string, LandoCommandWarning>();
+      for (const { providerId, error } of inventory.unobservedHoldingsFailures) {
+        if (!appProviderIds.has(String(providerId))) continue;
+        unobservedWarnings.set(String(providerId), {
+          code: "LANDO_PROVIDER_NOT_OBSERVED",
+          message: `Provider ${providerId}: ${causeMessage(error)}`,
+          remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.",
+          context: { providerId: String(providerId) },
+        });
+      }
+
       const apps = yield* Effect.promise(() =>
         Promise.all(
           merged.map(async (app): Promise<typeof AppsListEntrySchema.Type> => {
@@ -405,7 +417,7 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
       );
       const visible =
         pruneCandidate === undefined ? filtered : filtered.filter((entry) => !pruned.includes(entry));
-      yield* publishCommandWarnings([...ownershipWarnings.values()]);
+      yield* publishCommandWarnings([...ownershipWarnings.values(), ...unobservedWarnings.values()]);
       return {
         apps: visible,
         ...(appliedStateIssues.length === 0 ? {} : { appliedStateIssues }),

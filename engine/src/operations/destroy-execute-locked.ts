@@ -22,11 +22,12 @@ import {
 } from "../lifecycle/app-records.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
+import { askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { clearAppDataIdentityWhenComplete } from "./data-identity-clear.ts";
-import { publishDestroyCompletion } from "./destroy-events.ts";
+import { completesDestroy, publishDestroyCompletion } from "./destroy-events.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
@@ -170,7 +171,15 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable), false);
     }
   }
-  if (authored !== undefined && fileSync?.resumed !== true) yield* runAppInitEvents(authored);
+  if (authored !== undefined) {
+    const init = fileSync?.resumed !== true;
+    yield* askAboutEventSteps(authored, [
+      ...(init ? (["pre-init", "post-init"] as const) : []),
+      ...(teardownEvents === undefined ? [] : (["pre-destroy", "pre-stop", "post-stop"] as const)),
+      ...(plan.refs.some((app) => completesDestroy(authored, app)) ? (["post-destroy"] as const) : []),
+    ]);
+    if (init) yield* runAppInitEvents(authored);
+  }
   for (const app of plan.refs) {
     yield* events.publish(preDestroy(app));
   }
@@ -429,9 +438,22 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       event,
     );
   });
-  const failedPostStop = teardownEvents === undefined ? undefined : yield* runPostStop(teardownEvents);
+  // The app is already gone, so a crash in post-stop does not keep post-destroy from running.
+  const postStop = yield* Effect.exit(
+    teardownEvents === undefined ? Effect.succeed(undefined) : runPostStop(teardownEvents),
+  );
+  if (Exit.hasInterrupts(postStop)) yield* postStop;
+  const postDestroy = Exit.isSuccess(buildOutput)
+    ? yield* Effect.exit(publishDestroyCompletion({ ...plan, evidence }, result))
+    : Exit.succeed(undefined);
+  yield* runAllAndMergeFailures<DestroyAppError, never>([
+    Exit.asVoid(postStop),
+    Exit.asVoid(buildOutput),
+    Exit.asVoid(postDestroy),
+  ]);
+  const failedPostStop = yield* postStop;
   const builtImages = yield* buildOutput;
-  const completion = yield* publishDestroyCompletion({ ...plan, evidence }, result);
+  const completion = yield* postDestroy;
   const [firstFailure, ...laterFailures] = [failedPostStop, completion].flatMap((outcome) =>
     outcome?.status === "failed" ? [outcome] : [],
   );

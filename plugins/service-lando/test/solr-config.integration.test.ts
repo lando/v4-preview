@@ -37,7 +37,7 @@ describe("solr service type — live integration: file-backed core config", () =
               slug: SLUG,
               serviceName: "search",
               appRoot,
-              service: { type: "solr", cores: [CORE], config: { dir: "solr/conf" } },
+              service: { type: "solr", cores: [CORE], configFiles: { dir: "solr/conf" } },
               source: "solr-config.integration.test",
             });
 

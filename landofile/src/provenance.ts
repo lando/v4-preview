@@ -1,5 +1,5 @@
 import { type ValueOrigins, type ValueWithOrigins, withValueOrigins } from "@lando/sdk/landofile";
-import type { LandofileLayer, ValidationIssue } from "@lando/sdk/schema";
+import type { LandofileLayer, ParsedPendingSite, ValidationIssue } from "@lando/sdk/schema";
 import {
   type EnvironmentDependencies,
   emptyEnvironmentDependencies,
@@ -42,7 +42,15 @@ export interface LandofileReferencedFile {
   readonly sha256: LandofileSourceDigest;
 }
 
+/** One layer's authored value on its way into the fold. */
+export interface AuthoredOverlay extends ValueWithOrigins<AuthoredOrigin> {
+  /** Tooling includes this layer turns off; see `toolingIncludeIdentity`. */
+  readonly disabledTooling?: ReadonlySet<string> | undefined;
+}
+
 export interface LandofileProvenance {
+  /** Tooling includes a false `when` turned off in this document. */
+  readonly disabledTooling?: ReadonlySet<string> | undefined;
   /** Definitions unavailable to a partial service, without evaluating the skipped config. */
   readonly skippedServices?: readonly { readonly source: AuthoredOrigin; readonly when: string | false }[];
   readonly skippedTooling?: readonly string[];
@@ -52,13 +60,20 @@ export interface LandofileProvenance {
   readonly landofilePath?: string;
   readonly origins: ValueOrigins<AuthoredOrigin>;
   /** Authored overlays retained for a resolved include tree, in composition order. */
-  readonly overlays: readonly ValueWithOrigins<AuthoredOrigin>[];
+  readonly overlays: readonly AuthoredOverlay[];
   readonly documents: readonly SourceDocument[];
   readonly appRoot: string | undefined;
   readonly localIncludePaths: readonly string[];
   readonly includeSources: readonly LandofileIncludeSource[];
   readonly referencedFiles: readonly LandofileReferencedFile[];
   readonly environmentDependencies: EnvironmentDependencies;
+  /**
+   * Where the finished document holds a value from the user's environment, and the expression it came from.
+   * With `serviceValues`, also every site that reads a service, which can pass such a value on.
+   */
+  readonly environmentSites?: readonly ParsedPendingSite[];
+  /** From `writtenServiceValues`: set when a service holds a value from the user's environment. */
+  readonly serviceValues?: readonly string[] | undefined;
   /** Tooling task ids Lando generated rather than the author declaring them. */
   readonly internalToolingTasks: readonly string[];
   readonly versionConstraints: readonly VersionConstraintEntry[];

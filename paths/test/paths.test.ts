@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   type RootOverrides,
   makeLandoPaths,
+  networkCaCertificatePath,
   networkTrustCaBundlePath,
   networkTrustCaBundlesDir,
   normalizeHostPlatform,
@@ -560,6 +561,15 @@ describe("makeLandoPaths derived builders", () => {
     );
     expect(networkTrustCaBundlePath("C:\\Users\\t\\Cache", digest, "win32")).toBe(
       `C:\\Users\\t\\Cache\\network-trust\\ca-bundles\\${digest}.pem`,
+    );
+  });
+
+  test("a network's CA certificate sits under userConfRoot, one file per fingerprint", () => {
+    expect(networkCaCertificatePath("/iso/conf", "ab12", "linux")).toBe(
+      "/iso/conf/certs/network-ca-ab12.pem",
+    );
+    expect(networkCaCertificatePath("C:\\lando\\conf", "ab12", "win32")).toBe(
+      "C:\\lando\\conf\\certs\\network-ca-ab12.pem",
     );
   });
 

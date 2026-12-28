@@ -4,7 +4,7 @@ import { AppId, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { prepareServiceDump } from "../../src/dump-file.ts";
 
-type PrepareInput = Omit<Parameters<typeof prepareServiceDump>[1], "to">;
+type PrepareInput = Omit<Extract<Parameters<typeof prepareServiceDump>[1], { readonly file: string }>, "to">;
 
 /** Prepares a server dump and reads back the one staged payload its delivery would send. */
 export const readServiceDump = (stagingDir: string, input: PrepareInput) => {

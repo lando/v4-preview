@@ -334,7 +334,7 @@ test.each([
       await writeFile(join(f.root, ".lando.yml"), "name: plugin-flags\ntooling:\n  retired: false\n");
       if ("config" in row) {
         await mkdir(join(f.root, "conf"), { recursive: true });
-        await writeFile(join(f.root, "conf", "config.yml"), `renderer: ${row.config}\n`);
+        await writeFile(join(f.root, "conf", "config.yml"), `defaultRenderer: ${row.config}\n`);
       }
       for (const path of ["lead", "disabled", "unloaded", "outer"] as const) {
         // Before the split, an outer catch has no recorded config evidence.

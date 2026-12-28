@@ -3,7 +3,7 @@ import { type LogLevel, ProviderCapabilities, type ResolvedPluginInput } from "@
 import { Renderer, RuntimeProvider, type RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect, type Layer, Schema, Stream } from "effect";
 import type { LoggerMode } from "../logging/service.ts";
-import type { ObserveProjectApprovalWrite, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
+import type { ProjectApprovalPrompt, ProjectApprovalRootPin } from "../project-approval/authorize.ts";
 import { CORE_VERSION } from "../version.ts";
 import type { BootstrapLifecycleTracker } from "./bootstrap-lifecycle.ts";
 import type { RuntimeLayerFactory } from "./runtime-layer-factory.ts";
@@ -37,10 +37,10 @@ export interface BootstrapLayerInputs<R = unknown> {
   readonly externalImports: boolean;
   readonly cwd: string;
   readonly projectHostApproval?: HostProjectApproval;
-  readonly reserveProjectApprovalPrompt?: () => boolean;
+  readonly projectApprovalPrompt?: NonNullable<typeof ProjectApprovalPrompt.Service>;
   readonly explicitlyTrustedProjectRoot?: string;
+  readonly trustScratch?: true;
   readonly projectApprovalRootPin?: NonNullable<typeof ProjectApprovalRootPin.Service>;
-  readonly observeProjectApprovalWrite?: ObserveProjectApprovalWrite;
   readonly configInputs: import("../services/config.ts").GlobalConfigSources["Service"];
 }
 
@@ -59,7 +59,6 @@ const providerCapabilities = Schema.decodeUnknownSync(ProviderCapabilities)({
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   serializesVolumeCopyUp: false,
   volumeSnapshot: "none",
@@ -100,6 +99,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   getVersions: Effect.fail(unsupportedProviderOperation("getVersions")),
   buildArtifact: () => Effect.fail(unsupportedProviderOperation("buildArtifact")),
   pullArtifact: () => Effect.fail(unsupportedProviderOperation("pullArtifact")),
+  findArtifact: () => Effect.fail(unsupportedProviderOperation("findArtifact")),
   removeArtifact: () => Effect.fail(unsupportedProviderOperation("removeArtifact")),
   listArtifacts: () => Effect.fail(unsupportedProviderOperation("listArtifacts")),
   apply: () => Effect.fail(unsupportedProviderOperation("apply")),
@@ -107,7 +107,7 @@ export const runtimeProviderService: Context.Service.Shape<typeof RuntimeProvide
   waitForExit: () => Effect.fail(unsupportedProviderOperation("waitForExit")),
   bringDown: () => Effect.fail(unsupportedProviderOperation("bringDown")),
   bringDownObserved: () => Effect.fail(unsupportedProviderOperation("bringDownObserved")),
-  readAppEnvironment: () => Effect.fail(unsupportedProviderOperation("readAppEnvironment")),
+  readContainerSecrets: () => Effect.fail(unsupportedProviderOperation("readContainerSecrets")),
   exec: () => Effect.fail(unsupportedProviderOperation("exec")),
   execStream: () => Stream.fail(unsupportedProviderOperation("execStream")),
   run: () => Effect.fail(unsupportedProviderOperation("run")),

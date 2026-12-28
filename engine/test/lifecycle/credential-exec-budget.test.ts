@@ -172,6 +172,42 @@ test.each(["mysql", "mariadb"] as const)(
   },
 );
 
+test.each(["mysql", "mariadb"] as const)(
+  "a first %s start on a volume an earlier failed start created reports no credential change",
+  async (family) => {
+    const fixture = await seededActivation(family, { rootPassword: "RootPassword1!" });
+    const server = coldMysqlServer(family);
+
+    expect(await fixture.run("created", mysqlExec(server), false)).toEqual([]);
+
+    expect(server.writes.filter((write) => write.includes("app_user"))).toHaveLength(2);
+    expect(await Effect.runPromise(fixture.warnings.list)).toEqual([]);
+  },
+);
+
+test("a test-schema grant that succeeded before the next one failed counts as a change made", async () => {
+  const fixture = await seededActivation("mysql", { rootPassword: "RootPassword1!" });
+  const server = coldMysqlServer("mysql");
+  const exec = mysqlExec(server);
+
+  await fixture.run(
+    "created",
+    (target, options) =>
+      server.writes.some((write) => write.includes("app_user"))
+        ? replyStream({ stderr: "ERROR 1044 (42000): Access denied\n", exitCode: 1 })
+        : exec(target, options),
+    true,
+  );
+
+  expect(server.writes.filter((write) => write.includes("app_user"))).toHaveLength(1);
+  expect(await Effect.runPromise(fixture.warnings.list)).toMatchObject([
+    {
+      code: "LANDO_DATABASE_CREDENTIAL_CONVERGENCE_FAILED",
+      context: { reason: "apply", mutation: "partial" },
+    },
+  ]);
+});
+
 test("a cold PostgreSQL start adopts the administrator within its exec budget", async () => {
   const fixture = await seededActivation("postgres");
   const server = coldPostgresServer();

@@ -17,7 +17,10 @@ export const ArtifactSelector = Schema.Struct({
   labels: Schema.Record(Schema.String, Schema.String).annotate({
     description: "Labels that must all match the image.",
   }),
-}).annotate({ description: "Selects provider artifacts by matching every label." });
+}).annotate({
+  description:
+    "Selects provider artifacts by matching every label. A build store's label also selects images that still hold one of the store's temporary build names.",
+});
 export type ArtifactSelector = typeof ArtifactSelector.Type;
 
 export const ArtifactListing = Schema.Struct({

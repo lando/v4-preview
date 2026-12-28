@@ -1,0 +1,10 @@
+name: git-any-user
+primary: app
+services:
+  app:
+    type: compose
+    image: node:22
+    command: sleep infinity
+    user: "0"
+    appMount:
+      target: /app

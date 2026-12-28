@@ -64,7 +64,7 @@ test("materializes a nested tooling include collection before resolving it", asy
   await mkdir(join(root, "tasks"));
   await writeFile(
     join(root, "tasks", "fragment.yml"),
-    "toolingIncludes: \"{{ { nested: { file: './nested.yml' } } }}\"\n",
+    "includes: \"{{ [{ source: './nested.yml', kind: 'tooling', namespace: 'nested' }] }}\"\n",
   );
   await writeFile(join(root, "tasks", "nested.yml"), "tooling:\n  build:\n    cmd: nested\n");
   // When
@@ -76,7 +76,7 @@ test("materializes a nested tooling include collection before resolving it", asy
 test.each([
   { content: "tooling:\n  build:\n    cmd: 42\n", path: ["tooling", "build", "cmd"] },
   { content: "tooling: false\n", path: ["tooling"] },
-  { content: "toolingIncludes: false\n", path: ["toolingIncludes"] },
+  { content: "includes: false\n", path: ["includes"] },
   {
     content: "tooling:\n  build:\n    cmd: build\n    flags:\n      debug: false\n",
     path: ["tooling", "build", "flags", "debug"],
@@ -126,12 +126,12 @@ test("preserves a tooling fragment parse failure and its source file", async () 
   expect(error).toMatchObject({ _tag: "LandofileParseError", filePath });
 });
 
-test("rejects forbidden nested keys introduced by a whole-value expression", async () => {
+test("rejects a non-tooling entry introduced by a whole-value expression", async () => {
   // Given
   await mkdir(join(root, "tasks"));
   await writeFile(
     join(root, "tasks", "fragment.yml"),
-    "toolingIncludes: \"{{ { child: { file: './nested.yml', dir: './other' } } }}\"\n",
+    "includes: \"{{ [{ source: './nested.yml', kind: 'landofile' }] }}\"\n",
   );
   // When
   const error = await Effect.runPromise(resolve().pipe(Effect.flip));

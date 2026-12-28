@@ -1,8 +1,13 @@
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { shellArg } from "@lando/paths/shell-quote";
 import { isHomeRelativeSource } from "@lando/scaffold/local-source-locator";
-import { mapFailures } from "@lando/sdk/command-result";
-import { ConfigLintResult, type PromptChoice, type RecipeManifest } from "@lando/sdk/schema";
+import { mapFailures, redactValueWithPolicy } from "@lando/sdk/command-result";
+import {
+  ConfigLintResult,
+  type PromptChoice,
+  PromptChoiceConstraint,
+  type RecipeManifest,
+} from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import {
   type UiBlock,
@@ -71,6 +76,9 @@ export const RecipesPromptSchema = Schema.Struct({
   message: Schema.String,
   default: Schema.optionalKey(Schema.String),
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
+  constraints: Schema.optionalKey(Schema.Array(PromptChoiceConstraint)).annotate({
+    description: "Conditional choice exclusions evaluated against earlier answers.",
+  }),
 });
 export const RecipesDescribeResultSchema = Schema.Struct({
   id: Schema.String,
@@ -187,6 +195,9 @@ const promptsFromManifest = (manifest: RecipeManifest) =>
     message: prompt.message,
     ...(prompt.default === undefined ? {} : { default: String(prompt.default) }),
     ...(prompt.choices === undefined ? {} : { choices: prompt.choices.map(choiceValue) }),
+    ...(prompt.constraints === undefined || prompt.constraints.length === 0
+      ? {}
+      : { constraints: prompt.constraints }),
   }));
 export const recipesDescribe = Effect.fn("Recipes.describe")(function* (
   ref: string,
@@ -226,6 +237,7 @@ export const recipesValidate = Effect.fn("Recipes.validate")(function* (
     request.compiled.snapshot,
     readiness.missingAnswers,
     resolution.configLayers.flatMap(({ value }) => (value.when === undefined ? [] : [value.when])),
+    request.compiled.manifest.prompts,
   );
   let lint: RecipesValidateResult["lint"] = { status: "not-checked" };
   const variants: (typeof VariantLint.Type)[] = [];
@@ -389,7 +401,10 @@ export const renderRecipesValidateResult = (
         candidate === result.lint
           ? "Default answers"
           : Object.entries(candidate.answers)
-              .map(([key, value]) => `${redact(key)}=${redact(JSON.stringify(value))}`)
+              .map(([key, value]) => {
+                const masked = redactValueWithPolicy({ redactString: redact }, undefined, value);
+                return `${redact(key)}=${JSON.stringify(masked)}`;
+              })
               .join(", ");
       if (candidate.status === "blocked") notes.push(`${label}: preparation blocked at ${candidate.stage}.`);
       else reports.push({ label: `${label} (${candidate.status})`, result: candidate.result });

@@ -47,7 +47,7 @@ test("#2138 reports the router selection failure when no router can be selected"
   const reason = new ProxyError({
     message: "Router service missing is not installed.",
     proxyId: "missing",
-    remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+    remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
   });
 
   // When: setup runs its router step.

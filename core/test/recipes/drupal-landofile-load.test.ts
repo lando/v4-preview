@@ -99,7 +99,7 @@ describe("the decomposed drupal Landofile on the native load path", () => {
       expect(services.appserver?.type).toBe(`php:${drupalDefaults.php}`);
       expect(services.appserver?.webroot).toBe(drupalDefaults.webroot);
       expect(services.database?.type).toBe(drupalDefaults.database);
-      expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ proxy.defaultDomain }}");
+      expect(routes[0]?.hostname).toBe("{{ app.name }}.{{ router.defaultDomain }}");
     });
   });
 

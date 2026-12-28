@@ -125,6 +125,54 @@ test("an inherited variant's positional argument precedes the child's argument",
   expect(Object.keys(tooling.run.args)).toEqual(["first", "second"]);
 });
 
+test("a child recipe's includes join its parent's, and replace the ones they name again", () => {
+  // Given a parent and a child that each include tooling and Landofile fragments.
+  const parent = {
+    includes: [
+      "./shared.yml",
+      { source: "./pinned.yml", version: "1" },
+      { source: "./ops.yml", kind: "tooling", namespace: "ops" },
+      { source: "./db.yml", kind: "tooling", namespace: "db" },
+    ],
+  };
+  const compose = (config: unknown) => {
+    const layers = [parent, config].map((layer) => ({
+      config: Schema.decodeUnknownSync(RecipeSource)({ ...base, config: layer }).config,
+    }));
+    const { snapshot } = Result.getOrThrow(compileRecipeSource(base, { ...context, configLayers: layers }));
+    const rendered = Result.getOrThrow(renderRecipeSnapshot(snapshot, {}));
+    return isPlainRecord(rendered) ? rendered.includes : undefined;
+  };
+  const child = [
+    { source: "./pinned.yml", version: "2" },
+    { source: "./our-ops.yml", kind: "tooling", namespace: "ops" },
+    { source: "./web.yml", kind: "tooling", namespace: "web" },
+  ];
+  // Then nothing the child did not name again is lost, and an override still starts over.
+  expect(compose({ includes: child })).toEqual(["./shared.yml", parent.includes[3], ...child]);
+  expect(compose(encodeLandofileSourceValue({ includes: override(child) }))).toEqual(child);
+  // And the short form names the same include as the long one.
+  const disabled = { source: "./shared.yml", when: false };
+  expect(compose({ includes: [disabled, "./pinned.yml"] })).toEqual([
+    ...parent.includes.slice(2),
+    disabled,
+    "./pinned.yml",
+  ]);
+});
+
+test("a child's config entry replaces an inherited variant's entry whole", () => {
+  const layers: readonly RecipeConfigLayer[] = [
+    { config: {} },
+    { when: "{{ true }}", config: { configs: { ini: { content: "variant" } } } },
+    { config: { configs: { ini: { file: "./child.ini" } } } },
+  ];
+  const { snapshot } = Result.getOrThrow(compileRecipeSource(base, { ...context, configLayers: layers }));
+  const output = Result.getOrThrow(renderRecipeSnapshot(snapshot, {}));
+  expect(Result.getOrThrow(selectRecipeVariants(output, {}))).toEqual({
+    configs: { ini: { file: "./child.ini" } },
+  });
+});
+
 test("consumes reset and override before emitting authored expression literals", () => {
   // Given
   const child = encodeLandofileSourceValue({
@@ -297,4 +345,236 @@ test("treats condition helper arguments as data rather than authored binding sit
   expect(
     Result.getOrThrow(selectRecipeVariants(Result.getOrThrow(result).document, manifest.snapshot.defaults)),
   ).toEqual({ "x-matched": true });
+});
+
+test("compiles declarative option choice constraints referencing earlier options", () => {
+  const source = Schema.decodeUnknownSync(RecipeSource)({
+    ...base,
+    options: {
+      php: {
+        type: { kind: "enum", values: ["8.4", "8.5"] },
+        default: "8.4",
+        prompt: { message: "PHP version" },
+      },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        constraints: [
+          {
+            when: '{{ semver.satisfies(join([options.php, "0"], "."), ">=8.5.0") }}',
+            exclude: ["2.7.7"],
+            message: 'Composer "2.7.7" cannot run on PHP {{ options.php }}.',
+          },
+        ],
+        prompt: { message: "Composer version" },
+      },
+    },
+    config: { services: { appserver: { type: "php:{{ recipe.php }}", composer: "{{ recipe.composer }}" } } },
+  });
+  const manifest = Result.getOrThrow(compileRecipeSource(source, context));
+  const composerPrompt = manifest.prompts?.find((prompt) => prompt.name === "composer");
+  expect(composerPrompt?.constraints).toEqual([
+    {
+      when: '{{ semver.satisfies(join([options.php, "0"], "."), ">=8.5.0") }}',
+      exclude: ["2.7.7"],
+      message: 'Composer "2.7.7" cannot run on PHP {{ options.php }}.',
+    },
+  ]);
+});
+
+test.each([
+  {
+    label: "requires a prompt declaration",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4" },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2.7.7"] }],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "composer", "constraints"],
+  },
+  {
+    label: "requires an enumerated option",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+      webroot: {
+        type: { kind: "string" },
+        default: "web",
+        prompt: { message: "Webroot" },
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["web"] }],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "webroot", "constraints"],
+  },
+  {
+    label: "rejects forward option reference in when",
+    options: {
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2.7.7"] }],
+      },
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+    },
+    reason: "condition-invalid",
+    path: ["options", "composer", "constraints", 0, "when"],
+  },
+  {
+    label: "rejects self reference in when",
+    options: {
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [{ when: '{{ eq(options.composer, "2") }}', exclude: ["2.7.7"] }],
+      },
+    },
+    reason: "condition-invalid",
+    path: ["options", "composer", "constraints", 0, "when"],
+  },
+  {
+    label: "rejects forward option reference in message",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [
+          {
+            when: '{{ eq(options.php, "8.5") }}',
+            exclude: ["2.7.7"],
+            message: "Blocked by {{ options.later }}.",
+          },
+        ],
+      },
+      later: { type: { kind: "string" }, default: "x", prompt: { message: "Later" } },
+    },
+    reason: "condition-invalid",
+    path: ["options", "composer", "constraints", 0, "message"],
+  },
+  {
+    label: "rejects disallowed scope in message",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [
+          {
+            when: '{{ eq(options.php, "8.5") }}',
+            exclude: ["2.7.7"],
+            message: "Env {{ env.CI }}.",
+          },
+        ],
+      },
+    },
+    reason: "condition-invalid",
+    path: ["options", "composer", "constraints", 0, "message"],
+  },
+  {
+    label: "rejects excluded choice outside declared enum",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["1.10"] }],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "composer", "constraints", 0, "exclude", 0],
+  },
+  {
+    label: "rejects duplicated excluded choice",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2.7.7", "2.7.7"] }],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "composer", "constraints", 0, "exclude", 1],
+  },
+  {
+    label: "rejects empty constraints array on non-enumerated option",
+    options: {
+      webroot: {
+        type: { kind: "string" },
+        default: "web",
+        prompt: { message: "Webroot" },
+        constraints: [],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "webroot", "constraints"],
+  },
+  {
+    label: "rejects empty constraints array without prompt declaration",
+    options: {
+      php: {
+        type: { kind: "enum", values: ["8.4", "8.5"] },
+        default: "8.4",
+        constraints: [],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "php", "constraints"],
+  },
+  {
+    label: "rejects rule that excludes every choice",
+    options: {
+      php: { type: { kind: "enum", values: ["8.4", "8.5"] }, default: "8.4", prompt: { message: "PHP" } },
+      composer: {
+        type: { kind: "enum", values: ["2", "2.7.7"] },
+        default: "2",
+        prompt: { message: "Composer" },
+        constraints: [{ when: '{{ eq(options.php, "8.5") }}', exclude: ["2", "2.7.7"] }],
+      },
+    },
+    reason: "option-descriptor",
+    path: ["options", "composer", "constraints", 0, "exclude"],
+  },
+])("option constraint compile check: $label", ({ options, reason, path }) => {
+  const result = compileRecipeSource({ ...base, options }, context);
+  expect(Result.isFailure(result)).toBe(true);
+  if (Result.isFailure(result)) {
+    expect(result.failure.issues).toContainEqual(expect.objectContaining({ reason, path }));
+  }
+});
+
+test("rejects constraints on secret and drop option declarations during decode", () => {
+  expect(() =>
+    Schema.decodeUnknownSync(RecipeSource)({
+      ...base,
+      options: {
+        token: {
+          type: { kind: "secret" },
+          disposition: { kind: "secret-store", field: "services.app.environment.TOKEN" },
+          constraints: [{ when: "{{ true }}", exclude: ["x"] }],
+        },
+      },
+    }),
+  ).toThrow();
+  expect(() =>
+    Schema.decodeUnknownSync(RecipeSource)({
+      ...base,
+      options: {
+        php: {
+          drop: true,
+          constraints: [{ when: "{{ true }}", exclude: ["8.4"] }],
+        },
+      },
+    }),
+  ).toThrow();
 });

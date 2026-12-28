@@ -15,6 +15,7 @@ const prepare = (servicePlan: PreFinalizationServicePlan) =>
 test("addStorage retains each-writer ownership at the canonical volume target", async () => {
   const service = await Effect.runPromise(
     composeService({
+      appName: "myapp",
       base: {
         name: ServiceName.make("web"),
         type: "custom",

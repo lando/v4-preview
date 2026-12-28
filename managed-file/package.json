@@ -27,6 +27,7 @@
     "./marker": "./src/marker.ts",
     "./codecs": "./src/codecs.ts",
     "./json-additions": "./src/json-additions.ts",
+    "./staged-create": "./src/staged-create.ts",
     "./testing": "./src/testing.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

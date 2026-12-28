@@ -53,12 +53,7 @@ type AuthorityCase = {
 
 const resolveService = (serviceType: ServiceType, service: ServiceConfig): ServiceTypeResolution =>
   Effect.runSync(
-    serviceType.resolve({
-      name: "web",
-      service,
-      appRoot: APP_ROOT,
-      metadata: METADATA,
-    }),
+    serviceType.resolve({ appName: "myapp", name: "web", service, appRoot: APP_ROOT, metadata: METADATA }),
   );
 
 const applyFeature = (
@@ -103,7 +98,7 @@ const cases: readonly AuthorityCase[] = [
     id: "mongodb config+command authority",
     serviceType: mongodbServiceType,
     feature: mongodbServiceFeature,
-    service: { type: "mongodb", config: { server: "config/mongod.conf" }, command: [...CUSTOM_COMMAND] },
+    service: { type: "mongodb", configFiles: { server: "config/mongod.conf" }, command: [...CUSTOM_COMMAND] },
     authority: launcherAuthority(MONGODB_LISTENER, 27017),
   },
   {
@@ -112,7 +107,7 @@ const cases: readonly AuthorityCase[] = [
     feature: mongodbServiceFeature,
     service: {
       type: "mongodb",
-      config: { server: "config/mongod.conf" },
+      configFiles: { server: "config/mongod.conf" },
       entrypoint: [...CUSTOM_ENTRYPOINT],
     },
     authority: launcherAuthority(MONGODB_LISTENER, 27017),

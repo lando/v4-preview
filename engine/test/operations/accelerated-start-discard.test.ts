@@ -38,6 +38,7 @@ test.each([false, true])(
       expect(Exit.isSuccess(result)).toBe(true);
       expect(harness.calls).toEqual([
         "quiesce-retained",
+        "prepare",
         "drain",
         "dispose",
         "dispose-targets",

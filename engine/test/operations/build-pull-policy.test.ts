@@ -48,7 +48,9 @@ test.each([{ services: undefined }, { services: [web.name] }])(
       ),
     );
 
-    // Then
-    expect(calls).toEqual([{ refresh: true }]);
+    // Then a whole rebuild asks again after the stop, and the orchestrator reuses the first build.
+    expect(calls).toEqual(
+      services === undefined ? [{ refresh: true }, { refresh: true }] : [{ refresh: true }],
+    );
   },
 );

@@ -30,6 +30,7 @@ export const selectCi = (input: {
       reason: "broad event",
       providerChanges: false,
       arm64PlanningChanges: false,
+      windowsAppChanges: false,
       mergeQueue: false,
     };
   const mergeQueue = input.event === "merge_group";
@@ -40,6 +41,7 @@ export const selectCi = (input: {
       reason,
       providerChanges: true,
       arm64PlanningChanges: true,
+      windowsAppChanges: true,
     }),
     mergeQueue,
   });
@@ -86,6 +88,6 @@ if (import.meta.main) {
   if (env.GITHUB_OUTPUT)
     await appendFile(
       env.GITHUB_OUTPUT,
-      `profile=${selection.profile}\nbroad=${selection.broad}\nreason=${selection.reason}\nprovider_changes=${selection.providerChanges}\nmerge_queue=${selection.mergeQueue}\narm64_planning_changes=${selection.arm64PlanningChanges}\n`,
+      `profile=${selection.profile}\nbroad=${selection.broad}\nreason=${selection.reason}\nprovider_changes=${selection.providerChanges}\nmerge_queue=${selection.mergeQueue}\narm64_planning_changes=${selection.arm64PlanningChanges}\nwindows_app_changes=${selection.windowsAppChanges}\n`,
     );
 }

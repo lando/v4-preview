@@ -53,13 +53,13 @@ describe("astro decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "node:{{ recipe.node }}",
           port: 4321,
           environment: { ASTRO_TELEMETRY_DISABLED: "1" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
       tooling: {
@@ -88,7 +88,7 @@ describe("astro decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

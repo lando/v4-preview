@@ -147,7 +147,7 @@ const runInTerminal = async (fixture: Awaited<ReturnType<typeof makeFixture>>, a
 
 test.skipIf(process.platform === "win32").each([
   { renderer: "the default", config: "", notice: true },
-  { renderer: "a config-selected json", config: "renderer: json\n", notice: false },
+  { renderer: "a config-selected json", config: "defaultRenderer: json\n", notice: false },
 ])(
   "a slow rebuild on a terminal with $renderer renderer prints the notice only for humans",
   async ({ config, notice }) => {

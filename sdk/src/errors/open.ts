@@ -7,9 +7,9 @@ import { Effect, Schema } from "effect";
  */
 
 /**
- * Raised when `app:open` cannot resolve any openable URL for the app: no proxy
+ * Raised when `app:open` cannot resolve any openable URL for the app: no
  * routes and no HTTP endpoints. Lists the services `app:info` knows about and
- * points remediation at `proxy:` config.
+ * points remediation at `services.<name>.routes`.
  */
 export class OpenTargetUnresolvedError extends Schema.TaggedError<OpenTargetUnresolvedError>()(
   "OpenTargetUnresolvedError",

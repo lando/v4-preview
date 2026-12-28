@@ -4,19 +4,27 @@ const php = { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] }
 const webroot = { kind: "string", pattern: "^[A-Za-z0-9._/-]+$" } as const;
 const wordpress = {
   optionTypes: { php, redis: { kind: "boolean" } },
-  defaults: { php: "8.4", redis: false },
+  defaults: { php: "8.5", redis: false },
 } as const;
+const mysqlFamily = [
+  "mariadb:11.4",
+  "mariadb:11.8",
+  "mariadb:10.11",
+  "mysql:8.0",
+  "mysql:8.4",
+  "mysql:9.7",
+] as const;
 const lamp = {
   optionTypes: {
     php,
     webroot,
     database: {
       kind: "enum",
-      values: ["mariadb:11.4", "mariadb:11.8", "mariadb:10.11", "mysql:8.0", "mysql:8.4", "mysql:9.7"],
+      values: mysqlFamily,
     },
     composer: { kind: "enum", values: ["2", "2.7.7", false] },
   },
-  defaults: { php: "8.4", webroot: ".", database: "mariadb:11.4", composer: "2" },
+  defaults: { php: "8.5", webroot: ".", database: "mariadb:11.4", composer: "2" },
 } as const;
 const drupal = {
   optionTypes: {
@@ -24,11 +32,14 @@ const drupal = {
     webroot,
     drupal: { kind: "enum", values: ["11", "12"] },
     webserver: { kind: "enum", values: ["apache", "nginx"] },
-    database: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
+    database: {
+      kind: "enum",
+      values: [...mysqlFamily, "postgres:18", "postgres:19", "postgres:17", "postgres:16"],
+    },
     composer: { kind: "enum", values: ["2", "2.7.7"] },
   },
   defaults: {
-    php: "8.4",
+    php: "8.5",
     composer: "2",
     webroot: "web",
     drupal: "11",

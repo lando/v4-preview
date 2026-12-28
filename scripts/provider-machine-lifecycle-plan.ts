@@ -3,7 +3,7 @@ import type { ProviderAcceptanceCellPlan, ProviderAcceptanceCheckPlan } from "./
 export const COMPOSE_KNOBS_TRANSPORT_CHECK = {
   id: "compose-knobs-transport",
   label: "Compose knob request serialization through platform IPC transport",
-  command: ["bun", "test", "./plugins/provider-lando/test/compose-knobs-transport.test.ts"],
+  command: ["bun", "test", "./container-runtime/test/compose-knobs-transport.test.ts"],
 } as const satisfies ProviderAcceptanceCheckPlan;
 
 const bunTest = (testNamePattern: string): readonly string[] => [
@@ -45,7 +45,8 @@ export const MACHINE_LIFECYCLE_ACCEPTANCE_CELLS = [
   {
     id: "lando-machine-macos",
     engine: "Lando managed Podman machine on macOS",
-    runsOn: "macos-15",
+    platform: "darwin",
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_LANDO_MACHINE_MACOS",
     provider: "lando",
     releaseBlocking: false,
     installPodman6: false,
@@ -58,7 +59,9 @@ export const MACHINE_LIFECYCLE_ACCEPTANCE_CELLS = [
   {
     id: "lando-machine-windows",
     engine: "Lando managed Podman machine on Windows",
-    runsOn: "windows-2022",
+    platform: "win32",
+    runsOn: "windows-2025",
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_LANDO_MACHINE_WINDOWS",
     provider: "lando",
     releaseBlocking: false,
     installPodman6: false,
@@ -71,7 +74,8 @@ export const MACHINE_LIFECYCLE_ACCEPTANCE_CELLS = [
   {
     id: "podman-machine-macos",
     engine: "System Podman machine on macOS",
-    runsOn: "macos-15",
+    platform: "darwin",
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_PODMAN_MACHINE_MACOS",
     provider: "podman",
     releaseBlocking: false,
     installPodman6: false,
@@ -84,7 +88,9 @@ export const MACHINE_LIFECYCLE_ACCEPTANCE_CELLS = [
   {
     id: "podman-machine-windows",
     engine: "System Podman machine on Windows",
-    runsOn: "windows-2022",
+    platform: "win32",
+    runsOn: "windows-2025",
+    runnerVariable: "PROVIDER_MATRIX_RUNNER_PODMAN_MACHINE_WINDOWS",
     provider: "podman",
     releaseBlocking: false,
     installPodman6: false,

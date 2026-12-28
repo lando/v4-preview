@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { WorkflowPerformanceCommand } from "../../../scripts/workflow-performance-command.ts";
 import { buildWorkflowPerformancePlan } from "../../../scripts/workflow-performance-plan.ts";
 import { runWorkflowPerformanceSample } from "../../../scripts/workflow-performance-sample.ts";
+import { removeRetainedStores } from "./workflow-performance-retained-stores.ts";
 
 test("restores Lando dispatch when the performance runner uses embedded Bun", async () => {
   // Given the environment inherited from meta:bun.
@@ -40,6 +41,7 @@ test("restores Lando dispatch when the performance runner uses embedded Bun", as
     else process.env.BUN_BE_BUN = priorBun;
     if (priorReentry === undefined) Reflect.deleteProperty(process.env, "LANDO_DISALLOW_BUN_BE_BUN_REENTRY");
     else process.env.LANDO_DISALLOW_BUN_BE_BUN_REENTRY = priorReentry;
+    await removeRetainedStores(commands);
     await rm(rootDir, { recursive: true, force: true });
   }
 });

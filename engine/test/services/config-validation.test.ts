@@ -258,7 +258,7 @@ test("authoring validation refuses a global policy that remaps or disables a res
   ] as const;
   const commandAliases = {
     custom: { up: "app:start", scratch: "meta:version", start: "meta:version" },
-    disabled: ["version", "init", "destroy"],
+    excludes: ["version", "init", "destroy"],
   };
   const stack = [{ layer: "config-file", file: "/config.yml", tree: { commandAliases } }] as const;
   // When
@@ -269,8 +269,8 @@ test("authoring validation refuses a global policy that remaps or disables a res
   expect(authored.failure.issues?.map((issue) => issue.path)).toEqual([
     ["commandAliases", "custom", "scratch"],
     ["commandAliases", "custom", "start"],
-    ["commandAliases", "disabled", 1],
-    ["commandAliases", "disabled", 2],
+    ["commandAliases", "excludes", 1],
+    ["commandAliases", "excludes", 2],
   ]);
 });
 

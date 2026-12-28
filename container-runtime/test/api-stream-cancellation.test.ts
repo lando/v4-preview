@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect";
-import {
-  makeHttpDockerApiClient,
-  makeNamedPipeDockerApiClient,
-  makeUnixDockerApiClient,
-} from "../src/docker/api-client.ts";
+import { makeHttpDockerApiClient, makeSocketDockerApiClient } from "../src/docker/api-client.ts";
 import { makePodmanApiClient } from "../src/podman/api-client.ts";
 import { connectSocket, socketHttpConnection } from "../src/transport.ts";
 
@@ -63,11 +59,11 @@ test.each(cases)(
         case "podman":
           return makePodmanApiClient(endpoint, ctx);
         case "docker-unix":
-          return makeUnixDockerApiClient(endpoint, ctx);
+          return makeSocketDockerApiClient(endpoint, ctx);
         case "docker-http":
           return makeHttpDockerApiClient(`http://127.0.0.1:${address.port}`, { kind: "plain" }, ctx);
         case "docker-npipe":
-          return makeNamedPipeDockerApiClient("\\\\.\\pipe\\test", ctx, undefined, async () => {
+          return makeSocketDockerApiClient("\\\\.\\pipe\\test", ctx, undefined, async () => {
             const socket = createConnection({ path: endpoint });
             await connectSocket(socket);
             return socketHttpConnection(socket);

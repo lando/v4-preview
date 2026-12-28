@@ -275,7 +275,7 @@ const main = async (): Promise<void> => {
     plugin: descriptor.pluginName,
     hidden: descriptor.hidden === true,
     aliases: commandDescriptorAliases(descriptor),
-    flags: descriptor.flags,
+    flags: pluginFlagDefinitions(descriptor),
     args: descriptor.args,
   }));
   await Bun.write(OUTPUT, renderPage(plugins));

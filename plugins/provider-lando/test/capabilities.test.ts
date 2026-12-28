@@ -220,7 +220,6 @@ describe("provider-lando capabilities", () => {
       mvpProviderCapabilities("linux").bindMountPerformance,
     );
     expect(runtimeProvider.capabilities.sharedCrossAppNetwork).toBe(true);
-    expect(runtimeProvider.capabilities.copyMounts).toBe(false);
     expect(Object.keys(runtimeProvider.capabilities).sort()).toEqual(EXPECTED_CAPABILITY_FIELDS);
   });
 

@@ -41,7 +41,7 @@ describe("provider-lando artifact download failures", () => {
         "Couldn't download nftables_1.1.3-1_amd64.deb from https://deb.debian.org: the connection was reset (ECONNRESET). Gave up after 3 attempts.",
       urlOrigin: "https://deb.debian.org",
       attempts: 3,
-      remediation: "Check the network, VPN, or proxy (HTTPS_PROXY or network.proxy).",
+      remediation: "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
     });
     // When
     const failure = await failureOf(makePluginArtifactDownload(failingDownloader(reset))(nftDeb));

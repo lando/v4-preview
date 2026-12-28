@@ -27,6 +27,16 @@ const parse = async (body: readonly string[], newline = "\n") => {
   }
 };
 
+test("reports an unknown front-matter key without the Landofile's advice for that key", async () => {
+  // When
+  const { result } = await parse(["version: 2"]);
+  // Then
+  const error = Result.getOrThrow(Result.flip(result));
+  expect(error).toBeInstanceOf(BunShellScriptFrontMatterError);
+  expect(error).toMatchObject({ issues: [{ path: ["version"], kind: "unexpected" }] });
+  expect(JSON.stringify(error)).not.toContain("Compose");
+});
+
 test("discovers nested declared inputs with standard YAML scalar semantics", async () => {
   // Given
   const body = [
@@ -94,7 +104,7 @@ test.each([
 
 test("attributes YAML parse errors to the physical script line", async () => {
   // Given / When
-  const { path, result } = await parse(["description: valid", "flags: {invalid: true}"]);
+  const { path, result } = await parse(["description: valid", "flags: {invalid: true"]);
   // Then
   expect(Result.isFailure(result)).toBe(true);
   if (Result.isFailure(result)) {

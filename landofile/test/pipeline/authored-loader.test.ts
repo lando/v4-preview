@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LandofileShape, ServiceName } from "@lando/sdk/schema";
 import { Effect, References, Schema, Tracer } from "effect";
+import { lintLandofile } from "../../src/lint.ts";
 import { composeLandofileRootLayers, loadLandofileLayers } from "../../src/service.ts";
 import * as validation from "../../src/validation.ts";
 import { provenanceIn } from "../provenance-support.ts";
@@ -70,36 +71,31 @@ test("TypeScript Landofiles accept tooling shorthands", async () => {
   );
 });
 
-test.each(["includes", "toolingIncludes"])(
-  "a higher layer drops deferred vars when replacing a scalar task from %s",
-  async (form) => {
-    // Given
-    const include =
-      form === "includes"
-        ? 'includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n    vars:\n      NAME: "{{ app.name }}"\n'
-        : 'toolingIncludes:\n  ns:\n    file: ./tasks.yml\n    vars:\n      NAME: "{{ app.name }}"\n';
-    await withApp(
-      {
-        ".lando.yml": `name: forms\n${include}`,
-        "tasks.yml": 'tooling:\n  task: "echo {{ app.name }}"\n',
-        ".lando.local.yml": "tooling:\n  ns:task:\n    cmd: echo local\n    service: :host\n",
-      },
-      async (root) => {
-        // When
-        const result = await Effect.runPromise(load(root));
-        // Then
-        expect(result.document.tooling?.["ns:task"]).toEqual({ cmd: "echo local", service: ":host" });
-        expect(result.pendingSites).toEqual([]);
-      },
-    );
-  },
-);
+test("a higher layer drops deferred vars when replacing a scalar included task", async () => {
+  // Given
+  const include =
+    'includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: ns\n    vars:\n      NAME: "{{ app.name }}"\n';
+  await withApp(
+    {
+      ".lando.yml": `name: forms\n${include}`,
+      "tasks.yml": 'tooling:\n  task: "echo {{ app.name }}"\n',
+      ".lando.local.yml": "tooling:\n  ns:task:\n    cmd: echo local\n    service: :host\n",
+    },
+    async (root) => {
+      // When
+      const result = await Effect.runPromise(load(root));
+      // Then
+      expect(result.document.tooling?.["ns:task"]).toEqual({ cmd: "echo local", service: ":host" });
+      expect(result.pendingSites).toEqual([]);
+    },
+  );
+});
 
 test.each([
-  ["environment", { KEEP: "lower" }, ["WIN=upper"], { WIN: "upper" }],
-  ["environment", ["KEEP=lower"], { WIN: "upper" }, { WIN: "upper" }],
-  ["labels", { KEEP: "lower" }, ["WIN=upper"], { WIN: "upper" }],
-  ["labels", ["KEEP=lower"], { WIN: "upper" }, { WIN: "upper" }],
+  ["environment", { KEEP: "lower" }, ["WIN=upper"], { KEEP: "lower", WIN: "upper" }],
+  ["environment", ["KEEP=lower"], { WIN: "upper" }, { KEEP: "lower", WIN: "upper" }],
+  ["labels", { KEEP: "lower" }, ["WIN=upper"], { KEEP: "lower", WIN: "upper" }],
+  ["labels", ["KEEP=lower"], { WIN: "upper" }, { KEEP: "lower", WIN: "upper" }],
   ["appMount", { target: "/old", excludes: ["vendor"] }, "/new", { target: "/new" }],
   ["appMount", "/old", { target: "/new", excludes: ["vendor"] }, { target: "/new", excludes: ["vendor"] }],
   ["build", { context: "old", args: { OLD: "old" } }, "new", { context: "new" }],
@@ -264,6 +260,73 @@ test("authored composition remains available when final validation fails", async
       // Then
       expect(result.sources).toHaveLength(2);
       expect(result.merged.value).toMatchObject({ services: { web: { init: "wrong", image: "nginx" } } });
+    },
+  );
+});
+
+test("raw assignment lists keep duplicates while pending values point to their winning entries", async () => {
+  const base = ["A=first", "A={{ app.name }}", "B={{ app.name }}"];
+  const local = ["B=middle", "B=again", "B={{ app.root }}"];
+  await withApp(
+    {
+      ".lando.yml": `name: origins\nservices:\n  web:\n    image: alpine\n    labels: [tier=app]\n    environment: ${JSON.stringify(base)}\n`,
+      ".lando.local.yml": `services:\n  web:\n    environment: ${JSON.stringify(local)}\n`,
+    },
+    async (root) => {
+      const { rootDocuments, merged } = await Effect.runPromise(
+        composeLandofileRootLayers(root, inputs(root)),
+      );
+      expect(rootDocuments.map(({ document }) => document)).toMatchObject([
+        { services: { web: { environment: base } } },
+        { services: { web: { environment: local } } },
+      ]);
+      expect(merged.value).toMatchObject({
+        services: {
+          web: { labels: ["tier=app"], environment: { A: "{{ app.name }}", B: "{{ app.root }}" } },
+        },
+      });
+      const { pendingSites } = await Effect.runPromise(load(root));
+      expect(pendingSites).toHaveLength(2);
+      for (const [key, file, index] of [
+        ["A", ".lando.yml", 1],
+        ["B", ".lando.local.yml", 2],
+      ] as const) {
+        expect(pendingSites.find((site) => site.path.at(-1) === key)).toMatchObject({
+          path: ["services", "web", "environment", key],
+          source: { file: join(root, file), path: ["services", "web", "environment", index] },
+        });
+      }
+    },
+  );
+});
+
+test("a shadowed malformed assignment stays inspectable and lint reports its original index", async () => {
+  await withApp(
+    {
+      ".lando.yml": "name: forms\nservices:\n  web:\n    image: alpine\n    environment: [B=1, BARE]\n",
+      ".lando.local.yml": 'services:\n  web:\n    environment: { B: "2" }\n',
+    },
+    async (root) => {
+      const { rootDocuments, merged } = await Effect.runPromise(
+        composeLandofileRootLayers(root, inputs(root)),
+      );
+      expect(rootDocuments[0]?.document).toMatchObject({
+        services: { web: { environment: ["B=1", "BARE"] } },
+      });
+      expect(merged.value).toMatchObject({ services: { web: { environment: { B: "2" } } } });
+      const { document } = await Effect.runPromise(load(root));
+      expect(document.services?.[ServiceName.make("web")]?.environment).toEqual({ B: "2" });
+      const result = await Effect.runPromise(lintLandofile({ cwd: root }, inputs(root)));
+      const path = ["services", "web", "environment", 1];
+      expect(result.violations).toContainEqual(
+        expect.objectContaining({
+          reason: "environment.bare-entry",
+          path,
+          line: 5,
+          column: 24,
+          source: { file: join(root, ".lando.yml"), layer: "canonical", path },
+        }),
+      );
     },
   );
 });

@@ -71,7 +71,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
       provider: providerId,
       services: {},
     });
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "podman" });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "podman" });
     const load = Effect.succeed(config);
     const unsupported = (name: string) =>
       Effect.fail(
@@ -153,7 +153,10 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
       ),
       Layer.succeed(
         ContainerHelperAssets,
-        ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+        ContainerHelperAssets.of({
+          locate: () => Effect.die("unused helper"),
+          resolve: () => Effect.die("unused helper"),
+        }),
       ),
       Layer.succeed(ManagedFileService, managedFileStub),
       Layer.succeed(PathsService, pathsStub),

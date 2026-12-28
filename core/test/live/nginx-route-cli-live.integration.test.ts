@@ -121,7 +121,6 @@ describe.serial("compiled CLI stock nginx", () => {
           join(root, ".lando.yml"),
           [
             `name: ${name}`,
-            "runtime: 4",
             `provider: ${provider}`,
             ...(docker ? ["router:", "  enabled: false"] : []),
             "primary: web",

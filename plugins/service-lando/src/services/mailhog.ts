@@ -61,7 +61,7 @@ export const mailhogServiceType: ServiceType = {
           kind: "service-type",
           id: "mailhog",
           notice: MAILHOG_DEPRECATION_NOTICE,
-          ...(input.appName === undefined ? {} : { app: input.appName }),
+          app: input.appName,
           timestamp: DateTime.nowUnsafe(),
         })
         .pipe(Effect.catch(() => Effect.void));

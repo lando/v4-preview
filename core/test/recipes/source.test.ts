@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   NotImplementedError,
   RecipeManifestNotFoundError,
+  RecipeManifestParseError,
   RecipeManifestValidationError,
 } from "@lando/sdk/errors";
 import { Cause, Effect, Exit } from "effect";
@@ -182,6 +183,20 @@ version: 0.0.1
       }
     });
   });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0).each(["recipe.yml", "recipe.ts"])(
+    "a local %s that exists but can't be read fails with RecipeManifestParseError",
+    async (file) => {
+      await withTempCwd(async (dir) => {
+        const manifest = join(dir, "locked", file);
+        await Bun.write(manifest, "id: locked\n");
+        await chmod(manifest, 0o000);
+        const failure = expectFailure(await runResolve("./locked", dir));
+        expect(failure).toBeInstanceOf(RecipeManifestParseError);
+        expect(failure).toMatchObject({ source: manifest, cause: { code: "EACCES" } });
+      });
+    },
+  );
 });
 
 describe("resolveRecipeRef — deferred remote sources", () => {

@@ -527,11 +527,11 @@ describe("mcpFlagsFromParsed", () => {
 });
 
 describe("mcpRegistryFromBuiltIns", () => {
-  test("doctor neither advertises nor validates its CLI-only template-runs selector", () => {
+  test("doctor neither advertises nor validates its CLI-only template-consents selector", () => {
     const doctor = fullRegistry().commandEntries.find(({ spec }) => spec.id === "meta:doctor")?.spec;
     if (doctor === undefined) throw new Error("missing MCP doctor");
-    expect(JSON.stringify(deriveToolInputSchema(doctor))).not.toContain("template-runs");
-    expect(() => validateToolInput(doctor, { flags: { section: ["template-runs"] } })).toThrow(
+    expect(JSON.stringify(deriveToolInputSchema(doctor))).not.toContain("template-consents");
+    expect(() => validateToolInput(doctor, { flags: { section: ["template-consents"] } })).toThrow(
       McpToolInputError,
     );
     expect(validateToolInput(doctor, { flags: { section: ["network-trust"] } }).flags).toEqual({

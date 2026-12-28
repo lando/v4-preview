@@ -1,4 +1,5 @@
-import { Context, Effect } from "effect";
+import { CurrentEngineDiagnosis, makeEngineDiagnosis } from "@lando/container-runtime/engine-liveness";
+import { Context, Duration, Effect } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { interruptOnAbort } from "../interrupt-on-abort";
 import type { DoctorOptions, DoctorSectionResult } from "./doctor";
@@ -125,15 +126,17 @@ export const collectDoctorReport = Effect.fn("Doctor.collectReport")(
 
 const collectWithTree = Effect.fnUntraced(function* (input: CollectDoctorReportInput) {
   const options = input.options;
-  const sourceEnv = { ...(options.env ?? (yield* CliInvocation).env) };
-  const { redact } = yield* resolveSecretsRedactor({ sourceEnv }).pipe(
+  const hostEnv = { ...(options.env ?? (yield* CliInvocation).env) };
+  const { redact } = yield* resolveSecretsRedactor({ hostEnv }).pipe(
     Effect.provide(input.contexts.runtime ?? input.contexts.config ?? Context.empty()),
   );
-  const budgetMs = doctorSectionBudgetMs(sourceEnv);
+  const budgetMs = doctorSectionBudgetMs(hostEnv);
+  // Half a section, so the provider section can still report an engine that never answers.
+  const diagnosis = makeEngineDiagnosis(Duration.millis(Math.min(5_000, budgetMs / 2)));
   const initial = input.initialChecks ?? [];
   const checks: DoctorSectionFinding[] = [...initial];
   const skipped: DoctorSkip[] = [];
-  const table = input.table ?? doctorSections({ options, sourceEnv, budgetMs, redact });
+  const table = input.table ?? doctorSections({ options, hostEnv, budgetMs, redact });
   const enabled = selectedDoctorSections(table, options);
   // Bootstrap's global-config finding gets the first row, so a config problem is visible live.
   const configChecks = initial.filter((check) => check.section === "global-config");
@@ -153,7 +156,9 @@ const collectWithTree = Effect.fnUntraced(function* (input: CollectDoctorReportI
     let provider: DoctorProvider | undefined;
     for (const spec of enabled) {
       yield* tree.startTask(spec.id);
-      const output = yield* collectSection(spec, input.contexts, { budgetMs, redact });
+      const output = yield* collectSection(spec, input.contexts, { budgetMs, redact }).pipe(
+        Effect.provideService(CurrentEngineDiagnosis, diagnosis),
+      );
       if (spec.id === "provider") provider = output.provider;
       checks.push(...output.checks);
       skipped.push(...output.skipped);

@@ -5,12 +5,13 @@ import { landofileSyntax } from "@lando/engine/config-write/verbs";
 import { writeValidationErrorFromIssues } from "@lando/engine/config-write/write-core";
 import { type GlobalMutationServices, withGlobalMutation } from "@lando/engine/global-app/placement";
 import { readGlobalResolution, resolveEffectiveGlobalServices } from "@lando/engine/global-app/resolution";
+import { loadPastOlderGlobalDist } from "@lando/engine/global-app/service";
 import { hostProviderId } from "@lando/engine/providers/host-provider";
 import { loadLandofileLayers, validateLandofileReplacement } from "@lando/engine/services/landofile-live";
 import { detectTemplateDirective } from "@lando/landofile/template-render";
 import { configEditRecoveryDir } from "@lando/paths";
 import { ConfigError, type GlobalAppError, NotImplementedError } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { AbsolutePath, validationIssue } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 
@@ -52,17 +53,21 @@ export const compileGlobalConfigDocument = Effect.fnUntraced(function* (filePath
     provider: yield* hostProviderId,
     excludedServices: resolution.directlyExcludedIds,
   };
-  const compiled =
-    edited !== undefined
-      ? yield* validateLandofileReplacement(
-          { appRoot: root, targetFile: filePath, content: edited },
-          overrides,
-        )
-      : yield* loadLandofileLayers(root, filePath, overrides).pipe(
-          Effect.catchTag("LandofileValidationError", (error) =>
-            Effect.fail(writeValidationErrorFromIssues({ file: error.file, issues: error.issues })),
+  const compiled = yield* loadPastOlderGlobalDist(
+    AbsolutePath.make(join(root, ".lando.dist.yml")),
+    resolution.composableServices,
+    (generatedLayer) =>
+      edited !== undefined
+        ? validateLandofileReplacement(
+            { appRoot: root, targetFile: filePath, content: edited },
+            { ...overrides, generatedLayer },
+          )
+        : loadLandofileLayers(root, filePath, { ...overrides, generatedLayer }).pipe(
+            Effect.catchTag("LandofileValidationError", (error) =>
+              Effect.fail(writeValidationErrorFromIssues({ file: error.file, issues: error.issues })),
+            ),
           ),
-        );
+  );
   const effective = resolveEffectiveGlobalServices(
     resolution,
     compiled.document.services ?? {},

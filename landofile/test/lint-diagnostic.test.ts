@@ -28,7 +28,7 @@ const lint = () =>
 test("reports a tooling fragment expression failure without a diagnostic document", async () => {
   await writeFile(
     join(root, ".lando.yml"),
-    "name: demo\ntoolingIncludes:\n  tools:\n    file: ./tools.yml\n",
+    "name: demo\nincludes:\n  - source: ./tools.yml\n    kind: tooling\n    namespace: tools\n",
   );
   await writeFile(join(root, "tools.yml"), 'tooling:\n  check:\n    cmd: "{{ env.UNSET }}"\n');
 
@@ -91,7 +91,10 @@ test("does not block the winning value when a higher layer shadows the failed or
 test.each([
   ["missing include", "includes: [./missing.yml]\n"],
   ["failed include condition", 'includes:\n  - file: ./missing.yml\n    when: "{{ env.UNSET }}"\n'],
-  ["missing tooling fragment", "toolingIncludes:\n  tools:\n    file: ./missing.yml\n"],
+  [
+    "missing tooling fragment",
+    "includes:\n  - source: ./missing.yml\n    kind: tooling\n    namespace: tools\n",
+  ],
   ["strict decode refusal", 'networks:\n  shared:\n    name: shared\n    external: "{{ env.UNSET }}"\n'],
 ])("withholds the diagnostic document for a %s", async (_case, suffix) => {
   await writeFile(join(root, ".lando.yml"), `name: demo\n${suffix}`);

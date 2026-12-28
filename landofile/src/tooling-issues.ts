@@ -47,7 +47,8 @@ const rules = {
   },
   "reserved-env": {
     message: "Tooling env must not override reserved runtime keys.",
-    suggestion: "Remove the LANDO or LANDO_* environment entry; use a name outside that reserved namespace.",
+    suggestion:
+      "Rename the environment entry. Of the names that start with LANDO, a task may set only LANDO_EVENT_*.",
   },
   "wrapper-inputs": {
     message: "Wrapper tasks must not declare flags or args",

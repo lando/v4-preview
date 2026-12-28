@@ -107,7 +107,7 @@ const run = async (
 };
 
 const everyEvent = Object.fromEntries(
-  AppLifecycleEventName.literals.map((event) => [event, [{ command: "app:info" }]]),
+  AppLifecycleEventName.literals.map((event) => [event, [{ lando: "app:info" }]]),
 );
 
 test("every declared lifecycle command has an operation here", () => {
@@ -140,7 +140,7 @@ for (const [command, operation] of [
 
 test("a command that would start its own event again is refused before it changes anything", async () => {
   // Given a step that would stop the app that is starting
-  const { result, reached, changes } = await run("app:start", { "pre-start": [{ command: "app:restart" }] });
+  const { result, reached, changes } = await run("app:start", { "pre-start": [{ lando: "app:restart" }] });
   // Then
   expect(result).toMatchObject({
     _tag: "Failure",
@@ -157,7 +157,7 @@ test("a command that would start its own event again is refused before it change
 
 test("a refused post-start step warns and leaves the started app alone", async () => {
   const { result, reached, changes, events } = await run("app:start", {
-    "post-start": [{ command: "app:rebuild", flags: { yes: true } }],
+    "post-start": [{ lando: "app:rebuild", flags: { yes: true } }],
   });
   expect(result._tag).toBe("Success");
   expect(reached).toEqual([]);
@@ -175,7 +175,7 @@ for (const [outer, event, command, flags] of [
   ["app:rebuild", "pre-rebuild", "app:restart", {}],
 ] as const)
   test(`${command} ${JSON.stringify(flags)} in ${event} still runs`, async () => {
-    const { result, reached } = await run(outer, { [event]: [{ command, flags }] });
+    const { result, reached } = await run(outer, { [event]: [{ lando: command, flags }] });
     expect(result._tag).toBe("Success");
     expect(reached).toEqual([event]);
   });

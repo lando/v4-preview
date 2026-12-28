@@ -448,7 +448,7 @@ describe("meta:uninstall", () => {
           teardownRuntimeService: async (rootPath: string) => {
             teardownRoots.push(rootPath);
             order.push("teardown");
-            return { terminated: true, pid: 1234 };
+            return { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] };
           },
           remove: async (path: string) => {
             order.push(`remove:${path}`);
@@ -487,7 +487,7 @@ describe("meta:uninstall", () => {
           exists: (path: string) => path === runtimeDir && runtimeDirExists,
           teardownRuntimeService: async (rootPath: string) => {
             teardownRoots.push(rootPath);
-            return { terminated: true, pid: 1234 };
+            return { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] };
           },
           remove: async (path: string) => {
             if (path === runtimeDir) runtimeDirExists = false;
@@ -524,7 +524,7 @@ describe("meta:uninstall", () => {
           exists: () => false,
           teardownRuntimeService: async () => {
             order.push("teardown");
-            return { terminated: false };
+            return { stopped: [], notStopped: [] };
           },
           remove: async (path: string) => {
             order.push(`remove:${path}`);

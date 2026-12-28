@@ -83,6 +83,7 @@ describe("Mailpit selected PHP senders", () => {
     const result = await Effect.runPromise(
       Effect.result(
         mailpitServiceType.resolve({
+          appName: "myapp",
           name,
           service,
           appRoot: "/srv/mail-demo",
@@ -102,6 +103,7 @@ describe("Mailpit selected PHP senders", () => {
     // When
     const result = await Effect.runPromise(
       mailpitServiceType.resolve({
+        appName: "myapp",
         name: "mail",
         service,
         appRoot: "/srv/mail-demo",

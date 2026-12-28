@@ -86,11 +86,21 @@ test("appFeatureError preserves absolute Landofile issue paths when service is o
   const absolute = new ServiceFeatureError({
     feature: "synthetic.app",
     message: "Bad route",
-    issues: [{ path: ["proxy", "web", 0], message: "Invalid route", suggestion: "Fix proxy.web[0]." }],
-    remediation: "Fix proxy.",
+    issues: [
+      {
+        path: ["services", "web", "routes", 0],
+        message: "Invalid route",
+        suggestion: "Fix services.web.routes[0].",
+      },
+    ],
+    remediation: "Fix routes.",
   });
   expect(appFeatureError("/app", absolute).issues).toEqual([
-    { path: ["proxy", "web", 0], message: "Invalid route", suggestion: "Fix proxy.web[0]." },
+    {
+      path: ["services", "web", "routes", 0],
+      message: "Invalid route",
+      suggestion: "Fix services.web.routes[0].",
+    },
   ]);
 
   const alreadyQualified = new ServiceFeatureError({

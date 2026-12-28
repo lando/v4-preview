@@ -178,7 +178,6 @@
     "test/scenarios/generated/guides/xdebug-phpstorm/extension-loads-on-php-8-6.test.ts": 123306,
     "test/scenarios/generated/guides/xdebug-phpstorm/second-service-toggle.test.ts": 105110,
     "test/scenarios/generated/guides/xdebug-phpstorm/status-without-extension.test.ts": 10563,
-    "test/scenarios/generated/guides/xhprof-xhgui/profile-and-import.test.ts": 55843,
     "test/scenarios/generated/guides/your-landofile/typescript-package-exports.test.ts": 366
   }
 }

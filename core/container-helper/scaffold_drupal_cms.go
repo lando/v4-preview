@@ -35,10 +35,7 @@ func runDrupalCmsScaffold(args []string, streams helperIO, crash func(string)) i
 }
 
 func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
-	if err := s.runCommand(
-		s.appRoot,
-		"composer",
-		"create-project",
+	if err := s.createComposerProject(
 		"drupal/cms:^"+drupalCmsMajor,
 		stage,
 		"--no-install",
@@ -93,9 +90,8 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := s.runCommand(s.appRoot, "composer", intent.devArgs(stage, constraint)...); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold could not require the project-local lint tools: %w", err)
 	}
-	if err := s.runCommand(
+	if err := s.composerDownload(
 		s.appRoot,
-		"composer",
 		"--working-dir="+stage,
 		"update",
 		"--no-install",
@@ -108,19 +104,11 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := intent.verifyCmsProjection(stage, "locked", repository); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold rejected the pinned drupal/svg_image security patch: %w", err)
 	}
-	if err := s.runCommand(
-		s.appRoot,
-		"composer",
-		"--working-dir="+stage,
-		"audit",
-		"--locked",
-		"--no-interaction",
-	); err != nil {
-		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
+	if err := s.auditDrupalCms(stage); err != nil {
+		return err
 	}
-	if err := s.runCommand(
+	if err := s.composerDownload(
 		s.appRoot,
-		"composer",
 		"--working-dir="+stage,
 		"install", // The CMS template aliases post-install-cmd to @post-update-cmd.
 		"--no-interaction",
@@ -143,17 +131,21 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := intent.verifyCmsCheckout(s, stage, repository); err != nil {
 		return err
 	}
-	if err := s.runCommand(
-		s.appRoot,
-		"composer",
-		"--working-dir="+stage,
-		"audit",
-		"--locked",
-		"--no-interaction",
-	); err != nil {
-		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
+	if err := s.auditDrupalCms(stage); err != nil {
+		return err
 	}
 	return s.stageDrupalSiteFiles(stage, intent)
+}
+
+func (s *scaffold) auditDrupalCms(stage string) error {
+	err := s.composerDownload(s.appRoot, "--working-dir="+stage, "audit", "--locked", "--no-interaction")
+	if errors.Is(err, errComposerDownloadExhausted) {
+		return fmt.Errorf("Drupal CMS could not reach the security advisory database: %w. Retry lando start when the service is available.", err)
+	}
+	if err != nil {
+		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
+	}
+	return nil
 }
 
 func (i drupalSiteIntent) verifyCmsCheckout(s *scaffold, stage string, repository string) error {

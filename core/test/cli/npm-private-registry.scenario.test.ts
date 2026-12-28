@@ -90,7 +90,7 @@ test.skipIf(process.platform === "win32").each(["bearer", "basic", "password"] a
                 [`npm_config_//127.0.0.1:${server.port}/:username`]: "alice",
                 [`npm_config_//127.0.0.1:${server.port}/:_password`]: Buffer.from(token).toString("base64"),
               }),
-        LANDO_NETWORK_CA_CERTS: JSON.stringify([join(root, "ca.pem")]),
+        LANDO_TLS_CA_CERTS: JSON.stringify([join(root, "ca.pem")]),
         LANDO_USER_CONF_ROOT: join(root, "conf"),
         LANDO_USER_DATA_ROOT: join(root, "data"),
         LANDO_USER_CACHE_ROOT: join(root, "cache"),

@@ -134,8 +134,8 @@ const retireWorkersForRemaining = Effect.fnUntraced(function* (
     ...plan,
     services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => remaining.has(name))),
   };
-  yield* retireUnusedSshAgentWorker(remainingPlan, app);
-  yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true });
+  yield* retireUnusedSshAgentWorker(remainingPlan, app, "stop");
+  yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true }, "stop");
   yield* retireUnusedHostProxyWorker(remainingPlan, app, provider.capabilities, "stop");
 });
 
@@ -239,7 +239,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
       [...selected],
     );
   }
-  yield* quiesceSelectedStopFileSync(fileSync);
+  yield* quiesceSelectedStopFileSync(fileSync, provider, plan);
   yield* retireWorkersForRemaining(plan, ref, remaining, provider);
 
   return withShutdownObservations(

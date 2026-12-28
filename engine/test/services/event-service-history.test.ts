@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { EventService } from "@lando/sdk/services";
-import { Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
+import { EventService, HostEnvironment } from "@lando/sdk/services";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
+import { provideRuntime, runtimeServiceContext } from "../../src/runtime/observability.ts";
 import * as Events from "../../src/services/event-service.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 
 const message = (body: string) => ({
   _tag: "message.info",
@@ -292,4 +294,68 @@ describe("EventService.subscribeWithHistory", () => {
     expect(treeStart?.children).toEqual([{ id: taskStart?.taskId, label: taskStart?.label }]);
     expect(JSON.stringify(history)).not.toContain("acme-secret");
   });
+});
+
+test.each([true, false])(
+  "masks invocation secrets in delivery and history with a redaction service: %p",
+  async (withService) => {
+    const layer = Events.layerWith(2);
+    const secret = "synthetic-deploy-token-37931";
+    const retained = "retained-token-45321";
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* EventService;
+          const subscription = yield* events.subscribeWithHistory();
+          yield* events
+            .publish(message(`deploy ${secret} and ${retained}`))
+            .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: secret }));
+          return {
+            live: yield* Queue.clear(subscription.queue),
+            history: (yield* events.subscribeWithHistory()).history,
+          };
+        }),
+      ).pipe(
+        Effect.provide(withService ? layer.pipe(Layer.provide(RedactionService.layer)) : layer),
+        Effect.provideService(HostExecutionDefaults, {
+          cwd: "/fixture",
+          platform: "linux",
+          env: { DEPLOY_TOKEN: retained },
+        }),
+      ),
+    );
+    const expected = [message("deploy [redacted] and [redacted]")];
+    expect(result).toEqual({ live: expected, history: expected });
+  },
+);
+
+test("recaptured runtime and new caller keep both sets of masking values across delegation", async () => {
+  const original = "original-fixture-35921";
+  const retained = { DEPLOY_TOKEN: "retained-fixture-59314" };
+  const caller = "caller-fixture-15783";
+  const local = "local-fixture-83109";
+  const captured = await Effect.runPromise(
+    provideRuntime(Effect.context<never>(), Context.make(HostEnvironment, retained)).pipe(
+      Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: original }),
+    ),
+  );
+  const history = await Effect.runPromise(
+    Effect.scoped(
+      provideRuntime(
+        Effect.gen(function* () {
+          expect(yield* HostEnvironment).toBe(retained);
+          const events = yield* EventService;
+          yield* events
+            .publish(message([original, retained.DEPLOY_TOKEN, caller, local].join(" ")))
+            .pipe(Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: local }));
+          return (yield* events.subscribeWithHistory()).history;
+        }),
+        runtimeServiceContext(captured),
+      ).pipe(
+        Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: caller }),
+        Effect.provide(Events.layerWith(1)),
+      ),
+    ),
+  );
+  expect(history).toEqual([message("[redacted] [redacted] [redacted] [redacted]")]);
 });

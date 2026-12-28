@@ -4,7 +4,11 @@ import { type AppPlanBase, PortablePath, type VolumeRef } from "@lando/sdk/schem
 import { createRedactor } from "@lando/sdk/secrets";
 import type { RuntimeProviderShape, StateStoreShape } from "@lando/sdk/services";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
-import { readVolumePublication, volumePublication } from "@lando/state-store/volume-publication";
+import {
+  type VolumePublicationOperation,
+  readVolumePublication,
+  volumePublication,
+} from "@lando/state-store/volume-publication";
 import { Effect, Result } from "effect";
 import { boundedDiagnostic } from "./completion-diagnostic.ts";
 import { prepareSnapshotHelper } from "./data-version-records.ts";
@@ -36,6 +40,22 @@ export type InterruptedPublicationRefusal = { readonly kind: "refused" } & (
   | { readonly reason: "volume-moved" }
   | { readonly reason: "lock-not-held" }
 );
+
+/** Names what was cut short; every operation that replaces a volume when nothing recorded which. */
+export const publicationAction = (operation: VolumePublicationOperation | undefined): string => {
+  switch (operation) {
+    case undefined:
+      return "restore, import, or upgrade";
+    case "import":
+    case "upgrade":
+      return operation;
+    case "restore-archive":
+    case "restore-native":
+      return "restore";
+    default:
+      return operation satisfies never;
+  }
+};
 
 /**
  * Why an interrupted publication is still unfinished, as a clause, and what to do about it. Without
@@ -90,7 +110,12 @@ export const interruptedPublicationRefusalText = (
 export type InterruptedPublicationResult =
   | { readonly kind: "none" }
   | { readonly kind: "retired"; readonly because: "volume-absent" | "generation-changed" }
-  | { readonly kind: "reconciled"; readonly outcome: VolumeArchiveReconcileVerdict }
+  | {
+      readonly kind: "reconciled";
+      readonly outcome: VolumeArchiveReconcileVerdict;
+      /** Absent when only the volume showed the interruption. */
+      readonly operation?: VolumePublicationOperation;
+    }
   | InterruptedPublicationRefusal;
 
 export interface FinishInterruptedPublicationInput {
@@ -209,5 +234,9 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
     });
   }
   yield* clear("reconcile");
-  return { kind: "reconciled", outcome };
+  return {
+    kind: "reconciled",
+    outcome,
+    ...(record === null ? {} : { operation: record.operation }),
+  };
 });

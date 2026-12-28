@@ -2,7 +2,7 @@ import { Context, type Effect } from "effect";
 
 const LOOPBACK_V4 = /^127(?:\.\d{1,3}){3}$/u;
 
-/** Loopback, or a host of the app's proxy domain (`lndo.site` by default). */
+/** Loopback, or a host of the app's router domain (`lndo.site` by default). */
 export const isLocalProbeHost = (hostname: string, domain: string): boolean => {
   const host = hostname.toLowerCase().replace(/^\[|\]$/gu, "");
   const zone = domain.toLowerCase();

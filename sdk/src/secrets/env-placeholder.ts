@@ -1,3 +1,5 @@
+import { parseReferenceSyntax } from "./reference-syntax.ts";
+
 /**
  * Complete environment-variable references, in every form Lando documents.
  *
@@ -32,22 +34,13 @@ export const ENV_PLACEHOLDER_IDENT_SOURCE = "[A-Za-z_][A-Za-z0-9_]*";
  */
 const ENV_REFERENCE_SOURCE = `(?:\\$\\$\\{${ENV_PLACEHOLDER_IDENT_SOURCE}(?:\\?)?\\}|\\$\\{${ENV_PLACEHOLDER_IDENT_SOURCE}(?:\\?)?\\}|\\$${ENV_PLACEHOLDER_IDENT_SOURCE})`;
 
-/**
- * A secret reference body: a bare id `[A-Za-z0-9_.-]+` or a store URI
- * `scheme://seg/seg[/seg[/seg]][?attr=value]`. The redactor modules are pure
- * and dependency-free, so this mirrors `parseSecretReference`, which its sibling
- * module owns, rather than importing it; only a readable reference is kept,
- * never credential bytes.
- */
-const SECRET_REFERENCE_ID_SOURCE = "[A-Za-z0-9_.-]+";
-const SECRET_REFERENCE_SEGMENT_SOURCE = "[A-Za-z0-9 _.-]+";
-const SECRET_REFERENCE_URI_SOURCE = `[a-z][a-z0-9-]*://${SECRET_REFERENCE_SEGMENT_SOURCE}(?:/${SECRET_REFERENCE_SEGMENT_SOURCE}){1,3}(?:\\?[a-z][a-z0-9-]*=${SECRET_REFERENCE_ID_SOURCE})?`;
-const SECRET_REFERENCE_BODY_SOURCE = `(?:${SECRET_REFERENCE_ID_SOURCE}|${SECRET_REFERENCE_URI_SOURCE})`;
+// Capture the same quote and backslash run on both sides, if present.
+const SECRET_PLACEHOLDER = /^(\\*")?\$\$?\{secret:([^}]*)\}\1$/u;
 
-/** `${secret:REF}` and its escaped literal `$${secret:REF}`, both spellings of one reference. */
-const SECRET_REFERENCE_SOURCE = `(?:\\$\\$\\{secret:${SECRET_REFERENCE_BODY_SOURCE}\\}|\\$\\{secret:${SECRET_REFERENCE_BODY_SOURCE}\\})`;
-
-const COMPLETE_REFERENCE_SOURCE = `(?:${ENV_REFERENCE_SOURCE}|${SECRET_REFERENCE_SOURCE})`;
+const isSecretPlaceholder = (value: string, allowQuotes: boolean): boolean => {
+  const [, quote, body] = SECRET_PLACEHOLDER.exec(value) ?? [];
+  return body !== undefined && (allowQuotes || !quote) && parseReferenceSyntax(body) !== undefined;
+};
 
 /**
  * Landofile expressions that only read a path, such as
@@ -56,10 +49,11 @@ const COMPLETE_REFERENCE_SOURCE = `(?:${ENV_REFERENCE_SOURCE}|${SECRET_REFERENCE
  * double-quoted form is read: YAML needs the quotes, and Lando writes them.
  */
 const EXPRESSION_PATH_SOURCE = `${ENV_PLACEHOLDER_IDENT_SOURCE}(?:\\.${ENV_PLACEHOLDER_IDENT_SOURCE})+`;
-const EXPRESSION_REFERENCES_SOURCE = `(?:\\{\\{-? *${EXPRESSION_PATH_SOURCE} *-?\\}\\})+`;
+const EXPRESSION_REFERENCE_SOURCE = `\\{\\{-? *${EXPRESSION_PATH_SOURCE} *-?\\}\\}`;
+const EXPRESSION_REFERENCES_SOURCE = `(?:${EXPRESSION_REFERENCE_SOURCE})+`;
 
 const COMPLETE_ENV_REFERENCE = new RegExp(
-  String.raw`^(?:${COMPLETE_REFERENCE_SOURCE}|(\\*)"(?:${COMPLETE_REFERENCE_SOURCE}|${EXPRESSION_REFERENCES_SOURCE})\1")$`,
+  String.raw`^(?:${ENV_REFERENCE_SOURCE}|(\\*)"(?:${ENV_REFERENCE_SOURCE}|${EXPRESSION_REFERENCES_SOURCE})\1")$`,
   "u",
 );
 
@@ -70,7 +64,23 @@ const COMPLETE_ENV_REFERENCE = new RegExp(
  * expressions that only read paths. All stay readable for the same reason: they
  * name a credential, they never carry its bytes.
  */
-export const isCompleteEnvReference = (value: string): boolean => COMPLETE_ENV_REFERENCE.test(value);
+export const isCompleteEnvReference = (value: string): boolean =>
+  COMPLETE_ENV_REFERENCE.test(value) || isSecretPlaceholder(value, true);
+
+const WHOLE_REFERENCE = new RegExp(
+  `^(?:\\$\\{${ENV_PLACEHOLDER_IDENT_SOURCE}\\}|${EXPRESSION_REFERENCE_SOURCE})$`,
+  "u",
+);
+
+/**
+ * True when a structured value is nothing but one reference: `${secret:REF}`,
+ * its escaped `$${secret:REF}`, `${NAME}`, or `{{ path.to.value }}`. Narrower
+ * than {@link isCompleteEnvReference}, which reads command text: a config value
+ * spelled `$ecret` can be a real password, and a default (`${NAME:-value}`) can
+ * hold one.
+ */
+export const isWholeReference = (value: string): boolean =>
+  WHOLE_REFERENCE.test(value) || isSecretPlaceholder(value, false);
 
 /**
  * Escape-aware double-quoted value: a backslash escapes the next character, so an

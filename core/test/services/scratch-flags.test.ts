@@ -83,7 +83,6 @@ const makeCapabilities = (sharedCrossAppNetwork: boolean): ProviderCapabilities 
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -105,7 +104,6 @@ const makeCapabilities = (sharedCrossAppNetwork: boolean): ProviderCapabilities 
 
 const forkLandofile = [
   "name: mountme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",

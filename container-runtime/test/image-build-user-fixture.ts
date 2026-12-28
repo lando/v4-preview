@@ -41,7 +41,7 @@ export const runBuild = (input: {
         services: { [serviceName]: service },
       }),
     },
-    { providerId, api: { request: input.request }, sourceEnv: {} },
+    { providerId, api: { request: input.request }, hostEnv: {} },
   );
 };
 

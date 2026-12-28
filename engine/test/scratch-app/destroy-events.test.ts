@@ -471,7 +471,7 @@ test.each([false, true])("GC brackets scratch reaps without a task tree, orphan=
   });
 });
 
-test.each([2, 3, 4])("v%d desired state misses without quarantine", async (version) => {
+test.each([2, 3, 4, 11])("v%d desired state misses without quarantine", async (version) => {
   await withDestroyFixture({ desiredPlanVersion: version }, async (f) => {
     const bucket = await Effect.runPromise(
       openScratchPlan(AbsolutePath.make(join(f.instanceRoot, "plan.bin"))).pipe(

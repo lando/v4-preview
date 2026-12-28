@@ -9,9 +9,10 @@ import { AbsolutePath, AppId, ServiceName } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect, Redacted } from "effect";
+import { Effect } from "effect";
 import { registerProviderOutput } from "../../src/providers/output-redaction.ts";
 import { sshAgentSessionPaths } from "../../src/subsystems/ssh-agent/session.ts";
+import { containerHolding } from "../../src/testing/output-provider.ts";
 
 test.each([false, true])(
   "preserves authored plan tiers unless container read-back registers substring: %s",
@@ -35,9 +36,10 @@ test.each([false, true])(
         yield* registerProviderOutput({
           target: { app: plan.id, plan },
           appliedPlans: [],
+          origin: { kind: "one-off" },
           provider: {
             ...TestRuntimeProvider,
-            readAppEnvironment: () => Effect.succeed(readBack ? [Redacted.make("wordpress")] : []),
+            readContainerSecrets: () => Effect.succeed(readBack ? containerHolding(["wordpress"]) : []),
           },
         });
         return (yield* redaction.forProfile("secrets")).redactString("wordpress wordpress-seo");
@@ -92,6 +94,7 @@ test.each([
             target: { app: plan.id, plan: synthetic ? { ...plan, root: AbsolutePath.make("/") } : plan },
             provider: TestRuntimeProvider,
             appliedPlans: [plan],
+            origin: { kind: "one-off" },
           });
           return (yield* redaction.forProfile("secrets")).redactString(token);
         }).pipe(

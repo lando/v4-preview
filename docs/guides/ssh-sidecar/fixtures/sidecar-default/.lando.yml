@@ -1,6 +1,6 @@
 name: sidecar-default
 sshAgent:
-  sidecar: true
+  mode: managed
 primary: app
 services:
   app:

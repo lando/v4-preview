@@ -11,6 +11,7 @@ export const recordFeatureContext = (
       calls.push([method, ...args]);
     };
   const ctx: ServiceFeatureContext = {
+    appName: "myapp",
     serviceName: "web",
     base: "lando",
     primary: true,

@@ -309,11 +309,11 @@ describe("provider-lando service lifecycle", () => {
       await Effect.runPromise(provider[action](target));
 
       // Then
-      expect(fake.calls).toHaveLength(1);
-      expect(fake.calls[0]?.method).toBe("POST");
-      expect(fake.calls[0]?.path.endsWith(`/${action}`)).toBe(true);
-      expect(fake.calls[0]?.path.includes(containerName)).toBe(true);
-      expect(fake.calls.some((call) => call.method === "DELETE")).toBe(false);
+      const mutations = fake.calls.filter((call) => call.method !== "GET");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.method).toBe("POST");
+      expect(mutations[0]?.path.endsWith(`/${action}`)).toBe(true);
+      expect(mutations[0]?.path.includes(containerName)).toBe(true);
     });
 
     test(`treats HTTP 304 as success for ${action}`, async () => {
@@ -326,8 +326,10 @@ describe("provider-lando service lifecycle", () => {
 
       // Then
       expect(Exit.isSuccess(exit)).toBe(true);
-      expect(fake.calls).toHaveLength(1);
-      expect(fake.calls[0]?.path.endsWith(`/${action}`)).toBe(true);
+      const mutations = fake.calls.filter((call) => call.method !== "GET");
+      expect(mutations).toHaveLength(1);
+      expect(mutations[0]?.method).toBe("POST");
+      expect(mutations[0]?.path.endsWith(`/${action}`)).toBe(true);
     });
 
     test(`fails with ServiceNotFoundError when ${action} returns HTTP 404`, async () => {

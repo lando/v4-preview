@@ -151,6 +151,25 @@ test("a current pair is reused without issuing or writing, and keeps the create 
   });
 });
 
+test("a projection matches the next apply, and issues and writes nothing", async () => {
+  await withHarness(async (harness) => {
+    const { plan, leaf } = planWithCertificate(harness.certsDir);
+    const missing = await harness.project(plan);
+    expect(missing.due).toEqual(["web"]);
+    expect(harness.counts().issues).toBe(0);
+    await expect(stat(harness.certsDir)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const applied = await harness.prepare(plan);
+    expect(fingerprint(missing.plan)).not.toBe(fingerprint(applied));
+    const files = await fileState(leaf);
+    const current = await harness.project(plan);
+    expect(current.due).toEqual([]);
+    expect(fingerprint(current.plan)).toBe(fingerprint(applied));
+    expect(harness.counts().issues).toBe(1);
+    expect(await fileState(leaf)).toEqual(files);
+  });
+});
+
 test("a certificate that also names something no longer requested is reused", async () => {
   await withHarness(async (harness) => {
     const { plan, leaf } = planWithCertificate(harness.certsDir);

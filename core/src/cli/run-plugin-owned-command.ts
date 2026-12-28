@@ -231,7 +231,7 @@ export const pluginOwnedCommandEffect = <A, E, R>(
                   result,
                   completion === undefined ? undefined : (value) => completion(value, input),
                 ).exitCode,
-                sourceEnv: invocation.env,
+                hostEnv: invocation.env,
                 redactionTokens: [...sensitiveInputTokens, ...(spec.redactionTokens?.(result) ?? [])],
               }),
             ),
@@ -359,7 +359,7 @@ const runPluginOwnedCommand = (
                       commandInput: normalizedInput,
                       value: completed.value,
                       exitCode: completed.exitCode,
-                      sourceEnv: invocation.env,
+                      hostEnv: invocation.env,
                       redactionTokens: spec.redactionTokens?.(completed.value) ?? [],
                     }),
                   ),
@@ -418,7 +418,7 @@ const dispatchPluginOwnedCommand = async (
   return "dispatched";
 };
 
-/** Discovery unavailable or a failed load: report it, unless a close spelling belongs to a command. */
+/** Discovery unavailable or a failed load: report it, unless local guidance applies. */
 export const dispatchPluginUnavailable = async (input: {
   readonly token: string;
   readonly row: PluginCommandRow | { readonly unavailable: PluginCommandDiagnostic };
@@ -428,8 +428,8 @@ export const dispatchPluginUnavailable = async (input: {
   readonly payloadStdout?: boolean;
 }): Promise<"unknown" | "dispatched"> => {
   const { token, row, tokens, catalog, selections, payloadStdout } = input;
-  // Failed discovery cannot claim a typo of a command that does not need plugins.
-  if ("unavailable" in row && (await catalog.hasCloseSpelling([token, ...tokens.argv]))) return "unknown";
+  // Failed discovery cannot claim a known collision or a typo of a local command.
+  if ("unavailable" in row && (await catalog.hasLocalGuidance([token, ...tokens.argv]))) return "unknown";
   await renderPluginOwnedPreCommandFailure({
     commandId: "unavailable" in row ? token : row.id,
     error: "unavailable" in row ? row.unavailable : row.loadError,

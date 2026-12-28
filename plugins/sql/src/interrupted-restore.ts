@@ -25,7 +25,7 @@ type InterruptedRestoreInput = {
 };
 
 /**
- * Finish a restore or import that was cut short, before anything reads or copies the volume.
+ * Finish a restore, import, or upgrade that was cut short, before anything reads or copies the volume.
  * Runs under the volume lock. `changed` means the data on disk is not what the database last ran on.
  * `deferred` means only the running database is in the way.
  */
@@ -43,7 +43,7 @@ export const finishInterruptedRestore = Effect.fnUntraced(function* (
     new SqlRecoveryUnavailableError({
       message:
         detail.message ??
-        `An earlier restore or import of the database volume for ${serviceName} was cut short and couldn't be finished.`,
+        `An earlier restore, import, or upgrade of the database volume for ${serviceName} was cut short and couldn't be finished.`,
       service: serviceName,
       reason: detail.reason,
       remediation: detail.remediation,
@@ -55,13 +55,14 @@ export const finishInterruptedRestore = Effect.fnUntraced(function* (
       return "unchanged";
     case "reconciled": {
       if (result.outcome === "nothing-to-do") return "unchanged";
+      const action = result.operation === "upgrade" ? "upgrade" : "restore";
       yield* input
         .publish(
           MessageInfoEvent.make({
             body:
               result.outcome === "finished-swap"
-                ? `Finished an interrupted restore of ${serviceName}.`
-                : `Discarded an interrupted restore of ${serviceName}; its previous data is unchanged.`,
+                ? `Finished an interrupted ${action} of ${serviceName}.`
+                : `Discarded an interrupted ${action} of ${serviceName}; its previous data is unchanged.`,
             timestamp: yield* DateTime.now,
           }),
         )
@@ -85,7 +86,7 @@ export const finishInterruptedRestore = Effect.fnUntraced(function* (
       }
       const names = own.map(({ service }) => service).join(" and ");
       return yield* unavailable({
-        message: `An earlier restore or import of the database volume for ${serviceName} was cut short, and it can't be finished while ${names} ${own.length === 1 ? "is" : "are"} running.`,
+        message: `An earlier restore, import, or upgrade of the database volume for ${serviceName} was cut short, and it can't be finished while ${names} ${own.length === 1 ? "is" : "are"} running.`,
         reason: "Some of the old data may still be in place.",
         remediation: "Run `lando start` to finish it, then retry.",
       });

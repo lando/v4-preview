@@ -111,7 +111,6 @@ export const buildTraefikServiceConfig = (ports: TraefikPublishPorts): ServiceCo
   const bindAddress = normalizeRouterBindAddress(ports.bindAddress ?? DEFAULT_ROUTER_BIND_ADDRESS);
   const layout = routerEntrypointLayout(ports.advertised);
   return Schema.decodeUnknownSync(ServiceConfig)({
-    api: 4,
     type: "compose",
     image: TRAEFIK_IMAGE,
     appMount: false,

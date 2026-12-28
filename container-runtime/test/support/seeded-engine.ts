@@ -1,0 +1,87 @@
+import { type AppPlan, BUILD_PREPARE_JOB_EXTENSION_KEY, type ServicePlan } from "@lando/sdk/schema";
+import { Effect, Stream } from "effect";
+import type { EngineHttpApi } from "../../src/engine-api.ts";
+import { serviceContainerName } from "../../src/plan.ts";
+import { encodeUstarHeader, endOfArchive, padToBlock } from "../../src/tar.ts";
+import { ownedNetworkInspection } from "../network-inspection-fixture.ts";
+import { FakeEngine } from "./fake-engine.ts";
+import { json } from "./fake-engine-state.ts";
+import { tarFiles } from "./secret-file-archives.ts";
+import { commonContainerLabels } from "./service-creation.ts";
+
+const tarOf = (path: string, content: string): Uint8Array => {
+  const bytes = new TextEncoder().encode(content);
+  return Buffer.concat([
+    encodeUstarHeader({ name: path.slice(1), typeflag: "0", size: bytes.byteLength, mode: 0o444 }),
+    bytes,
+    new Uint8Array(padToBlock(bytes.byteLength)),
+    endOfArchive(),
+  ]);
+};
+
+/** A container the engine already has, created from `service`. */
+export interface Seed {
+  readonly service: ServicePlan;
+  readonly status?: "running" | "exited" | "created";
+  readonly exitCode?: number;
+  readonly held?: string;
+  readonly without?: string;
+  readonly image?: string;
+  /** The id of the image it runs. */
+  readonly imageId?: string;
+}
+
+/** A fake engine that already has containers of `plan`. */
+export const seededEngine = (plan: AppPlan, seeds: ReadonlyArray<Seed>) => {
+  const engine = new FakeEngine();
+  const jobs = new Set(
+    Object.values(plan.services)
+      .filter(({ extensions }) => extensions[BUILD_PREPARE_JOB_EXTENSION_KEY] !== undefined)
+      .map(({ name }) => serviceContainerName(plan, name)),
+  );
+  engine.assets.images.set("fixture", { Id: "sha256:image", Size: 1, Config: { Labels: {} } });
+  for (const { service: seeded, status = "running", exitCode, held, without, image, imageId } of seeds) {
+    const name = serviceContainerName(plan, seeded.name);
+    const { [without ?? ""]: _omitted, ...labels } = commonContainerLabels(plan, seeded);
+    engine.seedContainer(name, { Image: image ?? "fixture", Labels: labels });
+    const container = engine.containers.get(name);
+    if (container === undefined) throw new TypeError(`Missing ${name}`);
+    container.status = status;
+    if (imageId !== undefined) container.imageId = imageId;
+    if (exitCode !== undefined) Object.assign(container.behavior, { exitCode });
+    if (held !== undefined)
+      container.archives.set("//seeded", tarOf(seeded.secretFiles?.[0]?.target ?? "", held));
+  }
+  const api: EngineHttpApi = {
+    request: (input) => {
+      if (input.method === "HEAD") return Effect.succeed(json(200, {}));
+      if (input.method === "GET" && input.path.startsWith("/networks/"))
+        return Effect.succeed(
+          json(200, ownedNetworkInspection(plan, decodeURIComponent(input.path.slice("/networks/".length)))),
+        );
+      if (input.method === "POST" && input.path.endsWith("/stop")) return Effect.succeed(json(204, {}));
+      return engine.request(input).pipe(
+        // A failure of the fake itself, not one the code under test should handle.
+        Effect.orDie,
+        Effect.tap(() =>
+          Effect.sync(() => {
+            const started = /^\/containers\/([^/]+)\/start$/u.exec(input.path)?.[1];
+            const container =
+              started === undefined ? undefined : engine.containers.get(decodeURIComponent(started));
+            if (container !== undefined && jobs.has(container.name)) container.status = "exited";
+          }),
+        ),
+      );
+    },
+    stream: (input) =>
+      Stream.suspend(() => {
+        const url = new URL(input.path, "http://engine");
+        const container = engine.containers.get(decodeURIComponent(url.pathname.split("/")[2] ?? ""));
+        const held = [...(container?.archives.values() ?? [])]
+          .flatMap(tarFiles)
+          .findLast(({ path }) => path === url.searchParams.get("path"));
+        return held === undefined ? Stream.empty : Stream.make(held.archive);
+      }),
+  };
+  return { engine, api };
+};

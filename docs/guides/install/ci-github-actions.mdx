@@ -49,6 +49,33 @@ services:
     type: "node:22"
 ```
 
+## Run several jobs on one runner
+
+A hosted runner is a fresh machine for every job, so skip this section there. On a self-hosted runner or any shared machine, jobs that use one container engine also share its app names, and an engine holds one app per name. Two jobs that check the same repo out into folders with the same name, or whose Landofile sets the same `name:`, can't both start: the second stops with `AppIdCollisionError` before it changes anything.
+
+Give each job its own app name. Write it to `.lando.local.yml` in the checkout before `lando start`, from a value that differs for every job that can run at the same time:
+
+```sh
+printf 'name: shop-%s\n' "$GITHUB_RUN_ID" > .lando.local.yml
+lando start
+```
+
+Jobs of one workflow run share `GITHUB_RUN_ID`. If one run fans out into several jobs on the same machine, add something that tells them apart, such as a matrix value or `$RUNNER_NAME`. Lando lowercases the name and turns other characters into hyphens for hostnames and containers, so the app above serves at `<service>.shop-<run id>.lndo.site`.
+
+`name:` also takes a load-time expression, so a `.lando.local.yml` you provision once can read the variable itself:
+
+```yaml
+name: "shop-{{ env.GITHUB_RUN_ID }}"
+```
+
+End the job with a destroy that runs even when an earlier step fails (`if: always()` in GitHub Actions). It removes the job's containers and data and frees the name:
+
+```sh
+lando destroy -y
+```
+
+If a job dies before that step, its app keeps its containers and its name. `lando list` on the runner shows what is left. Remove a leftover app from its folder, or from anywhere with `lando destroy --root <folder> -y`. [Name an app](../landofile/app-name-edge-cases.mdx#fix-a-name-thats-already-in-use) explains the error and its fixes.
+
 <Guide>
   <Scenario id="non-interactive-ci-discipline" render>
     <Step name="scaffold">

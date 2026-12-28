@@ -136,10 +136,10 @@ describe("RouteInputError", () => {
   for (const [path, otherPath] of [
     [
       ["services", "appserver", "routes", 2],
-      ["proxy", "appserver", 0],
+      ["services", "node", "routes", 0],
     ],
     [
-      ["proxy", "appserver", 0],
+      ["services", "node", "routes", 0],
       ["services", "appserver", "routes", 2],
     ],
   ] as const) {

@@ -154,10 +154,14 @@ export const makeEngineRecords = (input: {
           const provider = (yield* input.providers).find((candidate) => candidate.id === providerId);
           if (provider === undefined) return { kind: "observed", foreign: [] } as const;
           const snapshot = snapshots.find((entry) => entry.providerId === providerId);
-          const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+          const runtimeObserved = snapshot?.runtimeObservation.state === "running";
+          // An engine that does not answer has no identity to read. Its records alone classify the root.
+          const current = runtimeObserved
+            ? yield* provider.readEngineIdentity ?? Effect.succeed(undefined)
+            : undefined;
           return rootRecordEvidence({
             root,
-            runtimeObserved: snapshot?.runtimeObservation.state === "running",
+            runtimeObserved,
             current,
             plans: (snapshot?.appliedPlans ?? []).filter(
               (plan) => plan.identity?.appRoot === root && plan.provider === providerId,

@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import type { AppPlan } from "@lando/sdk/schema";
-import { ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, PortablePath, ProviderId } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
@@ -358,3 +359,52 @@ test.each([false, true])(
       });
   },
 );
+
+describe("reset of a service with a secret file", () => {
+  const source = join(desired.root, "reset-token.txt");
+  const wanted: AppPlan = {
+    ...desired,
+    services: {
+      ...desired.services,
+      [db]: {
+        ...database,
+        secretFiles: [
+          {
+            name: "token",
+            target: PortablePath.make("/run/secrets/token"),
+            uid: 0,
+            gid: 0,
+            mode: 0o444,
+            source: { kind: "file", path: AbsolutePath.make(source) },
+          },
+        ],
+      },
+    },
+  };
+  afterEach(() => rmSync(source, { force: true }));
+
+  test("keeps the data when the file is missing", async () => {
+    const app = fixture({ wanted, prior: desired });
+    await app.seed();
+    const before = await app.resources();
+    expect(await app.refuse()).toMatchObject({ _tag: "SecretNotFoundError", secret: "token" });
+    expect(await app.resources()).toEqual(before);
+  });
+
+  test("uses a file that the pre-start event wrote", async () => {
+    const app = fixture({
+      wanted,
+      prior: desired,
+      harness: {
+        onPublish: ({ _tag }) =>
+          Effect.sync(() => {
+            if (_tag === "pre-start") writeFileSync(source, "token");
+          }),
+      },
+    });
+    await app.seed();
+    const before = await app.generation(dbStore);
+    await app.reset();
+    expect(await app.generation(dbStore)).not.toBe(before);
+  });
+});

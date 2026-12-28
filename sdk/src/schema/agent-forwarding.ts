@@ -12,8 +12,9 @@ export const GPG_AGENT_SOCKET_NAME = "S.gpg-agent";
 // Agent forwarding configuration.
 
 export const SshAgentConfig = Schema.Struct({
-  sidecar: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Use the managed SSH agent when true (the default), or forward the host agent when false.",
+  mode: Schema.optionalKey(Schema.Literals(["managed", "host"])).annotate({
+    description:
+      "Which SSH agent services use: managed (the default) for the agent Lando runs with your ~/.ssh keys, or host to forward your own running agent.",
   }),
   socket: Schema.optionalKey(Schema.String).annotate({
     description: "Explicit host SSH-agent socket path used instead of automatic discovery in host mode.",

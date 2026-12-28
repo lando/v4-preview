@@ -22,6 +22,7 @@ test.each([
   if (service === undefined) throw new TypeError("Expected a PHP service");
   const resolution = await Effect.runPromise(
     php84ServiceType.resolve({
+      appName: "myapp",
       name,
       service,
       appRoot: "/srv/apps/php-launchers",

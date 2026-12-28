@@ -24,7 +24,7 @@ import { makeTestStateStore } from "../../../src/testing/state-store.ts";
 const reason = new ProxyError({
   message: "Router service missing is not installed.",
   proxyId: "missing",
-  remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+  remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
 });
 const owner = { id: AppId.make("demo"), ownerKey: appIdentityKey("owner", "/apps/demo") };
 const config = { defaultDomain: "lndo.site", router: {} };

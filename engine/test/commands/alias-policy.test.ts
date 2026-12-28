@@ -8,7 +8,7 @@ import {
 
 const global: CommandAliasPolicy = {
   enabled: false,
-  disabled: ["poweroff", "list"],
+  excludes: ["poweroff", "list"],
   custom: { up: "app:start", ver: "meta:version" },
 };
 
@@ -16,13 +16,13 @@ const global: CommandAliasPolicy = {
 // Landofile overlay merge produces when the same two values are two Landofile layers.
 test.each<[string, CommandAliasPolicy | undefined, CommandAliasPolicy | undefined]>([
   ["no app policy", global, undefined],
-  ["no global policy", undefined, { disabled: ["version"] }],
+  ["no global policy", undefined, { excludes: ["version"] }],
   ["app policy with every field absent", global, {}],
   ["app enables aliases again", global, { enabled: true }],
-  ["app disabled: [] clears the inherited exclusions", global, { disabled: [] }],
-  ["app disabled replaces the inherited list", global, { disabled: ["version"] }],
+  ["app excludes: [] clears the inherited exclusions", global, { excludes: [] }],
+  ["app excludes replaces the inherited list", global, { excludes: ["version"] }],
   ["app custom merges per alias", global, { custom: { up: "app:deploy", hi: "app:greet" } }],
-  ["app custom alone keeps global enabled and disabled", { disabled: ["list"] }, { custom: { hi: "app:x" } }],
+  ["app custom alone keeps global enabled and excludes", { excludes: ["list"] }, { custom: { hi: "app:x" } }],
 ])("merges like the Landofile overlay when %s", (_label, lower, upper) => {
   const overlay = mergeLandofiles([
     lower === undefined ? {} : { commandAliases: lower },
@@ -43,10 +43,10 @@ test.each<[string, CommandAliasPolicy | undefined, ReadonlyArray<string> | undef
 
 test("reads only well-formed fields from an undecoded global config value", () => {
   expect(
-    commandAliasPolicyFromConfig({ enabled: "no", disabled: ["list", 3], custom: { up: "app:start" } }),
+    commandAliasPolicyFromConfig({ enabled: "no", excludes: ["list", 3], custom: { up: "app:start" } }),
   ).toEqual({ custom: { up: "app:start" } });
-  expect(commandAliasPolicyFromConfig({ custom: { up: 1 }, disabled: ["list"] })).toEqual({
-    disabled: ["list"],
+  expect(commandAliasPolicyFromConfig({ custom: { up: 1 }, excludes: ["list"] })).toEqual({
+    excludes: ["list"],
   });
   expect(commandAliasPolicyFromConfig("list")).toBeUndefined();
 });

@@ -7,7 +7,13 @@
  * along: an explicit identity owns its own environment, and a root process keeps
  * the image's home.
  */
-import type { AppPlanBase, ServicePlan, ServiceProjectUser } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type AppliedAppPlan,
+  type ServicePlan,
+  type ServiceProjectUser,
+  planAppIdentity,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
 
@@ -83,15 +89,13 @@ export const appliedAppPlan = (
 ) =>
   registry
     .readAppliedPlanStrict(plan)
-    .pipe(
-      Effect.map((recorded) =>
-        recorded?.id === plan.id &&
-        recorded.provider === plan.provider &&
-        (recorded.identity?.appRoot ?? recorded.root) === (plan.identity?.appRoot ?? plan.root)
-          ? recorded
-          : undefined,
-      ),
-    );
+    .pipe(Effect.map((recorded) => (recorded && realizesApp(recorded, plan) ? recorded : undefined)));
+
+/** Whether an applied record realizes the app at `plan`'s root, not another app with the same id. */
+export const realizesApp = (recorded: AppliedAppPlan, plan: AppPlanBase): boolean =>
+  recorded.id === plan.id &&
+  recorded.provider === plan.provider &&
+  planAppIdentity(recorded).appRoot === planAppIdentity(plan).appRoot;
 
 /**
  * The service plan as it was applied, or `undefined` when no applied plan is

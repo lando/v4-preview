@@ -8,8 +8,7 @@ options:
       kind: boolean
     default: false
 config:
-  runtime: 4
+  lando: "^4"
 variants:
   - when: '{{ recipe.flavr }}'
     config:
-      runtime: 4

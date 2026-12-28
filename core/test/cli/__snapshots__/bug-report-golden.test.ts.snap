@@ -170,3 +170,19 @@ recipe: drupal
 logsDir: /tmp/lando-cache/logs
 cacheDir: /tmp/lando-cache"
 `;
+
+exports[`human diagnostic goldens renders AppIdCollisionError with actionable context 1`] = `
+"The app name "shop" is already used by the app in /home/me/shop.
+  ↳ Give this app its own name: add this line to .lando.local.yml, then run \`lando start\` again.
+  ↳ name: shop-feature
+code: AppIdCollisionError
+commandId: app:start
+appId: shop
+appRoot: /home/me/shop-feature
+ownerRoot: /home/me/shop
+ownerDataRoot: /home/me/.lando-other
+resource: container
+suggested: shop-feature
+logsDir: /tmp/lando-cache/logs
+cacheDir: /tmp/lando-cache"
+`;

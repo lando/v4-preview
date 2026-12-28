@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import type { ExpectedSkip } from "./ci-skip-report-data.ts";
-import type { TestInventoryEntry, TestOwnershipIssue } from "./test-ownership.ts";
-import { isIntegrationTest, resolveTestSelection } from "./test-selection-files.ts";
+import type { MatrixTestCheck, TestInventoryEntry, TestOwnershipIssue } from "./test-ownership.ts";
+import { isIntegrationTest, normalizeTestPath, resolveTestSelection } from "./test-selection-files.ts";
 import type { ContributorTestPreset, TestSelection } from "./test-selections.ts";
 import { checkWorkflowBindings } from "./test-workflow-bindings.ts";
 
@@ -12,6 +13,8 @@ export const checkInventoryOwnership = async (input: {
   readonly presets: readonly ContributorTestPreset[];
   readonly manual: Readonly<Record<string, string>>;
   readonly expectedSkips: readonly ExpectedSkip[];
+  readonly checks: readonly MatrixTestCheck[];
+  readonly root: string;
   readonly workflowRoot: string;
 }): Promise<readonly TestOwnershipIssue[]> => {
   const issues: TestOwnershipIssue[] = [];
@@ -74,6 +77,25 @@ export const checkInventoryOwnership = async (input: {
     }
   }
   const files = new Set(input.files);
+  for (const check of input.checks) {
+    const args = check.command.slice(check.command.indexOf("test") + 1);
+    const flag = args.indexOf("--test-name-pattern");
+    const paths = args.filter((arg) => arg.startsWith("./")).map(normalizeTestPath);
+    for (const path of paths) {
+      const pattern = flag === -1 ? undefined : args[flag + 1];
+      const stale = !files.has(path)
+        ? path
+        : pattern !== undefined && !(await Bun.file(join(input.root, path)).text()).includes(pattern)
+          ? pattern
+          : undefined;
+      if (stale !== undefined)
+        issues.push({
+          code: "STALE_SELECTOR",
+          paths: [check.id, stale],
+          remediation: "Fix the test file or test name in scripts/provider-matrix-plan.ts.",
+        });
+    }
+  }
   for (const path of Object.keys(input.manual)) {
     if (!files.has(path))
       issues.push({

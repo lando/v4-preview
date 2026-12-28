@@ -125,7 +125,6 @@ test("lint reports all unsupported Compose fields using planner remediation and 
     const findings = result.violations.filter((issue) => issue.rule === "landofile.capability");
     expect(result.valid).toBe(false);
     expect(findings.map((issue) => issue.path.join(".")).sort()).toEqual([
-      "secrets",
       "services.web.healthcheck.start_interval",
       "services.web.privileged",
       "services.web.profiles",

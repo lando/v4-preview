@@ -28,9 +28,6 @@ const expectedServiceTypes = [
   "mssql:2019",
   "mssql:2022",
   "mysql",
-  "mysql:8.0",
-  "mysql:8.4",
-  "mysql:9.7",
   "nginx",
   "node",
   "node:lts",
@@ -70,6 +67,7 @@ const expectedServiceTypes = [
   "varnish",
   "varnish:6",
   "varnish:7",
+  "xhgui",
 ];
 
 describe("@lando/service-lando package", () => {

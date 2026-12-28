@@ -218,6 +218,7 @@ export const makeStaticServiceType = (server: SupportedStaticServer): ServiceTyp
       server === "caddy" ? "static:caddy" : "static",
       "Put flags in command: or configure the generated server through type settings.",
     ),
+    artifacts: { default: STATIC_SERVER_IMAGES[server] },
     // caddy:2-alpine config sha256:3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e has only root.
     identity: server === "nginx" ? stockNginxIdentity : rootIdentity(),
     schema: Schema.Unknown,

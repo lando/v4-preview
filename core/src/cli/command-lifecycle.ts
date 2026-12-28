@@ -22,6 +22,7 @@ import {
   summarizeInvocationFlags,
   summarizeInvocationRecord,
 } from "./invocation-summary";
+import { isLifecyclePreview } from "./lifecycle-preview";
 import { formatFlagDefsForCommand } from "./spec/format-capabilities";
 
 export interface CliInvocationSnapshot {
@@ -130,7 +131,7 @@ const publishRedacted = Effect.fnUntraced(
   function* <A extends LandoEvent, I>(schema: Schema.Codec<A, I>, event: I) {
     const redaction = yield* RedactionService;
     const events = yield* EventService;
-    const redactor = yield* redaction.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+    const redactor = yield* redaction.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
     const decoded = yield* Schema.decodeUnknownEffect(schema)(
       redactValueWithPolicy(redactor, structuralRedaction(schema), event),
     );
@@ -189,7 +190,10 @@ export const runCommandLifecycle: <A, E, R>(
       ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
       timestamp: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
     };
-    yield* publishRedacted(CliCommandInitEvent, {
+    const publish = isLifecyclePreview(options.invocation.commandId, options.invocation.flags)
+      ? () => Effect.void
+      : publishRedacted;
+    yield* publish(CliCommandInitEvent, {
       _tag: `cli-${options.invocation.commandId}-init`,
       ...invocation,
     });
@@ -210,7 +214,7 @@ export const runCommandLifecycle: <A, E, R>(
     };
     if (Exit.isSuccess(outcome)) {
       if (outcome.value._tag === "failure") {
-        yield* publishRedacted(CliCommandErrorEvent, {
+        yield* publish(CliCommandErrorEvent, {
           _tag: `cli-${options.invocation.commandId}-error`,
           ...terminal,
           exitCode: outcome.value.exitCode,
@@ -218,7 +222,7 @@ export const runCommandLifecycle: <A, E, R>(
         });
         return outcome;
       }
-      yield* publishRedacted(CliCommandRunEvent, {
+      yield* publish(CliCommandRunEvent, {
         _tag: `cli-${options.invocation.commandId}-run`,
         ...terminal,
         exitCode: outcome.value.exitCode,
@@ -229,7 +233,7 @@ export const runCommandLifecycle: <A, E, R>(
       let exitCode = 1;
       if (interrupted) exitCode = options.interruptionExitCode?.() ?? 1;
       else if (failure.kind === "typed") exitCode = options.failureExitCode?.(failure.error) ?? 1;
-      yield* publishRedacted(CliCommandErrorEvent, {
+      yield* publish(CliCommandErrorEvent, {
         _tag: `cli-${options.invocation.commandId}-error`,
         ...terminal,
         exitCode,

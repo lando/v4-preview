@@ -66,9 +66,11 @@ On Linux, an interrupted setup can leave a partial `runtime/` directory with no 
 - User cache root (`~/.cache/lando` or `$LANDO_USER_CACHE_ROOT`), including the remote source store that [`lando sources:gc`](../cli/sources-gc.mdx) otherwise trims
 - User config root (`~/.config/lando` or `$LANDO_USER_CONF_ROOT`)
 
+Purge stops the runtime service and the file sync process before it removes their files. If one keeps running, purge fails, names the program, and keeps `lando` and your data. End that program, then run `lando uninstall --purge` again.
+
 On Windows, Podman keeps network definitions in the Windows host config outside its managed VM. Removing the VM does not remove those definitions. Current definitions have no Lando ownership label, so the purge plan reports them for manual review. Check `$env:APPDATA\containers\networks` after purge, and leave any entry whose ownership you cannot verify. Lando does not delete those files.
 
-On Windows, purge also refuses when accelerated file-sync state is active, unreadable, or still has helpers or sync volumes. Run `lando stop` for the affected app to flush pending file changes, then `lando destroy --volumes` only after backing up any database or other volume data you need. That destroy deletes the app’s data volumes as well as verified sync resources. Resolve any reported sync errors before retrying purge.
+On Windows, purge also refuses when accelerated file-sync state is active, unreadable, or still has helpers or sync volumes. Run `lando stop` for the affected app to flush pending file changes, then `lando destroy --volumes` only after backing up any database or other volume data you need. That destroy deletes the app’s data volumes as well as verified sync resources. Resolve any reported sync errors before retrying purge. If `lando stop` says that file sync stopped itself, don't go on to destroy or purge: nothing has been deleted, but the app's volume may hold the only copy of some files. See [When sync stops itself](./file-sync-mutagen.mdx#when-sync-stops-itself).
 
 You can still stop or destroy apps yourself first. Purge no longer depends on it:
 

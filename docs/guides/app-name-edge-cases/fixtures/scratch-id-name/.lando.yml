@@ -1,0 +1,2 @@
+# lando-lint: expect-invalid app:config:lint landofile.validation@name
+name: Scratch Old Facade

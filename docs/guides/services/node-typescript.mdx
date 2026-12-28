@@ -41,7 +41,7 @@ lando start
 lando info
 ```
 
-With the default proxy domain, `lando info` lists `app` at `https://app.node-typescript-demo.lndo.site`. The default Node command keeps the container running without starting a server. The URL won't serve your app until something listens on `3000`.
+With the default router domain, `lando info` lists `app` at `https://app.node-typescript-demo.lndo.site`. The default Node command keeps the container running without starting a server. The URL won't serve your app until something listens on `3000`.
 
 The Node service adds `lando npm` and `lando npx` without a tooling block. This Landofile declares them anyway for one reason: `dir: /app` runs them at the mounted app root even when you invoke them from a subdirectory. `lando node` isn't added for you, so it needs its entry. `service: app` selects the container. `cmd: [npm]` executes npm directly, with caller arguments appended. `primary: app` makes `app` the default service for tasks without `service:`; it doesn't start a server or choose the proxy hostname.
 
@@ -165,7 +165,7 @@ lando start
 lando info
 ```
 
-Open the `app` URL from `lando info`. The sample server answers `hello lando` with HTTP 200. You don't need `ports:` or `proxy:` for the generated URL: the Node service contributes an internal HTTP endpoint and Lando routes it automatically.
+Open the `app` URL from `lando info`. The sample server answers `hello lando` with HTTP 200. You don't need `ports:` or `routes:` for the generated URL: the Node service contributes an internal HTTP endpoint and Lando routes it automatically.
 
 ## Pass `port:` to your TypeScript server
 

@@ -19,8 +19,7 @@ test.each(["first-app", "second-app"])("unavailable route application retains ap
           "RouterService is not selected. Install and select the bundled Traefik router plugin, then run `lando setup` to provision the global app.",
         proxyId: "unavailable",
         app: id,
-        remediation:
-          "Install a RouterService plugin and set `defaultRouterService` to an installed router id.",
+        remediation: "Install a RouterService plugin and set `defaultRouter` to an installed router id.",
       }),
     ),
   );

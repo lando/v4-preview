@@ -4,12 +4,17 @@ import { type TransitionEdge, defineTransitions, planTransition } from "@lando/s
 import { type DateTime, Effect, Schema, absurd } from "effect";
 import { type ExclusiveVolumeLockHandle, verifyExclusiveVolumeLock } from "./volume-lock.ts";
 
-export const VOLUME_PUBLICATION_VERSION = 1 as const;
+export const VOLUME_PUBLICATION_VERSION = 2 as const;
 
 const VolumePublicationState = Schema.Literals(["publishing"]);
 type VolumePublicationLifecycleState = typeof VolumePublicationState.Type | "absent";
 
-const VolumePublicationOperation = Schema.Literals(["import", "restore-archive", "restore-native"]);
+const VolumePublicationOperation = Schema.Literals([
+  "import",
+  "restore-archive",
+  "restore-native",
+  "upgrade",
+]);
 export type VolumePublicationOperation = typeof VolumePublicationOperation.Type;
 
 export const VolumePublicationRecord = Schema.Struct({
@@ -132,6 +137,12 @@ export const planVolumePublicationWrite = (
   }
 };
 
+const migrateVolumePublication = (raw: unknown, fromVersion: number): VolumePublicationRecord | null => {
+  if (fromVersion !== 1) throw new Error(`Unsupported volume-publication envelope version ${fromVersion}.`);
+  // v2 only adds the `upgrade` operation, which a v1 reader could not decode.
+  return Schema.decodeUnknownSync(Schema.NullOr(VolumePublicationRecord))(raw);
+};
+
 const openPublication = (store: StateStoreShape, coordinationKey: string) =>
   store.open({
     root: "userData",
@@ -139,6 +150,7 @@ const openPublication = (store: StateStoreShape, coordinationKey: string) =>
     key: `${physicalVolumeLockKey(coordinationKey)}.json`,
     schema: Schema.NullOr(VolumePublicationRecord),
     version: VOLUME_PUBLICATION_VERSION,
+    onVersionMismatch: migrateVolumePublication,
     lock: "advisory",
     onCorrupt: "fail",
   });

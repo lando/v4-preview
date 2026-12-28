@@ -3,14 +3,18 @@ import {
   type InvocationSite,
   authoredInvocationSites,
   compileInvocationSites,
+  compileShownSites,
   compiledValueError,
+  sitesUnder,
 } from "@lando/landofile/compiled-sites";
 import { provenanceOf } from "@lando/landofile/provenance";
+import { serviceUrlReads } from "@lando/sdk/landofile/execution-sites";
 import type {
   AppPlanBase,
   EventsPlan,
   HostEvents,
   LandofileShape,
+  LandofileSourceValue,
   ServiceScopedLandofile,
 } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
@@ -27,10 +31,20 @@ import { serviceCredsScopeForPlan, serviceScopeContext } from "./landofile-scope
 const KEY = "@lando/core/invocation-authority";
 const Authority = Schema.Struct({
   sites: InvocationProgram,
+  /** From `environmentSitesOf`. A persisted plan leaves it out. */
+  environmentSites: Schema.optionalKey(InvocationProgram),
 });
 export const invocationAuthorityForPlan = (plan: AppPlanBase) => {
   const value = plan.extensions[KEY];
   return value === undefined ? undefined : Schema.decodeUnknownSync(Authority)(value);
+};
+/**
+ * The sites that a person reading this plan's host code gets to see. Nothing evaluates them. The first site
+ * of a path is the one shown, and `environmentSites` leave out what the others would show of the user's.
+ */
+export const shownSitesForPlan = (plan: AppPlanBase): InvocationProgram => {
+  const authority = invocationAuthorityForPlan(plan);
+  return [...(authority?.environmentSites ?? []), ...(authority?.sites ?? [])];
 };
 export const attachInvocationAuthority = <Plan extends AppPlanBase>(
   plan: Plan,
@@ -69,17 +83,9 @@ export const compilePlanInvocationSites = Effect.fnUntraced(function* (input: {
 
 export const attachCompiledInvocationPlan = <Plan extends AppPlanBase>(
   plan: Plan,
-  sites: InvocationProgram,
+  authority: typeof Authority.Type,
   events: EventsPlan,
-): Plan => attachInvocationAuthority({ ...plan, events }, { sites });
-
-export const sitesUnder = (
-  sites: InvocationProgram,
-  prefix: readonly (string | number)[],
-): InvocationProgram =>
-  sites
-    .filter((site) => prefix.every((part, index) => site.path[index] === part))
-    .map((site) => ({ ...site, path: site.path.slice(prefix.length) }));
+): Plan => attachInvocationAuthority({ ...plan, events }, authority);
 
 export const effectiveInvocationSites = (input: {
   readonly landofile: Pick<LandofileShape, "tooling" | "toolingDefaults">;
@@ -108,6 +114,30 @@ export const effectiveInvocationSites = (input: {
   return sites;
 };
 
+const routeCaptureKey = (service: string) => JSON.stringify(["route", service]);
+
+/**
+ * A run reads a service's public address from the applied routes, so a site keeps no value for it. It
+ * still records the routes the project asks for, because an approval covers what the text will read. The
+ * public port and the default hostname stay out: Lando picks those, not the project.
+ */
+export const withRouteCaptures = (
+  sites: InvocationProgram,
+  routesOf: (service: string) => LandofileSourceValue,
+): InvocationProgram =>
+  sites.map((site) => ({
+    ...site,
+    captures: {
+      ...site.captures,
+      ...Object.fromEntries(
+        [...serviceUrlReads(site.template).services.keys()].map((service) => [
+          routeCaptureKey(service),
+          routesOf(service),
+        ]),
+      ),
+    },
+  }));
+
 export const invocationToolingForPlan = Effect.fnUntraced(function* (
   compiled: ServiceScopedLandofile,
   plan: AppPlanBase,
@@ -125,29 +155,30 @@ export const invocationToolingForPlan = Effect.fnUntraced(function* (
   const planSource = toolingSourceResolverForPlan(plan);
   const names = new Set(Object.keys(authored));
   const refreshed = new Set([...names, ...Object.keys(connectionClientsForPlan(plan))]);
-  const sites = effectiveInvocationSites({
+  const planned = invocationAuthorityForPlan(plan)?.sites ?? [];
+  const captured = new Map(planned.flatMap(({ captures }) => Object.entries(captures)));
+  const context = serviceScopeContext({
     landofile,
-    taskNames: [...refreshed],
-    sites: yield* compileInvocationSites(
-      compiled.pendingSites,
-      serviceScopeContext({
-        landofile,
-        context: compiled.context,
-        appSlug: plan.slug,
-        defaultDomain,
-        services: serviceCredsScopeForPlan(plan),
-      }),
-      landofile,
-    ),
+    context: compiled.context,
+    appSlug: plan.slug,
+    defaultDomain,
+    services: serviceCredsScopeForPlan(plan),
   });
+  const effective = (declared: InvocationProgram) =>
+    effectiveInvocationSites({ landofile, taskNames: [...refreshed], sites: declared });
+  const sites = effective(
+    withRouteCaptures(
+      yield* compileInvocationSites(compiled.pendingSites, context, landofile),
+      (service) => captured.get(routeCaptureKey(service)) ?? null,
+    ),
+  );
   return {
     toolingSource: (name: string) => (names.has(name) ? authoredSource(name) : planSource(name)),
     tooling: { ...effectiveToolingForPlan(plan), ...authored },
     sites: [
-      ...(invocationAuthorityForPlan(plan)?.sites ?? []).filter(
-        (site) => site.path[0] === "tooling" && !refreshed.has(String(site.path[1])),
-      ),
+      ...planned.filter((site) => site.path[0] === "tooling" && !refreshed.has(String(site.path[1]))),
       ...sites,
     ],
+    environmentSites: effective(compileShownSites(provenanceOf(compiled), context)),
   };
 });

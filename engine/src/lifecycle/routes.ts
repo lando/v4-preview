@@ -11,7 +11,6 @@ import type { RouterServiceShape } from "@lando/sdk/services";
 import type { ProgressEmitter } from "@lando/sdk/task-progress";
 import { Effect, Result } from "effect";
 
-import { resolveProxyDefaultDomain } from "../config/proxy-default-domain.ts";
 import { resolveRouterConfigForApp, routerEnabled } from "../config/router-config.ts";
 import { verifyGlobalConsumerAdmission } from "../operations/global-consumer-lease.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -61,9 +60,8 @@ export const setupRouter = Effect.fn("Lifecycle.setupRouter")(function* (
   proxy: RouterServiceShape,
   landofileRouter?: RouterConfig,
 ) {
-  const defaultDomain = yield* resolveProxyDefaultDomain;
   const config = yield* resolveRouterConfigForApp(landofileRouter);
-  yield* Effect.scoped(proxy.setup({ defaultDomain, ...config }));
+  yield* Effect.scoped(proxy.setup(config));
 });
 
 export const publishAppRoutes = Effect.fn("Lifecycle.publishAppRoutes")(function* (

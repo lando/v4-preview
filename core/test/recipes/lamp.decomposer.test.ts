@@ -3,7 +3,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot } from "@lando/sdk/recipe
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
-import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { DEFAULT_PHP_VERSION, createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
@@ -13,11 +13,15 @@ const {
   manifest,
 } = bundledRecipe("lamp");
 
-const defaults = { php: "8.4", database: "mariadb:11.4", composer: "2", webroot: "." };
+const defaults = { php: DEFAULT_PHP_VERSION, database: "mariadb:11.4", composer: "2", webroot: "." };
 const alternatives = { php: "8.1", database: "mysql:8.0", composer: false, webroot: "/app/web" };
 const validInput: RecipeDecomposeInput = { producer: lampProducer, options: defaults, secrets: {} };
 const decomposer = lampDecomposer({
-  redactor: { redactString: (text) => text, redactPrefix: (text) => text, redactValue: (value) => value },
+  redactor: {
+    redactString: (text) => text,
+    redactPrefix: (text) => ({ text, open: undefined }),
+    redactValue: (value) => value,
+  },
 });
 const expectedServices = {
   appserver: {
@@ -27,7 +31,7 @@ const expectedServices = {
     composer: "{{ recipe.composer }}",
     port: 80,
     depends_on: ["database"],
-    routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+    routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
   },
   database: { type: "{{ recipe.database }}" },
 };
@@ -62,7 +66,7 @@ describe("lamp decomposition", () => {
     expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: expectedServices,
@@ -81,7 +85,7 @@ describe("lamp decomposition", () => {
     const { fragment, provenance } = Effect.runSync(decomposer.decompose(input));
     // Then
     expect<unknown>(selectedFragment(fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       recipe: provenance,
       services: expectedServices,

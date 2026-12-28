@@ -233,12 +233,12 @@ describe("bounded doctor text", () => {
     for (const flags of [{}, { status: "pass" }, { limit: 1 }]) {
       const text = render(flags);
       expect(text).toContain("runtime 6.0.0 ready");
-      expect(text).toContain("defaultProviderId");
-      expect(text).not.toContain("defaultProviderId: lando");
+      expect(text).toContain("defaultProvider");
+      expect(text).not.toContain("defaultProvider: lando");
       expect(text).not.toContain("default: lando");
     }
     const full = render({ all: true });
-    expect(full).toContain("defaultProviderId: lando");
+    expect(full).toContain("defaultProvider: lando");
     expect(full).toContain("default: lando");
   });
 

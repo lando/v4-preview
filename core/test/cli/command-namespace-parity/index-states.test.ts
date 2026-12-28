@@ -38,9 +38,9 @@ import {
  */
 
 /** The policy the index was built from. */
-const indexed: AliasLayer = { disabled: ["poweroff"], custom: { ship: "app:deploy", ver: "meta:version" } };
+const indexed: AliasLayer = { excludes: ["poweroff"], custom: { ship: "app:deploy", ver: "meta:version" } };
 /** The policy the Landofile says now. */
-const edited: AliasLayer = { disabled: ["version"], custom: { ver: "app:deploy", dump: "db:export" } };
+const edited: AliasLayer = { excludes: ["version"], custom: { ver: "app:deploy", dump: "db:export" } };
 
 /** A token's verdict, whether answering it rebuilt the index, and how often it read the composed policy. */
 interface Expected {
@@ -402,15 +402,15 @@ test.each([
   {
     name: "a custom binding of a disabled alias",
     global: undefined,
-    app: { disabled: ["version"], custom: { version: "app:deploy" } } satisfies AliasLayer,
-    // A binding wins over `disabled`, so the rebuilt index routes it.
+    app: { excludes: ["version"], custom: { version: "app:deploy" } } satisfies AliasLayer,
+    // A binding wins over `excludes`, so the rebuilt index routes it.
     version: task("app:deploy", via.app("version")),
   },
   {
     name: "aliases switched off over a global disabled list",
-    global: { disabled: ["version"] } satisfies AliasLayer,
+    global: { excludes: ["version"] } satisfies AliasLayer,
     app: { enabled: false } satisfies AliasLayer,
-    // With aliases off the inherited `disabled` list is moot, and the task keeps its own name.
+    // With aliases off the inherited `excludes` list is moot, and the task keeps its own name.
     version: task("app:version", via.name("version")),
   },
 ])(

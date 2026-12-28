@@ -1,36 +1,8 @@
+import { ROUTE_URL_EVIDENCE_KEY } from "@lando/container-runtime/recorded-route-urls";
 import type { AppPlanBase, PublicRouteFact, ServicePlan } from "@lando/sdk/schema";
-import { Predicate } from "effect";
 import type { RouteFacts } from "../operations/connection-url.ts";
 import { routeUrlConsumers } from "../planner/route-url-validation.ts";
 import type { PreparedRouteUrls } from "./route-url-bindings.ts";
-
-const evidenceKey = "@lando/engine/realized-route-urls";
-
-/** A route URL: scheme, a hostname with no port separator, an optional port, then the path. */
-const RECORDED_URL = /^(https?):\/\/([^/:]+)(?::(\d+))?(\/.*)?$/u;
-
-/**
- * The route facts a consumer was started with for a target, projected from the URL recorded as
- * evidence. Every other fact is a pure function of that URL, so the evidence stays URL-only;
- * the projection splits it by hand, never through `new URL()`, which rewrites or rejects hostnames
- * routes admit. Undefined when the consumer has no evidence for the target.
- */
-export const recordedRouteFacts = (consumer: ServicePlan, target: string): RouteFacts | undefined => {
-  const evidence = consumer.extensions[evidenceKey];
-  if (!Predicate.isObject(evidence) || !Object.hasOwn(evidence, target)) return undefined;
-  const url = evidence[target];
-  const match = typeof url === "string" ? RECORDED_URL.exec(url) : null;
-  if (match === null) return undefined;
-  const [recordedUrl, scheme, hostname, port] = match;
-  if (scheme === undefined || hostname === undefined) return undefined;
-  return {
-    url: recordedUrl,
-    hostname,
-    origin: `${scheme}://${hostname}${port === undefined ? "" : `:${port}`}`,
-    publicPort: port ?? (scheme === "https" ? "443" : "80"),
-    scheme,
-  };
-};
 
 /** Each route target a consumer's environment reads, with the facts it binds. */
 export const boundRouteFacts = (consumer: ServicePlan): ReadonlyMap<string, ReadonlySet<PublicRouteFact>> => {
@@ -72,7 +44,10 @@ export const recordRouteUrlEvidence = <P extends AppPlanBase>(
             ? consumer
             : {
                 ...consumer,
-                extensions: { ...consumer.extensions, [evidenceKey]: Object.fromEntries(evidence) },
+                extensions: {
+                  ...consumer.extensions,
+                  [ROUTE_URL_EVIDENCE_KEY]: Object.fromEntries(evidence),
+                },
               },
         ];
       }),

@@ -26,6 +26,7 @@ const php = (name: string, config: Readonly<Record<string, unknown>> = {}): PhpD
 };
 const apply = (services: readonly PhpDraft[]) =>
   phpDbClientFeature.apply({
+    appName: "myapp",
     featureId: phpDbClientFeature.id,
     appRoot: "/srv/php-db-policy",
     selected: services,

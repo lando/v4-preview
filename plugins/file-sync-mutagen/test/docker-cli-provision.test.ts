@@ -44,15 +44,18 @@ const fixtureProvisioner = makeDockerCliProvisioner({
   executableSizeBytes: executable.byteLength,
 });
 
+// A Windows host whose PATH, as in Git Bash, finds a `whoami` that rejects `/user` first.
 const processRunnerLayer = Layer.succeed(
   ProcessRunner,
   ProcessRunner.of({
-    run: (options) =>
-      Effect.succeed({
-        exitCode: 0,
-        stdout: options.cmd === "whoami" ? "S-1-5-21-1234\n" : "",
+    run: (options) => {
+      const isWindowsTool = /^[A-Z]:\\.+\\System32\\(?:whoami|icacls)\.exe$/iu.test(options.cmd);
+      return Effect.succeed({
+        exitCode: isWindowsTool ? 0 : 1,
+        stdout: isWindowsTool && options.cmd.endsWith("whoami.exe") ? "S-1-5-21-1234\n" : "",
         stderr: "",
-      }),
+      });
+    },
     stream: () => Stream.empty,
     streamWithExit: () => Stream.empty,
   }),

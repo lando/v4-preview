@@ -1,4 +1,5 @@
 import { sha256Hex } from "../digest/index.ts";
+import type { AbsolutePath } from "./primitives.ts";
 
 export const LANDO_DATA_ROOT_LABEL = "dev.lando.data-root" as const;
 export const LANDO_NETWORK_ROLE_LABEL = "dev.lando.network-role" as const;
@@ -17,6 +18,13 @@ export const isLandoScopedSharedNetworkName = (name: string): boolean =>
   name.startsWith(sharedCrossAppPrefix) && dataRootTokenPattern.test(name.slice(sharedCrossAppPrefix.length));
 
 export const isLandoGlobalNativeSlug = (slug: string): boolean => /^global-[a-f0-9]{16}$/.test(slug);
+
+/**
+ * True for the slug shape of every scratch app id (`scratch-<name>-<6 hex>`). Scratch apps take
+ * their physical names from it, so no user app may have one.
+ */
+export const isLandoScratchSlug = (slug: string): boolean =>
+  /^scratch-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$/u.test(slug);
 
 /** Resolve a native naming coordinate without changing the logical slug or persisted data name. */
 export const landoNativeAppSlug = (input: {
@@ -80,9 +88,12 @@ export const landoServiceContainerName = (slug: string, service: string): string
 export const landoServiceStoreName = (slug: string, service: string, role: string): string =>
   `${landoServiceContainerName(slug, service)}--${segment(role, DNS_LABEL_MAX_LENGTH) || "data"}`;
 
+/** The words of an app name as a slug, or an empty string for a name without ASCII letters or digits. */
+export const asciiAppSlug = (name: string): string => segment(name, APP_SLUG_MAX_LENGTH);
+
 /** Shared app slug normalization, including a root-derived name when no words remain. */
-export const normalizeAppSlug = (name: string, appRoot: string): string =>
-  segment(name, APP_SLUG_MAX_LENGTH) || sha256Hex(appRoot).slice(0, HASH_LENGTH);
+export const normalizeAppSlug = (name: string, appRoot: AbsolutePath): string =>
+  asciiAppSlug(name) || sha256Hex(appRoot).slice(0, HASH_LENGTH);
 
 export const defaultRouteHostname = (service: string, appSlug: string, domain: string): string => {
   const lower = service.toLowerCase();

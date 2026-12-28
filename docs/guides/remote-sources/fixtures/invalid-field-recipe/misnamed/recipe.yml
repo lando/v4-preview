@@ -3,4 +3,4 @@ title: Misnamed recipe
 description: Directory and id differ.
 version: 1.0.0
 config:
-  runtime: 4
+  lando: "^4"

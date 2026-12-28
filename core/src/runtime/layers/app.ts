@@ -38,7 +38,7 @@ export const makeAppBootstrapLayer = (inputs: MinimalBootstrapLayerInputs) => {
               stage: "app",
               cause,
               remediation:
-                "Check the router plugin routerServices declaration and exported service ids; set defaultRouterService to an installed router id.",
+                "Check the router plugin routerServices declaration and exported service ids; set defaultRouter to an installed router id.",
             }),
       ),
     ),
@@ -60,7 +60,7 @@ export const makeAppBootstrapLayer = (inputs: MinimalBootstrapLayerInputs) => {
               stage: "app",
               cause,
               remediation:
-                "Set defaultRouterService to an installed router id and repair that plugin RouterService layer before retrying.",
+                "Set defaultRouter to an installed router id and repair that plugin RouterService layer before retrying.",
             }),
       ),
     ),

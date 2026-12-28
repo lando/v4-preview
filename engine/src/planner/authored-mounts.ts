@@ -1,8 +1,8 @@
 import { posix, win32 } from "node:path";
 import { reservedHelperTargetConflict } from "@lando/container-runtime/container-helper";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import type { MountPlan, ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
-import { landoServiceStorageName, mountTargetCovers } from "@lando/sdk/schema";
+import type { BindMountPlan, MountPlan, ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
+import { canonicalMountEntry, landoServiceStorageName, mountTargetCovers } from "@lando/sdk/schema";
 import { compileConfigMounts } from "./authored-config-mounts.ts";
 import {
   type CompiledAuthoredMount,
@@ -16,6 +16,8 @@ import { cacheStorageKey, cacheStoreName, plannedContainerDestination } from "./
 
 export interface CompiledAuthoredMounts {
   readonly mounts: readonly MountPlan[];
+  /** Where the Landofile writes the entry behind each mount. */
+  readonly pathByTarget: ReadonlyMap<string, ValidationIssuePath>;
   readonly storageByTarget: ReadonlyMap<string, AuthoredStorageInfo>;
 }
 
@@ -199,8 +201,19 @@ export const compileAuthoredMounts = (
     stores.set(mount.store, storage);
     storageByTarget.set(mount.target, storage);
   }
-  return { mounts: selected.map(({ mount }) => mount), storageByTarget };
+  return {
+    mounts: selected.map(({ mount }) => mount),
+    pathByTarget: new Map(selected.map(({ mount, path }) => [mount.target, path])),
+    storageByTarget,
+  };
 };
+
+/** `bind` with one spelling of each path it excludes or includes. */
+export const canonicalBind = (bind: BindMountPlan): BindMountPlan => ({
+  ...bind,
+  ...(bind.excludes && { excludes: [...new Set(bind.excludes.map(canonicalMountEntry))] }),
+  ...(bind.includes && { includes: [...new Set(bind.includes.map(canonicalMountEntry))] }),
+});
 
 /**
  * Checks that need only authored input, shared by `app:config:lint` and
@@ -229,7 +242,7 @@ export const validateAuthoredMounts = (
       path: ["services", context.serviceName, "appMount"],
     });
   for (const [index, entry] of (normalized.mounts ?? []).entries())
-    if (typeof entry === "object")
+    if (typeof entry === "object" && entry.type !== "inline")
       binds.push({
         target: entry.target,
         excludes: entry.excludes ?? [],

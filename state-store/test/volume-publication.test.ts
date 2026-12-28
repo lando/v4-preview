@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
-import { StateStore, type StateStoreShape } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
+import { DateTime, Effect, Schema } from "effect";
 import * as StateStoreLayer from "../src/service.ts";
 import {
   type ExclusiveVolumeLockHandle,
@@ -13,6 +13,7 @@ import {
   withPhysicalVolumeLock,
 } from "../src/volume-lock.ts";
 import {
+  VOLUME_PUBLICATION_VERSION,
   type VolumePublicationBeginInput,
   planVolumePublicationWrite,
   readVolumePublication,
@@ -254,4 +255,35 @@ describe("volumePublication store", () => {
       expect(existsCalls).toBe(1);
       expect(getCalls).toBe(0);
     }));
+});
+
+test("reads a record an earlier Lando wrote before upgrades were recorded", async () => {
+  await isolated(async (store) => {
+    await Effect.runPromise(
+      underLock(store, coordinationKey, (hold) =>
+        volumePublication(store, coordinationKey).pipe(
+          Effect.flatMap((publication) => publication.begin(hold, sampleInput())),
+        ),
+      ),
+    );
+    const path = await Effect.runPromise(
+      store
+        .open({
+          root: "userData",
+          namespace: "volume-publication",
+          key: `${physicalVolumeLockKey(coordinationKey)}.json`,
+          schema: Schema.Unknown,
+          version: VOLUME_PUBLICATION_VERSION,
+          lock: "advisory",
+          onCorrupt: "fail",
+        })
+        .pipe(Effect.map((bucket) => bucket.path)),
+    );
+    const envelope = await Bun.file(path).json();
+    await Bun.write(path, JSON.stringify({ ...envelope, version: 1 }));
+    expect(await Effect.runPromise(readVolumePublication(store, coordinationKey))).toMatchObject({
+      operation: "restore-archive",
+      transactionId: "tx-1",
+    });
+  });
 });

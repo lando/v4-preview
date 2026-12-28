@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { DeprecationNotice } from "./deprecation.ts";
 import { LandofileSourceValue } from "./landofile-source.ts";
-import { PromptChoice, PromptType } from "./prompt.ts";
+import { PromptChoice, PromptChoiceConstraint, PromptType } from "./prompt.ts";
 import { RecipeFile, RecipeMessage, RecipeRequires, RecipeSecretDisposition } from "./recipe.ts";
 import {
   RecipeContentDigest,
@@ -49,6 +49,11 @@ export const RecipeSourceOption = Schema.Union([
         description: "Typed default checked against the descriptor during compilation.",
       }),
     ),
+    constraints: Schema.optionalKey(
+      Schema.Array(PromptChoiceConstraint).annotate({
+        description: "Conditional rules disallowing choices that conflict with earlier recipe options.",
+      }),
+    ),
     prompt: Schema.optionalKey(
       RecipeSourcePrompt.annotate({ description: "Optional question presentation." }),
     ),
@@ -64,6 +69,7 @@ export const RecipeSourceOption = Schema.Union([
       description: "Approved stored-secret reference destination.",
     }),
     default: Schema.optionalKey(Schema.Never),
+    constraints: Schema.optionalKey(Schema.Never),
     prompt: Schema.optionalKey(
       RecipeSourcePrompt.annotate({ description: "Optional secret question presentation." }),
     ),
@@ -74,6 +80,7 @@ export const RecipeSourceOption = Schema.Union([
     }),
     type: Schema.optionalKey(Schema.Never),
     default: Schema.optionalKey(Schema.Never),
+    constraints: Schema.optionalKey(Schema.Never),
     prompt: Schema.optionalKey(Schema.Never),
     disposition: Schema.optionalKey(Schema.Never),
   }),

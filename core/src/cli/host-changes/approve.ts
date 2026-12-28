@@ -67,7 +67,7 @@ export const approveHostChanges = Effect.fn("HostChanges.approve")(function* (
   }
   const runner = yield* Effect.serviceOption(ProcessRunner);
   const store = yield* Effect.serviceOption(StateStore);
-  const { redact } = yield* resolveSecretsRedactor({ sourceEnv: (yield* CliInvocation).env });
+  const { redact } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
   const run: HostChangeRun = makeHostChangeApplier({
     proposals: input.proposals,
     approved: consent.approved,

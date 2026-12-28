@@ -24,7 +24,7 @@ const scriptRedactor = (redact: (value: unknown) => unknown): Redactor => ({
   },
   redactPrefix: (value) => {
     const redacted = redact(value);
-    return typeof redacted === "string" ? redacted : "[redacted]";
+    return { text: typeof redacted === "string" ? redacted : "[redacted]", open: undefined };
   },
   redactValue: redact,
 });

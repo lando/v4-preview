@@ -1,6 +1,6 @@
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
 import type { CertificatePlan, GeneratedCertificateEndpoint, RoutePlan } from "@lando/sdk/schema";
-import { isRootContainerUser } from "@lando/sdk/schema";
+import { isRootContainerUser, withDefaultTlsCert } from "@lando/sdk/schema";
 import type { ServiceTypeResolution } from "@lando/sdk/services";
 
 const authoredHttpsListenerSurvives = (resolution: ServiceTypeResolution, tlsPort: number): boolean => {
@@ -30,7 +30,7 @@ const routeDemandsNativeTls = (
 };
 
 /** Why an owned launcher's generated certificate cannot activate native TLS. */
-export type GeneratedCertificateSuppression = "certs-disabled" | "custom-certificate" | "non-root-user";
+export type GeneratedCertificateSuppression = "cert-disabled" | "custom-certificate" | "non-root-user";
 
 /** The single native-TLS decision shared by route demand and lint. */
 export type GeneratedCertificateDemand =
@@ -45,8 +45,9 @@ export type GeneratedCertificateDemand =
 const nativeTlsSuppression = (
   config: ServiceTypeResolution["normalizedConfig"],
 ): GeneratedCertificateSuppression | undefined => {
-  if (config.certs === false) return "certs-disabled";
-  if (config.certs !== undefined && config.certs !== true) return "custom-certificate";
+  const cert = config.tls?.cert;
+  if (cert === false) return "cert-disabled";
+  if (cert !== undefined && cert !== true) return "custom-certificate";
   if (config.user !== undefined && !isRootContainerUser(config.user)) return "non-root-user";
   return undefined;
 };
@@ -57,7 +58,7 @@ const nativeTlsSuppression = (
  * The service-owned capability is `generatedCertificateEndpoint`: an owned
  * launcher can serve the service's generated certificate on that HTTPS port.
  * Only a materialized generated certificate activates the association, and an
- * authored `certs` value stays authoritative in every form (`true`, `false`, or
+ * authored `tls.cert` value stays authoritative in every form (`true`, `false`, or
  * custom material). A route asks for that certificate when it can actually land
  * on the generated listener: an HTTPS or `both` route with no selector, a
  * numeric selector naming the generated port, or a named selector resolving to
@@ -67,7 +68,7 @@ const nativeTlsSuppression = (
  * the router.
  *
  * The decision is pure and runs before feature preparation so the same seeds
- * carry the effective `certs` value into endpoint projection, assembly, plan
+ * carry the effective `tls.cert` value into endpoint projection, assembly, plan
  * cache identity, and tooling projection. It never contacts a certificate
  * authority and never mutates the authored Landofile. This is the one
  * classifier: certificate demand activates only on `active`, and lint reports
@@ -114,14 +115,14 @@ export const applyRouteDemandedCertificates = <
       ...service,
       resolution: {
         ...service.resolution,
-        normalizedConfig: { ...service.resolution.normalizedConfig, certs: true },
+        normalizedConfig: withDefaultTlsCert(service.resolution.normalizedConfig),
       },
     };
   });
 
 export interface GeneratedBackendTlsInput {
   readonly certificate: Pick<CertificatePlan, "caId" | "cn"> | undefined;
-  /** Whether the effective config materializes a generated certificate (`certs === true`). */
+  /** Whether the effective config materializes a generated certificate (`tls.cert` is true). */
   readonly generated: boolean;
 }
 

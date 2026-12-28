@@ -19,7 +19,7 @@ import { CliInvocation, type CliInvocationContext } from "../../../src/runtime/i
 /** A `commandAliases` layer as authored, in a Landofile or the global config. */
 export interface AliasLayer {
   readonly enabled?: boolean;
-  readonly disabled?: ReadonlyArray<string>;
+  readonly excludes?: ReadonlyArray<string>;
   readonly custom?: Readonly<Record<string, string>>;
 }
 
@@ -83,11 +83,11 @@ export const rebuildFailed = (error: string): Verdict => ({ cacheMiss: "rebuild-
 const aliasesYaml = (layer: AliasLayer): string[] => [
   "commandAliases:",
   ...(layer.enabled === undefined ? [] : [`  enabled: ${layer.enabled}`]),
-  ...(layer.disabled === undefined
+  ...(layer.excludes === undefined
     ? []
-    : layer.disabled.length === 0
-      ? ["  disabled: []"]
-      : ["  disabled:", ...layer.disabled.map((token) => `    - ${JSON.stringify(token)}`)]),
+    : layer.excludes.length === 0
+      ? ["  excludes: []"]
+      : ["  excludes:", ...layer.excludes.map((token) => `    - ${JSON.stringify(token)}`)]),
   ...(layer.custom === undefined
     ? []
     : [
@@ -121,9 +121,10 @@ export const landofileYaml = (appAliases: AliasLayer | undefined): string =>
   [
     "name: parity",
     ...(appAliases === undefined ? [] : aliasesYaml(appAliases)),
-    "toolingIncludes:",
-    "  ops:",
-    "    file: ./ops.tasks.yml",
+    "includes:",
+    "  - source: ./ops.tasks.yml",
+    "    kind: tooling",
+    "    namespace: ops",
     "    internal: true",
     "    flatten: true",
     "tooling:",

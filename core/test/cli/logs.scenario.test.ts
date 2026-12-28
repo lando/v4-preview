@@ -35,7 +35,7 @@ import {
 } from "@lando/engine/services/build-artifact-results";
 import { BuildOwner } from "@lando/engine/services/build-results";
 import * as BunFileSystem from "@lando/engine/services/file-system";
-import { outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
+import { containerHolding, outputRegisteredTestProvider } from "@lando/engine/testing/output-provider";
 import { makeLandoPaths } from "@lando/paths";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { StreamFrame } from "@lando/sdk/schema";
@@ -46,7 +46,7 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Layer, Redacted, Schema, Stream, Struct } from "effect";
+import { Cause, Effect, Exit, Layer, Schema, Stream, Struct } from "effect";
 import { logsSpec } from "../../src/cli/command-specs/app-exec.ts";
 import { appsScratchLogsSpec } from "../../src/cli/command-specs/apps-scratch.ts";
 import { globalLogsSpec } from "../../src/cli/command-specs/meta-global.ts";
@@ -169,6 +169,7 @@ const makeLogsLayer = (
           remediation: "Install or start the `lando` provider and confirm it can perform `pullArtifact`.",
         }),
       ),
+    findArtifact: () => Effect.succeed(undefined),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
@@ -177,8 +178,7 @@ const makeLogsLayer = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () =>
-      Effect.succeed((overrides.providerValues ?? []).map((value) => Redacted.make(value))),
+    readContainerSecrets: () => Effect.succeed(containerHolding(overrides.providerValues ?? [])),
     exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
     execStream: () => Stream.die("not used"),
     run: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
@@ -1239,10 +1239,11 @@ describe("lando logs", () => {
   ])(
     "%s preserves timestamps after registered multiline values merge records",
     async (_label, mode, format) => {
-      const lines = ["alpha123", "beta123 gamma123", "not-delta", "after"];
+      // Lines this short are not masked alone, so the start of a second secret is held, then released.
+      const lines = ["alpha123", "beta123 gamma12", "not-delta", "after"];
       const at = (second: number) => `2026-05-15T09:30:0${second}.000Z`;
       const harness = makeLogsLayer({
-        providerValues: ["alpha123\nbeta123", "gamma123\ndelta123"],
+        providerValues: ["alpha123\nbeta123", "gamma12\ndelta12"],
         logs: (target) =>
           Stream.fromIterable(
             lines.map((line, index) => ({
@@ -1259,14 +1260,14 @@ describe("lando logs", () => {
         if (terminal._tag !== "result") throw new Error("expected terminal result frame");
         const result = Schema.decodeUnknownSync(LogsAppResult)(terminal.envelope.result);
         expect(result.lines).toEqual([
-          { service: "web", stream: "stdout", line: "[redacted] gamma123", timestamp: Date.parse(at(0)) },
+          { service: "web", stream: "stdout", line: "[redacted] gamma12", timestamp: Date.parse(at(0)) },
           { service: "web", stream: "stdout", line: "not-delta", timestamp: Date.parse(at(2)) },
           { service: "web", stream: "stdout", line: "after", timestamp: Date.parse(at(3)) },
         ]);
         return;
       }
       expect(outputLines(io)).toEqual([
-        `web stdout: ${at(0)} [redacted] gamma123`,
+        `web stdout: ${at(0)} [redacted] gamma12`,
         `web stdout: ${at(2)} not-delta`,
         `web stdout: ${at(3)} after`,
       ]);

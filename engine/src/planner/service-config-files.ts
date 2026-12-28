@@ -4,11 +4,11 @@ import { mountedEntry, mountedFileBytes, mountedMissing } from "@lando/landofile
 import { assertUnderRoot } from "@lando/landofile/include-guard";
 import { sha256Hex } from "@lando/sdk/digest";
 import { LandofileValidationError } from "@lando/sdk/errors";
-import { validationIssue } from "@lando/sdk/schema";
+import { type ServiceFileConfig, type ServicePlan, validationIssue } from "@lando/sdk/schema";
 import { Effect } from "effect";
 
 export interface ServiceConfigSource {
-  readonly key: "server" | "dir";
+  readonly key: "server" | "dir" | "php";
   readonly authored: string;
   readonly source: string;
   readonly digest: string;
@@ -34,22 +34,39 @@ const canonicalOf = (path: string): Promise<string> =>
   mountedEntry(path) === undefined ? realpath(path) : kindOf(path).then(() => path);
 const bytesOf = async (path: string): Promise<Uint8Array> => mountedFileBytes(path) ?? (await readFile(path));
 
+/**
+ * An image never contains the author's `php.ini`, so its digest identifies the mount instead of the
+ * build: an edit replaces the container and keeps the image.
+ */
+export const withPhpConfigIdentity = (
+  mounts: ServicePlan["mounts"],
+  sources: ReadonlyArray<ServiceConfigSource>,
+  appRoot: string,
+): ServicePlan["mounts"] => {
+  const php = sources.find(({ key }) => key === "php");
+  if (php === undefined) return mounts;
+  const source = resolve(appRoot, php.authored);
+  return mounts.map((mount) =>
+    mount.type === "bind" && mount.source === source ? { ...mount, sourceIdentity: php.digest } : mount,
+  );
+};
+
 export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
   readonly appRoot: string;
   readonly serviceName: string;
-  readonly config: { readonly server?: string | undefined; readonly dir?: string | undefined } | undefined;
+  readonly configFiles: ServiceFileConfig | undefined;
 }): Effect.fn.Return<ReadonlyArray<ServiceConfigSource>, LandofileValidationError> {
   const sources: ServiceConfigSource[] = [];
-  for (const key of ["server", "dir"] as const) {
-    const authored = input.config?.[key];
+  for (const key of ["server", "dir", "php"] as const) {
+    const authored = input.configFiles?.[key];
     if (authored === undefined) continue;
-    const issue = `services.${input.serviceName}.config.${key}`;
+    const issue = `services.${input.serviceName}.configFiles.${key}`;
     const validationError = (message: string): LandofileValidationError =>
       new LandofileValidationError({
         message: `${issue} ${message}`,
         remediation: "Use a readable source inside the app and a path relative to the app root.",
         file: input.appRoot,
-        issues: [validationIssue(["services", input.serviceName, "config", key], message)],
+        issues: [validationIssue(["services", input.serviceName, "configFiles", key], message)],
       });
     const io = <A>(path: string, operation: () => Promise<A>): Effect.Effect<A, LandofileValidationError> =>
       Effect.tryPromise({
@@ -86,8 +103,8 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
     }
     const source = yield* contained(resolve(input.appRoot, authored), authored);
     const sourceKind = yield* io(authored, () => kindOf(source));
-    const expectedKind = { server: "regular file", dir: "directory" } as const;
-    const correctKind = { server: sourceKind.file, dir: sourceKind.directory };
+    const expectedKind = { server: "regular file", dir: "directory", php: "regular file" } as const;
+    const correctKind = { server: sourceKind.file, dir: sourceKind.directory, php: sourceKind.file };
     if (!correctKind[key]) {
       return yield* Effect.fail(
         validationError(
@@ -134,6 +151,7 @@ export const resolveServiceConfigSources = Effect.fnUntraced(function* (input: {
 
     const digest = yield* {
       server: () => fileDigest(source, authored),
+      php: () => fileDigest(source, authored),
       dir: () =>
         walk(source, "", [source]).pipe(Effect.map((records) => sha256Hex([...records].sort().join("")))),
     }[key]();

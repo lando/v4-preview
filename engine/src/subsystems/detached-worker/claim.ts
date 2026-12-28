@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { type RootOverrides, makeLandoPaths } from "@lando/paths";
 import { defineTransitions, illegalTransitionMessage } from "@lando/sdk/transitions";
@@ -133,11 +132,14 @@ export const withDetachedWorkerLock = WorkerClaim.hold;
 export const changeWorkerClaim = WorkerClaim.change;
 
 /** Removes the run directory around a worker record; fails while the record is still there. */
-export const removeUnclaimedRunDirectory = (options: WorkerLockOptions) =>
+export const removeUnclaimedRunDirectory = (
+  options: WorkerLockOptions,
+  remove: (runDir: string, access: PrivateFileAccess) => Promise<void>,
+) =>
   withDetachedWorkerLock(options, (claim) =>
     changeWorkerClaim(
       claim,
       "remove",
-      Effect.tryPromise(() => rm(dirname(options.path), { recursive: true, force: true })),
+      Effect.tryPromise(() => remove(dirname(options.path), options.privateFileAccess)),
     ),
   );

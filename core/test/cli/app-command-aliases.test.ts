@@ -11,7 +11,7 @@ import { resolveToolingRoute } from "../../src/cli/tooling-router.ts";
 const withAliasCache = async <T>(
   commandAliases: {
     readonly enabled?: boolean;
-    readonly disabled?: ReadonlyArray<string>;
+    readonly excludes?: ReadonlyArray<string>;
     readonly custom?: Readonly<Record<string, string>>;
   },
   run: (fixture: { readonly root: string; readonly cacheRoot: string }) => Promise<T>,
@@ -81,7 +81,7 @@ test("colon-form custom aliases resolve through the app policy", async () => {
 });
 
 test("disabled built-in aliases do not block canonical command ids", async () => {
-  await withAliasCache({ disabled: ["version"] }, async ({ root, cacheRoot }) => {
+  await withAliasCache({ excludes: ["version"] }, async ({ root, cacheRoot }) => {
     // Given / When
     const disabled = await Effect.runPromise(resolveToolingRoute("version", { cwd: root, cacheRoot }));
     const canonical = await Effect.runPromise(resolveToolingRoute("meta:version", { cwd: root, cacheRoot }));
@@ -276,9 +276,9 @@ test.each(["--help", "-h", "--version", "-V", "-v"] as const)(
 );
 
 test.each(["--help", "-h", "--version", "-V", "-v"] as const)(
-  "flag token %s is not-tooling when listed in disabled",
+  "flag token %s is not-tooling when listed in excludes",
   async (token) => {
-    await withAliasCache({ disabled: [token] }, async ({ root, cacheRoot }) => {
+    await withAliasCache({ excludes: [token] }, async ({ root, cacheRoot }) => {
       // Given / When
       const route = await Effect.runPromise(resolveToolingRoute(token, { cwd: root, cacheRoot }));
 

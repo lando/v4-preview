@@ -194,7 +194,7 @@ questions:
   return {
     root,
     workdir,
-    env: { ...env, LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]) },
+    env: { ...env, LANDO_TLS_CA_CERTS: JSON.stringify([caPath]) },
     fileLocator,
     httpsLocator: `https://127.0.0.1:${server.port}/private.git@${commit}`,
     challengeLocator: `https://127.0.0.1:${server.port}/private.git`,
@@ -437,7 +437,7 @@ test("reviewed index trust failures do not disclose the CA file in MCP", async (
   const session = sessionFor(
     {
       ...f,
-      env: { ...f.env, LANDO_NETWORK_CA_CERTS: JSON.stringify([join(f.root, "synthetic-mcp-ca.pem")]) },
+      env: { ...f.env, LANDO_TLS_CA_CERTS: JSON.stringify([join(f.root, "synthetic-mcp-ca.pem")]) },
     },
     ["--allow", "meta:templates:describe"],
   );

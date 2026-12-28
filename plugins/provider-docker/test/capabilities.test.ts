@@ -109,6 +109,8 @@ const expectStartIntervalNeedsNewerApi = (capabilities: ProviderCapabilities) =>
 
 const EXPECTED_CAPABILITY_FIELDS = Object.keys(ProviderCapabilities.fields)
   .filter((field) => !UNDECLARED_COMPOSE_CAPABILITY_FIELDS.includes(field))
+  // Declared only from a live engine.
+  .filter((field) => field !== "volumeSubpath")
   .sort();
 
 const EXPECTED_CAPABILITY_FIELDS_WITHOUT_HOST_PROXY = EXPECTED_CAPABILITY_FIELDS.filter(
@@ -219,6 +221,18 @@ describe("provider-docker capabilities", () => {
       else expectStartIntervalNeedsNewerApi(capabilities);
     },
   );
+
+  test.each([
+    ["1.45", true],
+    ["1.44", undefined],
+    [undefined, undefined],
+  ] as const)("declares volume subpaths from live requests at API %s: %p", async (version, honored) => {
+    // An older engine ignores the field and would mount the volume's root.
+    const api = { info: Effect.succeed({}), requestApiVersion: () => version };
+    const capabilities = await Effect.runPromise(introspectProviderCapabilities(api, "linux"));
+    expect(capabilities.volumeSubpath).toBe(honored);
+    expect(dockerCapabilitiesForHost("linux", "/var/run/docker.sock").volumeSubpath).toBeUndefined();
+  });
 
   test("leaves native healthchecks to the Docker daemon", () => {
     expect(dockerCapabilitiesForHost("linux", "unix:///var/run/docker.sock").serviceHealth).toBe("native");

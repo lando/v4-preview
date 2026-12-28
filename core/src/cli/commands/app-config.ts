@@ -6,7 +6,7 @@ import * as Writes from "@lando/engine/operations/app-config-write";
 import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
-import { emitLandofileYaml, isPlainRecord } from "@lando/sdk/landofile";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import { LandofileShape } from "@lando/sdk/schema";
 import {
@@ -22,19 +22,23 @@ import {
   uiSection,
   uiText,
 } from "@lando/sdk/ui";
+import { emitYamlDocument } from "@lando/sdk/yaml";
 import { Effect, Schema } from "effect";
 import { createDefaultEditorRunner } from "../../recipes/prompts/editor-command";
 import { CliInvocation } from "../../runtime/invocation-context";
-import {
-  type RenderContext,
-  type UiDocumentResult,
-  renderDocumentOrText,
-  uiDocumentResult,
-} from "../renderer-boundary";
+import type { RedactComponent, ResultDocument } from "../diagnostic-report";
+import { type RenderContext, type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
 import { presentConfigKeyDescription } from "./config-key-render";
-import { configRedactionTokens } from "./config-redaction";
+import { configRedactionTokens, maskSelectionByName } from "./config-redaction";
+import {
+  type ConfigPresentation,
+  presentConfigValue,
+  renderConfigPresentation,
+  resultDocument,
+  resultPanel,
+} from "./config-text";
 import { presentConfigWriteResult } from "./config-write-render";
-import { formatConfigValueYaml, formatResolvedLandofileYaml } from "./config-yaml";
+import { formatAuthoredYaml, formatConfigValueYaml } from "./config-yaml";
 import { hostEventStatusesForPlan, renderHostEventStatuses } from "./host-event-status";
 import { countLabel } from "./panel-counts";
 
@@ -48,9 +52,7 @@ export interface AppConfigOptions extends AppConfigViewOptions, Writes.AppConfig
 export const appConfigRedactionTokens = (result: unknown): readonly string[] => {
   if (result === null || typeof result !== "object") return [];
   // Command-result tokens stay substring-only; whole-token was registered during view.
-  if ("redactionTokens" in result && Array.isArray(result.redactionTokens))
-    return result.redactionTokens.filter((token): token is string => typeof token === "string");
-  if ("landofile" in result && Schema.is(LandofileShape)(result.landofile))
+  if (!("redactionTokens" in result) && "landofile" in result && Schema.is(LandofileShape)(result.landofile))
     return collectAuthoredRedactionTokens(result.landofile, undefined).substring;
   return configRedactionTokens(result);
 };
@@ -104,7 +106,6 @@ const authoredMetadata = (landofile: unknown) => {
       ? mapping.recipe.version
       : undefined;
   return {
-    name: typeof mapping.name === "string" ? mapping.name : undefined,
     services: Object.keys(isPlainRecord(mapping.services) ? mapping.services : {}),
     recipe: typeof recipe === "string" ? recipe : undefined,
     recipeVersion,
@@ -141,14 +142,16 @@ const summaryResult = (items: UiKvItem[], subtitle: string, footer: string) =>
     () => items.map(({ label, value }) => `${label.toLowerCase()}\t${value}`).join("\n"),
   );
 
-const presentAppConfigView = (
-  result: Extract<AppConfigResult, { readonly source: "resolved" | "merged" | "raw" }> & LayerMetadata,
-  summary: boolean,
-  redact: RenderContext["redact"],
-): UiDocumentResult => {
-  // Both summary renderers use these fields. Match whole values before escaping or measuring them.
-  const field = (text: string) => (summary ? escapeDiagnosticText(redact?.(text) ?? text) : text);
-  const plain = () => tableRender(result);
+type AppConfigViewResult = Extract<
+  AppConfigResult,
+  { readonly landofile: unknown } | { readonly layers: unknown }
+> &
+  LayerMetadata;
+
+/** Builds a view from the masked, encoded result. */
+const presentAppConfigView = (result: AppConfigViewResult, summary: boolean): UiDocumentResult => {
+  const field = (text: string) => (summary ? escapeDiagnosticText(text) : text);
+  const plain = () => tableText(result);
   if ("layers" in result) {
     const path = "path" in result ? result.path : undefined;
     const count = result.layers.length;
@@ -163,7 +166,7 @@ const presentAppConfigView = (
       if (layer.document === undefined) {
         blocks.push(uiText("(not set in this layer)", { dim: true }));
       } else {
-        const yaml = formatConfigValueYaml(layer.document);
+        const yaml = formatAuthoredYaml(layer.document);
         lines += yaml.split("\n", 24).length;
         blocks.push(uiCode(yaml, { language: "yaml" }));
       }
@@ -183,12 +186,9 @@ const presentAppConfigView = (
     );
   }
 
-  const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
-  const app = field(("app" in result ? result.app : undefined) ?? authored.name ?? "");
+  const authored = authoredMetadata(result.landofile);
   const { services } = authored;
-  const kv: UiKvItem[] = [
-    app.length > 0 ? { label: "App", value: app } : { label: "App", value: "(none)", muted: true },
-  ];
+  const kv: UiKvItem[] = [{ label: "App", value: field(result.app) }];
   if (authored.recipe !== undefined) {
     const recipe = field(authored.recipe);
     const version = authored.recipeVersion === undefined ? undefined : field(authored.recipeVersion).trim();
@@ -214,11 +214,12 @@ const presentAppConfigView = (
   let lines = 0;
   const sections: UiSection[] = [];
   if ("landofile" in result) {
-    const yaml =
-      result.source === "resolved"
-        ? formatResolvedLandofileYaml(result.landofile)
-        : formatConfigValueYaml(result.landofile);
-    if (yaml.length > 0) {
+    const isEmpty = result.source === "resolved" && Object.keys(result.landofile).length === 0;
+    if (!isEmpty) {
+      const yaml =
+        result.source === "resolved"
+          ? formatConfigValueYaml(result.landofile)
+          : formatAuthoredYaml(result.landofile);
       lines = yaml.split("\n", 24).length;
       sections.push(uiSection("Landofile", [uiCode(yaml, { language: "yaml" })]));
     }
@@ -256,7 +257,7 @@ const presentAppConfigView = (
   );
 };
 
-const tableRender = (result: AppConfigResult & LayerMetadata): string => {
+const tableText = (result: AppConfigResult & LayerMetadata): string => {
   if ("layers" in result)
     return result.layers
       .map(
@@ -264,36 +265,47 @@ const tableRender = (result: AppConfigResult & LayerMetadata): string => {
           `${layer.layer}\t${layer.file}\t${layer.document === undefined ? "" : JSON.stringify(layer.document)}`,
       )
       .join("\n");
-  if ("value" in result)
-    return result.value === undefined
-      ? ""
-      : result.value !== null && typeof result.value === "object"
-        ? JSON.stringify(result.value)
-        : String(result.value);
   const authored = authoredMetadata("landofile" in result ? result.landofile : undefined);
-  const app = ("app" in result ? result.app : undefined) ?? authored.name ?? "";
   const { services } = authored;
-  const lines = [`app\t${app}`, `services\t${services.length === 0 ? "(none)" : services.join(", ")}`];
+  const lines = [
+    `app\t${("app" in result ? result.app : undefined) ?? ""}`,
+    `services\t${services.length === 0 ? "(none)" : services.join(", ")}`,
+  ];
   if (authored.recipe !== undefined) lines.push(`recipe\t${authored.recipe}`);
   if (result.layerFiles?.length) lines.push(`layers\t${result.layerFiles.join(", ")}`);
   lines.push(...renderHostEventStatuses("hostEvents" in result ? (result.hostEvents ?? []) : []));
   return lines.join("\n");
 };
 
+/** The view's fields read the same encoded or decoded; the layer files are masked here because the schema omits them. */
+const withLayerFiles = <A extends AppConfigResult>(
+  masked: unknown,
+  { layerFiles }: LayerMetadata,
+  redact: RedactComponent,
+) => ({
+  ...(masked as A),
+  ...(layerFiles === undefined ? {} : { layerFiles: layerFiles.map(redact) }),
+});
+
+const presentTable = (result: AppConfigResult & LayerMetadata): ResultDocument | string =>
+  "value" in result
+    ? presentConfigValue(result.value)
+    : resultDocument((masked, redact) => tableText(withLayerFiles(masked, result, redact)));
+
+const resolvedLandofileDocument = resultDocument((result) => {
+  if (!isPlainRecord(result) || !isPlainRecord(result.landofile))
+    throw new TypeError("Expected an encoded result with a resolved Landofile.");
+  return emitYamlDocument(result.landofile, { blockText: true });
+});
+
 export const presentAppConfigResult = (
   result: AppConfigResult & LayerMetadata,
-  format: "json" | "yaml" | "table" = "table",
-  summary = false,
-  redact?: RenderContext["redact"],
-): UiDocumentResult | string => {
+  format: "json" | "yaml" | "table",
+  summary: boolean,
+): ConfigPresentation => {
   if ("subcommand" in result && result.subcommand !== undefined) {
     if (result.subcommand === "describe") return presentConfigKeyDescription(result, "Landofile");
-    if (result.subcommand === "get")
-      return result.value === undefined
-        ? ""
-        : result.value !== null && typeof result.value === "object"
-          ? JSON.stringify(result.value)
-          : String(result.value);
+    if (result.subcommand === "get") return presentConfigValue(result.value);
     return (
       presentConfigWriteResult({
         file: result.filePath,
@@ -305,21 +317,35 @@ export const presentAppConfigResult = (
         merged: "merged" in result ? result.merged : undefined,
         editSavedLabel: "Landofile",
         value: "value" in result ? result.value : undefined,
-      }) ?? tableRender(result)
+      }) ?? presentTable(result)
     );
   }
   if (format === "yaml" && result.source === "resolved" && "landofile" in result)
-    return emitLandofileYaml({ ...Schema.encodeSync(LandofileShape)(result.landofile) });
-  if (format !== "table") return tableRender(result);
-  if ("path" in result && !("layers" in result)) return "value" in result ? tableRender(result) : "";
-  return presentAppConfigView(result, summary && !("path" in result), redact);
+    return resolvedLandofileDocument;
+  if (format !== "table") return presentTable(result);
+  if (!("landofile" in result) && !("layers" in result)) return "value" in result ? presentTable(result) : "";
+  return resultPanel((masked, redact) =>
+    presentAppConfigView(
+      withLayerFiles<AppConfigViewResult>(masked, result, redact),
+      summary && !("path" in result),
+    ),
+  );
 };
 
 export const renderAppConfigResult = (
   result: AppConfigResult,
   format: "json" | "yaml" | "table" = "table",
   ctx?: RenderContext,
-): string => renderDocumentOrText(presentAppConfigResult(result, format), ctx);
+): string => {
+  const masked = maskSelectionByName(result);
+  return renderConfigPresentation(
+    presentAppConfigResult(masked, format, false),
+    AppConfigResultSchema,
+    masked,
+    ctx,
+    appConfigRedactionTokens(result),
+  );
+};
 
 export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfigOptions = {}) {
   const subcommand = options.subcommand ?? "view";
@@ -348,7 +374,7 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
       };
       if (!("source" in result) || result.source !== "resolved" || !("landofile" in result)) return result;
       const hostEvents = yield* hostEventStatusesForPlan({
-        name: result.landofile.name ?? "",
+        name: result.app,
         root: (yield* findAppRoot(options.cwd)) ?? (yield* discoveryCwd()),
         services: result.landofile.services ?? {},
         primary: result.landofile.primary,

@@ -1,9 +1,8 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ScratchAppError } from "@lando/sdk/errors";
-import type { AppPlanBase, BindMountPlan } from "@lando/sdk/schema";
+import { type AppPlanBase, type BindMountPlan, isLandoScratchSlug } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { planAppKind } from "../providers/app-placement.ts";
-import { isCanonicalScratchId } from "../scratch-app/identity.ts";
 import {
   type RootPin,
   missingProjectApproval,
@@ -54,7 +53,7 @@ export const rememberScratchInfrastructureMounts = Effect.fnUntraced(function* (
   ]);
   if (
     planAppKind(plan) !== "scratch" ||
-    !isCanonicalScratchId(plan.id) ||
+    !isLandoScratchSlug(plan.id) ||
     managedRoot.root !== plan.root ||
     mounts.length === 0 ||
     new Set(mounts.map(({ sourcePin }) => sourcePin.root)).size !== mounts.length ||
@@ -106,7 +105,7 @@ export const rememberExplicitScratchCwd = Effect.fnUntraced(function* (
         );
   if (
     planAppKind(plan) !== "scratch" ||
-    !isCanonicalScratchId(plan.id) ||
+    !isLandoScratchSlug(plan.id) ||
     service === undefined ||
     mount === undefined ||
     mount.source !== hostCwd ||

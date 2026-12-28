@@ -1,6 +1,6 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
 
-export const defaultRoutes = [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }] as const;
+export const defaultRoutes = [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }] as const;
 
 export const nodeOption = {
   type: { kind: "enum", values: ["lts", "22", "24", "26"] },

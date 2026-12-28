@@ -10,6 +10,7 @@ import {
   type EnvironmentValue,
   type ServiceCreds,
   type ServiceCredsConfig,
+  type ServiceFeatureValidationResult,
   normalizeEnvironmentValue,
 } from "@lando/sdk/schema";
 import { ServiceConfigIssue, serviceFeatureValidateEffective } from "./_feature-helpers.ts";
@@ -70,8 +71,10 @@ export const PHPMYADMIN_UNUSED_CREDS: UnusedCredsMembers = {
 };
 
 /** Effective validation for a feature that provisions or signs in with the service's authored `creds`. */
-export const claimsCreds = (featureId: string) =>
-  serviceFeatureValidateEffective(featureId, () => ({ handledServiceFields: ["creds"] }));
+export const claimsCreds = (
+  featureId: string,
+  ...others: ServiceFeatureValidationResult["handledServiceFields"]
+) => serviceFeatureValidateEffective(featureId, () => ({ handledServiceFields: ["creds", ...others] }));
 
 export const assertCredsMembersUsed = (
   authored: ServiceCredsConfig | undefined,

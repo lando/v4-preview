@@ -258,8 +258,8 @@ describe("PHP dbClient option", () => {
 
   test("Given duplicate families at different versions, when detecting, then it keeps the highest supported version", () => {
     const detected = detectPhpDbClients([
-      viewOf({ serviceName: "old", serviceType: "mariadb:10.11" }),
-      viewOf({ serviceName: "new", serviceType: "mariadb:11.4" }),
+      viewOf({ serviceName: "old", serviceType: "mariadb", image: "mariadb:10.11" }),
+      viewOf({ serviceName: "new", serviceType: "mariadb", image: "mariadb:11.4" }),
     ]);
     expect(detected).toEqual([{ family: "mariadb", version: "11.4" }]);
   });
@@ -277,9 +277,9 @@ describe("PHP dbClient option", () => {
     ]);
     expect(
       detectPhpDbClients([
-        viewOf({ serviceName: "pgvec", serviceType: "postgres", image: "pgvector/pgvector:pg18" }),
+        viewOf({ serviceName: "pgvec", serviceType: "postgres", image: "pgvector/pgvector:pg17" }),
       ]),
-    ).toEqual([{ family: "postgres", version: "16" }]);
+    ).toEqual([{ family: "postgres", version: "18" }]);
     expect(
       detectPhpDbClients([
         viewOf({
@@ -289,7 +289,7 @@ describe("PHP dbClient option", () => {
           build: { context: "." },
         }),
       ]),
-    ).toEqual([{ family: "postgres", version: "16" }]);
+    ).toEqual([{ family: "postgres", version: "18" }]);
     expect(
       detectPhpDbClients([
         viewOf({
@@ -468,9 +468,9 @@ describe("PHP dbClient option", () => {
 
   test("Given versioned postgres with a replacement build, when planning an app, then PHP auto selection falls back to default", async () => {
     const step = await planPhpDbClientStep({ type: "postgres:19", build: { context: "." } }, "postgres");
-    expect(String(step?.command)).toContain("postgresql-client-16");
+    expect(String(step?.command)).toContain("postgresql-client-18");
     expect(step?.buildKeyInputs).toMatchObject({
-      dbClient: { family: "postgres", version: "16", source: { package: "postgresql-client-16" } },
+      dbClient: { family: "postgres", version: "18", source: { package: "postgresql-client-18" } },
     });
   });
 
@@ -498,6 +498,17 @@ describe("PHP dbClient option", () => {
       });
     },
   );
+
+  test.each([
+    { type: "mariadb", image: "mariadb:latest", version: "11.4" },
+    { type: "mariadb", image: "mariadb:lts", version: "11.4" },
+    { type: "mariadb:11.8", image: "mariadb:lts", version: "11.8" },
+    { type: "mariadb:11.8", image: "example/custom:10.6", version: "11.8" },
+    { type: "mariadb:11.8", image: `mariadb@sha256:${"a".repeat(64)}`, version: "11.8" },
+  ])("auto installs the $version client for $type running $image", async ({ type, image, version }) => {
+    const step = await planPhpDbClientStep({ type, image }, "mariadb");
+    expect(String(step?.command)).toContain(`'mariadb-client=1:${version}.*'`);
+  });
 
   test("a custom MariaDB image without a recognized series retains the default client", async () => {
     const step = await planPhpDbClientStep({ type: "mariadb", image: "example/custom:10.6" }, "mariadb");
@@ -549,7 +560,7 @@ describe("PHP dbClient option", () => {
     expect(phpDbClientFeature.activatedBy).toEqual({ services: { hasFeature: PHP_FEATURE_ID } });
     expect(phpDbClientFeature.selectors).toEqual({
       hasFeature: [PHP_FEATURE_ID],
-      types: ["mariadb", "mongodb", "mysql", "mysql:8.0", "mysql:8.4", "mysql:9.7", "postgres"],
+      types: ["mariadb", "mongodb", "mysql", "postgres"],
     });
   });
 });

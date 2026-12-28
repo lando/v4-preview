@@ -112,7 +112,7 @@ describe("dotnet ServiceType", () => {
   test("resolves certificates and NuGet cache metadata", async () => {
     const resolution = await resolveDotnetService(dotnetServiceType, { type: "dotnet" });
 
-    expect(resolution.normalizedConfig.certs).toBe(true);
+    expect(resolution.normalizedConfig.tls?.cert).toBe(true);
     expect(resolution.normalizedConfig.storage).toContainEqual({
       store: "lando-cache-nuget",
       target: "/root/.nuget/packages",

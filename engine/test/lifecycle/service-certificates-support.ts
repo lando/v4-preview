@@ -20,7 +20,10 @@ import { Effect, Layer, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate-paths.ts";
-import { prepareServiceCertificates } from "../../src/lifecycle/service-certificates.ts";
+import {
+  prepareServiceCertificates,
+  projectServiceCertificates,
+} from "../../src/lifecycle/service-certificates.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -154,6 +157,14 @@ export const makeHarness = async () => {
     counts: () => ({ resolves, rootReads, issues: issued.length }),
     run,
     prepare: (plan: AppPlan) => Effect.runPromise(run(plan).pipe(Effect.map((prepared) => prepared.plan))),
+    project: (plan: AppPlan) =>
+      Effect.runPromise(
+        TestClock.setTime(clock.now).pipe(
+          Effect.andThen(projectServiceCertificates(plan)),
+          Effect.provide(layer),
+          Effect.provide(TestClock.layer()),
+        ),
+      ),
     prepareExit: (plan: AppPlan) => Effect.runPromiseExit(run(plan)),
     cleanup: () => rm(root, { recursive: true, force: true }),
   };

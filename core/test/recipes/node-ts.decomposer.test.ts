@@ -54,13 +54,13 @@ describe("node-ts decomposition", () => {
     const provenance = { id: "node-ts", version: "0.1.0", producer: nodeTsProducer, options: {} };
     expect(result.provenance).toEqual(provenance);
     expect(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: provenance,
       services: {
         web: {
           type: 'node:{{ default(env.LANDO_NODE_VERSION, "lts") }}',
           environment: { LOG_LEVEL: '{{ default(env.LOG_LEVEL, "info") }}' },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
     });
@@ -84,7 +84,7 @@ describe("node-ts decomposition", () => {
     expect(serializedFragment).not.toContain(".lando.ts");
     expect(serializedFragment).not.toContain("export default");
     expect(serializedFragment).not.toContain("ctx.env");
-    expect(Object.keys(fragment)).toEqual(["runtime", "recipe", "services"]);
+    expect(Object.keys(fragment)).toEqual(["lando", "recipe", "services"]);
   });
 
   test("has zero snapshot template violations when authoring expressions are inert literals", () => {

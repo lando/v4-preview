@@ -46,6 +46,7 @@ export type FakeContainer = {
   status: "created" | "running" | "exited";
   stdin: Uint8Array;
   readonly archives: Map<string, Uint8Array>;
+  imageId?: string;
 };
 export type FakeVolume = typeof VolumeConfig.Type & {
   readonly Driver?: string;

@@ -79,6 +79,8 @@ test.each([
   );
   expect(Exit.isFailure(result)).toBe(row.failTargets);
   expect(calls).toEqual([...row.calls]);
+  // The final flush needs running targets; a teardown past it must not prepare them again.
+  expect(harness.calls.includes("prepare")).toBe(row.calls.some((call) => call === "drain"));
   expect(disposal.phase()).toBe(
     row.failTargets ? "disposing" : row.phase === "absent" ? "absent" : "completed",
   );

@@ -92,6 +92,7 @@ describe("Compose process argv", () => {
       const result = await Effect.runPromise(
         Effect.result(
           composeService({
+            appName: "myapp",
             base: {
               name: ServiceName.make("web"),
               type: "compose",

@@ -1,8 +1,9 @@
 # lando-lint: expect-invalid app:config:lint landofile.tooling@tooling.dup.flags.note.alias landofile.tooling@tooling.ops:sync.flags.scope.alias landofile.tooling@tooling.ordered.args.second.order landofile.tooling@tooling.picky.flags.stage.default landofile.tooling@tooling.reserved.env.LANDO_MODE landofile.tooling@tooling.routed.service landofile.tooling@tooling.wrapped.wrapper
 name: lint-tooling-declarations
-toolingIncludes:
-  ops:
-    file: ./ops/.lando.tasks.yml
+includes:
+  - source: ./ops/.lando.tasks.yml
+    kind: tooling
+    namespace: ops
     internal: true
 tooling:
   ok:

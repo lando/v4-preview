@@ -27,6 +27,7 @@ import { PLUGIN_COMMAND_INPUTS_NAMESPACE } from "../plugins/plugin-package-root.
 import { BuildOwner } from "../services/build-owner.ts";
 import { makeBuildTranscriptAppDir } from "../services/build-transcript.ts";
 import { removeUnclaimedRunDirectory } from "../subsystems/detached-worker/claim.ts";
+import { removeHostProxyRunDirectory } from "../subsystems/host-proxy/run-directory.ts";
 import { forgetCredentialConvergenceFailures } from "./credential-convergence-failures.ts";
 import { serviceCertificatesOwnerDir } from "./service-certificate-paths.ts";
 
@@ -178,12 +179,10 @@ const retireRunDirectories = Effect.fnUntraced(function* (
   return yield* Effect.forEach(entries, (entry) => {
     const directory = join(paths.hostProxyRunRoot, entry);
     const record = join(directory, "worker.json");
-    return removeUnclaimedRunDirectory({
-      path: record,
-      label,
-      paths: { ...paths.roots, platform: paths.platform },
-      privateFileAccess,
-    }).pipe(
+    return removeUnclaimedRunDirectory(
+      { path: record, label, paths: { ...paths.roots, platform: paths.platform }, privateFileAccess },
+      removeHostProxyRunDirectory,
+    ).pipe(
       Effect.as(true),
       Effect.catch((error) =>
         reported.includes(directory)

@@ -17,6 +17,11 @@ describe("defaultAppNameFromCwd", () => {
     expect(defaultAppNameFromCwd("/tmp/123foo")).toBe("app-123foo");
   });
 
+  test("prefixes folder names that Lando reserves", () => {
+    expect(defaultAppNameFromCwd("/tmp/global")).toBe("app-global");
+    expect(defaultAppNameFromCwd("/tmp/scratch-shop-a1b2c3")).toBe("app-scratch-shop-a1b2c3");
+  });
+
   test("falls back when the folder name has no usable characters", () => {
     expect(defaultAppNameFromCwd("/tmp/...")).toBe("app");
     expect(defaultAppNameFromCwd("/")).toBe("app");

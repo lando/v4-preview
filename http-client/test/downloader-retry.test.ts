@@ -370,7 +370,7 @@ describe("Downloader transient retry", () => {
           urlOrigin: "https://artifacts.test",
           reason: "private",
           targetHost: "mirror.internal",
-          remediation: "Add the mirror to network.redirects.allowPrivateHosts.",
+          remediation: "Add the mirror to outboundRedirects.allowPrivateHosts.",
         }),
       },
       {},

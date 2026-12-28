@@ -89,7 +89,7 @@ for (const resultFormat of ["json", "yaml"] as const) {
             ? { streamFrames: () => [{ _tag: "stdout", chunk: "buffered chunk\n" }] as const }
             : {}),
           extraRedactionTokens: [secret],
-          sourceEnv: {},
+          hostEnv: {},
           io,
           formatError: ({ error }) => String(error),
           setExitCode: (code) => {

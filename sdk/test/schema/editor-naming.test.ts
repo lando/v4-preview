@@ -9,10 +9,10 @@ test("checks named properties through recursive references without treating dict
   const condition = { type: "boolean", description: "Checked when the step runs at invocation time." };
   expect(
     editorNamingFindings({
-      GlobalConfig: { properties: { agentEnv: { type: "object" } } },
+      GlobalConfig: { properties: { mode: { type: "object" } } },
       LandofileShape: {
         properties: {
-          agentEnv: { type: "boolean" },
+          mode: { type: "boolean" },
           fixtures: { additionalProperties: { $ref: "#/definitions/fixture" } },
           oldVariant: variant("type"),
           newVariant: variant("kind"),
@@ -45,7 +45,6 @@ test("checks named properties through recursive references without treating dict
       },
     }),
   ).toEqual([
-    "LandofileShape.agentEnv shared-type",
     "LandofileShape.fixtures.*._tag tag",
     "LandofileShape.fixtures.*.bad_key casing",
     "LandofileShape.fixtures.*.connectTimeout time-unit",
@@ -53,12 +52,13 @@ test("checks named properties through recursive references without treating dict
     "LandofileShape.fixtures.*.host_ip casing",
     "LandofileShape.fixtures.*.unless condition",
     "LandofileShape.includes.[].when condition",
+    "LandofileShape.mode shared-type",
     "LandofileShape.oldVariant.type discriminator",
     "LandofileShape.tooling.*.if condition",
   ]);
 });
 
-test("fails publication for new findings and stale debt", () => {
+test("fails publication when an editor schema breaks a naming rule", () => {
   const LandofileShape = getEditorJsonSchema("LandofileShape");
   const GlobalConfig = getEditorJsonSchema("GlobalConfig");
   expect(() => assertEditorSchemaNaming({ LandofileShape, GlobalConfig })).not.toThrow();
@@ -67,8 +67,5 @@ test("fails publication for new findings and stale debt", () => {
       LandofileShape: { properties: { new_key: { type: "number" } } },
       GlobalConfig,
     }),
-  ).toThrow(/New: LandofileShape\.new_key casing/u);
-  expect(() => assertEditorSchemaNaming({ LandofileShape, GlobalConfig: {} })).toThrow(
-    /Remove stale debt #2108: LandofileShape\.agentEnv shared-type/u,
-  );
+  ).toThrow(/LandofileShape\.new_key casing/u);
 });

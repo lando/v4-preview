@@ -447,6 +447,7 @@ describe("node package manager provisioning", () => {
     const projectFiles = [present(".nvmrc", "26\n"), packageJson("package.json", { packageManager: spec })];
     const resolution = await Effect.runPromise(
       nodeServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node" },
         appRoot: "/srv/apps/node-pm",
@@ -472,6 +473,7 @@ describe("node package manager provisioning", () => {
     ];
     const resolution = await Effect.runPromise(
       nodeServiceType.resolve({
+        appName: "myapp",
         name: "web",
         service: { type: "node", packageRoot: "apps/web" },
         appRoot: "/srv/apps/node-pm",
@@ -505,6 +507,7 @@ describe("node package manager provisioning", () => {
     const result = await Effect.runPromise(
       Effect.result(
         nodeServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: { type: "node", packageRoot: "apps/web" },
           appRoot: "/srv/apps/node-pm",
@@ -552,6 +555,7 @@ describe("node package manager provisioning", () => {
     const result = await Effect.runPromise(
       Effect.result(
         nodeServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: { type: "node", globals: { yarn: "1.22.4" } },
           appRoot: "/srv/apps/node-pm",

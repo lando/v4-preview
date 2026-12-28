@@ -71,7 +71,7 @@ import {
   renderMetaXResult,
 } from "../commands/bun";
 import { presentConfigResult } from "../commands/config";
-import { configRedactionTokens } from "../commands/config-redaction";
+import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
 import {
   ShellenvInstallRecordError,
   normalizeShellenvShell,
@@ -129,7 +129,7 @@ export const metaConfigOptionsFromInput = (
   return opts as MetaConfigOptions;
 };
 
-export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
+export const metaConfigSpec: LandoCommandSpec<ConfigResult> = withMaskedSelection<ConfigResult>({
   ...builtInMeta("meta:config"),
   resultSchema: ConfigResultSchema,
   redactionTokens: configRedactionTokens,
@@ -137,7 +137,7 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = {
     return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
   }),
   render: (result) => presentConfigResult(result),
-};
+});
 
 const metaEventsFollowMeta = builtInMeta("meta:events:follow");
 
@@ -396,7 +396,7 @@ export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, Priva
         HostPrivilegeService.layer({
           handoff: { suspend: suspendCommandProgress },
           hasTerminal: () => process.stdin.isTTY === true && process.stderr.isTTY === true,
-        }).pipe(Layer.provide(BunProcessRunner.layer)),
+        }).pipe(Layer.provideMerge(BunProcessRunner.layer)),
         makeHostMaintenanceRegistryLayer(modules),
       ),
       render: (value, renderContext) => renderUninstallResult(value, renderContext, context.setExitCode),

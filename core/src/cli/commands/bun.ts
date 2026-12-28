@@ -1,7 +1,9 @@
 import { Renderer } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { CliInvocation } from "../../runtime/invocation-context";
 import { ChildOutput } from "../child-output.ts";
 import { bunSelfRun, bunSelfX } from "./bun-self-runner";
+import { resolveSecretsRedactor } from "./secrets-redactor";
 
 export interface MetaBunOptions {
   readonly argv: ReadonlyArray<string>;
@@ -35,7 +37,6 @@ export interface MetaXOptions {
   readonly argv: ReadonlyArray<string>;
   readonly cwd?: string;
   readonly execPath?: string;
-  readonly onBanner?: (line: string) => void;
 }
 
 export interface MetaXResult {
@@ -49,14 +50,11 @@ export const MetaXResultSchema = Schema.Struct({
 });
 
 export const metaX = Effect.fn("MetaBun.runX")(function* (options: MetaXOptions) {
-  const banner = `Running ${options.spec}`;
   const policy = yield* ChildOutput;
-  if (policy?.native === true) {
-    if (options.onBanner !== undefined) options.onBanner(banner);
-    else {
-      const renderer = yield* Effect.serviceOption(Renderer);
-      if (renderer._tag === "Some") yield* renderer.value.message.info(banner);
-    }
+  const renderer = yield* Effect.serviceOption(Renderer);
+  if (policy?.native === true && renderer._tag === "Some") {
+    const { redact } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
+    yield* renderer.value.message.info(redact(`Running ${options.spec}`));
   }
   const result = yield* bunSelfX({
     spec: options.spec,

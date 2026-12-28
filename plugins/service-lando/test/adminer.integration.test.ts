@@ -36,7 +36,7 @@ test.skipIf(socket === undefined && !required)(
             LANDO_USER_CACHE_ROOT: join(root, "cache"),
             LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
             LANDO_PROVIDER: "podman",
-            LANDO_CONFIG__default_provider_id: "podman",
+            LANDO_CONFIG__default_provider: "podman",
             DOCKER_HOST: `unix://${socket.socketPath}`,
             LANDO_TEST_DOCKER_SOCKET: undefined,
             LANDO_TEST_WINDOWS_DOCKER_SOCKET: undefined,

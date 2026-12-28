@@ -55,6 +55,7 @@ import {
 } from "../src/services/tomcat.ts";
 import { valkeyServiceType } from "../src/services/valkey.ts";
 import { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "../src/services/varnish.ts";
+import { xhguiServiceType } from "../src/services/xhgui.ts";
 
 interface CatalogCompositionEntry {
   readonly serviceType: ServiceType;
@@ -133,6 +134,7 @@ const catalogEntries: ReadonlyArray<CatalogCompositionEntry> = [
   { serviceType: varnishServiceType, landofileService: { type: "varnish", backend: "web" } },
   { serviceType: varnish6ServiceType, landofileService: { type: "varnish:6", backend: "web" } },
   { serviceType: varnish7ServiceType, landofileService: { type: "varnish:7", backend: "web" } },
+  { serviceType: xhguiServiceType, landofileService: { type: "xhgui" } },
 ];
 
 const decodeService = (entry: CatalogCompositionEntry) => {
@@ -254,6 +256,7 @@ describe("service catalog per-type checklist × composition contract suite", () 
       "varnish",
       "varnish:6",
       "varnish:7",
+      "xhgui",
     ]);
   });
 });

@@ -3,6 +3,7 @@ import { DeprecationNotice } from "./deprecation.ts";
 import { Environment } from "./environment-value.ts";
 import { CommandSpec, PortablePath, ToolingVarLiteral } from "./primitives.ts";
 import { ToolingArgShape, ToolingFlagShape } from "./tooling-input.ts";
+import { inputNamedKeys } from "./user-named-keys.ts";
 
 // ==== Effective task data, after shorthand and environment normalization.
 
@@ -41,8 +42,8 @@ export const CompiledToolingTask = Schema.Struct({
   summary: Schema.optionalKey(Schema.String),
   cmd: Schema.optionalKey(CommandSpec),
   cmds: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, step]))),
-  flags: Schema.optionalKey(Schema.Record(Schema.String, ToolingFlagShape)),
-  args: Schema.optionalKey(Schema.Record(Schema.String, ToolingArgShape)),
+  flags: Schema.optionalKey(Schema.Record(Schema.String, ToolingFlagShape).annotate(inputNamedKeys)),
+  args: Schema.optionalKey(Schema.Record(Schema.String, ToolingArgShape).annotate(inputNamedKeys)),
   arguments: Schema.optionalKey(Schema.Literal(false)),
   wrapper: Schema.optionalKey(Schema.Boolean),
   destructive: Schema.optionalKey(Schema.Boolean),

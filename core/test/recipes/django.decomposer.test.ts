@@ -30,7 +30,7 @@ const authoringOf = (options: Parameters<typeof decompose>[0]) => {
 };
 
 describe("django decomposition", () => {
-  test("preserves authored settings on web and worker when a local layer overrides the scaffold", async () => {
+  test("a local layer can customize web's shared settings and the worker's command", async () => {
     const merged = await loadWithLocalRecipe(
       "django",
       { ...withWorker, database: "sqlite" },
@@ -40,9 +40,7 @@ describe("django decomposition", () => {
       DJANGO_SETTINGS_MODULE: project.web_settings
       DATABASE_URL: sqlite:////app/web.sqlite3
   worker:
-    environment:
-      DJANGO_SETTINGS_MODULE: project.worker_settings
-      DATABASE_URL: sqlite:////app/worker.sqlite3
+    command: celery -A project worker
 `,
     );
     expect(merged).toMatchObject({
@@ -53,14 +51,26 @@ describe("django decomposition", () => {
             DATABASE_URL: "sqlite:////app/web.sqlite3",
           },
         },
-        worker: {
-          type: "python:3.12",
-          environment: {
-            DJANGO_SETTINGS_MODULE: "project.worker_settings",
-            DATABASE_URL: "sqlite:////app/worker.sqlite3",
-          },
-        },
+        worker: { from: "web", command: "celery -A project worker" },
       },
+    });
+  });
+
+  test("locates a worker-only environment override in the local layer", async () => {
+    await expect(
+      loadWithLocalRecipe(
+        "django",
+        withWorker,
+        "services:\n  worker:\n    environment:\n      DJANGO_SETTINGS_MODULE: project.worker_settings\n",
+      ),
+    ).rejects.toMatchObject({
+      issues: [
+        {
+          path: ["services", "worker", "environment"],
+          reason: "derived-service.override",
+          source: { layer: "local" },
+        },
+      ],
     });
   });
 
@@ -86,7 +96,7 @@ describe("django decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "python:3.12",
@@ -97,7 +107,7 @@ describe("django decomposition", () => {
             REDIS_URL: "{{ services.cache.connectionUrl }}",
           },
           depends_on: ["cache", "database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "postgres" },
         cache: { type: "redis" },
@@ -118,7 +128,7 @@ describe("django decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });
@@ -130,16 +140,9 @@ describe("django decomposition", () => {
     )(authoringOf(withWorker));
     expect(Object.keys(authoring.services).sort()).toEqual(["cache", "database", "web", "worker"]);
     expect<unknown>(authoring.services.worker).toEqual({
-      type: "python:3.12",
-      framework: "django",
+      from: "web",
       command: "celery -A config worker --loglevel=info",
-      endpoints: [],
       restart: "unless-stopped",
-      environment: {
-        DATABASE_URL: "{{ services.database.connectionUrl }}",
-        REDIS_URL: "{{ services.cache.connectionUrl }}",
-      },
-      depends_on: ["cache", "database"],
     });
   });
 
@@ -152,11 +155,10 @@ describe("django decomposition", () => {
         DATABASE_URL: "{{ services.database.connectionUrl }}",
         REDIS_URL: "{{ services.cache.connectionUrl }}",
       };
-      // Then web and any enabled worker receive both connection URLs.
       expect(selectedFragment(result.fragment)).toMatchObject({
         services: {
           web: { environment },
-          ...(options.celery ? { worker: { environment } } : {}),
+          ...(options.celery ? { worker: { from: "web" } } : {}),
         },
       });
     },

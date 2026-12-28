@@ -116,7 +116,7 @@ type SelectedRoot = Effect.Success<ReturnType<typeof selectLandofileRoot>>;
 
 export const compileScratchForkRoot = (
   selection: SelectedRoot,
-  inputs: LandofileRuntimeInputs,
+  inputs: Parameters<typeof compileSelectedLandofileRoot>[1],
   pins: Parameters<typeof compileSelectedLandofileRoot>[2],
 ): Effect.Effect<Effect.Success<ReturnType<typeof compileSelectedLandofileRoot>>, ScratchAppError> =>
   compileSelectedLandofileRoot(selection, inputs, pins).pipe(
@@ -167,7 +167,7 @@ export const selectCopiedScratchRoot = Effect.fnUntraced(function* (input: {
 });
 
 export const assertScratchForkLandofile = (landofile: LoadScopedLandofile) =>
-  assertUserAppIdNotReserved(landofile.document).pipe(
+  assertUserAppIdNotReserved(landofile).pipe(
     mapFailures(
       (cause) =>
         new ScratchAppError({

@@ -35,7 +35,7 @@ export type PluginMetadata = typeof PluginMetadata.Type;
 /** A plugin discovery or load failure as a redacted, bounded diagnostic. */
 export const diagnostic = Effect.fnUntraced(function* (error: unknown) {
   const service = yield* RedactionService;
-  const redactor = yield* service.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  const redactor = yield* service.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
   const tagged = Schema.is(PluginCommandDiagnostic)(error);
   const bounded = (text: string) => escapeDiagnosticText(redactor.redactString(text)).slice(0, 512);
   return {

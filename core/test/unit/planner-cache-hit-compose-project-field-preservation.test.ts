@@ -25,7 +25,6 @@ test("Given supported project fields, when planning twice, then the cache hit re
   const configs = { app: { file: "./app.conf" } } as const;
   const landofile = Schema.decodeUnknownSync(LandofileShape)({
     name: "preserved-project-field",
-    runtime: 4,
     configs,
     services: { web: { image: "node:lts", home: false } },
   });

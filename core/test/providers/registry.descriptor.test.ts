@@ -85,7 +85,10 @@ const makeDependencyLayer = (manifests: ReadonlyArray<PluginManifest>) => {
     Layer.succeed(HttpClient.HttpClient, httpClient),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused helper"),
+        resolve: () => Effect.die("unused helper"),
+      }),
     ),
     Layer.succeed(ManagedFileService, managedFiles.service),
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/descriptor-registry-test" })),

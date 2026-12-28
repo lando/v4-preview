@@ -15,7 +15,7 @@ import {
 const expectCertsRejection = async (input: {
   readonly appRoot: string;
   readonly cacheRoot: string;
-  readonly certs: unknown;
+  readonly file: string;
   readonly message: string;
 }) => {
   const exit = await Effect.runPromiseExit(
@@ -24,8 +24,9 @@ const expectCertsRejection = async (input: {
       cacheRoot: input.cacheRoot,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-invalid",
-        runtime: 4,
-        services: { web: { type: "node:22", certs: input.certs } },
+        services: {
+          web: { type: "node:22", tls: { cert: { file: input.file, key: "./certs/custom.key" } } },
+        },
       }),
     }),
   );
@@ -35,12 +36,12 @@ const expectCertsRejection = async (input: {
   const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
   expect(failure).toBeInstanceOf(LandofileValidationError);
   if (!(failure instanceof LandofileValidationError)) throw new Error("expected a validation error");
-  expect(String(failure)).toContain("services.web.certs");
+  expect(String(failure)).toContain("services.web.tls.cert");
   expect(String(failure)).toContain(input.message);
   // Lint renders issues, not the error's remediation, so the fix has to ride on the issue.
   expect(failure.remediation.length).toBeGreaterThan(0);
   expect(failure.issues).toEqual([
-    expect.objectContaining({ path: ["services", "web", "certs"], suggestion: failure.remediation }),
+    expect.objectContaining({ path: ["services", "web", "tls", "cert"], suggestion: failure.remediation }),
   ]);
 };
 
@@ -60,21 +61,18 @@ test("mounts validated custom certificate material without contacting the certif
       resolver: untouchable.resolver,
       landofile: Schema.decodeUnknownSync(LandofileShape)({
         name: "certs-custom",
-        runtime: 4,
         services: {
           pair: {
             type: "node:22",
-            certs: { cert: "./certs/custom.crt", key: "./certs/custom.key" },
+            tls: { cert: { file: "./certs/custom.crt", key: "./certs/custom.key" } },
           },
-          single: { type: "node:22", certs: "./certs/custom.crt" },
-          off: { type: "node:22", certs: false },
+          off: { type: "node:22", tls: { cert: false } },
         },
       }),
     });
 
     expect(untouchable.calls()).toBe(0);
     const pair = appPlan.services[ServiceName.make("pair")];
-    const single = appPlan.services[ServiceName.make("single")];
     const off = appPlan.services[ServiceName.make("off")];
     expect(pair?.environment.LANDO_SERVICE_CERT).toBe("/etc/lando/certs/leaf/pair.crt");
     expect(pair?.environment.LANDO_SERVICE_KEY).toBe("/etc/lando/certs/leaf/pair.key");
@@ -90,17 +88,11 @@ test("mounts validated custom certificate material without contacting the certif
       ]),
     );
 
-    expect(single?.environment.LANDO_SERVICE_CERT).toBe("/etc/lando/certs/leaf/single.crt");
-    expect(single?.environment.LANDO_SERVICE_KEY).toBeUndefined();
-    expect(single?.certs).toBeUndefined();
-    expect(single?.extensions["@lando/core/certs"]).toBe("custom");
-
     expect(off?.environment.LANDO_SERVICE_CERT).toBeUndefined();
     expect(off?.certs).toBeUndefined();
     expect(off?.extensions["@lando/core/certs"]).toBe("none");
     const restored = Schema.decodeSync(AppPlan)(Schema.encodeSync(AppPlan)(appPlan));
     expect(restored.services[ServiceName.make("pair")]?.extensions["@lando/core/certs"]).toBe("custom");
-    expect(restored.services[ServiceName.make("single")]?.extensions["@lando/core/certs"]).toBe("custom");
     expect(restored.services[ServiceName.make("off")]?.extensions["@lando/core/certs"]).toBe("none");
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -119,19 +111,19 @@ test("rejects custom certificate paths that escape the app root or do not exist"
     await expectCertsRejection({
       appRoot,
       cacheRoot,
-      certs: "../outside.crt",
+      file: "../outside.crt",
       message: "must stay inside the app root",
     });
     await expectCertsRejection({
       appRoot,
       cacheRoot,
-      certs: "./certs/missing.crt",
+      file: "./certs/missing.crt",
       message: "could not be read",
     });
     await expectCertsRejection({
       appRoot,
       cacheRoot,
-      certs: "./certs",
+      file: "./certs",
       message: "must be a regular file",
     });
   } finally {
@@ -148,7 +140,7 @@ test.each([
       { id: "second", pluginName: "@acme/second", source: "user" },
     ],
   },
-])("rejects certs: true when $name certificate authorities are selectable", async ({ candidates }) => {
+])("rejects tls.cert: true when $name certificate authorities are selectable", async ({ candidates }) => {
   // Given: the contribution graph (not the bundled manifests) decides the candidates
   const root = await mkdtemp(join(tmpdir(), "lando-planner-certs-unavailable-"));
   const appRoot = join(root, "app");
@@ -162,8 +154,7 @@ test.each([
         graph: certificateAuthorityGraph(candidates),
         landofile: Schema.decodeUnknownSync(LandofileShape)({
           name: "certs-no-ca",
-          runtime: 4,
-          services: { web: { type: "node:22", certs: true } },
+          services: { web: { type: "node:22", tls: { cert: true } } },
         }),
       }),
     );
@@ -174,17 +165,17 @@ test.each([
     const failure = Option.getOrThrow(Cause.findErrorOption(exit.cause));
     expect(failure).toBeInstanceOf(LandofileValidationError);
     if (!(failure instanceof LandofileValidationError)) throw new Error("expected a validation error");
-    expect(failure.issues).toMatchObject([{ path: ["services", "web", "certs"] }]);
+    expect(failure.issues).toMatchObject([{ path: ["services", "web", "tls", "cert"] }]);
     const expected =
       candidates.length === 0
         ? {
-            message: "services.web.certs No certificate authority is available.",
+            message: "services.web.tls.cert No certificate authority is available.",
             remediation:
               "Enable or install a certificate authority plugin, or provide custom certificate paths.",
           }
         : {
             message:
-              "services.web.certs Multiple certificate authorities are available and none is the platform default.",
+              "services.web.tls.cert Multiple certificate authorities are available and none is the platform default.",
             remediation:
               "Disable all but one certificate authority plugin or add one matching defaultFor declaration.",
           };

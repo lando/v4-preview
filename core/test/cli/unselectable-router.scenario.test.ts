@@ -36,7 +36,7 @@ for (const { argv, command, exit: expectedExit, reportsReason, error } of cases)
       await mkdir(app);
       await mkdir(conf);
       await writeFile(join(app, ".lando.yml"), "name: repro\nservices:\n  web:\n    type: nginx\n");
-      await writeFile(join(conf, "config.yml"), "defaultRouterService: missing\n");
+      await writeFile(join(conf, "config.yml"), "defaultRouter: missing\n");
 
       // When
       const proc = Bun.spawn([process.execPath, cliEntry, "--format=json", ...argv], {

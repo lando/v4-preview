@@ -70,7 +70,7 @@ export const app = {
   versionConstraints: [{ range: ">=4", source: "/app/.lando.yml", layer: "canonical", order: 3 }],
   toolingFingerprint: sha256Hex("tooling"),
   entriesFingerprint: sha256Hex("entries"),
-  aliasPolicy: { enabled: true, disabled: ["deploy"], custom: { ship: "deploy" } },
+  aliasPolicy: { enabled: true, excludes: ["deploy"], custom: { ship: "deploy" } },
   generatedAtMs: 20,
   entries: [
     entry,

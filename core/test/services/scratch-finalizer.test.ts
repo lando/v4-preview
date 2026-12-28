@@ -80,7 +80,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -101,7 +100,6 @@ const capabilities: ProviderCapabilities = {
 
 const forkLandofile = [
   "name: forkme",
-  "runtime: 4",
   "provider: lando",
   "primary: appserver",
   "services:",

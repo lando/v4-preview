@@ -25,47 +25,72 @@ const load = () =>
     }),
   );
 const fragment = "sibling/compose.yaml";
+const include = `includes:\n  - source: ./${fragment}\n    kind: compose\n`;
 const mail = ServiceName.make("mail");
 const main = ServiceName.make("main");
 
-test.each([`include: [${fragment}]`, `includes:\n  - source: ./${fragment}\n    kind: compose`])(
-  "defaults plain Compose services with %s and retains fragment provenance",
-  async (include) => {
-    // Given
-    await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}\n`);
-    await writeFile(
-      join(root, fragment),
-      "services:\n  mail:\n    image: axllent/mailpit:v1.27\n    env_file: [.env.mail]\n    volumes: ['./data:/data']\n",
-    );
-    // When
-    const compiled = await load();
-    const document = compiled.document;
-    // Then
-    expect(document.services?.[mail]).toMatchObject({
-      type: "compose",
-      appMount: false,
-      image: "axllent/mailpit:v1.27",
-      env_file: ["./sibling/.env.mail"],
-      volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
-    });
-    expect(document.services?.[mail]?.home).toBeUndefined();
-    for (const key of ["type", "appMount"])
-      expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", key])).toEqual({
-        file: join(root, fragment),
-        layer: "canonical",
-        path: ["services", "mail"],
-      });
-    expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", "env_file", 0])).toEqual({
+test("defaults plain Compose services and retains fragment provenance", async () => {
+  // Given
+  await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
+  await writeFile(
+    join(root, fragment),
+    "services:\n  mail:\n    image: axllent/mailpit:v1.27\n    env_file: [.env.mail]\n    volumes: ['./data:/data']\n",
+  );
+  // When
+  const compiled = await load();
+  const document = compiled.document;
+  // Then
+  expect(document.services?.[mail]).toMatchObject({
+    type: "compose",
+    appMount: false,
+    image: "axllent/mailpit:v1.27",
+    env_file: ["./sibling/.env.mail"],
+    volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
+  });
+  expect(document.services?.[mail]?.home).toBeUndefined();
+  for (const key of ["type", "appMount"])
+    expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", key])).toEqual({
       file: join(root, fragment),
       layer: "canonical",
-      path: ["services", "mail", "env_file", 0],
+      path: ["services", "mail"],
     });
-  },
-);
+  expect(getLandofileValueSource(provenanceIn(compiled), ["services", "mail", "env_file", 0])).toEqual({
+    file: join(root, fragment),
+    layer: "canonical",
+    path: ["services", "mail", "env_file", 0],
+  });
+});
+
+test("loads one-line mappings in an included Compose file", async () => {
+  // Given
+  await writeFile(
+    join(root, ".lando.yml"),
+    `name: defaults\nincludes:\n  - {source: ./${fragment}, kind: compose}\n`,
+  );
+  await writeFile(
+    join(root, fragment),
+    `services:
+  mail:
+    image: axllent/mailpit:v1.27
+    environment: {MODE: dev, "LABEL": "two, words"}
+    healthcheck: {test: [CMD, "true"], interval: 5s}
+    volumes: [{type: bind, source: ./data, target: /data}]
+`,
+  );
+  // When
+  const { document } = await load();
+  // Then
+  expect(document.services?.[mail]).toMatchObject({
+    type: "compose",
+    environment: { MODE: "dev", LABEL: "two, words" },
+    healthcheck: { kind: "command", command: ["true"], intervalSeconds: 5 },
+    volumes: [{ type: "bind", source: "./sibling/data", target: "/data" }],
+  });
+});
 
 test("rebases compose include paths when the app root is a symlink alias", async () => {
   const alias = join(dirname(root), `alias-${basename(root)}`);
-  await writeFile(join(root, ".lando.yml"), `name: defaults\ninclude: [${fragment}]\n`);
+  await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
   await writeFile(
     join(root, fragment),
     "services:\n  mail:\n    image: axllent/mailpit:v1.27\n    env_file: [.env.mail]\n    volumes: ['./data:/data']\n",
@@ -90,7 +115,7 @@ test("rebases compose include paths when the app root is a symlink alias", async
 
 test("preserves explicit fragment service values", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), `name: defaults\ninclude: [${fragment}]\n`);
+  await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
   await writeFile(
     join(root, fragment),
     "services:\n  mail:\n    type: mailpit\n    home:\n      path: /home/mail\n    appMount: /site\n",
@@ -113,10 +138,10 @@ test("preserves explicit fragment service values", async () => {
 
 test.each([".lando.yml", ".lando.local.yml"])("lets %s override Compose defaults", async (file) => {
   // Given
-  const include = `name: defaults\ninclude: [${fragment}]\n`;
+  const base = `name: defaults\n${include}`;
   const override =
     "services:\n  mail:\n    type: mailpit\n    home:\n      path: /home/mail\n    appMount: /site\n";
-  await writeFile(join(root, ".lando.yml"), include + (file === ".lando.yml" ? override : ""));
+  await writeFile(join(root, ".lando.yml"), base + (file === ".lando.yml" ? override : ""));
   if (file !== ".lando.yml") await writeFile(join(root, file), override);
   await writeFile(join(root, fragment), "services:\n  mail:\n    image: axllent/mailpit:v1.27\n");
   // When
@@ -163,7 +188,7 @@ test.each([`includes: [${fragment}]`, `includes:\n  - source: ${fragment}\n    k
 
 test("does not default a nested Landofile fragment inside a Compose fragment", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), `name: defaults\ninclude: [${fragment}]\n`);
+  await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
   await writeFile(join(root, fragment), "includes: [./lando.yml]\n");
   await writeFile(join(root, "sibling/lando.yml"), "services:\n  mail:\n    image: mailpit\n");
   // When
@@ -178,7 +203,7 @@ test.each(["services:\n  mail: !override", "services: !override\n  mail:"])(
   "defaults Compose services within override mappings: %s",
   async (services) => {
     // Given
-    await writeFile(join(root, ".lando.yml"), `name: defaults\ninclude: [${fragment}]\n`);
+    await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
     await writeFile(
       join(root, fragment),
       `${services}\n    image: mailpit\n    env_file: !override [.env.mail]\n    volumes: !override ['./data:/data']\n`,
@@ -197,7 +222,7 @@ test.each(["services:\n  mail: !override", "services: !override\n  mail:"])(
 
 test("does not resurrect a reset Compose service", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), `name: defaults\ninclude: [${fragment}]\n`);
+  await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
   await writeFile(join(root, fragment), "services:\n  mail: !reset\n");
   // When
   const { document } = await load();
@@ -208,7 +233,10 @@ test("does not resurrect a reset Compose service", async () => {
 test("rebases nested Compose includes exactly once from each declaring directory", async () => {
   // Given
   await mkdir(join(root, "a/b"), { recursive: true });
-  await writeFile(join(root, ".lando.yml"), "name: nested\ninclude: [a/compose.yaml]\n");
+  await writeFile(
+    join(root, ".lando.yml"),
+    "name: nested\nincludes:\n  - source: ./a/compose.yaml\n    kind: compose\n",
+  );
   await writeFile(join(root, "a/compose.yaml"), "include: [b/compose.yaml]\n");
   await writeFile(
     join(root, "a/b/compose.yaml"),
@@ -227,7 +255,7 @@ test("rebases nested Compose includes exactly once from each declaring directory
 
 test("still rejects unsupported env_file objects rather than bypassing Compose dispositions", async () => {
   // Given
-  await writeFile(join(root, ".lando.yml"), `name: defaults\ninclude: [${fragment}]\n`);
+  await writeFile(join(root, ".lando.yml"), `name: defaults\n${include}`);
   await writeFile(
     join(root, fragment),
     "services:\n  mail:\n    image: mailpit\n    env_file:\n      - path: .env.mail\n        required: false\n",

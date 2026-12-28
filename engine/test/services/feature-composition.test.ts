@@ -16,6 +16,7 @@ const base: BaseSeed = {
 };
 
 const inputFor = (features: ReadonlyArray<ServiceFeatureDefinition>): ComposeServiceInput => ({
+  appName: "myapp",
   base: { ...base, defaultFeatures: [] },
   baseKind: "lando",
   appRoot: "/tmp/lando-app",

@@ -48,7 +48,7 @@ const DOCS_FRAGMENT = [
   "",
 ].join("\n");
 
-describe("tooling includes — canonical includes[] kind: tooling", () => {
+describe("tooling includes — composition", () => {
   let appRoot: string;
 
   beforeEach(async () => {
@@ -61,32 +61,20 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
     await rm(appRoot, { recursive: true, force: true });
   });
 
-  test.each(["includes", "toolingIncludes"])(
-    "%s keeps string tasks and include vars until composition",
-    async (form) => {
-      // Given
-      await writeFile(join(appRoot, "tasks.yml"), "tooling:\n  greet: echo hi\n  off: false\n");
-      const entry = {
-        source: "./tasks.yml",
-        kind: "tooling" as const,
-        namespace: "docs",
-        vars: { PORT: 4321 },
-      };
-      const landofile =
-        form === "includes"
-          ? { includes: [entry] }
-          : {
-              toolingIncludes: { docs: { file: "./tasks.yml", vars: { PORT: 4321 } } },
-            };
-      // When
-      const resolved = await resolve(landofile, appRoot);
-      // Then
-      expect(resolved.document.tooling).toEqual({
-        "docs:greet": { cmd: "echo hi", vars: { PORT: 4321 } },
-        "docs:off": { disabled: true },
-      });
-    },
-  );
+  test("keeps string tasks and include vars until composition", async () => {
+    // Given
+    await writeFile(join(appRoot, "tasks.yml"), "tooling:\n  greet: echo hi\n  off: false\n");
+    // When
+    const resolved = await resolve(
+      { includes: [{ source: "./tasks.yml", kind: "tooling", namespace: "docs", vars: { PORT: 4321 } }] },
+      appRoot,
+    );
+    // Then
+    expect(resolved.document.tooling).toEqual({
+      "docs:greet": { cmd: "echo hi", vars: { PORT: 4321 } },
+      "docs:off": { disabled: true },
+    });
+  });
 
   test("an authored object replaces an included string without inheriting command or vars", async () => {
     // Given
@@ -94,7 +82,7 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
     // When
     const resolved = await resolve(
       {
-        toolingIncludes: { docs: { file: "./tasks.yml", vars: { PORT: 4321 } } },
+        includes: [{ kind: "tooling", namespace: "docs", source: "./tasks.yml", vars: { PORT: 4321 } }],
         tooling: { "docs:greet": { cmd: "echo local", service: ":host" } },
       },
       appRoot,
@@ -108,17 +96,19 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
     await writeFile(join(appRoot, "tasks.yml"), "tooling:\n  greet: echo hi\n");
     await writeFile(
       join(appRoot, "outer.yml"),
-      "toolingIncludes:\n  inner:\n    file: ./tasks.yml\n    vars:\n      PORT: 5173\n",
+      "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: inner\n    vars:\n      PORT: 5173\n",
     );
     // When
     const resolved = await resolve(
       {
-        toolingIncludes: {
-          docs: {
-            file: "./outer.yml",
+        includes: [
+          {
+            kind: "tooling",
+            namespace: "docs",
+            source: "./outer.yml",
             vars: { PORT: 4321, MODE: "docs" },
           },
-        },
+        ],
       },
       appRoot,
     );
@@ -207,7 +197,7 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
       );
       await writeFile(
         join(appRoot, "docs", ".lando.tasks.yml"),
-        `toolingIncludes:\n  nested:\n    file: ./nested.yml\n    flatten: true\ntooling: ${directive}\n`,
+        `includes:\n  - source: ./nested.yml\n    kind: tooling\n    namespace: nested\n    flatten: true\ntooling: ${directive}\n`,
         "utf8",
       );
       const resolved = await resolve(
@@ -246,22 +236,6 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
       expect(error.kind).toBe("forbidden-field");
       expect(error.remediation).toContain("flatten");
     }
-  });
-
-  test("the shorthand rejects flatten with aliases the same way the canonical spelling does", async () => {
-    // Given the equivalent shorthand spelling of the same unusable combination
-    const landofile: LandofileShape = {
-      toolingIncludes: {
-        docs: { file: "./docs/.lando.tasks.yml", flatten: true, aliases: ["documentation"] },
-      },
-    };
-
-    // When the include is resolved
-    const error = await failure(landofile, appRoot);
-
-    // Then both spellings fail identically
-    expect(error._tag).toBe("LandofileIncludeError");
-    if (error._tag === "LandofileIncludeError") expect(error.kind).toBe("forbidden-field");
   });
 
   test("internal marks every included task hidden without polluting the task shape", async () => {
@@ -317,14 +291,10 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
     };
 
     // When
-    const resolved = await resolve(
-      { ...landofile, toolingIncludes: { shorthand: { file: "./docs/.lando.tasks.yml" } } },
-      appRoot,
-    );
+    const resolved = await resolve(landofile, appRoot);
 
     // Then
     expect(resolved.document.includes).toBeUndefined();
-    expect(resolved.document).not.toHaveProperty("toolingIncludes");
   });
 
   test("keeps canonical tooling declarations from every ordinary fragment", async () => {
@@ -344,16 +314,11 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
       "utf8",
     );
 
-    // When both fragments are included and the equivalent shorthand is resolved
-    const canonical = await resolve({ includes: ["./a/app.yml", "./b/app.yml"] }, appRoot);
-    const shorthand = await resolve(
-      { toolingIncludes: { a: { file: "./a/tasks.yml" }, b: { file: "./b/tasks.yml" } } },
-      appRoot,
-    );
+    // When both fragments are included
+    const resolved = await resolve({ includes: ["./a/app.yml", "./b/app.yml"] }, appRoot);
 
-    // Then neither fragment's declaration is dropped and both spellings agree
-    expect(Object.keys(canonical.document.tooling ?? {}).sort()).toEqual(["a:build", "b:test"]);
-    expect(canonical.document.tooling).toEqual(shorthand.document.tooling);
+    // Then neither declaration is dropped
+    expect(Object.keys(resolved.document.tooling ?? {}).sort()).toEqual(["a:build", "b:test"]);
   });
 
   test("keeps every canonical declaration pointing one namespace at several fragments", async () => {
@@ -396,26 +361,25 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
     expect(String(failure)).toContain('Tooling includes both contribute task "shared:build"');
   });
 
-  test("rejects a remote source in either include spelling", async () => {
-    // Given the same remote intent authored through each spelling
-    const canonical = await resolve(
-      { includes: [{ source: "https://example.test/tasks.yml", kind: "tooling", namespace: "ns" }] },
-      appRoot,
-    ).catch((cause: unknown) => cause);
-    const shorthand = await resolve(
-      { toolingIncludes: { ns: { file: "https://example.test/tasks.yml", optional: true } } },
+  test("rejects a remote source even when the include is optional", async () => {
+    // When
+    const error = await resolve(
+      {
+        includes: [
+          { kind: "tooling", namespace: "ns", source: "https://example.test/tasks.yml", optional: true },
+        ],
+      },
       appRoot,
     ).catch((cause: unknown) => cause);
 
-    // Then neither spelling silently degrades the remote source to a local miss
-    expect(String(canonical)).toContain("unsupported remote source");
-    expect(String(shorthand)).toContain("unsupported remote source");
+    // Then the source does not degrade to a local miss
+    expect(String(error)).toContain("unsupported remote source");
   });
 
   test("strips control bytes authored into an include source", async () => {
     // Given a fragment path carrying a raw terminal escape sequence
     const failure = await resolve(
-      { toolingIncludes: { ns: { file: "./\u001b[31mmissing.yml" } } },
+      { includes: [{ kind: "tooling", namespace: "ns", source: "./\u001b[31mmissing.yml" }] },
       appRoot,
     ).catch((cause: unknown) => cause);
 
@@ -428,7 +392,7 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
     await mkdir(join(appRoot, "fragments"), { recursive: true });
     await writeFile(
       join(appRoot, "fragments", "app.yml"),
-      ["toolingIncludes:", "  docs:", "    file: ./tasks.yml", ""].join("\n"),
+      ["includes:", "  - source: ./tasks.yml", "    kind: tooling", "    namespace: docs", ""].join("\n"),
       "utf8",
     );
     await writeFile(
@@ -445,7 +409,7 @@ describe("tooling includes — canonical includes[] kind: tooling", () => {
   });
 });
 
-describe("tooling includes — toolingIncludes shorthand", () => {
+describe("tooling includes — nesting", () => {
   let appRoot: string;
 
   beforeEach(async () => {
@@ -458,65 +422,16 @@ describe("tooling includes — toolingIncludes shorthand", () => {
     await rm(appRoot, { recursive: true, force: true });
   });
 
-  test("produces the same resolved tooling as the equivalent includes[] entry", async () => {
-    // Given the canonical and shorthand spellings of the same include
-    const canonical: LandofileShape = {
-      name: "demo",
-      includes: [
-        {
-          source: "./docs/.lando.tasks.yml",
-          kind: "tooling",
-          namespace: "docs",
-          aliases: ["documentation"],
-          excludes: ["publish"],
-          vars: { DOCS_PORT: 4321 },
-        },
-      ],
-    };
-    const shorthand: LandofileShape = {
-      name: "demo",
-      toolingIncludes: {
-        docs: {
-          file: "./docs/.lando.tasks.yml",
-          aliases: ["documentation"],
-          excludes: ["publish"],
-          vars: { DOCS_PORT: 4321 },
-        },
-      },
-    };
-
-    // When both are resolved
-    const [fromCanonical, fromShorthand] = await Promise.all([
-      resolve(canonical, appRoot),
-      resolve(shorthand, appRoot),
-    ]);
-
-    // Then they produce identical plans
-    expect(fromShorthand.document.tooling).toEqual(fromCanonical.document.tooling);
-  });
-
-  test("carries internal through the shorthand form too", async () => {
-    // Given
-    const landofile: LandofileShape = {
-      toolingIncludes: { docs: { file: "./docs/.lando.tasks.yml", internal: true, excludes: ["publish"] } },
-    };
-
-    // When
-    const resolved = await resolve(landofile, appRoot);
-
-    // Then
-    expect([...internalToolingTasksOf(resolved)].sort()).toEqual(["docs:build", "docs:serve"]);
-  });
-
   test("resolves nested tooling includes relative to the declaring fragment", async () => {
     // Given a fragment that itself declares a tooling include one directory deeper
     await mkdir(join(appRoot, "docs", "api"), { recursive: true });
     await writeFile(
       join(appRoot, "docs", ".lando.tasks.yml"),
       [
-        "toolingIncludes:",
-        "  api:",
-        "    file: ./api/.lando.tasks.yml",
+        "includes:",
+        "  - source: ./api/.lando.tasks.yml",
+        "    kind: tooling",
+        "    namespace: api",
         "tooling:",
         "  build:",
         "    cmd: bun run build",
@@ -532,7 +447,7 @@ describe("tooling includes — toolingIncludes shorthand", () => {
 
     // When
     const resolved = await resolve(
-      { toolingIncludes: { docs: { file: "./docs/.lando.tasks.yml" } } },
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./docs/.lando.tasks.yml" }] },
       appRoot,
     );
 
@@ -555,7 +470,7 @@ describe("tooling includes — failure modes", () => {
   test("a missing fragment fails closed with a tagged include error", async () => {
     // When
     const error = await failure(
-      { toolingIncludes: { docs: { file: "./missing/.lando.tasks.yml" } } },
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./missing/.lando.tasks.yml" }] },
       appRoot,
     );
 
@@ -567,7 +482,11 @@ describe("tooling includes — failure modes", () => {
   test("optional suppresses a missing fragment", async () => {
     // When
     const resolved = await resolve(
-      { toolingIncludes: { docs: { file: "./missing/.lando.tasks.yml", optional: true } } },
+      {
+        includes: [
+          { kind: "tooling", namespace: "docs", source: "./missing/.lando.tasks.yml", optional: true },
+        ],
+      },
       appRoot,
     );
 
@@ -583,7 +502,7 @@ describe("tooling includes — failure modes", () => {
     const result = await Effect.runPromise(
       Effect.result(
         resolveLandofileIncludes({
-          landofile: { toolingIncludes: { out: { file: outside, optional: true } } },
+          landofile: { includes: [{ kind: "tooling", namespace: "out", source: outside, optional: true }] },
           appRoot,
           stateStore: makeTestLandofileStateStore(),
           cacheRoot: join(appRoot, ".cache"),
@@ -603,17 +522,20 @@ describe("tooling includes — failure modes", () => {
     // Given two fragments that include each other
     await writeFile(
       join(appRoot, "a.tasks.yml"),
-      ["toolingIncludes:", "  b:", "    file: ./b.tasks.yml", ""].join("\n"),
+      ["includes:", "  - source: ./b.tasks.yml", "    kind: tooling", "    namespace: b", ""].join("\n"),
       "utf8",
     );
     await writeFile(
       join(appRoot, "b.tasks.yml"),
-      ["toolingIncludes:", "  a:", "    file: ./a.tasks.yml", ""].join("\n"),
+      ["includes:", "  - source: ./a.tasks.yml", "    kind: tooling", "    namespace: a", ""].join("\n"),
       "utf8",
     );
 
     // When
-    const error = await failure({ toolingIncludes: { a: { file: "./a.tasks.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "a", source: "./a.tasks.yml" }] },
+      appRoot,
+    );
 
     // Then
     expect(error._tag).toBe("LandofileIncludeError");
@@ -629,7 +551,10 @@ describe("tooling includes — failure modes", () => {
     await writeFile(join(outside, "tasks.yml"), "tooling:\n  x:\n    cmd: echo\n", "utf8");
 
     // When
-    const error = await failure({ toolingIncludes: { out: { file: join(outside, "tasks.yml") } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "out", source: join(outside, "tasks.yml") }] },
+      appRoot,
+    );
 
     // Then
     expect(error._tag).toBe("LandofileIncludeError");
@@ -645,7 +570,10 @@ describe("tooling includes — failure modes", () => {
     );
 
     // When
-    const error = await failure({ toolingIncludes: { t: { file: "./tasks.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "t", source: "./tasks.yml" }] },
+      appRoot,
+    );
 
     // Then
     expect(error._tag).toBe("LandofileIncludeError");
@@ -660,10 +588,10 @@ describe("tooling includes — failure modes", () => {
     // When
     const error = await failure(
       {
-        toolingIncludes: {
-          docs: { file: "./one.yml" },
-          api: { file: "./two.yml", aliases: ["docs"] },
-        },
+        includes: [
+          { kind: "tooling", namespace: "docs", source: "./one.yml" },
+          { kind: "tooling", namespace: "api", source: "./two.yml", aliases: ["docs"] },
+        ],
       },
       appRoot,
     );
@@ -682,7 +610,10 @@ describe("tooling includes — failure modes", () => {
     );
 
     // When
-    const error = await failure({ toolingIncludes: { t: { file: "./tasks.yml" } } }, appRoot);
+    const error = await failure(
+      { includes: [{ kind: "tooling", namespace: "t", source: "./tasks.yml" }] },
+      appRoot,
+    );
 
     // Then
     expect(error._tag).toBe("NotImplementedError");

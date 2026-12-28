@@ -19,8 +19,8 @@ From your app directory, run `lando doctor --app --format=json` to check the dec
 The value supports the full npm-semver range grammar: comparators, unions
 (`||`), hyphen ranges, x-ranges, `^`, `~`, and exact versions. Prereleases
 participate in ordering, and build metadata does not affect precedence. The
-`lando:` key constrains the Lando core binary only; `runtime:` and
-`services.*.api` remain separate surfaces.
+range is checked against the Lando core version only, and `lando:` is the only
+version setting in a Landofile.
 
 ## Failure
 

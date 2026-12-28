@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/core/paths";
+import * as BunFileSystem from "@lando/engine/services/file-system";
 import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
 import { GlobalAppService, PathsService, PluginRegistry } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -19,6 +20,7 @@ export const globalConfigLayer = (root: string) => {
   const dependencies = Layer.merge(Layer.succeed(PathsService, paths), PrivateFileAccessService.layer);
   return Layer.mergeAll(
     dependencies,
+    BunFileSystem.layer,
     layerWithPrivateFileAccess.pipe(Layer.provide(dependencies)),
     Layer.succeed(
       GlobalAppService,

@@ -21,7 +21,7 @@ afterEach(async () => {
   await rm(tempDir, { force: true, recursive: true });
 });
 
-const success = (stdout: string): CommandResult => ({ exitCode: 0, stdout, stderr: "" });
+const success = (stdout: string): CommandResult => ({ exitCode: 0, stdout, stderr: " 1 pass\n" });
 
 const resultFor =
   (failCheckId: string | undefined) =>
@@ -74,12 +74,12 @@ describe("provider matrix acceptance reporting", () => {
       "passes the SDK provider contract suite against a live Podman socket",
     ]);
     expect(report.checks.find((check) => check.id === "lando-image-resolution-pull")?.label).toBe(
-      "Image pull seam coverage through provider-lando fake API",
+      "Image pull seam coverage through the shared container runtime",
     );
     expect(report.checks.find((check) => check.id === "compose-knobs-transport")?.command).toEqual([
       "bun",
       "test",
-      "./plugins/provider-lando/test/compose-knobs-transport.test.ts",
+      "./container-runtime/test/compose-knobs-transport.test.ts",
     ]);
     expect(evaluateProviderAcceptanceReport(report).exitCode).toBe(0);
   });
@@ -168,7 +168,7 @@ describe("provider matrix acceptance reporting", () => {
         }),
         runCommand: async (command) => {
           commands.push(command);
-          return { exitCode: 0, stdout: "", stderr: "" };
+          return { exitCode: 0, stdout: "", stderr: " 1 pass\n" };
         },
       });
       return { report, commands };
@@ -179,7 +179,7 @@ describe("provider matrix acceptance reporting", () => {
     expect(absent.commands).toEqual([]);
     expect(absent.report).toMatchObject({
       outcome: "skipped",
-      skip: { kind: "missing-prerequisite", blocksRelease: false },
+      skip: { blocksRelease: false },
     });
 
     const present = await run({ LANDO_TEST_PODMAN_DESKTOP_SOCKET: "/desktop/podman.sock" });
@@ -197,23 +197,34 @@ describe("provider matrix acceptance reporting", () => {
     });
     const advisoryReport = await runProviderAcceptanceCell({
       cell: buildProviderAcceptancePlan("docker-desktop-macos"),
+      prerequisites: { available: false, reason: "LANDO_TEST_APP_LIFECYCLE=docker is required." },
       runCommand: resultFor(undefined),
     });
 
     expect(blockingReport).toMatchObject({
       outcome: "skipped",
       releaseBlocking: true,
-      skip: { kind: "missing-prerequisite", blocksRelease: true },
+      skip: { blocksRelease: true },
     });
     expect(blockingReport.skip?.reason).toContain("LANDO_TEST_PODMAN_SOCKET");
     expect(advisoryReport).toMatchObject({
       outcome: "skipped",
       releaseBlocking: false,
-      skip: { kind: "advisory", blocksRelease: false },
+      skip: { blocksRelease: false },
     });
     expect(advisoryReport.skip?.reason.length).toBeGreaterThan(0);
     expect(evaluateProviderAcceptanceReport(blockingReport).exitCode).toBe(1);
-    expect(evaluateProviderAcceptanceReport(advisoryReport).exitCode).toBe(0);
+    expect(evaluateProviderAcceptanceReport(advisoryReport).exitCode).toBe(1);
+  });
+
+  test("a check whose tests all skipped does not pass", async () => {
+    const report = await runProviderAcceptanceCell({
+      cell: buildProviderAcceptancePlan("lima-macos"),
+      runCommand: () => Promise.resolve({ exitCode: 0, stdout: "", stderr: " 0 pass\n 1 skip\n 0 fail\n" }),
+    });
+
+    expect(report.outcome).toBe("failed");
+    expect(evaluateProviderAcceptanceReport(report).exitCode).toBe(1);
   });
 
   test("provider matrix runner preserves failed check evidence", async () => {
@@ -243,7 +254,7 @@ describe("provider matrix acceptance reporting", () => {
       cellId: "docker-engine-linux",
       provider: "docker",
       engine: "Docker Engine",
-      runsOn: "ubuntu-24.04",
+      platform: "linux",
       releaseBlocking: true,
       outcome: "passed" as const,
       checks: [],

@@ -60,7 +60,6 @@ const baseCapabilities = (overrides: Partial<ProviderCapabilities>): ProviderCap
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",

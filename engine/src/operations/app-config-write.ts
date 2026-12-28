@@ -1,6 +1,8 @@
 import { join } from "node:path";
+import { findReservedAppName, reservedLandofileNameError } from "@lando/landofile/app-resolution";
 import { configEditRecoveryDir } from "@lando/paths";
 import {
+  type AppIdReservedError,
   type AppLockTimeoutError,
   ConfigError,
   LandofileWriteValidationError,
@@ -26,6 +28,7 @@ import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "../config-write/mutation.ts";
 import { assertConfigReadable } from "../config-write/readiness.ts";
+import { authoredMasking } from "../config-write/selector.ts";
 import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
@@ -89,6 +92,25 @@ export const appConfigStore = (root: string, verb: AppConfigVerb) => {
   );
 };
 
+/**
+ * A reserved app name as an issue, so a write is judged for it like for any other problem. It has no
+ * `source`: the name must read as the same issue before and after a write that repairs the file.
+ */
+const reservedNameIssues = (refusal: AppIdReservedError | undefined): readonly ValidationIssue[] =>
+  refusal === undefined ? [] : [validationIssue(["name"], refusal.message, refusal.remediation)];
+
+const invalidCandidateNameIssues = Effect.fnUntraced(function* (
+  appRoot: string,
+  file: string,
+  content: string,
+) {
+  const document = yield* landofileSyntax(file, appRoot)
+    .parse(content)
+    .pipe(Effect.orElseSucceed(() => undefined));
+  const found = yield* findReservedAppName(appRoot, new Map([["canonical", document]]));
+  return reservedNameIssues(found?.refusal);
+});
+
 export const appConfigDocument = <ERead, EWrite, RRead>(
   appRoot: string,
   file: string,
@@ -103,8 +125,16 @@ export const appConfigDocument = <ERead, EWrite, RRead>(
           ? warnUnusedRecipeOption(landofile, editedKey, file)
           : Effect.void,
       ),
-      Effect.map((): Result.Result<undefined, readonly ValidationIssue[]> => Result.succeed(undefined)),
-      Effect.catchTag("LandofileWriteValidationError", (error) => Effect.succeed(Result.fail(error.issues))),
+      Effect.map((landofile) => reservedNameIssues(reservedLandofileNameError(landofile))),
+      Effect.catchTag("LandofileWriteValidationError", (error) =>
+        invalidCandidateNameIssues(appRoot, file, content).pipe(
+          Effect.map((reserved) => [...error.issues, ...reserved]),
+        ),
+      ),
+      Effect.map(
+        (issues): Result.Result<undefined, readonly ValidationIssue[]> =>
+          issues.length === 0 ? Result.succeed(undefined) : Result.fail(issues),
+      ),
     );
   return {
     file,
@@ -164,6 +194,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         raw,
         type,
         dryRun,
+        masking: authoredMasking,
       });
     }),
   );

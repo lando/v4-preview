@@ -31,7 +31,7 @@ export interface EventDeliveryState {
     { readonly owner: object; readonly threshold: number } | undefined
   >;
   readonly historySubscribers: Map<Queue.Queue<LandoEvent>, MutableRef.MutableRef<number>>;
-  readonly deliveryQueueCapacity: number;
+  readonly queueCapacity: number;
   readonly history: Ref.Ref<ReadonlyArray<LandoEvent>>;
   readonly historyCap: number;
   readonly droppedEvents: Ref.Ref<number>;
@@ -62,7 +62,7 @@ type CommitPublicationResult =
 
 export const makeEventDelivery = (state: EventDeliveryState) => {
   const trackedSubscribe = Effect.gen(function* () {
-    const pubsub = yield* PubSub.dropping<LandoEvent>(state.deliveryQueueCapacity);
+    const pubsub = yield* PubSub.dropping<LandoEvent>(state.queueCapacity);
     const queue = yield* PubSub.subscribe(pubsub);
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -79,7 +79,7 @@ export const makeEventDelivery = (state: EventDeliveryState) => {
     Effect.gen(function* () {
       const seed = yield* EventSubscriptionSeed;
       const backlog = seed?.events() ?? [];
-      const threshold = state.deliveryQueueCapacity + backlog.length;
+      const threshold = state.queueCapacity + backlog.length;
       const reserve = seed?.owner === undefined ? undefined : { owner: seed.owner, threshold };
       const queue = yield* Queue.dropping<LandoEvent>(threshold + (reserve ? MAX_COMMAND_WARNINGS : 0));
       state.queueSubscribers.set(queue, reserve);
@@ -93,7 +93,7 @@ export const makeEventDelivery = (state: EventDeliveryState) => {
   );
   const subscribeWithHistory: EventServiceShape["subscribeWithHistory"] = (options) =>
     Effect.acquireRelease(
-      Queue.dropping<LandoEvent>(options?.capacity ?? state.deliveryQueueCapacity).pipe(
+      Queue.dropping<LandoEvent>(options?.capacity ?? state.queueCapacity).pipe(
         Effect.flatMap((queue) =>
           Effect.sync(() => {
             const dropped = MutableRef.make(0);

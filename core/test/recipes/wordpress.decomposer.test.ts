@@ -4,7 +4,7 @@ import { fullRecipeMigratability, renderRecipeSnapshot, selectRecipeVariants } f
 import type { RecipeDecomposeInput } from "@lando/sdk/schema";
 import { runRecipeDecomposerContractSuite } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
-import { createProjectTool } from "../../src/recipes/builtin/source-php.ts";
+import { DEFAULT_PHP_VERSION, createProjectTool } from "../../src/recipes/builtin/source-php.ts";
 import { bundledRecipe, recompiledBundledDigest, selectedFragment } from "../_support/bundled-recipe.ts";
 
 const {
@@ -17,7 +17,7 @@ const {
 
 const validInput: RecipeDecomposeInput = {
   producer: wordpressProducer,
-  options: { php: "8.4", redis: false },
+  options: { php: DEFAULT_PHP_VERSION, redis: false },
   secrets: {},
 };
 const typedOptionFailureInput: RecipeDecomposeInput = { ...validInput, options: { php: 83, redis: false } };
@@ -27,7 +27,7 @@ const missingRecipeInput: RecipeDecomposeInput = {
 };
 const decomposer = wordpressDecomposer({ redactor: createStandaloneRedactor("secrets") });
 const cases = [
-  { php: "8.4", redis: false, cron: false },
+  { php: DEFAULT_PHP_VERSION, redis: false, cron: false },
   { php: "8.1", redis: true, cron: false },
 ] as const;
 
@@ -56,7 +56,7 @@ describe("wordpress decomposition", () => {
     expect<unknown>({ ...result, fragment: selectedFragment(result.fragment) }).toEqual({
       provenance,
       fragment: {
-        runtime: 4,
+        lando: "^4",
         primary: "appserver",
         recipe: provenance,
         services: {
@@ -67,7 +67,8 @@ describe("wordpress decomposition", () => {
             uploadDirs: ["wp-content/uploads"],
             port: 80,
             depends_on: options.redis ? ["database", "cache"] : ["database"],
-            routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+            ...(options.redis ? { extensions: ["redis"] } : {}),
+            routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
             environment: { WP_HOME: "{{ service.url }}" },
           },
           database: { type: "mariadb" },
@@ -121,7 +122,9 @@ describe("wordpress decomposition", () => {
     const wpConfig = (cron: boolean) =>
       Result.getOrThrow(
         selectRecipeVariants(
-          Result.getOrThrow(renderRecipeSnapshot(wordpressSnapshot, { php: "8.4", redis: false, cron })),
+          Result.getOrThrow(
+            renderRecipeSnapshot(wordpressSnapshot, { php: DEFAULT_PHP_VERSION, redis: false, cron }),
+          ),
           { cron, redis: false },
         ),
       );
@@ -170,8 +173,8 @@ describe("wordpress decomposition", () => {
       redis: { kind: "boolean" },
       cron: { kind: "boolean" },
     });
-    expect(wordpressSnapshot.defaults).toEqual({ php: "8.4", redis: false, cron: false });
-    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe("8.4");
+    expect(wordpressSnapshot.defaults).toEqual({ php: DEFAULT_PHP_VERSION, redis: false, cron: false });
+    expect(manifest.prompts?.find(({ name }) => name === "php")?.default).toBe(DEFAULT_PHP_VERSION);
   });
 
   test.each([...cases])("renders the same snapshot when options are %j", (options) => {

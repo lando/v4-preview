@@ -9,7 +9,7 @@ import {
   ToolingInputRevision,
   type ValidationIssue,
 } from "@lando/sdk/schema";
-import { isSecretEnvName } from "@lando/sdk/secrets";
+import { isSecretInputName } from "@lando/sdk/secrets";
 import { Result } from "effect";
 import {
   type ToolingInspection,
@@ -35,7 +35,7 @@ export const inspectToolingInput = (authored: {
   const names = new Set(entries.map(([key]) => key));
   const aliases = new Map<string, string>();
   for (const [key, flag] of entries) {
-    const sensitive = flag.sensitive === true || isSecretEnvName(key);
+    const sensitive = flag.sensitive === true || isSecretInputName(key);
     for (const field of ["default", "choices"] as const) {
       if (sensitive && flag[field] !== undefined) report(["flags", key, field], `sensitive-${field}`);
     }
@@ -94,7 +94,7 @@ export const inspectToolingInput = (authored: {
   const args: NormalizedToolingArg[] = [];
   const orders = new Set<number>();
   for (const [index, [key, arg]] of argEntries.entries()) {
-    const sensitive = arg.sensitive === true || isSecretEnvName(key);
+    const sensitive = arg.sensitive === true || isSecretInputName(key);
     for (const field of ["default", "choices"] as const) {
       if (sensitive && arg[field] !== undefined) report(["args", key, field], `sensitive-${field}`);
     }

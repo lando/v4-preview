@@ -98,33 +98,28 @@ test("standalone file loading consumes lowest-layer directives", async () => {
   }
 });
 
-test.each(["includes", "toolingIncludes"])(
-  "%s override retains only the new tooling namespace",
-  async (field) => {
-    const root = await mkdtemp(join(tmpdir(), "lando-tooling-override-"));
-    try {
-      const canonical = join(root, ".lando.yml");
-      const declaration = (name: string) =>
-        field === "includes"
-          ? `\n  - source: ./${name}.yml\n    kind: tooling\n    namespace: ${name}\n`
-          : `\n  ${name}:\n    file: ./${name}.yml\n`;
-      await Bun.write(join(root, "old.yml"), "tooling:\n  task:\n    cmd: old\n");
-      await Bun.write(join(root, "new.yml"), "tooling:\n  task:\n    cmd: new\n");
-      await Bun.write(canonical, `name: directives\n${field}:${declaration("old")}`);
-      await Bun.write(join(root, ".lando.local.yml"), `${field}: !override${declaration("new")}`);
-      const result = await Effect.runPromise(
-        loadLandofileLayers(root, canonical, {
-          ports: makeTestLandofilePorts(root),
-          templates: { modules: [] },
-          stateStore: makeTestLandofileStateStore(),
-        }),
-      );
-      expect(Object.keys(result.document.tooling ?? {})).toEqual(["new:task"]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
+test("an includes override retains only the new tooling namespace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-tooling-override-"));
+  try {
+    const canonical = join(root, ".lando.yml");
+    const declaration = (name: string) =>
+      `\n  - source: ./${name}.yml\n    kind: tooling\n    namespace: ${name}\n`;
+    await Bun.write(join(root, "old.yml"), "tooling:\n  task:\n    cmd: old\n");
+    await Bun.write(join(root, "new.yml"), "tooling:\n  task:\n    cmd: new\n");
+    await Bun.write(canonical, `name: directives\nincludes:${declaration("old")}`);
+    await Bun.write(join(root, ".lando.local.yml"), `includes: !override${declaration("new")}`);
+    const result = await Effect.runPromise(
+      loadLandofileLayers(root, canonical, {
+        ports: makeTestLandofilePorts(root),
+        templates: { modules: [] },
+        stateStore: makeTestLandofileStateStore(),
+      }),
+    );
+    expect(Object.keys(result.document.tooling ?? {})).toEqual(["new:task"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test.each(["!override\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: new", "!reset"])(
   "nested include %s survives source rewriting and aggregation",

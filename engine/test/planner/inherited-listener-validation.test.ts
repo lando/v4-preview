@@ -31,7 +31,7 @@ const planInherited = (
     );
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "inherited-listeners",
-      services: { web: { ...service, type: child.id, home: false, certs: false, routes: [] } },
+      services: { web: { ...service, type: child.id, home: false, tls: { cert: false }, routes: [] } },
     });
     return yield* planWithCapabilities(literalTestLandofile(landofile, process.cwd()), {
       ...TestRuntimeProvider.capabilities,

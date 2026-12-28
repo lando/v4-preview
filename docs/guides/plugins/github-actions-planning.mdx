@@ -1019,7 +1019,7 @@ expect(yield* child.result).toMatchObject({ exitCode: 0, stderr: "" });`} />
     </Step>
   </Scenario>
 
-  <Scenario id="plan-regressions" render={false} reason="Operation regressions for unmodeled events, runner groups, dependent matrices, and admission errors">
+  <Scenario id="plan-regressions" render={false} reason="Operation regressions for unmodeled events, runner groups, dependent matrices, required secret names, and admission errors">
     <Step name="unmodeled-event-alongside-push">
       <Run
         runtime="library"
@@ -1056,6 +1056,29 @@ expect(ci?.findings.map((finding) => finding.feature)).toEqual(["concurrency"]);
 expect(ci?.jobs[0]?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["linux"], group: "large-runners" });
 expect(ci?.jobs[1]).toMatchObject({ condition: { status: "when-needs-succeed" }, strategy: { status: "known" }, legCount: 2 });`}
         displayCode="lando github-actions:plan --event push --ref main --format=json"
+      />
+    </Step>
+    <Step name="required-secret-names">
+      <Run
+        runtime="library"
+        code={`yield* Effect.promise(() => Bun.write(join(context.testDir, ".github", "workflows", "deploy.yml"), [
+  "on:",
+  "  workflow_call:",
+  "    secrets:",
+  "      DEPLOY_KEY: { required: true }",
+  "      API_TOKEN: { required: true }",
+  "      EXTRA_TOKEN: { required: false }",
+  "jobs:",
+  "  deploy:",
+  "    runs-on: ubuntu-latest",
+  "    steps:",
+  "      - run: echo deploy",
+  "",
+].join("\n")));
+const run = yield* context.runCli("lando github-actions:plan --event workflow_call --workflow .github/workflows/deploy.yml --format=json");
+expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+expect(JSON.parse(run.stdout).result.workflows[0].requiredSecrets).toEqual(["DEPLOY_KEY", "API_TOKEN"]);`}
+        displayCode="lando github-actions:plan --event workflow_call --workflow .github/workflows/deploy.yml --format=json"
       />
     </Step>
     <Step name="admission-errors">

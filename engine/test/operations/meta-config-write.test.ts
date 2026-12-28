@@ -48,7 +48,7 @@ describe("meta config set (S4)", () => {
     ["services[0].type", "'services[0].type'"],
     ["tooling.test.cmd", "tooling.test.cmd"],
   ])("redirects app-only key %s to app config", async (key, shown) => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const result = await run(
       Effect.result(config({ subcommand: "set", key, value: "php", configPath: configPath() })),
     );
@@ -60,16 +60,16 @@ describe("meta config set (S4)", () => {
       issues: [{ path: [key.split(/[.[]/u)[0]] }],
       remediation: expect.stringContaining(`lando app:config set ${shown} <value>`),
     });
-    expect(await readConfig()).toBe("renderer: json\n");
+    expect(await readConfig()).toBe("defaultRenderer: json\n");
   });
   test.each(["set", "unset"] as const)("keeps comments through config %s", async (subcommand) => {
     // Given
-    await seed("# host\nrenderer: json # chosen\n# tail\n");
+    await seed("# host\ndefaultRenderer: json # chosen\n# tail\n");
     // When
-    await run(config({ subcommand, key: "renderer", value: "plain", configPath: configPath() }));
+    await run(config({ subcommand, key: "defaultRenderer", value: "plain", configPath: configPath() }));
     // Then
     expect(await readFile(configPath(), "utf8")).toBe(
-      subcommand === "set" ? "# host\nrenderer: plain # chosen\n# tail\n" : "# host\n# tail\n",
+      subcommand === "set" ? "# host\ndefaultRenderer: plain # chosen\n# tail\n" : "# host\n# tail\n",
     );
   });
 
@@ -79,7 +79,7 @@ describe("meta config set (S4)", () => {
     ["serviceDefaults.environment", '{"TEAM":"platform"}', { TEAM: "platform" }],
   ])("infers %s without a type override", async (key, value, expected) => {
     // Given
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     // When
     const result = await run(config({ subcommand: "set", key, value, configPath: configPath() }));
     // Then
@@ -89,31 +89,37 @@ describe("meta config set (S4)", () => {
 
   test("writes a scalar to config.yml", async () => {
     const result = await run(
-      config({ subcommand: "set", key: "renderer", value: "json", configPath: configPath() }),
+      config({ subcommand: "set", key: "defaultRenderer", value: "json", configPath: configPath() }),
     );
     expect(result.subcommand).toBe("set");
     expect(result.changed).toBe(true);
-    expect(await readConfig()).toContain("renderer");
+    expect(await readConfig()).toContain("defaultRenderer");
   });
 
   test("--path is honored when no positional key is given", async () => {
     const result = await run(
-      config({ subcommand: "set", path: "renderer", value: "json", configPath: configPath() }),
+      config({ subcommand: "set", path: "defaultRenderer", value: "json", configPath: configPath() }),
     );
-    expect(result.key).toBe("renderer");
-    expect(await readConfig()).toContain("renderer");
+    expect(result.key).toBe("defaultRenderer");
+    expect(await readConfig()).toContain("defaultRenderer");
   });
 
   test("--dry-run does not create/modify the file", async () => {
     const result = await run(
-      config({ subcommand: "set", key: "renderer", value: "json", configPath: configPath(), dryRun: true }),
+      config({
+        subcommand: "set",
+        key: "defaultRenderer",
+        value: "json",
+        configPath: configPath(),
+        dryRun: true,
+      }),
     );
     expect(result.dryRun).toBe(true);
     expect(existsSync(configPath())).toBe(false);
   });
 
   test("schema-violating value is rejected, file untouched", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     const result = await exit(
       config({
@@ -133,7 +139,7 @@ describe("meta config set (S4)", () => {
     await run(
       config({
         subcommand: "set",
-        key: "network.proxy.noProxy",
+        key: "outboundProxy.noProxy",
         value: '["a.com","b.com"]',
         type: "json",
         configPath: configPath(),
@@ -145,7 +151,7 @@ describe("meta config set (S4)", () => {
   });
 
   test("serializer rejections fail as LandofileWriteValidationError, file untouched", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     const result = await exit(
       config({
@@ -164,7 +170,7 @@ describe("meta config set (S4)", () => {
 
 describe("meta config agentEnv wildcard rejection (S2)", () => {
   test("set of a wildcard allow name fails with sourced write issues, file untouched", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     const result = await exit(
       config({
@@ -208,33 +214,39 @@ describe("meta config agentEnv wildcard rejection (S2)", () => {
 
 describe("meta config unset", () => {
   test("removes a key", async () => {
-    await run(config({ subcommand: "set", key: "renderer", value: "json", configPath: configPath() }));
-    const result = await run(config({ subcommand: "unset", key: "renderer", configPath: configPath() }));
+    await run(config({ subcommand: "set", key: "defaultRenderer", value: "json", configPath: configPath() }));
+    const result = await run(
+      config({ subcommand: "unset", key: "defaultRenderer", configPath: configPath() }),
+    );
     expect(result.changed).toBe(true);
-    expect(await readConfig()).not.toContain("renderer");
+    expect(await readConfig()).not.toContain("defaultRenderer");
   });
 
   test("unsets a key despite a pre-existing wildcard agentEnv entry", async () => {
     // Given
-    await seed("agentEnv:\n  allow:\n    - CLAUDE_*\n  deny:\n    - CI\nrenderer: json\n");
+    await seed("agentEnv:\n  allow:\n    - CLAUDE_*\n  deny:\n    - CI\ndefaultRenderer: json\n");
     // When
-    const result = await run(config({ subcommand: "unset", key: "renderer", configPath: configPath() }));
+    const result = await run(
+      config({ subcommand: "unset", key: "defaultRenderer", configPath: configPath() }),
+    );
     // Then
     expect(result.changed).toBe(true);
     expect(await readConfig()).toBe("agentEnv:\n  allow:\n    - CLAUDE_*\n  deny:\n    - CI\n");
   });
 
   test("--path is honored when no positional key is given", async () => {
-    await run(config({ subcommand: "set", key: "renderer", value: "json", configPath: configPath() }));
-    const result = await run(config({ subcommand: "unset", path: "renderer", configPath: configPath() }));
+    await run(config({ subcommand: "set", key: "defaultRenderer", value: "json", configPath: configPath() }));
+    const result = await run(
+      config({ subcommand: "unset", path: "defaultRenderer", configPath: configPath() }),
+    );
     expect(result.changed).toBe(true);
-    expect(await readConfig()).not.toContain("renderer");
+    expect(await readConfig()).not.toContain("defaultRenderer");
   });
 });
 
 describe("meta config validate", () => {
   test("valid config returns valid:true", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const result = await run(config({ subcommand: "validate", configPath: configPath() }));
     expect(result.valid).toBe(true);
   });
@@ -265,20 +277,20 @@ describe("meta config edit via injected editor seam", () => {
     async ({ content }) => ({ kind: "edited", content: transform(content) });
 
   test("saves an edited valid config", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const result = await run(
       config({
         subcommand: "edit",
         configPath: configPath(),
-        editorRunner: runner((c) => `${c}defaultProviderId: null\n`),
+        editorRunner: runner((c) => `${c}defaultProvider: null\n`),
       }),
     );
     expect(result.changed).toBe(true);
-    expect(await readConfig()).toContain("defaultProviderId");
+    expect(await readConfig()).toContain("defaultProvider");
   });
 
   test("rejects an invalid edit, file untouched", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     const result = await exit(
       config({
@@ -309,7 +321,7 @@ describe("meta config edit via injected editor seam", () => {
       dryRun,
       editorRunner: async ({ content }) => {
         const change = await run(
-          config({ subcommand: verb, key: "renderer", value: "plain", configPath: configPath() }),
+          config({ subcommand: verb, key: "defaultRenderer", value: "plain", configPath: configPath() }),
         );
         expect(change.changed).toBe(true);
         return { kind: "edited", content: buffer(content) };
@@ -317,18 +329,18 @@ describe("meta config edit via injected editor seam", () => {
     });
 
   test.each([
-    ["set", "renderer: plain\nlogLevel: debug\ndefaultProviderId: null\n"],
-    ["unset", "logLevel: debug\ndefaultProviderId: null\n"],
+    ["set", "defaultRenderer: plain\nlogLevel: debug\ndefaultProvider: null\n"],
+    ["unset", "logLevel: debug\ndefaultProvider: null\n"],
   ] as const)("merges a buffer with a separate change made by config %s", async (verb, merged) => {
-    await seed("renderer: json\nlogLevel: debug\n");
-    const result = await run(editDuringChange(verb, (content) => `${content}defaultProviderId: null\n`));
+    await seed("defaultRenderer: json\nlogLevel: debug\n");
+    const result = await run(editDuringChange(verb, (content) => `${content}defaultProvider: null\n`));
     expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: false });
     expect(await readConfig()).toBe(merged);
     expect(await recoveredBuffers()).toEqual([]);
   });
 
   test("keeps an overlapping buffer in a recovery file and leaves the other change", async () => {
-    const buffer = "renderer: json\ndefaultProviderId: null\n";
+    const buffer = "defaultRenderer: json\ndefaultProvider: null\n";
     const result = await run(editDuringChange("set", () => buffer).pipe(Effect.result));
     const kept = await recoveredBuffers();
     expect(kept).toEqual([{ name: expect.stringMatching(/-config\.yml$/u), mode: 0o600, content: buffer }]);
@@ -343,16 +355,16 @@ describe("meta config edit via injected editor seam", () => {
         remediation: `Your edits are saved at ${recoveryFile}. Run \`lando config edit\` again and apply them to the current file.`,
       },
     });
-    expect(await readConfig()).toBe("renderer: plain\n");
+    expect(await readConfig()).toBe("defaultRenderer: plain\n");
   });
 
   test("keeps the buffer when the other save left config.yml unparseable", async () => {
     // Roots come from config.yml and the environment here, so the broken save can't name the data root.
     const env = { XDG_DATA_HOME: join(dir, "xdg"), HOME: dir };
     const recovery = join(dir, "xdg", "lando", "config-recovery");
-    await seed("renderer: json\n");
-    const broken = "renderer: [json\n";
-    const buffer = "renderer: plain\n";
+    await seed("defaultRenderer: json\n");
+    const broken = "defaultRenderer: [json\n";
+    const buffer = "defaultRenderer: plain\n";
     const result = await Effect.runPromise(
       config({
         subcommand: "edit",
@@ -381,9 +393,9 @@ describe("meta config edit via injected editor seam", () => {
   });
 
   test("keeps the buffer when a clean line merge produces a duplicate key", async () => {
-    await seed("renderer: json\nlogLevel: warn\n");
-    const external = "renderer: json\nlogLevel: warn\ncolor: never\n";
-    const buffer = "color: always\nrenderer: json\nlogLevel: warn\n";
+    await seed("defaultRenderer: json\nlogLevel: warn\n");
+    const external = "defaultRenderer: json\nlogLevel: warn\ncolor: never\n";
+    const buffer = "color: always\ndefaultRenderer: json\nlogLevel: warn\n";
     const result = await run(
       config({
         subcommand: "edit",
@@ -408,12 +420,10 @@ describe("meta config edit via injected editor seam", () => {
   });
 
   test("a dry run reports the merge and writes nothing", async () => {
-    await seed("renderer: json\nlogLevel: debug\n");
-    const result = await run(
-      editDuringChange("set", (content) => `${content}defaultProviderId: null\n`, true),
-    );
+    await seed("defaultRenderer: json\nlogLevel: debug\n");
+    const result = await run(editDuringChange("set", (content) => `${content}defaultProvider: null\n`, true));
     expect(result).toMatchObject({ subcommand: "edit", changed: true, merged: true, dryRun: true });
-    expect(await readConfig()).toBe("renderer: plain\nlogLevel: debug\n");
+    expect(await readConfig()).toBe("defaultRenderer: plain\nlogLevel: debug\n");
     expect(await recoveredBuffers()).toEqual([]);
   });
 });
@@ -421,10 +431,12 @@ describe("meta config edit via injected editor seam", () => {
 describe("meta config symlinked config.yml", () => {
   test("set and edit refuse to replace the link", async () => {
     const target = join(dir, "dotfiles.yml");
-    await writeFile(target, "renderer: json\n");
+    await writeFile(target, "defaultRenderer: json\n");
     await symlink(target, configPath());
     const set = await run(
-      Effect.result(config({ subcommand: "set", key: "renderer", value: "plain", configPath: configPath() })),
+      Effect.result(
+        config({ subcommand: "set", key: "defaultRenderer", value: "plain", configPath: configPath() }),
+      ),
     );
     const edit = await run(
       Effect.result(
@@ -449,7 +461,7 @@ describe("meta config symlinked config.yml", () => {
         },
       });
     expect((await lstat(configPath())).isSymbolicLink()).toBe(true);
-    expect(await readFile(target, "utf8")).toBe("renderer: json\n");
+    expect(await readFile(target, "utf8")).toBe("defaultRenderer: json\n");
   });
 });
 
@@ -457,8 +469,8 @@ describe("meta config writer lock", () => {
   test.each(["set", "unset"] as const)(
     "config %s reads the file after the lock holder releases",
     async (verb) => {
-      await seed("renderer: json\n");
-      const afterHolder = "renderer: json\nlogLevel: debug\n";
+      await seed("defaultRenderer: json\n");
+      const afterHolder = "defaultRenderer: json\nlogLevel: debug\n";
       const held = Promise.withResolvers<void>();
       const waiting = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -486,7 +498,7 @@ describe("meta config writer lock", () => {
             const events = yield* EventService;
             return yield* config({
               subcommand: verb,
-              key: "renderer",
+              key: "defaultRenderer",
               value: "plain",
               configPath: configPath(),
             }).pipe(
@@ -517,7 +529,7 @@ describe("meta config writer lock", () => {
       }
       expect((await queued)?.changed).toBe(true);
       expect(await readConfig()).toBe(
-        verb === "set" ? "renderer: plain\nlogLevel: debug\n" : "logLevel: debug\n",
+        verb === "set" ? "defaultRenderer: plain\nlogLevel: debug\n" : "logLevel: debug\n",
       );
     },
   );
@@ -528,22 +540,24 @@ describe("meta config hostEvents hand-edit", () => {
     "%s permits an unrelated write when existing hostEvents are invalid",
     async (subcommand) => {
       // Given
-      const before = "renderer: json\nhostEvents:\n  pre-start:\n    - echo container\n";
+      const before = "defaultRenderer: json\nhostEvents:\n  pre-start:\n    - echo container\n";
       await seed(before);
       // When
       const result = await exit(
-        config({ subcommand, key: "renderer", value: "plain", configPath: configPath() }),
+        config({ subcommand, key: "defaultRenderer", value: "plain", configPath: configPath() }),
       );
       // Then
       expect(Exit.isSuccess(result)).toBe(true);
       expect(await readConfig()).toBe(
-        subcommand === "set" ? before.replace("json", "plain") : before.replace("renderer: json\n", ""),
+        subcommand === "set"
+          ? before.replace("json", "plain")
+          : before.replace("defaultRenderer: json\n", ""),
       );
     },
   );
 
   test("rejects set of hostEvents and any nested path", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     for (const key of ["hostEvents", "hostEvents.pre-start", "hostEvents.pre-start[0]"]) {
       const result = await exit(
@@ -572,14 +586,14 @@ describe("meta config hostEvents hand-edit", () => {
   });
 
   test("validate rejects command: start", async () => {
-    await seed("hostEvents:\n  post-start:\n    - command: start\n");
+    await seed("hostEvents:\n  post-start:\n    - lando: start\n");
     const result = await exit(config({ subcommand: "validate", configPath: configPath() }));
     expect(Exit.isFailure(result)).toBe(true);
     expect(writeErrorIssues(result)).toContain("app:start");
   });
 
   test("edit rejects a container step in pre-start and leaves the file untouched", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     const result = await exit(
       config({
@@ -597,7 +611,7 @@ describe("meta config hostEvents hand-edit", () => {
   });
 
   test("edit rejects command: start and leaves the file untouched", async () => {
-    await seed("renderer: json\n");
+    await seed("defaultRenderer: json\n");
     const before = await readConfig();
     const result = await exit(
       config({
@@ -605,7 +619,7 @@ describe("meta config hostEvents hand-edit", () => {
         configPath: configPath(),
         editorRunner: async () => ({
           kind: "edited",
-          content: "hostEvents:\n  post-start:\n    - command: start\n",
+          content: "hostEvents:\n  post-start:\n    - lando: start\n",
         }),
       }),
     );

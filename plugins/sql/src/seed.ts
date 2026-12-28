@@ -1,48 +1,23 @@
 import { randomUUID } from "node:crypto";
 import type { SqlSeedStateError } from "@lando/sdk/errors";
-import {
-  AppId,
-  type DataTransferSpec,
-  type Environment,
-  type EnvironmentValue,
-  ServiceName,
-  type SnapshotInfo,
-  type VolumeRef,
-  snapshotHandle,
-} from "@lando/sdk/schema";
+import { type SnapshotInfo, type VolumeRef, snapshotHandle } from "@lando/sdk/schema";
 import { Effect, Exit, absurd } from "effect";
 
 import { type PreparedSqlTransfer, type SqlExec, runImport } from "./actions.ts";
 import { checkedSqlExecution } from "./checked-execution.ts";
 import { parseCount } from "./command-input.ts";
-import { registerSqlCredentials, resolveSqlEnvironment } from "./environment.ts";
-import { countCommand, loadCommand } from "./families.ts";
+import { countCommand } from "./families.ts";
 import type { SqlRecoveryContext, SqlRecoveryDeps } from "./recovery.ts";
 import { seedStateError } from "./seed-state.ts";
 import { requireSeedCompatibleSnapshot } from "./snapshot-compatibility.ts";
-import type { SqlPlan } from "./views.ts";
 
 export const executeSeed = Effect.fn("Sql.seed")(function* (
   deps: SqlRecoveryDeps & { readonly exec: SqlExec },
   context: SqlRecoveryContext,
   input: Omit<Parameters<typeof runImport>[1], "prepared"> & {
-    readonly plan: SqlPlan;
     readonly source:
       | { readonly kind: "dump"; readonly prepared: PreparedSqlTransfer }
-      | { readonly kind: "snapshot"; readonly snapshot: SnapshotInfo }
-      | {
-          readonly kind: "app";
-          readonly app: {
-            readonly plan: SqlPlan;
-            readonly endpoint: Omit<
-              Extract<DataTransferSpec["from"], { readonly _tag: "serviceCmd" }>,
-              "env" | "secrets"
-            > & { readonly env: Environment };
-            readonly database: string;
-            readonly credentials: ReadonlyArray<EnvironmentValue>;
-            readonly redactionTokens: string[];
-          };
-        };
+      | { readonly kind: "snapshot"; readonly snapshot: SnapshotInfo };
     readonly store: VolumeRef;
     readonly failedSeedResetTarget?: Effect.Effect<string | undefined> | undefined;
   },
@@ -67,7 +42,7 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
     env: input.env,
     secrets: input.secrets,
   });
-  const count = parseCount(counted.stdout);
+  const count = parseCount(input.family, counted.stdout);
   if (count !== 0) {
     return yield* Effect.fail(reject(status));
   }
@@ -79,29 +54,6 @@ export const executeSeed = Effect.fn("Sql.seed")(function* (
       if (!(yield* state.begin(operationId))) return yield* Effect.fail(reject("in-progress"));
       const seeded = Effect.gen(function* () {
         yield* context.verifyVolume;
-        if (source.kind === "app") {
-          const registered = yield* registerSqlCredentials(source.app.plan, source.app.credentials);
-          source.app.redactionTokens.push(...registered.substringTokens);
-          const sourceEnv = yield* resolveSqlEnvironment(source.app.endpoint.env);
-          const targetEnv = yield* resolveSqlEnvironment(input.env);
-          const targetSecrets = input.secrets();
-          return yield* deps.transfer({
-            from: {
-              ...source.app.endpoint,
-              env: sourceEnv,
-              secrets: registered.secrets,
-            },
-            to: {
-              _tag: "serviceCmd",
-              app: AppId.make(input.plan.id),
-              service: ServiceName.make(input.service),
-              command: loadCommand(input.family, input.creds, source.app.database),
-              env: targetEnv,
-              secrets: targetSecrets,
-            },
-            overwrite: true,
-          });
-        }
         return yield* source.kind === "dump"
           ? runImport(deps.exec, { ...input, prepared: source.prepared })
           : Effect.gen(function* () {

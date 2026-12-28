@@ -44,7 +44,9 @@ test("queued skip publication defects remain cleanup diagnostics after task sett
         makeServicePlanFixture({
           name: ServiceName.make(name),
           type: "test",
-          ...(name === "queued" ? { provenance: { clonedBy: { feature: "test.clone", from: "web" } } } : {}),
+          ...(name === "queued"
+            ? { user: "queued", provenance: { clonedBy: { feature: "test.clone", from: "web" } } }
+            : {}),
         }),
       ]),
     ),

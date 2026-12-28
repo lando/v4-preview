@@ -29,7 +29,6 @@ describe("ssh-agent global service ServiceConfig", () => {
     const config = Schema.decodeUnknownSync(Schema.toType(ServiceConfig))(
       await Effect.runPromise(sshAgentGlobalService),
     );
-    expect(config.api).toBe(4);
     // Compose services apply authored mounts; the socket directory must reach the host.
     expect(config.type).toBe("compose");
     expect(config.appMount).toBe(false);

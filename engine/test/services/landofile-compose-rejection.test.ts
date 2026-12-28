@@ -130,17 +130,13 @@ describe("Landofile Compose rejection surface", () => {
     });
   });
 
-  test("keeps populated flow mapping rejection for an override payload", async () => {
+  test("accepts a populated flow mapping as an override payload", async () => {
     await withTempDir(async (dir) => {
-      // Given
-      const { source, exit } = await loadYamlExit(dir, yamlService("    environment: !override {A: 1}"));
-
-      // When
-      const error = failureOf(exit);
+      // Given / When
+      const { exit } = await loadYamlExit(dir, yamlService("    environment: !override {A: 1}"));
 
       // Then
-      expect(error).toBeInstanceOf(LandofileParseError);
-      expect(error).toMatchObject({ filePath: source });
+      expect(Exit.isSuccess(exit)).toBe(true);
     });
   });
 

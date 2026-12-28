@@ -38,15 +38,15 @@ test("orders defaults, main file, lexical yml drop-ins, env and host", () => {
   // Given distinct provider choices at every precedence level and a non-yml file.
   const input = fixture();
   const root = input.rootOverrides?.userConfRoot ?? "";
-  writeFileSync(join(root, "config.yml"), "defaultProviderId: file\n");
-  writeFileSync(join(root, "config.d", "20-last.yml"), "defaultProviderId: last\n");
-  writeFileSync(join(root, "config.d", "10-first.yml"), "defaultProviderId: first\n");
-  writeFileSync(join(root, "config.d", "99-ignore.yaml"), "defaultProviderId: ignored\n");
+  writeFileSync(join(root, "config.yml"), "defaultProvider: file\n");
+  writeFileSync(join(root, "config.d", "20-last.yml"), "defaultProvider: last\n");
+  writeFileSync(join(root, "config.d", "10-first.yml"), "defaultProvider: first\n");
+  writeFileSync(join(root, "config.d", "99-ignore.yaml"), "defaultProvider: ignored\n");
   // When acquiring the full stack.
   const stack = readGlobalConfigSources({
     ...input,
-    env: { LANDO_CONFIG__DEFAULT_PROVIDER_ID: "env" },
-    host: { defaultProviderId: "host" },
+    env: { LANDO_CONFIG__DEFAULT_PROVIDER: "env" },
+    host: { defaultProvider: "host" },
   });
   // Then the stack preserves precedence and each prefix selects its last contribution.
   expect(stack.map((layer) => layer.layer)).toEqual([
@@ -58,9 +58,7 @@ test("orders defaults, main file, lexical yml drop-ins, env and host", () => {
     "host",
   ]);
   expect(
-    [1, 2, 3, 4, 5, 6].map(
-      (length) => mergeGlobalConfigSources(stack.slice(0, length)).tree.defaultProviderId,
-    ),
+    [1, 2, 3, 4, 5, 6].map((length) => mergeGlobalConfigSources(stack.slice(0, length)).tree.defaultProvider),
   ).toEqual([undefined, "file", "first", "last", "env", "host"]);
 });
 
@@ -70,7 +68,7 @@ test("captures syntax errors independently without discarding the remaining laye
   const root = input.rootOverrides?.userConfRoot ?? "";
   writeFileSync(join(root, "config.yml"), "router: [\n");
   writeFileSync(join(root, "config.d", "10-bad.yml"), "router: [\n");
-  writeFileSync(join(root, "config.d", "20-good.yml"), "renderer: plain\n");
+  writeFileSync(join(root, "config.d", "20-good.yml"), "defaultRenderer: plain\n");
   // When acquiring, not decoding, the source stack.
   const stack = readGlobalConfigSources(input);
   // Then both failing files retain their own error and the good layer is still acquired.
@@ -80,7 +78,7 @@ test("captures syntax errors independently without discarding the remaining laye
   for (const layer of stack) {
     if ("error" in layer) expect(layer.error).toMatchObject({ line: 1, column: 9 });
   }
-  expect(mergeGlobalConfigSources(stack).tree.renderer).toBe("plain");
+  expect(mergeGlobalConfigSources(stack).tree.defaultRenderer).toBe("plain");
 });
 
 test("keeps roots and effective config aligned without relocating discovery", () => {
@@ -156,6 +154,7 @@ test.each([
 test.each([
   ["LANDO_CONFIG__ROUTER__HTTP_PORT", ["router", "httpPort"]],
   ["LANDO_ROUTER_HTTP_PORT", ["router", "httpPort"]],
+  ["LANDO_ROUTER_DEFAULT_DOMAIN", ["router", "defaultDomain"]],
   ["LANDO_USER_DATA_ROOT", ["userDataRoot"]],
 ])("records the exact spelling of %s", (name, path) => {
   // Given a supplied variable, including a friendly or root alias.
@@ -169,14 +168,14 @@ test.each([
 test("friendly aliases replace generic ancestry without stale variable descendants", () => {
   // Given a generic map replaced whole by a friendly alias.
   const env = {
-    LANDO_CONFIG__APP_LABELS: '{"com.example.owner":"old"}',
+    LANDO_CONFIG__SERVICE_DEFAULTS: '{"labels":{"com.example.owner":"old"}}',
     LANDO_SERVICE_DEFAULTS_LABELS: '{"new":"value"}',
   };
   // When applying aliases.
   const overlay = envOverlayWithVariables(env);
   // Then both effective content and provenance belong solely to the friendly alias.
   expect(overlay.tree).toEqual({ serviceDefaults: { labels: { new: "value" } } });
-  expect([...overlay.variables.values()]).toEqual(["LANDO_SERVICE_DEFAULTS_LABELS"]);
+  expect(overlay.variables.get('["serviceDefaults","labels"]')).toBe("LANDO_SERVICE_DEFAULTS_LABELS");
 });
 
 test("replacement clears descendant origins while map merge preserves siblings", () => {
@@ -417,16 +416,16 @@ test.each([
     const root = input.rootOverrides?.userConfRoot ?? "";
     writeFileSync(
       join(root, "config.yml"),
-      "commandAliases:\n  custom:\n    a: meta:version\n  disabled:\n    - list\n",
+      "commandAliases:\n  custom:\n    a: meta:version\n  excludes:\n    - list\n",
     );
     const stack = readGlobalConfigSources({
       ...input,
-      env: { LANDO_CONFIG__COMMAND_ALIASES__CUSTOM: value, LANDO_CONFIG__COMMAND_ALIASES__DISABLED: "[]" },
+      env: { LANDO_CONFIG__COMMAND_ALIASES__CUSTOM: value, LANDO_CONFIG__COMMAND_ALIASES__EXCLUDES: "[]" },
     });
     // When the sources merge
     const { tree } = mergeGlobalConfigSources(stack);
     // Then the environment value is the whole map and list, as for serviceDefaults.environment
-    expect(tree.commandAliases).toEqual({ custom, disabled: [] });
+    expect(tree.commandAliases).toEqual({ custom, excludes: [] });
     expect(coldSettings(stack)(["commandAliases", "custom"])).toMatchObject({ _tag: "known", value: custom });
   },
 );

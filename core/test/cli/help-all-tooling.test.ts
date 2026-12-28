@@ -16,7 +16,7 @@ const policies = [
   {
     // Dispatch honors a custom binding before the disabled list, so help advertises it.
     name: "disabled custom alias",
-    policy: { disabled: ["hi"], custom: { hi: "app:known" } },
+    policy: { excludes: ["hi"], custom: { hi: "app:known" } },
     primary: "hi",
     extras: ["app:known"],
   },

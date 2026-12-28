@@ -24,6 +24,8 @@ const sameFileState = (
   return actual.digest === expected.digest && modesMatch(actual.mode, expected.mode);
 };
 
+const ownerExecutes = (mode: number): boolean => process.platform !== "win32" && (mode & 0o100) !== 0;
+
 const readLinkedDigest = async (path: string): Promise<string | null> => {
   try {
     const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -87,7 +89,12 @@ export const classifyRecoveryEntry = async (
       readVerifiedFile(targetAbs),
       readVerifiedFile(join(journal.stagingDir, entry.stageFile)),
     ]);
-    return target.present && staged.present && target.digest === staged.digest ? landed : "conflict";
+    return target.present &&
+      staged.present &&
+      target.digest === staged.digest &&
+      (landed === "applied-needs-mode" || modesMatch(target.mode, entry.after.mode))
+      ? landed
+      : "conflict";
   }
 
   if (linkedCreate) {
@@ -104,6 +111,12 @@ export const classifyRecoveryEntry = async (
 
   const current = await readVerifiedFile(targetAbs);
   const stageClear = stageStats === null || (await isOwnedLeftoverStage());
+  if (entry.kind === "create" && current.present && stageClear && current.digest === entry.after.digest) {
+    // Publication removes the stage before it sets the mode, so a file beside its stage is never Lando's to chmod.
+    if (stageStats === null && modesMatch(current.mode, 0o600) && !modesMatch(entry.after.mode, 0o600))
+      return "applied-needs-mode";
+    return ownerExecutes(current.mode) === ownerExecutes(entry.after.mode) ? "applied" : "conflict";
+  }
   if (sameFileState(current, entry.after) && stageClear) return "applied";
   if (
     entry.after.present &&
@@ -125,7 +138,9 @@ export const cleanupCrossFsTemps = async (root: string, journal: BatchJournal): 
   for (const [index, entry] of journal.entries.entries()) {
     const tempPath = join(dirname(resolve(root, entry.path)), crossFsTempName(journal.id, index));
     const stats = await statMaybe(tempPath);
-    if (stats?.isFile() && !stats.isSymbolicLink() && isOwnerPrivateStats(stats)) {
+    // The copy gets its final mode before it is linked, so either mode can be left behind.
+    const finished = entry.after.present && stats !== null && modesMatch(stats.mode, entry.after.mode);
+    if (stats?.isFile() && !stats.isSymbolicLink() && (finished || isOwnerPrivateStats(stats))) {
       await unlink(tempPath).catch((cause: unknown) => {
         if (!isErrnoCode(cause, "ENOENT")) throw cause;
       });

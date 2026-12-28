@@ -203,9 +203,12 @@ cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
 ${volumeArchiveReconcileScript()}`,
 ];
 
+/** Where one import builds the volume's new contents, relative to the volume root. */
+export const volumeStagingDirectory = (id: string): string => `.lando-import-${id}`;
+
 /** Create the import staging directory with the root's current owner, then mode. */
 const createStagingScript = (id: string): string => `
-stage=".lando-import-${id}"
+stage="${volumeStagingDirectory(id)}"
 mkdir "$stage" || return 1
 chown "$(stat -c '%u:%g' .)" "$stage" || return 1
 chmod "$(stat -c '%a' .)" "$stage" || return 1`;
@@ -223,6 +226,17 @@ cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
 ${settleLeftovers(use, "cat >/dev/null; ")}
 ${createStagingScript(id)}
 exec tar -xpf - --numeric-owner -C "$stage"`,
+];
+
+/** Reconcile leftovers and create an empty staging directory for the caller to fill. */
+export const volumeArchiveStageCommand = (id: string, use: VolumeArchiveUse = {}): readonly string[] => [
+  "sh",
+  "-c",
+  `set -e
+# lando-volume-helper:stage
+cd ${shellQuote(VOLUME_ARCHIVE_MOUNT)}
+${settleLeftovers(use)}
+${createStagingScript(id)}`,
 ];
 
 /** Publication body for a prepared staging directory; callers run it with cwd at the volume root. */
@@ -312,7 +326,7 @@ tar -cf - -C /snapshot --numeric-owner . | tar -xpf - --numeric-owner -C "$stage
 export type VolumeArchiveHelperCall =
   | { readonly kind: "export" | "snapshot-capture" | "reconcile" | "unknown" }
   | {
-      readonly kind: "extract" | "snapshot-extract" | "publish" | "dispose" | "discard";
+      readonly kind: "extract" | "stage" | "snapshot-extract" | "publish" | "dispose" | "discard";
       readonly id: string;
     };
 
@@ -324,6 +338,7 @@ export const classifyVolumeArchiveCommand = (command: ReadonlyArray<string>): Vo
   if (kind === "export" || kind === "snapshot-capture" || kind === "reconcile") return { kind };
   if (
     kind !== "extract" &&
+    kind !== "stage" &&
     kind !== "snapshot-extract" &&
     kind !== "publish" &&
     kind !== "dispose" &&

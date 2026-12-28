@@ -27,7 +27,7 @@ const strictValidator =
             file,
             message: "Invalid Landofile layer.",
             remediation: "Fix each listed value.",
-            issues: validationIssuesFromCause(cause),
+            issues: validationIssuesFromCause(cause, { input: plain }),
           }),
       ),
     );

@@ -66,11 +66,17 @@ test("transport errors preserve stage and optional cause", () => {
   expect(gpg).toEqual({ ...fields, _tag: "GpgAgentTransportError" });
 });
 
-test("agent errors reject unsupported reasons and transport stages", () => {
+test("agent errors reject unsupported modes, reasons, and transport stages", () => {
   // Given
   const fields = { message: "Unavailable", remediation: "Retry." };
   // When
   const results = [
+    Schema.decodeUnknownResult(errors.SshAgentUnavailableError)({
+      ...fields,
+      _tag: "SshAgentUnavailableError",
+      mode: "sidecar",
+      reason: "sidecar-not-running",
+    }),
     Schema.decodeUnknownResult(errors.SshAgentUnavailableError)({
       ...fields,
       _tag: "SshAgentUnavailableError",

@@ -18,22 +18,22 @@ lando init --recipe laravel --name=reverb-demo --yes --answer=worker=true
 cd reverb-demo
 ```
 
-`--answer=worker=true` adds a queue `worker` service. It mounts the same project directory as `appserver`, so both boot against the same Composer install. Before the first start, give both services the app's URL, and make the worker reload your code for each job:
+`--answer=worker=true` adds a queue `worker` [derived from `appserver`](../services/derived-services.mdx). They share the PHP build, environment, and Composer install. Before the first start, set the URL on `appserver` for both services. Change the worker's command so it reloads your code for each job:
 
 ```sh
 lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'
-lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'
 lando app:config:set services.worker.command "php artisan queue:listen"
 ```
 
-Then make the worker wait until MariaDB is healthy. The recipe sets the worker's `depends_on` in two `variants:` entries, so this command adds an entry at the end of the list, where it wins over both:
+Make both services wait until MariaDB is healthy. The worker inherits `depends_on` from `appserver`. Append a variant with the same condition as the recipe's database entry so the health check takes precedence:
 
 ```sh
 lando app:config:set 'variants[+]' '
-when: "{{ recipe.worker }}"
+when: >-
+  {{ ne(recipe.database, "sqlite") }}
 config:
   services:
-    worker:
+    appserver:
       depends_on:
         database:
           condition: service_healthy
@@ -50,7 +50,7 @@ lando artisan --version
 lando start
 ```
 
-The app is stopped when `lando create-project` runs, so Lando starts `appserver` and the services it depends on, `database` and `cache`, and then runs the command. The worker stays down until `lando start`, when `artisan` exists for `queue:listen` to run.
+The app is stopped when `lando create-project` runs, so Lando starts `appserver` and `database`, which it depends on, and then runs the command. The worker stays down until `lando start`, when `artisan` exists for `queue:listen` to run.
 
 `lando create-project` preserves `.lando.yml`, installs dependencies, and runs Laravel's Composer hooks to generate the application key and run the first migration. `.env` already holds the recipe's MariaDB settings by then, in a block Lando keeps there: starting `appserver` for the command wrote it. Each start appends that block if `.env` has none, updates it in place if its values changed, and leaves the file untouched otherwise, as [Write service settings to a dotenv file](../services/dotenv-files.mdx) describes. The password isn't in that block: Lando sets `DB_PASSWORD` in the service's environment. On Linux with the default managed provider, it and Apache's PHP workers use `www-data`, mapped to your host user. For permission errors on another platform or provider, see [Who owns your app files](../services/file-ownership.mdx).
 
@@ -106,7 +106,7 @@ depends_on:
   database:
     condition: service_healthy
 routes:
-  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"
+  - hostname: "ws.{{ app.name }}.{{ router.defaultDomain }}"
 scanner:
   path: /up
 ' --type yaml
@@ -273,10 +273,9 @@ lando destroy --keep-data
       </Step>
       <Step name="set-commands">
         <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
-        <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
         <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
-        <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
-        <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
+        <Run command={`lando app:config:set 'variants[+]' '\nwhen: >-\n  {{ ne(recipe.database, "sqlite") }}\nconfig:\n  services:\n    appserver:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
+        <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ router.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
         <Run command={`lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'`} />
         <Run command={`lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'`} />
         <Run command={`lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'`} />
@@ -290,7 +289,8 @@ lando destroy --keep-data
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"hostname\":\\s*\"ws\\." } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"path\":\\s*\"/up\"" } }} />
       <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:listen\n" }} />
-      <Verify command="lando app:config --format=json --jq '.result.landofile.services.worker.depends_on.database.condition'" expect={{ stdout: "service_healthy\n" }} />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.appserver.depends_on.database.condition'" expect={{ stdout: "service_healthy\n" }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | .createConfig.environment[] | select(.name == "APP_URL") | .kind'`} expect={{ stdout: "route\n" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_HOST\":\\s*\"\\{\\{ services\\.reverb\\.hostname \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_PORT\":\\s*\"\\{\\{ services\\.reverb\\.publicPort \\}\\}\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"VITE_REVERB_SCHEME\":\\s*\"\\{\\{ services\\.reverb\\.scheme \\}\\}\"" } }} />
@@ -309,16 +309,15 @@ lando destroy --keep-data
     <Step name="install-reverb">
       <Run command="lando init . --recipe laravel --name=laravel-reverb --yes --answer=worker=true" />
       <Run command={`lando app:config:set services.appserver.environment.APP_URL '{{ services.appserver.url }}'`} />
-      <Run command={`lando app:config:set services.worker.environment.APP_URL '{{ services.appserver.url }}'`} />
       <Run command={`lando app:config:set services.worker.command "php artisan queue:listen"`} />
-      <Run command={`lando app:config:set 'variants[+]' '\nwhen: "{{ recipe.worker }}"\nconfig:\n  services:\n    worker:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
+      <Run command={`lando app:config:set 'variants[+]' '\nwhen: >-\n  {{ ne(recipe.database, "sqlite") }}\nconfig:\n  services:\n    appserver:\n      depends_on:\n        database:\n          condition: service_healthy\n' --type yaml`} />
       <Verify command="lando app:config --jq .result.landofile.services.worker.command" expect={{ stdout: "php artisan queue:listen\n" }} />
       <Run command={`lando create-project laravel/laravel "^13"`} />
       <Run command="lando start --format=json" />
       <Verify command="lando exec appserver -- php artisan migrate:status" expect={{ stdout: { regex: "create_users_table[^\\n]*Ran" } }} />
       <Run command="lando exec appserver -- php artisan migrate --no-interaction" />
       <Run command="lando exec appserver -- php artisan install:broadcasting --reverb --without-node --no-interaction" />
-      <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ proxy.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
+      <Run command={`lando app:config:set services.reverb '\ntype: "php:{{ recipe.php }}"\nport: 8080\ncommand: "php artisan reverb:start --host=0.0.0.0 --port={{ service.port }}"\ndepends_on:\n  database:\n    condition: service_healthy\nroutes:\n  - hostname: "ws.{{ app.name }}.{{ router.defaultDomain }}"\nscanner:\n  path: /up\n' --type yaml`} />
       <Run command={`lando app:config:set services.node.environment.VITE_REVERB_HOST '{{ services.reverb.hostname }}'`} />
       <Run command={`lando app:config:set services.node.environment.VITE_REVERB_PORT '{{ services.reverb.publicPort }}'`} />
       <Run command={`lando app:config:set services.node.environment.VITE_REVERB_SCHEME '{{ services.reverb.scheme }}'`} />

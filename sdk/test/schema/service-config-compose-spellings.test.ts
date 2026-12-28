@@ -291,10 +291,20 @@ describe("ServiceConfig compose spellings and alternate forms", () => {
       expect(branches).toHaveLength(2);
       expect(objectBranches.every((branch) => branch.additionalProperties === false)).toBe(true);
       expect(propertySets).toEqual([
-        ["app", "args", "artifact", "context", "dockerfile", "dockerfile_inline", "prepare", "target"],
+        [
+          "app",
+          "args",
+          "artifact",
+          "context",
+          "dockerfile",
+          "dockerfile_inline",
+          "prepare",
+          "secrets",
+          "target",
+        ],
       ]);
       expect(JSON.stringify(build)).not.toContain("no_cache");
-      expect(JSON.stringify(build)).not.toContain('"^x-"');
+      expect(objectBranches.every((branch) => branch.patternProperties === undefined)).toBe(true);
     });
 
     test("contains canonical keys and Compose aliases", () => {

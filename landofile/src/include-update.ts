@@ -100,10 +100,7 @@ export const updateLandofileIncludes = Effect.fn("Landofile.updateIncludes")(fun
   const includes = scoped
     ? allIncludes.filter((entry) => requested.has(normalizeInclude(entry).source))
     : allIncludes;
-  const { include: _include, ...landofileWithoutComposeIncludes } = options.landofile;
-  const landofile: LandofileShape = scoped
-    ? { ...landofileWithoutComposeIncludes, includes }
-    : options.landofile;
+  const landofile: LandofileShape = scoped ? { ...options.landofile, includes } : options.landofile;
   const landofileOrigin = {
     file: join(options.appRoot, ".lando.yml"),
     layer: "canonical" as const,
@@ -157,23 +154,22 @@ export const updateLandofileIncludes = Effect.fn("Landofile.updateIncludes")(fun
               includeAcquisitionView(item.landofile.value),
               selected.provenance,
             ).filter(({ entry }) => requested.has(normalizeInclude(entry).source));
-            const { include: _include, includes: _includes, ...rest } = item.landofile.value;
             const origins = selected.provenance.origins;
-            const includesOrigin = origins.children.get("includes") ?? origins.children.get("include");
+            const includesOrigin = origins.children.get("includes");
             const children = new Map(origins.children);
             if (includesOrigin !== undefined) {
               children.set("includes", {
                 ...includesOrigin,
                 children: new Map(
                   entries.flatMap(({ path }, index) => {
-                    const node = origins.children.get(path[0] ?? "")?.children.get(path[1] ?? "");
+                    const node = includesOrigin.children.get(path[1] ?? "");
                     return node === undefined ? [] : [[index, node] as const];
                   }),
                 ),
               });
             }
             selected = {
-              value: { ...rest, includes: entries.map(({ entry }) => entry) },
+              value: { ...item.landofile.value, includes: entries.map(({ entry }) => entry) },
               provenance: { ...selected.provenance, origins: { ...origins, children } },
             };
           }

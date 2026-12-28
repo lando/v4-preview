@@ -219,13 +219,13 @@ test("container dynamic vars use task placement and share a lazy provider", asyn
       service: "worker",
       user: "override",
       cwd: "/app/src",
-      command: ["sh", "-c", 'first "$@"', "lando-tooling"],
+      command: ["sh", "-c", "first", "lando-tooling"],
     },
     {
       service: "worker",
       user: "override",
       cwd: "/app/src",
-      command: ["sh", "-c", 'second "$@"', "lando-tooling"],
+      command: ["sh", "-c", "second", "lando-tooling"],
     },
   ]);
   expect(f.calls[0]?.env).not.toHaveProperty("TASK_ENV");
@@ -328,7 +328,7 @@ test("container dynamic vars honor the app's agent env opt-out", async () => {
   const f = fixture(task, 0, undefined, { stdout: "value" });
   f.setLandofile(
     await Effect.runPromise(
-      compileTestLandofile({ name: "tooling-test", agentEnv: false, tooling: { custom: task } }),
+      compileTestLandofile({ name: "tooling-test", agentEnv: { enabled: false }, tooling: { custom: task } }),
     ),
   );
   const previous = process.env.CLAUDECODE;
@@ -340,7 +340,7 @@ test("container dynamic vars honor the app's agent env opt-out", async () => {
     if (previous === undefined) Reflect.deleteProperty(process.env, "CLAUDECODE");
     else process.env.CLAUDECODE = previous;
   }
-  expect(f.calls[0]?.command).toEqual(["sh", "-c", 'compute "$@"', "lando-tooling"]);
+  expect(f.calls[0]?.command).toEqual(["sh", "-c", "compute", "lando-tooling"]);
   expect(f.calls[0]?.env ?? {}).not.toHaveProperty("CLAUDECODE");
 });
 
@@ -461,7 +461,7 @@ test("fresh authored declaration errors retain both winning sources over cached 
 test("resolves app and proxy expressions in a freshly authored task", async () => {
   // Given a fresh declaration carrying deferred-scope expressions
   const f = fixture({
-    cmd: "echo {{ app.name }} {{ proxy.defaultDomain }} db=mysql://lando@database/{{ app.name }}",
+    cmd: "echo {{ app.name }} {{ router.defaultDomain }} db=mysql://lando@database/{{ app.name }}",
     service: "worker",
   });
   // When invoked

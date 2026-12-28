@@ -67,8 +67,8 @@ export const CI_PLATFORMS: ReadonlyArray<CiPlatform> = [
     bunTarget: "bun-windows-x64",
     binaryName: "lando-windows-x64.exe",
     timeoutMinutes: 35,
-    providerTimeoutMinutes: 20,
-    liveProviderIntegration: false,
+    providerTimeoutMinutes: 25,
+    liveProviderIntegration: true,
   },
   {
     id: "windows-arm64",

@@ -19,7 +19,7 @@ import { lowerCatalogAppMountMasks } from "./lower-catalog-app-mount-masks.ts";
 import { lowerCatalogService } from "./lower-catalog-service.ts";
 import { lowerEvents } from "./lower-events.ts";
 import { accountPrimary, legacyPrimaryClaims, lowerPrimary } from "./lower-primary.ts";
-import { bindPortlessRouteDefaults, lowerProxy } from "./lower-proxy.ts";
+import { bindPortlessRouteDefaults, lowerProxy, routesByConvertedName } from "./lower-proxy.ts";
 import { lowerRawService } from "./lower-raw-service.ts";
 import { withHomeIntent } from "./lower-runtime-intent.ts";
 import { lowerTooling } from "./lower-tooling.ts";
@@ -36,6 +36,7 @@ import { type DocumentLoweringContext, makeReport } from "./lowering-report.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { slugifyAppName } from "./naming.ts";
 import type { RecipePrefixFacts } from "./recipe-prefix-facts.ts";
+import { replacesImage } from "./service-config-mount.ts";
 import { unsupportedServiceKey } from "./service-diagnostics.ts";
 
 export interface LoweredServicePrefix {
@@ -47,6 +48,7 @@ export interface LoweredServices {
   readonly prefixes: ReadonlyArray<LoweredServicePrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly expectations: ReadonlyArray<ConfigTranslateExpectation>;
+  readonly convertedServices: ReadonlyMap<string, V4Wire>;
 }
 
 const decodeServiceKey = Schema.decodeUnknownResult(LandofileAuthoringFragment);
@@ -78,8 +80,14 @@ export const lowerServiceViews = (
   const prefixes: LoweredServicePrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const expectations = new Map<string, ConfigTranslateExpectation>();
-  // Views accumulate, and a later file can add the task an event brackets, so only the last view decides.
-  let unbracketed: ConfigTranslateDiagnostic[] = [];
+  let convertedServices: ReadonlyMap<string, V4Wire> = new Map();
+  const finalView = folded.at(-1);
+  // Views accumulate, and a later file can add the task an event brackets or the service a route names,
+  // so only the last view decides.
+  let unmatched: ConfigTranslateDiagnostic[] = [];
+  const complete = mergedToPlain(finalView?.merged);
+  const finalServices =
+    hasPlainObjectPrototype(complete) && hasPlainObjectPrototype(complete.services) ? complete.services : {};
   for (const view of folded) {
     const doc = mergedToPlain(view.merged);
     const fallbackSourceId = view.sourceIds.at(-1);
@@ -97,7 +105,8 @@ export const lowerServiceViews = (
     const authored = hasPlainObjectPrototype(doc.services) ? doc.services : {};
     const inherited = factsAt(view.targetLayer);
     const primaryClaims = legacyPrimaryClaims(authored);
-    unbracketed = [];
+    unmatched = [];
+    const reportUnmatched = makeReport(provenance, unmatched);
     const events = lowerEvents(
       doc.events,
       {
@@ -108,7 +117,7 @@ export const lowerServiceViews = (
         inheritedTools: inherited?.tools ?? new Set(),
       },
       report,
-      makeReport(provenance, unbracketed),
+      reportUnmatched,
     );
     const unknownKeys = decodeLando3Landofile(doc).unknownKeys;
     const appSlug = slugifyAppName(typeof doc.name === "string" ? doc.name : "app");
@@ -127,6 +136,7 @@ export const lowerServiceViews = (
         serviceName,
         ...(inheritedService === undefined ? {} : { inherited: inheritedService }),
         ...(frontend === undefined ? {} : { inheritedNginxFrontend: frontend }),
+        hasOwnImage: replacesImage(finalServices[serviceName], inheritedService),
         appSlug,
         keyPath: ["services", serviceName],
         fallbackSourceId,
@@ -200,11 +210,29 @@ export const lowerServiceViews = (
         mounts: [...(Array.isArray(patch.mounts) ? patch.mounts : []), ...mounts],
       });
     }
-    bindPortlessRouteDefaults(proxy.fragment, services, report, {
+    if (view === finalView && serviceFacts.php?.phpExtensions !== undefined)
+      convertedServices = new Map(services);
+    const converted = [...(inherited?.services ?? []), ...services];
+    const lowered = routesByConvertedName(proxy.routes, converted, report);
+    const routes = bindPortlessRouteDefaults(lowered, services, report, {
       serviceFacts,
       external: inherited?.services ?? new Map(),
     });
     const primary = lowerPrimary(primaryClaims, services, report);
+    for (const [name, list] of routes) {
+      const service = services.get(name);
+      // A recipe may supply the service, so a routed name need not be authored here.
+      if (service !== undefined || inherited?.services.has(name) === true)
+        services.set(name, { ...service, routes: list });
+      // An authored service that could not convert already has its own diagnostic.
+      else if (!Object.hasOwn(authored, name) || authored[name] === false || authored[name] == null)
+        reportUnmatched(
+          "dropped",
+          ["proxy", name],
+          `proxy.${name} names a service this app does not define, so its routes lead nowhere.`,
+          "If the app needs these routes, add them to the routes of the service that serves them.",
+        );
+    }
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
@@ -220,7 +248,8 @@ export const lowerServiceViews = (
   }
   return {
     prefixes,
-    diagnostics: dedupeDiagnostics([...diagnostics, ...unbracketed]),
+    diagnostics: dedupeDiagnostics([...diagnostics, ...unmatched]),
     expectations: [...expectations.values()],
+    convertedServices,
   };
 };

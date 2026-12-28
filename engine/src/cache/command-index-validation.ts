@@ -183,7 +183,7 @@ const isAliasPolicy = (value: unknown): boolean => {
   const custom = own(value, "custom");
   return (
     (!Object.hasOwn(value, "enabled") || typeof own(value, "enabled") === "boolean") &&
-    (!Object.hasOwn(value, "disabled") || isStrings(own(value, "disabled"))) &&
+    (!Object.hasOwn(value, "excludes") || isStrings(own(value, "excludes"))) &&
     (!Object.hasOwn(value, "custom") || (isCacheMapping(custom) && Object.values(custom).every(isString)))
   );
 };
@@ -271,6 +271,11 @@ export const isAppCommandIndexPayload = (value: unknown): value is AppCommandInd
   hasCommonFields(value) &&
   isString(own(value, "appName")) &&
   isStrings(own(value, "services")) &&
+  (!Object.hasOwn(value, "toolingCollisions") ||
+    (isCacheMapping(value.toolingCollisions) &&
+      Object.values(value.toolingCollisions).every(
+        (services) => isStrings(services) && services.length > 1,
+      ))) &&
   isString(own(value, "sourceFile")) &&
   isEnvironment(own(value, "sourceEnvironment")) &&
   isDenseArray(value.sourceProjectFiles) &&

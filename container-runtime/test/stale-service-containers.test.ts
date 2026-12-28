@@ -275,6 +275,7 @@ describe("bringUp stale-name convergence", () => {
         .filter((call) => call.path.includes("stale-id"))
         .map((call) => `${call.method} ${call.path}`),
     ).toEqual([
+      "GET /containers/stale-id/json",
       "POST /containers/stale-id/stop",
       "GET /containers/stale-id/json",
       "DELETE /containers/stale-id?force=true&v=true",
@@ -362,6 +363,7 @@ describe("bringDown stale-name sweep", () => {
         .filter((call) => call.path.includes("stale-web-id"))
         .map((call) => `${call.method} ${call.path}`),
     ).toEqual([
+      "GET /containers/stale-web-id/json",
       "POST /containers/stale-web-id/stop",
       "GET /containers/stale-web-id/json",
       "DELETE /containers/stale-web-id?force=true&v=true",

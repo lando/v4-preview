@@ -159,7 +159,7 @@ const liveFixture = Effect.gen(function* () {
           { discard: true },
         ),
       ),
-      Effect.catch((cause) => Effect.logWarning("live volume cleanup failed", { store, cause })),
+      Effect.orDie,
     ),
   );
   const helper = yield* provider.pullArtifact({ ref: dataHelperImage.ref, policy: "missing" });
@@ -322,15 +322,7 @@ describe("live volume snapshot round trip", () => {
                 [VOLUME_SELECTOR_LABEL]: "forged",
               },
             });
-            yield* Effect.addFinalizer(() =>
-              fx
-                .removeSnapshot(snapshot)
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("live snapshot cleanup failed", { snapshotId, cause }),
-                  ),
-                ),
-            );
+            yield* Effect.addFinalizer(() => fx.removeSnapshot(snapshot).pipe(Effect.orDie));
 
             // Then: the committed image carries the provider's labels, DataMover's pass through, and
             // no ownership proof leaks onto it.
@@ -423,12 +415,9 @@ describe("live volume snapshot round trip", () => {
               .snapshot(volume, { volumeSnapshot: "copy", format })
               .pipe(Effect.provideService(RuntimeProvider, fx.provider));
             yield* Effect.addFinalizer(() =>
-              mover.removeSnapshot(handle).pipe(
-                Effect.provideService(RuntimeProvider, fx.provider),
-                Effect.catch((cause) =>
-                  Effect.logWarning("live DataMover snapshot cleanup failed", { id: handle.id, cause }),
-                ),
-              ),
+              mover
+                .removeSnapshot(handle)
+                .pipe(Effect.provideService(RuntimeProvider, fx.provider), Effect.orDie),
             );
             // And: the stored archive is the tree itself, with no payload envelope and no
             // ownership witness or staging entries.
@@ -861,8 +850,8 @@ describe("live volume archive data plane", () => {
                 method: "DELETE",
                 path: `/libpod/volumes/${encodeURIComponent(name)}`,
               }).pipe(
-                Effect.asVoid,
-                Effect.catch(() => Effect.void),
+                Effect.map((response) => expect([204, 404]).toContain(response.status)),
+                Effect.orDie,
               ),
             );
             const payload = new Uint8Array(2 * 1024 * 1024);

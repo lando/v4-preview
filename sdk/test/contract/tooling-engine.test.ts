@@ -42,7 +42,6 @@ const stubCapabilities = {
   persistentStorage: false,
   bindMounts: false,
   bindMountPerformance: "none" as const,
-  copyMounts: false,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none" as const,
   serviceFileCopy: "none" as const,
@@ -99,6 +98,7 @@ const makeRecordingProvider = (
     getVersions: Effect.succeed({ provider: "0.0.0" }),
     buildArtifact: () => Effect.die("not used"),
     pullArtifact: () => Effect.die("not used"),
+    findArtifact: () => Effect.succeed(undefined),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: () => Effect.succeed({ changed: false }),
@@ -107,7 +107,7 @@ const makeRecordingProvider = (
     bringDown: () =>
       Effect.succeed({ kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: (_target, command) => {
       const index = calls.length;
       calls.push(command.command);

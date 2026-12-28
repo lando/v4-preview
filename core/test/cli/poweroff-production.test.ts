@@ -96,7 +96,7 @@ test("stops orphaned containers of an app without applied state", async () => {
       },
     ]);
     expect(fixture.calls).toEqual(["remove:web", "runtime"]);
-    expect(result.runtimeServiceStopped).toBe(true);
+    expect(result.backgroundServices.stopped).not.toEqual([]);
   });
 });
 
@@ -187,8 +187,7 @@ test("distinguishes stopped, unchanged, skipped, and failed-hook outcomes when a
     ],
     keptGlobalApp: false,
     keptScratchApps: 0,
-    runtimeServiceStopped: true,
-    runtimeServicePid: 1234,
+    backgroundServices: { stopped: [{ plugin: "@lando/provider-lando", pid: 1234 }], notStopped: [] },
   });
   const lines = rendered.split("\n");
   expect(
@@ -217,7 +216,7 @@ test("keeps an app with a failed hook off every success line", () => {
     ],
     keptGlobalApp: false,
     keptScratchApps: 0,
-    runtimeServiceStopped: false,
+    backgroundServices: { stopped: [], notStopped: [] },
   });
   const lines = rendered.split("\n");
   expect(lines.filter((line) => line.includes("idle"))).toEqual([

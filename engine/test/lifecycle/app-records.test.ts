@@ -21,6 +21,7 @@ import { serviceCertificatePaths } from "../../src/lifecycle/service-certificate
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
 import { layer as fileSystemLayer } from "../../src/services/file-system.ts";
 import { withDetachedWorkerLock } from "../../src/subsystems/detached-worker/claim.ts";
+import { ensureHostProxyContainerDirectory } from "../../src/subsystems/host-proxy/run-directory.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const eventLayer = Layer.merge(eventServiceLayer, PrivateFileAccessService.layer);
@@ -167,6 +168,40 @@ describe("retireAppRecords", () => {
     expect(existsSync(live)).toBe(true);
     expect(existsSync(settled)).toBe(false);
   });
+
+  test.skipIf(process.platform === "win32")(
+    "removes a gone app's run directory whose container-facing directory denies its own owner",
+    async () => {
+      // Given a run directory without a worker record, as an interrupted removal by an earlier Lando left it.
+      await using f = await makeFixture();
+      const root = join(f.root, "gone");
+      const runDir = f.paths.hostProxyRunDir("blog", root);
+      const containerDir = await ensureHostProxyContainerDirectory(runDir);
+      await writeFile(join(containerDir, "credentials"), "{}");
+      await chmod(containerDir, 0);
+      try {
+        // When the gone app's records are retired and applying the access rule restores the directory.
+        await Effect.runPromise(
+          retireAppRecords("owner-denied", { kind: "app", roots: [root] }).pipe(
+            Effect.provide(fileSystemLayer),
+            Effect.provide(eventServiceLayer),
+            Effect.provideService(PrivateFileAccessService, {
+              enforce: async (path) => {
+                if (path === runDir) await chmod(containerDir, 0o711);
+              },
+              verify: async () => undefined,
+            }),
+            Effect.provideService(PathsService, f.paths),
+            Effect.provide(DiskStateStore.layerAt(f.paths.roots)),
+          ),
+        );
+        // Then nothing is left for the user to delete.
+        expect(existsSync(runDir)).toBe(false);
+      } finally {
+        await chmod(containerDir, 0o711).catch(() => undefined);
+      }
+    },
+  );
 
   const blockers = {
     "a live worker record": (paths, _owner, root) =>

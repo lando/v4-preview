@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createServer as createHttpServer } from "node:http";
-import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { type LiveDataRoot, withLiveDataRoot } from "@lando/container-runtime/testing/live-data-root";
 import { makeDockerApiClient } from "@lando/provider-docker";
-import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
+import { AppId, type AppPlan } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture, runProviderContract } from "@lando/sdk/test";
 import { Effect, References } from "effect";
@@ -10,12 +10,15 @@ import { providerId, serviceName } from "./support/contract-plan.ts";
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 import { liveDockerEndpoint } from "./support/live-endpoint.ts";
 
-const makeAliasProbePlan = (): AppPlan =>
-  makeExecutableAppPlanFixture({
-    id: AppId.make("windows-host-alias-docker"),
+const makeAliasProbePlan = (root: LiveDataRoot): AppPlan => {
+  const slug = root.uniqueName("windows-host-alias");
+  return makeExecutableAppPlanFixture({
+    id: AppId.make(slug),
     name: "Windows Host Alias Docker",
-    slug: "windows-host-alias-docker",
-    root: AbsolutePath.make("/tmp/lando-windows-host-alias-docker"),
+    slug,
+    root: root.appRoot,
+    identity: root.identityFor(),
+    networking: root.networkingFor(slug, [serviceName]),
     provider: providerId,
     services: {
       [serviceName]: makeServicePlanFixture({
@@ -28,6 +31,7 @@ const makeAliasProbePlan = (): AppPlan =>
     },
     primaryService: undefined,
   });
+};
 
 const startLoopbackAuthServer = async (expectedToken: string) => {
   let observedAuthorization = "";
@@ -70,22 +74,27 @@ describe("provider-docker RuntimeProvider contract", () => {
       const dockerHost = process.env.LANDO_TEST_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
       expect(dockerHost).toBeTruthy();
 
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               platform: "linux",
-              dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
+              dockerApi: api,
             }),
           ),
         ),
       );
 
-      await Effect.runPromise(
-        runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+      await withLiveDataRoot({ api, prefix: "docker-contract-live-", providerId: "docker" }, (root) =>
+        Effect.runPromise(
+          runProviderContract(provider, undefined, { identity: root.identityFor() }).pipe(
+            Effect.provideService(References.MinimumLogLevel, "Debug"),
+          ),
+        ),
       );
     },
-    60_000,
+    180_000,
   );
 
   test.skipIf(
@@ -97,23 +106,28 @@ describe("provider-docker RuntimeProvider contract", () => {
       const dockerHost = process.env.LANDO_TEST_WINDOWS_DOCKER_SOCKET ?? process.env.DOCKER_HOST;
       expect(dockerHost).toBeTruthy();
 
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
+              dockerApi: api,
             }),
           ),
         ),
       );
 
       expect(provider.capabilities.bindMountPerformance).toBe("slow");
-      await Effect.runPromise(
-        runProviderContract(provider).pipe(Effect.provideService(References.MinimumLogLevel, "Debug")),
+      await withLiveDataRoot({ api, prefix: "docker-contract-live-", providerId: "docker" }, (root) =>
+        Effect.runPromise(
+          runProviderContract(provider, undefined, { identity: root.identityFor() }).pipe(
+            Effect.provideService(References.MinimumLogLevel, "Debug"),
+          ),
+        ),
       );
     },
-    60_000,
+    180_000,
   );
 
   test.skipIf(
@@ -126,43 +140,38 @@ describe("provider-docker RuntimeProvider contract", () => {
       expect(dockerHost).toBeTruthy();
       const token = "docker-alias-token";
       const server = await startLoopbackAuthServer(token);
+      const api = makeDockerApiClient(liveDockerEndpoint(dockerHost ?? ""));
       const provider = await Effect.runPromise(
         RuntimeProvider.pipe(
           Effect.provide(
             makeProviderLayer({
               platform: "win32",
-              dockerApi: makeDockerApiClient(liveDockerEndpoint(dockerHost ?? "")),
+              dockerApi: api,
             }),
           ),
         ),
       );
-      const aliasPlan = makeAliasProbePlan();
-
       try {
-        await Effect.runPromise(Effect.scoped(provider.apply(aliasPlan, { reconcile: true })));
-        const result = await Effect.runPromise(
-          provider.exec(
-            { app: aliasPlan.id, service: serviceName },
-            {
-              command: ["node", "-e", aliasProbeScript],
-              env: {
-                LANDO_ALIAS_PROBE_URL: `http://host.docker.internal:${server.port}/probe`,
-                LANDO_ALIAS_PROBE_TOKEN: token,
+        await withLiveDataRoot({ api, prefix: "docker-alias-live-", providerId: "docker" }, async (root) => {
+          const aliasPlan = makeAliasProbePlan(root);
+          await Effect.runPromise(Effect.scoped(provider.apply(aliasPlan, { reconcile: true })));
+          const result = await Effect.runPromise(
+            provider.exec(
+              { app: aliasPlan.id, service: serviceName },
+              {
+                command: ["node", "-e", aliasProbeScript],
+                env: {
+                  LANDO_ALIAS_PROBE_URL: `http://host.docker.internal:${server.port}/probe`,
+                  LANDO_ALIAS_PROBE_TOKEN: token,
+                },
               },
-            },
-          ),
-        );
+            ),
+          );
 
-        expect(result).toEqual({ exitCode: 0, stdout: "alias-ok\n", stderr: "" });
-        expect(server.authorization()).toBe(`Bearer ${token}`);
+          expect(result).toEqual({ exitCode: 0, stdout: "alias-ok\n", stderr: "" });
+          expect(server.authorization()).toBe(`Bearer ${token}`);
+        });
       } finally {
-        await Effect.runPromise(
-          Effect.result(
-            provider
-              .bringDown({ app: aliasPlan.id }, { containers: "remove", volumes: true })
-              .pipe(Effect.provide(makeTestStateStore().layer)),
-          ),
-        );
         await server.close();
       }
     },

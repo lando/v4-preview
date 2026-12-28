@@ -48,7 +48,7 @@ test("readiness recognizes watch exhaustion before redacting a matching secret",
     logs: () =>
       Stream.make({ service: web.name, stream: "stderr" as const, line: "inotify_add_watch: ENOSPC" }),
   };
-  const redactor = createStandaloneRedactor("secrets", { sourceEnv: { APP_PASSWORD: "ENOSPC" } });
+  const redactor = createStandaloneRedactor("secrets", { declaredEnv: { APP_PASSWORD: "ENOSPC" } });
   const error = await Effect.runPromise(
     Effect.flip(failReadiness({ ...target, provider }, { reason: "healthcheck-timeout" })).pipe(
       Effect.provideService(RedactionService, {

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -13,9 +12,8 @@ import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discove
 import { uninstall } from "../../src/operations/uninstall.ts";
 import { removeExcept } from "../../src/operations/uninstall-protected-paths.ts";
 import { HostMaintenanceRegistry } from "../../src/runtime/host-maintenance.ts";
-import { makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
+import { installLando, makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support.ts";
 
-type Roots = ReturnType<typeof makeUninstallRoots>;
 const rootsForTest = () => {
   const roots = makeUninstallRoots("lando-uninstall-protected-");
   return { ...roots, [Symbol.dispose]: () => rmSync(roots.root, { recursive: true, force: true }) };
@@ -42,33 +40,6 @@ const runUninstall = (
       }),
     ),
   );
-};
-
-const install = (roots: Roots) => {
-  const paths = makeLandoPaths(roots);
-  const binary = join(paths.binDir, process.platform === "win32" ? "lando4.exe" : "lando4");
-  const record = paths.installRecordFile;
-  for (const path of [binary, record]) mkdirSync(dirname(path), { recursive: true });
-  const bytes = Buffer.from("Lando executable");
-  writeFileSync(binary, bytes, { mode: 0o755 });
-  writeFileSync(
-    record,
-    JSON.stringify({
-      version: 1,
-      data: {
-        executable: {
-          path: binary,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          size: bytes.length,
-          channel: "stable",
-          platform: "linux-x64",
-          releaseVersion: "4.2.0",
-        },
-        shellProfiles: [],
-      },
-    }),
-  );
-  return { binary, record };
 };
 
 test("removeExcept keeps a protected directory and does not follow a symlink to it", async () => {
@@ -113,7 +84,7 @@ test.each([
   ["user-cache-root", "userCacheRoot"],
 ] as const)("purge keeps a protected path inside %s and still removes the install", async (id, rootKey) => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const protectedDir = join(roots[rootKey], "protected");
   const sibling = join(roots[rootKey], "gone.txt");
   mkdirSync(protectedDir, { recursive: true });
@@ -161,7 +132,7 @@ test("purge dry-run identifies overlap through a symlink to an ancestor of the r
 
 test("a protected path whose realpath fails other than ENOENT blocks every purge removal", async () => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const unusablePath = join(roots.root, "file", "directory");
   writeFileSync(dirname(unusablePath), "not a directory");
   for (const root of [roots.userConfRoot, roots.userCacheRoot]) mkdirSync(root);
@@ -233,7 +204,7 @@ test.skipIf(process.platform === "win32")(
 
 test("purge does not delete a runtime directory whose real path cannot be resolved", async () => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const runtime = makeLandoPaths(roots).runtimeDir;
   const protectedDir = join(roots.userConfRoot, "protected");
   mkdirSync(dirname(runtime), { recursive: true });
@@ -254,7 +225,7 @@ test("purge does not delete a runtime directory whose real path cannot be resolv
       cleanupDiscoveredApps: async () => {
         cleaned = true;
       },
-      teardownRuntimeService: async () => ({ terminated: true }),
+      teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
       terminateRuntimeBinProcesses: async () => {},
     }),
     () => [protectedDir],
@@ -271,7 +242,7 @@ test("purge does not delete a runtime directory whose real path cannot be resolv
 
 test("purge does not delete a runtime directory that becomes unresolvable before removal", async () => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const runtime = makeLandoPaths(roots).runtimeDir;
   const protectedDir = join(roots.userConfRoot, "protected");
   mkdirSync(runtime, { recursive: true });
@@ -290,7 +261,7 @@ test("purge does not delete a runtime directory that becomes unresolvable before
         rmSync(runtime, { recursive: true, force: true });
         symlinkSync("runtime-loop", join(dirname(runtime), "runtime-loop"));
         symlinkSync("runtime-loop", runtime);
-        return { terminated: true };
+        return { stopped: [], notStopped: [] };
       },
       terminateRuntimeBinProcesses: async () => {},
     }),
@@ -306,7 +277,7 @@ test("purge does not delete a runtime directory that becomes unresolvable before
 
 test("purge rechecks the runtime directory immediately before removal", async () => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const runtime = makeLandoPaths(roots).runtimeDir;
   const protectedDir = join(runtime, "protected");
   mkdirSync(runtime, { recursive: true });
@@ -317,7 +288,7 @@ test("purge rechecks the runtime directory immediately before removal", async ()
       yes: true,
       teardownRuntimeService: async () => {
         mkdirSync(protectedDir);
-        return { terminated: true };
+        return { stopped: [], notStopped: [] };
       },
       terminateRuntimeBinProcesses: async () => {},
     }),
@@ -426,7 +397,7 @@ test("purge never spawns the private reset when protected paths sit inside manag
       prepareResourceCleanup: makePrepareUninstallCleanup([], exec, "linux", {
         prepareRuntimeDir: () => Effect.succeed(join(roots.root, "xdg")),
       }),
-      teardownRuntimeService: async () => ({ terminated: true }),
+      teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
       terminateRuntimeBinProcesses: async () => {},
     }),
     () => [protectedDir],
@@ -471,7 +442,7 @@ test("purge rechecks each host-proxy worker directory after starting session cle
 
 test("purge keeps a protected path that appears while the install record is retired", async () => {
   using roots = rootsForTest();
-  const { record } = install(roots);
+  const { record } = installLando(roots);
   const protectedDir = join(roots.userDataRoot, "protected");
 
   const result = await runUninstall(
@@ -496,7 +467,7 @@ test("purge keeps a protected path that appears while the install record is reti
 
 test("purge keeps the install when the data root contains an unresolvable symlink", async () => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const protectedDir = join(roots.userConfRoot, "protected");
   const loop = join(roots.userDataRoot, "loop");
   mkdirSync(protectedDir, { recursive: true });
@@ -511,7 +482,7 @@ test("purge keeps the install when the data root contains an unresolvable symlin
 
 test("keep-data retires the install without consulting protected paths", async () => {
   using roots = rootsForTest();
-  const { binary, record } = install(roots);
+  const { binary, record } = installLando(roots);
   const protectedDir = join(roots.userDataRoot, "protected");
   mkdirSync(protectedDir);
 

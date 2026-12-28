@@ -125,6 +125,7 @@ beforeEach(() => {
     bundledPluginModules: [],
     builtInCommands: { ids: [], aliases: [], topics: [] },
     builtInEventCommands: { refused: new Map(), asks: new Set<string>() },
+    recordedCommandInputs: async () => new Map(),
     landofileRuntimeInputs,
     landofileSourcePorts: () => landofileRuntimeInputs.ports,
     hostProxyWorkerEntry: () => ({
@@ -132,6 +133,7 @@ beforeEach(() => {
       entryPath: undefined,
       bunSourceEntryPath: "/tmp/lando-start-host-proxy-missing-entry.ts",
     }),
+    locateContainerHelper: () => Effect.die("Unused container helper"),
     resolveContainerHelper: (target: HostProxyShimTarget, options: { readonly cacheRoot: string }) => {
       prepareCalls.push(target);
       prepareCacheRoots.push(options.cacheRoot);

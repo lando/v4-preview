@@ -50,7 +50,14 @@ test("the project include returns a tagged refusal before dispatching host Git",
     });
     if (rejected._tag === "HostApprovalRequiredError") {
       expect(rejected.appRoot).toBe(root);
-      expect(rejected.items).toEqual([{ kind: "git-credentials", file, path: ["includes", 0] }]);
+      expect(rejected.items).toMatchObject([
+        {
+          kind: "git-credentials",
+          file,
+          path: ["includes", 0],
+          detail: expect.arrayContaining([expect.stringContaining(url)]),
+        },
+      ]);
     }
     const requireRepository = (url: string) =>
       Effect.flatMap(AuthorizeProjectGitHostAccess, (authorize) => {
@@ -103,7 +110,8 @@ test("the project include returns a tagged refusal before dispatching host Git",
         Effect.provideService(StateStore, stateStore),
       ),
     );
-    expect(confirmation).toContain(file);
+    expect(confirmation).toContain(`${root} wants to use your computer:`);
+    expect(confirmation).toContain("git@example.test:team/other.git\n    from .lando.yml");
   } finally {
     await rm(root, { force: true, recursive: true });
   }

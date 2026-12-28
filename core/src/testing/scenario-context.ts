@@ -39,6 +39,7 @@ import { withInteractionServiceOverride } from "../interaction/testing-override"
 import type { AuthoringEvidence } from "../runtime/invocation-context";
 import { makeTestInteractionService } from "./interaction";
 import { makeScenarioCapture } from "./scenario-capture.ts";
+import { trackScenarioDownloads } from "./scenario-downloads.ts";
 import {
   ScenarioFetchError,
   readScenarioCa,
@@ -649,12 +650,16 @@ const invokeRealCli = async (
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   signal: AbortSignal,
+  scenario: string,
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
 ): Promise<ScenarioRunResult> => {
   // Scenario commands read an empty stdin, never the test runner's.
   const io = createBufferedRendererIO({ stdin: "" });
   let exitCode = 0;
   const runEvents: LandoEvent[] = [];
+  const downloads = trackScenarioDownloads(signal, (origin) =>
+    createStdioRendererIO().writeStderr(`[${scenario}] Waiting for download from ${origin}\n`),
+  );
   const context = {
     cwd,
     env,
@@ -666,15 +671,25 @@ const invokeRealCli = async (
     serviceLayers: [provider.hostServices],
     ...(observeAuthoring === undefined ? {} : { observeAuthoring }),
     observeEvent: (event: LandoEvent) => {
+      downloads.observe(event);
       runEvents.push(event);
       events.push(event);
     },
   };
 
-  const cli = await import("../cli/index");
-  const runDispatch = () =>
-    cli.runCli({ argv: args, rootUrl: new URL("../../bin/lando.ts", import.meta.url).href, context, signal });
-  await runInitDispatchWithSeededAnswers(args, options, runDispatch);
+  try {
+    const cli = await import("../cli/index");
+    const runDispatch = () =>
+      cli.runCli({
+        argv: args,
+        rootUrl: new URL("../../bin/lando.ts", import.meta.url).href,
+        context,
+        signal,
+      });
+    await runInitDispatchWithSeededAnswers(args, options, runDispatch);
+  } finally {
+    downloads.dispose();
+  }
   const stdoutText = io.stdout();
   const stderrText = io.stderr();
   if (!signal.aborted) advanceWorkingDirectoryAfterInit(args, options, exitCode, cwd, setWorkingDirectory);
@@ -727,6 +742,7 @@ const createScenarioRunCli = (
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
+  scenario: string,
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
   projectUserMapping?: ScenarioProps["projectUserMapping"],
 ): ArgvRunner => {
@@ -743,6 +759,7 @@ const createScenarioRunCli = (
         setWorkingDirectory,
         withRunEnv(env, options?.env),
         signal,
+        scenario,
         observeAuthoring,
       );
     });
@@ -807,11 +824,20 @@ const selectRunner = (
   setWorkingDirectory: (path: string) => void,
   env: Readonly<Record<string, string | undefined>>,
   faults: ScenarioProps["faults"],
+  scenario: string,
   observeAuthoring?: (evidence: AuthoringEvidence) => void,
   projectUserMapping?: ScenarioProps["projectUserMapping"],
 ): ArgvRunner => {
   if (runnerKind === "e2e") return createE2eRunCli(setWorkingDirectory, env);
-  return createScenarioRunCli(events, setWorkingDirectory, env, faults, observeAuthoring, projectUserMapping);
+  return createScenarioRunCli(
+    events,
+    setWorkingDirectory,
+    env,
+    faults,
+    scenario,
+    observeAuthoring,
+    projectUserMapping,
+  );
 };
 
 const createRunCli = (
@@ -852,9 +878,7 @@ const createRunCli = (
               ? "start"
               : record.kind === "elapsed"
                 ? `elapsedMs=${record.elapsedMs}`
-                : record.kind === "payload"
-                  ? `payload=${record.payload} packageCount=${record.count}`
-                  : `fileCount=${record.count}`;
+                : `payload=${record.payload} packageCount=${record.count}`;
           traceIO.writeStderr(
             `authoring-phase case=${authoringCase} step=${step} phase=${record.phase} ${detail}\n`,
           );
@@ -867,6 +891,7 @@ const createRunCli = (
           setWorkingDirectory,
           env,
           faults,
+          `${options.guideId}:${options.scenarioId}`,
           observeAuthoring,
           projectUserMapping,
         )

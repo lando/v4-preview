@@ -24,6 +24,7 @@ import type {
   RecordedClonedService,
 } from "./app-feature-types.ts";
 import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
+import { reservedBuildStepError } from "./reserved-build-step.ts";
 
 export { snapshotAppFeatureEnv } from "./app-feature-selection.ts";
 export type * from "./app-feature-types.ts";
@@ -116,11 +117,14 @@ export const applyPreparedAppFeatures = Effect.fn("AppPlanner.applyPreparedFeatu
       if (refusal !== undefined) return yield* Effect.fail(refusal);
       return yield* Effect.failCause(applyExit.cause);
     }
-    const invalidSources = invalidAcquisitionError(plan.feature.definition.id, [
+    const addedSteps = [
       ...input.services.flatMap((service, index) => service.buildSteps.slice(stepCounts[index])),
       ...clones.slice(firstClone).flatMap((clone) => clone.extraBuildSteps ?? []),
-    ]);
+    ];
+    const invalidSources = invalidAcquisitionError(plan.feature.definition.id, addedSteps);
     if (invalidSources !== undefined) return yield* Effect.fail(invalidSources);
+    const reserved = reservedBuildStepError(plan.feature.definition.id, addedSteps);
+    if (reserved !== undefined) return yield* Effect.fail(reserved);
     activatedFeatures.push({
       id: plan.feature.definition.id,
       ...(plan.feature.pluginId === undefined ? {} : { pluginId: plan.feature.pluginId }),

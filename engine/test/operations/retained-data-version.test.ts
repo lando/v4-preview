@@ -3,7 +3,7 @@ import { APP_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-
 import { STORAGE_SCOPE_LABEL } from "@lando/container-runtime/volume-classes";
 import { volumeOwnershipLabels } from "@lando/container-runtime/volume-ownership";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { DataTransferError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -14,6 +14,7 @@ import {
   ServiceName,
   type ServicePlan,
   SnapshotId,
+  type SnapshotInfo,
   type VolumeIdentity,
   type VolumeLocator,
   planAppIdentity,
@@ -28,9 +29,18 @@ import type { DataVersionSeries } from "../../src/operations/data-version-types.
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { ContinueCommand } from "../../src/operations/upgrade-restore-remediation.ts";
 import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
-import { databaseRuntime, versionedPlan, versionedService } from "./data-version-support.ts";
+import {
+  VERSION_ENV,
+  databaseRuntime,
+  imageIdOf,
+  pulledDatabaseImage,
+  unstamped,
+  versionedPlan,
+  versionedService,
+} from "./data-version-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const restorePointId = SnapshotId.make("retained-pre-upgrade");
@@ -66,7 +76,17 @@ const catalogPlan = (
       creds: { user: "user", password: "password", database: "db" },
     },
     mounts: [...base.mounts, { type: "volume", target: mountTarget, store, readOnly: false }],
-    dataVersion: { target: mountTarget, label, series: { image, ...series }, refusals: [] },
+    dataVersion: {
+      target: mountTarget,
+      label,
+      series: {
+        imageVersion: { env: VERSION_ENV[family], pattern: String.raw`^(\d+(?:\.\d+)?)` },
+        image,
+        imageId: imageIdOf(image),
+        ...series,
+      },
+      refusals: [],
+    },
   });
   return makeAppPlanFixture({
     ...plan,
@@ -134,6 +154,8 @@ const retainedFixture = (input: {
   readonly holders?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly applyFailure?: boolean;
   readonly volumeUnproven?: true;
+  /** Why the snapshots cannot be listed. */
+  readonly unlisted?: DataTransferError;
   readonly helperPullFailure?: true;
   /** What the version read prints inside the running container. */
   readonly containerStdout?: string;
@@ -152,7 +174,8 @@ const retainedFixture = (input: {
   readonly onBeforeCapture?: (controls: VolumeControls) => void;
   readonly onHelperRead?: (readNumber: number, controls: VolumeControls) => void;
 }) => {
-  const { desired, applied } = input;
+  const { applied } = input;
+  const desired = unstamped(input.desired);
   const owner = planAppIdentity(applied ?? desired);
   const storeDef = desired.stores.find((s) => s.kind === "data");
   if (storeDef === undefined) throw new Error("fixture requires a data store");
@@ -209,7 +232,7 @@ const retainedFixture = (input: {
   };
   const family = desired.services[web.name]?.connection?.family ?? "mariadb";
   const label = desired.services[web.name]?.dataVersion?.label ?? "MariaDB";
-  const desiredSeries = desired.services[web.name]?.dataVersion?.series?.image ?? "10.11";
+  const desiredSeries = input.desired.services[web.name]?.dataVersion?.series?.image ?? "10.11";
 
   const mover = DataMover.of({
     ...emptySnapshots,
@@ -237,25 +260,49 @@ const retainedFixture = (input: {
       Effect.succeed(
         filter.ownerKey === owner.ownerKey && filter.service === web.name && filter.store === ref.store
           ? [
+              { id: "older-manual", volumeInstanceId: generation, recoveryReason: undefined },
               { id: "matching-point", volumeInstanceId: generation },
               { id: "wrong-generation", volumeInstanceId: "other-gen" },
-            ].map(({ id, volumeInstanceId }, index) => ({
-              id: SnapshotId.make(id),
-              store: ref,
-              owner,
-              digest: `sha256:${id}`,
-              sizeBytes: 10,
-              createdAt: DateTime.makeUnsafe(index),
-              metadata: {
-                capture: "offline-volume" as const,
-                service: web.name,
-                recoveryReason: "upgrade" as const,
-                volumeInstanceId,
-                family,
-                dataVersion: { label, series: desiredSeries, source: "record" as const },
+              { id: "wrong-version", volumeInstanceId: generation, series: "5.5" },
+              {
+                id: "from-running-server",
+                volumeInstanceId: generation,
+                version: `${desiredSeries}.9-MariaDB`,
               },
-            }))
+              { id: "from-newer-server", volumeInstanceId: generation, version: "11.8.2-MariaDB" },
+            ].map(
+              ({ id, volumeInstanceId, series = desiredSeries, version, ...rest }, index): SnapshotInfo => ({
+                id: SnapshotId.make(id),
+                store: ref,
+                owner,
+                digest: `sha256:${id}`,
+                sizeBytes: 10,
+                createdAt: DateTime.makeUnsafe(index),
+                metadata:
+                  version === undefined
+                    ? {
+                        capture: "offline-volume" as const,
+                        service: web.name,
+                        ...("recoveryReason" in rest ? {} : { recoveryReason: "upgrade" as const }),
+                        volumeInstanceId,
+                        family,
+                        dataVersion: { label, series, source: "record" as const },
+                      }
+                    : {
+                        service: web.name,
+                        recoveryReason: "manual" as const,
+                        volumeInstanceId,
+                        family,
+                        version,
+                        imageIdentity: "sha256:running",
+                      },
+              }),
+            )
           : [],
+      ).pipe(
+        Effect.andThen((listed) =>
+          input.unlisted === undefined ? Effect.succeed(listed) : Effect.fail(input.unlisted),
+        ),
       ),
   });
 
@@ -312,9 +359,9 @@ const retainedFixture = (input: {
         artifactPull: true,
         ...(input.serviceExec === false ? { serviceExec: false } : {}),
       },
-      pullArtifact: ({ ref: imageRef }) =>
+      pullArtifact: (spec) =>
         Effect.suspend(() => {
-          const helper = imageRef.includes("library/alpine");
+          const helper = spec.ref.includes("library/alpine");
           if (helper) counts.pullHelper += 1;
           return helper && input.helperPullFailure === true
             ? Effect.fail(
@@ -325,11 +372,7 @@ const retainedFixture = (input: {
                   remediation: "Retry.",
                 }),
               )
-            : Effect.succeed({
-                ref: imageRef,
-                providerId: desired.provider,
-                digest: imageRef.slice(imageRef.indexOf("@") + 1),
-              });
+            : Effect.succeed(pulledDatabaseImage(spec, desired.provider));
         }),
       suspend: () =>
         Effect.sync(() => {
@@ -452,12 +495,59 @@ test.each([
       _tag: "ServiceDataVersionError",
       dataVersion: { direction: "downgrade", evidence: "record", dataVersion: "11.4", imageVersion: "10.11" },
       message: expect.stringContaining("no container was created or replaced"),
-      remediation: expect.stringContaining("lando db:restore matching-point --service web"),
+      restorePoint: { id: "matching-point", command: "lando start --restore-point matching-point" },
     });
     expect(f.actions).toEqual([]);
     expect(f.counts.volumeHolders).toBe(0);
   },
 );
+
+test.each([
+  ["older-manual", "older-manual"],
+  ["wrong-generation", "matching-point"],
+  ["wrong-version", "matching-point"],
+  ["from-running-server", "from-running-server"],
+  ["from-newer-server", "matching-point"],
+  ["unknown", "matching-point"],
+])("a refused start whose user named %s offers %s", async (named, offered) => {
+  const f = retainedFixture({
+    desired: versionedPlan(plan, mariadbDatabase(), "10.11"),
+    containerStatus: "absent",
+    helperStdout: "populated\0+11.4.13-MariaDB\n\0",
+  });
+  const error = await Effect.runPromise(
+    startApp({}, f.target).pipe(
+      Effect.provideService(ContinueCommand, { verb: "start", restorePoints: [named] }),
+      Effect.provide(f.layer),
+      Effect.flip,
+    ),
+  );
+  expect(error).toMatchObject({
+    restorePoint: { id: offered, command: `lando start --restore-point ${offered}` },
+  });
+});
+
+test("snapshots that cannot be listed are not reported as missing", async () => {
+  const unlisted = new DataTransferError({
+    message: "The snapshot index is unreadable.",
+    remediation: "Check permissions in Lando's data directory.",
+  });
+  const f = retainedFixture({
+    desired: versionedPlan(plan, mariadbDatabase(), "10.11"),
+    containerStatus: "absent",
+    helperStdout: "populated\0+11.4.13-MariaDB\n\0",
+    unlisted,
+  });
+  const error = await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer), Effect.flip));
+  expect(error).toMatchObject({
+    _tag: "ServiceDataVersionError",
+    cause: unlisted,
+    remediation: expect.stringContaining(
+      "could not list the snapshots of web: The snapshot index is unreadable. Check permissions in Lando's data directory.",
+    ),
+  });
+  expect(error).not.toHaveProperty("restorePoint");
+});
 
 test("refuses unsupported older PostgreSQL data with no container before apply", async () => {
   const desired = postgresPlan("18");
@@ -686,7 +776,7 @@ test("floor below desired series never labels a snapshot as verified", async () 
 const withoutSeries = (applied: AppPlan): AppPlan => {
   const service = applied.services[web.name];
   if (service?.dataVersion?.series === undefined) throw new Error("expected series");
-  const { image: _dropped, ...series } = service.dataVersion.series;
+  const { image: _dropped, imageId: _imageId, ...series } = service.dataVersion.series;
   return makeAppPlanFixture({
     ...applied,
     services: {
@@ -840,8 +930,9 @@ test("a container-less volume whose record became unreadable gets an unverified 
     event._tag === "message.info" || event._tag === "message.warn" ? [event.body] : [],
   );
   expect(text.some((body) => body.includes("could not be verified: "))).toBe(true);
-  expect(text.some((body) => body.includes("its data series could not be verified"))).toBe(true);
-  expect(text.some((body) => body.includes("To roll back"))).toBe(false);
+  expect(text.some((body) => body.includes("could not confirm that its data is from MariaDB 10.11"))).toBe(
+    true,
+  );
 });
 
 test.each(["absent", "exited"] as const)(
@@ -862,7 +953,7 @@ test.each(["absent", "exited"] as const)(
     });
     expect(f.actions).toEqual(["finish"]);
     expect(f.events).toContainEqual(
-      expect.objectContaining({ body: "Finished an interrupted restore or import of web." }),
+      expect.objectContaining({ body: "Finished an interrupted restore, import, or upgrade of web." }),
     );
   },
 );
@@ -947,7 +1038,7 @@ test.each([
   let status: "absent" | "running" = "absent";
   const saved: string[] = [];
   const harness = makeHarness({
-    plannedApp: base,
+    plannedApp: unstamped(base),
     appliedPlans: [],
     resolveAppliedPlan: () => Effect.succeed(undefined),
     onPublish: (event) =>
@@ -1002,8 +1093,7 @@ test.each([
     },
     providerOverrides: {
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
-      pullArtifact: ({ ref }) =>
-        Effect.succeed({ ref, providerId: base.provider, digest: ref.slice(ref.indexOf("@") + 1) }),
+      pullArtifact: (spec) => Effect.succeed(pulledDatabaseImage(spec, base.provider)),
       volumeHolders: () => Effect.succeed([]),
       run: (spec) =>
         Effect.sync(() => ({
@@ -1016,7 +1106,9 @@ test.each([
         })),
     },
   });
-  const result = await Effect.runPromise(startApp({}, dbTarget(base)).pipe(Effect.provide(harness.layer)));
+  const result = await Effect.runPromise(
+    startApp({}, dbTarget(unstamped(base))).pipe(Effect.provide(harness.layer)),
+  );
   expect(saved).toEqual([`${upgraded}-data`]);
   expect(result.dataVersionChanges).toEqual([
     { service: ServiceName.make(upgraded), from: "10.11", to: "11.4", restorePoint: restorePointId },

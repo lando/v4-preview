@@ -99,6 +99,7 @@ import { globalInfo } from "../../src/cli/commands/meta/global-info.ts";
 import { followGlobalLogs, globalLogs } from "../../src/cli/commands/meta/global-logs.ts";
 import { globalStatus, renderGlobalStatusResult } from "../../src/cli/commands/meta/global-status.ts";
 import { renderGlobalStopResult } from "../../src/cli/commands/meta/global-stop.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
 import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
@@ -268,7 +269,7 @@ const writeGlobalServiceModule = async (moduleRoot: string, router = false): Pro
   const modulePath = join(moduleRoot, router ? "fake-router-global-service.mjs" : "fake-global-service.mjs");
   await writeFile(
     modulePath,
-    `import { Effect } from "effect";\nexport default Effect.succeed({ api: 4, type: "lando", home: false${router ? ", routes: []" : ""} });\n`,
+    `import { Effect } from "effect";\nexport default Effect.succeed({ type: "lando", home: false${router ? ", routes: []" : ""} });\n`,
   );
   return modulePath;
 };
@@ -292,7 +293,7 @@ const makeHarness = async (
     const path = join(moduleRoot, `${id}-dependency-service.mjs`);
     await writeFile(
       path,
-      `import { Effect } from "effect"; export default Effect.succeed(${JSON.stringify({ api: 4, type: "lando", home: false, depends_on: dependencies.map((service) => ({ service, condition: "service_started", required: true })) })});`,
+      `import { Effect } from "effect"; export default Effect.succeed(${JSON.stringify({ type: "lando", home: false, depends_on: dependencies.map((service) => ({ service, condition: "service_started", required: true })) })});`,
     );
     dependencyModules.set(id, path);
   }
@@ -1706,6 +1707,7 @@ describe("meta:global command effects", () => {
       });
       expect(harness.calls.apply[1]?.plan.services[ServiceName.make("proxy")]?.environment).toEqual({
         LANDO_HOST_IP: "host.lando.internal",
+        ...GIT_APP_MOUNT_TRUST,
         TOKEN: { _tag: "SecretRef", reference: "GLOBAL_TOKEN" },
       });
       expect(harness.calls.apply.map(({ plan }) => Object.keys(plan.services))).toEqual([
@@ -3841,7 +3843,7 @@ describe("meta:global command effects", () => {
       await materializeDist(harness);
       const root = join(harness.dataRoot, "global");
       await rm(join(root, ".lando.yml"), { force: true });
-      await writeFile(join(root, ".lando.ts"), "export default { runtime: 4 };\n");
+      await writeFile(join(root, ".lando.ts"), 'export default { lando: "^4" };\n');
 
       const result = await Effect.runPromise(
         globalConfig().pipe(
@@ -4207,6 +4209,7 @@ describe("meta:global command effects", () => {
       });
       expect(harness.calls.apply[1]?.plan.services[ServiceName.make("proxy")]?.environment).toEqual({
         LANDO_HOST_IP: "host.lando.internal",
+        ...GIT_APP_MOUNT_TRUST,
         TOKEN: { _tag: "SecretRef", reference: "GLOBAL_TOKEN" },
       });
       expect(

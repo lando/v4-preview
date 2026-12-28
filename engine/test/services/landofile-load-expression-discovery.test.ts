@@ -23,10 +23,11 @@ test("discovers load and import CA expressions", async () => {
         "services:",
         "  web:",
         "    type: node:22",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load('./certs/corp.pem') }}\"",
-        "        - \"{{ import('./certs/corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ load('./certs/corp.pem') }}\"",
+        "          - \"{{ import('./certs/corp.pem') }}\"",
         "",
       ].join("\n"),
     );
@@ -35,7 +36,7 @@ test("discovers load and import CA expressions", async () => {
     const landofile = await discover();
 
     // Then
-    const ca = landofile.services?.[ServiceName.make("web")]?.security?.ca;
+    const ca = landofile.services?.[ServiceName.make("web")]?.tls?.ca?.certs;
     expect(ca?.[0]).toBe(PEM);
     expect(ca?.[1]).toMatchObject({
       _tag: "ImportRef",
@@ -105,9 +106,10 @@ test("keeps context paths deferred when combined with load", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ default(load('./corp.pem'), env.CA) }}\"",
+        "        certs:",
+        "          - \"{{ default(load('./corp.pem'), env.CA) }}\"",
         "",
       ].join("\n"),
     );
@@ -131,9 +133,10 @@ test("resolves import relative to an include fragment and preserves its layer", 
         "services:",
         "  web:",
         "    type: node:22",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ import('./certs/corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ import('./certs/corp.pem') }}\"",
         "",
       ].join("\n"),
     );
@@ -146,7 +149,7 @@ test("resolves import relative to an include fragment and preserves its layer", 
     const landofile = await discover();
 
     // Then
-    expect(landofile.services?.[ServiceName.make("web")]?.security?.ca?.[0]).toMatchObject({
+    expect(landofile.services?.[ServiceName.make("web")]?.tls?.ca?.certs?.[0]).toMatchObject({
       _tag: "ImportRef",
       path: "./certs/corp.pem",
       basename: "corp.pem",
@@ -169,9 +172,10 @@ test("rejects a lexical outside-root load through discovery", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load('../corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ load('../corp.pem') }}\"",
         "",
       ].join("\n"),
     );
@@ -203,9 +207,10 @@ test("rejects a symlink outside-root load through discovery", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load('./corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ load('./corp.pem') }}\"",
         "",
       ].join("\n"),
     );
@@ -237,14 +242,15 @@ test("allows and logs an opted-in outside-root load", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
+        "    tls:",
         "      ca:",
-        "        - \"{{ load('../corp.pem') }}\"",
+        "        certs:",
+        "          - \"{{ load('../corp.pem') }}\"",
         "",
       ].join("\n"),
     );
     process.chdir(appRoot);
-    const config = Schema.decodeUnknownSync(GlobalConfig)({ allowLoadOutsideRoot: true });
+    const config = Schema.decodeUnknownSync(GlobalConfig)({ landofileLoad: { allowOutsideRoot: true } });
     const layer = Layer.mergeAll(
       TestLandofileServiceLayer.layer,
       Layer.succeed(
@@ -274,7 +280,7 @@ test("allows and logs an opted-in outside-root load", async () => {
     );
 
     // Then
-    expect(landofile.services?.[ServiceName.make("web")]?.security?.ca).toEqual([PEM]);
+    expect(landofile.services?.[ServiceName.make("web")]?.tls?.ca?.certs).toEqual([PEM]);
     expect(messages).toEqual(["Landofile load used outside-root policy override"]);
   } finally {
     process.chdir(cwd);
@@ -301,9 +307,10 @@ test.each(["landofile", "tooling"] as const)(
               "services:",
               "  web:",
               "    type: node:22",
-              "    security:",
+              "    tls:",
               "      ca:",
-              "        - \"{{ load('../../corp.pem') }}\"",
+              "        certs:",
+              "          - \"{{ load('../../corp.pem') }}\"",
               "",
             ].join("\n"),
       );
@@ -314,7 +321,7 @@ test.each(["landofile", "tooling"] as const)(
           : ["name: trust-app", "includes:", "  - ./fragments/service.yml", ""].join("\n"),
       );
       process.chdir(appRoot);
-      const config = Schema.decodeUnknownSync(GlobalConfig)({ allowLoadOutsideRoot: true });
+      const config = Schema.decodeUnknownSync(GlobalConfig)({ landofileLoad: { allowOutsideRoot: true } });
       const layer = Layer.mergeAll(
         TestLandofileServiceLayer.layer,
         Layer.succeed(
@@ -345,7 +352,7 @@ test.each(["landofile", "tooling"] as const)(
 
       // Then
       if (kind === "tooling") expect(landofile.tooling?.["qa:probe"]?.cmd).toBe(PEM);
-      else expect(landofile.services?.[ServiceName.make("web")]?.security?.ca).toEqual([PEM]);
+      else expect(landofile.services?.[ServiceName.make("web")]?.tls?.ca?.certs).toEqual([PEM]);
       expect(messages).toEqual(["Landofile load used outside-root policy override"]);
     } finally {
       process.chdir(cwd);

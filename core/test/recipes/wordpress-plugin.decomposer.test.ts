@@ -83,7 +83,7 @@ describe("wordpress-plugin decomposition", () => {
       tooling: Record<string, Record<string, unknown>>;
     };
     expect(config).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       events: { "post-start": [{ task: "wordpress-plugin-sync" }] },
       services: {
@@ -100,7 +100,7 @@ describe("wordpress-plugin decomposition", () => {
           allowOverride: true,
           uploadDirs: ["wp-content/uploads"],
           port: 80,
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },
@@ -143,7 +143,7 @@ describe("wordpress-plugin decomposition", () => {
       backend: "appserver",
       webroot: pluginDir,
       uploadDirs: ["wp-content/uploads"],
-      routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+      routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
       appMount: { target: pluginAppMount },
       mounts: ["site:/app:ro"],
     });

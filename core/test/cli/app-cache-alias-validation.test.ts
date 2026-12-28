@@ -46,7 +46,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -215,7 +214,7 @@ test.each([
         // Then
         expect(error).toBeInstanceOf(CommandAliasConflictError);
         const remediation = error instanceof CommandAliasConflictError ? error.remediation : "";
-        expect(remediation.includes("commandAliases.disabled")).toBe(aliasFixes);
+        expect(remediation.includes("commandAliases.excludes")).toBe(aliasFixes);
         expect(remediation.includes("commandAliases.custom")).toBe(aliasFixes);
         expect(await Bun.file(cachePath).exists()).toBe(false);
         expect(await Bun.file(toolingCachePath).exists()).toBe(false);
@@ -319,7 +318,7 @@ test("valid nested scripts and Landofile precedence survive refresh", async () =
   );
 });
 
-test.each([{ enabled: false }, { disabled: ["version"] }, { custom: { version: "app:version" } }])(
+test.each([{ enabled: false }, { excludes: ["version"] }, { custom: { version: "app:version" } }])(
   "noncanonical script alias respects alias policy %j",
   async (policy) => {
     // Given
@@ -415,7 +414,7 @@ interface ShadowRow {
 
 const shadowRows: ShadowRow[] = [
   { label: "no global policy", global: undefined, expected: [{ task: "version", reason: "built-in-alias" }] },
-  { label: "a global disabled entry", global: { disabled: ["version"] }, expected: [] },
+  { label: "a global disabled entry", global: { excludes: ["version"] }, expected: [] },
   { label: "global aliases switched off", global: { enabled: false }, expected: [] },
 ];
 
@@ -474,8 +473,8 @@ test("refresh warns about project event targets a run would refuse and still wri
         project(0, { cmd: "echo hi", service: "nosuch" }),
         project(1, { task: "hello" }),
         project(2, { task: "helo" }),
-        project(3, { command: "start" }),
-        project(4, { command: "db:seed" }),
+        project(3, { lando: "start" }),
+        project(4, { lando: "db:seed" }),
         project(5, { task: "app:report" }),
         project(6, { task: "app:hello" }),
         project(7, { task: "helo", ignoreError: true }),

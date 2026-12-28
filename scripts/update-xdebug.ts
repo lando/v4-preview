@@ -5,15 +5,22 @@ import { Schema } from "effect";
 import { SUPPORTED_PHP_VERSIONS } from "../plugins/service-lando/src/services/default-images.ts";
 import { writeFormattedOutput } from "./_codegen-output.ts";
 import {
+  PeclReleaseError,
+  type ReleaseFetch,
+  makeTarballDownloader,
+  readPackageXml,
+  releaseFetch,
+  supportsPhp,
+  verifyPin,
+} from "./pecl-release.ts";
+import {
   XDEBUG_PINS_PATH,
   type XdebugPin,
   type XdebugPins,
-  XdebugUpdateError,
   isStableXdebug,
   newestXdebugFirst,
   parseXdebugPhpRange,
   readXdebugPins,
-  supportsPhp,
   xdebugTarballUrl,
 } from "./xdebug-pins.ts";
 
@@ -23,22 +30,14 @@ const PAGE_SIZE = 30;
 const DOWNLOAD_LIMIT = 12;
 const Releases = Schema.Array(Schema.Struct({ tag_name: Schema.String }));
 
-export type XdebugFetch = (url: string, init?: RequestInit) => Promise<Response>;
-
-// Scripts own their HTTP egress; the shipped runtime uses @lando/http-client.
-const xdebugFetch: XdebugFetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
-
-// xdebug.org returns malformed responses when Bun reuses the connection.
-const tarballRequest = { keepalive: false } satisfies RequestInit;
-
-const discoverTags = async (request: XdebugFetch, token: string | undefined): Promise<string[]> => {
+const discoverTags = async (request: ReleaseFetch, token: string | undefined): Promise<string[]> => {
   const headers = new Headers({ Accept: "application/vnd.github+json" });
   if (token) headers.set("Authorization", `Bearer ${token}`);
   const tags: string[] = [];
   for (let page = 1; page <= RELEASE_PAGES; page += 1) {
     const url = `${RELEASES_URL}?per_page=${PAGE_SIZE}&page=${page}`;
     const response = await request(url, { headers, redirect: "error" });
-    if (!response.ok) throw new XdebugUpdateError(`${url}: HTTP ${response.status}`);
+    if (!response.ok) throw new PeclReleaseError(`${url}: HTTP ${response.status}`);
     const releases = Schema.decodeUnknownSync(Releases)(await response.json());
     tags.push(...releases.map((release) => release.tag_name));
     if (releases.length < PAGE_SIZE) break;
@@ -49,39 +48,19 @@ const discoverTags = async (request: XdebugFetch, token: string | undefined): Pr
 export const refreshXdebugPins = async (
   previous: XdebugPins,
   options: {
-    readonly request?: XdebugFetch;
+    readonly request?: ReleaseFetch;
     readonly baseline?: XdebugPins;
     readonly warn?: (message: string) => void;
   } = {},
 ): Promise<XdebugPins> => {
   const {
-    request = xdebugFetch,
+    request = releaseFetch,
     baseline,
     warn = (message) => process.stderr.write(`${message}\n`),
   } = options;
-  const assets = new Map<string, { readonly bytes: ArrayBuffer; readonly sha256: string }>();
-  const download = async (url: string) => {
-    const cached = assets.get(url);
-    if (cached !== undefined) return cached;
-    const response = await request(url, tarballRequest);
-    if (!response.ok) throw new XdebugUpdateError(`HTTP ${response.status}`);
-    const bytes = await response.arrayBuffer();
-    const asset = { bytes, sha256: Bun.CryptoHasher.hash("sha256", bytes, "hex") };
-    assets.set(url, asset);
-    return asset;
-  };
-
+  const download = makeTarballDownloader(request);
   const currentPins = [...Object.entries(baseline?.releases ?? {}), ...Object.entries(previous.releases)];
-  for (const [php, pin] of currentPins) {
-    try {
-      const { sha256 } = await download(pin.url);
-      if (sha256 !== pin.sha256) {
-        throw new XdebugUpdateError(`SHA-256 mismatch: expected ${pin.sha256}, got ${sha256}`);
-      }
-    } catch (cause) {
-      throw new XdebugUpdateError(`PHP ${php} pin ${pin.url}: ${causeMessage(cause)}`, { cause });
-    }
-  }
+  for (const [php, pin] of currentPins) await verifyPin(download, `PHP ${php}`, pin);
 
   const tags = newestXdebugFirst(
     await discoverTags(request, process.env.GITHUB_TOKEN || process.env.GH_TOKEN),
@@ -98,9 +77,7 @@ export const refreshXdebugPins = async (
     const url = xdebugTarballUrl(version);
     try {
       const { bytes, sha256 } = await download(url);
-      const xml = (await new Bun.Archive(bytes).files("package.xml")).get("package.xml");
-      if (xml === undefined) throw new XdebugUpdateError("Missing package.xml");
-      const pin = { ...parseXdebugPhpRange(await xml.text()), sha256, url, version };
+      const pin = { ...parseXdebugPhpRange(await readPackageXml(bytes)), sha256, url, version };
       for (const php of phpLines) {
         const prior = picks.get(php);
         if (
@@ -124,7 +101,7 @@ export const refreshXdebugPins = async (
       phpLines.map((php) => {
         const pin = picks.get(php);
         if (pin === undefined)
-          throw new XdebugUpdateError(
+          throw new PeclReleaseError(
             `No compatible Xdebug release found for PHP ${php} in the bounded release search.`,
           );
         return [php, pin];

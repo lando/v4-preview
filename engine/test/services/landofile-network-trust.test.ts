@@ -27,6 +27,7 @@ describe("landofile network trust wiring", () => {
       bundledPluginModules: [],
       builtInCommands: { ids: [], aliases: [], topics: [] },
       builtInEventCommands: { refused: new Map(), asks: new Set() },
+      recordedCommandInputs: async () => new Map(),
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",
@@ -52,6 +53,7 @@ describe("landofile network trust wiring", () => {
         entryPath: undefined,
         bunSourceEntryPath: "/tmp/lando.ts",
       }),
+      locateContainerHelper: () => Effect.die("Unused container helper"),
       resolveContainerHelper: () => Effect.die("resolveContainerHelper should not run in this unit test"),
     };
     installEngineComposition(composition);
@@ -91,6 +93,7 @@ describe("landofile network trust wiring", () => {
       bundledPluginModules: [],
       builtInCommands: { ids: [], aliases: [], topics: [] },
       builtInEventCommands: { refused: new Map(), asks: new Set() },
+      recordedCommandInputs: async () => new Map(),
       landofileRuntimeInputs: {
         ports: {
           resolveUserCacheRoot: () => "/tmp/cache",
@@ -108,11 +111,13 @@ describe("landofile network trust wiring", () => {
         entryPath: undefined,
         bunSourceEntryPath: "/tmp/lando.ts",
       }),
+      locateContainerHelper: () => Effect.die("Unused container helper"),
       resolveContainerHelper: () => Effect.die("unused"),
     });
 
     const config = Schema.decodeUnknownSync(GlobalConfig)({
-      network: { ca: { certs: [caPath], trustHost: false }, proxy: { http: "http://cfg:9" } },
+      tls: { ca: { certs: [caPath], trustHost: false } },
+      outboundProxy: { http: "http://cfg:9" },
     });
     const client = HttpClient.make((request) =>
       Effect.sync(() => HttpClientResponse.fromWeb(request, new Response("ok"))),

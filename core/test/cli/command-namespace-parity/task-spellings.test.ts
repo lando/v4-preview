@@ -242,7 +242,7 @@ test.each([
     label: "a global custom binding",
     policy: { custom: { start: "meta:version", "share:list": "meta:version" } },
   },
-  { label: "a global disabled entry", policy: { disabled: ["destroy", "open", "share:list"] } },
+  { label: "a global disabled entry", policy: { excludes: ["destroy", "open", "share:list"] } },
   { label: "aliases switched off", policy: { enabled: false } },
 ])(
   "fixed aliases: dispatch and the namespace keep each on its app: built-in under $label",
@@ -253,6 +253,6 @@ test.each([
       expect(resolved(name, policy), name).toEqual(expected);
     }
     // A remappable alias still follows the same policy.
-    expect(resolved("version", { disabled: ["version"] })).toBeUndefined();
+    expect(resolved("version", { excludes: ["version"] })).toBeUndefined();
   },
 );

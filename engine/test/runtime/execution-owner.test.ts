@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ExecutionSessionOptions } from "@lando/sdk/execution";
 import { ProcessRunner, RuntimeCwd, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Stream } from "effect";
 import { retainExecutionOwner } from "../../src/runtime/execution-owner.ts";
 import { provideRuntime } from "../../src/runtime/observability.ts";
 
@@ -107,7 +107,15 @@ test("private owner borrows existing minimal services, rejects ungranted paths, 
               _tag: "ExecutionPolicyError",
               message: expect.stringContaining("sequential"),
             });
-            const handle = yield* retainExecutionOwner(decode(workspace), handler);
+            const options = decode(workspace);
+            const handle = yield* retainExecutionOwner(options, handler);
+            // Only the original owner keeps the workspace grant and two-record limit.
+            Object.assign(options, { workspaceRoot: root });
+            Object.assign(options.policy, { observationRecords: 4 });
+            Object.assign(options.policy.sourceRoots, { 0: external });
+            expect(yield* Effect.flip(retainExecutionOwner(options, handler))).toMatchObject({
+              _tag: "ExecutionPolicyError",
+            });
             const zero = yield* retainExecutionOwner(decode(workspace, [root], 2, 0), handler);
             const over = yield* Effect.flip(retainExecutionOwner(decode(workspace, [root], 2, 3), handler));
             expect(over._tag).toBe("ExecutionPolicyError");
@@ -134,7 +142,14 @@ test("private owner borrows existing minimal services, rejects ungranted paths, 
 
         expect(lifecycle).toEqual(["runtime-acquired"]);
         const metadata = { name: "check", source: "fixture", payload: root };
-        expect(yield* owner.handle.invoke(metadata, "check").pipe(Effect.withSpan("call"))).toBe("call");
+        const callSpan = yield* owner.handle
+          .invoke(metadata, "check")
+          .pipe(
+            Effect.provideService(ProcessRunner, { ...runner }),
+            Effect.provideService(RuntimeCwd, external),
+            Effect.withSpan("call"),
+          );
+        expect(callSpan).toBe("call");
         expect(yield* Effect.flip(owner.handle.invoke({ name: "failure" }, "failure"))).toBe(owner.sentinel);
         const initial = yield* owner.handle.observations;
         expect(initial.records.map(({ outcome }) => outcome)).toEqual(["succeeded", "failed"]);
@@ -190,17 +205,119 @@ test("private owner borrows existing minimal services, rejects ungranted paths, 
         yield* Effect.forkScoped(owner.handle.invoke({ name: "park" }, "park"));
         yield* Deferred.await(owner.ready);
         const close = yield* Effect.forkScoped(Scope.close(scope, Exit.void));
-        yield* Deferred.await(owner.finalizing);
-        expect(lifecycle).toEqual(["runtime-acquired"]);
-        yield* Deferred.succeed(owner.release, undefined);
+        const expectClosed = Effect.gen(function* () {
+          expect(yield* Effect.flip(owner.handle.invoke({ name: "late" }, "failure"))).toMatchObject({
+            _tag: "ExecutionSessionClosedError",
+          });
+          expect(yield* Effect.flip(owner.handle.observations)).toMatchObject({
+            _tag: "ExecutionSessionClosedError",
+          });
+        });
+        yield* Effect.gen(function* () {
+          yield* Deferred.await(owner.finalizing);
+          expect(lifecycle).toEqual(["runtime-acquired"]);
+          yield* expectClosed;
+        }).pipe(Effect.ensuring(Deferred.succeed(owner.release, undefined)));
         yield* Fiber.join(close);
-        expect(yield* Effect.flip(owner.handle.observations)).toMatchObject({
-          _tag: "ExecutionSessionClosedError",
-        });
         expect(lifecycle).toEqual(["runtime-acquired", "invocation-finalized", "runtime-released"]);
-        expect(yield* Effect.flip(owner.handle.invoke({ name: "failure" }, "failure"))).toMatchObject({
-          _tag: "ExecutionSessionClosedError",
+        yield* expectClosed;
+      }),
+    ),
+  );
+});
+
+test("owner close waits for a scoped descendant to terminate before releasing its retained service", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-owner-descendant-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const options = Schema.decodeUnknownSync(ExecutionSessionOptions)({
+    workspaceRoot: root,
+    policy: { operations: [], sourceRoots: [root], observationRecords: 1 },
+  });
+  class Cleanup extends Context.Service<Cleanup, Effect.Effect<void>>()("test/owner-cleanup") {}
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make("sequential");
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+        const closing = yield* Deferred.make<void>();
+        const drain = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        const registered = yield* Deferred.make<void>();
+        const finalizing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const events: string[] = [];
+        let calls = 0;
+        let child: Fiber.Fiber<never> | undefined;
+        const cleanup = yield* Effect.acquireRelease(
+          Effect.succeed(
+            Effect.sync(() => {
+              events.push("cleanup");
+            }),
+          ),
+          () =>
+            Effect.sync(() => {
+              events.push(child?.pollUnsafe() ? "released after exit" : "released early");
+            }),
+        ).pipe(Effect.provideService(Scope.Scope, scope));
+        const finishChild = Effect.gen(function* () {
+          yield* Deferred.succeed(finalizing, undefined);
+          yield* Deferred.await(release);
+          const runCleanup = yield* Cleanup;
+          yield* runCleanup;
         });
+        const handler = () =>
+          Effect.gen(function* () {
+            if (++calls > 1) return yield* Effect.die("Unexpected invocation during shutdown");
+            child = yield* Effect.forkScoped(
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(finishChild),
+              ),
+            );
+            yield* Deferred.await(started);
+            yield* Deferred.succeed(registered, undefined);
+            return yield* Effect.never;
+          });
+        const owner = yield* retainExecutionOwner(options, handler).pipe(
+          Effect.provideService(Cleanup, cleanup),
+          Effect.provideService(Scope.Scope, scope),
+        );
+        const invoke = owner.invoke({ name: "fixture" }, undefined);
+        const expectClosed = Effect.gen(function* () {
+          expect((yield* Effect.flip(invoke))._tag).toBe("ExecutionSessionClosedError");
+          expect((yield* Effect.flip(owner.observations))._tag).toBe("ExecutionSessionClosedError");
+        });
+        const worker = yield* Effect.forkScoped(invoke);
+        const close = yield* Effect.gen(function* () {
+          yield* Deferred.await(registered);
+          // Sequential finalizers run in reverse order. Pause before the worker scope closes.
+          yield* Scope.addFinalizer(
+            scope,
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(drain))),
+          );
+          const closingFiber = yield* Effect.forkScoped(Scope.close(scope, Exit.void));
+          yield* Deferred.await(closing);
+          expect(yield* Deferred.isDone(finalizing)).toBe(false);
+          yield* expectClosed;
+          yield* Deferred.succeed(drain, undefined);
+          yield* Deferred.await(finalizing);
+          expect(closingFiber.pollUnsafe()).toBeUndefined();
+          expect(worker.pollUnsafe()).toBeUndefined();
+          expect(child?.pollUnsafe()).toBeUndefined();
+          expect(events).toEqual([]);
+          yield* expectClosed;
+          return closingFiber;
+        }).pipe(
+          Effect.ensuring(
+            Deferred.succeed(drain, undefined).pipe(Effect.andThen(Deferred.succeed(release, undefined))),
+          ),
+        );
+        yield* Fiber.join(close);
+        expect(Exit.hasInterrupts(yield* Fiber.await(worker))).toBe(true);
+        expect(events).toEqual(["cleanup", "released after exit"]);
+        yield* expectClosed;
+        expect(calls).toBe(1);
       }),
     ),
   );

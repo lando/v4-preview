@@ -46,6 +46,20 @@ test.each(["mariadb:11.4", "mariadb:10.6", `mariadb@sha256:${"a".repeat(64)}`])(
   },
 );
 
+test.each([{}, { extraArgs: ["--max-connections=10"] }])(
+  "keeps the launcher on an official image with its own build steps and %j",
+  async (options) => {
+    const plan = await planMariadb({ image: "mariadb:10.4.12", build: { artifact: ["true"] }, ...options });
+    expect(plan.command?.slice(0, 5)).toEqual([
+      "sh",
+      "-c",
+      expect.any(String),
+      "lando-mariadb",
+      "--port=3306",
+    ]);
+  },
+);
+
 test.each([
   { service: { type: "mariadb:10.11" }, ref: "mariadb:10.11" },
   { service: { type: "mariadb:11.8" }, ref: "mariadb:11.8" },
@@ -63,7 +77,6 @@ test.each([
   { image: "ghcr.io/x/mariadb" },
   { image: "myorg/mariadb" },
   { build: { dockerfile_inline: "FROM mariadb:11.4" } },
-  { image: "mariadb:11.4", build: { app: "true" } },
 ])("leaves the image process unchanged but defaults auto-upgrade for %j", async (service) => {
   const plan = await planMariadb(service);
   expect(plan.command).toBeUndefined();
@@ -81,9 +94,17 @@ test.each(["--port=3307", "-P3307", "--defaults-file=/tmp/my.cnf"])(
   },
 );
 
-test("rejects extraArgs for an official noncatalog tag", async () => {
-  await expect(
+test("adds extraArgs to the launcher of an official tag outside the catalog", async () => {
+  const [tuned, plain] = await Promise.all([
     planMariadb({ image: "mariadb:10.6", extraArgs: ["--max-connections=10"] }),
+    planMariadb({ image: "mariadb:10.6" }),
+  ]);
+  expect(tuned.command).toEqual([...(plain.command ?? []), "--max-connections=10"]);
+});
+
+test("rejects extraArgs for a custom image", async () => {
+  await expect(
+    planMariadb({ image: "example/mariadb:10.6", extraArgs: ["--max-connections=10"] }),
   ).rejects.toMatchObject({
     _tag: "LandofileValidationError",
     issues: [expect.objectContaining({ path: ["services", "db", "extraArgs"] })],

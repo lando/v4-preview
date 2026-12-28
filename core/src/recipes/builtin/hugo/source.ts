@@ -10,7 +10,7 @@ export const source = {
   authors: ["Lando Core Team"],
   tags: ["hugo", "static"],
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "builder",
     services: {
       builder: {

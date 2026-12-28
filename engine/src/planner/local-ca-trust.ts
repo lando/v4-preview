@@ -20,6 +20,7 @@
  * `lando.security` and the engine act on one answer.
  */
 import type { NormalizedRoute } from "@lando/landofile/route-normalize";
+import type { NetworkTrustPlan } from "@lando/sdk/network-trust";
 import {
   type EndpointPlan,
   type MountPlan,
@@ -32,6 +33,7 @@ import {
 
 import { localCaBundlePath, localCaCertificatePath } from "../lifecycle/service-certificate-paths.ts";
 import { sortRecord } from "../services/draft.ts";
+import { containerNoProxy } from "../services/no-proxy.ts";
 import type { KnownEventSetResolution } from "./event-set.ts";
 import {
   SERVICE_FEATURES_EXTENSION_KEY,
@@ -76,6 +78,8 @@ export interface RouteTrustService {
 }
 
 export interface RouteTrustInput {
+  /** The configured `outboundProxy.noProxy` entries. */
+  readonly noProxy: readonly string[];
   /** The router is enabled and a router implementation is selected. */
   readonly routable: boolean;
   readonly appSlug: string;
@@ -87,8 +91,10 @@ export interface RouteTrust {
   /** The app's containers trust the local Lando root. */
   readonly localCa: boolean;
   /**
-   * `NO_PROXY` entries for hostnames the router answers: the default-domain suffix, which covers
-   * every app's default and scratch hostnames, then this app's routes outside that domain.
+   * `NO_PROXY` entries every service of the app shares: the configured and container-local ones, and
+   * the hostnames the router answers. Those are the default-domain suffix, which covers every app's
+   * default and scratch hostnames, and this app's routes outside that domain. Planning adds the
+   * app's own names later.
    */
   readonly noProxy: readonly string[];
 }
@@ -121,12 +127,11 @@ export const routeTrust = (input: RouteTrustInput): RouteTrust => {
   return {
     localCa:
       input.services.some((service) => service.generatedCertificate) || routes.some((route) => route.https),
-    noProxy: [
-      ...new Set([
-        domain,
-        ...routes.map((route) => noProxyEntry(route.hostname)).filter((entry) => !entry.endsWith(domain)),
-      ]),
-    ],
+    noProxy: containerNoProxy([
+      ...input.noProxy,
+      domain,
+      ...routes.map((route) => noProxyEntry(route.hostname)).filter((entry) => !entry.endsWith(domain)),
+    ]),
   };
 };
 
@@ -136,9 +141,11 @@ export const appRouteTrust = (
     KnownEventSetResolution,
     "appSlug" | "defaultDomain" | "services" | "routes" | "endpointProjection"
   >,
+  networkPlan: NetworkTrustPlan,
   routable: boolean,
 ): RouteTrust =>
   routeTrust({
+    noProxy: networkPlan.proxy.noProxy,
     routable,
     appSlug: known.appSlug,
     defaultDomain: known.defaultDomain,
@@ -148,7 +155,7 @@ export const appRouteTrust = (
         name: seed.name,
         generatedCertificate:
           seed.resolution.base === "lando" &&
-          (seed.resolution.normalizedConfig.certs ?? seed.service.certs) === true,
+          (seed.resolution.normalizedConfig.tls?.cert ?? seed.service.tls?.cert) === true,
         routes: known.routes.get(seed.name),
         endpoints: endpoints?._tag === "Available" ? endpoints.value : [],
       };

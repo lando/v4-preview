@@ -27,16 +27,26 @@ export interface ParseOptions {
 
 type LandofileValueHooks = YamlValueHooks & Required<Pick<YamlValueHooks, "plainScalar">>;
 
+const PERMISSION_MODE_PATHS: ReadonlySet<string> = new Set([
+  "build.secrets.*.mode",
+  "configs.*.mode",
+  "mounts.*.mode",
+  "secrets.*.mode",
+  "volumes.*.tmpfs.mode",
+]);
+
 export const landofileValueHooks = Object.freeze<LandofileValueHooks>({
   tag: (name, value) => (name === "!override" ? override(value) : reset()),
   plainScalar: (spelling, path) => {
     if (!/^0[0-7]+$/u.test(spelling)) return undefined;
     const site = landofilePolicyPath(path);
-    if (site[0] !== "services" || typeof site[1] !== "string" || typeof site[3] !== "number")
-      return undefined;
-    const grant = (site[2] === "configs" || site[2] === "secrets") && site.length === 5 && site[4] === "mode";
-    const tmpfs = site[2] === "volumes" && site[4] === "tmpfs" && site.length === 6 && site[5] === "mode";
-    return grant || tmpfs ? Number.parseInt(spelling, 8) : undefined;
+    if (site[0] !== "services" || typeof site[1] !== "string") return undefined;
+    // Indexes and the service name aside, the entry whose file permissions this scalar sets.
+    const entry = site
+      .slice(2)
+      .map((segment) => (typeof segment === "number" ? "*" : segment))
+      .join(".");
+    return PERMISSION_MODE_PATHS.has(entry) ? Number.parseInt(spelling, 8) : undefined;
   },
 });
 

@@ -39,7 +39,7 @@ const conditionAllowed = (name: Name, path: string, description: string): boolea
   if (path === "recipe.variants.[].when")
     return /options.only/iu.test(description) && /compile time|recipe compiler/iu.test(description);
   return (
-    /^(?:(?:includes|include|variants)\.\[\]|toolingIncludes\.\*)\.when$/u.test(path) &&
+    /^(?:includes|variants)\.\[\]\.when$/u.test(path) &&
     /load time/iu.test(description) &&
     /\brecipe\b/u.test(description) &&
     /\benv\b/u.test(description)
@@ -175,27 +175,8 @@ export const editorNamingFindings = (schemas: Editors): readonly Finding[] => {
   return [...findings].sort();
 };
 
-const namingDebt = [
-  { path: "LandofileShape.agentEnv", rule: "shared-type", issue: 2108 },
-  { path: "LandofileShape.events", rule: "shared-type", issue: 2108 },
-  { path: "LandofileShape.proxy", rule: "shared-type", issue: 2108 },
-  { path: "LandofileShape.services.*.security.certificate-authorities", rule: "casing", issue: 2107 },
-  { path: "LandofileShape.services.*.security.certificate-authority", rule: "casing", issue: 2107 },
-] as const satisfies readonly {
-  readonly path: `${Name}.${string}`;
-  readonly rule: Rule;
-  readonly issue: 2107 | 2108;
-}[];
-
 export const assertEditorSchemaNaming = (schemas: Editors): void => {
-  const actual = new Set(editorNamingFindings(schemas));
-  const stale = namingDebt.filter(({ path, rule }) => !actual.delete(`${path} ${rule}`));
-  if (actual.size > 0 || stale.length > 0)
-    throw new Error(
-      [
-        "Editor schema naming differs from the exact debt ledger:",
-        ...[...actual].map((finding) => `New: ${finding}`),
-        ...stale.map(({ path, rule, issue }) => `Remove stale debt #${issue}: ${path} ${rule}`),
-      ].join("\n"),
-    );
+  const findings = editorNamingFindings(schemas);
+  if (findings.length > 0)
+    throw new Error(["Editor schema names break the naming rules:", ...findings].join("\n"));
 };

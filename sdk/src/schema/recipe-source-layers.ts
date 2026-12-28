@@ -72,6 +72,7 @@ export const conditionIssue = (
   when: string,
   path: readonly (string | number)[],
   scope: "recipe" | "options",
+  priorOptions?: ReadonlySet<string>,
 ): RecipeCompileIssue | undefined => {
   const fail = (message: string, suggestion?: string) =>
     recipeIssue("condition-invalid", path, message, suggestion);
@@ -111,6 +112,11 @@ export const conditionIssue = (
     if (!Object.hasOwn(source.options ?? {}, name) || option?.type === undefined)
       return fail(`Condition reads undeclared option '${name}'.`, recipeOptionSuggestion(source, name));
     if (option.type.kind === "secret") return fail(`Condition reads secret option '${name}'.`);
+    if (priorOptions !== undefined && !priorOptions.has(name))
+      return fail(
+        `Constraint condition must reference only earlier options, not '${name}'.`,
+        "Declare the referenced option before the constrained option.",
+      );
     if (
       option.type.kind === "optional" &&
       option.default === undefined &&
@@ -143,6 +149,77 @@ export const conditionIssue = (
     default:
       return reason satisfies never;
   }
+};
+
+export const constraintMessageIssue = (
+  source: RecipeSource,
+  message: string,
+  path: readonly (string | number)[],
+  priorOptions: ReadonlySet<string>,
+): RecipeCompileIssue | undefined => {
+  if (!message.includes("{{")) return undefined;
+  const fail = (detail: string, suggestion?: string) =>
+    recipeIssue("condition-invalid", path, detail, suggestion);
+  const parsed = parseExpressionEither(message, { filePath: `recipe:${source.id}` });
+  if (Result.isFailure(parsed)) return fail(parsed.failure.message);
+  const admission = admitExpression(parsed.success, {
+    knownScopes: CONDITION_SCOPES,
+    admittedScopes: ["options"],
+    helpers: "pure",
+    shellParameters: "reject",
+    secretReferences: "reject",
+  });
+  if (admission._tag === "Rejected") {
+    const { message: detail, suggestion } = expressionCauseText(admission.causes[0], {
+      knownScopes: CONDITION_SCOPES,
+    });
+    return fail(detail, suggestion);
+  }
+  for (const segment of parsed.success.segments) {
+    if (segment.kind !== "InterpolationSegment") continue;
+    const members = expressionScopeMembers(segment.expression, "options");
+    if (!members.analyzable) return fail("Constraint message must select options by static name.");
+    const required = expressionScopeMemberPaths(segment.expression, "options", "member", "required").paths;
+    for (const name of members.members) {
+      const option = source.options?.[name];
+      if (!Object.hasOwn(source.options ?? {}, name) || option?.type === undefined)
+        return fail(
+          `Constraint message reads undeclared option '${name}'.`,
+          recipeOptionSuggestion(source, name),
+        );
+      if (option.type.kind === "secret") return fail(`Constraint message reads secret option '${name}'.`);
+      if (!priorOptions.has(name))
+        return fail(
+          `Constraint message must reference only earlier options, not '${name}'.`,
+          "Declare the referenced option before the constrained option.",
+        );
+      if (
+        option.type.kind === "optional" &&
+        option.default === undefined &&
+        required.some(([key]) => key === name)
+      )
+        return fail(
+          `Constraint message reads optional option '${name}' without a default.`,
+          `Declare a default or use default(options.${name}, "").`,
+        );
+    }
+    const reason = collectSnapshotTemplateViolations(segment.expression)[0]?.reason;
+    switch (reason) {
+      case undefined:
+        break;
+      case "depth-exceeded":
+        return fail(
+          `Constraint message exceeds the snapshot expression depth limit of ${SNAPSHOT_RENDER_BUDGET.maxDepth}.`,
+        );
+      case "helper-forbidden":
+        return fail("Constraint message calls a helper not supported by snapshot templates.");
+      case "template-scope":
+        return fail("Constraint message reads a scope not supported by snapshot templates.");
+      default:
+        return reason satisfies never;
+    }
+  }
+  return undefined;
 };
 
 type Path = readonly (string | number)[];
@@ -195,7 +272,7 @@ type Entry = { readonly when?: string; readonly config: Mapping };
 
 // Only disjoint plain-map members commute. Fold those (including every root-only key)
 // through all earlier entries; leave collisions in place. A keyed collection (even map
-// form depends_on), list, scalar or directive is one indivisible operation. Tooling
+// form depends_on), whole-entry map, list, scalar or directive is one indivisible operation. Tooling
 // inputs are ordered: moving a new argument ahead of an earlier one changes its position.
 const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [Mapping, Mapping] => {
   const fold: Mapping = Object.create(null);
@@ -203,6 +280,7 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
   for (const [key, value] of Object.entries(config)) {
     const prior = earlier.filter((entry) => Object.hasOwn(entry, key)).map((entry) => entry[key]);
     const at = [...path, key];
+    const rule = resolveLayerMergeRule(LandofileShape, at);
     if (!prior.length) fold[key] = value;
     else if (
       isPlainRecord(value) &&
@@ -210,7 +288,8 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
       prior.every(isPlainRecord) &&
       !prior.some(isMergeDirective) &&
       !(path.length === 2 && path[0] === "tooling" && (key === "args" || key === "flags")) &&
-      resolveLayerMergeRule(LandofileShape, at).descriptor.kind !== "keyed"
+      rule.descriptor.kind !== "keyed" &&
+      !rule.replacesRecord
     ) {
       const [up, rest] = split(value, prior, at);
       if (Object.keys(up).length || !Object.keys(rest).length) fold[key] = up;
@@ -218,6 +297,43 @@ const split = (config: Mapping, earlier: readonly Mapping[], path: Path = []): [
     } else retain[key] = value;
   }
   return [fold, retain];
+};
+
+const includeIdentity = (entry: unknown): string => {
+  const { source, path, kind, namespace } = isPlainRecord(entry) ? entry : { source: entry };
+  return JSON.stringify(kind === "tooling" ? ["tooling", namespace ?? source] : [source, path]);
+};
+
+/**
+ * Each Landofile layer resolves its own `includes`, but recipes compile into one file, so a child's list
+ * must carry its parent's entries. A child entry for the same source, or tooling namespace, replaces the
+ * parent's; `!override` replaces them all.
+ */
+const withInheritedIncludes = (
+  parent: ValueWithOrigins<Path>,
+  child: ValueWithOrigins<Path>,
+): ValueWithOrigins<Path> => {
+  if (!isPlainRecord(parent.value) || !isPlainRecord(child.value)) return child;
+  const { includes: inherited } = parent.value;
+  const { includes: declared } = child.value;
+  if (!Array.isArray(inherited) || !Array.isArray(declared)) return child;
+  const replaced = new Set(declared.map(includeIdentity));
+  const at = (origins: ValueWithOrigins<Path>["origins"], index: number) =>
+    valueOriginAt(origins, ["includes", index]);
+  const entries = [
+    ...inherited.flatMap((value, index) =>
+      replaced.has(includeIdentity(value)) ? [] : [{ value, origins: at(parent.origins, index) }],
+    ),
+    ...declared.map((value, index) => ({ value, origins: at(child.origins, index) })),
+  ];
+  const children = new Map(child.origins.children).set("includes", {
+    ...valueOriginAt(child.origins, ["includes"]),
+    children: new Map(entries.map(({ origins }, index) => [index, origins])),
+  });
+  return {
+    value: { ...child.value, includes: entries.map(({ value }) => value) },
+    origins: { ...child.origins, children },
+  };
 };
 
 /** Compiler and candidate lint share the exact generated coordinates, including split child bases. */
@@ -245,7 +361,7 @@ export const generatedRecipeConfig = (
             : `A variant cannot declare ${key}.`,
           key === "variants"
             ? "Add a separate entry to the recipe's variants list."
-            : key === "includes" || key === "toolingIncludes" || key === "include"
+            : key === "includes"
               ? 'Declare the include in base config with when: "{{ recipe.<option> }}" on the entry.'
               : `Declare ${key} in base config; it cannot be conditional.`,
         ),
@@ -265,7 +381,10 @@ export const generatedRecipeConfig = (
       root = mergeValuesWithOrigins(
         LandofileShape,
         root,
-        withValueOrigins(base, (path) => [...at, ...path]),
+        withInheritedIncludes(
+          root,
+          withValueOrigins(base, (path) => [...at, ...path]),
+        ),
       );
       if (!Object.keys(rest).length) continue;
       config = rest;

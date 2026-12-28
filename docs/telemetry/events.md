@@ -60,11 +60,15 @@ Records use of a deprecated public surface. Consumed from the runtime event bus 
 - **Trigger:** `core/src/cli/templates/lifecycle.ts:observeTemplatePublication`
 - **Scope:** CLI-only
 
-Records the outcome of a CLI or MCP attempt to write template files. Previewing, describing, or validating a template does not record this event. Stopping before writing begins, such as declining consent, failing a policy check, or missing a requirement, does not record it either. It lists file or Lando part writes only when the publication confirms them. Failed, interrupted, and recovered attempts do not list step kinds. The payload excludes paths, answers, file contents, and error text.
+With telemetry enabled, Lando records an attempt to write template files through `lando create`. CLI-only scope also includes the `apps:create` tool when you explicitly allow it in `lando mcp`. Embedded library calls never record `template-completion`, even when the host enables telemetry.
+
+Lando skips this event for previews, descriptions, and validation. It also skips runs that stop before writing because you declined consent, a policy check failed, or a requirement was missing.
+
+Read `stepKinds` alongside `outcome`. A successful `--add` run can report an empty list when all files are already in place. Failed and interrupted attempts always report an empty list, so you can’t tell from this event whether any files changed. The payload excludes paths, answers, file contents, and error text.
 
 | Field | Type | Allowed values | Description |
 | --- | --- | --- | --- |
 | `sourceKind` | string | `bundled`, `local`, `git`, `npm`, `archive`, `plugin`, `index` | Template source category. |
 | `stepKinds` | string[] | `files`, `lando` | Kinds of writes confirmed by this publication: files and Lando parts. Empty when none are confirmed. |
 | `outcome` | string | `success`, `failure`, `interrupted` | Terminal publication outcome. |
-| `templateId` | string | `drupal-module`, `hugo`, `mailpit`, `mean`, `plugin`, `rails`, `redis` | Known packaged template ID, present only for a bundled source. |
+| `templateId` | string | `drupal-module`, `hugo`, `mailpit`, `mean`, `node-postgres`, `plugin`, `rails`, `redis` | Known packaged template ID, present only for a bundled source. |

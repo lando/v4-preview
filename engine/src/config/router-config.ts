@@ -3,20 +3,23 @@ import {
   DEFAULT_ROUTER_HTTPS_PORTS,
   DEFAULT_ROUTER_HTTP_PORTS,
   type InstallationRouterConfig,
+  type ProxyConfig,
   type RouterConfig,
 } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { DEFAULT_ROUTER_DOMAIN } from "../planner/naming.ts";
 
 const DEFAULT_BIND_ADDRESS = "127.0.0.1";
 const DEFAULT_ENABLED = true;
 
-type MergedRouterConfig = {
+type MergedRouterPolicy = {
   readonly enabled: boolean;
   readonly httpPorts: readonly [number, ...number[]];
   readonly httpsPorts: readonly [number, ...number[]];
-  readonly bindAddress: string;
 };
+
+type MergedRouterConfig = MergedRouterPolicy & { readonly bindAddress: string };
 
 export type RouterPin = {
   readonly httpPort?: number;
@@ -33,38 +36,29 @@ const overlayPorts = (
   return [nextPreferred, ...rest];
 };
 
-const overlayRouter = (prior: MergedRouterConfig, overlay: RouterConfig | undefined): MergedRouterConfig => {
+const overlayRouter = (prior: MergedRouterPolicy, overlay: RouterConfig | undefined): MergedRouterPolicy => {
   if (overlay === undefined) return prior;
   return {
     enabled: overlay.enabled ?? prior.enabled,
     httpPorts: overlayPorts(prior.httpPorts, overlay.httpPort, overlay.httpFallbacks),
     httpsPorts: overlayPorts(prior.httpsPorts, overlay.httpsPort, overlay.httpsFallbacks),
-    bindAddress: overlay.bindAddress ?? prior.bindAddress,
   };
 };
 
-const COMPILED_DEFAULTS: MergedRouterConfig = {
+const COMPILED_DEFAULTS: MergedRouterPolicy = {
   enabled: DEFAULT_ENABLED,
   httpPorts: DEFAULT_ROUTER_HTTP_PORTS,
   httpsPorts: DEFAULT_ROUTER_HTTPS_PORTS,
-  bindAddress: DEFAULT_BIND_ADDRESS,
 };
 
-/**
- * Merge compiled defaults, then global config, then Landofile. `bindAddress` is
- * global-only (`config.yml` or `LANDO_ROUTER_BIND_ADDRESS`); a Landofile value
- * cannot widen the shared router.
- */
+/** Merge compiled defaults, then global config, then the app's Landofile. */
 export const mergeRouterConfig = (
-  globalRouter: RouterConfig | undefined,
+  globalRouter: InstallationRouterConfig | undefined,
   landofileRouter: RouterConfig | undefined,
-): MergedRouterConfig => {
-  if (landofileRouter === undefined) {
-    return overlayRouter(overlayRouter(COMPILED_DEFAULTS, globalRouter), undefined);
-  }
-  const { bindAddress: _landofileBind, ...landofileWithoutBind } = landofileRouter;
-  return overlayRouter(overlayRouter(COMPILED_DEFAULTS, globalRouter), landofileWithoutBind);
-};
+): MergedRouterConfig => ({
+  ...overlayRouter(overlayRouter(COMPILED_DEFAULTS, globalRouter), landofileRouter),
+  bindAddress: globalRouter?.bindAddress ?? DEFAULT_BIND_ADDRESS,
+});
 
 /**
  * Router enablement under normal precedence: the compiled default, then the
@@ -73,7 +67,7 @@ export const mergeRouterConfig = (
  * decision instead of re-deriving it.
  */
 export const routerEnabledFrom = (
-  globalRouter: RouterConfig | undefined,
+  globalRouter: InstallationRouterConfig | undefined,
   landofileRouter: RouterConfig | undefined,
 ): boolean => mergeRouterConfig(globalRouter, landofileRouter).enabled;
 
@@ -91,9 +85,9 @@ export const extractRouterPins = (landofileRouter: RouterConfig | undefined): Ro
 
 const toSetupRouter = (
   merged: MergedRouterConfig,
-  globalRouter: RouterConfig | undefined,
+  globalRouter: InstallationRouterConfig | undefined,
   landofileRouter: RouterConfig | undefined,
-): RouterConfig => ({
+): NonNullable<ProxyConfig["router"]> => ({
   enabled: merged.enabled,
   bindAddress: merged.bindAddress,
   ...(globalRouter?.httpPort === undefined && landofileRouter?.httpPort === undefined
@@ -119,7 +113,8 @@ const resolveGlobalRouter: Effect.Effect<InstallationRouterConfig | undefined> =
 export const resolveRouterConfigForApp = Effect.fnUntraced(function* (
   landofileRouter?: RouterConfig,
 ): Effect.fn.Return<{
-  readonly router: RouterConfig;
+  readonly defaultDomain: string;
+  readonly router: NonNullable<ProxyConfig["router"]>;
   readonly routerPin: RouterPin;
   readonly portHelper: boolean;
   readonly enabled: boolean;
@@ -127,6 +122,7 @@ export const resolveRouterConfigForApp = Effect.fnUntraced(function* (
   const globalRouter = yield* resolveGlobalRouter;
   const merged = mergeRouterConfig(globalRouter, landofileRouter);
   return {
+    defaultDomain: globalRouter?.defaultDomain ?? DEFAULT_ROUTER_DOMAIN,
     router: toSetupRouter(merged, globalRouter, landofileRouter),
     routerPin: extractRouterPins(landofileRouter),
     portHelper: globalRouter?.portHelper ?? true,

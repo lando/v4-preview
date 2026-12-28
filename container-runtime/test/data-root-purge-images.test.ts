@@ -87,3 +87,22 @@ test("never prunes a base from another build store or removes one whose inspecte
   expect(result.retained).toEqual([expect.stringContaining(`image ${changed.id}:`)]);
   expect([...engine.images.keys()]).toEqual([foreignBase.id, changed.id]);
 });
+
+test("removes a killed build's temporary name from an image the store does not own", async () => {
+  const pulled = {
+    id: "sha256:pulled",
+    tags: ["alpine:3.20", "lando-build-abcd1234-docker-web-key:base-1"],
+    store: peer.store,
+  };
+  const { engine, preflight } = await prepare([pulled]);
+
+  expect(preflight.counts.image).toBe(0);
+  expect(await Effect.runPromise(preflight.sweep())).toMatchObject({
+    removed: ["temporary image name lando-build-abcd1234-docker-web-key:base-1"],
+    retained: [],
+    failed: [],
+  });
+  expect([...engine.images.values()].map(({ id, tags }) => [id, [...tags]])).toEqual([
+    [pulled.id, ["alpine:3.20"]],
+  ]);
+});

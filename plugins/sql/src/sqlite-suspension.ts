@@ -20,6 +20,8 @@ export const withSuspendedSqlite = Effect.fnUntraced(function* <A, E, R>(
         remediation: "Run lando start, then retry.",
       }),
     );
+  // A wait that is not allowed has to fail now, and not once the data has changed.
+  if (runtime.running) yield* deps.waitForReady();
   const identity = { containerId: runtime.containerId, imageIdentity: runtime.imageIdentity ?? "" };
   return yield* Effect.acquireUseRelease(
     Effect.void,

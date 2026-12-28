@@ -117,6 +117,19 @@ const ServiceStartLogTail = Schema.Struct({
 });
 export type ServiceStartLogTail = typeof ServiceStartLogTail.Type;
 
+const DataVersionRestorePoint = Schema.Struct({
+  id: Schema.String.annotate({ description: "Snapshot id of the restore point." }),
+  createdAt: Schema.String.annotate({
+    description: "When the restore point was saved, as an ISO 8601 UTC time.",
+  }),
+  label: Schema.String.annotate({ description: "Database name shown to people, such as MySQL." }),
+  series: Schema.String.annotate({ description: "Version of the data in the restore point." }),
+  command: Schema.String.annotate({
+    description:
+      "Command that goes back to the restore point and continues. Lando saves the current data as an undo point first.",
+  }),
+});
+
 export class ServiceDataVersionError extends Schema.TaggedError<ServiceDataVersionError>()(
   "ServiceDataVersionError",
   {
@@ -126,6 +139,11 @@ export class ServiceDataVersionError extends Schema.TaggedError<ServiceDataVersi
     dataVersion: ServiceDataVersionFinding,
     image: Schema.String,
     appliedImage: Schema.optionalKey(Schema.String),
+    restorePoint: Schema.optionalKey(DataVersionRestorePoint).annotate({
+      description:
+        "Verified restore point the selected version can open. Absent when Lando has none for this volume, or could not list its snapshots, which `cause` then says.",
+    }),
+    cause: Schema.optionalKey(Schema.Unknown),
     message: Schema.String,
     remediation: Remediation,
   },
@@ -140,6 +158,30 @@ export class ServiceRestorePointError extends Schema.TaggedError<ServiceRestoreP
     cause: Schema.optionalKey(Schema.Unknown),
     message: Schema.String,
     remediation: Remediation,
+  },
+) {}
+
+/** Moving a database's data to a new version failed. The old data is still there unless `dataState` is `moved`. */
+export class ServiceDataMigrationError extends Schema.TaggedError<ServiceDataMigrationError>()(
+  "ServiceDataMigrationError",
+  {
+    app: Schema.String,
+    service: Schema.String,
+    dataVersion: Schema.Struct({ label: Schema.String, from: Schema.String, to: Schema.String }),
+    dataState: Schema.Literals(["unchanged", "unknown", "moved"]).annotate({
+      description:
+        "What the database volume holds: the old data, the new data, or, after an interrupted replacement, one of the two in full. The next start settles that.",
+    }),
+    reason: Schema.String.annotate({
+      description:
+        "Stable code for what went wrong: one the service type's migration command reported, or Lando's own.",
+    }),
+    restorePoint: Schema.optionalKey(Schema.String).annotate({
+      description: "Snapshot id of the restore point that was kept.",
+    }),
+    message: Schema.String,
+    remediation: Remediation,
+    cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
 

@@ -88,7 +88,7 @@ const run = async (withRootStep: boolean, inheritedUser = "app:staff") => {
         ref: tag,
         labels: { "dev.lando.test": "ref-user" },
       },
-      { providerId, api: { request }, sourceEnv: {} },
+      { providerId, api: { request }, hostEnv: {} },
     ),
   );
   const posts = requests.filter((entry) => entry.method === "POST");

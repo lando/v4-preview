@@ -66,6 +66,56 @@ test.each(["/data/local", "/data/foreign", undefined])(
 
 const ctx = { providerId: "docker", remediation: "Retry.", env: {} };
 
+test.each([
+  { found: "the planned name", observed: "lando-vm-0123456789ab-fedcba987654", accepted: true },
+  { found: "another name", observed: "lando-vm-0123456789ab-000000000000", accepted: false },
+])(
+  "a shared bridge the provider renamed is accepted only when the engine reports $found",
+  async ({ observed, accepted }) => {
+    // Given a scoped plan whose provider gave the shared bridge its own physical name.
+    const dataRoot = AbsolutePath.make("/data/local");
+    const name = "lando-vm-0123456789ab-fedcba987654";
+    const identity = { ...planAppIdentity(networkPlan), dataRoot };
+    const { sharedNetworkMembership, ...networking } = landoNetworkingPlan({
+      ...networkPlan,
+      identity,
+      perAppBridge: false,
+      serviceNames: Object.keys(networkPlan.services),
+      sharedCrossAppNetwork: true,
+    });
+    if (sharedNetworkMembership === undefined) throw new Error("Expected a shared network");
+    const plan = {
+      ...networkPlan,
+      identity,
+      networking: { ...networking, sharedNetworkMembership: { ...sharedNetworkMembership, name } },
+    };
+    // And a bridge with this data root's labels.
+    const fake = networkApi({
+      inspect: (candidate) =>
+        candidate === name
+          ? {
+              status: 200,
+              body: JSON.stringify({
+                Id: "bridge-id",
+                Name: observed,
+                Driver: "bridge",
+                Labels: {
+                  [LANDO_DATA_ROOT_LABEL]: dataRoot,
+                  [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE,
+                },
+              }),
+            }
+          : undefined,
+    });
+    // When the app starts.
+    const result = await Effect.runPromise(bringUp(plan, { api: fake.api, ctx }).pipe(Effect.result));
+    // Then only the exact planned name proves the bridge.
+    expect(Result.isSuccess(result)).toBe(accepted);
+    if (!accepted)
+      expect(result).toMatchObject({ failure: { message: expect.stringContaining("exact name") } });
+  },
+);
+
 test("scoped bring-up refuses a historical bridge reference before runtime contact", async () => {
   const plan = {
     ...networkPlan,

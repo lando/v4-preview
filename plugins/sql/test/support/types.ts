@@ -1,6 +1,7 @@
 import type {
   AppIdentity,
   DataEndpoint,
+  DataTransferResult,
   DataTransferSpec,
   DatabaseConnection,
   SnapshotFilter,
@@ -10,6 +11,7 @@ import type {
   VolumeRef,
 } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
+import type { Effect } from "effect";
 import type { SqlCommandDeps } from "../../src/run.ts";
 
 export type ExtraSqlService = { readonly name: string; readonly type: string };
@@ -67,6 +69,10 @@ export type SqlLifecycleStep = "lock" | "snapshot" | "stop" | "restore" | "start
 export type SqlTestHarness = {
   readonly root: string;
   readonly deps: SqlCommandDeps;
+  readonly deliver: (spec: DataTransferSpec) => Effect.Effect<DataTransferResult, unknown>;
+  readonly prepareWithDelivery: (
+    deliver: SqlTestHarness["deliver"],
+  ) => SqlCommandDeps["prepareServiceTransfer"];
   readonly transfers: () => ReadonlyArray<DataTransferSpec>;
   readonly reads: () => ReadonlyArray<DataEndpoint>;
   readonly snapshots: () => ReadonlyArray<RecordedSnapshot>;

@@ -144,7 +144,6 @@ async function allocateWorkspace(realSocket: string) {
 const app = (name: string) =>
   [
     `name: ${name}`,
-    "runtime: 4",
     "provider: podman",
     "router:",
     "  enabled: false",

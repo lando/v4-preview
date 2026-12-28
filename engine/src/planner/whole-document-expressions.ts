@@ -3,7 +3,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import {
   ConfigLintRule,
-  LandofileShape,
+  NamedLandofile,
   type ParsedPendingSite,
   type ValidationIssuePath,
 } from "@lando/sdk/schema";
@@ -48,7 +48,7 @@ export const pendingAfterSeeds = (
 };
 
 export const materializeWholeDocument = Effect.fnUntraced(function* (input: {
-  readonly landofile: LandofileShape;
+  readonly landofile: NamedLandofile;
   readonly landofilePath: string;
   readonly pendingSites: readonly ParsedPendingSite[];
   readonly context: ExpressionContext;
@@ -63,7 +63,7 @@ export const materializeWholeDocument = Effect.fnUntraced(function* (input: {
     deferredSites: pendingSites,
     context,
   });
-  const document = yield* Schema.decodeUnknownEffect(Schema.toType(LandofileShape))(scoped.document).pipe(
+  const document = yield* Schema.decodeUnknownEffect(NamedLandofile)(scoped.document).pipe(
     mapFailures((cause) =>
       compiledValueError(cause, { filePath: landofilePath, value: scoped.document, pendingSites }),
     ),

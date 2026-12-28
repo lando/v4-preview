@@ -121,7 +121,7 @@ The sync runs after every `lando start`, `lando restart`, and `lando rebuild`. T
 lando wordpress-plugin-sync
 ```
 
-When your Composer files change, the sync runs `composer install` in the checkout and activates the plugin or theme again. If you just added PHPUnit, the first sync reports `Updated WordPress site at /app.` The next reports that the site is up to date.
+When your Composer files change, the sync runs `composer install` in the checkout and activates the plugin or theme again. If you just added PHPUnit, the first sync reports `Updated WordPress site at /app.` The next reports that the site is up to date. If a package host refuses a download, the sync [waits and tries again](./drupal-workflow.mdx#when-a-composer-download-fails).
 
 If there's no lock file, `composer install` creates one. If the locked versions no longer satisfy `composer.json`, resolve the conflicting dependencies with Composer before syncing again.
 
@@ -162,7 +162,7 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
 
 ## Check the config
 
-`lando app:config --format=json` shows the resolved Landofile. For the plugin init above, look for the `php:8.4` appserver with webroot `/app`, your checkout mounted at `/app/wp-content/plugins/example`, and `:php-local` in the `phpunit` tooling.
+`lando app:config --format=json` shows the resolved Landofile. For the plugin init above, look for the `php:8.5` appserver with webroot `/app`, your checkout mounted at `/app/wp-content/plugins/example`, and `:php-local` in the `phpunit` tooling.
 
 <Guide>
   <Scenario id="plugin-defaults" render>
@@ -174,7 +174,7 @@ For breakpoints, map the checkout to its own path on the `appserver` service, no
     </Hidden>
     <Step name="inspect">
       <Run command="lando app:config --format=json" />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.4\"" } }} />
+      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"webroot\":\\s*\"/app\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "/app/wp-content/plugins/example" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\":php-local\"" } }} />

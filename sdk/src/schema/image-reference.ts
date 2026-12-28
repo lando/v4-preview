@@ -54,12 +54,25 @@ export const canonicalImageReference = (ref: string): string => {
 export const sameImageReference = (a: string, b: string): boolean =>
   canonicalImageReference(a) === canonicalImageReference(b);
 
+/** The registry and repository an image reference names, without its tag or digest. */
+export const canonicalImageRepository = (ref: string): string =>
+  canonicalImageReference(ref).replace(/[:@][^/]*$/u, "");
+
 /**
- * The same image at another version: registry, repository, and tag suffix stay, and a digest goes because
- * it names the old version. Undefined when the tag doesn't start with a version.
+ * The same image at another version: registry, repository, and variant stay, and a digest goes because
+ * it names the old version. Undefined when the tag, or a digest without one, doesn't say which variant
+ * the image is, such as `lts`.
  */
 export const imageReferenceWithVersion = (ref: string, version: string): string | undefined => {
-  const match = /^(?<repository>.+):\d+(?:\.\d+)*(?<suffix>-[\w.-]+)?$/u.exec(ref.replace(/@.*$/u, ""));
-  const { repository, suffix = "" } = match?.groups ?? {};
-  return repository === undefined ? undefined : `${repository}:${version}${suffix}`;
+  const [tagged = ref, digest] = ref.split("@");
+  const [, repository = tagged, tag] = /^(.+):([^:/]+)$/u.exec(tagged) ?? [];
+  if (tag === undefined) return digest === undefined ? `${repository}:${version}` : undefined;
+  // Images such as pgvector's tag the version of the server they are built on.
+  if (/(?:^|-)pg\d+(?:-|$)/u.test(tag))
+    return `${repository}:${tag.replace(/(^|-)pg\d+(?=-|$)/u, `$1pg${version}`)}`;
+  const variant =
+    /^(?:\d+(?:\.\d+)*|latest)(-[\w.-]+)?$/u.exec(tag) ??
+    /^()(?:alpine|bookworm|bullseye|trixie)[\d.]*$/u.exec(tag);
+  if (variant === null) return undefined;
+  return `${repository}:${version}${variant[1] === "" ? `-${tag}` : (variant[1] ?? "")}`;
 };

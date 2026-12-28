@@ -236,6 +236,7 @@ describe("ruby:3.3 ServiceType", () => {
       // When: the service is resolved and composed through its real features.
       const resolution = Effect.runSync(
         ruby33ServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service: decodeService(definition),
           appRoot: APP_ROOT,

@@ -1,14 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { Schema } from "effect";
+import { makePluginStateStore } from "@lando/engine/plugins/context-state";
+import { makeTestStateStore } from "@lando/engine/testing/state-store";
+import { AbsolutePath } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import {
+  PUBLISHED_CONTAINER_RECEIPT_VERSION,
   PublishedContainerReceiptSchema,
   currentPublishedRules,
   dnatChainForNetwork,
+  loadPublishedContainerReceipt,
   parseExactPublishedRules,
   publishedReceiptKey,
   receiptMatchesOwner,
   staleReceiptHandles,
 } from "../src/windows-nft-receipt.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
 const chain = "nv_3aedd499_10_89_3_0_nm24_dnat";
 const exactRule = (handle: number, hostPort: number, address: string, containerPort: number) => ({
@@ -157,4 +163,26 @@ describe("published-container recovery receipt", () => {
     ).toThrow();
     expect(() => currentPublishedRules(current, [...rules, { ...active, handle: 999 }])).toThrow();
   });
+});
+
+test("a port receipt written by a newer Lando reads as absent", async () => {
+  const stateStore = makePluginStateStore(
+    makeTestStateStore().service,
+    AbsolutePath.make("/tmp/windows-published-newer"),
+    ownerOnlyFileAccess,
+  );
+  await Effect.runPromise(
+    stateStore
+      .open({
+        namespace: "windows-published-containers",
+        key: publishedReceiptKey("global", "traefik"),
+        schema: Schema.Unknown,
+        version: PUBLISHED_CONTAINER_RECEIPT_VERSION + 1,
+        codec: "json",
+      })
+      .pipe(Effect.flatMap((bucket) => bucket.set({ shape: "newer" }))),
+  );
+  expect(
+    await Effect.runPromise(loadPublishedContainerReceipt(stateStore, "global", "traefik")),
+  ).toBeUndefined();
 });

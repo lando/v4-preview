@@ -93,7 +93,7 @@ export const sourceCoordinates = (
       while (node?.kind === "tagged" && node.mode === "wrap") node = node.payload;
       offset = node?.anchor?.valueStart ?? node?.start;
     } else {
-      offset = "keySpan" in child ? child.keySpan.start : child.marker?.start;
+      offset = "keySpan" in child ? child.keySpan.start : (child.marker ?? child.value).start;
     }
   }
   if (offset === undefined) return {};
@@ -132,7 +132,8 @@ export const authoredSelector = (
     if (
       descriptor.kind !== "keyed" ||
       descriptor.identity === "route-match" ||
-      descriptor.identity === "dependency-service"
+      descriptor.identity === "dependency-service" ||
+      descriptor.identity === "extension-name"
     )
       continue;
     const list = valueAtPath(document, prefix);

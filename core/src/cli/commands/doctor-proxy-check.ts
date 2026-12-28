@@ -1,3 +1,4 @@
+import { resolveRouterConfigForApp } from "@lando/engine/config/router-config";
 import { unavailableRouterReason } from "@lando/engine/subsystems/proxy/api";
 import type { RouterPortSelection } from "@lando/sdk/schema";
 import { InteractionService, PathsService, PrivilegeService, type RouterService } from "@lando/sdk/services";
@@ -10,7 +11,6 @@ import {
   URL_HINT,
   fallbackNeedsAttention,
   planDoctorRouterHostChanges,
-  resolveProxyRepairConfig,
   shouldPlanDoctorForwarder,
   specForMode,
 } from "./doctor-proxy-host-plan";
@@ -85,7 +85,7 @@ export const buildProxyCheck = Effect.fnUntraced(function* (
   const selection = yield* readSelection;
   const paths = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
   const mac = paths?.platform === "darwin";
-  const config = yield* resolveProxyRepairConfig;
+  const config = yield* resolveRouterConfigForApp();
   const proposals =
     !config.portHelper || (fix && mac && shouldPlanDoctorForwarder(selection))
       ? yield* planDoctorRouterHostChanges(proxy, config)

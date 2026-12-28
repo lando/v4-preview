@@ -43,9 +43,10 @@ describe("tooling include precedence", () => {
     await writeFile(
       join(appRoot, "parent.yml"),
       [
-        "toolingIncludes:",
-        "  child:",
-        "    file: ./child.yml",
+        "includes:",
+        "  - source: ./child.yml",
+        "    kind: tooling",
+        "    namespace: child",
         "    flatten: true",
         "    internal: true",
         "tooling:",
@@ -57,7 +58,10 @@ describe("tooling include precedence", () => {
     );
 
     // When the parent fragment is included
-    const resolved = await resolve({ toolingIncludes: { docs: { file: "./parent.yml" } } }, appRoot);
+    const resolved = await resolve(
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml" }] },
+      appRoot,
+    );
 
     // Then the local task wins and does not retain the nested task's internal provenance
     expect(resolved.document.tooling?.["docs:build"]?.cmd).toBe("local");
@@ -70,9 +74,10 @@ describe("tooling include precedence", () => {
     await writeFile(
       join(appRoot, "parent.yml"),
       [
-        "toolingIncludes:",
-        "  child:",
-        "    file: ./child.yml",
+        "includes:",
+        "  - source: ./child.yml",
+        "    kind: tooling",
+        "    namespace: child",
         "    flatten: true",
         "tooling:",
         "  build:",
@@ -84,7 +89,7 @@ describe("tooling include precedence", () => {
 
     // When the outer include is resolved with internal true
     const resolved = await resolve(
-      { toolingIncludes: { docs: { file: "./parent.yml", internal: true } } },
+      { includes: [{ kind: "tooling", namespace: "docs", source: "./parent.yml", internal: true }] },
       appRoot,
     );
 
@@ -100,7 +105,9 @@ describe("tooling include precedence", () => {
     // When the Landofile resolves and compiles its tooling commands
     const resolved = await resolve(
       {
-        toolingIncludes: { docs: { file: "./tasks.yml", flatten: true, internal: true } },
+        includes: [
+          { kind: "tooling", namespace: "docs", source: "./tasks.yml", flatten: true, internal: true },
+        ],
         tooling: { build: { cmd: "root" } },
       },
       appRoot,

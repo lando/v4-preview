@@ -44,8 +44,9 @@ export type AppPlannerError =
   | DataTreeOwnershipCapabilityError
   | ConfigExpressionError;
 
-export type BuildError = EventError | ProviderSelectionError | ProviderError;
-export type BuildAppError = BuildError | BuildPhaseFailedError;
+/** `HostApprovalRequiredError`: a build secret's host file changed after the project was approved. */
+export type BuildError = EventError | HostApprovalRequiredError | ProviderSelectionError | ProviderError;
+export type BuildAppError = EventError | ProviderSelectionError | ProviderError | BuildPhaseFailedError;
 
 export interface BuildOptions {
   /**

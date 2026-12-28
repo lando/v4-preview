@@ -5,10 +5,7 @@ services:
     type: "php:8.4"
     webroot: pub
     allowOverride: true
-    build:
-      artifact:
-        - "apt-get update && apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev && rm -rf /var/lib/apt/lists/*"
-        - "docker-php-ext-install -j\"$(nproc)\" ftp soap sockets xsl"
+    extensions: [ftp, soap, sockets, xsl]
     ini:
       memory_limit: 2G
     schedule:

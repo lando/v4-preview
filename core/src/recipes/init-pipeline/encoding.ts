@@ -56,7 +56,7 @@ export const encodeRecipeLandofile = Effect.fnUntraced(function* (
     secretAnswers: references,
   }).pipe(mapFailures(() => blocked("translate")));
   const service = yield* Effect.serviceOption(RedactionService);
-  const options = { sourceEnv: { ...process.env } };
+  const options = { hostEnv: { ...process.env } };
   const redactor = Option.isSome(service)
     ? yield* service.value.forProfile("secrets", options)
     : createStandaloneRedactor("secrets", options);

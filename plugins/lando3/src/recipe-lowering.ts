@@ -16,6 +16,7 @@ import {
   recipeViewWithLiveVariants,
 } from "./recipe-generation.ts";
 import { classifyRecipe, mapConfigOptions, replayableOptions } from "./recipe-options.ts";
+import { type RecipePhpCandidates, recipePhpCandidates } from "./recipe-php-candidates.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
 interface LoweredPrefix {
@@ -27,6 +28,7 @@ export interface LoweredRecipes {
   readonly prefixes: ReadonlyArray<LoweredPrefix>;
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
   readonly decomposeCalls: number;
+  readonly phpCandidates: RecipePhpCandidates;
 }
 /** A layer already validated as v4, not a legacy source. */
 export interface EstablishedLayer {
@@ -43,6 +45,7 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
   const prefixes: LoweredPrefix[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const generation = recipeGeneration(ports);
+  let phpCandidateSource: Parameters<typeof recipePhpCandidates>[0] | undefined;
   for (const view of established.length === 0 ? requiredOptionViews(folded) : folded) {
     const rank = landofileLayerRank(view.targetLayer);
     const layers = established.filter(({ layer }) => landofileLayerRank(layer) <= rank);
@@ -212,6 +215,15 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
           });
     if (rebased !== undefined) diagnostics.push(...rebased.diagnostics);
     const newRecipe = { ...after.fragment, recipe: after.provenance };
+    if (ports.serviceFacts.php?.phpExtensions !== undefined)
+      phpCandidateSource = {
+        finalLegacy: folded.at(-1)?.merged,
+        generated,
+        selected: after,
+        established: current,
+        establishedLayers: layers.map(({ fragment }) => fragment),
+        optionOccurrences: mapped.optionOccurrences,
+      };
     prefixes.push({
       targetLayer: view.targetLayer,
       sourceIds: view.sourceIds,
@@ -221,5 +233,10 @@ export const lowerRecipeViews = Effect.fnUntraced(function* (
     });
     diagnostics.push(generatedRecipe({ recipeId, occurrence }));
   }
-  return { prefixes, diagnostics, decomposeCalls: generation.decomposeCalls };
+  return {
+    prefixes,
+    diagnostics,
+    decomposeCalls: generation.decomposeCalls,
+    phpCandidates: phpCandidateSource === undefined ? new Map() : recipePhpCandidates(phpCandidateSource),
+  };
 });

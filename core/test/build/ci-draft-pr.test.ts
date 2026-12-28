@@ -48,6 +48,7 @@ test.each([
       const evaluate = new Function(
         "github",
         "needs",
+        "vars",
         "always",
         "cancelled",
         "failure",
@@ -59,6 +60,7 @@ test.each([
         evaluate(
           github,
           needs,
+          {},
           () => true,
           () => cancelled,
           () => false,

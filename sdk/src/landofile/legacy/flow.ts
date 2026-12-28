@@ -62,8 +62,14 @@ export class LegacyInlineParser {
       case "scalar":
       case "mapping":
       case "sequence": {
-        const result = { ...node, anchor: props.anchor, tag: props.tag };
-        if (props.anchor !== undefined) this.scan.anchors.set(props.anchor, result);
+        // A block node can carry properties on both sides of a line break.
+        if (props.anchor !== undefined && node.anchor !== undefined)
+          this.scan.fail("A YAML node cannot have two anchors.", node.span.start.offset);
+        if (props.tag !== undefined && node.tag !== undefined)
+          this.scan.fail("A YAML node cannot have two tags.", node.span.start.offset);
+        const anchor = props.anchor ?? node.anchor;
+        const result = { ...node, anchor, tag: props.tag ?? node.tag };
+        if (anchor !== undefined) this.scan.anchors.set(anchor, result);
         return result;
       }
       default: {

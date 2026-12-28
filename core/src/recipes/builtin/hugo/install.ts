@@ -6,7 +6,7 @@ export const HUGO_BUILD_ARTIFACT = [
     'archive="hugo_extended_0.167.0_linux-$arch.tar.gz"',
     'work="$(mktemp -d)"',
     `trap 'rm -rf "$work"' EXIT`,
-    `curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 "https://github.com/gohugoio/hugo/releases/download/v0.167.0/$archive" -o "$work/$archive"`,
+    `curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 "https://github.com/gohugoio/hugo/releases/download/v0.167.0/$archive" -o "$work/$archive"`,
     `printf '%s  %s\\n' "$checksum" "$work/$archive" | sha256sum --check --strict -`,
     'tar -xzf "$work/$archive" -C "$work" hugo',
     'install -m 0755 "$work/hugo" /usr/local/bin/hugo',

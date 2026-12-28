@@ -731,6 +731,7 @@ test("treats a user app named scratch-* as a user app", async () => {
     // Then the per-app index, the non-scratch directory, and the user remediation all apply.
     expect(result.error._tag).toBe("BuildPhaseFailedError");
     if (result.error._tag !== "BuildPhaseFailedError") throw result.error;
+    expect(result.error.remediation).toBe("Resolve the reported failures, then run lando start.");
     const failure = result.error.failures[0];
     expect(String(failure?.transcriptPath)).toContain(
       join("builds", "owners", BuildOwner.fromPlan(plan).key, "app", "web"),
@@ -739,7 +740,7 @@ test("treats a user app named scratch-* as a user app", async () => {
     expect(result.appEntries).toHaveLength(1);
     expect(result.scratchEntries).toEqual([]);
     expect(failure?.remediation).toContain(
-      `Inspect the build transcript at ${String(failure?.transcriptPath)}, fix step web:app:install, then run lando start.`,
+      `See the build transcript for step web:app:install at ${String(failure?.transcriptPath)}, then run lando start.`,
     );
     expect(failure?.remediation).toEndWith('Run "lando logs --build --service web" to print it.');
   });

@@ -54,6 +54,13 @@ Add a Celery worker at init with `--answer=celery=true`. In an existing app, set
 lando init --recipe django --name=django-celery --yes --answer=celery=true
 ```
 
+The recipe [derives the worker from `web`](../services/derived-services.mdx).
+Set packages, environment variables, and dependencies on `web` once. The worker
+uses the same image, project files, and Python environment without taking the web
+route. If you put migrations in [`build.app`](../services/build-steps.mdx) on
+`web`, the worker waits for them when you start both services. Starting only the
+worker doesn't run those steps.
+
 The worker's command needs Celery and a `config.celery` module, so set both up before the first `lando start`. From the generated app directory, install the packages:
 
 ```sh
@@ -197,12 +204,12 @@ On PostgreSQL, Django creates and destroys `test_<database>` for each run so you
 | `web` | `python:3.12`, `framework: django`, port `8000`, depends on `database` and `cache`, gets `DATABASE_URL` and `REDIS_URL` |
 | `database` | `type: postgres` |
 | `cache` | `type: redis` |
-| `worker` (optional) | `python:3.12`, `framework: django`, `command: celery -A config worker --loglevel=info` and `endpoints: []` (no route) with `--answer=celery=true`; shares `python-env`, `DATABASE_URL`, and `REDIS_URL` with `web` |
+| `worker` (optional) | `from: web`, `command: celery -A config worker --loglevel=info`, `restart: unless-stopped` with `--answer=celery=true`; shares `python-env`, `DATABASE_URL`, and `REDIS_URL` with `web` |
 | Tooling | `lando django` (`python manage.py`) and `lando pip` (`python -m pip`) on `web` |
 
-Existing Django checkouts whose settings package is not named `config` work without editing `.lando.yml`, and `pytest-django` honors its configured test settings module. Port `8000` is editable on `web`; keep your server bind in sync.
+`web` doesn't assume your settings package is named `config`, and `pytest-django` honors its configured test settings module. Only the Celery command needs your package name. Port `8000` is editable on `web`; keep your server bind in sync.
 
-Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Django only after you start its server.
+Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too. They reach Django only after you start its server.
 
 ## Init, start, and tear down
 
@@ -258,10 +265,16 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
   </Scenario>
   <Scenario id="celery-config" render={false} reason="Check the Celery command and the one app-scoped environment store">
     <Step name="plan-shared-environment">
-      <Run command="lando init --recipe django --name=django-celery-plan --answer=celery=true --answer=database=sqlite --yes" />
+      <Run command="lando init --recipe django --name=django-celery-plan --yes" />
+      <Run command="lando app:config:set recipe.options.celery true" />
+      <Run command="lando app:config:set services.web.environment.SHARED_WORKER_SETTING expected" />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | [.createConfig.environment[].name | select(. == "SHARED_WORKER_SETTING" or . == "DATABASE_URL" or . == "REDIS_URL")] | sort | join(",")'`} expect={{ stdout: "DATABASE_URL,REDIS_URL,SHARED_WORKER_SETTING\n" }} />
+      <Run command="lando app:config:set recipe.options.database sqlite" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"command\":\\s*\"celery -A config worker --loglevel=info\"" } }} />
       <Run command="lando app:cache:refresh --format=json" />
       <Verify command="lando info --format=json" expect={{ stdout: { regex: "python-env[\\s\\S]*python-env" } }} />
+      <Run command="lando app:config:set recipe.options.celery false" />
+      <Verify command={`lando info --jq '[.result.services[].service] | index("worker") == null'`} expect={{ stdout: "true\n" }} />
     </Step>
   </Scenario>
   <Scenario id="shared-python-environment" layer="e2e" timeout={600000} render={false} reason="Prove a package installed only on web is importable on both services after rebuild">
@@ -337,12 +350,10 @@ expect(JSON.parse(config.stdout).result.landofile.services.web.environment.DJANG
   <Scenario id="framework-env-shadow-warning" render={false} reason="Exporting DJANGO_SETTINGS_MODULE alongside pytest.ini triggers service.framework-env in lint and LANDO_FRAMEWORK_ENV_SHADOWED on start">
     <Step name="lint-and-start">
       <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`{
-const init = yield* context.runCli("lando init . --recipe django --name=django-env-shadow --yes");
+const init = yield* context.runCli("lando init . --recipe django --name=django-env-shadow --answer=celery=true --yes");
 expect(init.exitCode, init.stdout).toBe(0);
 const setEnv = yield* context.runCli("lando app:config:set services.web.environment.DJANGO_SETTINGS_MODULE config.settings");
 expect(setEnv.exitCode, setEnv.stdout).toBe(0);
-const worker = yield* context.runCli("lando app:config:set services.worker '{from: web, command: python jobs.py}' --type yaml");
-expect(worker.exitCode, worker.stdout).toBe(0);
 yield* Effect.promise(() => Bun.write(join(context.testDir, "pytest.ini"), "[pytest]\nDJANGO_SETTINGS_MODULE = mysite.test_settings\n"));
 const lint = yield* context.runCli("lando app:config:lint --format=json");
 expect(lint.exitCode, lint.stdout).toBe(0);

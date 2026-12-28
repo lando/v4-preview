@@ -11,14 +11,14 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { override, reset } from "@lando/sdk/landofile";
 import { AbsolutePath, AppId, type AppPlan, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Effect, Redacted } from "effect";
+import { Effect } from "effect";
 import {
   type LandofileRedactionValues,
   collectAuthoredRedactionTokens as collectAuthoredRedactionTokensWithProvenance,
   registerLandofileRedaction,
 } from "../../src/services/app-plan-redaction.ts";
 import { registerPlanRedaction } from "../../src/services/plan-redaction.ts";
-import { outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
+import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 import { provenanceIn } from "../provenance-support.ts";
 
 // Authored token collection needs the document's provenance; these fixtures are raw records.
@@ -37,6 +37,26 @@ test.each([collectLandofileRedactionTokens, collectAuthoredRedactionTokens])(
     expect(new Set(values.substring)).toEqual(new Set(["step-private", "event-private"]));
   },
 );
+
+test("authored collection skips whole references and keeps everything else", () => {
+  expectTokens(
+    collectAuthoredRedactionTokens({
+      services: {
+        app: {
+          environment: {
+            STORE_TOKEN: "${secret:EXISTING}",
+            ESCAPED_TOKEN: "$${secret:EXISTING}",
+            SHELL_TOKEN: "${EXISTING}",
+            BARE_TOKEN: "$ecret-private",
+            DEFAULT_TOKEN: "${EXISTING:-default-private}",
+          },
+          creds: { password: "{{ services.database.creds.password }}" },
+        },
+      },
+    }),
+    ["$ecret-private", "${EXISTING:-default-private}"],
+  );
+});
 
 const planService = (
   name: string,
@@ -108,7 +128,7 @@ test("authored collection separates env maps, sensitive leaves and non-secret me
         labels: { buildKey: "label-private" },
         extensions: { compose: { labels: { stripeSecretKey: "compose-private" } } },
         creds: { password: "credential-private", rootPassword: "root-private" },
-        certs: { key: "./certs/server.key" },
+        tls: { cert: { key: "./certs/server.key" } },
         storage: [{ key: "source-code" }],
         cacheKey: "cache-id",
         buildKey: "build-id",
@@ -189,10 +209,10 @@ test("retained invocations read current containers again instead of caching regi
   let reads = 0;
   const provider = {
     ...TestRuntimeProvider,
-    readAppEnvironment: () =>
+    readContainerSecrets: () =>
       Effect.sync(() => {
         reads += 1;
-        return [Redacted.make(reads === 1 ? "old-container-private" : "new-container-private")];
+        return containerHolding([reads === 1 ? "old-container-private" : "new-container-private"]);
       }),
   };
   const output = await Effect.runPromise(

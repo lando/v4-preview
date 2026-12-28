@@ -28,7 +28,6 @@ export const resolveDoctorAppIdentity = Effect.fnUntraced(
       : yield* LandofileService.pipe(Effect.provide(DoctorLandofileLayer));
     const landofile = yield* loadUserLandofile(service);
     const root = landofile.context.appRoot;
-    if (landofile.document.name === undefined) return undefined;
     const canonicalRoot = yield* Effect.tryPromise(() => realpath(root));
     return { name: landofile.document.name, root: canonicalRoot };
   },

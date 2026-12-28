@@ -8,6 +8,7 @@ export const emptySnapshots = DataMover.of({
   read: () => Stream.die("read is not used by teardown"),
   snapshot: () => Effect.die("snapshot is not used by teardown"),
   restore: () => Effect.die("restore is not used by teardown"),
+  upgradeVolume: () => Effect.die("upgradeVolume is not used by teardown"),
   listSnapshots: () => Effect.succeed([]),
   resolveSnapshot: () => Effect.die("resolveSnapshot is not used by teardown"),
   removeSnapshot: () => Effect.die("no snapshots to remove"),

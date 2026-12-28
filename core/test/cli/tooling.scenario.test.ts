@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import {
   type AppPlan,
   GlobalConfig,
   LandofileShape,
+  type NamedLandofile,
   PortablePath,
   type ProviderCapabilities,
   ProviderId,
@@ -71,7 +72,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -261,7 +261,7 @@ const withTempToolingApp = async <T>(run: (root: string, cacheRoot: string) => P
 };
 
 const cachedPlanKey = async (
-  landofile: LandofileShape,
+  landofile: NamedLandofile,
   appRoot: string,
   provider: RuntimeProviderShape,
 ): Promise<string> =>
@@ -281,8 +281,8 @@ const cacheAwareLayer = (options: {
   readonly planCwds?: string[];
 }) => Layer.mergeAll(makeLayer(options), emptyPluginRegistry, AppCacheService.layer);
 
-const configLayer = (defaultProviderId: string | null) =>
-  configServiceLayer(Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId }));
+const configLayer = (defaultProvider: string | null) =>
+  configServiceLayer(Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider }));
 
 const recordingEventLayer = (events: LandoEvent[]) =>
   Layer.effect(
@@ -480,7 +480,7 @@ describe("runTooling — CLI rendering", () => {
         root: AbsolutePath.make(root),
       };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
-      const landofile: LandofileShape = {
+      const landofile: NamedLandofile = {
         name: "scenario",
         tooling: { composer: { service: "appserver", cmd: "composer" } },
       };
@@ -563,7 +563,7 @@ describe("runTooling — CLI rendering", () => {
       };
       const freshPlan = { ...makePlan([makeService("fresh")], "fresh"), root: AbsolutePath.make(root) };
       const { provider, calls } = makeProvider([{ exitCode: 0, stdout: "fresh\n" }]);
-      const staleLandofile: LandofileShape = {
+      const staleLandofile: NamedLandofile = {
         name: "scenario",
         services: { [ServiceName.make("web")]: { type: "node", environment: { NODE_ENV: "stale" } } },
         tooling: { test: { cmd: "bun test" } },
@@ -760,7 +760,7 @@ describe("runTooling — CLI rendering", () => {
     );
 
     expect(calls.map((call) => call.command)).toEqual([
-      ["sh", "-c", 'composer install "$@"', "lando-tooling"],
+      ["sh", "-c", "composer install", "lando-tooling"],
       ["sh", "-c", 'phpunit "$@"', "lando-tooling", "--testdox"],
     ]);
     expect(result.exitCode).toBe(0);
@@ -810,22 +810,19 @@ describe("runTooling — CLI rendering", () => {
     };
     const layer = makeLayer({ landofile, plan, provider });
 
-    const writes: string[] = [];
-    const originalWrite = process.stderr.write.bind(process.stderr) as typeof process.stderr.write;
-    (process.stderr as unknown as { write: typeof process.stderr.write }).write = ((
-      chunk: string | Uint8Array,
-    ) => {
-      writes.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-      return true;
-    }) as typeof process.stderr.write;
-
+    // Native TTY writes go straight to the file descriptor, bypassing the spy.
+    const ttyDescriptor = Object.getOwnPropertyDescriptor(process.stderr, "isTTY");
+    const write = spyOn(process.stderr, "write").mockReturnValue(true);
     try {
+      Object.defineProperty(process.stderr, "isTTY", { configurable: true, value: false });
       const result = await Effect.runPromise(runTooling({ name: "composer" }).pipe(runtimeFor(layer)));
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toBe("boom\n");
-      expect(writes).toHaveLength(0);
+      expect(write).not.toHaveBeenCalled();
     } finally {
-      (process.stderr as unknown as { write: typeof process.stderr.write }).write = originalWrite;
+      write.mockRestore();
+      if (ttyDescriptor) Object.defineProperty(process.stderr, "isTTY", ttyDescriptor);
+      else Reflect.deleteProperty(process.stderr, "isTTY");
     }
   });
 
@@ -977,7 +974,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
 
       // Then
       expect(result.stdout).toBe("from-service\n");
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'from-service "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "from-service", "lando-tooling"]);
       expect(planCalls).toHaveLength(1);
     });
   });
@@ -1169,7 +1166,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       expect(result.service).toBe("appserver");
       expect(result.stdout).toBe("from-provider");
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'make "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "make", "lando-tooling"]);
     });
   });
 
@@ -1200,7 +1197,7 @@ describe("runTooling — .bun.sh script-backed tasks", () => {
       expect(result.service).toBe("appserver");
       expect(result.stdout).toBe("from-provider");
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.command).toEqual(["sh", "-c", 'make "$@"', "lando-tooling"]);
+      expect(calls[0]?.command).toEqual(["sh", "-c", "make", "lando-tooling"]);
     });
   });
 

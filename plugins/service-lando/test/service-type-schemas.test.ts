@@ -28,6 +28,7 @@ const representativeConfigs: Readonly<Record<string, Readonly<Record<string, unk
   rabbitmq: { type: "rabbitmq:4", port: 5672 },
   tomcat: { type: "tomcat:10", port: 8080, webroot: "public" },
   varnish: { type: "varnish:7", port: 80, backend: "web" },
+  xhgui: { type: "xhgui", port: 80 },
 };
 
 describe("typed catalog ServiceType schemas", () => {

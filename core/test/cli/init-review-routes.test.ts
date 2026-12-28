@@ -3,6 +3,9 @@ import { projectInitReviewRoutes } from "../../src/cli/commands/init-review-rout
 import { INIT_REVIEW_LIMIT } from "../../src/cli/commands/init-review-sites";
 import { reviewWith } from "./init-review-fixtures";
 
+/** The router values a loaded config.yml always has. */
+const machine = { defaultDomain: "lndo.site", portHelper: true };
+
 describe("prepared init route projection", () => {
   test("uses final recipe options and canonical ingress precedence, not the selected backend port", () => {
     const review = reviewWith({
@@ -18,7 +21,9 @@ describe("prepared init route projection", () => {
         },
       },
     });
-    const routes = projectInitReviewRoutes(review, { router: { httpPort: 8088, httpsPort: 8444 } });
+    const routes = projectInitReviewRoutes(review, {
+      router: { ...machine, httpPort: 8088, httpsPort: 8444 },
+    });
     expect(routes.candidates).toEqual([
       { service: "web", url: "http://chosen.example:8088/preview" },
       { service: "web", url: "https://chosen.example:9443/preview" },
@@ -38,11 +43,13 @@ describe("prepared init route projection", () => {
     expect(result.status).toBe(status);
   });
 
-  test("uses the final app identity and invocation proxy domain", () => {
+  test("uses the final app identity and invocation router domain", () => {
     const review = reviewWith({
-      services: { web: { routes: ["{{ app.name }}.{{ proxy.defaultDomain }}"] } },
+      services: { web: { routes: ["{{ app.name }}.{{ router.defaultDomain }}"] } },
     });
-    const result = projectInitReviewRoutes(review, { proxy: { defaultDomain: "configured.test" } });
+    const result = projectInitReviewRoutes(review, {
+      router: { ...machine, defaultDomain: "configured.test" },
+    });
     expect(result.candidates).toEqual([{ service: "web", url: "https://chosen-app.configured.test" }]);
   });
 
@@ -51,7 +58,7 @@ describe("prepared init route projection", () => {
       router: { enabled: true },
       services: { web: { routes: ["chosen.example"] } },
     });
-    const result = projectInitReviewRoutes(review, { router: { enabled: false } });
+    const result = projectInitReviewRoutes(review, { router: { ...machine, enabled: false } });
     expect(result.status).toBe("candidate");
   });
 
@@ -59,15 +66,14 @@ describe("prepared init route projection", () => {
     const review = reviewWith({
       services: {
         second: { routes: ["two.example", "{{ env.HOST }}", "two.example"] },
-        first: { routes: ["one.example"] },
+        first: { routes: ["one.example", "alias.example"] },
       },
-      proxy: { first: ["legacy.example"] },
     });
     const result = projectInitReviewRoutes(review, {});
     expect(result.candidates.map(({ url }) => url)).toEqual([
       "https://two.example",
       "https://one.example",
-      "https://legacy.example",
+      "https://alias.example",
     ]);
     expect(result.unresolved).toBe(1);
   });
@@ -125,14 +131,13 @@ describe("prepared init route projection", () => {
     expect(result.truncated).toBe(true);
   });
 
-  test("never guesses concrete hosts for wildcards or undeclared proxy targets", () => {
+  test("never guesses concrete hosts for wildcards", () => {
     const review = reviewWith({
       services: { web: { routes: ["*.example"] } },
-      proxy: { absent: ["other.example"] },
     });
     const result = projectInitReviewRoutes(review, {});
     expect(result.candidates).toEqual([]);
-    expect(result.unresolved).toBe(2);
+    expect(result.unresolved).toBe(1);
   });
 
   test("decodes literal shorthand endpoints for listener selection", () => {

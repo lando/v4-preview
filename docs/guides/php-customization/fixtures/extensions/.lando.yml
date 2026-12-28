@@ -1,0 +1,7 @@
+name: php-extensions
+services:
+  app:
+    type: "php:8.3"
+    extensions: [soap, redis]
+  cache:
+    type: redis

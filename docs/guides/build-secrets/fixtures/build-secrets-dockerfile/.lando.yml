@@ -1,0 +1,10 @@
+name: build-secrets
+primary: worker
+services:
+  worker:
+    type: compose
+    command: sleep infinity
+    build:
+      context: ./worker
+      secrets:
+        - '${secret:ASSETS_TOKEN}'

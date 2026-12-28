@@ -4,7 +4,6 @@ import { serviceTypes } from "../src/index.ts";
 
 test.each([
   ["mysql", "mysql", "mysql", "MYSQL_PWD"],
-  ["mysql:8.4", "mysql", "mysql", "MYSQL_PWD"],
   ["mariadb", "mariadb", "mariadb", "MYSQL_PWD"],
   ["postgres", "postgres", "psql", "PGPASSWORD"],
   ["mongodb", "mongodb", "mongosh", "MONGO_URI"],

@@ -64,8 +64,8 @@ describe("CLI runtime telemetry precedence", () => {
     await withEnv({}, async (dir) => {
       // Given valid renderer globals in a drop-in and an unrelated invalid port.
       await mkdir(join(dir, "config.d"));
-      await writeFile(join(dir, "config.yml"), "renderer: plain\nrouter:\n  httpPort: 99999\n");
-      await writeFile(join(dir, "config.d", "renderer.yml"), "renderer: verbose\nlogLevel: debug\n");
+      await writeFile(join(dir, "config.yml"), "defaultRenderer: plain\nrouter:\n  httpPort: 99999\n");
+      await writeFile(join(dir, "config.d", "renderer.yml"), "defaultRenderer: verbose\nlogLevel: debug\n");
       // When the Effect-free soft reader runs.
       const globals = await readConfigCliGlobals();
       // Then valid globals remain usable without requiring full config validation.
@@ -167,15 +167,15 @@ describe("CLI runtime telemetry precedence", () => {
     await withEnv({}, async (dir) => {
       await writeFile(
         join(dir, "config.yml"),
-        ["defaultProviderId: 42", "telemetry:", "  enabled: false", ""].join("\n"),
+        ["defaultProvider: 42", "telemetry:", "  enabled: false", ""].join("\n"),
       );
       expect(resolveCliTelemetryState()).toMatchObject({ enabled: false, source: "config" });
       await expect(readCliTelemetry()).rejects.toMatchObject({
         _tag: "ConfigError",
         issues: [
           {
-            path: ["defaultProviderId"],
-            source: { layer: "config-file", file: join(dir, "config.yml"), path: ["defaultProviderId"] },
+            path: ["defaultProvider"],
+            source: { layer: "config-file", file: join(dir, "config.yml"), path: ["defaultProvider"] },
           },
         ],
       });

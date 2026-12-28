@@ -126,7 +126,7 @@ export class McpService extends Context.Service<McpService, McpServiceShape>()("
     this,
     Effect.gen(function* () {
       const config = yield* McpRuntimeConfig;
-      const sourceEnv = { ...config.env };
+      const hostEnv = { ...config.env };
       const redaction = yield* RedactionService;
       const executor = yield* McpCommandExecutor;
       const events = yield* Effect.serviceOption(EventService);
@@ -171,13 +171,13 @@ export class McpService extends Context.Service<McpService, McpServiceShape>()("
         });
       const serve = Effect.fn("McpService.serve")(function* (options: McpServeOptions) {
         const resultRedactor = (tokens: ReadonlyArray<string>) =>
-          redaction.forProfile("secrets", { sourceEnv, authoritativeTokens: tokens });
+          redaction.forProfile("secrets", { hostEnv, authoritativeTokens: tokens });
         const redactor = yield* resultRedactor([]);
         const bodyRedactor = yield* redaction.forProfile("secrets", {
-          sourceEnv,
+          hostEnv,
           excludeWholeTokenValues: true,
         });
-        const payloadValues = yield* redaction.payloadValues({ sourceEnv });
+        const payloadValues = yield* redaction.payloadValues({ hostEnv });
         const policy = sessionAllowPolicy(config, options);
         const allowlist = computeEffectiveAllowlist({
           defaults: filterMcpDefaultAllowlist(config.defaultAllowlist, config.commandEntries),

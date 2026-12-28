@@ -64,7 +64,7 @@ test("a stopped app with no live resources still reserves its name without autho
     });
     expect(result.failure.message).toContain(rootA);
     expect(result.failure.message).toContain("Stopping");
-    expect(result.failure.remediation).toMatch(/Change.*name:.*\.lando\.yml.*destroy.*other/iu);
+    expect(result.failure.remediation).toMatch(/own `name:` in \.lando\.local\.yml.*destroy.*other/iu);
     expect(mutations).toEqual([]);
     expect(await Effect.runPromise(store.summary(rootB))).toBeUndefined();
     expect<AppliedAppPlan | undefined>(
@@ -176,7 +176,7 @@ test("starting a second app with a running app's name names the other app's root
       operation: "resource-ownership",
       message: `Container lando-dup--web already belongs to the Lando app at ${rootA}. Two apps can't use the same name.`,
       remediation:
-        "Change `name:` in this app's .lando.yml (or destroy the other app) and run `lando start` again.",
+        "Give this app its own `name:` in .lando.local.yml (or destroy the other app), then run `lando start` again.",
     });
     expect(mutations).toEqual([]);
     expect(await Effect.runPromise(store.summary(rootB))).toBeUndefined();

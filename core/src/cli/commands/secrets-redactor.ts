@@ -6,7 +6,7 @@ import {
 import { Effect, Option } from "effect";
 
 export const resolveSecretsRedactor = Effect.fnUntraced(function* (
-  options: RedactionForProfileOptions & { readonly sourceEnv: Readonly<Record<string, string | undefined>> },
+  options: RedactionForProfileOptions & { readonly hostEnv: Readonly<Record<string, string | undefined>> },
 ) {
   const service = yield* Effect.serviceOption(RedactionService);
   const redactor = Option.isSome(service)

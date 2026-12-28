@@ -7,6 +7,7 @@ import {
   BRANCH,
   OWNED_FILE,
   TITLE,
+  apply,
   check,
   checkHook,
   git,
@@ -91,9 +92,26 @@ describe.skipIf(process.platform === "win32")("ci-maintenance-pr", () => {
 
     const published = await publish(sb, bump);
 
+    expect((await apply(sb, bump)).exitCode).not.toBe(0);
     expect(published.exitCode).not.toBe(0);
     expect(originHead(sb, BRANCH)).toBeUndefined();
     expect(prWrites(published.calls)).toEqual([]);
+  });
+
+  test("a verify job gets the proposed files in its checkout without publishing", async () => {
+    const sb = await makeSandbox();
+    const bump = await prepareAndCheck(
+      sb,
+      { prepare: `${writeOwned("pin 2")}\nprintf 'stray\\n' >> README.md` },
+      "pins: 1 to 2",
+    );
+
+    const applied = await apply(sb, bump);
+
+    expect(applied.exitCode, applied.stderr).toBe(0);
+    expect(git(sb, applied.dir, ["status", "--porcelain"])).toBe(`M  ${OWNED_FILE}`);
+    expect(await Bun.file(join(applied.dir, OWNED_FILE)).text()).toBe("pin 2\n");
+    expect(originHead(sb, BRANCH)).toBeUndefined();
   });
 
   test("a branch pushed to between the jobs is left for the next run", async () => {

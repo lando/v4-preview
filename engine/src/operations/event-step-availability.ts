@@ -1,4 +1,5 @@
 import {
+  type AppPlan,
   type EventStep,
   HOST_EVENT_CONTAINER_FORBIDDEN_NAMES,
   type HostEventContainerForbiddenName,
@@ -13,6 +14,10 @@ export const idleContainerState = (details: unknown): boolean => {
 
 /** Lifecycle events that run while their app's services are not running: before start, after stop, after destroy. */
 export const CONTAINER_UNAVAILABLE_EVENTS = HOST_EVENT_CONTAINER_FORBIDDEN_NAMES;
+
+/** Whether an event of the plan has a step that runs. */
+export const hasActiveStep = ({ events }: Pick<AppPlan, "events">, event: string): boolean =>
+  events?.[event]?.some(({ status }) => status === "active") === true;
 
 /** Events that run before Lando brings services down, where a service may already be down. */
 const TEARDOWN_PRE_EVENTS = ["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const;
@@ -30,13 +35,13 @@ export const isEphemeralStep = (step: string | object): boolean =>
 
 /**
  * The service a project `cmd` step execs in, or undefined for a host step, an ephemeral step, and
- * `task:` and `command:` steps, whose targets are decided by the task or command they run.
+ * `task:` and `lando:` steps, whose targets are decided by the task or command they run.
  */
 export const containerCmdStepService = (step: EventStep, primary: string | undefined): string | undefined => {
   if (typeof step === "string") return primary;
   if (isEphemeralStep(step)) return undefined;
   if ("task" in step && step.task !== undefined) return undefined;
-  if ("command" in step && step.command !== undefined) return undefined;
+  if ("lando" in step && step.lando !== undefined) return undefined;
   const service = "service" in step && step.service !== undefined ? step.service : primary;
   return service === ":host" ? undefined : service;
 };

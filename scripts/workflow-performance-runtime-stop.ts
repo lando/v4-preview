@@ -1,4 +1,5 @@
 import { readFile, readdir, stat } from "node:fs/promises";
+import type { HostTeardownResult } from "@lando/sdk/plugins";
 import { PerformanceStoreCleanupError } from "./workflow-performance-stores.ts";
 
 const isAbsentProcessError = (cause: unknown): boolean =>
@@ -7,12 +8,12 @@ const isAbsentProcessError = (cause: unknown): boolean =>
   (cause.code === "ENOENT" || cause.code === "EACCES" || cause.code === "EPERM");
 
 export const waitForPerformanceRuntimeStop = async (input: {
-  readonly terminate: () => Promise<{ readonly terminated: boolean; readonly pid?: number }>;
+  readonly terminate: () => Promise<HostTeardownResult>;
   readonly stopped: () => Promise<boolean>;
   readonly timeoutMs: number;
 }) => {
   const result = await input.terminate();
-  if (!result.terminated || result.pid === undefined)
+  if (result.state !== "stopped" || result.pid === undefined)
     throw new PerformanceStoreCleanupError(
       "Runtime ownership/termination was not confirmed; retaining stores",
     );

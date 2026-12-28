@@ -98,6 +98,8 @@ test("keeps input defaults literal while resolving caller environment in one ses
         Effect.sync(() => {
           sessions++;
           return {
+            resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
             resolveEnvironment: (env) =>
               Effect.sync(() => {
                 environments.push(env);
@@ -194,7 +196,11 @@ for (const entry of ["direct", "discovery"] as const) {
                 openSession: () =>
                   Effect.sync(() => {
                     sessions++;
-                    return { resolveEnvironment: () => Effect.succeed({}) };
+                    return {
+                      resolveEnvironment: () => Effect.succeed({}),
+                      resolveSecretFiles: () => Effect.succeed([]),
+                      resolveBuildSecrets: () => Effect.succeed([]),
+                    };
                   }),
               }),
             ),

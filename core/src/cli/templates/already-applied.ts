@@ -3,7 +3,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { TemplateConflictError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import type { ExistingFileReader } from "./existing-file";
-import type { OccupiedFile, Output, checkOutput } from "./files";
+import { type OccupiedFile, type Output, checkOutput } from "./files";
 
 const differentContent = ({ path, landoOrigin }: Output) =>
   new TemplateConflictError({
@@ -24,23 +24,20 @@ export const outputAdmission =
   (options: {
     readonly root: string;
     readonly mode: "new" | "add";
-    readonly verifyOutput: typeof checkOutput;
     readonly existingFiles: ExistingFileReader;
   }) =>
   (path: string, secret = false) =>
-    options.verifyOutput(options.root, path, options.mode).pipe(
+    checkOutput(options.root, path, options.mode).pipe(
       Effect.as<OccupiedFile | undefined>(undefined),
       Effect.catchTag("TemplateConflictError", (occupied) =>
-        options.mode === "new"
-          ? Effect.fail(occupied)
-          : options.existingFiles(path, { secret }).pipe(
-              mapFailures(() => occupied),
-              Effect.flatMap((existing) =>
-                existing === undefined
-                  ? Effect.fail(occupied)
-                  : Effect.succeed({ digest: existing.digest, mode: existing.mode }),
-              ),
-            ),
+        options.existingFiles(path, { secret }).pipe(
+          mapFailures(() => occupied),
+          Effect.flatMap((existing) =>
+            existing === undefined
+              ? Effect.fail(occupied)
+              : Effect.succeed({ digest: existing.digest, mode: existing.mode }),
+          ),
+        ),
       ),
     );
 export type OutputAdmission = ReturnType<typeof outputAdmission>;

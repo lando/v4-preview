@@ -25,7 +25,7 @@ lists the shipped runtime matrix and pinned artifacts directly from ServiceType 
 
 | Type       | Supported `framework:` values        | Notes                                                                                                                       |
 | ---------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `php`      | `wordpress`, `symfony`, `none`       | Stock images include mysqli; `wordpress` installs checksum-verified WP-CLI, and sets `WP_CLI_ALLOW_ROOT=1`. `symfony` makes Lando-owned Apache send paths that match no file to `/index.php`. Every stock PHP image gets `conf.d/10-lando-baseline.ini` (`memory_limit = 512M`, `post_max_size = 128M`, `upload_max_filesize = 100M`, and `opcache.revalidate_freq = 0` to pick up PHP edits on the next web request); `ini:` on the service overrides it: a flat map of php.ini directive names that Lando renders to `conf.d/zzz-landofile.ini`, read after every other ini file and applied by `lando restart` without an image rebuild. See [Change PHP settings](../../docs/guides/services/php-settings.mdx). Uses `webroot:` (relative to the app mount, default `.`) and `allowOverride:` (default `false`). |
+| `php`      | `wordpress`, `symfony`, `none`       | Stock images include mysqli; `wordpress` installs checksum-verified WP-CLI, and sets `WP_CLI_ALLOW_ROOT=1`. `symfony` makes Lando-owned Apache send paths that match no file to `/index.php`. Every stock PHP image gets `conf.d/10-lando-baseline.ini` (`memory_limit = 512M`, `post_max_size = 128M`, `upload_max_filesize = 100M`, and `opcache.revalidate_freq = 0` to pick up PHP edits on the next web request); `ini:` on the service overrides it: a flat map of php.ini directive names that Lando renders to `conf.d/zzz-landofile.ini`, read after every other ini file and applied by `lando restart` without an image rebuild. See [Change PHP settings](../../docs/guides/services/php-settings.mdx). `extensions:` adds PHP extensions by name to the stock image; the generated [PHP extension reference](../../docs/reference/php-extensions.mdx) lists each one's source, version, and PHP versions. `xhprof: true` profiles every web request and `xhprof: trigger` only those with `XHPROF_TRIGGER`, both send the results to the app's `xhgui` service, and `lando xhprof on\|off\|status` switches between the two without a restart. A script is profiled when its environment sets `XHPROF_TRIGGER`. Uses `webroot:` (relative to the app mount, default `.`) and `allowOverride:` (default `false`). |
 | `node`     | n/a                                  | Bare `node` uses a version inferred from `.nvmrc` and compatible `package.json` engines under optional `packageRoot`. Catalog Node types provision the exact Yarn or pnpm pin from the nearest declaring `package.json` and share npm and pnpm downloads across apps unless `packageCache: false`. A custom image or replacement Compose build owns its toolchain. Set `command:` to start a dev server; Node has no framework presets and rejects `framework:`. |
 | `python`   | `django`, `fastapi`, `flask`, `none` | Stock images include pinned `uv` across rebuilds; custom images own their toolchain. Framework presets set port (django/fastapi 8000, flask 5000) and environment defaults. |
 | `ruby`     | `rails`, `sinatra`, `none`           | `rails` defaults to `webroot: public`; `sinatra` and `none` default to `.`. Sinatra uses port 4567; Rails and plain Ruby use 3000. Set `webroot:` or `port:` to override these defaults. Rails also supplies development environment defaults. |
@@ -35,11 +35,12 @@ lists the shipped runtime matrix and pinned artifacts directly from ServiceType 
 | `phpmyadmin` | n/a                                | Serves phpMyAdmin and wires it to app-local MySQL or MariaDB services unless `hosts:` is set. |
 | `adminer` | n/a | Serves Adminer and wires it to app-local PostgreSQL, MySQL, MariaDB, and declared SQLite files. |
 | `desktop` | n/a | Runs an X display at `:0` for other services to draw on and serves a passwordless noVNC viewer on its HTTP endpoint. |
+| `xhgui` | n/a | Shows the XHProf profiles that PHP services with `xhprof:` in the same app send to it. Keeps them in its own SQLite volume. |
 
 The data-store, search-engine, base, and webserver `ServiceType`s (`mariadb`,
 `mysql`, `mssql`, `postgres`, `mongodb`, `redis`, `valkey`, `memcached`, `rabbitmq`,
 `minio`, `localstack`, `mailpit`, `mailhog`, `solr`, `elasticsearch`, `opensearch`, `meilisearch`,
-`phpmyadmin`, `adminer`, `desktop`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `lando`, `compose`) do not define framework presets and reject `framework:`.
+`phpmyadmin`, `adminer`, `desktop`, `xhgui`, `nginx`, `apache`, `tomcat`, `varnish`, `static`, `lando`, `compose`) do not define framework presets and reject `framework:`.
 
 ## Authored web settings
 
@@ -87,6 +88,7 @@ Custom runtimes also omit PHP's implicit console aliases and file-log redirects;
 and stderr remain available, and authored log sources still apply.
 Explicit `composer.packages` still installs packages using the image's Composer;
 Xdebug environment and tooling still apply, but the image supplies the extension.
+`extensions:` and `xhprof:` are refused there: the image owns its extensions.
 See [Replace the PHP image](../../docs/guides/services/php-customization.mdx#replace-the-image).
 
 PHP computes artifact ownership, process ownership, base-family evidence, and

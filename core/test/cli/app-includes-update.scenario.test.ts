@@ -496,7 +496,7 @@ describe("lando app:includes:update (source dispatch)", () => {
     await withTempCwd(async (dir) => {
       await writeFile(
         join(dir, ".lando.yml"),
-        "name: compose-app\ninclude:\n  - github:acme/compose/fragment.yml\n",
+        "name: compose-app\nincludes:\n  - source: github:acme/compose/fragment.yml\n    kind: compose\n",
       );
       const cloneUrls: string[] = [];
       const git: GitTransport = {

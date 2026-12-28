@@ -5,7 +5,6 @@ import {
   CommandWarningCode,
   CommandWarningDescriptor,
   InfoAppResult,
-  SchemaNotCredentialAnnotationId,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { resolveApp } from "./app/resolve";
@@ -55,11 +54,7 @@ export const resources: ReadonlyArray<McpResourceEntry> = [
     scope: "session",
     name: "Warning codes",
     description: "When Lando raises each warning, what to do, its context keys, and which package raises it.",
-    // A code can contain CREDENTIAL. Its descriptor is SDK documentation, not credential data.
-    resultSchema: Schema.Record(
-      CommandWarningCode,
-      CommandWarningDescriptor.annotate({ [SchemaNotCredentialAnnotationId]: true }),
-    ),
+    resultSchema: Schema.Record(CommandWarningCode, CommandWarningDescriptor),
     read: Effect.succeed(COMMAND_WARNING_CODES),
   },
 ];

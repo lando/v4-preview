@@ -18,9 +18,12 @@ import { TestClock } from "effect/testing";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { ContinueCommand } from "../../src/operations/upgrade-restore-remediation.ts";
+import * as BuildOrchestrator from "../../src/services/build-orchestrator.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
-import { databaseRuntime, versionedPlan } from "./data-version-support.ts";
+import { databaseRuntime, pulledDatabaseImage, unstamped, versionedPlan } from "./data-version-support.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const id = SnapshotId.make("pre-upgrade");
@@ -51,6 +54,8 @@ const fixture = (
     readonly recordPreStop?: boolean;
     readonly absentVolume?: boolean;
     readonly slowHelper?: { readonly pullStarted: Deferred.Deferred<void> };
+    /** The image the database last ran, for a service that selects its version with `image`. */
+    readonly appliedImage?: string;
   } = {},
 ) => {
   const from = input.from ?? "10.11";
@@ -83,8 +88,22 @@ const fixture = (
       primaryService: base.primaryService,
     });
   };
-  const applied = withSharer(versionedPlan(plan, database, from));
-  const desired = withSharer(versionedPlan(plan, database, to));
+  const { appliedImage } = input;
+  const versioned = versionedPlan(plan, database, from);
+  const ran = versioned.services[web.name];
+  const applied = withSharer(
+    appliedImage === undefined || ran === undefined
+      ? versioned
+      : makeAppPlanFixture({
+          ...versioned,
+          services: {
+            ...versioned.services,
+            [web.name]: { ...ran, artifact: { kind: "ref", ref: appliedImage } },
+          },
+          primaryService: versioned.primaryService,
+        }),
+  );
+  const desired = withSharer(unstamped(versionedPlan(plan, database, to)));
   const owner = planAppIdentity(applied);
   const mount = applied.services[web.name]?.mounts.find((mount) => mount.type === "volume");
   if (mount === undefined) throw new Error("fixture requires a mounted store");
@@ -221,8 +240,9 @@ const fixture = (
       }),
     providerOverrides: {
       capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
-      pullArtifact: ({ ref }) =>
-        input.failure === "pull" || (input.failure === "helper-pull" && ref.includes("library/alpine"))
+      pullArtifact: (spec) => {
+        const { ref } = spec;
+        return input.failure === "pull" || (input.failure === "helper-pull" && ref.includes("library/alpine"))
           ? Effect.fail(failure)
           : Effect.gen(function* () {
               if (ref.includes("library/alpine") && input.slowHelper !== undefined) {
@@ -230,8 +250,9 @@ const fixture = (
                 yield* Deferred.succeed(input.slowHelper.pullStarted, undefined);
                 yield* Effect.sleep("5 seconds");
               }
-              return { ref, providerId: plan.provider, digest: ref.slice(ref.indexOf("@") + 1) };
-            }),
+              return pulledDatabaseImage(spec, plan.provider);
+            });
+      },
       observeBoundVolume: (target) =>
         target.expectedContainerId === native.containerId && input.unreadable !== "volume"
           ? Effect.sync(() => {
@@ -293,6 +314,14 @@ const fixture = (
     root: desired.root,
     plan: desired,
     app: { kind: "user" as const, id: desired.id, root: desired.root },
+    ...(appliedImage === undefined
+      ? {}
+      : {
+          landofile: literalTestLandofile({
+            name: desired.name,
+            services: { [web.name]: { type: "mariadb", image: `mariadb:${to}` } },
+          }),
+        }),
   };
   return { ...harness, target, actions, captured, snapshots, status: () => status };
 };
@@ -344,7 +373,9 @@ test.each([
   "failed %s with a previously %s database keeps a restore point only if the upgrade might have run",
   async (failure, state, actions, finalStatus, remaining) => {
     const f = fixture({ failure, state, ...(state === "exited" ? { offlineVersion: "10.11" } : {}) });
-    const error = await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer), Effect.flip));
+    // Only the real build phase reports a source image that cannot be pulled.
+    const layer = failure === "pull" ? BuildOrchestrator.layer.pipe(Layer.provideMerge(f.layer)) : f.layer;
+    const error = await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(layer), Effect.flip));
 
     expect(f.actions).toEqual([...actions]);
     expect(f.status()).toBe(finalStatus);
@@ -689,11 +720,58 @@ test("an unchanged series neither stops nor copies the database", async () => {
   expect(result.dataVersionChanges).toBeUndefined();
 });
 
-test("downgrade refusal points to the newest same-series restore point without stopping the database", async () => {
+test.each([
+  ["lando start", {}],
+  ["lando start -s web --park", { command: { verb: "start", services: [web.name], park: true } }],
+  ["lando rebuild --yes", { command: { verb: "rebuild", yes: true } }],
+] as const)("a refused downgrade offers the newest matching restore point: %s", async (rerun, input) => {
   const f = fixture({ from: "11.4", to: "10.11" });
-  const error = await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer), Effect.flip));
-  expect(error._tag).toBe("ServiceDataVersionError");
-  if (error._tag === "ServiceDataVersionError")
-    expect(error.remediation).toContain("lando db:restore newest-matching --service web");
+  const start = startApp({}, f.target);
+  const error = await Effect.runPromise(
+    ("command" in input ? start.pipe(Effect.provideService(ContinueCommand, input.command)) : start).pipe(
+      Effect.provide(f.layer),
+      Effect.flip,
+    ),
+  );
+  const command = `${rerun} --restore-point newest-matching`;
+  expect(taggedErrorJson(error)).toMatchObject({
+    _tag: "ServiceDataVersionError",
+    restorePoint: {
+      id: "newest-matching",
+      createdAt: expect.stringMatching(/^1970-01-01T00:00:00\.\d{3}Z$/u),
+      label: "MariaDB",
+      series: "10.11",
+      command,
+    },
+    remediation: `To go back to the MariaDB 10.11 restore point from Jan 1, 1970, 00:00, run \`${command}\`. Lando saves the 11.4 data as an undo point first. To keep the 11.4 data instead, run \`lando app:config:set services.web.type mariadb:11.4\`, then \`lando start\`.`,
+  });
   expect(f.actions).toEqual([]);
+});
+
+test("a finished upgrade says how to go back to the old version", async () => {
+  const f = fixture({ state: "exited", offlineVersion: "10.11" });
+  await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer)));
+  expect(infos(f)).toContain(
+    `Restore point ${id} is available for web. To go back to MariaDB 10.11, run \`lando app:config:set services.web.type mariadb:10.11\`, then \`lando start\`.`,
+  );
+});
+
+test("a service that selects its version with image goes back to the image it ran", async () => {
+  const f = fixture({ state: "exited", offlineVersion: "10.11", appliedImage: "mirror.test/db:stable" });
+  await Effect.runPromise(startApp({}, f.target).pipe(Effect.provide(f.layer)));
+  expect(infos(f)).toContain(
+    `Restore point ${id} is available for web. To go back to MariaDB 10.11, run \`lando app:config:set services.web.image mirror.test/db:stable\`, then \`lando start\`.`,
+  );
+});
+
+test.each([
+  [false, "The database version for web could not be verified: the storage helper failed."],
+  [
+    true,
+    "The database version for web could not be verified: the storage helper failed. No restore point was saved.",
+  ],
+])("an unread version says whether a restore point was saved (no-snapshot=%s)", async (noSnapshot, body) => {
+  const f = fixture({ failure: "helper-run", offlineVersion: "11.8" });
+  await Effect.runPromise(startApp({ noSnapshot }, f.target).pipe(Effect.provide(f.layer)));
+  expect(unverifiedWarnings(f)).toMatchObject([{ body }]);
 });

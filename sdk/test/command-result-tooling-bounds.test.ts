@@ -10,19 +10,21 @@ import { CommandResultEnvelope, StreamFrame } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import { Effect, Schema } from "effect";
 
+// One registered byte that masking expands to ten.
+const expanding = "Q";
 const error = new ToolingCompileError({
   tool: "run",
-  source: { path: `/app/${"\n".repeat(2000)}.yml`, task: "run" },
-  message: "\n".repeat(1000),
-  remediation: `Correct ${"\n".repeat(1000)}`,
+  source: { path: `/app/${expanding.repeat(2000)}.yml`, task: "run" },
+  message: expanding.repeat(1000),
+  remediation: `Correct ${expanding.repeat(1000)}`,
   omittedIssueCount: 3,
   issues: Array.from({ length: 10 }, (_, index) => ({
     path: ["tooling", "run", index],
-    message: `Invalid ${"\n".repeat(400)}`,
+    message: `Invalid ${expanding.repeat(400)}`,
     source: { layer: "canonical" as const, file: "/app/whole.yml", path: ["tooling", "run", index] },
   })),
 });
-const redactor = createRedactor("secrets", { values: [String.raw`\n`] });
+const redactor = createRedactor("secrets", { values: [expanding] });
 const options = {
   command: "app:run",
   resultSchema: Schema.Void,

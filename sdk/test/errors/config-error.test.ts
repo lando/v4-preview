@@ -4,7 +4,7 @@ import { Schema } from "effect";
 
 test("round-trips authored coordinates through JSON", () => {
   const error = new ConfigError({
-    message: "Invalid YAML in config file config.yml: Unsupported YAML value at line 2, column 13",
+    message: "Invalid YAML in config file config.yml: Unclosed inline list at line 2, column 13",
     remediation: "Fix the YAML syntax.",
     line: 2,
     column: 13,

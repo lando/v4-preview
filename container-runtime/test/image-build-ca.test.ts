@@ -237,7 +237,7 @@ test("packs verified CAs and renders COPY before the owning trust-store RUN", as
           labels: { "dev.lando.test": "ca" },
           ref: "lando-build-docker-web-ca-ref",
         },
-        { providerId, api, sourceEnv: {} },
+        { providerId, api, hostEnv: {} },
       ),
     );
 
@@ -297,7 +297,7 @@ test("adds CA files only to the derived request for authored build plus steps", 
           buildKey: "ca-build",
           ref: "lando-build-docker-web-ca-build",
         },
-        { providerId, api, sourceEnv: {} },
+        { providerId, api, hostEnv: {} },
       ),
     );
 
@@ -346,7 +346,7 @@ test.each([
             labels: { "dev.lando.test": "ca" },
             ref: "lando-build-docker-web-ca-failure",
           },
-          { providerId, api, sourceEnv: {} },
+          { providerId, api, hostEnv: {} },
         ),
       ),
     );
@@ -417,7 +417,7 @@ test.each([
               { contextName: "tool-1.0.0", path: "/usr/local/bin/tool", source, sha256: fileSha256 },
             ],
           },
-          { providerId, api, sourceEnv: {} },
+          { providerId, api, hostEnv: {} },
         ),
       );
 
@@ -501,7 +501,7 @@ test.each(["image", "Dockerfile"] as const)(
               { contextName: "authored-git-1-1", destination: "/opt/tool", root, digest: digest.hex() },
             ],
           },
-          { providerId, api, sourceEnv: {} },
+          { providerId, api, hostEnv: {} },
         ),
       );
 

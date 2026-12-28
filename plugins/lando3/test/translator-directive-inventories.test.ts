@@ -75,9 +75,8 @@ test.each(["events", "endpoints", "member endpoints"])(
       });
       return;
     }
-    expect(fragment.services).toBeUndefined();
-    expect(fragment.proxy).toEqual({
-      appserver: [{ hostname: "appserver.demo", scheme: "both", endpoint: 8080 }],
+    expect(fragment.services).toEqual({
+      appserver: { routes: [{ hostname: "appserver.demo", scheme: "both", endpoint: 8080 }] },
     });
   },
 );

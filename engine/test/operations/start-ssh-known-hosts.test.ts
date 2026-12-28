@@ -9,9 +9,10 @@ import { AppPlanSanitizer } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { withStartedSshAgent } from "../../src/operations/start-ssh-agent.ts";
 import { layer as sanitizerLayer } from "../../src/subsystems/host-proxy/plan-sanitizer-live.ts";
+import { sshAgentExtensionForIntent } from "../../src/subsystems/ssh/intent.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
-for (const mode of ["host", "sidecar"] as const) {
+for (const mode of ["host", "managed"] as const) {
   for (const present of [true, false]) {
     test(`${mode} start ${present ? "shares" : "omits"} host known hosts without persisting the overlay`, async () => {
       const home = await mkdtemp(join(tmpdir(), "lando-start-known-hosts-"));
@@ -23,7 +24,12 @@ for (const mode of ["host", "sidecar"] as const) {
         }
         const input = {
           ...plan,
-          services: { [web.name]: { ...web, extensions: { "@lando/core/ssh-agent": { mode } } } },
+          services: {
+            [web.name]: {
+              ...web,
+              extensions: { "@lando/core/ssh-agent": sshAgentExtensionForIntent({ mode }) },
+            },
+          },
         };
         const harness = makeHarness({ plannedApp: input });
         const stats = present ? await stat(knownHostsFile, { bigint: true }) : undefined;

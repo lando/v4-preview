@@ -11,6 +11,8 @@ import { createX509Authority, issueX509Leaf } from "./x509-authority.ts";
 export interface MintingCertificateAuthorityOptions {
   /** Authority id. A stand-in for a host default reports that default's id. */
   readonly id?: string;
+  /** Common name of the root; a unique one by default. */
+  readonly rootName?: string;
 }
 
 /**
@@ -19,7 +21,7 @@ export interface MintingCertificateAuthorityOptions {
 export const makeMintingCertificateAuthority = (
   options: MintingCertificateAuthorityOptions = {},
 ): CertificateAuthorityShape => {
-  const authority = createX509Authority();
+  const authority = createX509Authority(options.rootName);
   const root: CaRootCertificate = { certificate: authority.rootCertificate, trusted: true };
   return {
     id: options.id ?? "test-minting",

@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { sha256Hex } from "@lando/sdk/digest";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { inspectWindowsSyncHelper } from "../src/windows-sync-helper.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
 
@@ -46,7 +44,7 @@ const labels = {
 const inspectNativeHelper = async (image: unknown) => {
   const stateStore = makePluginStateStore(
     makeTestStateStore().service,
-    AbsolutePath.make(join(tmpdir(), `lando-sync-native-${randomUUID()}`)),
+    AbsolutePath.make(makeProcessTestDir("lando-sync-native-")),
     ownerOnlyFileAccess,
   );
   const bucket = await Effect.runPromise(

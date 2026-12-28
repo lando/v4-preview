@@ -61,7 +61,7 @@ Init writes `.lando.yml` and `package.json`. Add your templates beside them.
 | Tooling | `lando eleventy` on `builder`, which runs your project's installed `eleventy` binary. The `builder` service adds `lando npm` and `lando npx` |
 | `package.json` | Private package with `@11ty/eleventy` as a dev dependency, `start` set to `eleventy --serve --port 8080`, and `build` set to `eleventy` |
 
-`builder` is the day-to-day browse target while Eleventy serves. `web` is the nginx sidecar on the app hostname. Routes use `{{ app.name }}.{{ proxy.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
+`builder` is the day-to-day browse target while Eleventy serves. `web` is the nginx sidecar on the app hostname. Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests redirect to HTTPS; set `scheme: both` on the route to serve plain HTTP too.
 
 ## Init, start, and tear down
 

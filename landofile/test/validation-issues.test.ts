@@ -68,6 +68,22 @@ describe("Landofile validation issues", () => {
     }
   });
 
+  test("names tls.cert when a service sets tls to a boolean", async () => {
+    const error = await Effect.runPromise(
+      validateLandofile("/app/.lando.yml", { services: { db: { type: "postgres", tls: true } } }).pipe(
+        Effect.flip,
+      ),
+    );
+    expect(error).toMatchObject({
+      issues: [
+        {
+          path: ["services", "db", "tls"],
+          suggestion: expect.stringContaining("Set tls.cert to true or false"),
+        },
+      ],
+    });
+  });
+
   test.each([
     [{ services: { web: { init: "maybe" } } }, "invalid values"],
     [{ services: { web: { init: "maybe", imgae: "node" } } }, "unknown keys and invalid values"],

@@ -44,6 +44,18 @@ test("shows planned direct mounts and their exclusion mechanism without leaking 
   }
 });
 
+test("explains that a scratch app mounts its files directly without naming an engine", () => {
+  const scratch: FileSyncPolicyInfo = {
+    ...ordinary,
+    reason: "scratch-app",
+    services: ordinary.services.map((entry) => ({ ...entry, reason: "scratch-app" })),
+  };
+  const input = info({ applied: scratch, planned: scratch, pendingChange: false });
+  const [row] = sectionRows(findSection(buildInfoSummary(input), "Project files"));
+  expect(row).toMatchObject({ value: "Direct mounts", detail: expect.stringContaining("scratch apps") });
+  expect(renderInfoAppResult(input)).not.toContain("mutagen");
+});
+
 test("distinguishes the applied accelerated plan from a pending ordinary plan", () => {
   const input = info({ applied: accelerated, planned: ordinary, pendingChange: true });
   const section = findSection(buildInfoSummary(input), "Project files");

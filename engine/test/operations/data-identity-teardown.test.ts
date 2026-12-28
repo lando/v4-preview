@@ -106,6 +106,18 @@ test.each([
       snapshots.map(({ providerId }) => ({
         ...TestRuntimeProvider,
         id: providerId,
+        // An engine that is not running cannot say which engine it is.
+        readEngineIdentity:
+          providerId === docker
+            ? Effect.fail(
+                new ProviderUnavailableError({
+                  providerId: docker,
+                  operation: "capabilities",
+                  message: "The socket is not reachable.",
+                  remediation: "Start the engine.",
+                }),
+              )
+            : Effect.succeed(undefined),
         ownershipGroups: () =>
           Effect.succeed(
             recorded && providerId === docker ? [{ engine, resources: [], adoptions: [] }] : undefined,

@@ -87,7 +87,8 @@ const buildFixture = async (
   steps: readonly string[],
 ): Promise<BuildFixture> => {
   const context = await mkdtemp(join(tmpdir(), "lando-build-output-"));
-  const dockerfile = [`FROM ${BASE_IMAGE}`, ...steps, ""].join("\n");
+  // BuildKit keeps steps after their image is gone, and a reused step prints nothing.
+  const dockerfile = [`FROM ${BASE_IMAGE}`, `ENV RUN_ID=${crypto.randomUUID()}`, ...steps, ""].join("\n");
   assert.ok(
     ASSERTED_MARKERS.every((marker) => !dockerfile.includes(marker)),
     "the Dockerfile must not contain an asserted marker; steps must assemble markers at run time",

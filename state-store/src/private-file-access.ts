@@ -7,6 +7,11 @@ import {
   privateFileAclExecutable,
 } from "./private-file-worker.ts";
 
+/**
+ * Restricts a file or directory to the current user. On Windows a directory's rule is inherited, so
+ * whatever is created in it is private to the same user and stays usable. `"directory"` also refuses a
+ * path that is not a directory and, when verifying, one whose rule is not inherited.
+ */
 export type OwnerOnlyFileAccess = (path: string, kind?: "directory") => Promise<void>;
 
 export interface PrivateFileAccess {

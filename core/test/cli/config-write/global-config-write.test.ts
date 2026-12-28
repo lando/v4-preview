@@ -35,7 +35,7 @@ afterEach(async () => {
 
 describe("meta global config set", () => {
   test("fails fatally on a broken sibling without writing the candidate", async () => {
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     const before = await readFileText();
     const sibling = join(dir, ".lando.local.yml");
     await writeFile(sibling, ":\n  - invalid\n::::\n");
@@ -50,7 +50,7 @@ describe("meta global config set", () => {
   });
 
   test("validates and sets with a TypeScript local layer", async () => {
-    await seed("runtime: 4\n");
+    await seed("name: global\n");
     await writeFile(
       join(dir, ".lando.local.ts"),
       'export default { services: { web: { image: "nginx:alpine" } } };\n',
@@ -67,7 +67,7 @@ describe("meta global config set", () => {
   test.each(["set", "unset", "edit"] as const)(
     "refuses %s for canonical TypeScript without seeding YAML",
     async (verb) => {
-      await writeFile(join(dir, ".lando.ts"), 'export default { name: "other", runtime: 4 };\n');
+      await writeFile(join(dir, ".lando.ts"), 'export default { name: "other" };\n');
       const operation =
         verb === "set"
           ? globalConfigSet({ key: "name", value: "other" }, filePath())
@@ -91,7 +91,7 @@ describe("meta global config set", () => {
   );
 
   test("validates a canonical TypeScript Landofile", async () => {
-    await writeFile(join(dir, ".lando.ts"), 'export default { name: "other", runtime: 4 };\n');
+    await writeFile(join(dir, ".lando.ts"), 'export default { name: "other" };\n');
     const validation = globalConfigValidate(filePath());
     expect(await run(Effect.flip(validation))).toMatchObject({ _tag: "HostApprovalRequiredError" });
     expect((await run(validation.pipe(Effect.provide(approvedTypeScriptFixtureLayer(dir))))).valid).toBe(
@@ -100,7 +100,7 @@ describe("meta global config set", () => {
   });
   test.each(["set", "unset"] as const)("keeps comments through global config %s", async (verb) => {
     // Given
-    await seed("# global\nname: global\nruntime: 4\nrouter: # ports\n  httpPort: 8080 # chosen\n# tail\n");
+    await seed("# global\nname: global\nrouter: # ports\n  httpPort: 8080 # chosen\n# tail\n");
     // When
     await run(
       verb === "set"
@@ -110,14 +110,14 @@ describe("meta global config set", () => {
     // Then
     expect(await readFileText()).toBe(
       verb === "set"
-        ? "# global\nname: global\nruntime: 4\nrouter: # ports\n  httpPort: 8081 # chosen\n# tail\n"
-        : "# global\nname: global\nruntime: 4\nrouter: {} # ports\n# tail\n",
+        ? "# global\nname: global\nrouter: # ports\n  httpPort: 8081 # chosen\n# tail\n"
+        : "# global\nname: global\nrouter: {} # ports\n# tail\n",
     );
   });
 
   test("infers a number when type is omitted", async () => {
     // Given
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     // When
     const result = await run(globalConfigSet({ key: "router.httpPort", value: "8080" }, filePath()));
     // Then
@@ -165,17 +165,17 @@ describe("meta global config set", () => {
   });
 
   test("schema violation is rejected, existing file untouched", async () => {
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     const before = await readFileText();
     const exit = await runExit(
-      globalConfigSet({ subcommand: "set", key: "runtime", value: "nope" }, filePath()),
+      globalConfigSet({ subcommand: "set", key: "lando", value: "nope" }, filePath()),
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(await readFileText()).toBe(before);
   });
 
   test("serializer rejections fail with LandofileWriteValidationError, existing file untouched", async () => {
-    await seed("name: global\nruntime: 4\nservices:\n  web:\n    type: php\n");
+    await seed("name: global\nservices:\n  web:\n    type: php\n");
     const before = await readFileText();
     const exit = await runExit(
       globalConfigSet(
@@ -225,13 +225,13 @@ describe("meta global config unset", () => {
 
 describe("meta global config validate", () => {
   test("valid file returns valid:true", async () => {
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     const result = await run(globalConfigValidate(filePath()));
     expect(result.valid).toBe(true);
   });
 
   test("invalid file fails", async () => {
-    await seed("name: global\nruntime: 4\nbogus: nope\n");
+    await seed("name: global\nbogus: nope\n");
     const exit = await runExit(globalConfigValidate(filePath()));
     expect(Exit.isFailure(exit)).toBe(true);
   });
@@ -241,7 +241,7 @@ describe("meta global config writes racing an external save", () => {
   test.each(["set", "unset"] as const)(
     "global config %s re-applies its change over an external save made during validation",
     async (verb) => {
-      const before = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+      const before = "name: global\nrouter:\n  httpPort: 8081\n";
       const external = `${before}x-external: preserved\n`;
       await seed(before);
       const write =
@@ -272,7 +272,7 @@ describe("meta global config writes racing an external save", () => {
       expect(await readFileText()).toBe(
         verb === "set"
           ? external.replace("httpPort: 8081", "httpPort: 8080")
-          : "name: global\nruntime: 4\nrouter: {}\nx-external: preserved\n",
+          : "name: global\nrouter: {}\nx-external: preserved\n",
       );
     },
   );
@@ -280,7 +280,7 @@ describe("meta global config writes racing an external save", () => {
 
 describe("meta global config dry runs", () => {
   test("a dry-run set doesn't wait for another global change", async () => {
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     const held = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const owner = run(
@@ -301,7 +301,7 @@ describe("meta global config dry runs", () => {
       release.resolve();
       await owner;
     }
-    expect(await readFileText()).toBe("name: global\nruntime: 4\n");
+    expect(await readFileText()).toBe("name: global\n");
   });
 });
 
@@ -311,7 +311,7 @@ describe("meta global config edit via injected editor seam", () => {
     async ({ content }) => ({ kind: "edited", content: transform(content) });
 
   test("saves an edited valid Landofile", async () => {
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     const result = await run(
       globalConfigEdit(
         {
@@ -349,8 +349,8 @@ describe("meta global config edit via injected editor seam", () => {
     );
 
   test("merges a buffer with a separate update made while the editor is open", async () => {
-    await seed("# global overrides\nname: global\nruntime: 4\n");
-    const current = "# global overrides\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+    await seed("# global overrides\nname: global\n");
+    const current = "# global overrides\nname: global\nrouter:\n  httpPort: 8081\n";
     const result = await run(
       editDuringUpdate(current, (content) => content.replace("# global overrides", "# edited")),
     );
@@ -360,9 +360,9 @@ describe("meta global config edit via injected editor seam", () => {
   });
 
   test("keeps an overlapping buffer in a recovery file and leaves the concurrent update", async () => {
-    await seed("name: global\nruntime: 4\n");
-    const current = "name: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
-    const buffer = "name: global\nruntime: 4\nrouter:\n  httpPort: 8080\n";
+    await seed("name: global\n");
+    const current = "name: global\nrouter:\n  httpPort: 8081\n";
+    const buffer = "name: global\nrouter:\n  httpPort: 8080\n";
     const result = await run(editDuringUpdate(current, () => buffer).pipe(Effect.result));
     const kept = await recoveredBuffers();
     expect(kept).toEqual([{ name: expect.stringMatching(/-lando\.yml$/u), mode: 0o600, content: buffer }]);
@@ -381,8 +381,8 @@ describe("meta global config edit via injected editor seam", () => {
   });
 
   test("a dry run reports the merge and writes nothing", async () => {
-    await seed("# global overrides\nname: global\nruntime: 4\n");
-    const current = "# global overrides\nname: global\nruntime: 4\nrouter:\n  httpPort: 8081\n";
+    await seed("# global overrides\nname: global\n");
+    const current = "# global overrides\nname: global\nrouter:\n  httpPort: 8081\n";
     const result = await run(
       editDuringUpdate(current, (content) => content.replace("# global overrides", "# edited"), true),
     );
@@ -392,7 +392,7 @@ describe("meta global config edit via injected editor seam", () => {
   });
 
   test("invokes the editor runner with the user Landofile's parent directory as cwd", async () => {
-    await seed("name: global\nruntime: 4\n");
+    await seed("name: global\n");
     let capturedCwd = "";
     await run(
       globalConfigEdit(

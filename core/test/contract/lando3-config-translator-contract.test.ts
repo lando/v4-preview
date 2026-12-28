@@ -17,6 +17,7 @@ import {
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
 import { type ConfigTranslatorContractHarness, runConfigTranslatorContractSuite } from "@lando/sdk/test";
 import { Effect, Schema } from "effect";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 
 const digest = (text: string): string =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -35,7 +36,7 @@ const NAME_ONLY = "name: Contract App\n";
 
 const LANDO3_APP = ["name: legacy-app", "recipe: drupal10", "config:", "  php: '8.3'", ""].join("\n");
 
-const LANDO4_APP = ["runtime: 4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
+const LANDO4_APP = ["lando: ^4", "name: modern-app", "services:", "  web:", "    type: 'php:8.4'", ""].join(
   "\n",
 );
 
@@ -151,7 +152,7 @@ test.each(["drupal", "wordpress", "lamp", "lemp", "laravel", "symfony", "backdro
   "converts %s with the shipped PHP default",
   async (recipe) => {
     const result = await convertRecipe(recipe);
-    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", "8.4");
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.php", DEFAULT_PHP_VERSION);
   },
 );
 
@@ -165,6 +166,23 @@ test.each([
   const result = await convertRecipe(recipe, `config: {database: "${database}"}\n`);
   expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.database", database);
 });
+
+test.each([
+  ["laravel", "redis", true, 0],
+  ["symfony", "redis:6", true, 1],
+  ["laravel", "none", false, 0],
+  ["symfony", "false", false, 0],
+  ["laravel", "memcached:1.5.12", false, 1],
+] as const)(
+  "converts %p cache %p to redis %p with %p dropped settings",
+  async (recipe, cache, redis, dropped) => {
+    const result = await convertRecipe(recipe, `config: {cache: "${cache}"}\n`);
+    expect(result.outputs[0]?.fragment).toHaveProperty("recipe.options.redis", redis);
+    expect(result.diagnostics.filter(({ keyPath }) => keyPath?.join(".") === "config.cache")).toHaveLength(
+      dropped,
+    );
+  },
+);
 
 for (const recipe of ["wordpress", "lemp"]) {
   test.each(["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"])(
@@ -351,7 +369,7 @@ test.each([
       layerId: "canonical",
       fragment: {
         name: "legacy-app",
-        runtime: 4,
+        lando: "^4",
         variants: ports.map((port, index) => ({
           when: `{{ eq(env.LEGACY_DB, "${index}") }}`,
           config: { services: { legacy: { type: "mariadb", port } } },
@@ -555,8 +573,8 @@ test("keeps an established non-recipe service and its HTTP endpoint when adding 
     ],
   );
   const local = result.outputs[0]?.fragment;
-  expect(local).toHaveProperty("services.docs", { environment: { MODE: "dev" } });
-  expect(local).toHaveProperty("proxy.docs", [{ hostname: "docs.lndo.site", scheme: "both" }]);
+  expect(local).toHaveProperty("services.docs.environment", { MODE: "dev" });
+  expect(local).toHaveProperty("services.docs.routes", [{ hostname: "docs.lndo.site", scheme: "both" }]);
 });
 
 test.each([
@@ -739,7 +757,21 @@ test("warns once about a different producer digest without erasing established t
   ]);
   expect(result.outputs[0]?.fragment).toEqual({ recipe: { options: { php: "8.4" } } });
   expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
-    expect.objectContaining({ sourceId: "app:.lando.local.yml", span: expect.any(Object) }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config"],
+      span: expect.any(Object),
+    }),
+    expect.objectContaining({
+      sourceId: "app:.lando.local.yml",
+      keyPath: ["config", "php"],
+      span: expect.objectContaining({ start: expect.objectContaining({ line: 1, column: 10 }) }),
+      compatibility: expect.objectContaining({
+        service: "appserver",
+        phpVersion: "8.4",
+        missing: expect.arrayContaining(["soap"]),
+      }),
+    }),
   ]);
 });
 
@@ -801,7 +833,8 @@ test.each(["wordpress", "lemp"])(
 test.each(["wordpress", "lemp"])(
   "turns a pinned Composer off when a later layer asks for it in %s",
   async (recipe) => {
-    const { outputs } = await convertRecipe(recipe, 'config: {composer_version: "2.7.7"}\n');
+    const { outputs } = await convertRecipe(recipe, 'config: {php: "8.4", composer_version: "2.7.7"}\n');
+    expect(outputs[0]?.fragment).toHaveProperty("services.appserver.composer.version", "2.7.7");
     const result = await convertOverlay("config: {composer_version: false}\n", [
       { layerId: "canonical", fragment: outputs[0]?.fragment },
     ]);
@@ -970,7 +1003,7 @@ describe("ConfigTranslator contract — bundled lando3", () => {
           redacted += 1;
           return text;
         },
-        redactPrefix: (text: string) => text,
+        redactPrefix: (text: string) => ({ text, open: undefined }),
         redactValue: (value: unknown) => value,
       },
     });

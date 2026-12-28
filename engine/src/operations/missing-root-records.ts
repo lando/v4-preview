@@ -223,7 +223,7 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
   return { workers, failures, unattributable };
 });
 
-const enumerateDataIdentities = Effect.fnUntraced(function* () {
+export const enumerateDataIdentities = Effect.fnUntraced(function* () {
   const store = yield* Effect.serviceOption(StateStore);
   const identities: DataIdentityRootRecord[] = [];
   const failures: UnreadableRootRecord[] = [];
@@ -302,11 +302,11 @@ export const enumerateCommandCaches = Effect.fnUntraced(function* (only?: Absolu
   const caches: CommandCacheRootRecord[] = [];
   for (const { entry, payload } of payloads) {
     if (payload === null) continue;
-    const root = dirname(payload.sourceFile);
+    const root = AbsolutePath.make(dirname(payload.sourceFile));
     if (!isAbsolute(root) || !entry.endsWith(`-${appRootFingerprint(root)}`)) continue;
     if (!(yield* claimableRoot(root))) continue;
     caches.push({
-      root: AbsolutePath.make(root),
+      root,
       appId: AppId.make(normalizeAppSlug(payload.appName, root)),
     });
   }

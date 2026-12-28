@@ -7,7 +7,7 @@ import {
   type ServiceTypeCollisionError,
   ServiceTypeError,
 } from "@lando/sdk/errors";
-import { type ValidationIssue, validationIssue } from "@lando/sdk/schema";
+import { ConfigLintRule, type ValidationIssue, validationIssue } from "@lando/sdk/schema";
 import type { ServiceTypeProjectFileInput } from "@lando/sdk/services";
 import { endpointDeclarationValidationError } from "../services/endpoint-declaration.ts";
 
@@ -76,7 +76,7 @@ export const servicePlanError = ({ appRoot, serviceName, cause, projectFiles }: 
           const attributed = attributeProjectFileIssue(appRoot, issue, projectFiles);
           return {
             ...attributed,
-            rule: attributed.rule ?? "landofile.service",
+            rule: attributed.rule ?? ConfigLintRule.LandofileService,
             path: ["services", serviceName, ...attributed.path],
             suggestion: attributed.suggestion ?? cause.remediation,
           };
@@ -88,7 +88,7 @@ export const servicePlanError = ({ appRoot, serviceName, cause, projectFiles }: 
               cause instanceof Error ? cause.message : `Invalid service ${serviceName}.`,
               remediation,
             ),
-            rule: "landofile.service",
+            rule: ConfigLintRule.LandofileService,
           },
         ];
   return new LandofileValidationError({

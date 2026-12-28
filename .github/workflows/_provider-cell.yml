@@ -1,0 +1,106 @@
+name: provider-cell
+
+on:
+  workflow_call:
+    inputs:
+      cell:
+        description: Cell id from scripts/provider-matrix-plan.ts
+        required: true
+        type: string
+      runs-on:
+        description: Label of the runner that takes the cell
+        required: true
+        type: string
+      starts-app:
+        description: Set up Lando on the runner's Docker engine and start an app with the compiled CLI
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-ci
+        with:
+          isolate-roots: 'true'
+          codegen: 'true'
+          container-helper: 'true'
+          compile-target: ${{ inputs.starts-app && (runner.arch == 'ARM64' && 'bun-darwin-arm64' || 'bun-darwin-x64') || '' }}
+          compile-outfile: dist/lando
+
+      - name: Start Docker in a Lima VM
+        if: ${{ inputs.cell == 'lima-macos' && runner.environment == 'github-hosted' }}
+        env:
+          LIMA_VERSION: 2.3.2
+          LIMA_SHA256: ee8fdd7001c04ae27056b212cef451a5453fa9533858a2d74773dc8a179f9f6f
+          DOCKER_VERSION: 29.10.2
+          DOCKER_SHA256: 9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o lima.tar.gz "https://github.com/lima-vm/lima/releases/download/v$LIMA_VERSION/lima-$LIMA_VERSION-Darwin-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o docker.tgz "https://download.docker.com/mac/static/stable/x86_64/docker-$DOCKER_VERSION.tgz"
+          printf '%s  %s\n' "$LIMA_SHA256" lima.tar.gz "$DOCKER_SHA256" docker.tgz | shasum -a 256 -c
+          mkdir lima && tar -xzf lima.tar.gz -C lima && tar -xzf docker.tgz
+          echo "$RUNNER_TEMP/lima/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/docker" >> "$GITHUB_PATH"
+          lima/bin/limactl start --name=docker --vm-type=vz --tty=false --timeout=15m --cpus=3 --memory=6 --mount-writable template:docker-rootful
+          echo "DOCKER_HOST=unix://$HOME/.lima/docker/sock/docker.sock" >> "$GITHUB_ENV"
+
+      # The Windows runner has WSL2 but no Podman, so it takes the one Lando ships.
+      - name: Install Podman on Windows
+        if: ${{ endsWith(inputs.cell, '-machine-windows') && runner.environment == 'github-hosted' }}
+        run: |
+          read -r URL SHA256 < <(jq -r '.bundles["win32-x64"] | "\(.url) \(.sha256)"' plugins/provider-lando/runtime-bundle-versions.json | tr -d '\r')
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o podman.zip "$URL"
+          printf '%s  podman.zip\n' "$SHA256" | sha256sum -c
+          mkdir podman
+          /c/Windows/System32/tar.exe -xf podman.zip -C podman
+          echo "LANDO_TEST_PODMAN_COMMAND=$(cygpath -m "$RUNNER_TEMP/podman/bin/podman.exe")" >> "$GITHUB_ENV"
+
+      - name: Set up Lando with Docker
+        if: ${{ inputs.starts-app }}
+        run: dist/lando setup --yes --no-interactive --provider=docker --skip-install-ca --skip-shell-integration
+
+      # Traefik reloads routes on file events. Docker Desktop and OrbStack forward them from macOS; Lima does not.
+      # Remove this step with #4183.
+      - name: Send route file events into the Lima VM
+        if: ${{ inputs.cell == 'lima-macos' && runner.environment == 'github-hosted' }}
+        run: |
+          nohup limactl shell docker sudo sh -c 'while sleep 1; do touch "$1"; done' sh "$LANDO_USER_DATA_ROOT/global/proxy-traefik/dynamic" > /dev/null 2>&1 &
+
+      - name: Run structured provider acceptance cell
+        env:
+          # Lima shares the home directory, where the runner's temp directory is, but not the default TMPDIR.
+          TMPDIR: ${{ inputs.starts-app && runner.temp || '' }}
+          LANDO_TEST_APP_LIFECYCLE: ${{ inputs.starts-app && 'docker' || '' }}
+          LANDO_SCENARIO_E2E_BINARY: ${{ inputs.starts-app && format('{0}/dist/lando', github.workspace) || '' }}
+          LANDO_TEST_PROVIDER_LANDO_MACHINE_LIFECYCLE: '1'
+          LANDO_TEST_PROVIDER_PODMAN_MACHINE_LIFECYCLE: '1'
+          LANDO_TEST_PODMAN_COMMAND: ${{ env.LANDO_TEST_PODMAN_COMMAND || vars.LANDO_TEST_PODMAN_COMMAND }}
+          LANDO_TEST_PODMAN_DESKTOP_SOCKET: ${{ vars.LANDO_TEST_PODMAN_DESKTOP_SOCKET }}
+        run: bun run scripts/provider-matrix-acceptance.ts --cell '${{ inputs.cell }}' --report-dir provider-matrix-reports
+
+      - name: Upload provider matrix cell report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provider-matrix-report-${{ inputs.cell }}
+          path: provider-matrix-reports/${{ inputs.cell }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove Lando from the runner
+        if: ${{ always() && inputs.starts-app }}
+        run: dist/lando uninstall --yes --purge

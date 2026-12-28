@@ -24,7 +24,7 @@ const provide = (trusted: boolean) =>
   );
 
 describe("local CA trust", () => {
-  test("isLocalProbeHost accepts loopback and the proxy domain only", () => {
+  test("isLocalProbeHost accepts loopback and the router domain only", () => {
     expect(isLocalProbeHost("web.app.lndo.site", "lndo.site")).toBe(true);
     expect(isLocalProbeHost("127.0.0.1", "lndo.site")).toBe(true);
     expect(isLocalProbeHost("example.com", "lndo.site")).toBe(false);

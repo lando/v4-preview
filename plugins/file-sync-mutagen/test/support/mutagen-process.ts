@@ -76,6 +76,7 @@ export const fake = (
     }>;
     onCreateAttempt?: (attempt: number) => Effect.Effect<void>;
     transientScanningLists?: number;
+    failReconnect?: boolean;
     flushGate?: {
       readonly identifier: string;
       readonly entered: () => void;
@@ -196,6 +197,15 @@ export const fake = (
                 stderr: "",
               };
             }
+            const disconnected = sessions.some(
+              (entry) => entry.identifier === args[2] && !(entry.beta as { connected?: boolean }).connected,
+            );
+            if (args[1] === "flush" && disconnected)
+              return {
+                exitCode: 1,
+                stdout: "",
+                stderr: "unable to flush session: session is not currently able to synchronize",
+              };
             if (args[1] === "flush" && options.unhealthy)
               sessions = sessions.map((entry) => ({
                 ...entry,
@@ -225,7 +235,18 @@ export const fake = (
                 return { exitCode: 1, stdout: "", stderr: options.pauseFailureStderr ?? "pause interrupted" };
               }
             }
-            if (args[1] === "resume") sessions = sessions.map((entry) => ({ ...entry, paused: false }));
+            if (args[1] === "resume") {
+              if (disconnected && options.failReconnect)
+                return { exitCode: 1, stdout: "", stderr: "unable to connect to beta" };
+              sessions = sessions.map((entry) => ({ ...entry, paused: false }));
+              if (disconnected)
+                sessions = sessions.map((entry) => ({
+                  ...entry,
+                  status: "watching",
+                  alpha: { ...(entry.alpha as object), connected: true },
+                  beta: { ...(entry.beta as object), connected: true },
+                }));
+            }
             if (args[1] === "terminate") {
               if (options.failTerminate || failTerminateOnce) {
                 failTerminateOnce = false;

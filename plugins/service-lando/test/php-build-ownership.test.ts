@@ -99,6 +99,7 @@ describe("PHP replacement build ownership", () => {
       const plan = await compose(service);
       const resolution = await Effect.runPromise(
         php83ServiceType.resolve({
+          appName: "myapp",
           name: "web",
           service,
           appRoot: "/srv/apps/php-ownership",

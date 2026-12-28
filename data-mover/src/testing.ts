@@ -66,6 +66,7 @@ export const makeTestDataMover = (
       }),
     snapshot: (store) => Effect.succeed({ id: `test-${store.store}`, store, ownerKey: owner.ownerKey }),
     restore: () => Effect.void,
+    upgradeVolume: () => Effect.void,
     listSnapshots: () => Effect.succeed([]),
     resolveSnapshot: (reference, _scope) =>
       Effect.fail(

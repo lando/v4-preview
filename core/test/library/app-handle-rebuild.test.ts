@@ -35,7 +35,6 @@ test("App.rebuild delegates to the rebuild lifecycle and runs pre/post rebuild e
   await Bun.write(
     join(root, ".lando.yml"),
     `name: embedded-rebuild
-runtime: 4
 provider: ${TestRuntimeProvider.id}
 primary: cache
 services:
@@ -88,7 +87,6 @@ test("App.rebuild executes built-in command events from a fresh embedded runtime
   await Bun.write(
     join(root, ".lando.yml"),
     `name: embedded-command-events
-runtime: 4
 provider: ${TestRuntimeProvider.id}
 primary: cache
 services:
@@ -96,11 +94,11 @@ services:
     type: redis
 events:
   pre-rebuild:
-    - command: app:config
+    - lando: app:config
       silent: true
-    - command: apps:list
+    - lando: apps:list
       silent: true
-    - command: meta:version
+    - lando: meta:version
       silent: true
 `,
   );
@@ -145,7 +143,6 @@ test("App.start runs initialization events through the captured runtime", async 
   await Bun.write(
     join(root, ".lando.yml"),
     `name: embedded-start
-runtime: 4
 provider: ${TestRuntimeProvider.id}
 primary: cache
 services:

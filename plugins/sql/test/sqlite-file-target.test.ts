@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
 import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
@@ -13,6 +12,7 @@ import {
 import { AbsolutePath, AppId, type AppPlan } from "@lando/sdk/schema";
 import type { EphemeralRunSpec } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Option } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { dbInputFromCommand } from "../src/command-input.ts";
 import { executeDbCommand } from "../src/run.ts";
 import { isSqliteDatabaseHeader } from "../src/sqlite-header.ts";
@@ -246,7 +246,7 @@ describe("sqlite helper user and scratch", () => {
   });
 
   test("rejects VACUUM INTO output that is not a SQLite database", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "lando-sqlite-vacuum-"));
+    const dir = makeProcessTestDir("lando-sqlite-vacuum-");
     const missingHeader = join(dir, "empty.sqlite");
     writeFileSync(missingHeader, "not a database");
     const exit = await Effect.runPromiseExit(
@@ -269,9 +269,9 @@ describe("sqlite helper user and scratch", () => {
   });
 
   test("always passes a numeric user and isolates scratch under owner snapshots", async () => {
-    const bind = mkdtempSync(join(tmpdir(), "lando-sqlite-app-"));
+    const bind = makeProcessTestDir("lando-sqlite-app-");
     mkdirSync(join(bind, "data"));
-    const dataRoot = mkdtempSync(join(tmpdir(), "lando-sqlite-data-"));
+    const dataRoot = makeProcessTestDir("lando-sqlite-data-");
     const ownerKey = "owner-key";
     const applied = {
       id: "app",
@@ -320,9 +320,9 @@ describe("sqlite helper user and scratch", () => {
   });
 
   test("uses unique scratch file names and removes the per-op directory after the helper body", async () => {
-    const bind = mkdtempSync(join(tmpdir(), "lando-sqlite-app-"));
+    const bind = makeProcessTestDir("lando-sqlite-app-");
     mkdirSync(join(bind, "data"));
-    const dataRoot = mkdtempSync(join(tmpdir(), "lando-sqlite-data-"));
+    const dataRoot = makeProcessTestDir("lando-sqlite-data-");
     const applied = {
       id: "app",
       root: AbsolutePath.make(bind),

@@ -121,7 +121,6 @@ export const databaseTransferFixture = async (
 export const mssqlTransferLandofile = (fixture: DatabaseTransferFixture, version: "2019" | "2022") =>
   [
     `name: ${fixture.name}`,
-    "runtime: 4",
     "provider: lando",
     "router:",
     "  enabled: false",

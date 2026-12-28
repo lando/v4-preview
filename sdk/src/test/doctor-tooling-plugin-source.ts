@@ -560,7 +560,7 @@ export interface PluginSourceContractHarness<Spec> {
   /** A spec that escapes the managed store (via `..`/symlink) and must fail. */
   readonly escapingSpec: Spec;
   /**
-   * Optional: a probe proving resolution honored `network.proxy`/`network.ca`.
+   * Optional: a probe proving resolution honored `outboundProxy`/`tls.ca`.
    * Returns the network trust values observed during a resolve.
    */
   readonly networkTrustProbe?: {
@@ -642,7 +642,7 @@ export const runPluginSourceContractSuite = Effect.fnUntraced(function* <Spec>(
     }
   }
 
-  // --- optional: resolution honored network.proxy/network.ca ---
+  // --- optional: resolution honored outboundProxy/tls.ca ---
   if (harness.networkTrustProbe) {
     const probe = harness.networkTrustProbe;
     yield* probe.resolve.pipe(
@@ -651,7 +651,7 @@ export const runPluginSourceContractSuite = Effect.fnUntraced(function* <Spec>(
     const observed = yield* probe.observed;
     yield* requirePluginSourceContract(
       observed.proxy === probe.expected.proxy && observed.ca === probe.expected.ca,
-      `${label}: resolution honored network.proxy/network.ca`,
+      `${label}: resolution honored outboundProxy/tls.ca`,
       { observed, expected: probe.expected },
     );
   }

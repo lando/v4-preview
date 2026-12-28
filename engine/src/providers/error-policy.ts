@@ -1,7 +1,7 @@
 import { redactProviderCause } from "@lando/redaction/provider-error";
 import { mapStreamCause } from "@lando/sdk/command-result";
 import type { Redactor } from "@lando/sdk/secrets";
-import type { RuntimeProviderShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { RuntimeProviderShape, VolumeImportSpec } from "@lando/sdk/services";
 import { Effect, type Stream } from "effect";
 import type { ProviderErrorMember } from "./output-policy.ts";
 
@@ -32,6 +32,7 @@ export const withProviderErrorRedaction = (
     prepareFileSyncTargets,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
+    previewApply,
     reconcileAppNetworks,
     resume,
     suspend,
@@ -93,6 +94,7 @@ export const withProviderErrorRedaction = (
       : { openAgentSocketBridge: (input) => effect(openAgentSocketBridge.call(runtime, input)) }),
     buildArtifact: (spec) => effect(runtime.buildArtifact(spec)),
     pullArtifact: (spec) => effect(runtime.pullArtifact(spec)),
+    findArtifact: (spec) => effect(runtime.findArtifact(spec)),
     removeArtifact: (ref) => effect(runtime.removeArtifact(ref)),
     listArtifacts: (selector) => effect(runtime.listArtifacts(selector)),
     ...(inspectAppliedFileSync === undefined
@@ -107,6 +109,9 @@ export const withProviderErrorRedaction = (
     ...(disposeFileSyncTargets === undefined
       ? {}
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),
+    ...(previewApply === undefined
+      ? {}
+      : { previewApply: (plan, options) => effect(previewApply.call(runtime, plan, options)) }),
     apply: (plan, options) => effect(runtime.apply(plan, options)),
     restart: (target) => effect(runtime.restart(target)),
     ...(reconcileAppNetworks === undefined
@@ -127,7 +132,7 @@ export const withProviderErrorRedaction = (
     ...(quiesceForFileSync === undefined
       ? {}
       : { quiesceForFileSync: (target) => effect(quiesceForFileSync.call(runtime, target)) }),
-    readAppEnvironment: (target, names) => effect(runtime.readAppEnvironment(target, names)),
+    readContainerSecrets: (target, request) => effect(runtime.readContainerSecrets(target, request)),
     exec: (target, command) => effect(runtime.exec(target, command)),
     execStream: (target, command) => stream(runtime.execStream(target, command)),
     ...(runEphemeralService === undefined
@@ -138,7 +143,7 @@ export const withProviderErrorRedaction = (
         }),
     run: (spec) => effect(runtime.run(spec)),
     runStream: (spec) => stream(runtime.runStream(spec)),
-    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) => effect(runtime.importVolume(spec)),
+    importVolume: <E, R>(spec: VolumeImportSpec<E, R>) => effect(runtime.importVolume(spec)),
     logs: (target, options) => stream(runtime.logs(target, options)),
     inspect: (target) => effect(runtime.inspect(target)),
     list: (filter) => effect(runtime.list(filter)),

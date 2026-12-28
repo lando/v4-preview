@@ -137,7 +137,7 @@ test.each([
         (routeFailure ? [route, foreignRoute] : [foreignRoute]).toSorted(),
       );
       for (const directory of directories)
-        await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(await Bun.file(join(foreign, "credentials")).text()).toBe("preserved");
       expect(
         harness.events

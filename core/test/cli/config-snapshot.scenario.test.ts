@@ -139,11 +139,11 @@ test("repair commands remain available under invalid config and notification pro
 }, 30_000);
 
 test("source info prints a config typo warning once", async () => {
-  const temp = await fixture("defaultProvidreId: docker\n");
+  const temp = await fixture("defaultProvidre: docker\n");
   try {
     const result = await temp.run(["info"]);
     expect(result.code).toBe(0);
-    expect(result.stderr.match(/defaultProvidreId/g)).toHaveLength(1);
+    expect(result.stderr.match(/defaultProvidre/g)).toHaveLength(1);
   } finally {
     await temp.close();
   }
@@ -172,7 +172,7 @@ test("invalid presentation config cannot block doctor or config repair", async (
   // Given invalid presentation overrides and an independently invalid port.
   const temp = await fixture("router:\n  httpPort: 99999\n");
   const env = {
-    LANDO_CONFIG__RENDERER: "invalid",
+    LANDO_CONFIG__DEFAULT_RENDERER: "invalid",
     LANDO_CONFIG__LOG_LEVEL: "invalid",
     LANDO_CONFIG__COLOR: "invalid",
     LANDO_DOCTOR_SECTION_BUDGET_MS: "1000",
@@ -190,7 +190,7 @@ test("invalid presentation config cannot block doctor or config repair", async (
     );
     expect(
       globalConfig?.details?.issues?.map((issue: { readonly path: readonly string[] }) => issue.path),
-    ).toEqual(expect.arrayContaining([["renderer"], ["logLevel"], ["color"], ["router", "httpPort"]]));
+    ).toEqual(expect.arrayContaining([["defaultRenderer"], ["logLevel"], ["color"], ["router", "httpPort"]]));
     expect(
       report.checks.some((check: { readonly section: string }) => check.section === "filesystem-watch"),
     ).toBe(true);
@@ -216,11 +216,11 @@ test.each(["text", "json"] as const)(
   "config get and doctor deliver a config warning once in %s",
   async (format) => {
     // Given an unknown global config key and bounded doctor probes.
-    const temp = await fixture("defaultProvidreId: docker\n");
+    const temp = await fixture("defaultProvidre: docker\n");
     try {
       // When reading config and running safe-mode doctor.
       const results = await Promise.all(
-        [["config", "get", "defaultProviderId"], ["doctor"]].map((args) =>
+        [["config", "get", "defaultProvider"], ["doctor"]].map((args) =>
           temp.run([...args, ...(format === "json" ? ["--format=json"] : [])], {
             LANDO_DOCTOR_SECTION_BUDGET_MS: "1000",
           }),
@@ -228,15 +228,15 @@ test.each(["text", "json"] as const)(
       );
       // Then each command renders or envelopes the same warning exactly once.
       for (const result of results) {
-        if (format === "text") expect(result.stderr.match(/defaultProvidreId/g)).toHaveLength(1);
+        if (format === "text") expect(result.stderr.match(/defaultProvidre/g)).toHaveLength(1);
         else
           expect(JSON.parse(result.stdout).warnings).toEqual([
             {
               code: "LANDO_CONFIG_UNKNOWN_KEY",
-              message: 'Unknown config.yml key "defaultProvidreId".',
-              remediation: 'Did you mean "defaultProviderId"?',
+              message: 'Unknown config.yml key "defaultProvidre".',
+              remediation: 'Did you mean "defaultProvider"?',
               context: {
-                path: "defaultProvidreId",
+                path: "defaultProvidre",
                 file: join(temp.root, "config.yml"),
               },
             },
@@ -278,7 +278,7 @@ test.each(["text", "json"] as const)(
   async (format) => {
     // Given three independent problems in the file being repaired.
     const temp = await fixture(
-      "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidreId: docker\ntracing:\n  otlp:\n    headers: scalar\n",
+      "# my comment\nrouter:\n  httpPort: 99999\ndefaultProvidre: docker\ntracing:\n  otlp:\n    headers: scalar\n",
     );
     try {
       // When unsetting only one invalid key.
@@ -287,7 +287,7 @@ test.each(["text", "json"] as const)(
       expect(result.code).toBe(0);
       if (format === "text") {
         expect(result.stderr.match(/Pre-existing issues remain/g)).toHaveLength(1);
-        expect(result.stderr.match(/defaultProvidreId:/g)).toHaveLength(1);
+        expect(result.stderr.match(/defaultProvidre:/g)).toHaveLength(1);
         expect(result.stderr.match(/tracing\.otlp\.headers:/g)).toHaveLength(1);
         expect(result.stderr).toContain("lando config unset");
       } else {
@@ -297,7 +297,7 @@ test.each(["text", "json"] as const)(
         expect(warnings[0].issues).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              path: ["defaultProvidreId"],
+              path: ["defaultProvidre"],
               suggestion: expect.stringContaining("lando config unset"),
             }),
             expect.objectContaining({ path: ["tracing", "otlp", "headers"] }),

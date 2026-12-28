@@ -54,13 +54,13 @@ describe("nextjs decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       services: {
         web: {
           type: "node:{{ recipe.node }}",
           port: 3000,
           environment: { NEXTAUTH_PROVIDER: "{{ recipe.auth }}" },
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
           depends_on: ["database"],
         },
         database: { type: "{{ recipe.database }}" },
@@ -81,7 +81,7 @@ describe("nextjs decomposition", () => {
       },
     });
     expect<unknown>(selectedFragment(result.fragment)).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

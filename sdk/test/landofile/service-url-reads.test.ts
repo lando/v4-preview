@@ -132,9 +132,14 @@ describe("isServiceUrlInvocationPath", () => {
     [["tooling", "demo", "vars", "site", "service"], false],
     [["events", "post-start", 0, "task"], false],
     [["events", "post-start", 0, "flags", "site"], false],
-    [["toolingIncludes", "docs", "vars", "site"], false],
+    [["includes", 0, "vars", "site"], false],
     [["includes", 0, "when"], false],
   ] as const)("%j admits URL reads: %p", (path, admitted) => {
     expect(isServiceUrlInvocationPath(path)).toBe(admitted);
   });
+});
+
+test("classifies route facts below a long parsed pipeline", () => {
+  const ast = parse(`{{ services.web.url ${"| trim ".repeat(60000)} }}`);
+  expect(serviceUrlReads(ast).reads).toEqual([{ kind: "route", service: "web", fact: "url" }]);
 });

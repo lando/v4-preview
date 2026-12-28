@@ -8,6 +8,7 @@ import {
 import {
   AbsolutePath,
   AppId,
+  type AppPlan,
   type EngineIdentity,
   LogSource,
   PortablePath,
@@ -17,8 +18,10 @@ import {
   type ReclaimableStorageItemOutcome,
   type ReclaimableStorageRemoval,
   ServiceName,
+  appIdentityKey,
+  landoSharedCrossAppNetworkName,
 } from "@lando/sdk/schema";
-import type { RuntimeProvider } from "@lando/sdk/services";
+import type { ContainerSecrets, RuntimeProvider } from "@lando/sdk/services";
 import {
   ContractFailure,
   type ContractMatrixCell,
@@ -152,7 +155,7 @@ describe("RuntimeProvider contract", () => {
   test("reads no secrets when the app has no containers", async () => {
     const target = { app: AppId.make("absent-secret-app") };
     const values = await Effect.runPromise(
-      TestRuntimeProvider.readAppEnvironment(target, { appserver: ["VALUE"] }),
+      TestRuntimeProvider.readContainerSecrets(target, { services: ["appserver"] }),
     );
     expect(values).toEqual([]);
   });
@@ -193,6 +196,19 @@ describe("RuntimeProvider contract", () => {
       expect(failure.assertion).toBe("pullArtifact reports the requested digest");
     },
   );
+
+  test.each([
+    ["finds nothing", undefined, "findArtifact finds the image of a container"],
+    [
+      "finds every image",
+      { providerId: TEST_PROVIDER_ID, ref: "node:22-alpine" },
+      "findArtifact reports nothing for an image the runtime does not have",
+    ],
+  ])("rejects a provider whose image lookup %s", async (_label, found, assertion) => {
+    const provider = { ...TestRuntimeProvider, findArtifact: () => Effect.succeed(found) };
+    const failure = await Effect.runPromise(runProviderContract(provider).pipe(Effect.flip));
+    expect(failure.assertion).toBe(assertion);
+  });
 
   test("skips the digest fixture when artifact pull is unsupported", async () => {
     // Given
@@ -252,41 +268,74 @@ describe("RuntimeProvider contract", () => {
     await expect(Effect.runPromise(contract)).resolves.toBeUndefined();
   });
 
-  test("rejects an environment reader that returns no applied values", async () => {
+  test.each([
+    ["finds no container", () => [], "readContainerSecrets reads the requested service's container once"],
+    [
+      "hides that a value came from a secret",
+      (held) => held.map((container) => ({ ...container, secretVariables: [] })),
+      "readContainerSecrets names exactly the variables a secret supplied",
+    ],
+    [
+      "leaves out the environment",
+      (held) => held.map((container) => ({ ...container, environment: {} })),
+      "readContainerSecrets returns the environment the container was created with",
+    ],
+  ] satisfies ReadonlyArray<
+    readonly [string, (held: ReadonlyArray<ContainerSecrets>) => ReadonlyArray<ContainerSecrets>, string]
+  >)("rejects a container secret reader that %s", async (_label, change, assertion) => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: () => Effect.succeed([]),
+      readContainerSecrets: (target, request) =>
+        TestRuntimeProvider.readContainerSecrets(target, request).pipe(Effect.map(change)),
+    } satisfies typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, assertion);
+  });
+
+  test("rejects a container secret reader that needs a service to be requested", async () => {
+    const provider = {
+      ...TestRuntimeProvider,
+      readContainerSecrets: (target, request) =>
+        request.services.length === 0
+          ? Effect.succeed([])
+          : TestRuntimeProvider.readContainerSecrets(target, request),
     } satisfies typeof TestRuntimeProvider;
 
     await expectContractFailure(
       provider,
-      "readAppEnvironment returns exactly one Redacted requested value after apply",
+      "readContainerSecrets reads a container whose labels name a secret, once, when no service is requested",
     );
   });
 
-  test("rejects an environment reader that includes unrequested applied names", async () => {
+  test("rejects an apply preview that differs from what apply does", async () => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: (target) =>
-        TestRuntimeProvider.readAppEnvironment(target, { web: ["REQUESTED", "UNREQUESTED"] }),
+      previewApply: () => Effect.succeed({ [TEST_SERVICE_NAME]: { change: { action: "keep" } } }),
     } satisfies typeof TestRuntimeProvider;
 
-    await expectContractFailure(
-      provider,
-      "readAppEnvironment returns exactly one Redacted requested value after apply",
-    );
+    await expectContractFailure(provider, "previewApply answers create before the first apply");
   });
 
-  test("rejects an environment reader that cannot say what secrets one container carries", async () => {
+  test("rejects an image build that ignores secrets the provider does not support", async () => {
     const provider = {
       ...TestRuntimeProvider,
-      readAppEnvironment: (target, names) =>
-        TestRuntimeProvider.readAppEnvironment({ app: target.app }, names),
+      // Runs the authored steps the way an engine would: a step that needs the secret fails without it.
+      buildArtifact: ({ secrets: _ignored, ...spec }) =>
+        JSON.stringify(spec.plan.services).includes("/run/secrets/")
+          ? Effect.fail(
+              new ProviderUnavailableError({
+                providerId: "test",
+                operation: "buildArtifact",
+                message: "The build step failed.",
+                remediation: "Fix the step.",
+              }),
+            )
+          : TestRuntimeProvider.buildArtifact(spec),
     } satisfies typeof TestRuntimeProvider;
 
     await expectContractFailure(
       provider,
-      "readAppEnvironment returns exactly the named container's secret values",
+      "buildArtifact refuses build secrets when buildSecrets is not declared",
     );
   });
 
@@ -518,7 +567,7 @@ describe("RuntimeProvider contract", () => {
   });
 
   test("fails with ContractFailure when a ProviderCapabilities field is missing", async () => {
-    const { copyMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
+    const { bindMounts: _omitted, ...partialCapabilities } = TestRuntimeProvider.capabilities;
     const incompleteProvider = {
       ...TestRuntimeProvider,
       capabilities: partialCapabilities,
@@ -563,6 +612,112 @@ describe("RuntimeProvider contract", () => {
     } as unknown as typeof TestRuntimeProvider;
 
     await expectContractFailure(provider, "list returns an array of service runtime snapshots");
+  });
+
+  test("fails when cleanup leaves a volume behind", async () => {
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      bringDown: (target, options) =>
+        TestRuntimeProvider.bringDown(
+          target,
+          target.plan === undefined || options.containers === "stop"
+            ? options
+            : { ...options, volumes: false },
+        ),
+    };
+
+    await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
+  });
+
+  test("fails when cleanup leaves the startup DNS container behind", async () => {
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      bringDown: (target, options) =>
+        TestRuntimeProvider.bringDown(
+          target,
+          target.app.startsWith("sdk-dns-") ? { containers: "stop" } : options,
+        ),
+    };
+
+    await expectContractFailure(provider, "contract cleanup leaves no container or volume behind");
+  });
+
+  test("never lists volumes for a provider without persistent storage", async () => {
+    let listed = 0;
+    const provider: typeof TestRuntimeProvider = {
+      ...TestRuntimeProvider,
+      capabilities: { ...TestRuntimeProvider.capabilities, persistentStorage: false },
+      listVolumes: () =>
+        Effect.suspend(() => {
+          listed += 1;
+          return Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "test",
+              operation: "listVolumes",
+              message: "This provider has no volumes.",
+              remediation: "Choose a provider with persistent storage.",
+            }),
+          );
+        }),
+    };
+
+    await Effect.runPromise(runProviderContract(provider));
+    expect(listed).toBe(0);
+  });
+
+  test("removes the fixture and its volume when an assertion fails", async () => {
+    const applied: AppPlan[] = [];
+    const provider = {
+      ...TestRuntimeProvider,
+      apply: (plan: AppPlan, options: Parameters<typeof TestRuntimeProvider.apply>[1]) => {
+        applied.push(plan);
+        return TestRuntimeProvider.apply(plan, options);
+      },
+      exec: () => Effect.succeed({ exitCode: "not-a-number", stdout: "", stderr: "" }),
+    } as unknown as typeof TestRuntimeProvider;
+
+    await expectContractFailure(provider, "exec result includes a numeric exitCode");
+    const app = applied[0]?.id;
+    if (app === undefined) throw new Error("expected the contract to apply its fixture");
+    expect(applied[0]?.stores).toHaveLength(1);
+    expect(await Effect.runPromise(TestRuntimeProvider.list({ app }))).toEqual([]);
+    expect(await Effect.runPromise(TestRuntimeProvider.listVolumes({ app }))).toEqual([]);
+  });
+
+  test("labels every fixture with the caller's identity, but with an app id and data of its own", async () => {
+    const appRoot = AbsolutePath.make("/tmp/contract-caller-app");
+    const identity = {
+      appRoot,
+      ownerKey: appIdentityKey("owner", appRoot),
+      dataRoot: AbsolutePath.make("/tmp/contract-caller-data"),
+    };
+    const run = async () => {
+      const applied: AppPlan[] = [];
+      const provider: typeof TestRuntimeProvider = {
+        ...TestRuntimeProvider,
+        apply: (plan, options) =>
+          Effect.suspend(() => {
+            applied.push(plan);
+            return TestRuntimeProvider.apply(plan, options);
+          }),
+      };
+      await Effect.runPromise(
+        runProviderContract(provider, undefined, { identity: { ...identity, dataName: "existing-data" } }),
+      );
+      return applied;
+    };
+    const first = await run();
+    const second = await run();
+
+    expect(first.length).toBeGreaterThan(0);
+    for (const plan of [...first, ...second]) {
+      expect(plan.identity).toEqual(identity);
+      expect(plan.networking?.sharedNetworkMembership?.name).toBe(
+        landoSharedCrossAppNetworkName(identity.dataRoot),
+      );
+    }
+    const firstIds = new Set(first.map((plan) => plan.id));
+    expect(second.some((plan) => firstIds.has(plan.id))).toBe(false);
   });
 
   test("fails with ContractFailure when runStream is missing", async () => {

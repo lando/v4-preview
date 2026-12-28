@@ -20,12 +20,8 @@ describe("provider machine lifecycle acceptance", () => {
   test("declares advisory managed and system lifecycle cells for macOS and Windows", () => {
     const cells = machineCellIds.map(buildProviderAcceptancePlan);
 
-    expect(cells.map((cell) => cell.runsOn)).toEqual([
-      "macos-15",
-      "windows-2022",
-      "macos-15",
-      "windows-2022",
-    ]);
+    expect(cells.map((cell) => cell.runsOn)).toEqual([undefined, "windows-2025", undefined, "windows-2025"]);
+    expect(cells.map((cell) => cell.platform)).toEqual(["darwin", "win32", "darwin", "win32"]);
     expect(cells.map((cell) => cell.provider)).toEqual(["lando", "lando", "podman", "podman"]);
     expect(cells.every((cell) => !cell.releaseBlocking)).toBe(true);
     expect(cells.every((cell) => cell.checks.map((check) => check.id).includes("machine-lifecycle"))).toBe(
@@ -44,7 +40,7 @@ describe("provider machine lifecycle acceptance", () => {
     expect(check?.command).toEqual([
       "bun",
       "test",
-      "./plugins/provider-lando/test/compose-knobs-transport.test.ts",
+      "./container-runtime/test/compose-knobs-transport.test.ts",
     ]);
   });
 
@@ -94,7 +90,7 @@ describe("provider machine lifecycle acceptance", () => {
     const report = await runProviderAcceptanceCell({
       cell: buildProviderAcceptancePlan("lando-machine-macos"),
       prerequisites: { available: true },
-      runCommand: () => Promise.resolve({ exitCode: 0, stdout: "lifecycle complete", stderr: "" }),
+      runCommand: () => Promise.resolve({ exitCode: 0, stdout: "lifecycle complete", stderr: " 1 pass\n" }),
     });
 
     expect(report).toMatchObject({
@@ -121,7 +117,10 @@ describe("provider machine lifecycle acceptance", () => {
       checks: [{ id: "machine-lifecycle", outcome: "failed", evidence: { exitCode: 9 } }],
     });
     expect(report.skip).toBeUndefined();
-    expect(evaluateProviderAcceptanceReport(report)).toEqual({ exitCode: 0, reason: "advisory cell" });
+    expect(evaluateProviderAcceptanceReport(report)).toEqual({
+      exitCode: 1,
+      reason: "advisory cell failed",
+    });
   });
 
   test("preserves the release-blocking Linux provider cells", () => {

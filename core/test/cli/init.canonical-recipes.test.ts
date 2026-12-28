@@ -47,7 +47,9 @@ const discoverFrom = async (cwd: string) => {
 interface CanonicalCase {
   readonly recipe: string;
   readonly answers: Record<string, string>;
-  readonly expectedServices: ReadonlyArray<{ readonly name: string; readonly type: string }>;
+  readonly expectedServices: ReadonlyArray<
+    { readonly name: string; readonly type: string } | { readonly name: string; readonly from: string }
+  >;
   readonly expectedTooling?: ReadonlyArray<string>;
 }
 
@@ -79,13 +81,14 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       database: "postgres:16",
       worker: "true",
       scheduler: "true",
+      redis: "true",
     },
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "postgres:16" },
       { name: "cache", type: "redis" },
       { name: "node", type: "node:22" },
-      { name: "worker", type: "php:8.3" },
+      { name: "worker", from: "appserver" },
     ],
     expectedTooling: ["artisan", "create-project"],
   },
@@ -95,7 +98,6 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
     expectedServices: [
       { name: "appserver", type: "php:8.3" },
       { name: "database", type: "postgres:16" },
-      { name: "cache", type: "redis" },
     ],
     expectedTooling: ["console", "create-project"],
   },
@@ -243,7 +245,7 @@ const CANONICAL_CASES: ReadonlyArray<CanonicalCase> = [
       { name: "web", type: "python:3.12" },
       { name: "database", type: "postgres" },
       { name: "cache", type: "redis" },
-      { name: "worker", type: "python:3.12" },
+      { name: "worker", from: "web" },
     ],
     expectedTooling: ["django", "pip"],
   },
@@ -380,10 +382,8 @@ describe("lando init — canonical common-stack recipes", () => {
         const actualServiceNames = Object.keys(services).sort();
         const expectedServiceNames = canonical.expectedServices.map((s) => s.name).sort();
         expect(actualServiceNames).toEqual(expectedServiceNames);
-        for (const expected of canonical.expectedServices) {
-          const service = services[ServiceName.make(expected.name)];
-          expect(service).toBeDefined();
-          expect(service?.type).toBe(expected.type);
+        for (const { name, ...expected } of canonical.expectedServices) {
+          expect(services[ServiceName.make(name)]).toMatchObject(expected);
         }
 
         if (canonical.expectedTooling !== undefined) {

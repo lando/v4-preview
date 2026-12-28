@@ -65,8 +65,8 @@ const runFileSyncSetup = Effect.fnUntraced(function* (engine: FileSyncEngineShap
   const redaction = yield* Effect.serviceOption(RedactionService);
   const redactor =
     redaction._tag === "Some"
-      ? yield* redaction.value.forProfile("secrets", { sourceEnv: process.env })
-      : createStandaloneRedactor("secrets", { sourceEnv: process.env });
+      ? yield* redaction.value.forProfile("secrets", { hostEnv: process.env })
+      : createStandaloneRedactor("secrets", { hostEnv: process.env });
   const setup = yield* Effect.result(Effect.scoped(engine.setup({ force: false })));
   if (setup._tag === "Failure") {
     yield* tree.detail("setup", "stderr", setupFailureDetail(setup.failure, redactor.redactString));
@@ -204,6 +204,7 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
                       sessionSpec: session,
                       message: `Existing file-sync session for ${session.service}/${session.mountKey} is ${existingSession.status}`,
                       remediation:
+                        existingSession.detail ??
                         "Resolve the unhealthy session before retrying start. Lando has left it untouched.",
                     }),
                   );

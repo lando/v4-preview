@@ -40,7 +40,10 @@ export const checkComposeCoverage = async (
   const topLevelDispositions = options.topLevelDispositions ?? composeTopLevelDispositions;
   const schema: unknown = JSON.parse(await Bun.file(schemaPath).text());
   const servicePaths = collectComposeServiceKeyPaths(schema);
-  const topLevelPaths = collectComposeTopLevelKeyPaths(schema);
+  const topLevelPaths = collectComposeTopLevelKeyPaths(
+    schema,
+    Object.keys(topLevelDispositions).filter((path) => path.includes(".")),
+  );
   const checksum = await verifyComposeVendorChecksum({ pinPath, schemaPath });
   const service = compareComposeCoverage(servicePaths, serviceDispositions);
   const topLevel = compareComposeCoverage(topLevelPaths, topLevelDispositions);

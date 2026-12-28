@@ -10,10 +10,12 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Effect, Exit, Fiber, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { COMMAND_SUPERVISION_EXTENSION_KEY } from "../src/command-supervision.ts";
 import { CREATE_CONFIG_LABEL } from "../src/create-fingerprint.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
+import { makeEngineLiveness, whileEngineAnswers } from "../src/engine-liveness.ts";
 import { HOST_PROXY_TRANSPORT_EXTENSION_KEY, VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { ownedNetworkInspection } from "./network-inspection-fixture.ts";
 import { APPLY_REMEDIATION, bringUp, commonContainerLabels } from "./support/service-creation.ts";
@@ -399,6 +401,121 @@ describe("Podman publish-port recreate", () => {
         .filter((call) => call.path.endsWith("/stop") || call.method === "DELETE")
         .map((call) => call.path),
     ).toEqual(["/containers/observed-owned-id/stop", "/containers/observed-owned-id?force=true&v=true"]);
+  });
+  test("fails without removing a predecessor whose stop outlasts its grace", async () => {
+    const fake = makeFakeApi({ deleteStatus: 204, existingNativeId: "observed-owned-id" });
+    const methods: string[] = [];
+    const inner = fake.api.request;
+    if (inner === undefined) throw new Error("Missing fake request");
+    const api: PodmanApiClient = {
+      ...fake.api,
+      request: (request) => {
+        if (request.path.includes("observed-owned-id") || request.path.startsWith("/containers/create"))
+          methods.push(`${request.method} ${request.path}`);
+        if (request.method === "POST" && request.path.endsWith("/stop")) return Effect.never;
+        return inner(request).pipe(
+          Effect.map((response) =>
+            request.path === `/containers/${containerName}/json` && response.status === 200
+              ? {
+                  ...response,
+                  body: JSON.stringify({
+                    ...JSON.parse(response.body),
+                    Config: { ...JSON.parse(response.body).Config, StopTimeout: 60 },
+                  }),
+                }
+              : response,
+          ),
+        );
+      },
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.forkChild(
+          bringUp(planWithHostPort(38080), { api, ctx }).pipe(Effect.flip),
+        );
+        yield* TestClock.adjust("89 seconds");
+        const early = child.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        return { early, failure: yield* Fiber.join(child) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result.early).toBeUndefined();
+    expect(result.failure).toMatchObject({ _tag: "ServiceStartError", operation: "bringUp.stop" });
+    expect(result.failure.message).toContain("did not stop within 90 seconds");
+    // One stop, one check that it did not take effect, and neither a removal nor a replacement.
+    expect(methods).toEqual([
+      "POST /containers/observed-owned-id/stop",
+      "GET /containers/observed-owned-id/json",
+    ]);
+  });
+  test("keeps a predecessor that is still stopping when the engine goes silent", async () => {
+    const fake = makeFakeApi({ deleteStatus: 204, existingNativeId: "observed-owned-id" });
+    const inner = fake.api.request;
+    if (inner === undefined) throw new Error("Missing fake request");
+    const liveness = makeEngineLiveness({
+      engine: "Podman",
+      endpoint: "/run/bring-up-recreate/podman.sock",
+      ping: () => new Promise(() => {}),
+    });
+    const changes: string[] = [];
+    const api: PodmanApiClient = {
+      ...fake.api,
+      // Only the stop hangs: the engine is awake again by the time anything else is sent.
+      request: (request) => {
+        if (request.method === "DELETE" || request.path.startsWith("/containers/create"))
+          changes.push(`${request.method} ${request.path}`);
+        return request.method === "POST" && request.path.endsWith("/stop")
+          ? whileEngineAnswers(Effect.never, liveness, ctx, request)
+          : inner(request).pipe(
+              Effect.map((response) =>
+                request.path === `/containers/${containerName}/json` && response.status === 200
+                  ? {
+                      ...response,
+                      body: JSON.stringify({
+                        ...JSON.parse(response.body),
+                        Config: { ...JSON.parse(response.body).Config, StopTimeout: 300 },
+                      }),
+                    }
+                  : response,
+              ),
+            );
+      },
+    };
+
+    const failure = await Effect.runPromise(
+      Effect.gen(function* () {
+        const child = yield* Effect.forkChild(
+          bringUp(planWithHostPort(38080), { api, ctx }).pipe(Effect.flip),
+        );
+        yield* TestClock.adjust("60 seconds");
+        return yield* Fiber.join(child);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", operation: "engine-liveness" });
+    expect(failure.message).toContain("Podman stopped answering");
+    expect(changes).toEqual([]);
+  });
+  test("still replaces a predecessor whose stop the engine rejected", async () => {
+    const fake = makeFakeApi({ deleteStatus: 204, existingNativeId: "observed-owned-id" });
+    const inner = fake.api.request;
+    if (inner === undefined) throw new Error("Missing fake request");
+    const api: PodmanApiClient = {
+      ...fake.api,
+      request: (request) =>
+        request.method === "POST" && request.path.endsWith("/stop")
+          ? Effect.succeed({ status: 500, body: '{"message":"cannot stop"}' })
+          : inner(request),
+    };
+
+    await Effect.runPromise(bringUp(planWithHostPort(38080), { api, ctx }));
+
+    expect(fake.calls.filter((call) => call.method === "DELETE").map((call) => call.path)).toEqual([
+      "/containers/observed-owned-id?force=true&v=true",
+    ]);
+    expect(createCalls(fake.calls)).toHaveLength(1);
   });
   test("migrates a missing create-config label once without deleting named volumes", async () => {
     // Given an existing container from before create-config labels.

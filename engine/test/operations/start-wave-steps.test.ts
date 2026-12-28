@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { type AppPlan, ServiceName } from "@lando/sdk/schema";
-import { Effect, Layer, Stream } from "effect";
+import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
+import { Effect, Layer, Redacted, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import * as Builds from "../../src/services/build-orchestrator.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
@@ -105,4 +105,38 @@ test("a secret shared by the source and worker is resolved once per activation",
   });
   await Effect.runPromise(startApp({}, target(desired)).pipe(Effect.provide(h.layer)));
   expect(reads).toBe(1);
+});
+
+test("a worker started in a later wave gets its own secret files", async () => {
+  const source = { kind: "value" as const, value: { _tag: "SecretRef" as const, reference: "API_TOKEN" } };
+  const secretFiles = [
+    { name: "token", target: PortablePath.make("/run/secrets/token"), uid: 0, gid: 0, mode: 0o444, source },
+  ];
+  const desired = {
+    ...plan,
+    services: { web: { ...service("web"), secretFiles }, worker: { ...worker, secretFiles } },
+  };
+  const delivered: unknown[] = [];
+  const h = makeHarness({
+    plannedApp: desired,
+    secretStore: {
+      id: "test",
+      get: () => Effect.succeed("stored-token"),
+      has: () => Effect.succeed(true),
+      list: Effect.succeed(["API_TOKEN"]),
+    },
+    onApply: (wave, options) =>
+      Effect.forEach(Object.values(wave.services), (service) =>
+        Effect.gen(function* () {
+          for (const { target, content } of (yield* options?.resolveSecretFiles?.(service) ?? Effect.void) ??
+            [])
+            delivered.push([service.name, target, new TextDecoder().decode(Redacted.value(content))]);
+        }),
+      ).pipe(Effect.asVoid),
+  });
+  await Effect.runPromise(startApp({}, target(desired)).pipe(Effect.provide(h.layer)));
+  expect(delivered).toEqual([
+    ["web", "/run/secrets/token", "stored-token"],
+    ["worker", "/run/secrets/token", "stored-token"],
+  ]);
 });

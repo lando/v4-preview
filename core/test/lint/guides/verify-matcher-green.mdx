@@ -8,7 +8,7 @@ diataxis: tutorial
   <Scenario id="reader-path">
     <Step name="run">
       <Run command="status" />
-      <Verify command="status" expect={{ regex: "ready" }} />
+      <Verify command="status" expect={{ stdout: { regex: "ready" } }} />
     </Step>
   </Scenario>
 </Guide>

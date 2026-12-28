@@ -16,7 +16,7 @@ lando plugin:add <tunnel-service-plugin>
 
 Or `lando setup --provider=<provider-with-tunnels>`. Without a plugin, `share`, `share:list`, and `share:stop` fail with `TunnelProviderUnavailableError`.
 
-Before sharing, start the app and check `lando info` from its directory. Make sure the selected service is safe to expose publicly. `lando share` opens a public tunnel to the current app. On a TTY, text output also prints a QR for the public URL; JSON and pipes stay URL-only. Loopback URLs and hostnames under `lndo.site` or your configured `proxy.defaultDomain` stay URL-only too: a QR does not make a local address reachable from your phone.
+Before sharing, start the app and check `lando info` from its directory. Make sure the selected service is safe to expose publicly. `lando share` opens a public tunnel to the current app. On a TTY, text output also prints a QR for the public URL; JSON and pipes stay URL-only. Loopback URLs and hostnames under `lndo.site` or your configured `router.defaultDomain` stay URL-only too: a QR does not make a local address reachable from your phone.
 
 ```sh
 lando share
@@ -26,7 +26,9 @@ Use `--target` to choose a specific service port, route, or loopback URL.
 
 ## Point `--target` at a service port
 
-The following Landofile fragment names two Node services. It does not install or launch Storybook: configure your application to serve it on port 6006 in `storybook` before opening the tunnel.
+This example assumes `storybook` serves [Storybook's static build](../services/node-storybook.mdx#build-the-static-storybook) on port 6006. The fragment names the services but doesn't start a server.
+
+Don't open a public tunnel to the Storybook development server. Visitors could read your source files or write to your project.
 
 ```yaml
 name: share-target-demo

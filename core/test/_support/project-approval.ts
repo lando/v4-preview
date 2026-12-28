@@ -1,9 +1,10 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { projectExposureApprovalLayer } from "@lando/engine/project-approval/exposure";
-import { projectScriptApprovalLayer } from "@lando/engine/project-approval/scripts";
+import { projectApprovalLayer } from "@lando/engine/project-approval/authorize";
+import { readApprovedProjectScript } from "@lando/engine/project-approval/scripts";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
+import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { isPathWithin } from "@lando/paths";
 import { StateStore } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -22,15 +23,25 @@ export const approvedTypeScriptFixtureLayer = (root: string) =>
   );
 
 export const approvedScriptFixtureLayer = (root: string) =>
-  projectScriptApprovalLayer(fixtureDecision(root)).pipe(Layer.provide(fixtureStateStore()));
+  projectApprovalLayer(undefined, fixtureDecision(root)).pipe(Layer.provide(fixtureStateStore()));
 
 export const approvedScratchFixtureLayer = (source: string, scratch: string) => {
   const root = realpathSync(source);
   const scratchRoot = join(realpathSync(dirname(scratch)), basename(scratch));
   const decide = ({ appRoot }: { readonly appRoot: string }) =>
     Effect.succeed(appRoot === root || isPathWithin(scratchRoot, appRoot));
-  return Layer.merge(
-    projectTypeScriptApprovalLayer(decide),
-    projectExposureApprovalLayer(undefined, decide),
-  ).pipe(Layer.provide(Layer.merge(processRunnerLayer, fixtureStateStore())));
+  return Layer.merge(projectTypeScriptApprovalLayer(decide), projectApprovalLayer(undefined, decide)).pipe(
+    Layer.provide(Layer.merge(processRunnerLayer, fixtureStateStore())),
+  );
 };
+
+/** A user who runs each script of the project at `root` once and says yes, on the given state store. */
+export const approveProjectScripts = (root: string) =>
+  bunShellScriptPaths(root).pipe(
+    Effect.flatMap((scripts) =>
+      Effect.forEach(scripts, ({ absolutePath, relativePath }) =>
+        readApprovedProjectScript(root, absolutePath, relativePath),
+      ),
+    ),
+    Effect.provide(projectApprovalLayer(undefined, fixtureDecision(root))),
+  );

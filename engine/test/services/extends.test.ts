@@ -48,6 +48,7 @@ const makeType = (
 };
 
 const runInput = (service: ServiceConfig = emptyConfig()): ServiceTypeInput => ({
+  appName: "myapp",
   name: "web",
   service,
   appRoot: "/app",

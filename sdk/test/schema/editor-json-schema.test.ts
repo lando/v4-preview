@@ -284,17 +284,19 @@ test.each([
     "ImportRef object",
     {
       web: {
-        security: {
-          ca: [
-            {
-              _tag: "ImportRef" as const,
-              path: "ca.pem",
-              basename: "ca.pem",
-              checksum: "abc",
-              layer: "canonical" as const,
-              value: "pem",
-            },
-          ],
+        tls: {
+          ca: {
+            certs: [
+              {
+                _tag: "ImportRef" as const,
+                path: "ca.pem",
+                basename: "ca.pem",
+                checksum: "abc",
+                layer: "canonical" as const,
+                value: "pem",
+              },
+            ],
+          },
         },
       },
     },
@@ -311,7 +313,7 @@ test.each([
 
 test.each([
   ["secret string", { web: { environment: { TOKEN: "${secret:TOKEN}" } } }],
-  ["ca path string", { web: { security: { ca: ["certs/ca.pem"] } } }],
+  ["ca path string", { web: { tls: { ca: { certs: ["certs/ca.pem"] } } } }],
 ] as const)("editor input still accepts authored %s", (_label, services) => {
   const input = { name: "demo", services };
   const options = { onExcessProperty: "error", errors: "all" } as const;

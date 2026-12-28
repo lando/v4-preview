@@ -7,5 +7,5 @@ tooling:
     service: ":host"
     cmd: cat VERSION
 commandAliases:
-  disabled:
+  excludes:
     - version

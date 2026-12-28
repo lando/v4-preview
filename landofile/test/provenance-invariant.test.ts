@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { evaluateTemplateEither, parseExpressionEither } from "@lando/sdk/expressions";
-import { type ValueOrigins, isLandofileOverride, isLandofileReset } from "@lando/sdk/landofile";
+import {
+  type ValueOrigins,
+  isLandofileOverride,
+  isLandofileReset,
+  keyValueEntryPath,
+} from "@lando/sdk/landofile";
 import { Effect, Predicate, Result } from "effect";
 import { composeIncludeDefaults } from "../src/include-compose-defaults.ts";
 import { LANDOFILE_LAYER_POSITIONS } from "../src/layers.ts";
@@ -63,25 +68,14 @@ function* scalarLeaves(value: unknown, path: Path = []): Generator<{ path: Path;
   yield { path, value: unwrapped };
 }
 
-// Local Compose fragments named by a document's top-level `include:` are prepared through the
-// Compose include transform (service defaults and fragment-relative paths) before composition.
-function composeFragmentDocuments(
-  documents: readonly SourceDocument[],
-  appRoot: string,
-): ReadonlyMap<string, unknown> {
-  const fragments = new Map<string, unknown>();
-  for (const { file, document } of documents) {
-    const entries = Predicate.isObject(document) ? Reflect.get(document, "include") : undefined;
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      if (typeof entry !== "string") continue;
-      const fragmentFile = resolve(dirname(file), entry);
-      const fragment = documents.find((candidate) => candidate.file === fragmentFile);
-      if (fragment === undefined || !Predicate.isObject(fragment.document)) continue;
-      fragments.set(
-        fragmentFile,
-        composeIncludeDefaults(fragment.document, { appRoot, sourceRoot: dirname(fragmentFile) }),
-      );
-    }
+// The retained fragment knows how it was acquired, even through a nested or conditional include.
+function composeFragmentDocuments(documents: readonly SourceDocument[], appRoot: string) {
+  const fragments = new Map<SourceDocument, unknown>();
+  for (const source of documents) {
+    if (source.include?.kind !== "compose" || !Predicate.isObject(source.document)) continue;
+    const roots =
+      source.include.location === "app" ? { appRoot, sourceRoot: dirname(source.file) } : undefined;
+    fragments.set(source, composeIncludeDefaults(source.document, roots));
   }
   return fragments;
 }
@@ -99,12 +93,23 @@ function assertProvenance(document: AuthoredDocument, appRoot: string): number {
       `Unretained source for ${JSON.stringify(path)}: ${JSON.stringify(source)}`,
     ).toBeDefined();
     if (retained === undefined) throw new Error(`Unretained source ${source.file}`);
-    const composeFragment = composeFragments.get(source.file);
-    const authored =
+    const composeFragment = composeFragments.get(retained);
+    let authored =
       composeFragment === undefined
         ? authoredValueAt(retained.document, source.path)
         : // Injected defaults point at their service; extend the origin by the composed suffix.
           authoredValueAt(composeFragment, [...source.path, ...path.slice(source.path.length)]);
+    if (
+      typeof authored === "string" &&
+      typeof source.path.at(-1) === "number" &&
+      typeof path.at(-1) === "string" &&
+      keyValueEntryPath(source.path)
+    ) {
+      // A projected assignment retains its original list index. Check both its name and its value.
+      const equal = authored.indexOf("=");
+      expect(path.at(-1)).toBe(equal < 0 ? authored : authored.slice(0, equal));
+      authored = equal < 0 ? "" : authored.slice(equal + 1);
+    }
     checked++;
     if (
       typeof authored === "string" &&
@@ -118,10 +123,9 @@ function assertProvenance(document: AuthoredDocument, appRoot: string): number {
       typeof authored === "string" &&
       typeof value === "string" &&
       path.length === 3 &&
-      ((path[0] === "includes" &&
-        path[2] === "source" &&
-        authoredValueAt(retained.document, [...source.path.slice(0, -1), "kind"]) === "tooling") ||
-        (path[0] === "toolingIncludes" && path[2] === "file"))
+      path[0] === "includes" &&
+      path[2] === "source" &&
+      authoredValueAt(retained.document, [...source.path.slice(0, -1), "kind"]) === "tooling"
     ) {
       // resolveToolingIncludeSourceRoots may absolutize a tooling file relative
       // to its declaring document, not the root app or the winning outer layer.
@@ -210,13 +214,13 @@ describe("composed Landofile provenance invariant", () => {
     );
     await Bun.write(
       join(root, ".lando.local.yml"),
-      "includes:\n  - source: ./local.yml\n    kind: tooling\n    namespace: local\ntoolingIncludes:\n  shorthand:\n    file: ./shorthand.yml\n",
+      "includes:\n  - source: ./local.yml\n    kind: tooling\n    namespace: local\n  - source: ./shorthand.yml\n    kind: tooling\n    namespace: shorthand\n",
     );
     // When: inspect the post-fold document, before tooling fragments or defaults materialize.
     const { merged } = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
     // Then: no composed entry may borrow the local includes ancestor's provenance.
-    expect(merged.value.includes).toHaveLength(3);
-    expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(11);
+    expect(merged.value.includes).toHaveLength(4);
+    expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(13);
   });
 
   test("load/import descendants point at expression sites despite escaped produced text", async () => {
@@ -297,3 +301,23 @@ describe("composed Landofile provenance invariant", () => {
     expect(provenanceIn({ name: "carried" })).toBeUndefined();
   });
 });
+
+test.each(["", "!override "])(
+  "a kind: compose fragment retains the source of defaults and merged assignments with includes: %s",
+  async (directive) => {
+    const root = join(scratch, directive ? "compose-override" : "compose-assignments");
+    await Bun.write(
+      join(root, "compose.yaml"),
+      "services:\n  postgres:\n    image: postgres:17\n    environment: [A=one=two]\n",
+    );
+    await Bun.write(
+      join(root, ".lando.yml"),
+      `name: compose-source\nincludes: ${directive}[{ source: ./compose.yaml, kind: compose }]\nservices:\n  postgres:\n    environment: { B: three }\n`,
+    );
+    const { merged } = await Effect.runPromise(composeLandofileRootLayers(root, inputs));
+    expect(merged.value.services).toMatchObject({
+      postgres: { type: "compose", environment: { A: "one=two", B: "three" } },
+    });
+    expect(assertProvenance(merged, root)).toBeGreaterThanOrEqual(5);
+  },
+);

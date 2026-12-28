@@ -5,7 +5,7 @@ import { Schema } from "effect";
 test("GlobalConfig accepts sshAgent, gpgAgent and defaultSecretStore and the view keeps them", () => {
   // Given
   const input = {
-    sshAgent: { sidecar: false, socket: "/tmp/agent.sock" },
+    sshAgent: { mode: "host", socket: "/tmp/agent.sock" },
     gpgAgent: { forward: true, socket: "/tmp/S.gpg-agent.extra" },
     defaultSecretStore: "1password",
   };

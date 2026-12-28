@@ -13,11 +13,13 @@ const appId = AppId.make("real-scan");
 
 let server: ReturnType<typeof Bun.serve> | undefined;
 let port = 0;
+let userAgent: string | null = null;
 
 beforeAll(() => {
   server = Bun.serve({
     port: 0,
     fetch: (request) => {
+      userAgent = request.headers.get("user-agent");
       if (new URL(request.url).pathname === "/endless") {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -113,6 +115,11 @@ describe("post-start URL scan against a real socket", () => {
     expect(result.endpoints[0]?.url).toBe(`http://localhost:${port}/healthz`);
     expect(result.endpoints[0]?.outcome).toBe("green");
     expect(result.endpoints[0]?.reachable).toBe(true);
+  });
+
+  test("names itself, so an app can tell the check from a visitor", async () => {
+    await scanAgainst(port, { enabled: true, path: "/", okCodes: [], retries: 0, timeoutMs: 5000 });
+    expect(userAgent).toBe("Lando URL check");
   });
 
   test("yellow with the real status when the answer is outside the accepted set", async () => {

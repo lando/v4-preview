@@ -4,8 +4,9 @@ import { LandofileValidationError } from "@lando/sdk/errors";
 import type { LandofileShape, ProviderCapabilities } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
-import { type Context, Effect, Predicate } from "effect";
+import { type Context, Effect } from "effect";
 import { bindSource } from "./authored-mount-entry.ts";
+import { configSource } from "./config-definition.ts";
 import { type PlanningInputUnavailableError, requireOfferedInput } from "./input-availability.ts";
 
 type ComposeConfigFileInput = {
@@ -54,22 +55,39 @@ export const loadComposeConfigFiles = Effect.fn("AppPlanner.loadComposeConfigs")
     if (definedNames.has(grant.source)) continue;
     return yield* Effect.fail(
       new LandofileValidationError({
-        message: `Service ${grant.service} grants Compose config ${grant.source}, which is not defined under top-level configs. Add configs.${grant.source}.file or remove the grant.`,
-        remediation: `Add configs.${grant.source}.file or remove the grant.`,
+        message: `Service ${grant.service} grants Compose config ${grant.source}, which is not defined under top-level configs. Define configs.${grant.source} with file or content, or remove the grant.`,
+        remediation: `Define configs.${grant.source} with file or content, or remove the grant.`,
         file: input.appRoot,
         issues: [
           validationIssue(
             ["services", grant.service, "configs"],
-            `Service ${grant.service} grants Compose config ${grant.source}, which is not defined under top-level configs. Add configs.${grant.source}.file or remove the grant.`,
+            `Service ${grant.service} grants Compose config ${grant.source}, which is not defined under top-level configs. Define configs.${grant.source} with file or content, or remove the grant.`,
           ),
           validationIssue(
             ["configs", grant.source],
-            `Service ${grant.service} grants Compose config ${grant.source}, which is not defined under top-level configs. Add configs.${grant.source}.file or remove the grant.`,
+            `Service ${grant.service} grants Compose config ${grant.source}, which is not defined under top-level configs. Define configs.${grant.source} with file or content, or remove the grant.`,
           ),
         ],
       }),
     );
   }
+
+  const files: Array<{ readonly name: string; readonly file: string }> = [];
+  for (const [name, definition] of Object.entries(definitions)) {
+    const source = configSource(name, definition);
+    switch (source.kind) {
+      case "content":
+      case "invalid":
+        // Service seeding already reported an invalid definition, at its grant or on its own.
+        break;
+      case "file":
+        files.push({ name, file: source.file });
+        break;
+      default:
+        return source satisfies never;
+    }
+  }
+  if (files.length === 0) return [];
 
   if (input.fileSystem === undefined) {
     return yield* Effect.fail(
@@ -89,44 +107,13 @@ export const loadComposeConfigFiles = Effect.fn("AppPlanner.loadComposeConfigs")
   }
 
   const inputs: Array<ComposeConfigFileInput> = [];
-  for (const [name, definition] of Object.entries(definitions)) {
-    if (!Predicate.isObject(definition)) continue;
-    if (definition.external === true) {
-      return yield* Effect.fail(
-        new LandofileValidationError({
-          message: `Compose config ${name} uses external: true, which Lando does not realize. Remove external and set file: to a path under the app root.`,
-          remediation: "Remove external and set file: to a path under the app root.",
-          file: input.appRoot,
-          issues: [
-            validationIssue(
-              ["configs", name, "external"],
-              `Compose config ${name} uses external: true, which Lando does not realize. Remove external and set file: to a path under the app root.`,
-            ),
-          ],
-        }),
-      );
-    }
-    if (typeof definition.file !== "string" || definition.file.length === 0) {
-      return yield* Effect.fail(
-        new LandofileValidationError({
-          message: `Compose config ${name} is missing file:. Set file: to a readable path under the app root.`,
-          remediation: "Set file: to a readable path under the app root.",
-          file: input.appRoot,
-          issues: [
-            validationIssue(
-              ["configs", name, "file"],
-              `Compose config ${name} is missing file:. Set file: to a readable path under the app root.`,
-            ),
-          ],
-        }),
-      );
-    }
-    const source = bindSource(definition.file, input.appRoot);
+  for (const { name, file } of files) {
+    const source = bindSource(file, input.appRoot);
     yield* requireOfferedInput({
       what: "Compose config file",
       declaredBy: `for configs.${name}`,
       path: ["configs", name, "file"],
-      authoredPath: definition.file,
+      authoredPath: file,
       resolvedPath: source,
     });
     const content = yield* input.fileSystem.readText(source).pipe(

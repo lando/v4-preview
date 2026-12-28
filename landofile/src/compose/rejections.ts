@@ -40,6 +40,7 @@ class ComposeRejectionMatrixInvariantError extends Error {
 }
 
 let serviceDispositionTrie: DispositionTrieNode | undefined;
+let topLevelDispositionTrie: DispositionTrieNode | undefined;
 
 interface MatchLocation {
   readonly matrixPath: string;
@@ -158,16 +159,12 @@ const walkServices = (value: unknown, matches: ComposeDispositionMatch[]): void 
 
 export const analyzeComposeDispositions = (parsed: unknown): ReadonlyArray<ComposeDispositionMatch> => {
   if (!Predicate.isObject(parsed)) return [];
+  topLevelDispositionTrie ??= compileDispositionTrie(composeTopLevelDispositions);
   const matches: ComposeDispositionMatch[] = [];
   for (const key of Object.keys(parsed)) {
-    const matrixPath = key.startsWith("x-") ? "x-*" : key;
-    const entry = composeTopLevelDispositions[matrixPath];
-    if (entry === undefined) continue;
-    const match = dispositionMatch(entry, {
-      matrixPath,
-      documentPath: key,
-      path: [key],
-    });
+    const node = matchDispositionChild(topLevelDispositionTrie, key);
+    const match = node && matchForNode(node, { documentPath: key, path: [key] });
+    if (node === undefined || match === undefined) continue;
     matches.push(match);
     switch (match.disposition) {
       case "normalized":
@@ -181,6 +178,7 @@ export const analyzeComposeDispositions = (parsed: unknown): ReadonlyArray<Compo
       }
     }
     if (key === "services") walkServices(parsed[key], matches);
+    else walkValue(parsed[key], node, { documentPath: key, path: [key], matches });
   }
   return matches;
 };

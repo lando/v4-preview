@@ -3,7 +3,7 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { REDACTED } from "@lando/sdk/secrets";
 import { StreamFrameSink } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
-import { createBufferedRendererIO } from "../src/io.ts";
+import { RendererHost, createBufferedRendererIO } from "../src/io.ts";
 import { layerStreamFrameSink } from "../src/output.ts";
 import { layerPlainService } from "../src/runtime.ts";
 
@@ -137,5 +137,46 @@ describe("payload frames", () => {
     );
     // Then
     expect(io.stdout()).toBe(`${REDACTED}!`);
+  });
+});
+
+describe("host environment values", () => {
+  const env = { DB_PASSWORD: "root", APP_SECRET: "true", API_TOKEN: "s3cr3t-value" };
+  const text = 'root:x:0 {"ok":true} s3cr3t-value\n';
+  const masked = 'root:x:0 {"ok":true} [redacted]\n';
+
+  test.each([
+    ["text", "bytes"],
+    ["json", "bytes"],
+    ["text", "record"],
+    ["json", "record"],
+  ] as const)("%s %s output masks only the ones that look like credentials", async (format, kind) => {
+    // Given
+    const io = createBufferedRendererIO();
+    const layer = layerStreamFrameSink(format).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerPlainService(io),
+          Layer.succeed(RedactionService, makeRedactionService()),
+          Layer.succeed(RendererHost, { io, env }),
+        ),
+      ),
+    );
+    // When
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const sink = yield* StreamFrameSink;
+        yield* sink.emit({ _tag: "stdout", chunk: text, kind });
+      }).pipe(Effect.provide(layer)),
+    );
+    // Then
+    const output =
+      format === "json"
+        ? io
+            .stdoutLines()
+            .map((line) => JSON.parse(line).chunk)
+            .join("")
+        : io.stdout();
+    expect(output.trimEnd()).toBe(masked.trimEnd());
   });
 });

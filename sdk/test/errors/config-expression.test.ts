@@ -9,10 +9,10 @@ describe("ConfigExpressionError", () => {
     // Given
     const payload = {
       message: "Could not evaluate hostname expression.",
-      expression: "{{ app.name }}.{{ proxy.defaultDomain }}",
+      expression: "{{ app.name }}.{{ router.defaultDomain }}",
       path: ["services", "app.server", "routes", 0, "hostname"],
       filePath: "/app/.lando.yml",
-      remediation: "Fix the hostname expression, or set proxy.defaultDomain in global config.",
+      remediation: "Fix the hostname expression, or set router.defaultDomain in global config.",
     };
 
     // When

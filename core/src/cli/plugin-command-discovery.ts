@@ -63,6 +63,11 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
     disable: disablePluginsFromSources({ env: invocation.env, coldConfig: invocation.coldConfig }),
   });
   let graph: Promise<PluginContributionGraphShape> | undefined;
+  const loadedCandidate = async (command: (typeof selected.commands)[number]) =>
+    (await graph)?.commands.find(
+      (entry) =>
+        entry.id === command.id && entry.pluginName === command.pluginName && entry.source === command.source,
+    );
   return {
     plugins: selected.plugins,
     globalPlugins: selected.globalPlugins,
@@ -75,12 +80,7 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
         graph ??= Effect.runPromise(
           acquirePluginCommandGraph(selected).pipe(Effect.provideService(CliInvocation, invocation)),
         );
-        const candidate = (await graph).commands.find(
-          (entry) =>
-            entry.id === command.id &&
-            entry.pluginName === command.pluginName &&
-            entry.source === command.source,
-        );
+        const candidate = await loadedCandidate(command);
         if (candidate === undefined)
           throw new PluginDescriptorMismatchError({
             pluginName: command.pluginName,
@@ -92,12 +92,7 @@ export const acquirePluginCommandMetadata = Effect.fnUntraced(function* (): Effe
           });
         return candidate.load();
       },
-      loadedImplementation: async () => {
-        const owner = (await graph)?.plugins.find(
-          (plugin) => plugin.manifest.name === command.pluginName && plugin.source === command.source,
-        );
-        return owner?.implementationStable === true ? owner.implementation : undefined;
-      },
+      loadedImplementation: async () => (await loadedCandidate(command))?.loadedImplementation?.(),
     })),
   };
 });

@@ -1,9 +1,9 @@
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { SshAgentTransportError } from "@lando/sdk/errors";
+import { SshAgentTransportError, errnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AgentSocketKind, AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
@@ -15,7 +15,13 @@ import {
   readDetachedWorkerRecord,
   writeDetachedWorkerRecord,
 } from "../detached-worker/state-file.ts";
-import { AGENT_RELAY_DIRECTORY_MODE, ensureAgentRelayRunRoot, sshAgentSessionPaths } from "./session.ts";
+import {
+  AGENT_RELAY_DIRECTORY_MODE,
+  AGENT_RELAY_KEYRING_DIRECTORY,
+  AGENT_RELAY_SOCKET_DIRECTORY,
+  ensureAgentRelayRunRoot,
+  sshAgentSessionPaths,
+} from "./session.ts";
 import {
   AgentRelayWorkerRecord,
   type TerminableAgentRelayWorkerIdentity,
@@ -36,6 +42,8 @@ export interface TerminateAgentRelayWorkerOptions extends AgentRelayWorkerStateO
   readonly isAlive?: (pid: number) => boolean;
   readonly terminateProcess?: (pid: number, signal: NodeJS.Signals) => Promise<void>;
 }
+export type AgentRelayCleanupIntent = "stop" | "retire";
+
 const stateError = (cause: unknown) =>
   cause instanceof SshAgentTransportError
     ? cause
@@ -184,11 +192,32 @@ export const replaceExistingAgentRelayWorker = (
   options: TerminateAgentRelayWorkerOptions,
 ) => withAgentRelayWorkerLock(app, options, (claim) => replaceAgentRelayWorkerClaim(claim, app, options));
 
-/** Terminates the claimed worker and removes its state directory; the caller holds the lock. */
+const entriesOf = (directory: string) =>
+  readdir(directory).catch((cause: unknown) => {
+    if (errnoCode(cause) === "ENOENT" || errnoCode(cause) === "ENOTDIR") return [];
+    throw cause;
+  });
+
+/** Removes a relay's sockets and records but not the directories containers bind. */
+const emptyRelayDirectory = async (stateDir: string): Promise<void> => {
+  const bound: ReadonlyArray<string> = [AGENT_RELAY_SOCKET_DIRECTORY, AGENT_RELAY_KEYRING_DIRECTORY];
+  for (const entry of await entriesOf(stateDir))
+    if (!bound.includes(entry)) await rm(join(stateDir, entry), { recursive: true, force: true });
+  const socketDir = join(stateDir, AGENT_RELAY_SOCKET_DIRECTORY);
+  for (const entry of await entriesOf(socketDir))
+    await rm(join(socketDir, entry), { recursive: true, force: true });
+};
+
+/**
+ * Terminates the claimed worker; the caller holds the lock. `stop` keeps the directories the app's
+ * stopped containers bind, so they can be read and start again: an empty one, and the public
+ * keyring. `retire` removes the whole state directory.
+ */
 export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
   claim: WorkerClaim,
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
+  intent: AgentRelayCleanupIntent,
 ) {
   const retired = yield* replaceAgentRelayWorkerClaim(claim, app, options);
   const dir = dirname(claim.path);
@@ -196,7 +225,10 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
     claim,
     "remove",
     Effect.tryPromise({
-      try: () => options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true }),
+      try: () =>
+        intent === "stop"
+          ? emptyRelayDirectory(dir)
+          : (options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true })),
       catch: (cause) => {
         // A purge refusal must not become a best-effort cleanup failure.
         if (
@@ -217,7 +249,8 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
 export const terminateOwnedAgentRelayWorker = (
   app: Pick<AppRef, "id" | "root">,
   options: TerminateAgentRelayWorkerOptions,
-) => withAgentRelayWorkerLock(app, options, (claim) => disposeAgentRelayWorker(claim, app, options));
+  intent: AgentRelayCleanupIntent = "retire",
+) => withAgentRelayWorkerLock(app, options, (claim) => disposeAgentRelayWorker(claim, app, options, intent));
 
 export const registerAgentRelayControlToken = Effect.fnUntraced(function* (token: string) {
   const redaction = yield* Effect.serviceOption(RedactionService);

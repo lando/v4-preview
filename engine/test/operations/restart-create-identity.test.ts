@@ -152,7 +152,7 @@ const runRestart = (
         ctx: { providerId: "lando", remediation: "Retry.", env: {} },
         ensureImage:
           options.allowsCreationValues === true
-            ? () => Effect.void
+            ? () => Effect.succeed(undefined)
             : () => Effect.die("restart must not pull"),
         resolveServiceEnvironment:
           options.allowsCreationValues === true

@@ -2,7 +2,7 @@ import { PluginDescriptorMismatchError } from "@lando/sdk/errors";
 import type { ExecutableCommandLoader } from "@lando/sdk/plugins";
 import { Result } from "effect";
 import type { GraphCommandCandidate, LoadedPluginContribution } from "./contribution-graph.ts";
-import type { ManifestDiagnostic, PluginCommandEntry } from "./manifest-selection.ts";
+import { CatalogDiagnostics, type PluginCommandEntry } from "./manifest-selection.ts";
 
 const commandLoaders = (plugin: LoadedPluginContribution): ReadonlyMap<string, ExecutableCommandLoader> => {
   const direct = plugin.entry?.commands ?? plugin.module?.commands;
@@ -56,6 +56,8 @@ export const pluginCommandCandidates = (
         pluginName: plugin.manifest.name,
         source: plugin.source,
         load,
+        loadedImplementation: async () =>
+          plugin.implementationStable === true ? plugin.implementation : undefined,
       });
     }
   }
@@ -67,7 +69,7 @@ export const resolveGraphCommands = (
   selected: readonly PluginCommandEntry[],
 ) => {
   const commands: GraphCommandCandidate[] = [];
-  const diagnostics: ManifestDiagnostic[] = [];
+  const diagnostics = new CatalogDiagnostics();
   for (const plugin of plugins) {
     const selectedCommands = selected.filter((entry) => entry.plugin.manifest === plugin.manifest);
     const loadFailure = plugin.loadFailure;
@@ -93,7 +95,7 @@ export const resolveGraphCommands = (
     for (const candidate of result.success) {
       if (!selectedCommands.some((entry) => entry.id === candidate.id)) continue;
       commands.push(candidate);
-      if (!loaders.has(candidate.id) && diagnostics.length < 100)
+      if (!loaders.has(candidate.id))
         diagnostics.push({
           _tag: "PluginDescriptorMismatchError",
           message: `Plugin ${plugin.manifest.name} declares ${candidate.id} without a loader.`,
@@ -102,5 +104,5 @@ export const resolveGraphCommands = (
         });
     }
   }
-  return { commands, diagnostics: diagnostics.slice(0, 100) };
+  return { commands, ...diagnostics };
 };

@@ -1,0 +1,6 @@
+{
+  "name": "acme/demo",
+  "require": {
+    "ext-redis": "*"
+  }
+}

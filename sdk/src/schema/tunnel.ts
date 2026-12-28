@@ -142,17 +142,25 @@ export const TunnelStatusRequest = Schema.Struct({
 export type TunnelStatusRequest = typeof TunnelStatusRequest.Type;
 
 export const TunnelSession = Schema.Struct({
-  id: TunnelIdentifier,
-  app: AppId,
-  provider: TunnelIdentifier,
-  target: TunnelTarget,
-  publicUrl: Schema.optionalKey(SafeHttpUrl),
-  status: TunnelStatus,
-  detached: Schema.Boolean,
-  startedAt: Schema.String,
-  updatedAt: Schema.optionalKey(Schema.String),
-  metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-});
+  id: TunnelIdentifier.annotate({ description: "Identifier of the sharing session." }),
+  app: AppId.annotate({ description: "App whose service is shared." }),
+  provider: TunnelIdentifier.annotate({ description: "Tunnel provider that owns the session." }),
+  target: TunnelTarget.annotate({ description: "Route, service port, or loopback URL being shared." }),
+  publicUrl: Schema.optionalKey(SafeHttpUrl).annotate({
+    description: "Public address of the session, when assigned.",
+  }),
+  status: TunnelStatus.annotate({ description: "Last known state of the session." }),
+  detached: Schema.Boolean.annotate({
+    description: "Whether the session outlives the command that started it.",
+  }),
+  startedAt: Schema.String.annotate({ description: "When the session started." }),
+  updatedAt: Schema.optionalKey(Schema.String).annotate({
+    description: "When the session record last changed.",
+  }),
+  metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+    description: "Additional details supplied by the tunnel provider.",
+  }),
+}).annotate({ description: "A sharing session that exposes one app target through a tunnel provider." });
 export type TunnelSession = typeof TunnelSession.Type;
 
 export const TunnelSessionFilter = Schema.Struct({

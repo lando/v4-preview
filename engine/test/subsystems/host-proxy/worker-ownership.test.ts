@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { peekAdvisoryLockRecord } from "@lando/state-store/lock";
 import { Effect } from "effect";
+import { ensureHostProxyContainerDirectory } from "../../../src/subsystems/host-proxy/run-directory.ts";
 import { terminateOwnedHostProxyWorkersInRoot } from "../../../src/subsystems/host-proxy/worker-ownership.ts";
 import { withAgentRelayWorkerLock } from "../../../src/subsystems/ssh-agent/worker-state.ts";
 
@@ -98,3 +99,43 @@ test("host-proxy sweep leaves the tunnel run directory to its owner", async () =
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "uninstall's remover gets a run directory whose container-facing directory was given back to its owner",
+  async () => {
+    // Given a run directory whose container-facing directory an earlier Lando left without any access.
+    const root = await mkdtemp(join(tmpdir(), "lando-worker-sweep-"));
+    const runDir = makeLandoPaths({ userDataRoot: root }).hostProxyRunDir("demo", root);
+    const containerDir = await ensureHostProxyContainerDirectory(runDir);
+    const recordPath = join(runDir, "worker.json");
+    await writeFile(recordPath, "{}", { mode: 0o600 });
+    await writeFile(join(containerDir, "credentials"), "{}");
+    await chmod(containerDir, 0);
+    const removed: string[] = [];
+    try {
+      // When uninstall sweeps workers with its own remover.
+      await Effect.runPromise(
+        terminateOwnedHostProxyWorkersInRoot(root, {
+          privateFileAccess: {
+            enforce: async (path) => {
+              if (path === runDir) await chmod(containerDir, 0o711);
+            },
+            verify: async (path) => {
+              if (path === recordPath) throw new Error("Untrusted worker record");
+            },
+          },
+          removeDir: async (path) => {
+            await rm(path, { recursive: true });
+            removed.push(path);
+          },
+        }),
+      );
+      // Then that remover could delete it.
+      expect(removed).toEqual([runDir]);
+      expect(await readdir(dirname(runDir))).toEqual([]);
+    } finally {
+      await chmod(containerDir, 0o711).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -52,7 +52,7 @@ describe("jekyll decomposition", () => {
       options: {},
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "builder",
       services: {
         builder: {
@@ -70,7 +70,7 @@ describe("jekyll decomposition", () => {
           type: "static:nginx",
           appMount: { target: "/app" },
           webroot: "_site",
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
       },
       tooling: {
@@ -91,7 +91,7 @@ describe("jekyll decomposition", () => {
       },
     });
     expect<unknown>(result.fragment).toEqual({
-      runtime: 4,
+      lando: "^4",
       recipe: result.provenance,
       ...authoringOf(defaults),
     });

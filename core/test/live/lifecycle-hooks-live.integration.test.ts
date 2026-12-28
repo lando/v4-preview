@@ -62,7 +62,6 @@ test.skipIf(!liveEnabled)(
     ];
     const landofile = [
       `name: ${name}`,
-      "runtime: 4",
       "provider: lando",
       "router:",
       "  enabled: false",

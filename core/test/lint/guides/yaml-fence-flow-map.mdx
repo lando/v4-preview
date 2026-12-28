@@ -4,11 +4,11 @@ provider: test
 diataxis: tutorial
 ---
 
-Flow mapping is rejected by the Landofile parser with a concrete block rewrite.
+An unquoted expression is rejected by the Landofile parser with its quoted form.
 
 ```yaml
 name: demo
-services: { web: lando }
+services: { web: { type: {{ app.name }} } }
 ```
 
 <Guide>

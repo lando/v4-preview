@@ -85,7 +85,7 @@ for (const failFirst of [false, true]) {
           {
             name: selected.name,
             services: {},
-            sshAgent: { sidecar: false, socket: socketPath },
+            sshAgent: { mode: "host", socket: socketPath },
             gpgAgent: { forward: kind === "gpg", socket: socketPath },
           },
           selected.root,

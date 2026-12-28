@@ -66,6 +66,15 @@ export const serviceInfoMetadata = (
     ...(service.workingDirectory === undefined ? {} : { workingDirectory: service.workingDirectory }),
     hostnames,
     ...(certs === undefined ? {} : { certs }),
+    ...(service.secretFiles === undefined || service.secretFiles.length === 0
+      ? {}
+      : {
+          secretFiles: service.secretFiles.map(({ target, name, source }) => ({
+            target,
+            name,
+            source: source.kind === "value" ? ("content" as const) : source.kind,
+          })),
+        }),
     ...(service.home === undefined ? {} : { home: service.home }),
     ...(service.listenerAuthority === undefined ? {} : { listenerAuthority: service.listenerAuthority }),
     ...(logSources.length === 0 ? {} : { logSources }),

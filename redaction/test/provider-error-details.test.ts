@@ -291,7 +291,7 @@ test("failed canonical redaction fails closed", async () => {
   });
   const redacted = redactProviderError(original, {
     redactString: (value) => value,
-    redactPrefix: (value) => value,
+    redactPrefix: (value) => ({ text: value, open: undefined }),
     redactValue: () => {
       throw new Error("redactor failure");
     },
@@ -320,7 +320,7 @@ test("provider detail projection masks non-JSON canonical redactor output", () =
     { status: 503 },
     {
       redactString: (value) => value,
-      redactPrefix: (value) => value,
+      redactPrefix: (value) => ({ text: value, open: undefined }),
       redactValue: () => new Diagnostic(),
     },
   );

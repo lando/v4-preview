@@ -90,7 +90,10 @@ describe("provider-lando plugin descriptor", () => {
       Layer.succeed(Downloader, Downloader.of(downloader)),
       Layer.succeed(
         ContainerHelperAssets,
-        ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+        ContainerHelperAssets.of({
+          locate: () => Effect.die("unused helper"),
+          resolve: () => Effect.die("unused helper"),
+        }),
       ),
       Layer.succeed(
         AppPlanSanitizer,

@@ -1,10 +1,14 @@
 import { internalErrorRemediation } from "@lando/sdk/command-result";
+import { isErrnoCode } from "@lando/sdk/errors";
 
 export const runtimeRemediation =
   "Run `lando doctor` to check the container runtime, then retry the command.";
 
 export type SocketHttpErrorKind = "connect" | "write" | "read" | "parse" | "http" | "stdin";
 export type SocketReadSystemCode = "ECONNABORTED" | "ECONNRESET" | "EPIPE" | "ETIMEDOUT";
+
+export const isPermissionDenied = (cause: unknown): boolean =>
+  isErrnoCode(cause, "EACCES") || isErrnoCode(cause, "EPERM");
 
 const remediationByKind = {
   connect: runtimeRemediation,

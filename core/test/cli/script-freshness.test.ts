@@ -143,7 +143,7 @@ test("a removed indexed script rebuilds the index and reports an unknown command
 test.each([
   {
     label: "disabled alias",
-    policy: { commandAliases: { disabled: ["blocked"] } },
+    policy: { commandAliases: { excludes: ["blocked"] } },
     expected: "alias-disabled",
   },
   {

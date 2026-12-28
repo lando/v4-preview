@@ -14,10 +14,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HostFileScope } from "@lando/data-mover/host-file";
+import { DataTransferError } from "@lando/sdk/errors";
 import { Effect, Result, Stream } from "effect";
 import type { DbCommandInput, SqlCommandDeps } from "../src/command-types.ts";
 import { executeDbCommand } from "../src/execute.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import {
+  MARIADB_NATIVE_HEADER,
+  MYSQL_DEFAULTS_STATEMENT,
+  MYSQL_DUMP_BODY,
+  MYSQL_NATIVE_HEADER,
+} from "./support/mysql-export.ts";
 import { makeRetentionTestDeps } from "./support/retention-store.ts";
 import { sqlitePayloadFixture } from "./support/sqlite-payload.ts";
 
@@ -42,8 +49,8 @@ const run = (deps: SqlCommandDeps, input: DbCommandInput, scope?: HostFileScope)
 /** A server and a SQLite app, and whether either has started its export. */
 const apps = {
   server: async () => {
-    const { root, deps, reads } = makeSqlTestDeps({ password: "secret" });
-    return { root, deps, started: () => reads().length > 0 };
+    const { root, deps, reads, execs } = makeSqlTestDeps({ password: "secret" });
+    return { root, deps, started: () => reads().length > 0 || execs().length > 0 };
   },
   "SQL Server": async () => {
     const { root, deps, execs } = makeSqlTestDeps({ password: "secret", type: "mssql:2022" });
@@ -60,12 +67,14 @@ test.each(["dump.sql", "dump.sql.gz"])(
   async (name) => {
     const { deps, harness, mover } = await makeRetentionTestDeps(undefined, {
       execStream: () =>
-        Stream.make({ kind: "stdout", chunk: new TextEncoder().encode("select 1;\n") }, { exitCode: 0 }),
+        Stream.make(
+          { kind: "stdout", chunk: new TextEncoder().encode(MYSQL_NATIVE_HEADER + MYSQL_DUMP_BODY) },
+          { exitCode: 0 },
+        ),
     });
     const real = {
       ...deps,
       read: mover.read,
-      transfer: (spec: Parameters<typeof mover.transfer>[0]) => Effect.scoped(mover.transfer(spec)),
     };
     await symlink(outside, join(harness.root, "linked"), "junction");
     for (const file of [join(outside, name), join(harness.root, "linked", `linked-${name}`)]) {
@@ -73,11 +82,112 @@ test.each(["dump.sql", "dump.sql.gz"])(
       const written = await readFile(file);
       expect(result).toMatchObject({ success: { file, accelerated: false, sizeBytes: written.length } });
       const plain = name.endsWith(".gz") ? Bun.gunzipSync(written) : written;
-      expect(new TextDecoder().decode(plain)).toBe("select 1;\n");
+      expect(new TextDecoder().decode(plain)).toBe(
+        MYSQL_NATIVE_HEADER + MYSQL_DEFAULTS_STATEMENT + MYSQL_DUMP_BODY,
+      );
     }
     expect((await readdir(outside)).sort()).toEqual([name, `linked-${name}`].sort());
   },
 );
+
+test.each([
+  ["", "mysqldump: Couldn't execute 'SHOW CREATE PROCEDURE `p`'"],
+  [
+    "unexpected stdout\n",
+    "mysqldump: Couldn't execute 'SELECT lando has insufficient privileges to SHOW CREATE PROCEDURE `p`!'",
+  ],
+  [
+    `${MYSQL_NATIVE_HEADER}CREATE TABLE t (id INT);\n`,
+    "lando has insufficient privileges to SHOW CREATE PROCEDURE `p`!",
+  ],
+] as const)(
+  "a generic native dump failure keeps exit evidence and publishes no file (stdout %j)",
+  async (stdout, stderrTail) => {
+    const { deps, mover } = await makeRetentionTestDeps(undefined, {
+      execStream: () =>
+        Stream.make(
+          { kind: "stdout", chunk: new TextEncoder().encode(stdout) },
+          { kind: "stderr", chunk: new TextEncoder().encode(stderrTail) },
+          { exitCode: 2 },
+        ),
+    });
+    const file = join(outside, "dump.sql.gz");
+    expect(await run({ ...deps, read: mover.read }, { action: "export", file })).toMatchObject({
+      failure: {
+        _tag: "DataTransferError",
+        operation: "execStream",
+        reason: "exit",
+        exitCode: 2,
+        stderrTail,
+        remediation: expect.not.stringContaining("lando db:export"),
+      },
+    });
+    expect(await readdir(outside)).toEqual([]);
+  },
+);
+
+test.each([
+  ["mysql:8.4", MYSQL_NATIVE_HEADER],
+  ["mariadb:11.4", MARIADB_NATIVE_HEADER],
+] as const)(
+  "a %s client that exits zero without a dump trailer cannot replace a backup",
+  async (type, header) => {
+    const { deps, mover } = await makeRetentionTestDeps(
+      { type, password: "app-password" },
+      {
+        execStream: () =>
+          Stream.make(
+            { kind: "stdout", chunk: new TextEncoder().encode(`${header}SELECT 1;\n`) },
+            { exitCode: 0 },
+          ),
+      },
+    );
+    const file = join(outside, "dump.sql.gz");
+    await writeFile(file, "existing backup");
+
+    expect(await run({ ...deps, read: mover.read }, { action: "export", file })).toMatchObject({
+      failure: { _tag: "SqlDumpIncompleteError", reason: "truncated", path: "sql-app/database" },
+    });
+    expect(await readFile(file, "utf8")).toBe("existing backup");
+    expect(await readdir(outside)).toEqual(["dump.sql.gz"]);
+  },
+);
+
+test.each([
+  ["mysql:8.4", "mysqldump: lando has insufficient privileges to SHOW CREATE PROCEDURE `admin_probe`!\n"],
+  [
+    "mariadb:10.11",
+    "mariadb-dump: lando has insufficient privileges to SHOW CREATE FUNCTION `admin_probe`!\n",
+  ],
+  ["mariadb:11.8", "mariadb-dump: lando has insufficient privileges to SHOW CREATE PACKAGE `admin_probe`!\n"],
+  [
+    "mariadb:11.8",
+    "mariadb-dump: lando has insufficient privileges to SHOW CREATE PACKAGE BODY `admin_probe`!\n",
+  ],
+  [
+    "mariadb:11.8",
+    "mariadb-dump: lando has insufficient privileges to SHOW CREATE FUNCTION `admin\nprobe`!\n",
+  ],
+  ["mysql:8.4", "mysqldump: app-password has insufficient privileges to SHOW CREATE PROCEDURE `app-password"],
+] as const)("explains unreadable routine definitions during %s export: %j", async (type, stderr) => {
+  const { deps, mover } = await makeRetentionTestDeps(
+    { type, password: "app-password" },
+    {
+      execStream: () =>
+        Stream.make({ kind: "stderr", chunk: new TextEncoder().encode(stderr) }, { exitCode: 2 }),
+    },
+  );
+  const file = join(outside, "dump.sql.gz");
+  const result = await run({ ...deps, read: mover.read }, { action: "export", file });
+  if (!Result.isFailure(result) || !(result.failure instanceof DataTransferError))
+    throw new Error("Expected the dump client's transfer failure");
+  expect(result.failure.operation).toBe("execStream");
+  expect(result.failure.reason).toBe("exit");
+  expect(result.failure.exitCode).toBe(2);
+  expect(result.failure.stderrTail).toBe(stderr.replaceAll("app-password", "[redacted]"));
+  expect(result.failure.remediation).toContain("lando db:export");
+  expect(await readdir(outside)).toEqual([]);
+});
 
 test.each(["server", "SQL Server", "SQLite"] as const)(
   "a %s export for a project step is refused when a link takes its folder outside",

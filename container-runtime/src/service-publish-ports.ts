@@ -136,7 +136,7 @@ export const classifyServicePublishHost = (input: {
 
 export const shouldProbeServicePublishPort = (host: ServicePublishHost): boolean => host.kind === "local";
 
-const publishTransport = (endpoint: PublishedEndpoint): "tcp" | "udp" =>
+export const publishTransport = (endpoint: PublishedEndpoint): "tcp" | "udp" =>
   endpoint.protocol === "udp" ? "udp" : "tcp";
 
 const inspectPublicationBindings = (inspect: unknown): readonly ObservedPublication[] => {

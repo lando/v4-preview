@@ -72,6 +72,7 @@ const emptySnapshotsLayer = Layer.succeed(
     read: () => Stream.die("unexpected read"),
     snapshot: () => Effect.die("unexpected snapshot"),
     restore: () => Effect.die("unexpected restore"),
+    upgradeVolume: () => Effect.die("unexpected upgrade"),
     listSnapshots: () => Effect.succeed([]),
     resolveSnapshot: () => Effect.die("unexpected resolveSnapshot"),
     removeSnapshot: () => Effect.die("unexpected removeSnapshot"),
@@ -97,10 +98,7 @@ const withFixture = async (
   process.env.LANDO_USER_CACHE_ROOT = join(root, "cache");
   try {
     await mkdir(join(root, "conf"), { recursive: true });
-    await writeFile(
-      join(root, "conf", "config.yml"),
-      "defaultProviderId: docker\nrouter:\n  enabled: false\n",
-    );
+    await writeFile(join(root, "conf", "config.yml"), "defaultProvider: docker\nrouter:\n  enabled: false\n");
     await body(await fixtureAt(root, modules, services));
   } finally {
     if (before.data === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_DATA_ROOT");
@@ -170,7 +168,7 @@ const scratchLayerFor = async (
     readonly order: string[];
   },
 ) => {
-  await writeFile(join(f.plan.root, ".lando.yml"), "name: source\nruntime: 4\nservices: {}\n");
+  await writeFile(join(f.plan.root, ".lando.yml"), "name: source\nservices: {}\n");
   const planner = await Effect.runPromise(AppPlanner.pipe(Effect.provide(f.layer)));
   const registry = await Effect.runPromise(RuntimeProviderRegistry.pipe(Effect.provide(f.layer)));
   const events = await Effect.runPromise(EventService.pipe(Effect.provide(f.layer)));

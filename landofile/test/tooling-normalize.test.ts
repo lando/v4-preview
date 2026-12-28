@@ -212,6 +212,12 @@ describe("normalizeToolingTask", () => {
     expect(Result.isFailure(inspection) ? inspection.failure.map((issue) => issue.path) : []).toEqual([path]);
   });
 
+  test("a task may set LANDO_EVENT_ variables at every level", () => {
+    const env = { LANDO_EVENT_APP: "shop" };
+    const task = { env, vars: { X: { sh: "echo x", env } }, cmds: [{ cmd: "echo x", env }] };
+    expect(Result.isSuccess(normalizeToolingTask("run", task))).toBe(true);
+  });
+
   test("locates both alias declarations without serializing the locator or authored values", () => {
     const result = normalizeToolingTask(
       "run",

@@ -12,6 +12,8 @@ tags: [docs, provider-lando, setup, windows]
 
 Lando talks to that machine over the named pipe `\\.\pipe\podman-lando`, not a Unix socket. Bind mounts are VM-mediated, so `bindMountPerformance` reports `slow`.
 
+When Windows is very busy, Lando can report that Windows Subsystem for Linux (WSL) stopped answering: it has already tried again by itself, and gives up with this error after about 90 seconds.
+
 ## What setup will do
 
 A fresh Lando-owned Windows machine uses a rootful Podman runtime inside its isolated VM. This does not elevate Lando on the Windows host or give containers Windows administrator access. Setup does not silently convert an existing machine from rootless to rootful.

@@ -83,7 +83,7 @@ test.each([
       ]),
     };
   });
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "configured-default" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "configured-default" });
   const load = Effect.succeed(config);
   const unsupported = (name: string) =>
     Effect.fail(
@@ -125,7 +125,10 @@ test.each([
     ),
     Layer.succeed(
       ContainerHelperAssets,
-      ContainerHelperAssets.of({ resolve: () => Effect.die("unused helper") }),
+      ContainerHelperAssets.of({
+        locate: () => Effect.die("unused helper"),
+        resolve: () => Effect.die("unused helper"),
+      }),
     ),
     Layer.succeed(ManagedFileService, Effect.runSync(makeTestManagedFileStore()).service),
     Layer.succeed(PathsService, makeLandoPaths({ userDataRoot: "/tmp/selection" })),

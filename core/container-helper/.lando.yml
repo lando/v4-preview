@@ -1,5 +1,4 @@
 name: lando-container-helper
-runtime: 4
 services:
   builder:
     type: compose

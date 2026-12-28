@@ -11,6 +11,21 @@ const mapValue = (value: unknown, transform: (plain: unknown) => unknown): unkno
       ? override(mapValue(value.value, transform))
       : transform(value);
 
+const rootedSource = (source: string, sourceRoot: string, appRoot: string): string =>
+  sourceRoot === appRoot || isAbsolute(source) || isRemoteSource(source)
+    ? source
+    : resolve(sourceRoot, source);
+
+/** One spelling for every way of writing the same fragment. */
+export const normalizedToolingSource = (source: string, sourceRoot: string): string =>
+  isRemoteSource(source) ? source : resolve(sourceRoot, source);
+
+/** Which include a false `when` turns off: one with this namespace and this source. */
+export const toolingIncludeIdentity = (
+  { namespace, source }: { readonly namespace?: string | undefined; readonly source: string },
+  sourceRoot: string,
+): string => JSON.stringify([namespace ?? null, normalizedToolingSource(source, sourceRoot)]);
+
 export const resolveToolingIncludeSourceRoots = (
   landofile: Record<string, unknown>,
   sourceRoot: string,
@@ -18,9 +33,7 @@ export const resolveToolingIncludeSourceRoots = (
 ): Record<string, unknown> => {
   const source = (value: unknown) =>
     mapValue(value, (plain) =>
-      typeof plain !== "string" || sourceRoot === appRoot || isAbsolute(plain) || isRemoteSource(plain)
-        ? plain
-        : resolve(sourceRoot, plain),
+      typeof plain === "string" ? rootedSource(plain, sourceRoot, appRoot) : plain,
     );
   const includes = mapValue(landofile.includes, (plain) =>
     Array.isArray(plain)
@@ -31,19 +44,5 @@ export const resolveToolingIncludeSourceRoots = (
         )
       : plain,
   );
-  const toolingIncludes = mapValue(landofile.toolingIncludes, (plain) =>
-    isPlainRecord(plain)
-      ? Object.fromEntries(
-          Object.entries(plain).map(([namespace, entry]) => [
-            namespace,
-            mapValue(entry, (item) => (isPlainRecord(item) ? { ...item, file: source(item.file) } : item)),
-          ]),
-        )
-      : plain,
-  );
-  return {
-    ...landofile,
-    ...(includes === undefined ? {} : { includes }),
-    ...(toolingIncludes === undefined ? {} : { toolingIncludes }),
-  };
+  return { ...landofile, ...(includes === undefined ? {} : { includes }) };
 };

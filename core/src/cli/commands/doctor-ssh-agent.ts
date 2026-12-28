@@ -88,8 +88,8 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
     });
   const inspect: Effect.Effect<Details["upstream"], never, PathsService> = Effect.gen(function* () {
     switch (intent.mode) {
-      case "sidecar": {
-        if (input.idleProvider !== undefined) return { source: "sidecar" as const, reachable: false };
+      case "managed": {
+        if (input.idleProvider !== undefined) return { source: "managed" as const, reachable: false };
         const socket = yield* input.sshService.getAgentSocket(AppId.make("global"));
         const provider =
           socket.runtimeVolume !== undefined && Option.isSome(registry)
@@ -107,7 +107,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
           const readiness = waitAfterSetup ? yield* awaitRuntimeSshAgent() : undefined;
           readinessDetail = readiness?.detail;
           return {
-            source: "sidecar" as const,
+            source: "managed" as const,
             reachable: readiness === undefined ? yield* runtimeSshAgentReady : readiness.state === "ready",
           };
         }
@@ -120,7 +120,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
         const probed = yield* Effect.result(probeAgent(upstream));
         if (waitAfterSetup && probed._tag === "Failure") readinessDetail = causeMessage(probed.failure);
         return {
-          source: "sidecar" as const,
+          source: "managed" as const,
           reachable: probed._tag === "Success",
           ...(probed._tag === "Success" ? { identities: probed.success.identities } : {}),
         } satisfies Details["upstream"];
@@ -152,7 +152,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   }).pipe(
     Effect.catch((error) =>
       Effect.succeed({
-        source: intent.mode === "sidecar" ? "sidecar" : "none",
+        source: intent.mode === "managed" ? "managed" : "none",
         reachable: false,
         ...(error instanceof SshAgentUnavailableError
           ? {
@@ -165,13 +165,13 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
   );
   let upstream = yield* inspect;
   const fixContext: Record<string, string> = {};
-  const sidecarSkipped = intent.mode === "sidecar" && input.idleProvider !== undefined;
+  const sidecarSkipped = intent.mode === "managed" && input.idleProvider !== undefined;
   if (input.fix && !sidecarSkipped && (!upstream.reachable || delivery === "none")) {
     switch (intent.mode) {
       case "host":
         fixContext.fixOutcome = "skipped-manual";
         break;
-      case "sidecar": {
+      case "managed": {
         const setup = yield* Effect.result(input.sshService.setup({ force: false }));
         if (Result.isSuccess(setup)) {
           waitAfterSetup = true;
@@ -184,7 +184,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
         fixContext.fixExitCode = recovered ? "0" : "1";
         if (!recovered) {
           const { redact } = yield* resolveSecretsRedactor({
-            sourceEnv: input.env ?? (yield* CliInvocation).env,
+            hostEnv: input.env ?? (yield* CliInvocation).env,
           });
           fixContext.fixError = redact(
             Result.isFailure(setup)
@@ -199,9 +199,9 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
     }
   }
   const ready = sidecarReadyAfterRepair && upstream.reachable && delivery !== "none";
-  const recovery = intent.mode === "sidecar" ? "automatic" : "manual";
+  const recovery = intent.mode === "managed" ? "automatic" : "manual";
   const danglingEnvNote =
-    upstream.danglingEnvSocket === undefined || upstream.source === "sidecar" || upstream.source === "none"
+    upstream.danglingEnvSocket === undefined || upstream.source === "managed" || upstream.source === "none"
       ? {}
       : {
           danglingEnvSocket: upstream.danglingEnvSocket,
@@ -212,7 +212,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
       ? "The shell's agent socket points at one that no longer exists (common after VS Code or SSH reconnects). Open a new terminal, then restart the app. Select a provider with agentSocket delivery; host forwarding fails closed when unavailable."
       : "Start your SSH agent and set sshAgent.socket or SSH_AUTH_SOCK to its socket path. Select a provider with agentSocket delivery; host forwarding fails closed when unavailable.";
   const securityPosture: "sidecar-managed-keys" | "host-signatures" | "host-win32-loopback" =
-    intent.mode === "sidecar"
+    intent.mode === "managed"
       ? "sidecar-managed-keys"
       : (input.platform ?? process.platform) === "win32" && delivery === "guest-bridge"
         ? "host-win32-loopback"
@@ -247,7 +247,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
     context: {
       subsystem: "ssh",
       ...(sidecarSkipped ? { sidecarSkipped: "true", runtimeStatus: "idle" } : {}),
-      subsystemId: intent.mode === "sidecar" ? input.sshService.id : "host",
+      subsystemId: intent.mode === "managed" ? input.sshService.id : "host",
       ready: String(ready),
       state: ready ? "ready" : "degraded",
       mode: intent.mode,
@@ -280,7 +280,7 @@ export const sshAgentPostureCheck = Effect.fnUntraced(function* (
               intent.mode === "host"
                 ? hostSolution
                 : `${input.fix ? SSH_SPEC.manualRemediation : SSH_SPEC.automaticRemediation} Select a provider with agentSocket delivery if delivery is none. Sidecar forwarding is best-effort.`,
-            ...(intent.mode === "sidecar"
+            ...(intent.mode === "managed"
               ? { command: input.fix ? "lando setup" : "lando doctor --fix" }
               : {}),
           },

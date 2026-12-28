@@ -1,9 +1,13 @@
 import { ServiceFeatureError } from "@lando/sdk/errors";
 import type { EndpointPlan, ServiceConfig, ServicePlan } from "@lando/sdk/schema";
-import { DependencyEnvironmentIntent, landoServiceStoreName, normalizeAppSlug } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  DependencyEnvironmentIntent,
+  landoServiceStoreName,
+  normalizeAppSlug,
+} from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import { AUTHORED_BUILD_STEP_PREFIX, isAuthoredBuildStep } from "../planner/authored-build-step.ts";
 import { invalidAcquisitionError } from "./build-step-acquisitions.ts";
 import { finalizeDataVersion } from "./data-version.ts";
 import { type BaseSeed, type DraftServicePlan, type PreFinalizationServicePlan, makeDraft } from "./draft.ts";
@@ -17,6 +21,7 @@ import {
   prepareServiceComposition,
 } from "./feature-preparation.ts";
 import { finalizeDraft } from "./finalize-service.ts";
+import { reservedBuildStepError } from "./reserved-build-step.ts";
 
 export type { BaseSeed } from "./draft.ts";
 export type { ExtraArgsLauncher } from "./extra-args-launcher.ts";
@@ -31,7 +36,7 @@ export interface ComposeServiceFeature {
 export interface ComposeServiceInput {
   readonly base: BaseSeed;
   readonly baseKind: ServiceFeatureContext["base"];
-  readonly appName?: string | undefined;
+  readonly appName: string;
   readonly dataName?: string | undefined;
   readonly appSlug: string;
   readonly appRoot: ServiceFeatureContext["appRoot"];
@@ -67,7 +72,9 @@ const makeContext = (
   },
   serviceStoreName: (role) =>
     landoServiceStoreName(
-      input.dataName === undefined ? input.appSlug : normalizeAppSlug(input.dataName, input.appRoot),
+      input.dataName === undefined
+        ? input.appSlug
+        : normalizeAppSlug(input.dataName, AbsolutePath.make(input.appRoot)),
       draft.name,
       role,
     ),
@@ -114,12 +121,6 @@ const makeContext = (
   },
   setDataVersion: (contract) => {
     draft.dataVersion = contract;
-    draft.dataVersionProcess = {
-      artifactRef: draft.artifact?.kind === "ref" ? draft.artifact.ref : undefined,
-      command: draft.command,
-      entrypoint: draft.entrypoint,
-      pgdata: draft.environment.PGDATA,
-    };
   },
   setCerts: (certs) => {
     draft.certs = { ...certs };
@@ -160,7 +161,6 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     readonly routeHostnameEnv: readonly string[];
     readonly extraArgsLauncher: ExtraArgsLauncher | undefined;
     readonly launcherProjectUser: DraftServicePlan["launcherProjectUser"];
-    readonly dataVersionProcess: DraftServicePlan["dataVersionProcess"];
   },
   ServiceFeatureError
 > {
@@ -206,16 +206,8 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
         }
         const invalidSources = invalidAcquisitionError(feature.id, draft.buildSteps.slice(firstStep));
         if (invalidSources !== undefined) return yield* invalidSources;
-        const reserved = draft.buildSteps.slice(firstStep).find(isAuthoredBuildStep);
-        if (reserved !== undefined) {
-          return yield* Effect.fail(
-            new ServiceFeatureError({
-              feature: feature.id,
-              message: `Build step ${reserved.id} uses the reserved ${AUTHORED_BUILD_STEP_PREFIX} prefix.`,
-              remediation: "Rename the build step and its dependencies to use a feature-specific prefix.",
-            }),
-          );
-        }
+        const reserved = reservedBuildStepError(feature.id, draft.buildSteps.slice(firstStep));
+        if (reserved !== undefined) return yield* reserved;
       }),
     { discard: true },
   );
@@ -231,7 +223,6 @@ export const applyPreparedService = Effect.fn("ServiceFeature.applyPreparedServi
     routeHostnameEnv,
     extraArgsLauncher: launcher.current,
     launcherProjectUser: draft.launcherProjectUser,
-    dataVersionProcess: draft.dataVersionProcess,
   };
 });
 
@@ -264,7 +255,7 @@ export const composeServiceWithContributions = Effect.fn("ServiceFeature.compose
 export const composeService = Effect.fn("ServiceFeature.composeService")(function* (
   input: ComposeServiceInput,
 ): Effect.fn.Return<PreFinalizationServicePlan, ServiceFeatureError> {
-  const { plan, endpointContributions, dataVersionProcess } = yield* composeServiceWithContributions(input);
+  const { plan, endpointContributions } = yield* composeServiceWithContributions(input);
   const endpoints = normalizeEndpoints(endpointContributions, input.normalizedConfig);
   const endpointError = endpointValidationError(endpoints, {
     appRoot: input.appRoot,
@@ -280,5 +271,5 @@ export const composeService = Effect.fn("ServiceFeature.composeService")(functio
       }),
     );
   }
-  return finalizeDataVersion({ ...plan, endpoints }, dataVersionProcess);
+  return finalizeDataVersion({ ...plan, endpoints });
 });

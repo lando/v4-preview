@@ -161,6 +161,24 @@ describe("generic CLI command lifecycle", () => {
     ]);
   });
 
+  test.each(["app:start", "app:restart", "app:rebuild"])(
+    "a dry run of %s gives subscribers no command event, and a real run does",
+    async (commandId) => {
+      const run = async (dryRun: boolean, outcome: Effect.Effect<string, CommandLifecycleTestError>) => {
+        const harness = makeRecordingHarness();
+        const invocation = { ...canonicalInvocation, commandId, flags: { "dry-run": dryRun } };
+        await runWithRendererHandling(outcome, optionsFor<string>(harness, invocation));
+        return harness.events.map((event) => event._tag);
+      };
+      expect(await run(true, Effect.succeed("previewed"))).toEqual([]);
+      expect(await run(true, Effect.fail(new CommandLifecycleTestError({ message: "no" })))).toEqual([]);
+      expect(await run(false, Effect.succeed("done"))).toEqual([
+        `cli-${commandId}-init`,
+        `cli-${commandId}-run`,
+      ]);
+    },
+  );
+
   test("publishes exit code and duration on successful completion", async () => {
     // Given
     const harness = makeRecordingHarness();

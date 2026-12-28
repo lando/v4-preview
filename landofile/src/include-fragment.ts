@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import type { ValueWithOrigins } from "@lando/sdk/landofile";
+import { isLandofileOverride, isLandofileReset, override, valueOriginAt } from "@lando/sdk/landofile";
 import { Effect, Predicate } from "effect";
 import { rejectComposeKeys } from "./compose/rejections.ts";
 import { composeIncludeDefaults } from "./include-compose-defaults.ts";
@@ -7,15 +7,71 @@ import type { FragmentResult, ResolveContext } from "./include-context.ts";
 import { includeError, realpathOrSelf } from "./include-guard.ts";
 import { resolveLandofileLoadExpressions } from "./load-expression.ts";
 import { parseLandofile, withLandofileParseLayer } from "./parser.ts";
-import { prepareOverlay } from "./pipeline/prepare.ts";
+import { type PreparedOverlay, prepareOverlay } from "./pipeline/prepare.ts";
 import {
   type AuthoredDocument,
-  type AuthoredOrigin,
+  type AuthoredOverlay,
   type SourceDocument,
   emptyProvenance,
   normalizeReferencedFiles,
 } from "./provenance.ts";
+import { landofileValidationError } from "./validation.ts";
 import type { VersionConstraintEntry } from "./version-constraint.ts";
+
+/**
+ * Compose names its own fragments with a top-level `include:` list. Rewrite it here as
+ * `includes` entries, so nothing past this file knows the Compose spelling. Each entry keeps the
+ * authored `include[i]` origin.
+ */
+const lowerComposeInclude = Effect.fnUntraced(function* (
+  overlay: PreparedOverlay,
+  file: string,
+  documents: readonly SourceDocument[],
+) {
+  if (!Object.hasOwn(overlay.value, "include")) return overlay;
+  const { include, ...value } = overlay.value;
+  const node = valueOriginAt(overlay.origins, ["include"]);
+  const children = new Map(overlay.origins.children);
+  children.delete("include");
+  const origins = { ...overlay.origins, children };
+  if (isLandofileReset(include)) return { value, origins };
+  const paths = isLandofileOverride(include) ? include.value : include;
+  const invalid = (Array.isArray(paths) ? [...paths.entries()] : [[undefined, paths] as const]).flatMap(
+    ([index, path]) => (typeof index === "number" && typeof path === "string" ? [] : [index]),
+  );
+  if (!Array.isArray(paths) || invalid.length > 0)
+    return yield* landofileValidationError(
+      file,
+      invalid.map((index) => {
+        const path = index === undefined ? ["include"] : ["include", index];
+        return {
+          path,
+          message: "A Compose include list takes file paths.",
+          suggestion: "Write include as a list of paths, such as include: [./compose.db.yml].",
+          source: valueOriginAt(overlay.origins, path).source,
+        };
+      }),
+      { documents },
+    );
+  const authored = isLandofileOverride(value.includes) ? value.includes.value : value.includes;
+  const includes = Array.isArray(authored) ? authored : [];
+  const entries = [...includes, ...paths.map((source) => ({ source, kind: "compose" }))];
+  const includesNode = overlay.origins.children.get("includes") ?? { ...node, children: new Map() };
+  children.set("includes", {
+    ...includesNode,
+    children: new Map([
+      ...includesNode.children,
+      ...paths.map((_path, index) => {
+        const entry = valueOriginAt(overlay.origins, ["include", index]);
+        return [includes.length + index, { ...entry, children: new Map([["source", entry]]) }] as const;
+      }),
+    ]),
+  });
+  return {
+    value: { ...value, includes: isLandofileOverride(value.includes) ? override(entries) : entries },
+    origins,
+  };
+});
 
 export const parseFragment = Effect.fnUntraced(function* (
   fragment: FragmentResult & { readonly kind: "landofile" | "compose" | "tooling" },
@@ -79,14 +135,14 @@ export const parseFragment = Effect.fnUntraced(function* (
         kind: "parse-failed",
       }),
     );
-  if (Object.hasOwn(value, "name") || Object.hasOwn(value, "runtime") || Object.hasOwn(value, "recipe"))
+  if (Object.hasOwn(value, "name") || Object.hasOwn(value, "recipe"))
     return yield* Effect.fail(
       includeError({
-        message: `Include ${fragment.sourceId} must not declare top-level name:, runtime:, or recipe:.`,
+        message: `Include ${fragment.sourceId} must not declare top-level name: or recipe:.`,
         source: fragment.sourceId,
         kind: "forbidden-field",
         remediation:
-          "Remove top-level name:, runtime:, and recipe: from the fragment; the including Landofile owns the app's identity and recipe options.",
+          "Remove top-level name: and recipe: from the fragment; the including Landofile owns the app's identity and recipe options.",
       }),
     );
   // Remote snapshots live in a shared cache, not the app's bindable source tree.
@@ -105,7 +161,9 @@ export const parseFragment = Effect.fnUntraced(function* (
         }
       : undefined;
   const document = fragment.kind === "compose" ? composeIncludeDefaults(value, composeRoots) : value;
-  const prepared = yield* prepareOverlay(document, { file: fragment.filePath, layer }, parsed);
+  const overlay = yield* prepareOverlay(document, { file: fragment.filePath, layer }, parsed);
+  const prepared =
+    fragment.kind === "compose" ? yield* lowerComposeInclude(overlay, fragment.filePath, documents) : overlay;
   return {
     value: prepared.value,
     provenance: {
@@ -116,9 +174,10 @@ export const parseFragment = Effect.fnUntraced(function* (
   } satisfies AuthoredDocument;
 });
 
-export const withoutIncludeArrays = (landofile: AuthoredDocument): ValueWithOrigins<AuthoredOrigin> => {
-  const { include: _include, includes: _includes, ...rest } = landofile.value;
-  return { value: rest, origins: landofile.provenance.origins };
+export const withoutIncludes = (landofile: AuthoredDocument): AuthoredOverlay => {
+  const { includes: _includes, ...rest } = landofile.value;
+  const { origins, disabledTooling } = landofile.provenance;
+  return { value: rest, origins, disabledTooling };
 };
 
 /**

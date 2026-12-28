@@ -257,7 +257,7 @@ test("emits one ToolingInputError for an omitted non-trailing positional on CLI,
     tool: "inspect",
     field: "first",
     message: "Positional argument first cannot be omitted before a later value.",
-    remediation: expect.stringContaining("lando inspect"),
+    remediation: "Provide first.",
   };
   expect(results.cli).toMatchObject({ _tag: "Failure", failure: expected });
   expect(results.event).toMatchObject({ _tag: "Failure", failure: expected });

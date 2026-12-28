@@ -37,7 +37,7 @@ export type DataVersionRead =
   | {
       readonly kind: "unavailable";
       readonly reason: string;
-      /** The volume holds a restore or import that was cut short; finishing it may make it readable. */
+      /** The volume holds a restore, import, or upgrade that was cut short; finishing it may make it readable. */
       readonly interrupted?: true;
     };
 
@@ -153,7 +153,7 @@ export const decodeOfflineVersionRecords = (
   if (rootState === "interrupted")
     return {
       kind: "unavailable",
-      reason: "an interrupted volume import or restore left the database storage in a partial state",
+      reason: "an interrupted restore, import, or upgrade left the database storage in a partial state",
       interrupted: true,
     };
   if (rootState !== "empty" && rootState !== "populated") return UNREADABLE_RECORD;
@@ -225,4 +225,34 @@ export const readOfflineVersion = Effect.fn("DataVersion.readOfflineVersion")(fu
           : decodeOfflineVersionRecords(read.value, records, contract),
     }),
   );
+});
+
+/** Leftovers of a killed import count as free, because the next import removes them first. */
+const measureVolumeScript = `du -sk "$0" && df -Pk "$0" && { du -sk "$0/${VOLUME_IMPORT_PREFIX}"* 2>/dev/null || :; }`;
+
+/** The volume's contents and the free space of its file system, in bytes. Undefined when unknown. */
+export const measureVolume = Effect.fn("DataVersion.measureVolume")(function* (input: {
+  readonly provider: Pick<RuntimeProviderShape, "run">;
+  readonly plan: AppPlanBase;
+  readonly mount: VolumeMountPlan;
+}): Effect.fn.Return<{ readonly used: number; readonly available: number } | undefined> {
+  const { provider, plan, mount } = input;
+  const measured = yield* Effect.scoped(
+    provider.run({
+      owner: { app: plan.id, plan },
+      image: dataHelperImage.ref,
+      mounts: [{ ...mount, readOnly: true }],
+      command: ["sh", "-c", measureVolumeScript, mount.target],
+      captureStdout: true,
+      remove: true,
+    }),
+  ).pipe(Effect.timeoutOption(OFFLINE_HELPER_DEADLINE), Effect.option, Effect.map(Option.flatten));
+  if (Option.isNone(measured) || measured.value.exitCode !== 0) return undefined;
+  const [du = "", , df = "", ...staged] = measured.value.stdout.trim().split("\n");
+  const leftover = staged.reduce((sum, line) => sum + (Number.parseInt(line, 10) || 0), 0);
+  const used = Number.parseInt(du, 10) - leftover;
+  const available = Number.parseInt(df.split(/\s+/u)[3] ?? "", 10) + leftover;
+  return Number.isFinite(used) && Number.isFinite(available)
+    ? { used: used * 1024, available: available * 1024 }
+    : undefined;
 });

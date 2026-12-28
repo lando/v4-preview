@@ -158,14 +158,20 @@ const bundledSpecs = BUNDLED_COMMAND_DESCRIPTORS.map(({ destructive: declared, .
 });
 
 describe("MCP default allowlist derivation", () => {
-  test.each(["app:start", "app:info"])("%s keeps local web reports out of MCP tool inputs", (id) => {
+  test.each([
+    ["app:start", "web", true],
+    ["app:info", "web", true],
+    ["app:start", "restore-point", ["point-1"]],
+    ["app:restart", "restore-point", ["point-1"]],
+    ["app:rebuild", "restore-point", ["point-1"]],
+  ] as const)("%s keeps --%s out of MCP tool inputs", (id, flag, value) => {
     const spec = specFor(id);
-    expect(spec.flags?.web).toBeDefined();
+    expect(spec.flags?.[flag]).toBeDefined();
     const tool = mcpRegistryFromBuiltIns([{ spec }]).commandEntries[0]?.spec;
     if (tool === undefined) throw new Error(`Missing MCP tool for ${id}`);
 
-    expect(deriveToolInputSchema(tool)).not.toHaveProperty("properties.flags.properties.web");
-    expect(() => validateToolInput(tool, { flags: { web: true } })).toThrow(McpToolInputError);
+    expect(deriveToolInputSchema(tool)).not.toHaveProperty(["properties", "flags", "properties", flag]);
+    expect(() => validateToolInput(tool, { flags: { [flag]: value } })).toThrow(McpToolInputError);
     expect(validateToolInput(tool, { flags: { service: ["api"] } }).flags).toEqual({ service: ["api"] });
   });
 

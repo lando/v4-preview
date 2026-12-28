@@ -128,6 +128,7 @@ const run = async (
         lookupKey: "probe",
         task,
         input: { _tag: "RawArgv", argv: options.argv ?? [] },
+        agentEnvAllowlist: [],
         source: { path: "/app/.lando.yml", task: "probe" },
       },
       sites,

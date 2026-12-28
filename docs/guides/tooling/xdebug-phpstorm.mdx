@@ -31,6 +31,8 @@ The first line of `lando xdebug status`, `lando xdebug on`, and `lando xdebug of
 
 `xdebug: true` enables mode `debug`. A string such as `xdebug: "debug,develop"` sets `xdebug.mode` to that list. `xdebug: false` (the default) installs nothing. Setting `XDEBUG_MODE` in `environment:` does not add the extension.
 
+Xdebug isn't an [`extensions:`](../services/php-customization.mdx#add-a-php-extension) entry: Lando refuses `extensions: [xdebug]` and tells you to set `xdebug:`. The two keys work together on one service.
+
 If more than one PHP service enables Xdebug, `lando xdebug` uses the
 [primary service](../landofile/your-landofile.mdx#choose-the-default-service)
 if it enables Xdebug. Otherwise, it uses the Xdebug-enabled service whose
@@ -262,7 +264,7 @@ expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ targets: [
       <Verify errorTag="LandofileValidationError" expect={{ regex: "Unsupported Xdebug mode" }} />
     </Step>
   </Scenario>
-  <Scenario id="extension-loads-on-php-8-6" layer="e2e" timeout={900000} render={false} reason="Build the PHP 8.6 Xdebug pin on the stock image and prove the extension loads">
+  <Scenario id="extension-loads-on-php-8-6" layer="e2e" timeout={900000} render={false} reason="Build the PHP 8.6 Xdebug pin on the stock image, prove the extension loads, and prove the build keeps the compiler for later steps">
     <Step name="start">
       <UseFixture name="xdebug-php86" />
       <Run command="lando start" />
@@ -270,6 +272,9 @@ expect(JSON.parse(lastRun.stdout).result.target.runs).toMatchObject({ targets: [
     <Step name="verify-extension">
       <Verify command={`lando exec app -- php -r 'echo phpversion("xdebug"), PHP_EOL;'`} expect={{ stdout: { regex: "^3\\.\\d+\\.\\d+(?:(?:alpha|beta|RC)\\d+)?\\s*$" } }} />
       <Verify command="lando xdebug status" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+(?:(?:alpha|beta|RC)\\d+)? enabled \\(debug\\)" } }} />
+    </Step>
+    <Step name="compiler-stays">
+      <Verify command="lando exec app -- sh -c 'gcc --version && command -v phpize && command -v make && command -v autoconf'" expect={{ stdout: { regex: "gcc[\\s\\S]*/phpize\\r?\\n[\\s\\S]*/make\\r?\\n[\\s\\S]*/autoconf" } }} />
     </Step>
     <Step name="toggle">
       <Verify command="lando xdebug off" expect={{ stdout: { regex: "Xdebug 3\\.\\d+\\.\\d+(?:(?:alpha|beta|RC)\\d+)? disabled" } }} />

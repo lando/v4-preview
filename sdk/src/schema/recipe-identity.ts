@@ -6,6 +6,7 @@ import {
   SHA256_PREFIXED_DIGEST_PATTERN,
   patternString,
 } from "./string-forms.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 const metadata = (identifier: string, description: string) => ({
   identifier,
@@ -88,6 +89,7 @@ export const RecipeServiceMap = Schema.Record(
   Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
   Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
 )
+  .annotate(userNamedKeys)
   .pipe(
     Schema.check(
       Schema.makeFilter(

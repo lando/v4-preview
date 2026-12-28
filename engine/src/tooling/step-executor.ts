@@ -1,7 +1,7 @@
+import { matrixItems } from "@lando/landofile/matrix-items";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ToolingStepConditionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
-import type { ToolingVarLiteral } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
 import { isEventBoundaryError, isInvocationRefusal } from "./event-errors.ts";
 
@@ -35,14 +35,6 @@ interface StepExecutionDependencies {
     ToolingStepExpressionError
   >;
 }
-
-const matrixItems = (axes: Extract<ToolingStepSelector, { readonly kind: "matrix" }>["axes"]) => {
-  let items: ReadonlyArray<Readonly<Record<string, ToolingVarLiteral>>> = [{}];
-  for (const [name, values] of axes) {
-    items = items.flatMap((item) => values.map((value) => ({ ...item, [name]: value })));
-  }
-  return items;
-};
 
 export const selectorIterations = (
   selector: ToolingStepSelector,

@@ -1,5 +1,4 @@
 name: fastapi-demo
-runtime: 4
 services:
   cache:
     type: redis
@@ -10,7 +9,7 @@ services:
     port: 8000
     framework: fastapi
     routes:
-      - hostname: "{{ app.name }}.{{ proxy.defaultDomain }}"
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
     depends_on:
       - database
       - cache

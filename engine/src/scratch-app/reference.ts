@@ -1,4 +1,5 @@
 import { ScratchAppNotFoundError } from "@lando/sdk/errors";
+import { isLandoScratchSlug } from "@lando/sdk/schema";
 import { Result } from "effect";
 
 const SCRATCH_BASE_MAX_LENGTH = 40 - "scratch-".length - "-000000".length;
@@ -14,7 +15,8 @@ export const sanitizeScratchBase = (base: string): string => {
   return cleaned.length === 0 ? "scratch" : cleaned;
 };
 
-const idBase = (id: string): string | undefined => /^scratch-(.+)-[0-9a-f]{6}$/u.exec(id)?.[1];
+const idBase = (id: string): string | undefined =>
+  isLandoScratchSlug(id) ? id.slice("scratch-".length, -"-000000".length) : undefined;
 
 export const scratchAppNotFoundError = (
   reference: string,

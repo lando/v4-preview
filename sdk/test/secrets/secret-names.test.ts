@@ -4,6 +4,7 @@ import {
   createRedactor,
   isSecretEnvName,
   isSecretFieldName,
+  isSecretInputName,
   isSecretStructuralName,
   nameSegments,
 } from "@lando/sdk/secrets";
@@ -279,3 +280,21 @@ test("transcript masks nested query secrets and its distinct command grammar", (
     "capi_key=public-metadata",
   );
 });
+
+test.each([
+  ...["max", "min", "total", "num", "prompt", "completion", "input", "output", "context", "cached"],
+  ...["reasoning", "used", "remaining", "budget", "limit", "max-completion", "max-new"],
+])("an input named %s-tokens is a count", (word) => {
+  expect(isSecretInputName(`${word}-tokens`)).toBe(false);
+  expect(isSecretInputName(`${word}_tokens`.toUpperCase())).toBe(false);
+});
+
+test.each(["token-count", "tokens-used", "token-limit", "tokenBudget", "TOKENS_REMAINING", "maxTokens"])(
+  "an input named %s is a count",
+  (name) => expect(isSecretInputName(name)).toBe(false),
+);
+
+test.each([
+  ...["tokens", "token", "max-token", "github-tokens", "refresh-tokens", "session-tokens", "NPM_TOKENS"],
+  ...["new-tokens", "climax-tokens", "max-github-tokens", "max-password", "LANDO_SECRET_MAX_TOKENS"],
+])("an input named %s is a secret", (name) => expect(isSecretInputName(name)).toBe(true));

@@ -100,7 +100,6 @@ test.skipIf(liveSocket === undefined)(
                 context: { appRoot: root.appRoot, env: {} },
                 document: {
                   name,
-                  runtime: 4,
                   provider: ProviderId.make("podman"),
                   services: { [service]: { type: serviceType.id, home: false, appMount: false } },
                 },

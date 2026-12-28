@@ -117,7 +117,7 @@ const fixture = async () => {
     userDataRoot: AbsolutePath.make(join(base, "data")),
     userCacheRoot: AbsolutePath.make(join(base, "cache")),
     userConfRoot: AbsolutePath.make(join(base, "conf")),
-    defaultProviderId: TestRuntimeProvider.id,
+    defaultProvider: TestRuntimeProvider.id,
   };
   await Promise.all(
     [appRoot, config.userDataRoot, config.userCacheRoot, config.userConfRoot].map((path) =>
@@ -127,7 +127,7 @@ const fixture = async () => {
   const name = basename(base).toLowerCase();
   await Bun.write(
     join(appRoot, ".lando.yml"),
-    `name: ${name}\nruntime: 4\nprovider: ${TestRuntimeProvider.id}\nrouter:\n  enabled: false\nprimary: cache\nservices:\n  cache:\n    type: redis\n    home: false\n`,
+    `name: ${name}\nprovider: ${TestRuntimeProvider.id}\nrouter:\n  enabled: false\nprimary: cache\nservices:\n  cache:\n    type: redis\n    home: false\n`,
   );
   const ambient = makeLandoPaths();
   const paths = makeLandoPaths(config);

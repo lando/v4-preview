@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { makeMcpAllowPolicy } from "@lando/mcp/catalog";
 import { LandoEvent } from "@lando/sdk/events";
-import { AbsolutePath, LandofileShape, LoadScopedLandofile } from "@lando/sdk/schema";
+import { AbsolutePath, LoadScopedLandofile, NamedLandofile } from "@lando/sdk/schema";
 import { AppPlanner, EventService } from "@lando/sdk/services";
 import { TestRuntimeProvider, planWithCapabilities } from "@lando/sdk/test";
 import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Result, Schema, Scope } from "effect";
@@ -74,7 +74,7 @@ const plan = (generation: McpAppGenerationRecord, app: FixtureApp, type: string)
   planWithCapabilities(
     LoadScopedLandofile.make({
       stage: "load-scoped",
-      document: Schema.decodeUnknownSync(LandofileShape)({
+      document: Schema.decodeUnknownSync(NamedLandofile)({
         name: "generation-plan",
         router: { enabled: false },
         services: { web: { type, image: "alpine", home: false } },

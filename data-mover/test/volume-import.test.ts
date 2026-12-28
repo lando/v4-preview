@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { DataTargetExistsError } from "@lando/sdk/errors";
-import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { VolumeImportSpec } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 import { runScoped, store, withCatalog } from "./catalog-fixture.ts";
-import { concatBytes, tarArchive } from "./tar-fixture.ts";
+import { concatBytes, importedArchive, tarArchive } from "./tar-fixture.ts";
 
 const recorder = () => {
   let committed: Uint8Array | undefined;
@@ -11,9 +11,9 @@ const recorder = () => {
     get committed() {
       return committed;
     },
-    importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+    importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
       Effect.gen(function* () {
-        const archive = yield* Stream.runCollect(spec.archive).pipe(
+        const archive = yield* Stream.runCollect(importedArchive(spec)).pipe(
           Effect.map((chunks) => concatBytes(chunks)),
         );
         yield* spec.beforeCommit;

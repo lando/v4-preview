@@ -150,7 +150,7 @@ describe("combined doctor certificate and network-trust wiring", () => {
     const secret = "doctor-network-secret";
     const path = `/unreadable/${secret}/corp-root.pem`;
     const redactedPath = "/unreadable/[redacted]/corp-root.pem";
-    const config = makeConfig({ network: { ca: { certs: [path] } } });
+    const config = makeConfig({ tls: { ca: { certs: [path] } } });
 
     // When
     const report = await Effect.runPromise(

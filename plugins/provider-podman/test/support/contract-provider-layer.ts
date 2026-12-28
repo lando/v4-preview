@@ -1,6 +1,5 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
+  locateBuiltContainerHelperForTest,
   resolveBuiltContainerHelperForTest,
   supervisedExecFixtureOptions,
 } from "@lando/container-runtime/testing/exec-supervision";
@@ -10,12 +9,14 @@ import { layer as providerLayer } from "@lando/provider-podman";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
+import { makeProcessTestDir } from "../../../../scripts/test-preload-teardown.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 export const makeProviderLayer = (options: NonNullable<Parameters<typeof providerLayer>[0]> = {}) =>
   Layer.effect(RuntimeProvider, Effect.map(RuntimeProvider, withTestVolumeLocks)).pipe(
     Layer.provide(
       providerLayer({
+        locateContainerHelper: locateBuiltContainerHelperForTest,
         resolveContainerHelper: resolveBuiltContainerHelperForTest,
         ...(process.env.LANDO_USER_DATA_ROOT === undefined
           ? {}
@@ -26,7 +27,7 @@ export const makeProviderLayer = (options: NonNullable<Parameters<typeof provide
           options.appliedPlanState ??
           makePluginStateStore(
             makeTestStateStore().service,
-            AbsolutePath.make(join(tmpdir(), `podman-contract-${crypto.randomUUID()}`)),
+            AbsolutePath.make(makeProcessTestDir("podman-contract-")),
             ownerOnlyFileAccess,
           ),
       }),

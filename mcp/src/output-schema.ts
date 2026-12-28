@@ -2,6 +2,7 @@ import {
   CheckResult,
   type JsonSchemaName,
   LandofileShape,
+  PreviewedSecret,
   ServiceInfo,
   StartedService,
   getJsonSchema,
@@ -58,9 +59,13 @@ interface ResourceCandidate {
 }
 
 // Key sets come from the schema AST so JSON Schema is generated only for a candidate whose keys match.
-const RESOURCES = { ServiceInfo, LandofileShape, StartedService, CheckResult } satisfies Partial<
-  Record<JsonSchemaName, Schema.Top>
->;
+const RESOURCES = {
+  ServiceInfo,
+  LandofileShape,
+  StartedService,
+  CheckResult,
+  PreviewedSecret,
+} satisfies Partial<Record<JsonSchemaName, Schema.Top>>;
 
 let candidates: ReadonlyArray<ResourceCandidate> | undefined;
 const resourceCandidates = (): ReadonlyArray<ResourceCandidate> => {

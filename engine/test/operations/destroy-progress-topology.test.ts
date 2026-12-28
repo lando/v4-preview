@@ -570,7 +570,7 @@ describe("destroy progress topology", () => {
     const reason = new ProxyError({
       message: "Router service missing is not installed.",
       proxyId: "missing",
-      remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+      remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
     });
     const router = makeUnavailableRouter(reason);
     const harness = makeHarness({ router });
@@ -601,7 +601,7 @@ describe("destroy progress topology", () => {
       new ProxyError({
         message: "Router service missing is not installed.",
         proxyId: "missing",
-        remediation: "Install a RouterService plugin or configure `defaultRouterService` to an installed id.",
+        remediation: "Install a RouterService plugin or configure `defaultRouter` to an installed id.",
       }),
       (owner) => Effect.sync(() => void withdrawn.push(String(owner.id))),
     );

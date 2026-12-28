@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -16,7 +16,8 @@ import {
 import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { makeAppliedPlanStore } from "../src/applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "../src/data-root-purge.ts";
 import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
@@ -24,6 +25,7 @@ import { dockerEngineIdentity } from "../src/engine-identity.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { preflightRecordedPurge } from "../src/purge-placement.ts";
 import { makeResourceOwnershipStore } from "../src/resource-ownership.ts";
+import { windowsMachineNetworkName } from "../src/windows-machine-network-name.ts";
 import { plan } from "./fixtures/environment-values.ts";
 import { purgeImages } from "./fixtures/purge-images.ts";
 
@@ -50,6 +52,7 @@ const fixture = ({
   used = false,
   reachable = true,
   legacy = false,
+  bridgeName = bridge,
 } = {}) => {
   const containers = new Map<string, Readonly<Record<string, string>>>([
     ["owned", { ...appLabels, "dev.lando.service": "web" }],
@@ -58,7 +61,7 @@ const fixture = ({
   const networks = new Map<string, { Name: string; Labels: Readonly<Record<string, string>> }>([
     [
       "bridge",
-      { Name: bridge, Labels: { ...rootLabels, [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE } },
+      { Name: bridgeName, Labels: { ...rootLabels, [LANDO_NETWORK_ROLE_LABEL]: LANDO_SHARED_NETWORK_ROLE } },
     ],
     ["private", { Name: "web-private", Labels: appLabels }],
   ]);
@@ -206,6 +209,108 @@ test("deletes only this root's objects in dependency order, with owned images re
   expect([...containers.keys()]).toEqual(["peer"]);
 });
 
+/** Runs a sweep over containers with their own `StopTimeout`, answering each stop as `stop` says. */
+const sweepStops = (
+  timeouts: Readonly<Record<string, number>>,
+  stop: (ref: string) => Effect.Effect<EngineHttpResponse>,
+  wait: "89 seconds" | "2 hours",
+) => {
+  const { api, actions, containers } = fixture();
+  const inner = api.request;
+  if (inner === undefined) throw new Error("Missing fixture request");
+  const stops: string[] = [];
+  for (const ref of Object.keys(timeouts)) containers.set(ref, containers.get("owned") ?? {});
+  const engine: EngineHttpApi = {
+    request: (input) => {
+      const [, kind, ref = "", verb] = input.path.split("/");
+      if (kind === "containers" && input.method === "POST") {
+        stops.push(input.path);
+        return stop(ref);
+      }
+      if (kind !== "containers" || verb !== "json" || timeouts[ref] === undefined) return inner(input);
+      return inner(input).pipe(
+        Effect.map((response) => {
+          const body = JSON.parse(response.body);
+          return response.status === 200
+            ? {
+                ...response,
+                body: JSON.stringify({ ...body, Config: { ...body.Config, StopTimeout: timeouts[ref] } }),
+              }
+            : response;
+        }),
+      );
+    },
+  };
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const prepared = yield* preflightDataRootPurge(engine, ctx, options);
+      if (prepared.kind !== "reachable") throw new Error("Expected a reachable engine");
+      const child = yield* Effect.forkChild(prepared.sweep());
+      yield* TestClock.adjust(wait);
+      const early = child.pollUnsafe();
+      yield* TestClock.adjust("1 second");
+      return { early, result: yield* Fiber.join(child), actions, stops, containers };
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+};
+
+test("keeps a container that outlasts its own stop deadline, reports it, and sweeps the rest", async () => {
+  const swept = await sweepStops(
+    { owned: 60, next: 0 },
+    (ref) => (ref === "owned" ? Effect.never : Effect.succeed({ status: 204, body: "" })),
+    "89 seconds",
+  );
+
+  expect(swept.early).toBeUndefined();
+  expect(swept.stops).toEqual(["/containers/owned/stop", "/containers/next/stop"]);
+  expect(swept.result.failed).toEqual([
+    "container owned: The container did not stop within 90 seconds: its stop grace period plus 30 seconds for the runtime to answer. It was not removed.",
+  ]);
+  expect(swept.actions).not.toContain("containers:owned");
+  expect(swept.containers.has("owned")).toBe(true);
+  expect(swept.result.removed).toContain("container next");
+  expect(swept.result.removed).toContain("volume db");
+});
+
+test.each([
+  ["a grace longer than the flat request limit", 7200],
+  ["an unlimited grace", -1],
+])("waits out %s", async (_name, timeout) => {
+  const swept = await sweepStops(
+    { owned: timeout },
+    () => Effect.sleep("7201 seconds").pipe(Effect.as({ status: 204, body: "" })),
+    "2 hours",
+  );
+
+  expect(swept.early).toBeUndefined();
+  expect(swept.result).toMatchObject({ failed: [], retained: [] });
+  expect(swept.result.removed).toContain("container owned");
+});
+
+test.each([
+  ["already gone", 404, false],
+  ["already stopped", 304, true],
+])("treats a container %s as no failure", async (_name, status, removed) => {
+  const swept = await sweepStops({ owned: 10 }, () => Effect.succeed({ status, body: "" }), "89 seconds");
+
+  expect(swept.result.failed).toEqual([]);
+  expect(swept.actions.includes("containers:owned")).toBe(removed);
+});
+
+test("removes a shared bridge the Windows machine renamed, and retains one under a name nobody planned", async () => {
+  const renamed = fixture({ bridgeName: windowsMachineNetworkName("2026-12-24T00:00:00Z", bridge) });
+  expect(await sweep(renamed.api)).toMatchObject({ retained: [], failed: [] });
+  // The shared bridge goes last, after every private network that could still use it.
+  expect(renamed.actions.filter((action) => action.startsWith("networks:"))).toEqual([
+    "networks:private",
+    "networks:bridge",
+  ]);
+
+  const unplanned = fixture({ bridgeName: "vm-shared" });
+  expect((await sweep(unplanned.api)).retained).toEqual(["network bridge: structural ownership unverified"]);
+  expect(unplanned.actions).not.toContain("networks:bridge");
+});
+
 const withInventory = async (run: (opts: typeof options, pluginRoot: string) => Promise<void>) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-purge-")));
   try {
@@ -217,6 +322,55 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
     await rm(root, { recursive: true, force: true });
   }
 };
+
+const expectInventoryRefusal = async (dataRoot: string) => {
+  const api: EngineHttpApi = {
+    request: () => Effect.die("Purge must verify ownership before probing the engine"),
+  };
+  await expect(
+    Effect.runPromise(preflightDataRootPurge(api, ctx, { ...options, dataRoot })),
+  ).rejects.toMatchObject({
+    _tag: "ProviderUnavailableError",
+    operation: "resource-ownership",
+  });
+};
+
+test("purge accepts the canonical root with missing inventory but refuses its alias", () =>
+  withInventory(async ({ dataRoot }) => {
+    const root = join(dataRoot, process.platform === "win32" ? "installation" : "literal\\..");
+    const alias = join(dataRoot, "alias");
+    await mkdir(root);
+    await symlink(root, alias, "junction");
+    await expectInventoryRefusal(alias);
+    const { api } = fixture();
+    const result = await Effect.runPromise(preflightDataRootPurge(api, ctx, { ...options, dataRoot: root }));
+    expect(result.kind).toBe("reachable");
+  }));
+
+test("purge refuses a dangling link in place of a missing inventory", () =>
+  withInventory(async ({ dataRoot }, pluginRoot) => {
+    await mkdir(pluginRoot, { recursive: true });
+    await symlink(join(dataRoot, "missing"), join(pluginRoot, "resource-ownership"), "junction");
+    await expectInventoryRefusal(dataRoot);
+  }));
+
+test("purge refuses a data root whose parent traversal crosses a directory link", () =>
+  withInventory(async ({ dataRoot }) => {
+    const child = join(dataRoot, "physical", "child");
+    await mkdir(child, { recursive: true });
+    const alias = join(dataRoot, "alias");
+    await symlink(child, alias, "junction");
+    await expectInventoryRefusal(`${alias}/..`);
+  }));
+
+test("purge refuses an inventory linked outside the canonical data root", () =>
+  withInventory(async ({ dataRoot }) => {
+    const root = join(dataRoot, "installation");
+    const pluginRoot = makeLandoPaths({ userDataRoot: root }).pluginStateDir(pluginId);
+    await mkdir(pluginRoot, { recursive: true });
+    await symlink(dataRoot, join(pluginRoot, "resource-ownership"), "junction");
+    await expectInventoryRefusal(root);
+  }));
 
 test("purge needs the recorded daemon, including when a different socket aliases it", () =>
   withInventory(async (opts, pluginRoot) => {

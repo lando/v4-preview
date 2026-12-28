@@ -53,22 +53,19 @@ const expectFailure = <E>(exit: Exit.Exit<unknown, E>): E => {
 };
 
 describe("Compose project field capabilities", () => {
-  test("Given declared project fields, when planning, then configs and secrets are preserved losslessly", async () => {
+  test("Given declared project fields, when planning, then configs are preserved losslessly", async () => {
     // Given
     const configs = { app: { file: "./app.conf", name: "runtime-app" } } as const;
-    const secrets = { token: { environment: "APP_TOKEN", name: "runtime-token" } } as const;
     const extension = { nested: [1, "two", { enabled: true }] } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "project-fields",
-      runtime: 4,
       configs,
-      secrets,
       "x-project": extension,
       services: { web: { image: "node:lts", home: false } },
     });
     const capabilities = {
       ...TestRuntimeProvider.capabilities,
-      composeProjectFields: { supported: ["configs", "secrets"] },
+      composeProjectFields: { supported: ["configs"] },
     } satisfies ProviderCapabilities;
 
     await withTempCwd(async () => {
@@ -79,53 +76,48 @@ describe("Compose project field capabilities", () => {
       // Then
       expect(Exit.isSuccess(exit)).toBe(true);
       if (Exit.isSuccess(exit)) {
-        expect(exit.value.extensions.compose).toEqual({ configs, secrets, "x-project": extension });
+        expect(exit.value.extensions.compose).toEqual({ configs, "x-project": extension });
       }
     });
   });
 
-  test.each(["configs", "secrets"] as const)(
-    "Given an undeclared %s project field, when planning, then planning fails closed",
-    async (field) => {
-      // Given
-      const landofile = Schema.decodeUnknownSync(LandofileShape)({
-        name: `${field}-field`,
-        runtime: 4,
-        [field]: { app: { file: `./${field}.txt` } },
-        services: { web: { image: "node:lts", home: false } },
-      });
+  test("Given an undeclared configs project field, when planning, then planning fails closed", async () => {
+    // Given
+    const landofile = Schema.decodeUnknownSync(LandofileShape)({
+      name: "configs-field",
+      configs: { app: { file: "./configs.txt" } },
+      services: { web: { image: "node:lts", home: false } },
+    });
 
-      await withTempCwd(async () => {
-        // When
-        const unsupported = {
-          ...TestRuntimeProvider.capabilities,
-          composeProjectFields: { supported: [] as const },
-          composeServiceFields: { supported: ["labels"] as const },
-        };
-        const exit = await planExit(landofile, unsupported);
+    await withTempCwd(async () => {
+      // When
+      const unsupported = {
+        ...TestRuntimeProvider.capabilities,
+        composeProjectFields: { supported: [] as const },
+        composeServiceFields: { supported: ["labels"] as const },
+      };
+      const exit = await planExit(landofile, unsupported);
 
-        // Then
-        const failure = expectFailure(exit);
-        expect(failure).toBeInstanceOf(CapabilityError);
-        expect(failure).toMatchObject({
-          _tag: "CapabilityError",
-          key: field,
-          feature: `compose project field ${field}`,
-          capability: "composeSpec",
-          providerId: "lando",
-        });
-        if (!(failure instanceof CapabilityError)) throw new Error("Expected a CapabilityError");
-        expect(failure.remediation?.length ?? 0).toBeGreaterThan(0);
+      // Then
+      const failure = expectFailure(exit);
+      expect(failure).toBeInstanceOf(CapabilityError);
+      expect(failure).toMatchObject({
+        _tag: "CapabilityError",
+        key: "configs",
+        feature: "compose project field configs",
+        capability: "composeSpec",
+        providerId: "lando",
       });
-    },
-  );
+      if (!(failure instanceof CapabilityError)) throw new Error("Expected a CapabilityError");
+      expect(failure.remediation?.length ?? 0).toBeGreaterThan(0);
+    });
+  });
 
   test("Given only a top-level x-prefixed key, when support is omitted, then planning preserves it inertly", async () => {
     // Given
     const extension = { nested: { enabled: true } } as const;
     const landofile = Schema.decodeUnknownSync(LandofileShape)({
       name: "project-extension",
-      runtime: 4,
       "x-project": extension,
       services: { web: { image: "node:lts", home: false } },
     });

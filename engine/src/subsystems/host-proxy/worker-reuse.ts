@@ -66,7 +66,9 @@ export const reuseHostProxyWorker = Effect.fnUntraced(function* (
           const current = yield* readWorkerRecord(options.app, options.paths);
           if (current?.sessionId !== record.sessionId) return;
           // Closing a session leaves its containers running; they keep the container-facing directory.
-          const removeRunDir = Effect.promise(() => resetHostProxyRunDirectory(dirname(claim.path)));
+          const removeRunDir = Effect.promise(() =>
+            resetHostProxyRunDirectory(dirname(claim.path), options.privateFileAccess),
+          );
           if (!(yield* isOwnerOnlyRecordFile(claim.path, options.privateFileAccess))) {
             yield* changeWorkerClaim(claim, "reap-stale", removeRunDir);
             return;

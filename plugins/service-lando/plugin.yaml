@@ -7,6 +7,11 @@ updateable: true
 entry: ./src/index.ts
 
 contributes:
+  commands:
+    - id: "profile:list"
+      summary: "List the PHP requests and scripts XHProf profiled, newest first."
+    - id: "profile:show"
+      summary: "Show which functions took the time in a PHP profile, and what called them."
   serviceTypes:
     - "apache"
     - "compose"
@@ -32,9 +37,6 @@ contributes:
     - "mssql:2019"
     - "mssql:2022"
     - "mysql"
-    - "mysql:8.0"
-    - "mysql:8.4"
-    - "mysql:9.7"
     - "nginx"
     - "node"
     - "node:lts"
@@ -74,6 +76,7 @@ contributes:
     - "varnish"
     - "varnish:6"
     - "varnish:7"
+    - "xhgui"
   serviceFeatures:
     - "lando.user-id"
     - "lando.gpg-agent"
@@ -120,12 +123,14 @@ contributes:
     - "service-lando.tomcat"
     - "service-lando.valkey"
     - "service-lando.varnish"
+    - "service-lando.xhgui"
   appFeatures:
     - "service-lando.mailpit.wire"
     - "service-lando.php.db-client"
     - "service-lando.adminer.wire"
     - "service-lando.phpmyadmin.wire"
     - "service-lando.nginx.php-fpm.wire"
+    - "service-lando.xhgui.wire"
   globalServices:
     - id: "mailpit"
       module: "./src/global-services/mailpit.ts"

@@ -194,12 +194,12 @@ test.each(["yaml", "typescript"])("keeps pre-stop files on the %s target", async
     const actualRoot = AbsolutePath.make(join(root, "actual", "global"));
     const configuredData = join(root, "configured");
     const configuredRoot = AbsolutePath.make(join(configuredData, "global"));
-    const configuredOverlay = "name: configured\nruntime: 4\n";
+    const configuredOverlay = "name: configured\n";
     const configuredDist = renderGlobalDist({ configured: { image: "configured:test" } });
     await mkdir(configuredRoot, { recursive: true });
     await writeFile(join(configuredRoot, ".lando.yml"), configuredOverlay);
     await writeFile(join(configuredRoot, ".lando.dist.yml"), configuredDist);
-    const typescript = "export default { runtime: 4 };\n";
+    const typescript = 'export default { lando: "^4" };\n';
     if (form === "typescript") {
       await mkdir(actualRoot, { recursive: true });
       await writeFile(join(actualRoot, ".lando.ts"), typescript);

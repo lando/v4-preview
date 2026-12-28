@@ -32,8 +32,8 @@ test("MCP exec-result rendering masks bare whole-token password, keeps wordpress
   const service = makeRedactionService();
   await Effect.runPromise(service.registerValues(values.substring));
   await Effect.runPromise(service.registerValues(values.wholeToken, { match: "whole-token" }));
-  const sourceEnv = {};
-  const redactor = await Effect.runPromise(service.forProfile("secrets", { sourceEnv }));
+  const hostEnv = {};
+  const redactor = await Effect.runPromise(service.forProfile("secrets", { hostEnv }));
   const payload = "PASSWORD=wordpress\nwp-content/plugins/wordpress-seo\nprefix-substring-private-suffix";
   const entry = {
     kind: "command" as const,
@@ -54,7 +54,7 @@ test("MCP exec-result rendering masks bare whole-token password, keeps wordpress
         effective: new Set([entry.spec.id]),
         allowlistSource: "defaults",
         redactor,
-        resultRedactor: (tokens) => service.forProfile("secrets", { sourceEnv, authoritativeTokens: tokens }),
+        resultRedactor: (tokens) => service.forProfile("secrets", { hostEnv, authoritativeTokens: tokens }),
         execute: () =>
           Effect.succeed(
             resolveCommandCompletion(entry.spec.id, { stdout: payload }, () => ({

@@ -28,7 +28,7 @@ export const lowerLegacySsl = (service: V4Wire, ctx: ServiceLoweringContext, id:
       );
       return {
         patch: {
-          certs: true,
+          tls: { cert: true },
           endpoints: [
             published
               ? { kind: "published", protocol: "https", port: appPort, publication: {} }
@@ -48,7 +48,7 @@ export const lowerLegacySsl = (service: V4Wire, ctx: ServiceLoweringContext, id:
         ),
       );
     }
-    return { patch: { certs: true }, diagnostics, claims: cursor.claims };
+    return { patch: { tls: { cert: true } }, diagnostics, claims: cursor.claims };
   }
   for (const key of ["sport", "sslExpose"]) {
     if (Object.hasOwn(service, key))
@@ -60,5 +60,5 @@ export const lowerLegacySsl = (service: V4Wire, ctx: ServiceLoweringContext, id:
         ),
       );
   }
-  return { patch: service.ssl === false ? { certs: false } : {}, diagnostics, claims: cursor.claims };
+  return { patch: service.ssl === false ? { tls: { cert: false } } : {}, diagnostics, claims: cursor.claims };
 };

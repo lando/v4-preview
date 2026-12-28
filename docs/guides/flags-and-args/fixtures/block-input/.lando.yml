@@ -1,0 +1,47 @@
+name: block-input
+primary: app
+services:
+  app:
+    type: compose
+    image: alpine:3.20
+    command: sleep infinity
+tooling:
+  say:
+    service: app
+    args:
+      to: {}
+    cmd: |
+      echo first
+      echo in app:
+  note:
+    service: app
+    cmd: |
+      cat <<EOF
+      a note
+      EOF
+  where:
+    service: app
+    cmd: (cd /tmp && pwd)
+  started:
+    service: app
+    cmd: cat /tmp/started
+  host-say:
+    service: ":host"
+    args:
+      to: {}
+    flags:
+      tone: {}
+    cmd: |
+      echo first
+      echo on host:
+      # greet someone
+  host-branch:
+    service: ":host"
+    cmd: |
+      if true; then
+        echo ran
+      fi
+events:
+  post-start:
+    - cmd: if true; then echo ready > /tmp/started; fi
+      service: app

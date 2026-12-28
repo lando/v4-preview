@@ -7,8 +7,8 @@ import { definePlugin } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   GlobalConfig,
-  LandofileShape,
   LoadScopedLandofile,
+  NamedLandofile,
   PluginManifest,
 } from "@lando/sdk/schema";
 import { AppPlanner, ConfigService, FileSyncEngine } from "@lando/sdk/services";
@@ -79,7 +79,7 @@ test("the generated runtime plans and acquires an explicit engine without resurr
           const resolver = Context.get(context, FileSyncResolver);
           const planner = Context.get(context, AppPlanner);
           expect(resolver.candidates.map(({ id }) => id)).toEqual(["explicit-sync"]);
-          const document = Schema.decodeUnknownSync(LandofileShape)({
+          const document = Schema.decodeUnknownSync(NamedLandofile)({
             name: "runtime-sync-policy",
             router: { enabled: false },
             services: { app: { type: "compose", image: "alpine", home: false } },

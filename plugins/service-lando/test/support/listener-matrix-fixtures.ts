@@ -115,4 +115,5 @@ func main() { log.Fatal(http.ListenAndServe("0.0.0.0:" + os.Getenv("PORT"), http
   { contract: "tomcat", service: { type: "tomcat:11", appMount: "/app" } }, // Catalog's digest-pinned jre21 artifact.
   { contract: "valkey", service: { type: "valkey" } }, // valkey/valkey:8
   { contract: "varnish", service: { type: "varnish:7", backend: "backend" } },
+  { contract: "xhgui", service: { type: "xhgui" } },
 ];

@@ -18,6 +18,7 @@ import { startAppForTarget } from "../../src/operations/start.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
+import { ApprovalsSettled } from "../../src/project-approval/authorize.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import * as ProviderExecToolingEngine from "../../src/services/tooling-engine.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
@@ -63,6 +64,7 @@ const fixture = (
   const appliedPlans: AppliedAppPlan[] = [];
   if (status !== "inspect-failed" && status !== "absent") observed.set(appserver, status);
   const applied: string[][] = [];
+  const mayAsk: boolean[] = [];
   const executed: Array<{ readonly service: string; readonly user?: string }> = [];
   let inspections = 0;
   let record: AppliedAppPlan | undefined;
@@ -108,7 +110,8 @@ const fixture = (
             });
       }),
     onApply: (selected, options) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        mayAsk.push(!(yield* ApprovalsSettled));
         applied.push(Object.keys(selected.services).sort());
         appliedPlans.push(appliedPlanRecord(selected));
       }).pipe(
@@ -154,7 +157,7 @@ const fixture = (
     BunProcessRunner.layer,
     ProviderExecToolingEngine.layer.pipe(Layer.provide(fixture.layer)),
   );
-  return { applied, appliedPlans, executed, observed, layer, events: fixture.events };
+  return { applied, mayAsk, appliedPlans, executed, observed, layer, events: fixture.events };
 };
 
 const run = (
@@ -257,6 +260,8 @@ test("a pre-task step starts its idle target, and the body reuses it", async () 
     success: { exitCode: 0, service: "appserver", started: ["cache", "appserver"] },
   });
   expect(f.applied).toEqual([["appserver", "cache"]]);
+  // The start is an operation of its own, so it may ask, although the step it is for only checks.
+  expect(f.mayAsk).toEqual([true]);
   expect(f.executed.map(({ service }) => service)).toEqual(["appserver", "appserver"]);
 });
 

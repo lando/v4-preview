@@ -3,10 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { CI_PLATFORMS, PLATFORM_READINESS_CELLS } from "../../../scripts/ci-platforms.ts";
 
 describe("platform readiness cells", () => {
-  test("keeps liveProviderIntegration true only for linux-x64", () => {
+  test("keeps liveProviderIntegration true only for linux-x64 and windows-x64", () => {
     // Given: the CI platform catalog.
     // When: liveProviderIntegration is read per platform.
-    // Then: only linux-x64 is true; every other platform is false.
+    // Then: only linux-x64 and windows-x64 are true; every other platform is false.
     expect(
       CI_PLATFORMS.map((platform) => ({
         id: platform.id,
@@ -17,7 +17,7 @@ describe("platform readiness cells", () => {
       { id: "darwin-x64", liveProviderIntegration: false },
       { id: "linux-arm64", liveProviderIntegration: false },
       { id: "linux-x64", liveProviderIntegration: true },
-      { id: "windows-x64", liveProviderIntegration: false },
+      { id: "windows-x64", liveProviderIntegration: true },
       { id: "windows-arm64", liveProviderIntegration: false },
     ]);
   });

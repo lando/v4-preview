@@ -3,9 +3,10 @@ import * as Events from "@lando/engine/services/event-service";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { RedactionService } from "@lando/redaction/service";
 import { createBufferedRendererIO } from "@lando/renderer/io";
+import { makePlainRenderer } from "@lando/renderer/runtime";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import { PluginPackageOperationError, ProcessExecError, ProcessTimeoutError } from "@lando/sdk/errors";
-import { EventService, ProcessRunner, type ProcessSpawnOptions } from "@lando/sdk/services";
+import { EventService, ProcessRunner, type ProcessSpawnOptions, Renderer } from "@lando/sdk/services";
 import { Effect, Layer, Stream } from "effect";
 import { ChildOutput, makeChildOutputPolicy } from "../../src/cli/child-output.ts";
 import { MetaBunResultSchema, metaBun, metaX } from "../../src/cli/commands/bun.ts";
@@ -58,7 +59,7 @@ test("machine X has no stdout banner and preserves its stdin descriptor", async 
       return { exitCode: 0, stdout: "package output" };
     }),
   );
-  await runWithRendererHandling(metaX({ spec: "fixture", argv: [] }), {
+  await runWithRendererHandling(metaX({ spec: "https://bot:hunter2secret@example.com/fixture", argv: [] }), {
     runtime: Layer.succeed(ProcessRunner, runner),
     rendererMode: "plain",
     resultFormat: "json",
@@ -69,11 +70,43 @@ test("machine X has no stdout banner and preserves its stdin descriptor", async 
     formatError: () => "unexpected failure",
   });
   expect(JSON.parse(io.stdout())).toMatchObject({
-    result: { spec: "fixture", exitCode: 0 },
+    result: { spec: "https://[redacted]@example.com/fixture", exitCode: 0 },
     output: { chunks: [{ _tag: "stdout", chunk: "package output" }] },
   });
   expect(requests[0]).toMatchObject({ capture: true, inheritStdin: true });
   expect(requests[0]?.inheritOutput).toBeUndefined();
+});
+
+test("the X banner and a failed run mask credentials in the package URL", async () => {
+  const io = createBufferedRendererIO();
+  const spec = "https://bot:hunter2secret@registry.example.com/pkg.tgz";
+  const cmds: (readonly string[])[] = [];
+  const failure = await Effect.runPromise(
+    metaX({ spec, argv: [] }).pipe(
+      Effect.provideService(
+        ProcessRunner,
+        processRunnerFor((request) => {
+          cmds.push(request.args);
+          return Effect.fail(
+            new ProcessExecError({
+              cmd: `bun x ${spec}`,
+              message: `Could not run ${spec}`,
+              remediation: `Check ${spec}`,
+            }),
+          );
+        }),
+      ),
+      Effect.provideService(Renderer, makePlainRenderer(io)),
+      Effect.provideService(
+        ChildOutput,
+        makeChildOutputPolicy({ native: true, stdin: true, stream: undefined }),
+      ),
+      Effect.flip,
+    ),
+  );
+  expect(cmds).toEqual([["x", spec]]);
+  expect(io.stderr()).toContain("Running https://[redacted]@registry.example.com/pkg.tgz\n");
+  expect(io.stdout() + io.stderr() + JSON.stringify(failure)).not.toContain("hunter2secret");
 });
 
 test.each(["stdout", "stderr"] as const)(

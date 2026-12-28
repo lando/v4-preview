@@ -94,8 +94,7 @@ export interface ToolingInvocation {
   readonly env?: Environment;
   /**
    * Resolved host agent-context env allowlist to forward beneath the service
-   * and task env. Omitted falls back to the built-in allowlist; an empty array
-   * disables forwarding (opt-out / off-switch).
+   * and task env. Omitted or empty forwards nothing.
    */
   readonly agentEnvAllowlist?: ReadonlyArray<string>;
   /** Provider PTY allocation intent. Omission remains noninteractive. */

@@ -29,7 +29,7 @@ const plan = (provider: string): AppliedAppPlan =>
     services: {},
   });
 const layers = (plans: ReadonlyArray<AppliedAppPlan>, globalRoot: AbsolutePath = root) => {
-  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: "docker" });
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: "docker" });
   return Layer.mergeAll(
     globalPolicyFixture,
     makeTestStateStore().layer,

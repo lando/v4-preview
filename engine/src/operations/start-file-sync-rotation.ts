@@ -18,13 +18,15 @@ import {
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { fileSyncPriorIsCompatibleWithDesired, hasCompleteFileSyncCoverage } from "./file-sync-plan.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import type { PrepareUpgrade } from "./upgrade-restore-points.ts";
 
 /** Called under the app lock, before drain invalidation, hooks, or replacement intent. */
-export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSync")(function* (
+export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSync")(function* <
+  E = never,
+  R = never,
+>(
   target: ResolvedAppTarget,
   provider: PreparedRuntimeProvider,
-  beforeRotate: PrepareUpgrade = Effect.void,
+  beforeRotate: Effect.Effect<void, E, R> = Effect.void,
 ) {
   const desired = yield* fileSyncBundle(target.plan);
   // An interrupted replacement must resume its recorded identity, never supersede it.
@@ -100,6 +102,8 @@ export const rotateChangedFileSync = Effect.fn("AppOperation.rotateChangedFileSy
   const stateStore = yield* StateStore;
   yield* withLaunchVolumeCoordination({
     plan: old,
+    // The new settings may add a volume another app owns; refuse it before replacing anything.
+    additionalPlans: [target.plan],
     provider: oldProvider,
     stateStore,
     body: Effect.fnUntraced(function* () {

@@ -11,10 +11,9 @@ import {
   orderMounts,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { SSH_AGENT_PLAN_EXTENSION_KEY } from "../ssh/intent.ts";
+import { sshAgentPlanExtension } from "../ssh/intent.ts";
 import { type AgentRelaySession, agentSocketMountPlan } from "./session.ts";
 
-const Intent = Schema.Struct({ mode: Schema.Literals(["host", "sidecar"]) });
 const Features = Schema.Struct({ featureIds: Schema.Array(Schema.String) });
 const target = PortablePath.make(AGENT_SOCKET_CONTAINER_DIR.ssh);
 const knownHostsTarget = PortablePath.make("/etc/ssh/ssh_known_hosts");
@@ -22,7 +21,7 @@ const ownedTargets: readonly string[] = [target, knownHostsTarget];
 type OverlaySession = Pick<AgentRelaySession, "mount" | "kind" | "socketName">;
 
 export const serviceHasSshAgentFeature = (service: ServicePlan): boolean => {
-  if (Schema.is(Intent)(service.extensions[SSH_AGENT_PLAN_EXTENSION_KEY])) return true;
+  if (sshAgentPlanExtension(service) !== undefined) return true;
   const features = service.extensions["@lando/core/service-features"];
   return Schema.is(Features)(features) && features.featureIds.includes("lando.ssh-agent");
 };

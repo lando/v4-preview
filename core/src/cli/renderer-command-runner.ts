@@ -7,7 +7,7 @@
  * run with that teardown. Nothing here writes the terminal document.
  */
 
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
 import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
 import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
@@ -91,7 +91,7 @@ export type CommandRun<A> =
       readonly _tag: "completed";
       readonly completed: CompletedCommandResult<A>;
       readonly deprecations: ReadonlyArray<DeprecationUse>;
-      readonly proxyDefaultDomain?: string;
+      readonly routerDefaultDomain?: string;
       readonly rendered?: RenderedOutput;
     }
   | {
@@ -272,12 +272,12 @@ export const runCommandInScope = <A, E, R, RE>(
             output.io,
           )
         : undefined;
-    const proxyDefaultDomain = yield* resolveProxyDefaultDomain;
+    const routerDefaultDomain = yield* resolveRouterDefaultDomain;
     return {
       _tag: "completed",
       completed,
       deprecations,
-      ...(proxyDefaultDomain === undefined ? {} : { proxyDefaultDomain }),
+      ...(routerDefaultDomain === undefined ? {} : { routerDefaultDomain }),
       ...(rendered === undefined ? {} : { rendered }),
     };
   });

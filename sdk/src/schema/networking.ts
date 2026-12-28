@@ -6,12 +6,14 @@ import { ComposeProjectFieldCapabilities } from "./compose-project-field-capabil
 import { ComposeServiceFieldCapabilities } from "./compose-service-field-capabilities.ts";
 import { withDefaultKey } from "./default-key.ts";
 import { EndpointPlan as EndpointPlanSchema } from "./endpoint.ts";
+import { SchemaNotCredentialAnnotationId } from "./environment-value.ts";
 import { CertificateName, HostAliasName, RouteHostname, RoutePathPrefix } from "./hostname.ts";
 import { ListenerObservation } from "./listener-observation.ts";
 import { AbsolutePath, PortNumber, ServiceName } from "./primitives.ts";
 import { RouteFilter } from "./route-filter.ts";
 import { scanFields } from "./scan-fields.ts";
 import { ServiceDependencyCondition } from "./service-dependency.ts";
+import { userNamedKeys } from "./user-named-keys.ts";
 
 export { HealthcheckPlan } from "./healthcheck-plan.ts";
 
@@ -149,6 +151,9 @@ export const ScannerConfig = Schema.Union([
   description: "Post-start URL scan settings, or false to skip scanning.",
 });
 export type ScannerConfig = typeof ScannerConfig.Type;
+
+/** The `User-Agent` of Lando's own URL checks, so an app and its access log can tell them from visitors. */
+export const URL_CHECK_USER_AGENT = "Lando URL check";
 
 export const ScanPlan = Schema.Struct({
   enabled: Schema.Boolean.annotate({ description: "Whether to scan this service after start." }),
@@ -291,7 +296,9 @@ export const PerAppBridgePlan = Schema.Struct({
    * Extra per-service DNS aliases on this network, from a service's
    * `networks.default.aliases`. Every service also keeps its service name.
    */
-  aliases: Schema.optionalKey(Schema.Record(ServiceName, Schema.Array(Schema.String))).annotate({
+  aliases: Schema.optionalKey(
+    Schema.Record(ServiceName, Schema.Array(Schema.String)).annotate(userNamedKeys),
+  ).annotate({
     description: "Extra per-service DNS aliases on the per-app bridge from networks.default.aliases.",
   }),
 }).annotate({
@@ -316,7 +323,7 @@ export const SharedNetworkMembershipPlan = Schema.Struct({
    * `<service>.<app>.internal` so siblings and global services resolve it on
    * the shared network.
    */
-  aliases: Schema.Record(ServiceName, Schema.Array(Schema.String)),
+  aliases: Schema.Record(ServiceName, Schema.Array(Schema.String)).annotate(userNamedKeys),
 }).annotate({
   description:
     "Planned membership in a shared cross-application network, with the network name and DNS aliases for each service.",
@@ -348,7 +355,10 @@ export const AuthoredNetworkPlan = Schema.Struct({
         description: "DNS aliases: <service>.<slug>.internal, then authored aliases.",
       }),
     }),
-  ).annotate({ description: "Services that join this network, keyed by service name." }),
+  ).annotate({
+    ...userNamedKeys,
+    description: "Services that join this network, keyed by service name.",
+  }),
 });
 export type AuthoredNetworkPlan = typeof AuthoredNetworkPlan.Type;
 
@@ -440,7 +450,11 @@ export const ProviderCapabilities = Schema.Struct({
   }),
   artifactBuild: Schema.Boolean,
   artifactPull: Schema.Boolean,
-  buildSecrets: Schema.Boolean,
+  buildSecrets: Schema.Boolean.annotate({
+    description:
+      "Whether an image build can read secrets by id without keeping them in the image (`ArtifactBuildRequest.secrets`).",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   buildSsh: Schema.Boolean,
   multiServiceApply: Schema.Boolean,
   serviceExec: Schema.Boolean,
@@ -485,7 +499,12 @@ export const ProviderCapabilities = Schema.Struct({
   fileSyncTargets: Schema.optionalKey(Schema.Literal("prepared-volume")).annotate({
     description: "Provider implements preparation and inspection of owned file-sync volume targets.",
   }),
-  copyMounts: Schema.Boolean,
+  secretFiles: Schema.optionalKey(Schema.Literals(["none", "writable-root", "any-root"])).annotate({
+    title: "Secret Files",
+    description:
+      "Where the provider can write secret files before a container starts: any-root includes a read-only root filesystem and a path beneath a tmpfs, writable-root includes neither, and none (or omission) means unsupported.",
+    [SchemaNotCredentialAnnotationId]: true,
+  }),
   copyOnWriteAppRoot: Schema.Boolean,
   serializesVolumeCopyUp: Schema.optionalKey(Schema.Boolean).annotate({
     title: "Serializes Volume Copy-Up",
@@ -496,6 +515,10 @@ export const ProviderCapabilities = Schema.Struct({
   volumeArchive: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Whether the provider streams whole-volume archives and replaces volume contents in one staged operation; omission means unsupported.",
+  }),
+  volumeSubpath: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether a container can mount a directory inside a volume, which lets a volume's new contents be built in place before they are swapped in; omission means unsupported.",
   }),
   serviceFileCopy: Schema.Literals(["native", "exec", "none"]),
   artifactExport: Schema.Boolean,

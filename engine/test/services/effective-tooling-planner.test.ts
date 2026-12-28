@@ -57,7 +57,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -228,7 +227,7 @@ test("attaches effective tooling on fresh and cache-hit plans and keys service t
     expect(registryIds).toEqual([]);
 
     await Effect.runPromise(runTooling({ name: "inspect" }).pipe(Effect.provide(toolingLayer)));
-    expect(invocation?.commands).toEqual([["sh", "-c", 'second "$@"', "lando-tooling"]]);
+    expect(invocation?.commands).toEqual([["sh", "-c", "second", "lando-tooling"]]);
   } finally {
     process.chdir(previousCwd);
     if (previousCacheRoot === undefined) Reflect.deleteProperty(process.env, "LANDO_USER_CACHE_ROOT");

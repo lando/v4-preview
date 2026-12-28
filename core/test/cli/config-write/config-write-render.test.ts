@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { renderConfigWriteResult } from "../../../src/cli/commands/config-write-render.ts";
+import { renderConfigResult } from "../../../src/cli/commands/config.ts";
+import { renderConfigWriteResult } from "../../_support/config-write-text.ts";
 
 describe("config write rendering", () => {
   test.each([
@@ -25,9 +26,9 @@ describe("config write rendering", () => {
     ["serviceDefaults.environment.API_TOKEN", "secret-token-1608"],
   ])("redacts secret values at %s before formatting", (key, value) => {
     // Given
-    const input = { file: "/f", subcommand: "set", key, value, editSavedLabel: "config" };
+    const input = { subcommand: "set", key, value, affectedPaths: [key], configPath: "/f" } as const;
     // When
-    const result = renderConfigWriteResult(input);
+    const result = renderConfigResult({ ...input, changed: true, format: "table" });
     // Then
     expect(result).not.toContain("secret-token-1608");
     expect(result).toContain("[redacted]");
@@ -164,9 +165,9 @@ describe("config write rendering", () => {
     ["serviceDefaults.environment.API_TOKEN", "secret-token-1608"],
   ])("redacts the already-set value at %s", (key, value) => {
     // Given
-    const input = { file: "/f", subcommand: "set", key, value, changed: false, editSavedLabel: "config" };
+    const input = { subcommand: "set", key, value, affectedPaths: [key], configPath: "/f" } as const;
     // When
-    const result = renderConfigWriteResult(input);
+    const result = renderConfigResult({ ...input, changed: false, format: "table" });
     // Then
     expect(result).not.toContain("secret-token-1608");
     expect(result).toContain("[redacted]");

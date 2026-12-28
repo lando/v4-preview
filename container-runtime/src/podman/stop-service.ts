@@ -6,7 +6,7 @@ import type { EventService } from "@lando/sdk/services";
 import { type Context, DateTime, Effect } from "effect";
 import type { AdoptionReceipt } from "../data-root-ownership.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "../engine-api.ts";
-import { containerOwnershipLabels, inspectOwnedNativeId } from "../native-ownership.ts";
+import { containerOwnershipLabels, inspectOwnedContainer } from "../native-ownership.ts";
 import { serviceContainerName } from "../plan.ts";
 import { bringDownContainer, retainShutdownObservations } from "../stop-container.ts";
 
@@ -49,16 +49,16 @@ export const stopService = Effect.fnUntraced(function* (
   yield* publish(
     PreServiceStopEvent.make({ ...fields, eventName: "pre-service-stop", timestamp: yield* DateTime.now }),
   );
-  const containerId = yield* inspectOwnedNativeId(
+  const inspected = yield* inspectOwnedContainer(
     options.api,
     {
-      kind: "container",
       name: serviceContainerName(plan, service.name),
       labels: containerOwnershipLabels(plan, service.name),
       ...(options.adoptionReceipts === undefined ? {} : { receipts: options.adoptionReceipts }),
     },
     options.ctx,
   );
+  const containerId = inspected?.containerId;
   const result = yield* bringDownContainer(
     {
       appId: plan.id,
@@ -67,7 +67,11 @@ export const stopService = Effect.fnUntraced(function* (
       ...(containerId === undefined ? {} : { containerId }),
     },
     options.containers,
-    options,
+    {
+      api: options.api,
+      ctx: options.ctx,
+      ...(inspected === undefined ? {} : { grace: inspected.stopGrace }),
+    },
   );
   yield* publish(
     PostServiceStopEvent.make({ ...fields, eventName: "post-service-stop", timestamp: yield* DateTime.now }),

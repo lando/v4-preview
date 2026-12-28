@@ -90,7 +90,6 @@ const writeLandofile = (
 ) => {
   // A PID 1 TERM trap keeps each stop from waiting out the grace period.
   const base = `name: ${app.id}
-runtime: 4
 provider: lando
 router:
   enabled: ${options.routed ?? false}
@@ -306,7 +305,10 @@ test.skipIf(!liveEnabled)(
         appId: "global",
         outcome: "skipped",
       });
-      expect(result).toMatchObject({ keptGlobalApp: true, runtimeServiceStopped: false });
+      expect(result).toMatchObject({
+        keptGlobalApp: true,
+        backgroundServices: { stopped: [], notStopped: [] },
+      });
 
       // Poweroff sorts by root: D must fail before A so a fail-fast regression cannot pass.
       await prepare(d, { hook: { event: "pre-stop", cmd: "exit 1" } });

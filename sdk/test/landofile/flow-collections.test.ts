@@ -1,155 +1,139 @@
 import { describe, expect, test } from "bun:test";
 import { parseLandofile, parseLegacyLandofile } from "@lando/sdk/landofile";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 const file = "/app/.lando.yml";
-const genericRemediation =
-  "Rewrite the flow mapping as an indented block mapping; use a block sequence for mapping items.";
-const simpleAbRemediation = ["Rewrite the flow mapping as a block mapping:", "a: 1", "b: 2"].join("\n");
-const mappings = [
-  {
-    text: "[{a: 1, b: 2}, {c: 3}]",
-    value: [{ a: 1, b: 2 }, { c: 3 }],
-    column: 9,
-    // First rejected member is the simple `{a: 1, b: 2}` pair (no parent key).
-    remediation: simpleAbRemediation,
-  },
-  {
-    text: "{a: [1, 2]}",
-    value: { a: [1, 2] },
-    column: 8,
-    remediation: genericRemediation,
-  },
-  {
-    text: "[{a: [1, 2], b: [3, 4]}]",
-    value: [{ a: [1, 2], b: [3, 4] }],
-    column: 9,
-    remediation: genericRemediation,
-  },
-  {
-    text: "[[{a: 1, b: 2}]]",
-    value: [[{ a: 1, b: 2 }]],
-    column: 10,
-    remediation: simpleAbRemediation,
-  },
-  {
-    text: '["}, {", {a: 1, b: 2}]',
-    value: ["}, {", { a: 1, b: 2 }],
-    column: 17,
-    remediation: simpleAbRemediation,
-  },
+const parse = (content: string) =>
+  Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
+const nested = [
+  "[{a: 1, b: 2}, {c: 3}]",
+  "{a: [1, 2]}",
+  "[{a: [1, 2], b: [3, 4]}]",
+  "[[{a: 1, b: 2}]]",
+  '["}, {", {a: 1, b: 2}]',
 ] as const;
 
 describe("Landofile flow collections", () => {
-  test.each(["custom key", " custom key ", "custom:key", ""])(
-    "reparses the suggested rewrite with the original parent key %j",
-    (key) => {
-      const content = `${JSON.stringify(key)}: {enabled: true}\n`;
-      const result = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
-      if (result._tag !== "Failure") throw new Error("Expected rejected flow mapping");
-      const rewrite = result.failure.remediation?.split("\n").slice(1).join("\n");
-      if (rewrite === undefined) throw new Error("Expected concrete rewrite");
-      expect(Effect.runSync(parseLandofile({ file, content: rewrite, cwd: "/app" }))).toEqual({
-        [key]: { enabled: true },
-      });
-    },
-  );
+  test.each([
+    ...nested,
+    "{ cert: false }",
+    "{A: 1, B: \"two\", C: 'it''s', D: plain text, E: null, F: -1.5}",
+    "{test: [CMD, true], interval: 5s}",
+    "{a: {b: [1, {c: 2}]}}",
+    '{"a": 1, \'b c\': 2, "d\\te": 3, "": 4}',
+    '{"a":1,"b":[true,{"c":"d"}],"e":{}}',
+    '{"a" : 1, b : 2}',
+    "{a:[1], b:{c: 2}}",
+    "{a: 1,}",
+    "{a: 1 , }",
+    "{ports: 8080:80, url: http://localhost:3000/x, a:b: c}",
+    '{"key: with, {punctuation}": "}, {"}',
+    '{a: "x # y", "k # j":"v # w"} # tail',
+    '{a: &name "x # y", b: *name}',
+    "{a: &inner {b: 1}, c: *inner}",
+    "{<<: *base, own: 1}",
+    "{<<: [*base, *other], x: 2}",
+    '{"<<": 1}',
+    '{80: a, true: b, null: c, "007": d}',
+    "{a: it's, b: x\"y}",
+    "{ }",
+  ])("reads %s as YAML 1.2 does", (flow) => {
+    for (const content of [
+      `base: &base {x: 1, y: [2]}\nother: &other {z: 3}\nvalue: ${flow}\nafter: true\n`,
+      `base: &base {x: 1, y: [2]}\nother: &other {z: 3}\nvalue:\n  ${flow}\nafter: true\n`,
+      `base: &base {x: 1, y: [2]}\nother: &other {z: 3}\nvalue:\n  - ${flow}\n`,
+    ])
+      expect<unknown>(Result.getOrThrow(parse(content))).toEqual(Bun.YAML.parse(content));
+  });
 
-  test("reparses the healthcheck disable rewrite without changing its values", () => {
-    const result = Effect.runSync(
-      Effect.result(
-        parseLandofile({
-          file,
-          content: "healthcheck: {disable: true, timeout: 5s}",
-          cwd: "/app",
-        }),
-      ),
+  test("keeps __proto__ as an own property", () => {
+    const result = parse("value: {__proto__: {a: 1}}\n");
+    expect(Result.isSuccess(result) && JSON.stringify(result.success)).toBe(
+      '{"value":{"__proto__":{"a":1}}}',
     );
-    if (result._tag !== "Failure") throw new Error("Expected rejected flow mapping");
-    const rewrite = result.failure.remediation?.split("\n").slice(1).join("\n");
-    if (rewrite === undefined) throw new Error("Expected concrete rewrite");
-    expect(Effect.runSync(parseLandofile({ file, content: rewrite, cwd: "/app" }))).toEqual({
-      healthcheck: { disable: true, timeout: "5s" },
+  });
+
+  test.each([
+    { value: "{{ app.name }}", column: 8, quoted: '"{{ app.name }}"' },
+    { value: "{{ app.name }}/web # note", column: 8, quoted: '"{{ app.name }}/web"' },
+    { value: "{{ a }}-{{ b }}", column: 8, quoted: '"{{ a }}-{{ b }}"' },
+    { value: '{{ env("A") }}', column: 8, quoted: `'{{ env("A") }}'` },
+    { value: "{{ a | default('x # y') }}", column: 8, quoted: `"{{ a | default('x # y') }}"` },
+    { value: "[{{ a }}/b, c]", column: 9, quoted: '"{{ a }}/b"' },
+    { value: "[c, http://{{ f(a, b) }}/d]", column: 12, quoted: '"http://{{ f(a, b) }}/d"' },
+    { value: "{a: {{ b }}, c: 1}", column: 12, quoted: '"{{ b }}"' },
+    { value: "{a: {b: {{ c }}}}", column: 16, quoted: '"{{ c }}"' },
+    { value: "{ {{ a }}: 1 }", column: 10, quoted: '"{{ a }}"' },
+  ])("shows how to quote the expression in $value", ({ value, column, quoted }) => {
+    const result = parse(`value: ${value}\n`);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "LandofileParseError",
+        line: 1,
+        column,
+        message: expect.stringContaining("{{ }} expression"),
+        remediation: `Quote the whole value: ${quoted}`,
+      },
+    });
+    const text: unknown = Bun.YAML.parse(quoted);
+    expect(typeof text === "string" && value.includes(text)).toBe(true);
+  });
+
+  test("locates a repeated key and its first use", () => {
+    expect(parse('value:\n  - {a: 1, b: 2, "a": 3}\n')).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        line: 2,
+        column: 18,
+        duplicateKey: { first: { line: 2, column: 6 }, repeated: { line: 2, column: 18 } },
+      },
     });
   });
 
-  test.each([...mappings])("v4 rejects populated flow mappings in $text", ({ text, column, remediation }) => {
-    // Given
-    const content = `value: ${text}\n`;
-    // When
-    const result = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
-    // Then
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected a parse failure, not fragmented scalar values");
-    expect(result.failure).toMatchObject({ _tag: "LandofileParseError", filePath: file, line: 1, column });
-    expect(result.failure.remediation).toBe(remediation);
+  test.each([
+    { text: "[a: b]", column: 10, fix: "[{ key: value }]" },
+    { text: "[{a: 1}, b: 2]", column: 18, fix: "[{ key: value }]" },
+    { text: '["a": b]', column: 12, fix: "[{ key: value }]" },
+    { text: "{a, b}", column: 9, fix: "null" },
+    { text: "{a: }", column: 12, fix: "null" },
+    { text: "{a:1}", column: 9, fix: "space after the colon" },
+    { text: "{a: &x }", column: 15, fix: "null" },
+    { text: "[&x ]", column: 12, fix: "null" },
+    { text: "{two words: 1}", column: 9, fix: "Quote the key" },
+    { text: "{? a: 1}", column: 9, fix: "Quote the key" },
+    { text: "{&k a: 1}", column: 9, fix: "Quote the key" },
+    { text: "{[a]: 1}", column: 9, fix: "Quote the key" },
+    { text: "{007: 1}", column: 9, fix: "Quote the key" },
+    { text: "{a: True}", column: 12, fix: "true or false" },
+    { text: "{a: b: c}", column: 13, fix: "Quote the whole value" },
+    { text: "{a: ${B}}", column: 13, fix: "Quote the whole value" },
+    { text: "[a,#b]", column: 11, fix: "Quote the whole value" },
+    { text: "[a}, b]", column: 10, fix: "Quote the whole value" },
+    { text: "{a: !override 1}", column: 12, fix: "indented block" },
+    { text: "{a: b #c}", column: 8, fix: "#" },
+    { text: '{a: b:"x # y"}', column: 8, fix: "#" },
+    { text: "{", column: 8, fix: "line it starts on" },
+    { text: "[1, [2,", column: 12, fix: "line it starts on" },
+    { text: '{a: "b', column: 8, fix: "line it starts on" },
+    { text: "{a: 1,, b: 2}", column: 8, fix: "line 1" },
+    { text: "{,}", column: 8, fix: "line 1" },
+    { text: "{a: 1} b", column: 8, fix: "line 1" },
+    { text: "{a: [1] b}", column: 8, fix: "line 1" },
+  ])("refuses $text where it goes wrong", ({ text, column, fix }) => {
+    expect(parse(`value: ${text}\n`)).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "LandofileParseError", line: 1, column, remediation: expect.stringContaining(fix) },
+    });
   });
 
-  test("v4 simple single-level flow mapping remediation rewrites under the parent key", () => {
-    // Given
-    const content = "healthcheck: {disable: true, timeout: 5s}\n";
-    // When
-    const result = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
-    // Then
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected a parse failure");
-    expect(result.failure).toMatchObject({ _tag: "LandofileParseError", filePath: file, line: 1 });
-    expect(result.failure.remediation).toBe(
-      [
-        "Rewrite the flow mapping as a block mapping:",
-        "healthcheck:",
-        "  disable: true",
-        "  timeout: 5s",
-      ].join("\n"),
-    );
-  });
-
-  test("v4 simple flow mapping without a parent key still shows a block rewrite", () => {
-    // Given: sequence item has no mapping parent key to thread
-    const content = "mounts:\n  - {source: ./app, target: /app}\n";
-    // When
-    const result = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
-    // Then
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected a parse failure");
-    expect(result.failure.remediation).toBe(
-      ["Rewrite the flow mapping as a block mapping:", "source: ./app", "target: /app"].join("\n"),
-    );
-  });
-
-  test("v4 flow mapping with quoted separators keeps the generic remediation", () => {
-    // Given
-    const content = 'labels: {"a,b": 1, c: 2}\n';
-    // When
-    const result = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
-    // Then
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected a parse failure");
-    expect(result.failure.remediation).toBe(
-      "Rewrite the flow mapping as an indented block mapping; use a block sequence for mapping items.",
-    );
-  });
-
-  test("v4 safely preserves quoted scalars without separators in the suggested block", () => {
-    // Given
-    const content = 'healthcheck: {command: "true"}\n';
-    // When
-    const result = Effect.runSync(Effect.result(parseLandofile({ file, content, cwd: "/app" })));
-    // Then
-    expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected a parse failure");
-    expect(result.failure.remediation).toBe(
-      'Rewrite the flow mapping as a block mapping:\nhealthcheck:\n  command: "true"',
-    );
-  });
-
-  test.each([...mappings])("legacy mode parses nested flow collections in $text", ({ text, value }) => {
+  test.each(nested)("legacy mode parses nested flow collections in %s", (text) => {
     // Given
     const content = `value: ${text}\n`;
     // When
     const result = Effect.runSync(parseLegacyLandofile({ mode: "legacy", file, content }));
     // Then
-    expect(result.value).toEqual({ value });
+    expect(result.value).toEqual(Bun.YAML.parse(content));
   });
 
   test.each([
@@ -172,12 +156,5 @@ describe("Landofile flow collections", () => {
     const result = Effect.runSync(parseLandofile({ file, content, cwd: "/app" }));
     // Then
     expect(result).toEqual({ value });
-  });
-
-  test("rejects stray flow punctuation at its source column", () => {
-    const result = Effect.runSync(
-      Effect.result(parseLandofile({ file, content: "value: [a}, b]", cwd: "/app" })),
-    );
-    expect(result).toMatchObject({ _tag: "Failure", failure: { line: 1, column: 10 } });
   });
 });

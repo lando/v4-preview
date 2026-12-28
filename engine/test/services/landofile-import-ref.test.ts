@@ -4,21 +4,14 @@ import { join } from "node:path";
 import { resolveLandofileLoadExpressions } from "@lando/landofile/load-expression";
 
 import { LandofileImportRefMisuseError } from "@lando/sdk/errors";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { PEM, discoverFailure, withApp } from "./landofile-load-expression-support.ts";
 
-const ACCEPTING_KEYS = ["ca", "cas", "certificate-authority", "certificate-authorities"] as const;
-const ACCEPTING_KEY_CASES = ACCEPTING_KEYS.map((key) => [key] as const);
-
-test.each(ACCEPTING_KEY_CASES)("accepts an ImportRef at scalar services security %s", async (key) => {
-  await withApp(async (appRoot) => {
-    // Given
-    await writeFile(join(appRoot, "corp.pem"), PEM);
-
-    // When
-    const resolved = await Effect.runPromise(
+const resolveService = (appRoot: string, service: unknown) =>
+  Effect.runPromise(
+    Effect.result(
       resolveLandofileLoadExpressions({
-        value: { services: { web: { security: { [key]: "{{ import('./corp.pem') }}" } } } },
+        value: { services: { web: service } },
         source: {
           appRoot,
           sourcePath: join(appRoot, ".lando.yml"),
@@ -32,43 +25,35 @@ test.each(ACCEPTING_KEY_CASES)("accepts an ImportRef at scalar services security
           maxRecursionDepth: 4,
         },
       }),
+    ),
+  );
+
+test("accepts an ImportRef in the services tls.ca.certs list", async () => {
+  await withApp(async (appRoot) => {
+    await writeFile(join(appRoot, "corp.pem"), PEM);
+
+    const resolved = Result.getOrThrow(
+      await resolveService(appRoot, { tls: { ca: { certs: ["{{ import('./corp.pem') }}"] } } }),
     );
 
-    // Then
     expect(resolved.value).toMatchObject({
-      services: { web: { security: { [key]: { _tag: "ImportRef", value: PEM } } } },
+      services: { web: { tls: { ca: { certs: [{ _tag: "ImportRef", value: PEM }] } } } },
     });
   });
 });
 
-test.each(ACCEPTING_KEY_CASES)("accepts an ImportRef in list services security %s", async (key) => {
+test.each([
+  ["tls.ca.certs", { tls: { ca: { certs: "{{ import('./corp.pem') }}" } } }],
+  ["tls.cert.file", { tls: { cert: { file: "{{ import('./corp.pem') }}", key: "./corp.key" } } }],
+])("rejects an ImportRef at %s, which is not a CA list entry", async (path, service) => {
   await withApp(async (appRoot) => {
-    // Given
     await writeFile(join(appRoot, "corp.pem"), PEM);
 
-    // When
-    const resolved = await Effect.runPromise(
-      resolveLandofileLoadExpressions({
-        value: { services: { web: { security: { [key]: ["{{ import('./corp.pem') }}"] } } } },
-        source: {
-          appRoot,
-          sourcePath: join(appRoot, ".lando.yml"),
-          sourceRoot: appRoot,
-          layer: "canonical",
-        },
-        policy: {
-          allowOutsideRoot: false,
-          maxFileBytes: 1_048_576,
-          maxFilesPerExpression: 16,
-          maxRecursionDepth: 4,
-        },
-      }),
-    );
+    const resolved = await resolveService(appRoot, service);
 
-    // Then
-    expect(resolved.value).toMatchObject({
-      services: { web: { security: { [key]: [{ _tag: "ImportRef", value: PEM }] } } },
-    });
+    if (Result.isSuccess(resolved)) throw new Error("expected the import to be refused");
+    expect(resolved.failure).toBeInstanceOf(LandofileImportRefMisuseError);
+    expect(resolved.failure).toMatchObject({ configPath: `services.web.${path}` });
   });
 });
 
@@ -131,8 +116,9 @@ test("rejects a nested ImportRef after an accepted CA list item", async () => {
         "name: trust-app",
         "services:",
         "  web:",
-        "    security:",
-        "      ca: \"{{ [import('./corp.pem'), { nested: import('./corp.pem') }] }}\"",
+        "    tls:",
+        "      ca:",
+        "        certs: \"{{ [import('./corp.pem'), { nested: import('./corp.pem') }] }}\"",
         "",
       ].join("\n"),
     );
@@ -142,6 +128,6 @@ test("rejects a nested ImportRef after an accepted CA list item", async () => {
 
     // Then
     expect(failure).toBeInstanceOf(LandofileImportRefMisuseError);
-    expect(failure).toMatchObject({ configPath: "services.web.security.ca.1.nested" });
+    expect(failure).toMatchObject({ configPath: "services.web.tls.ca.certs.1.nested" });
   });
 });

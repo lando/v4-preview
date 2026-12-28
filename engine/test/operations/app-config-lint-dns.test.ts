@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadLandofileLayers } from "@lando/landofile/service";
 import { LandofileValidationError } from "@lando/sdk/errors";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { PluginRegistry } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Result } from "effect";
@@ -32,7 +33,7 @@ test("lint reports DNS violations and planning fails with aggregated validation 
           fileSystem: undefined,
           pathsService: undefined,
           placement: placedAs(TestRuntimeProvider.capabilities),
-          appRoot: root,
+          appRoot: AbsolutePath.make(root),
           file: join(root, ".lando.yml"),
         });
       }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.result),

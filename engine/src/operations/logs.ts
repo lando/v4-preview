@@ -26,6 +26,7 @@ import {
 import { Clock, DateTime, Effect, Option, Schema, Stream } from "effect";
 import { type ResolvedAppTarget, planExistingApp } from "../landofile/app-resolution.ts";
 import { observedAppPlan, requireOwningEngine } from "../providers/app-placement.ts";
+import { SharedOutputRead, makeSharedOutputRead } from "../providers/shared-output-read.ts";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { resolveAppliedLogsTarget } from "./applied-state-target.ts";
 import { selectReadableLogs } from "./log-source-availability.ts";
@@ -192,14 +193,19 @@ const readLeftovers =
   ({ id, provider }: LogsSubject, leftovers: LogsSubject["leftovers"]): LogReader =>
   (logOptions) =>
     Stream.unwrap(
-      Effect.map(leftovers, (rows) =>
-        Stream.mergeAll(
+      Effect.gen(function* () {
+        const rows = yield* leftovers;
+        const read = yield* makeSharedOutputRead({
+          services: [],
+          containerIds: rows.map(({ containerId }) => containerId),
+        });
+        return Stream.mergeAll(
           rows.map(({ service, containerId }) =>
             provider.logs({ app: id, service, containerId }, { ...logOptions, sources: [] }),
           ),
           { concurrency: logOptions.follow ? "unbounded" : 1 },
-        ),
-      ),
+        ).pipe(Stream.provideService(SharedOutputRead, read));
+      }),
     );
 
 const openLogs = Effect.fnUntraced(function* (
@@ -263,16 +269,23 @@ const openLogs = Effect.fnUntraced(function* (
   const selected =
     plan === undefined ? [] : yield* selectReadableLogs(plan, provider, services, options.source);
 
+  const read = yield* makeSharedOutputRead({
+    services: selected.map(({ service }) => service.name),
+    containerIds: [],
+  });
+
   return {
     app: subject.name,
     readers: [
       ...selected.map(
         ({ service, selection }): LogReader =>
           (logOptions) =>
-            provider.logs(
-              { app: subject.id, service: service.name, ...(plan === undefined ? {} : { plan }) },
-              { ...logOptions, ...selection },
-            ),
+            provider
+              .logs(
+                { app: subject.id, service: service.name, ...(plan === undefined ? {} : { plan }) },
+                { ...logOptions, ...selection },
+              )
+              .pipe(Stream.provideService(SharedOutputRead, read)),
       ),
       ...(isDeclaredSource
         ? []

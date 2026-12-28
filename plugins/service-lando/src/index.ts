@@ -25,12 +25,7 @@ import { memcachedServiceType } from "./services/memcached.ts";
 import { minioServiceType } from "./services/minio.ts";
 import { mongodbServiceType } from "./services/mongodb.ts";
 import { mssql2019ServiceType, mssql2022ServiceType, mssqlServiceType } from "./services/mssql.ts";
-import {
-  mysql80ServiceType,
-  mysql84ServiceType,
-  mysql97ServiceType,
-  mysqlServiceType,
-} from "./services/mysql.ts";
+import { mysqlServiceType } from "./services/mysql.ts";
 import { nginxServiceType } from "./services/nginx.ts";
 import {
   node22ServiceType,
@@ -68,6 +63,7 @@ import {
 } from "./services/tomcat.ts";
 import { valkeyServiceType } from "./services/valkey.ts";
 import { varnish6ServiceType, varnish7ServiceType, varnishServiceType } from "./services/varnish.ts";
+import { xhguiServiceType } from "./services/xhgui.ts";
 
 export const PLUGIN_NAME = "@lando/service-lando" as const;
 
@@ -98,9 +94,6 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["mssql:2019", mssql2019ServiceType],
   ["mssql:2022", mssql2022ServiceType],
   ["mysql", mysqlServiceType],
-  ["mysql:8.0", mysql80ServiceType],
-  ["mysql:8.4", mysql84ServiceType],
-  ["mysql:9.7", mysql97ServiceType],
   ["nginx", nginxServiceType],
   ["node", nodeServiceType],
   ["node:lts", nodeLtsServiceType],
@@ -140,6 +133,7 @@ export const serviceTypes: ReadonlyMap<string, ServiceType> = new Map<string, Se
   ["varnish", varnishServiceType],
   ["varnish:6", varnish6ServiceType],
   ["varnish:7", varnish7ServiceType],
+  ["xhgui", xhguiServiceType],
 ]);
 
 export const services = Layer.empty;
@@ -175,6 +169,16 @@ export const manifest = Schema.decodeSync(PluginManifest)({
   description: "The opinionated `lando` service base.",
   enabled: true,
   contributes: {
+    commands: [
+      {
+        id: "profile:list",
+        summary: "List the PHP requests and scripts XHProf profiled, newest first.",
+      },
+      {
+        id: "profile:show",
+        summary: "Show which functions took the time in a PHP profile, and what called them.",
+      },
+    ],
     globalServices: [
       {
         id: "mailpit",
@@ -192,6 +196,7 @@ export const manifest = Schema.decodeSync(PluginManifest)({
       "service-lando.adminer.wire",
       "service-lando.phpmyadmin.wire",
       "service-lando.nginx.php-fpm.wire",
+      "service-lando.xhgui.wire",
     ],
   },
   entry: "./src/index.ts",
@@ -205,4 +210,8 @@ export const plugin = definePlugin({
   serviceFeatures,
   appFeatures,
   globalServices,
+  commands: new Map([
+    ["profile:list", () => import("./profile/commands/list.ts").then((module) => module.spec)],
+    ["profile:show", () => import("./profile/commands/show.ts").then((module) => module.spec)],
+  ]),
 });

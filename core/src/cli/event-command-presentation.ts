@@ -1,4 +1,4 @@
-import { resolveProxyDefaultDomain } from "@lando/engine/config/proxy-default-domain";
+import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
 import type { ExecutableCommandInput } from "@lando/sdk/plugins";
 import { Renderer } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -23,7 +23,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
   presentation: EventCommandPresentation,
 ) {
   const { target, input, value, exitCode, redactionTokens } = presentation;
-  const sourceEnv = (yield* CliInvocation).env;
+  const hostEnv = (yield* CliInvocation).env;
   switch (target.kind) {
     case "built-in": {
       if (target.spec.render === undefined) return;
@@ -37,9 +37,9 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
           format: "text",
           ...(yield* ResultTerminal),
         },
-        sourceEnv,
+        hostEnv,
         redactionTokens,
-        proxyDefaultDomain: yield* resolveProxyDefaultDomain,
+        routerDefaultDomain: yield* resolveRouterDefaultDomain,
       });
       if (write === undefined) return;
       if (write.channel === "document") {
@@ -62,7 +62,7 @@ export const presentEventCommandResult = Effect.fnUntraced(function* (
         commandInput: input,
         value,
         exitCode,
-        sourceEnv,
+        hostEnv,
         redactionTokens,
       });
     case "tooling":

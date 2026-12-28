@@ -1,0 +1,7 @@
+name: env-secret
+primary: app
+services:
+  app:
+    type: "node:22"
+    environment:
+      DB_PASSWORD: '${secret:DB_PASSWORD}'

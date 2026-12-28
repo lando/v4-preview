@@ -76,6 +76,7 @@ import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { TOOLBOX_IMAGE } from "../../src/recipes/builtin/toolbox/image.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import * as ScratchInitAppPortLayer from "../../src/runtime/scratch-init-port.ts";
+import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { agentEnvConfigServiceLayer } from "./agent-env-test-config.ts";
@@ -110,7 +111,6 @@ const capabilities: ProviderCapabilities = {
   persistentStorage: true,
   bindMounts: true,
   bindMountPerformance: "native",
-  copyMounts: true,
   copyOnWriteAppRoot: false,
   volumeSnapshot: "none",
   serviceFileCopy: "none",
@@ -192,6 +192,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
       Effect.sync(() => {
         return { providerId, ref: spec.ref, digest: "sha256:source" };
       }),
+    findArtifact: ({ ref }) => Effect.succeed({ providerId, ref, digest: "sha256:source" }),
     removeArtifact: () => Effect.succeed({ kind: "absent" as const }),
     listArtifacts: () => Effect.succeed([]),
     apply: (plan, applyOptions) =>
@@ -217,7 +218,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
         return { kind: "removed" as const, containers: [], volumesRemoved: { data: 0, cache: 0 } };
       }),
     bringDownObserved: (observed) => Effect.succeed({ service: observed.service, action: "absent" as const }),
-    readAppEnvironment: () => Effect.succeed([]),
+    readContainerSecrets: () => Effect.succeed([]),
     exec: () => die("exec"),
     execStream: (target, spec) => {
       const record = Effect.sync(() => {
@@ -489,6 +490,7 @@ describe("scratchRun", () => {
         });
         expect(recorded.appliedPlans[0]?.services[ServiceName.make("web")]?.environment).toEqual({
           LANDO_HOST_IP: "host.lando.internal",
+          ...GIT_APP_MOUNT_TRUST,
           TOKEN: { _tag: "SecretRef", reference: "SCRATCH_TOKEN" },
         });
       } finally {
@@ -1391,12 +1393,12 @@ describe("scratch run agent env forwarding", () => {
     });
   });
 
-  test("a rendered landofile agentEnv:false opt-out disables forwarding", async () => {
+  test("a rendered landofile agentEnv.enabled:false opt-out disables forwarding", async () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const optOutLandofile = Schema.decodeUnknownSync(LandofileShape)({
         name: "toolbox",
-        agentEnv: false,
+        agentEnv: { enabled: false },
       });
       const deps = {
         ...defaultScratchRunDeps,
@@ -1444,14 +1446,14 @@ describe("readScratchLandofile", () => {
         ),
       );
       const file = join(paths.root, ".lando.yml");
-      await writeFile(file, `${await readFile(file, "utf8")}\nagentEnv: false\n`);
+      await writeFile(file, `${await readFile(file, "utf8")}\nagentEnv:\n  enabled: false\n`);
       const updated = await Effect.runPromise(
         readScratchLandofile(result.scratchId).pipe(
           Effect.provide(layer),
           Effect.provide(testSupportLayer()),
         ),
       );
-      expect(updated.agentEnv).toBe(false);
+      expect(updated.agentEnv).toEqual({ enabled: false });
     });
   });
 });

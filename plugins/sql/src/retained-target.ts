@@ -55,11 +55,15 @@ export const exactSnapshotRetainedError = (input: {
   readonly service: string;
   readonly family: SqlFamily;
   readonly source: SnapshotInfo;
+  readonly takesAnySeries: boolean;
 }): SqlRecoveryUnavailableError => {
-  const { service, family, source } = input;
+  const { service, family, source, takesAnySeries } = input;
   const version = source.metadata?.version;
   const displayFamily = source.metadata?.family ?? family;
   const retry = `retry \`lando db:restore ${source.id} --service ${service}\``;
+  const anySeries = takesAnySeries
+    ? ` If the Landofile already selects that version, run \`lando db:restore ${source.id} --service ${service} --any-series\` instead.`
+    : "";
   return new SqlRecoveryUnavailableError({
     message: `Snapshot ${source.id} needs a ${service} container to restore into, and none exists.`,
     service,
@@ -70,7 +74,7 @@ export const exactSnapshotRetainedError = (input: {
     remediation:
       version === undefined
         ? `Select the image that took the snapshot in the Landofile, run \`lando start\`, then ${retry}. If that image has changed, import a dump with \`lando db:import <dump> --service ${service}\` instead.`
-        : `Select ${displayFamily} ${version} in the Landofile, run \`lando start\`, then ${retry}. If that image has been updated since, import a dump with \`lando db:import <dump> --service ${service}\` instead.`,
+        : `Select ${displayFamily} ${version} in the Landofile, run \`lando start\`, then ${retry}. If that image has been updated since, import a dump with \`lando db:import <dump> --service ${service}\` instead.${anySeries}`,
   });
 };
 

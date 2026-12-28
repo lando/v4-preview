@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { redactDetails, redactString } from "../../src/cli/redact.ts";
 
 let service = makeRedactionService();
-const patternRedactor = () => createStandaloneRedactor("secrets", { sourceEnv: {} });
+const patternRedactor = () => createStandaloneRedactor("secrets", { hostEnv: {} });
 beforeEach(() => {
   service = makeRedactionService();
 });

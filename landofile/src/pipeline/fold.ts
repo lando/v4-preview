@@ -5,19 +5,20 @@ import {
   withValueOrigins,
 } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
-import type { AuthoredOrigin } from "../provenance.ts";
+import type { AuthoredOrigin, AuthoredOverlay } from "../provenance.ts";
 import { composeToolingIncludeEntries } from "../tooling-include-entries.ts";
 
 /**
  * Only the empty fold root needs a generated origin; overlays retain their authored origins.
  */
 export const foldAuthoredOverlays = (
-  overlays: readonly ValueWithOrigins<AuthoredOrigin>[],
+  overlays: readonly AuthoredOverlay[],
   fallback: AuthoredOrigin,
+  appRoot: string,
 ): ValueWithOrigins<AuthoredOrigin> => {
   let merged = withValueOrigins<AuthoredOrigin>({}, () => fallback);
   for (const value of overlays) merged = mergeValuesWithOrigins(LandofileShape, merged, value);
-  const tooling = composeToolingIncludeEntries(overlays);
+  const tooling = composeToolingIncludeEntries(overlays, appRoot);
   const children = new Map(merged.origins.children);
   if (tooling.length > 0) {
     children.set("includes", {

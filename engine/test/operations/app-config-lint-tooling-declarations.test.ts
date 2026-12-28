@@ -87,7 +87,8 @@ tooling:
 test.each([
   {
     label: "dynamic and host-shell fields in an enabled internal include",
-    canonical: "toolingIncludes:\n  helpers:\n    file: ./tasks.yml\n    internal: true\n",
+    canonical:
+      "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: helpers\n    internal: true\n",
     fragment:
       "tooling:\n  dynamic:\n    service: ':host'\n    cmd: echo {{ flags.naem }}\n    flags:\n      name:\n        default: world\n  shell:\n    service: ':host'\n    cmd: echo $?\n",
     local:
@@ -127,7 +128,8 @@ test.each([
   },
   {
     label: "enabled internal namespace",
-    canonical: "toolingIncludes:\n  helpers:\n    file: ./tasks.yml\n    internal: true\n",
+    canonical:
+      "includes:\n  - source: ./tasks.yml\n    kind: tooling\n    namespace: helpers\n    internal: true\n",
     fragment:
       "tooling:\n  bad:\n    cmd: echo tool\n    wrapper: true\n    flags:\n      verbose:\n        boolean: true\n",
     local: "",

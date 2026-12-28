@@ -1,15 +1,39 @@
 import type { RecipeConfigLayer, RecipeSourceOption } from "@lando/sdk/schema";
+import { drupalDatabases } from "./drupal-majors.ts";
 import { defaultRoutes } from "./source-web.ts";
 
+export const SUPPORTED_RECIPE_PHP_VERSIONS = ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] as const;
+type SupportedRecipePhpVersion = (typeof SUPPORTED_RECIPE_PHP_VERSIONS)[number];
+export const DEFAULT_PHP_VERSION: SupportedRecipePhpVersion = "8.5";
+
+export const phpOptionFrom = (min: SupportedRecipePhpVersion): RecipeSourceOption => {
+  const start = SUPPORTED_RECIPE_PHP_VERSIONS.indexOf(min);
+  const [first, ...rest] = SUPPORTED_RECIPE_PHP_VERSIONS.slice(start);
+  if (first === undefined) throw new Error(`Unsupported minimum PHP version: ${min}`);
+  return {
+    type: { kind: "enum", values: [first, ...rest] },
+    default: DEFAULT_PHP_VERSION,
+    prompt: { message: "PHP version" },
+  };
+};
+
 export const phpOption = {
-  type: { kind: "enum", values: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"] },
-  default: "8.4",
+  type: { kind: "enum", values: SUPPORTED_RECIPE_PHP_VERSIONS },
+  default: DEFAULT_PHP_VERSION,
   prompt: { message: "PHP version" },
 } as const satisfies RecipeSourceOption;
 
 export const composerOption = {
   type: { kind: "enum", values: ["2", "2.7.7"] },
   default: "2",
+  constraints: [
+    {
+      when: '{{ semver.satisfies(join([options.php, "0"], "."), ">=8.5.0") }}',
+      exclude: ["2.7.7"],
+      message:
+        'Composer "2.7.7" cannot run on PHP {{ options.php }}. Set composer: "2" (2.10.2) or a newer exact pin.',
+    },
+  ],
   prompt: { message: "Composer version" },
 } as const satisfies RecipeSourceOption;
 
@@ -60,6 +84,9 @@ export const phpAppserver = (framework?: "wordpress" | "symfony") => ({
   depends_on: ["database"],
 });
 
+/** What a PHP service needs to use the `cache` service `redisOption` adds. */
+export const phpRedisClient = { extensions: ["redis"], depends_on: ["cache"] } as const;
+
 export const drupalOptions = {
   php: phpOption,
   webserver: {
@@ -68,7 +95,7 @@ export const drupalOptions = {
     prompt: { message: "Web server" },
   },
   database: {
-    type: { kind: "enum", values: ["mariadb:11.4", "mysql:8.0", "postgres:16", "postgres:18"] },
+    type: { kind: "enum", values: drupalDatabases },
     default: "mariadb:11.4",
     prompt: { message: "Database" },
   },

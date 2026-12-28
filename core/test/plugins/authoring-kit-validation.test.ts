@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PluginAuthoringError } from "@lando/sdk/errors";
+import { type FileIoError, PluginAuthoringError } from "@lando/sdk/errors";
 import { Effect, Exit, Fiber } from "effect";
 
 import {
@@ -15,12 +15,13 @@ import { deterministicPackageTarball } from "../../src/plugins/authoring-kit/tar
 import { createSourceKit, json, managedPackageJson, text } from "./fixtures/authoring-kit-fixture";
 
 const failureOf = async <A>(
-  effect: Effect.Effect<A, PluginAuthoringError>,
+  effect: Effect.Effect<A, FileIoError | PluginAuthoringError>,
 ): Promise<PluginAuthoringError> => {
   const exit = await Effect.runPromiseExit(effect);
   if (exit._tag === "Success") throw new Error("Expected the authoring preparation to fail.");
   const reason = exit.cause.reasons.find((candidate) => candidate._tag === "Fail");
-  if (reason === undefined || reason._tag !== "Fail") throw new Error("Expected a typed authoring failure.");
+  if (reason?._tag !== "Fail" || !(reason.error instanceof PluginAuthoringError))
+    throw new Error("Expected a typed authoring failure.");
   return reason.error;
 };
 

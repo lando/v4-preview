@@ -47,29 +47,29 @@ const php = (config: Record<string, unknown>) => ({
   services: { web: { type: "php:8.3", ...config } },
 });
 
-test("does not infer default HTTPS intent when the service's proxy entry failed to load", async () => {
-  await withApp({ ...php({ certs: false }), proxy: { web: ["{{ env.ROUTE }}"] } }, (_root, result) => {
+test("does not infer default HTTPS intent when the service's route failed to load", async () => {
+  await withApp(php({ tls: { cert: false }, routes: ["{{ env.ROUTE }}"] }), (_root, result) => {
     expect(result.valid).toBe(false);
     expect(result.violations.map(({ rule, path }) => [rule, path])).toEqual([
-      ["landofile.load", ["proxy", "web", 0]],
+      ["landofile.load", ["services", "web", "routes", 0]],
     ]);
   });
 });
 
-test("warns when certs: false leaves generated Apache terminating TLS at the router", async () => {
-  await withApp(php({ certs: false }), (_root, result) => {
+test("warns when tls.cert: false leaves generated Apache terminating TLS at the router", async () => {
+  await withApp(php({ tls: { cert: false } }), (_root, result) => {
     expect(result.valid).toBe(true);
     const findings = result.violations.filter(({ rule }) => rule === RULE);
     expect(findings).toEqual([
       expect.objectContaining({
         rule: RULE,
         severity: "warning",
-        path: ["services", "web", "certs"],
-        suggestion: expect.stringContaining("Remove certs: false"),
+        path: ["services", "web", "tls", "cert"],
+        suggestion: expect.stringContaining("Remove tls.cert: false"),
       }),
     ]);
     expect(findings[0]?.message).toContain("web");
-    expect(findings[0]?.message).toContain("certs: false");
+    expect(findings[0]?.message).toContain("tls.cert: false");
     expect(findings[0]?.message).toContain("HTTPS=on");
     expect(findings[0]?.message).toContain("%{HTTPS}");
     expect(findings[0]?.message).toContain("RewriteCond %{HTTPS} off");
@@ -84,7 +84,7 @@ test("warns when custom certificate material keeps Apache from serving native TL
     await writeFile(join(root, "certs", "site.key"), "custom key\n");
     await writeFile(
       join(root, ".lando.yml"),
-      emitYamlDocument(php({ certs: { cert: "certs/site.crt", key: "certs/site.key" } })),
+      emitYamlDocument(php({ tls: { cert: { file: "certs/site.crt", key: "certs/site.key" } } })),
     );
     const result = await lint(root);
     expect(result.valid).toBe(true);
@@ -92,8 +92,8 @@ test("warns when custom certificate material keeps Apache from serving native TL
     expect(findings).toEqual([
       expect.objectContaining({
         rule: RULE,
-        path: ["services", "web", "certs"],
-        suggestion: expect.stringContaining("Use certs: true"),
+        path: ["services", "web", "tls", "cert"],
+        suggestion: expect.stringContaining("Use tls.cert: true"),
       }),
     ]);
     expect(findings[0]?.message).toContain("custom certificate material");
@@ -118,16 +118,16 @@ test("warns when a non-root user: keeps Apache's parent from reading the generat
 });
 
 test.each([
-  { label: "generated certificate", config: { certs: true } },
+  { label: "generated certificate", config: { tls: { cert: true } } },
   {
     label: "explicit plain-listener selector",
-    config: { certs: false, routes: [{ hostname: "app.lndo.site", endpoint: 80 }] },
+    config: { tls: { cert: false }, routes: [{ hostname: "app.lndo.site", endpoint: 80 }] },
   },
   {
     label: "HTTP-only route",
-    config: { certs: false, routes: [{ hostname: "app.lndo.site", scheme: "http" }] },
+    config: { tls: { cert: false }, routes: [{ hostname: "app.lndo.site", scheme: "http" }] },
   },
-  { label: "explicitly empty route list", config: { certs: false, routes: [] } },
+  { label: "explicitly empty route list", config: { tls: { cert: false }, routes: [] } },
 ])("stays silent for $label", async ({ config }) => {
   await withApp(php(config), (_root, result) => {
     expect(result.violations.filter(({ rule }) => rule === RULE)).toEqual([]);
@@ -135,7 +135,7 @@ test.each([
 });
 
 test("stays silent when the router is disabled", async () => {
-  await withApp({ ...php({ certs: false }), router: { enabled: false } }, (_root, result) => {
+  await withApp({ ...php({ tls: { cert: false } }), router: { enabled: false } }, (_root, result) => {
     expect(result.violations.filter(({ rule }) => rule === RULE)).toEqual([]);
   });
 });

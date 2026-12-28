@@ -2,6 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { Effect } from "effect";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
+import { metaRecipesValidateSpec } from "../../src/cli/command-specs/meta-recipes.ts";
+import type { RecipesValidateResult } from "../../src/cli/commands/recipes.ts";
+import { renderBuiltInHumanResult } from "../../src/cli/human-result-render.ts";
+import { DEFAULT_PHP_VERSION } from "../../src/recipes/builtin/source-php.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
@@ -28,7 +35,7 @@ const writeMinimalRecipeYaml = (dir: string, id: string): void => {
       "description: Test recipe.",
       "version: 0.0.1",
       "config:",
-      "  runtime: 4",
+      "  lando: ^4",
       "",
     ].join("\n"),
   );
@@ -83,8 +90,43 @@ describe("meta:recipes:describe", () => {
       result: {
         id: "lamp",
         prompts: expect.arrayContaining([
-          expect.objectContaining({ name: "php", default: "8.4" }),
+          expect.objectContaining({ name: "php", default: DEFAULT_PHP_VERSION }),
           expect.objectContaining({ name: "composer", default: "2" }),
+        ]),
+      },
+    });
+  }, 30_000);
+
+  test("describes bundled drupal option constraints for machine callers", async () => {
+    const result = await runCli(["meta", "recipes", "describe", "drupal", "--format", "json"]);
+    expect(result.exitCode).toBe(0);
+    expect(lastJsonLine(result.stdout)).toMatchObject({
+      ok: true,
+      result: {
+        id: "drupal",
+        prompts: expect.arrayContaining([
+          expect.objectContaining({
+            name: "php",
+            constraints: expect.arrayContaining([
+              expect.objectContaining({
+                exclude: ["8.1", "8.2", "8.3", "8.4"],
+                message: "Drupal 12 needs PHP 8.5 or newer.",
+              }),
+            ]),
+          }),
+          expect.objectContaining({
+            name: "database",
+            constraints: expect.arrayContaining([
+              expect.objectContaining({
+                exclude: ["postgres:17", "postgres:16"],
+                message: "Drupal 12 needs PostgreSQL 18 or newer.",
+              }),
+            ]),
+          }),
+          expect.objectContaining({
+            name: "composer",
+            constraints: expect.arrayContaining([expect.objectContaining({ exclude: ["2.7.7"] })]),
+          }),
         ]),
       },
     });
@@ -127,7 +169,7 @@ describe("meta:recipes:describe", () => {
         '  title: "Executable",',
         '  description: "Must not execute during describe.",',
         '  version: "0.0.1",',
-        "  config: { runtime: 4 },",
+        '  config: { lando: "^4" },',
         "};",
         "",
       ].join("\n"),
@@ -285,6 +327,98 @@ describe("meta:recipes:validate", () => {
     expect((envelope.error as { _tag: string })._tag).toBe("RecipeManifestNotFoundError");
   }, 30_000);
 
+  test("validates a recipe extending lamp with PHP 8.5 composer constraints without false blocked variants", async () => {
+    const parent = makeProcessTestDir("lando-recipes-validate-constrained-");
+    const dir = join(parent, "lamp-constrained");
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, "recipe.yml"),
+      [
+        "id: lamp-constrained",
+        "title: Lamp Constrained",
+        "description: Extends lamp with full PHP range and composer constraint.",
+        "version: 0.1.0",
+        "extends: lamp",
+        "options:",
+        "  database:",
+        "    type:",
+        "      kind: enum",
+        '      values: ["mariadb:11.4"]',
+        '    default: "mariadb:11.4"',
+        "    prompt:",
+        "      message: Database",
+        "config:",
+        '  lando: "^4"',
+        "",
+      ].join("\n"),
+    );
+
+    const result = await runCli(["meta", "recipes", "validate", dir, "--format", "json"]);
+    expect(result.exitCode, [result.stderr, result.stdout].join("\n")).toBe(0);
+    const envelope = lastJsonLine(result.stdout);
+    expect(envelope.ok).toBe(true);
+    expect(envelope.result).toMatchObject({ id: "lamp-constrained", valid: true });
+    const variants = (envelope.result as { variants: ReadonlyArray<{ answers: Record<string, unknown> }> })
+      .variants;
+    expect(variants.some(({ answers }) => answers.php === "8.5" && answers.composer === "2.7.7")).toBe(false);
+    expect(variants.some(({ answers }) => answers.php === "8.6" && answers.composer === "2.7.7")).toBe(false);
+    expect(variants.some(({ answers }) => answers.php === "8.6" && answers.composer === "2")).toBe(true);
+    expect(variants.some(({ answers }) => answers.php === "8.4" && answers.composer === "2.7.7")).toBe(true);
+  }, 60_000);
+
+  test("flags a recipe whose combined constraints leave zero choices for a reachable answer", async () => {
+    const parent = makeProcessTestDir("lando-recipes-validate-deadend-");
+    const dir = join(parent, "deadend-recipe");
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, "recipe.yml"),
+      [
+        "id: deadend-recipe",
+        "title: Dead End",
+        "description: Two constraints exclude every choice when mode is b.",
+        "version: 0.1.0",
+        "options:",
+        "  mode:",
+        "    type:",
+        "      kind: enum",
+        "      values: [a, b]",
+        "    default: a",
+        "    prompt:",
+        "      message: Mode",
+        "  target:",
+        "    type:",
+        "      kind: enum",
+        "      values: [x, y]",
+        "    default: x",
+        "    prompt:",
+        "      message: Target",
+        "    constraints:",
+        "      - when: '{{ eq(options.mode, \"b\") }}'",
+        "        exclude: [x]",
+        "      - when: '{{ eq(options.mode, \"b\") }}'",
+        "        exclude: [y]",
+        "config:",
+        '  lando: "^4"',
+        "",
+      ].join("\n"),
+    );
+
+    const result = await runCli(["meta", "recipes", "validate", dir, "--format", "json"]);
+    expect(result.exitCode).toBe(1);
+    const envelope = lastJsonLine(result.stdout);
+    expect(envelope.result).toMatchObject({
+      id: "deadend-recipe",
+      valid: false,
+      variants: expect.arrayContaining([
+        expect.objectContaining({
+          status: "blocked",
+          stage: "validate",
+          answers: { mode: "b", target: "x" },
+        }),
+      ]),
+    });
+  }, 60_000);
+
   test("given a child that extends lamp, when validate runs, then valid is true", async () => {
     const result = await runCli([
       "meta",
@@ -337,4 +471,56 @@ describe("recipe verb forms share JSON command identity", () => {
       }
     }
   }, 60_000);
+});
+
+describe("meta:recipes:validate answer labels", () => {
+  test("masks an answer before quoting it, so the lines after a secret stay", async () => {
+    // Given
+    const value: RecipesValidateResult = {
+      valid: false,
+      id: "shop",
+      source: "shop",
+      prompts: 1,
+      files: 0,
+      lint: { status: "not-checked" },
+      variants: [
+        {
+          status: "blocked",
+          answers: { script: "export API_TOKEN=abc123\nnpm run seed\n", key: 'known"value', port: 8080 },
+          stage: "encode",
+        },
+      ],
+      fixedOptions: [],
+      truncated: false,
+      initializable: true,
+      readiness: "ready",
+      conflicts: [],
+      missingAnswers: [],
+      historyEligible: true,
+    };
+    // When
+    const write = await Effect.runPromise(
+      renderBuiltInHumanResult({
+        value,
+        resultSchema: metaRecipesValidateSpec.resultSchema,
+        render: (result, ctx) => metaRecipesValidateSpec.render?.(result, undefined, ctx),
+        renderContext: {
+          mode: "plain",
+          format: "text",
+          columns: undefined,
+          isTTY: false,
+          colorMode: "never",
+        },
+        hostEnv: {},
+        redactionTokens: ['known"value'],
+      }).pipe(Effect.provideService(RedactionService, makeRedactionService())),
+    );
+    // Then
+    expect(write).toMatchObject({
+      channel: "stdout",
+      text: expect.stringContaining(
+        String.raw`script="export API_TOKEN=[redacted]\nnpm run seed\n", key="[redacted]", port=8080: preparation blocked at encode.`,
+      ),
+    });
+  });
 });

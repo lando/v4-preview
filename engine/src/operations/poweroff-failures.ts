@@ -63,7 +63,7 @@ const failureRemediation = (error: unknown): string =>
 const redacted = Effect.fnUntraced(function* (text: string) {
   const redaction = yield* Effect.serviceOption(RedactionService);
   if (Option.isNone(redaction)) return text;
-  const profile = yield* redaction.value.forProfile("secrets", { sourceEnv: process.env });
+  const profile = yield* redaction.value.forProfile("secrets", { hostEnv: process.env });
   return profile.redactString(text);
 });
 

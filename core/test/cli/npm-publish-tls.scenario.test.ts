@@ -101,7 +101,7 @@ test.skipIf(process.platform === "win32")(
               BUN_CONFIG_REGISTRY: "https://wrong.invalid/",
               NPM_CONFIG_REGISTRY: "https://upper-wrong.invalid/",
               npm_config_registry: "https://lower-wrong.invalid/",
-              LANDO_NETWORK_CA_CERTS: JSON.stringify(trust ? [join(root, "ca.pem")] : []),
+              LANDO_TLS_CA_CERTS: JSON.stringify(trust ? [join(root, "ca.pem")] : []),
               LANDO_USER_CONF_ROOT: join(root, "conf"),
               LANDO_USER_CACHE_ROOT: join(root, "cache"),
               LANDO_USER_DATA_ROOT: join(root, "data"),

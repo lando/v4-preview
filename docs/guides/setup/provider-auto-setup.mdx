@@ -26,6 +26,8 @@ lando doctor
 
 `--yes` consents to confirmation and privileged host changes. It does not switch providers. See [What persists](./provider-selection.mdx#what-persists).
 
+On a network that inspects HTTPS or needs a proxy, setup also asks whether your apps' containers may trust the network's certificate authority and use the proxy. See [Let lando setup find the CA and proxy](../config/corporate-network-trust.mdx#let-lando-setup-find-the-ca-and-proxy).
+
 Host prerequisites can block the managed runtime. If setup names one, fix it and rerun `lando setup`.
 
 ## Fall back to Docker
@@ -46,7 +48,7 @@ lando setup --yes
 lando setup --yes --provider=lando
 ```
 
-`--no-interactive` skips prompts and keeps the same guided defaults, but it approves no privileged host change: add `--yes` for that. Combine `--yes` with an explicit `--provider` when you want a fully determined run.
+`--no-interactive` skips prompts and keeps the same guided defaults, but it approves no privileged host change: add `--yes` for that. `--yes` also shares a network's certificate authority with containers, and a proxy whose URL has no username or password. Combine `--yes` with an explicit `--provider` when you want a fully determined run.
 
 Without a terminal, setup cannot ask for your `sudo` password. When a step needs administrator access, run `sudo -v` first or set `SUDO_ASKPASS`; otherwise setup stops before changing anything. See [When setup needs administrator access](../install/path-and-setup.mdx#when-setup-needs-administrator-access).
 

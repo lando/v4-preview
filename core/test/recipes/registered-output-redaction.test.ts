@@ -14,7 +14,7 @@ test("OOM diagnostics mask registered correlation values", async () => {
   const check = buildOomDoctorCheck(
     { kind: "oom", correlation: { app: secret, containerName: envSecret } },
     { platform: "linux" },
-    await Effect.runPromise(service.forProfile("secrets", { sourceEnv: { P5_OOM_SECRET: envSecret } })),
+    await Effect.runPromise(service.forProfile("secrets", { hostEnv: { P5_OOM_SECRET: envSecret } })),
   );
   // Then
   expect(check?.context?.app).toBe("[redacted]");

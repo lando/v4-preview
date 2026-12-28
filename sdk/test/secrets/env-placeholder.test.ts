@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { REDACTED, createRedactor } from "@lando/sdk/secrets";
+import { REDACTED, createRedactor, isWholeReference, parseSecretReference } from "@lando/sdk/secrets";
+import { Result } from "effect";
 
 import { isCompleteEnvReference } from "../../src/secrets/env-placeholder.ts";
 
@@ -45,9 +46,9 @@ test.each(["secretAssignment", "signedQueryParam"] as const)(
     const stop = name === "secretAssignment" ? "," : "&";
     for (const value of KEEP_VALUES) {
       const input = prefix + value;
-      expect(redactor.redactPrefix(input)).toBe(input);
+      expect(redactor.redactPrefix(input).text).toBe(input);
       const terminated = `${input}${stop}${name === "secretAssignment" ? "" : "next=1"}`;
-      expect(redactor.redactPrefix(terminated)).toBe(terminated);
+      expect(redactor.redactPrefix(terminated).text).toBe(terminated);
     }
   },
 );
@@ -66,7 +67,7 @@ test.each(["secretAssignment", "signedQueryParam"] as const)(
     const prefix = name === "secretAssignment" ? "token=" : "?token=";
     for (const { value, note } of UNTERMINATED_VALUES) {
       // The prefix stage never partially masks an open quote.
-      expect(redactor.redactPrefix(prefix + value), note).toBe(prefix + value);
+      expect(redactor.redactPrefix(prefix + value).text, note).toBe(prefix + value);
       // Complete text closes it instead.
       expect(redactor.redactString(prefix + value), note).toBe(`${prefix}${REDACTED}`);
     }
@@ -79,7 +80,7 @@ test.each(["secretAssignment", "signedQueryParam"] as const)(
     const redactor = createRedactor("secrets");
     const prefix = name === "secretAssignment" ? "token=" : "?token=";
     for (const { value, note } of MASK_VALUES) {
-      const output = redactor.redactPrefix(prefix + value);
+      const output = redactor.redactPrefix(prefix + value).text;
       expect(output, note).toContain(REDACTED);
       expect(output, note).not.toContain(`${REDACTED}}`);
     }
@@ -92,14 +93,14 @@ test("the mask never leaves a partial reference or a stray closing brace", () =>
   for (const value of ["$${bad canary}", "$${TOKEN", "$${TOKEN}x", "$${TOKEN}.x"]) {
     // When the assignment grammar redacts the value.
     // Then neither a partial reference nor any trailing bytes survive.
-    expect(redactor.redactPrefix(`token=${value}`)).toBe(`token=${REDACTED}`);
+    expect(redactor.redactPrefix(`token=${value}`).text).toBe(`token=${REDACTED}`);
   }
 });
 
 test("a doubled-brace reference at a closing brace is kept whole", () => {
   const redactor = createRedactor("secrets");
   for (const input of ["token=$${TOKEN}}", "token=${TOKEN}}", "{token=$TOKEN}"])
-    expect(redactor.redactPrefix(input)).toBe(input);
+    expect(redactor.redactPrefix(input).text).toBe(input);
 });
 
 test("isCompleteEnvReference accepts exactly one documented reference", () => {
@@ -144,7 +145,7 @@ test.each(["secretAssignment", "signedQueryParam"] as const)(
     for (const reference of SECRET_REFERENCES)
       for (const { wrap } of WRAPPERS) {
         const input = prefix + wrap(reference);
-        expect(redactor.redactPrefix(input), input).toBe(input);
+        expect(redactor.redactPrefix(input).text, input).toBe(input);
       }
   },
 );
@@ -195,4 +196,25 @@ test("bounded assignments share complete-reference and malformed-value behavior"
     const input = `token=${value}`;
     expect(redactor.redactStringBounded?.(input, 4096)).toBe(redactor.redactString(input));
   }
+});
+
+test.each([
+  "..",
+  "op://Vault/../field",
+  "op://Vault/ .. /field",
+  "op://Vault/   /field",
+  "op://Vault/Item ",
+  "DB_PASSWORD.v2-prod",
+  "op://Vault/Item With Space/field?attribute=password",
+])("preserves a secret placeholder only if its body parses: %j", (raw) => {
+  const valid = Result.isSuccess(parseSecretReference(raw));
+  for (const prefix of ["${secret:", "$${secret:"]) {
+    const ref = `${prefix + raw}}`;
+    expect(isWholeReference(ref)).toBe(valid);
+    for (const { wrap } of WRAPPERS) expect(isCompleteEnvReference(wrap(ref))).toBe(valid);
+  }
+});
+
+test("masks malformed secret placeholders in a credential assignment", () => {
+  expect(createRedactor("secrets").redactPrefix("token=${secret:..}").text).toBe(`token=${REDACTED}`);
 });

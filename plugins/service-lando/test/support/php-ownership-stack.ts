@@ -68,7 +68,6 @@ export const planOwnershipFixture = Effect.fn("ServiceOwnership.plan")(function*
 ) {
   const authored = Schema.decodeUnknownSync(LandofileShape)({
     name: fixture.id,
-    runtime: 4,
     provider: "lando",
     router: { enabled: false },
     services: fixture.services,
@@ -96,7 +95,9 @@ export const planPhpFixture = (
     root,
     {
       id: fixture.id,
-      services: { web: { type: "php:8.3", via: "apache", port: 8080, certs: false, ...fixture.service } },
+      services: {
+        web: { type: "php:8.3", via: "apache", port: 8080, tls: { cert: false }, ...fixture.service },
+      },
     },
     capabilities,
   );

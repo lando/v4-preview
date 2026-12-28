@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { RecipeManifestValidationError } from "@lando/sdk/errors";
 import { parseInitSourceFlags } from "../../src/cli/commands/init-source.ts";
 import { withGitRecipeRepository } from "../_support/git-recipe-http.ts";
@@ -84,29 +84,25 @@ describe("lando init git source parsing", () => {
 });
 
 describe("lando init git source native CLI dispatch", () => {
-  test("dispatch under a $bunfs root URL reports the --source=git missing --url message", async () => {
+  test.each([false, true])("$bunfs dispatch reports missing --url on stderr (isTTY=%s)", async (isTTY) => {
     const { runCli } = await import("../../src/cli/run.ts");
-    const writes: string[] = [];
-    const originalWrite = process.stderr.write.bind(process.stderr) as typeof process.stderr.write;
-    const previousExitCode = process.exitCode;
-    try {
-      (process.stderr as unknown as { write: typeof process.stderr.write }).write = ((
-        chunk: string | Uint8Array,
-      ) => {
-        writes.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
-        return true;
-      }) as typeof process.stderr.write;
-      process.exitCode = undefined;
-      await runCli({
-        argv: ["init", "--source=git", "--no-interactive"],
-        rootUrl: "file:///$bunfs/lando.ts",
-      });
-      expect(process.exitCode as number | undefined).toBe(1);
-      expect(writes.join("")).toContain("lando init --source=git requires --url=<git-url>.");
-    } finally {
-      (process.stderr as unknown as { write: typeof process.stderr.write }).write = originalWrite;
-      process.exitCode = previousExitCode ?? 0;
-    }
+    const io = createBufferedRendererIO({ isTTY, stdoutIsTTY: isTTY });
+    let exitCode: number | undefined;
+    await runCli({
+      argv: ["init", "--source=git", "--no-interactive"],
+      rootUrl: "file:///$bunfs/lando.ts",
+      context: {
+        cwd: process.cwd(),
+        env: process.env,
+        io,
+        setExitCode: (code) => {
+          exitCode = code;
+        },
+      },
+    });
+    expect(exitCode).toBe(1);
+    expect(io.stdout()).toBe("");
+    expect(io.stderr()).toContain("lando init --source=git requires --url=<git-url>.");
   });
 
   test("initApp rejects invalid git config before writing", async () => {

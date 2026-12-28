@@ -3,6 +3,7 @@ services:
   appserver:
     type: python:3.12
     routes: []
-    security:
+    tls:
       ca:
-        - ./certs/corporate-root.pem
+        certs:
+          - ./certs/corporate-root.pem

@@ -140,9 +140,13 @@ export const requireConfirmation = Effect.fnUntraced(function* (request: Confirm
   }
 });
 
+const mustNotAsk = Effect.fnUntraced(function* (input: unknown) {
+  return booleanFlag(specFlagsOf(input), "no-interactive") || (yield* isUnattendedRun(input));
+});
+
 /**
- * The one way a built-in command asks. `--yes` answers it, and a run nobody watches is refused
- * without asking; both are read from the command's own input.
+ * The one way a built-in command asks. `--yes` answers it, and `--no-interactive` or a run nobody
+ * watches is refused without asking; all are read from the command's own input.
  */
 export const confirmCommand = Effect.fnUntraced(function* (
   input: unknown,
@@ -151,11 +155,11 @@ export const confirmCommand = Effect.fnUntraced(function* (
   yield* requireConfirmation({
     ...question,
     yes: booleanFlag(specFlagsOf(input), "yes"),
-    noInteractive: yield* isUnattendedRun(input),
+    noInteractive: yield* mustNotAsk(input),
   });
 });
 
 /** Whether `confirmCommand` could show its question for this input. */
 export const canConfirmCommand = Effect.fnUntraced(function* (input: unknown) {
-  return !(yield* isUnattendedRun(input)) && (yield* canRequestConfirmation);
+  return !(yield* mustNotAsk(input)) && (yield* canRequestConfirmation);
 });

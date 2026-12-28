@@ -41,7 +41,7 @@ const recordingEvents = () => {
 };
 
 const globalConfig = {
-  defaultProviderId: ProviderId.make("lando"),
+  defaultProvider: ProviderId.make("lando"),
   telemetry: { enabled: false },
 } as GlobalConfig;
 const configService = Layer.succeed(

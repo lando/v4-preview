@@ -7,6 +7,7 @@ import {
 
 export const inheritDerivedBuildInputs = (service: ServicePlan, source: ServicePlan): ServicePlan => ({
   ...service,
+  ...(source.buildSecrets === undefined ? {} : { buildSecrets: source.buildSecrets }),
   extensions: {
     ...service.extensions,
     [SERVICE_FEATURES_EXTENSION_KEY]: {

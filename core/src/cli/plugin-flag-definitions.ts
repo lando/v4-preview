@@ -1,11 +1,12 @@
 import type { ExecutableCommandSpec } from "@lando/sdk/plugins";
+import type { PluginCommandInputs } from "./plugin-command-projection";
 import { yesFlag } from "./spec/confirmation-flag";
 import { commandResultFormats, universalFormatFlagDefs } from "./spec/format-capabilities";
 import type { CliFlagDefinition } from "./spec/metadata";
 
 // Code generators import this directly, so it stays free of runtime imports.
 export const pluginFlagDefinitions = (
-  spec: Pick<ExecutableCommandSpec, "flags" | "streamingMode">,
+  spec: Pick<ExecutableCommandSpec | PluginCommandInputs, "flags" | "streamingMode">,
 ): Readonly<Record<string, CliFlagDefinition>> => {
   const flags: Record<string, CliFlagDefinition> = { ...universalFormatFlagDefs };
   for (const [name, definition] of Object.entries(spec.flags ?? {})) {

@@ -13,6 +13,36 @@ const echoScript = [
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "service-routes-are-the-only-home",
+    reason: "A local !override replaces every shared route, and the old top-level map is refused",
+    tags: ["proxy", "routes", "layers"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const write = (file: string, text: string) =>
+          Effect.promise(() => Bun.write(join(context.testDir, file), text));
+        const shared = "name: route-home\nservices:\n  web:\n    type: nginx\n";
+        yield* write(".lando.yml", `${shared}    routes:\n      - app.lndo.site\n      - api.lndo.site\n`);
+        yield* write(
+          ".lando.local.yml",
+          "services:\n  web:\n    routes: !override\n      - mine.lndo.site\n",
+        );
+        const configured = yield* context.runCli("lando app:config get services.web.routes --format=json");
+        expect(configured.exitCode, configured.stdout).toBe(0);
+        expect(JSON.parse(configured.stdout).result.value).toEqual(["mine.lndo.site"]);
+
+        yield* write(".lando.yml", `${shared}proxy:\n  web:\n    - app.lndo.site\n`);
+        const refused = yield* context.runCli("lando app:config:lint --format=json");
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).result.violations).toEqual([
+          expect.objectContaining({
+            path: ["proxy"],
+            suggestion: expect.stringContaining("services.<name>.routes"),
+          }),
+        ]);
+      }),
+  },
+  {
     id: "route-filter-literal-braces",
     reason:
       "A route filter value written with literal Go-template braces reaches the backend unchanged without breaking Traefik's file provider",

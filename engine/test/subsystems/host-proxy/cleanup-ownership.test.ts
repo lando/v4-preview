@@ -40,8 +40,8 @@ test("transport shutdown leaves the parent claim intact without waiting for its 
       withWorkerRecordLock(app, paths, () => Effect.promise(() => session.close()), privateFileAccess),
     );
     expect(await Bun.file(recordPath).text()).toBe("parent-owned-claim");
-    // Session shutdown keeps the container-facing directory running containers bind.
-    expect((await readdir(join(recordPath, ".."))).sort()).toEqual(["container", "worker.json"]);
+    // Session shutdown keeps what containers bind.
+    expect((await readdir(join(recordPath, ".."))).sort()).toEqual(["container", "lando", "worker.json"]);
     await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths, privateFileAccess }));
     expect(await Bun.file(recordPath).exists()).toBe(false);
   } finally {
@@ -50,7 +50,7 @@ test("transport shutdown leaves the parent claim intact without waiting for its 
   }
 });
 
-test("stopping keeps the container directory and its generation; retiring removes the run directory", async () => {
+test("stopping keeps the shim, the container directory, and its generation; retiring removes the run directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-stop-cleanup-"));
   const app = { kind: "user" as const, id: "demo", root: AbsolutePath.make(root) };
   const paths = { userDataRoot: root };
@@ -77,11 +77,12 @@ test("stopping keeps the container directory and its generation; retiring remove
     const generation = await Bun.file(generationPath).text();
 
     await Effect.runPromise(stopOwnedHostProxyWorker(app, { paths, privateFileAccess }));
-    expect(await readdir(runDir)).toEqual(["container"]);
+    expect((await readdir(runDir)).sort()).toEqual(["container", "lando"]);
     expect(await Bun.file(generationPath).text()).toBe(generation);
 
     await Effect.runPromise(terminateOwnedHostProxyWorker(app, { paths, privateFileAccess }));
     expect(await Bun.file(generationPath).exists()).toBe(false);
+    expect(await Bun.file(join(runDir, "lando")).exists()).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

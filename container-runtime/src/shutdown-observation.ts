@@ -4,7 +4,7 @@ import type { ServiceShutdownObservation } from "@lando/sdk/schema";
 import { Effect, Option, Schema } from "effect";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { missingApi } from "./engine-errors.ts";
-import { stopObservationFromInspect } from "./podman/inspect-stop.ts";
+import { type StopGrace, stopGraceFromInspect } from "./podman/inspect-stop.ts";
 import { redactorFor } from "./redact.ts";
 
 export type ShutdownIdentity = Pick<
@@ -27,7 +27,8 @@ const Inspect = Schema.fromJsonString(
 
 interface ShutdownInspection {
   readonly observation: ServiceShutdownObservation;
-  readonly gracePeriodSeconds?: number;
+  /** The grace this inspection reported; `unread` when it failed. */
+  readonly stopGrace: StopGrace;
 }
 
 export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObservation => ({
@@ -36,9 +37,13 @@ export const absentShutdown = (identity: ShutdownIdentity): ServiceShutdownObser
   reason: "container-absent",
 });
 
+/**
+ * Reads what one container's stop did, within five seconds. A read before the stop passes
+ * `patient`: its grace decides how long the stop may take, so only a silent engine cuts it short.
+ */
 export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function* (
   identity: ShutdownIdentity & { readonly containerId: string },
-  options: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext },
+  options: { readonly api: EngineHttpApi; readonly ctx: ProviderErrorContext; readonly patient?: boolean },
 ): Effect.fn.Return<ShutdownInspection> {
   const inspect = Effect.gen(function* (): Effect.fn.Return<
     ShutdownInspection,
@@ -50,7 +55,8 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       method: "GET",
       path: `/containers/${encodeURIComponent(identity.containerId)}/json`,
     });
-    if (response.status === 404) return { observation: absentShutdown(identity) };
+    if (response.status === 404)
+      return { observation: absentShutdown(identity), stopGrace: { kind: "unread" } };
     if (response.status !== 200)
       return yield* Effect.fail(
         new ProviderUnavailableError({
@@ -64,23 +70,22 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
     const state = Option.getOrUndefined(
       Option.flatMap(decoded, ({ State: bodyState }) => Schema.decodeUnknownOption(State)(bodyState)),
     );
-    const gracePeriodSeconds = stopObservationFromInspect(Option.getOrUndefined(decoded))?.gracePeriodSeconds;
-    const grace = gracePeriodSeconds === undefined ? {} : { gracePeriodSeconds };
+    const stopGrace = stopGraceFromInspect(Option.getOrUndefined(decoded));
     const base = {
       ...identity,
       ...(typeof state?.OOMKilled === "boolean" ? { oomKilled: state.OOMKilled } : {}),
     };
     if (state === undefined || (state.Running !== true && typeof state.Status !== "string"))
-      return { ...grace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
+      return { stopGrace, observation: { ...base, status: "unknown", reason: "state-unavailable" } };
     // Created containers commonly report ExitCode=0 without ever having run.
     if (
       state.Running === true ||
       (state.Status !== "exited" && state.Status !== "stopped" && state.Status !== "dead")
     ) {
-      return { ...grace, observation: { ...base, status: "unknown", reason: "not-exited" } };
+      return { stopGrace, observation: { ...base, status: "unknown", reason: "not-exited" } };
     }
     return {
-      ...grace,
+      stopGrace,
       observation: {
         ...base,
         status: "exited",
@@ -90,7 +95,7 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
       },
     };
   });
-  return yield* inspect.pipe(
+  const bounded = inspect.pipe(
     Effect.timeoutOrElse({
       duration: "5 seconds",
       orElse: () =>
@@ -103,11 +108,14 @@ export const observeShutdown = Effect.fn("ShutdownObservation.inspect")(function
           }),
         ),
     }),
+  );
+  return yield* (options.patient === true ? inspect : bounded).pipe(
     Effect.catch((error) => {
       const diagnostic = taggedErrorJson(error);
       const redactor = redactorFor(options.ctx);
       // Only canonical identity/message/remediation cross this boundary, never transport details.
       return Effect.succeed({
+        stopGrace: { kind: "unread" },
         observation: {
           ...identity,
           status: "unknown",

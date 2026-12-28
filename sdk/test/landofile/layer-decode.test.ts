@@ -49,7 +49,6 @@ test.each([
       web: { routes: [{ hostname: "web.test", filters: [{ kind: "stripPrefix", prefix: reset() }] }] },
     },
   },
-  { services: { web: { security: { cas: override(["ca.pem"]) } } } },
 ])("rejects unknown, identity, required, or reshaped directive paths %j", (value) => {
   expect(() => decode(value)).toThrow();
 });

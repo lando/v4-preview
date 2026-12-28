@@ -28,7 +28,7 @@ const HELP_CATALOG_COMMAND = "cli:help" as const;
 
 export const helpRedactor = Effect.gen(function* () {
   const service = yield* RedactionService;
-  return yield* service.forProfile("secrets", { sourceEnv: (yield* CliInvocation).env });
+  return yield* service.forProfile("secrets", { hostEnv: (yield* CliInvocation).env });
 }).pipe(Effect.provide(RedactionService.layer));
 
 /** Redact a page that carries author text, adding why this app's tooling is missing from it. */

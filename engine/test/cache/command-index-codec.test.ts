@@ -413,7 +413,7 @@ test.each([{ names: ["B", "A"] }, { names: ["A", "A"] }, { names: ["A", "A", "B"
   },
 );
 
-test.each([{}, { enabled: false }, { disabled: [] }, { custom: { ship: "deploy" } }])(
+test.each([{}, { enabled: false }, { excludes: [] }, { custom: { ship: "deploy" } }])(
   "keeps a partial alias policy's absent fields absent %#",
   (aliasPolicy) => {
     // An absent field inherits the global policy at use time; a default filled in here would mask it.
@@ -446,8 +446,8 @@ test.each([
     { aliasPolicy: null },
     ...[
       { enabled: "true" },
-      { disabled: null },
-      { disabled: [0] },
+      { excludes: null },
+      { excludes: [0] },
       { custom: null },
       { custom: [] },
       { custom: { ship: 0 } },

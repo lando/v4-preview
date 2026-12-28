@@ -174,7 +174,7 @@ command env still take precedence. See [the built-in markers](../tooling/lando-s
 CLI invocations load current app configuration. A retained library App handle
 instead keeps the plan and Landofile it captured for exec, deep info, and tooling.
 This includes the default policy when `agentEnv` is omitted: changing the app to
-`agentEnv: false` later does not update the old handle.
+`agentEnv.enabled: false` later does not update the old handle.
 
 To capture the change, resolve the app again with `runtime.app(originalSelector)`
 or `resolveApp(originalSelector)`. If the selector is an object, supply the updated

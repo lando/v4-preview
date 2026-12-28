@@ -254,6 +254,7 @@ describe("Windows published-port recovery", () => {
     const recovery = makeWindowsPublishedRecovery({
       stateStore,
       facts: () => Effect.succeed(facts),
+      containerExists: () => Effect.succeed(true),
       machineCreated: Effect.succeed("created"),
       guestSnapshot: Effect.sync(() => ({ kernelBootId: base.kernelBootId, nftJson: nft })),
       hostPortOwners: (ports) => Effect.succeed(new Map(ports.map((port) => [port, "wslrelay" as const]))),
@@ -360,6 +361,7 @@ describe("Windows published-port recovery", () => {
           makeWindowsPublishedRecovery({
             stateStore,
             facts: () => Effect.succeed(facts),
+            containerExists: () => Effect.succeed(true),
             machineCreated: Effect.succeed("created"),
             guestSnapshot: Effect.succeed({ kernelBootId: base.kernelBootId, nftJson }),
             hostPortOwners: (ports) =>
@@ -416,6 +418,7 @@ describe("Windows published-port recovery", () => {
       makeWindowsPublishedRecovery({
         stateStore,
         facts: () => Effect.succeed(facts),
+        containerExists: () => Effect.succeed(true),
         machineCreated: Effect.succeed("created"),
         guestSnapshot: Effect.succeed({
           kernelBootId: base.kernelBootId,

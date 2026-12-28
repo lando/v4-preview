@@ -52,6 +52,7 @@ const EXPECTED_CATALOG_FEATURE_PRIORITIES: Readonly<Record<string, number>> = {
   "service-lando.tomcat": 600,
   "service-lando.valkey": 600,
   "service-lando.varnish": 600,
+  "service-lando.xhgui": 600,
 };
 
 describe("@lando/service-lando built-in feature modules", () => {

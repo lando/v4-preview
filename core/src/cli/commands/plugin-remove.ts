@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { lstat, readFile, realpath, rm, rmdir } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
 import {
   type InstalledPluginRegistryEntry,
@@ -8,6 +8,7 @@ import {
   mutateInstalledPluginRegistry,
   readInstalledPluginRegistry,
 } from "@lando/engine/plugins/installed-registry";
+import { folderAppName } from "@lando/landofile/app-name";
 import { findLandofilePath } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -177,7 +178,8 @@ const activeLandofileRefusal = Effect.fnUntraced(function* (name: string, cwd: s
   });
   if (!landofileReferencesPlugin(content, name)) return undefined;
   const appName =
-    content.match(/^name:\s*['"]?([^'"#\n]+)['"]?/mu)?.[1]?.trim() ?? basename(dirname(landofilePath));
+    content.match(/^name:\s*['"]?([^'"#\n]+)['"]?/mu)?.[1]?.trim() ??
+    (yield* folderAppName(dirname(landofilePath)));
   return new PluginOperationError({
     message: `Plugin ${name} is referenced by active Landofile ${landofilePath}.`,
     commandId: PLUGIN_REMOVE_COMMAND_ID,

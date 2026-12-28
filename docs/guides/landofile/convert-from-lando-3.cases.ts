@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { emitLandofileYamlEither, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import {
+  appendOfferedExtension,
+  composerRequirementsReview,
+} from "./convert-from-lando-3-php-case-support.ts";
 
 const preview = "lando app:config:translate --from lando3 --format=json";
 const writeLocal = `${preview} --file .lando.local.yml --write`;
@@ -62,6 +66,103 @@ const convertDatabasePort =
     });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "reserved-app-name-blocks-write",
+    reason: "A Lando 3 app whose name Lando 4 reserves gets a usable name before anything is written.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const write = (name: string) =>
+          Effect.promise(() => Bun.write(file, `name: ${name}\nrecipe: lamp\n`));
+        for (const [name, remediation] of [
+          ["Scratch Old Facade", "name: old-facade"],
+          ["global", "Change the app name"],
+        ] as const) {
+          yield* write(name);
+          const blocked = expect.objectContaining({
+            kind: "unsupported",
+            sourceId: ".lando.yml",
+            keyPath: ["name"],
+            remediation: expect.stringContaining(remediation),
+          });
+          const shown = yield* context.runCli(preview);
+          expect(JSON.parse(shown.stdout).result.diagnostics).toContainEqual(blocked);
+          const refused = yield* context.runCli(`${preview} --write`);
+          expect(refused.exitCode).toBe(1);
+          expect(JSON.parse(refused.stdout).error).toMatchObject({
+            _tag: "ConfigTranslateError",
+            diagnostics: expect.arrayContaining([blocked]),
+          });
+          expect(yield* Effect.promise(() => file.text())).toBe(`name: ${name}\nrecipe: lamp\n`);
+        }
+        yield* write("old-facade");
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+      }),
+  },
+  {
+    id: "reserved-app-name-judges-every-layer",
+    reason: "Converting one layer checks the name the whole app ends up with.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const write = (file: string, content: string) =>
+          Effect.promise(() => Bun.write(join(context.testDir, file), content));
+        const convert = `${preview} --file .lando.yml --write`;
+        yield* write(".lando.yml", "name: shop\nrecipe: lamp\n");
+        yield* write(".lando.local.yml", "name: global\n");
+        const refused = yield* context.runCli(convert);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        expect(JSON.parse(refused.stdout).error.diagnostics).toContainEqual(
+          expect.objectContaining({ kind: "unsupported", sourceId: ".lando.local.yml", keyPath: ["name"] }),
+        );
+        yield* write(".lando.yml", "name: global\nrecipe: lamp\n");
+        yield* write(".lando.local.yml", "name: shop\n");
+        const written = yield* context.runCli(convert);
+        expect(written.exitCode, written.stdout).toBe(0);
+      }),
+  },
+  {
+    id: "laravel-queue-worker",
+    reason: "The converted Laravel worker runs the queue command with the appserver's PHP and environment.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: legacy-queue
+recipe: laravel
+config:
+  php: "8.3"
+  database: mariadb:11.4
+  cache: redis
+  worker: true
+`,
+          ),
+        );
+        const written = yield* context.runCli(`${preview} --write`);
+        expect(written.exitCode, written.stdout).toBe(0);
+        const edit = yield* context.runCli(
+          "lando app:config:set services.appserver.environment.SHARED_WORKER_SETTING expected",
+        );
+        expect(edit.exitCode, edit.stdout + edit.stderr).toBe(0);
+        const info = yield* context.runCli("lando info --create-config --format=json");
+        expect(info.exitCode, info.stdout).toBe(0);
+        const { services } = JSON.parse(info.stdout).result;
+        expect(services).toContainEqual(expect.objectContaining({ service: "cache", type: "redis" }));
+        const worker = services.find(({ service }: { service: string }) => service === "worker");
+        expect(worker).toMatchObject({ type: "php:8.3", routes: [] });
+        expect(worker.createConfig.entrypoint.at(-1)).toBe("php artisan queue:work");
+        for (const name of ["DB_PASSWORD", "SHARED_WORKER_SETTING"]) {
+          expect(worker.createConfig.environment).toContainEqual(expect.objectContaining({ name }));
+        }
+      }),
+  },
   {
     id: "convert-live-recipe-option",
     reason: "Changing the webserver selects a live variant without copying its services into the local file.",
@@ -452,5 +553,19 @@ name: orchard
         const content = yield* Effect.promise(() => Bun.file(file).text());
         expect(content.slice(content.indexOf("\n") + 1)).toBe(after);
       }),
+  },
+  {
+    id: "php-extension-review-append-selector",
+    reason: "Appending with the selector a review names must keep redis and every other setting.",
+    tags: ["translate", "php"],
+    layer: "scenario",
+    run: appendOfferedExtension,
+  },
+  {
+    id: "php-extension-review-composer-requirements",
+    reason: "Only require ext-* names from a readable composer.json reach a review, never the files.",
+    tags: ["translate", "php"],
+    layer: "scenario",
+    run: composerRequirementsReview,
   },
 ];

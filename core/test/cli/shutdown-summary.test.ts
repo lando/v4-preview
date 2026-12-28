@@ -363,7 +363,7 @@ const runStop = async (
     command: "app:stop",
     resultSchema: StopAppResultSchema,
     io,
-    sourceEnv: {},
+    hostEnv: {},
     render: (value) => renderStopAppResult(value),
     setExitCode: (code) => {
       codes.push(code);

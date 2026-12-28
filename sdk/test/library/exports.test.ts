@@ -177,6 +177,7 @@ describe("@lando/sdk package exports", () => {
     expect(schema.PromptType).toBeDefined();
     expect(schema.PromptSpec).toBeDefined();
     expect(schema.PromptChoice).toBeDefined();
+    expect(schema.PromptChoiceConstraint).toBeDefined();
     expect(schema.PromptValidate).toBeDefined();
     expect(schema.PromptAnswer).toBeDefined();
     expect(schema.InteractionServiceContribution).toBeDefined();
@@ -208,6 +209,7 @@ describe("@lando/sdk package exports", () => {
     const rabbitmq = await import("@lando/sdk/schema/services/rabbitmq");
     const tomcat = await import("@lando/sdk/schema/services/tomcat");
     const varnish = await import("@lando/sdk/schema/services/varnish");
+    const xhgui = await import("@lando/sdk/schema/services/xhgui");
     const dotnet = await import("@lando/sdk/schema/services/dotnet");
     const mssql = await import("@lando/sdk/schema/services/mssql");
     const mysql = await import("@lando/sdk/schema/services/mysql");
@@ -222,6 +224,7 @@ describe("@lando/sdk package exports", () => {
     expect(rabbitmq.RabbitMQServiceConfig).toBeDefined();
     expect(tomcat.TomcatServiceConfig).toBeDefined();
     expect(varnish.VarnishServiceConfig).toBeDefined();
+    expect(xhgui.XhguiServiceConfig).toBeDefined();
     expect(dotnet.DotnetServiceConfig).toBeDefined();
     expect(mssql.MssqlServiceConfig).toBeDefined();
     expect(mysql.MysqlServiceConfig).toBeDefined();
@@ -341,6 +344,7 @@ describe("@lando/sdk package exports", () => {
     expect(errors.GuideFixtureSymlinkError).toBeDefined();
     expect(errors.GuideFrontmatterValidationError).toBeDefined();
     expect(errors.GuideHiddenScenarioReasonError).toBeDefined();
+    expect(errors.AppIdCollisionError).toBeDefined();
     expect(errors.AppIdReservedError).toBeDefined();
     expect(errors.AppLockTimeoutError).toBeDefined();
     expect(errors.AppResolveError).toBeDefined();

@@ -19,6 +19,7 @@ export interface CertificatePairCurrencyOptions {
   /**
    * Treat the leaf as stale this long before it expires. Capped at a third of the
    * leaf's lifetime, so a short-lived leaf is not stale as soon as it is issued.
+   * A negative or non-finite margin fails the currency check.
    */
   readonly renewalMarginMs?: number;
   /** PEM of a root; when given, the leaf must be issued and signed by it. */
@@ -38,7 +39,9 @@ const isCurrent = (certificate: X509Certificate, options: CertificatePairCurrenc
   const validFrom = Date.parse(certificate.validFrom);
   const validTo = Date.parse(certificate.validTo);
   if (!Number.isFinite(validFrom) || !Number.isFinite(validTo)) return false;
-  const margin = Math.min(options.renewalMarginMs ?? 0, (validTo - validFrom) / 3);
+  const requested = options.renewalMarginMs ?? 0;
+  if (!Number.isFinite(options.now) || !Number.isFinite(requested) || requested < 0) return false;
+  const margin = Math.min(requested, (validTo - validFrom) / 3);
   if (options.now < validFrom || options.now + margin >= validTo) return false;
   if (!options.names.every((name) => covers(certificate, name))) return false;
   if (options.root === undefined) return true;

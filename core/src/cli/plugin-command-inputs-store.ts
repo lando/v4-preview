@@ -1,3 +1,4 @@
+import type { GraphCommandCandidate } from "@lando/engine/plugins/contribution-graph";
 import {
   type PluginImplementation,
   pluginImplementationIdentity,
@@ -100,6 +101,21 @@ export const recordPluginCommandInputs = (input: {
   });
   return bestEffort(cacheRoot, record);
 };
+
+/** Stores what one installed plugin command accepts right after its module loaded. */
+export const recordLoadedCommandInputs = Effect.fnUntraced(function* (
+  candidate: Pick<GraphCommandCandidate, "id" | "loadedImplementation">,
+  spec: Parameters<typeof projectPluginCommandInputs>[0],
+  cacheRootOf: () => string | undefined,
+) {
+  const implementation = yield* Effect.promise(async () => candidate.loadedImplementation?.());
+  const cacheRoot = implementation === undefined ? undefined : cacheRootOf();
+  if (implementation === undefined || cacheRoot === undefined) return;
+  // The command is waiting to run, so a slow disk gets only this long.
+  yield* recordPluginCommandInputs({ cacheRoot, implementation, specs: [[candidate.id, spec]] }).pipe(
+    Effect.timeoutOption("1 second"),
+  );
+});
 
 /** Delete what a package's commands accepted, by the canonical root it had while installed. */
 export const forgetPluginCommandInputs = (cacheRoot: string, canonicalRoot: string): Effect.Effect<void> =>

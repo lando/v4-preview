@@ -9,6 +9,7 @@ const reasons = {
   "native-provider": "Provider has native bind mounts",
   "global-passthrough": "Direct mounts selected in global config",
   "no-compatible-engine": "No compatible accelerator for this host and provider",
+  "scratch-app": "Lando mounts project files directly in scratch apps",
   "absent-app-mount": "No service mounts the project",
   "service-opt-out": "Acceleration disabled for the service",
   "generated-job": "Lando binds this generated job's project directly",

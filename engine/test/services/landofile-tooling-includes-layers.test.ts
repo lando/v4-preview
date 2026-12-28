@@ -45,9 +45,10 @@ test("a higher Landofile layer removes internal provenance from its task winner"
     await writeFile(
       join(appRoot, ".lando.base.yml"),
       [
-        "toolingIncludes:",
-        "  base:",
-        "    file: ./tasks.yml",
+        "includes:",
+        "  - source: ./tasks.yml",
+        "    kind: tooling",
+        "    namespace: base",
         "    flatten: true",
         "    internal: true",
         "",
@@ -87,9 +88,15 @@ test("an authored internal fragment hides its compiled commands", async () => {
     await writeFile(join(appRoot, "tasks.yml"), "tooling:\n  build:\n    cmd: make\n", "utf8");
     await writeFile(
       canonicalPath,
-      ["name: hidden", "toolingIncludes:", "  docs:", "    file: ./tasks.yml", "    internal: true", ""].join(
-        "\n",
-      ),
+      [
+        "name: hidden",
+        "includes:",
+        "  - source: ./tasks.yml",
+        "    kind: tooling",
+        "    namespace: docs",
+        "    internal: true",
+        "",
+      ].join("\n"),
       "utf8",
     );
 
@@ -242,12 +249,25 @@ test("resolves tooling includes only after Landofile layers merge", async () => 
     await writeFile(join(appRoot, "canonical-tasks.yml"), "tooling:\n  build:\n    cmd: canonical\n", "utf8");
     await writeFile(
       join(appRoot, ".lando.base.yml"),
-      ["toolingIncludes:", "  docs:", "    file: ./missing-base-tasks.yml", ""].join("\n"),
+      [
+        "includes:",
+        "  - source: ./missing-base-tasks.yml",
+        "    kind: tooling",
+        "    namespace: docs",
+        "",
+      ].join("\n"),
       "utf8",
     );
     await writeFile(
       canonicalPath,
-      ["name: layered", "toolingIncludes:", "  docs:", "    file: ./canonical-tasks.yml", ""].join("\n"),
+      [
+        "name: layered",
+        "includes:",
+        "  - source: ./canonical-tasks.yml",
+        "    kind: tooling",
+        "    namespace: docs",
+        "",
+      ].join("\n"),
       "utf8",
     );
 

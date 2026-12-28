@@ -25,7 +25,6 @@ test.skipIf(suppliedBinary === undefined)(
       await writeFile(
         join(app, ".lando.yml"),
         `name: git-include
-runtime: 4
 includes:
   - source: ${url}
     path: fragment.yml
@@ -79,7 +78,6 @@ includes:
       );
       expect(Bun.YAML.parse(await Bun.file(join(destination, ".lando.yml")).text())).toMatchObject({
         name: "git-recipe",
-        runtime: 4,
         services: { cache: { type: "redis" } },
       });
       expect(
@@ -119,7 +117,6 @@ exit 5
       await writeFile(
         join(root, ".lando.yml"),
         `name: guarded-git-include
-runtime: 4
 includes:
   - source: ${server.url.origin}/private.git
     path: fragment.yml
@@ -210,7 +207,6 @@ exit 5
       await writeFile(
         join(root, ".lando.yml"),
         `name: credential-git-include
-runtime: 4
 includes:
   - source: ${server.url.origin}/private.git
     path: fragment.yml
@@ -224,7 +220,7 @@ includes:
             ...inheritedWithoutPath,
             HOME: root,
             PATH: bin,
-            LANDO_NETWORK_CA_CERTS: JSON.stringify([cert]),
+            LANDO_TLS_CA_CERTS: JSON.stringify([cert]),
             GIT_SSL_NO_VERIFY: "1",
             LANDO_USER_CACHE_ROOT: join(root, "cache"),
             LANDO_USER_CONF_ROOT: join(root, "conf"),

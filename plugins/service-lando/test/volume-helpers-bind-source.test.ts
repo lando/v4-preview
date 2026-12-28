@@ -33,6 +33,7 @@ describe.each([
   if (type === undefined) throw new Error("missing service type");
   const { connection } = Effect.runSync(
     type.resolve({
+      appName: "myapp",
       name: "web",
       service: { type: serviceType },
       appRoot: "/srv/apps/myapp",
@@ -44,7 +45,7 @@ describe.each([
     const { ctx, calls } = recordFeatureContext({
       serviceType,
       connection,
-      normalizedConfig: { config: server === undefined ? {} : { server } },
+      normalizedConfig: { configFiles: server === undefined ? {} : { server } },
       config: {},
     });
     // When
@@ -68,7 +69,7 @@ describe.each([
     const { ctx, calls } = recordFeatureContext({
       serviceType,
       connection,
-      normalizedConfig: { config: { server } },
+      normalizedConfig: { configFiles: { server } },
       config: {},
     });
     // When

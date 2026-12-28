@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   InfoAppResult,
   PortablePath,
+  type SecretFilePlan,
   ServiceInfo,
   landoNetworkingPlan,
 } from "@lando/sdk/schema";
@@ -70,6 +71,33 @@ test.each([
   if (row === undefined) throw new Error("Expected a service info row");
   expect(row.processUser).toEqual(processUser);
   expect(Schema.encodeSync(ServiceInfo)(row).processUser).toEqual(processUser);
+  expect(calls).toEqual(["select", "inspect:web"]);
+});
+
+test("lists where each secret file goes and what kind of source it has, without naming the source", async () => {
+  const file = (name: string, source: SecretFilePlan["source"]): SecretFilePlan => ({
+    name,
+    target: PortablePath.make(`/run/secrets/${name}`),
+    uid: 0,
+    gid: 0,
+    mode: 0o444,
+    source,
+  });
+  const { row, calls } = await runInfo({
+    ...service,
+    secretFiles: [
+      file("api", { kind: "value", value: { _tag: "SecretRef", reference: "STORE_NAME" } }),
+      file("cert", { kind: "file", path: AbsolutePath.make("/host/private/cert.pem") }),
+      file("token", { kind: "environment", variable: "HOST_VARIABLE" }),
+    ],
+  });
+  if (row === undefined) throw new Error("Expected a service info row");
+  expect(Schema.encodeSync(ServiceInfo)(row).secretFiles).toEqual([
+    { target: "/run/secrets/api", name: "api", source: "content" },
+    { target: "/run/secrets/cert", name: "cert", source: "file" },
+    { target: "/run/secrets/token", name: "token", source: "environment" },
+  ]);
+  expect(JSON.stringify(row)).not.toMatch(/STORE_NAME|private|HOST_VARIABLE/u);
   expect(calls).toEqual(["select", "inspect:web"]);
 });
 

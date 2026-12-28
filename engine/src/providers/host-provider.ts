@@ -36,7 +36,7 @@ export const HostProviderOverride = Context.Reference<ProviderId | undefined>(
   },
 );
 
-/** Host provider selection for an already-loaded `defaultProviderId`; the override still wins. */
+/** Host provider selection for an already-loaded `defaultProvider`; the override still wins. */
 export const hostProviderSelectionFrom = Effect.fnUntraced(function* (
   configured: ProviderId | null | undefined,
 ) {
@@ -57,7 +57,7 @@ export const hostProviderIdFrom = (configured: ProviderId | null | undefined) =>
 
 export const hostProviderSelection = Effect.gen(function* () {
   const service = yield* Effect.serviceOption(ConfigService);
-  const configured = service._tag === "Some" ? yield* service.value.get("defaultProviderId") : undefined;
+  const configured = service._tag === "Some" ? yield* service.value.get("defaultProvider") : undefined;
   return yield* hostProviderSelectionFrom(configured);
 });
 

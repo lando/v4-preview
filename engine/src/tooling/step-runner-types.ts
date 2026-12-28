@@ -1,4 +1,5 @@
 import type { InvocationProgram } from "@lando/landofile/compiled-sites";
+import type { EventData } from "@lando/landofile/event-host-data";
 import type {
   ConfigExpressionError,
   LandofileExpressionParseError,
@@ -33,6 +34,8 @@ export interface ResolvedToolingTaskStepLeaf extends ResolvedLeafBase {
   readonly task: string;
   readonly vars: Readonly<Record<string, unknown>>;
   readonly flags?: { readonly yes?: boolean };
+  /** Set when any part of the task runs on the host: what only its `LANDO_EVENT_` variables may read. */
+  readonly eventData?: EventData;
 }
 
 export interface ResolvedToolingCommandStepLeaf extends ResolvedLeafBase {

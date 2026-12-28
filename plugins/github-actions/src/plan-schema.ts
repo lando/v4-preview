@@ -1,4 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
+import { SchemaNotCredentialAnnotationId } from "@lando/sdk/schema";
 import { Schema, type SchemaIssue } from "effect";
 import { GitComparison, ReportedGitComparison, maxChangedFiles } from "./git-comparison.ts";
 import {
@@ -199,7 +200,10 @@ export const PlannedWorkflow = Schema.Struct({
   ),
   jobs: Schema.Array(PlannedJob),
   findings: Schema.Array(FeatureFinding),
-  requiredSecrets: Schema.optionalKey(Schema.Array(Schema.String)),
+  // Names only.
+  requiredSecrets: Schema.optionalKey(
+    Schema.Array(Schema.String.annotate({ [SchemaNotCredentialAnnotationId]: true })),
+  ),
   diagnostics: Schema.Array(WorkflowDiagnostic),
   diagnosticsTruncated: Schema.Boolean,
 });

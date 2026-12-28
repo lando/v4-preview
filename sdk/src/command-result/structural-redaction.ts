@@ -30,11 +30,16 @@
 import {
   type Redactor,
   type ValueRedactionScope,
+  isCountInputName,
   isSecretFieldName,
   redactValueWith,
 } from "@lando/sdk/secrets";
 import { SchemaAST as AST, type Schema } from "effect";
 import { SchemaNotCredentialAnnotationId } from "../schema/environment-value.ts";
+import { SchemaExpressionSlotAnnotationId } from "../schema/expression-slot.ts";
+import { LANDOFILE_MERGE_DIRECTIVE, isMergeDirectiveMemberAst } from "../schema/landofile-directive.ts";
+import { SchemaMaskedSelectionsAnnotationId } from "../schema/masked-value.ts";
+import { SchemaUserNamedKeysAnnotationId } from "../schema/user-named-keys.ts";
 import {
   type ObjectDiscriminatorIndex,
   type StructuralRedactionSide,
@@ -52,10 +57,19 @@ export interface StructuralRedactionNode extends ValueRedactionScope {
   readonly element: (index: number, length: number) => StructuralRedactionNode | undefined;
   /** True when every live candidate declares `key` as a property signature. */
   readonly keyIsDeclared: (key: string, value: object) => boolean;
+  /**
+   * True when every live candidate is a record that marks `key` as a name (`userNamedKeys`, `inputNamedKeys`) and
+   * accepts a value like `field` there.
+   */
+  readonly keyIsName: (key: string, value: object, field: unknown) => boolean;
+  /** True when some candidate accepts a value of this kind; an expression string proves nothing. */
+  readonly accepts: (value: unknown) => boolean;
   /** True when every live candidate that accepts the value's JSON kind holds no credential bytes. */
   readonly holdsNoCredential: (value: unknown) => boolean;
   /** True when every live candidate accepting a number is a number schema or numeric literal. */
   readonly numberIsExempt: (value: number) => boolean;
+  /** True when some live candidate accepts free text, so a number here is text written without quotes. */
+  readonly takesText: () => boolean;
 }
 
 export type StructuralRedactionInput = Schema.Top | AST.AST;
@@ -66,14 +80,53 @@ interface ChildEntry {
 }
 
 /**
- * An annotated position carries no credential bytes: a published reference
- * descriptor, a declared name/path/id, or a Lando-authored diagnostic field.
- * Only an annotated candidate proves that, so `BoundText` (whose parts mix
- * literal bytes with references) is deliberately not annotated.
+ * An annotated position carries no credential bytes: a reference, a declared
+ * name/path/id, or a Lando-authored diagnostic field. The annotation belongs on
+ * each safe field: on a struct, record, or list it proves nothing, because a key
+ * the schema does not know can hold the secret.
+ *
+ * A position marked with a pattern proves it only for a string that matches.
  */
-const isNotCredentialAst = (ast: AST.AST): boolean =>
-  ast.annotations?.[SchemaNotCredentialAnnotationId] === true ||
-  ast.context?.annotations?.[SchemaNotCredentialAnnotationId] === true;
+const isNotCredentialAst = (ast: AST.AST, value: unknown): boolean =>
+  !AST.isObjects(ast) &&
+  !AST.isArrays(ast) &&
+  // Annotating a schema that has checks annotates its last check.
+  [ast.annotations, AST.resolve(ast), ast.context?.annotations].some((annotations) => {
+    const mark = annotations?.[SchemaNotCredentialAnnotationId];
+    return mark === true || (mark instanceof RegExp && typeof value === "string" && mark.test(value));
+  });
+
+const ownValue = (value: object, key: PropertyKey): unknown =>
+  Object.getOwnPropertyDescriptor(value, key)?.value;
+
+/** A merge directive, encoded or native. A mapping with any other key only looks like one. */
+const isDirective = (value: unknown, kind: "override" | "reset"): value is object => {
+  if (typeof value !== "object" || value === null) return false;
+  const native = ownValue(value, LANDOFILE_MERGE_DIRECTIVE) === kind;
+  if (!native && ownValue(value, "_tag") !== (kind === "override" ? "LandofileOverride" : "LandofileReset"))
+    return false;
+  return Object.keys(value).every(
+    (key) => (key === "_tag" && !native) || (key === "value" && kind === "override"),
+  );
+};
+
+/** What an `!override` carries. The schema has none inside another, so an inner one stands for the same position. */
+const carriedValue = (value: unknown): unknown => {
+  const seen = new Set<unknown>();
+  let carried = value;
+  while (isDirective(carried, "override") && !seen.has(carried)) {
+    seen.add(carried);
+    carried = ownValue(carried, "value");
+  }
+  return carried;
+};
+
+/** An expression stands in for the value beside it, so on its own it says nothing about the position. */
+const isExpressionSlotAst = (ast: AST.AST): boolean =>
+  ast.annotations?.[SchemaExpressionSlotAnnotationId] === true;
+
+/** A candidate that accepts anything proves nothing about the position. */
+const isOpaqueAst = (ast: AST.AST): boolean => AST.isUnknown(ast) || AST.isAny(ast);
 
 const compiled = new WeakMap<AST.AST, Map<StructuralRedactionSide, StructuralRedactionNode>>();
 
@@ -120,7 +173,12 @@ const elementSlot = (live: readonly AST.AST[], index: number, length: number): s
   return slots.join("|");
 };
 
-const resolveChild = (key: string, live: readonly AST.AST[], side: StructuralRedactionSide): ChildEntry => {
+const resolveChild = (
+  key: string,
+  live: readonly AST.AST[],
+  side: StructuralRedactionSide,
+  selectionsMasked: boolean,
+): ChildEntry => {
   if (live.length === 0) return { declared: false, child: undefined };
   const children: AST.AST[] = [];
   let declared = true;
@@ -138,7 +196,7 @@ const resolveChild = (key: string, live: readonly AST.AST[], side: StructuralRed
     if (indexed.length === 0) return { declared, child: undefined };
     children.push(...indexed);
   }
-  return { declared, child: children.length === 0 ? undefined : makeNode(children, side) };
+  return { declared, child: children.length === 0 ? undefined : makeNode(children, side, selectionsMasked) };
 };
 
 /** The JSON kind a value presents; a value JSON cannot carry has no kind. */
@@ -159,26 +217,36 @@ const jsonKind = (value: unknown): string | undefined => {
 /**
  * A struct candidate cannot describe a value that lacks one of its required
  * properties: decoding that value fails. Optional keys, including a key with a
- * decoding default on the side that accepts omitted input, stay livable. An
- * unreadable property counts as present so an exotic value stays conservative.
+ * decoding default on the side that accepts omitted input, stay livable. A key
+ * typed `Never` is the opposite: having it at all fails. An unreadable property
+ * counts as present so an exotic value stays conservative.
  */
 const describesValue = (candidate: AST.AST, value: object): boolean => {
   if (!AST.isObjects(candidate)) return true;
   for (const signature of candidate.propertySignatures) {
-    if (AST.isOptional(signature.type)) continue;
+    const forbidden = AST.isNever(signature.type);
+    // An authored union makes a tag optional, but a value without it still belongs to a member that has none.
+    if (AST.isOptional(signature.type) && !forbidden && signature.name !== "_tag") continue;
     let present: boolean;
     try {
       const descriptor = Object.getOwnPropertyDescriptor(value, signature.name);
       present = descriptor !== undefined && "value" in descriptor;
+      if (forbidden && descriptor?.value === undefined) continue;
     } catch {
       present = true;
     }
-    if (!present) return false;
+    if (present === forbidden) return false;
   }
   return true;
 };
 
-const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): StructuralRedactionNode => {
+const makeNode = (
+  raw: readonly AST.AST[],
+  side: StructuralRedactionSide,
+  inherited = false,
+): StructuralRedactionNode => {
+  const selectionsMasked =
+    inherited || raw.every((ast) => ast.annotations?.[SchemaMaskedSelectionsAnnotationId] === true);
   let normalized: readonly AST.AST[] | undefined;
   let objectCandidates: readonly AST.AST[] | undefined;
   let arrayCandidates: readonly AST.AST[] | undefined;
@@ -189,7 +257,7 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
   let elementNodes: Map<string, StructuralRedactionNode | undefined> | undefined;
 
   const candidates = (): readonly AST.AST[] => {
-    normalized ??= normalizeCandidates(raw, side);
+    normalized ??= normalizeCandidates(raw, side, selectionsMasked);
     return normalized;
   };
   const objects = (): readonly AST.AST[] => {
@@ -232,6 +300,9 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
       // event without every field), so keep the discriminator-selected set
       // rather than dropping every candidate and losing the literals it proves.
       if (describers.length > 0 && describers.length < selected.length) live = describers;
+      // Encoding escapes a mapping that only looks like a directive, so the record beside it is ruled out.
+      const directives = live.filter(isMergeDirectiveMemberAst);
+      if (directives.length > 0 && describers.length > 0) live = directives;
     }
     if (byObject === undefined) byObject = new WeakMap();
     byObject.set(value, live);
@@ -247,12 +318,23 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
     }
     const cached = perKey.get(key);
     if (cached !== undefined) return cached;
-    const entry = resolveChild(key, live, side);
+    const entry = resolveChild(key, live, side, selectionsMasked);
     perKey.set(key, entry);
     return entry;
   };
 
+  const takesText = (): boolean =>
+    candidates().some(
+      (candidate) =>
+        !isOpaqueAst(candidate) &&
+        !isExpressionSlotAst(candidate) &&
+        acceptsKind(candidate, "string") &&
+        finiteStringSet(candidate) === undefined,
+    );
+
   const numberIsExempt = (value: number): boolean => {
+    // Where free text is accepted too, the number is that text written without quotes.
+    if (takesText()) return false;
     let proven = false;
     for (const candidate of candidates()) {
       if (AST.isNumber(candidate)) {
@@ -273,56 +355,85 @@ const makeNode = (raw: readonly AST.AST[], side: StructuralRedactionSide): Struc
 
   /**
    * Every live candidate that accepts this value's JSON kind must be annotated
-   * as holding no credential bytes. Objects narrow by discriminator first, so a
-   * descriptor in a union proves only the value it selects; a position no
-   * candidate accepts proves nothing.
+   * as holding no credential bytes; a position no candidate accepts proves nothing.
    */
   const holdsNoCredential = (value: unknown): boolean => {
-    let live: readonly AST.AST[];
-    if (value !== null && typeof value === "object") {
-      let array: boolean;
-      try {
-        array = Array.isArray(value);
-      } catch {
-        return false;
+    const kind = jsonKind(value);
+    if (kind === undefined) return false;
+    const live = candidates().filter(
+      (candidate) => acceptsKind(candidate, kind) && !isExpressionSlotAst(candidate),
+    );
+    return live.length > 0 && live.every((candidate) => isNotCredentialAst(candidate, value));
+  };
+
+  const element = (index: number, length: number): StructuralRedactionNode | undefined => {
+    const live = arrays();
+    if (live.length === 0) return undefined;
+    const slot = elementSlot(live, index, length);
+    elementNodes ??= new Map();
+    if (elementNodes.has(slot)) return elementNodes.get(slot);
+    const children: AST.AST[] = [];
+    for (const candidate of live) {
+      if (!AST.isArrays(candidate)) {
+        elementNodes.set(slot, undefined);
+        return undefined;
       }
-      live = array ? arrays() : forObject(value);
-    } else {
-      const kind = jsonKind(value);
-      if (kind === undefined) return false;
-      live = candidates().filter((candidate) => acceptsKind(candidate, kind));
+      const member = arrayElement(candidate, index, length);
+      if (member === undefined) {
+        elementNodes.set(slot, undefined);
+        return undefined;
+      }
+      children.push(member);
     }
-    return live.length > 0 && live.every(isNotCredentialAst);
+    const node = makeNode(children, side, selectionsMasked);
+    elementNodes.set(slot, node);
+    return node;
+  };
+
+  /**
+   * Whether the schema takes this kind of value here. The fields of an object are not checked, because each is judged
+   * by its own name. List elements have none, so every one is checked, and a merge directive is what it carries.
+   */
+  const accepts = (value: unknown): boolean => {
+    const carried = carriedValue(value);
+    if (carried === null || isDirective(carried, "reset")) return true;
+    if (Array.isArray(carried))
+      return Array.from(carried.keys()).every(
+        (index) => element(index, carried.length)?.accepts(ownValue(carried, index)) === true,
+      );
+    // The wrapper of a merge directive takes no other mapping.
+    if (typeof carried === "object")
+      return objects().some((candidate) => !isMergeDirectiveMemberAst(candidate));
+    return candidates().some(
+      (candidate) =>
+        !isOpaqueAst(candidate) &&
+        !isExpressionSlotAst(candidate) &&
+        (AST.isLiteral(candidate) ? candidate.literal === carried : acceptsKind(candidate, typeof carried)),
+    );
+  };
+
+  /** A key the user chose to name something is not a field name, so the secret-name rule does not judge it. */
+  const keyIsName = (key: string, value: object, field: unknown): boolean => {
+    const live = forObject(value);
+    return (
+      live.length > 0 &&
+      live.every((candidate) => {
+        const names = candidate.annotations?.[SchemaUserNamedKeysAnnotationId];
+        return names === true || (names === "inputs" && isCountInputName(key));
+      }) &&
+      childEntry(key, value).child?.accepts(field) === true
+    );
   };
 
   return {
+    keyIsName,
+    accepts,
     keyIsDeclared: (key, value) => childEntry(key, value).declared,
     child: (key, value) => childEntry(key, value).child,
     holdsNoCredential,
     numberIsExempt,
-    element: (index, length) => {
-      const live = arrays();
-      if (live.length === 0) return undefined;
-      const slot = elementSlot(live, index, length);
-      elementNodes ??= new Map();
-      if (elementNodes.has(slot)) return elementNodes.get(slot);
-      const children: AST.AST[] = [];
-      for (const candidate of live) {
-        if (!AST.isArrays(candidate)) {
-          elementNodes.set(slot, undefined);
-          return undefined;
-        }
-        const element = arrayElement(candidate, index, length);
-        if (element === undefined) {
-          elementNodes.set(slot, undefined);
-          return undefined;
-        }
-        children.push(element);
-      }
-      const node = makeNode(children, side);
-      elementNodes.set(slot, node);
-      return node;
-    },
+    takesText,
+    element,
     stringIsExempt: (value) => stringValues()?.has(value) === true,
   };
 };

@@ -1,7 +1,8 @@
 import type { ServiceBuildAcquisition } from "@lando/sdk/services";
+import type { PhpExtensionName } from "./php-extension-catalog.ts";
 
 export interface PhpPinnedFile {
-  readonly tool: "composer" | "wp-cli" | "xdebug";
+  readonly tool: "composer" | "wp-cli" | "xdebug" | PhpExtensionName;
   readonly version: string;
   readonly url: string;
   readonly sha256: string;

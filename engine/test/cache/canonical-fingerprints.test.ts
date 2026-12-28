@@ -179,7 +179,7 @@ test("shares deriveAppPlanCacheKey for equivalent short and long endpoint spelli
       },
     },
   });
-  expect(deriveAppPlanCacheKey({ ...base, landofile: short })).toBe(
-    deriveAppPlanCacheKey({ ...base, landofile: long }),
+  expect(deriveAppPlanCacheKey({ ...base, landofile: { ...short, name: "app" } })).toBe(
+    deriveAppPlanCacheKey({ ...base, landofile: { ...long, name: "app" } }),
   );
 });

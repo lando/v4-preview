@@ -8,7 +8,11 @@ import {
   resolveGeneratedGuideTestRoot,
 } from "../../../scripts/build-guide-scenarios.ts";
 import { missingGeneratedGuideIds } from "../../../scripts/guides/dev-guides-pipeline.ts";
-import { computeAffectedGuides, parseDevGuidesArgs } from "../../../scripts/guides/dev-guides-selection.ts";
+import {
+  computeAffectedGuides,
+  parseDevGuidesArgs,
+  scenarioTargets,
+} from "../../../scripts/guides/dev-guides-selection.ts";
 import { isRecipeGuideSource } from "../../../scripts/guides/discovery.ts";
 import { type DevGuidesWorkspace, makeDevGuidesWorkspace } from "./fixtures/dev-guides-workspace.ts";
 
@@ -227,6 +231,15 @@ describe("computeAffectedGuides", () => {
     ).toEqual(["demo"]);
   });
 
+  test("watch regenerates prose edits but checks only executable or pinned pages", () => {
+    const prose = "docs/guides/reference.mdx";
+    const changed = computeAffectedGuides(prose, { ...ctx, guidePathToId: new Map([[prose, "reference"]]) });
+    expect(changed).toEqual(["reference"]);
+    expect(scenarioTargets(changed, ctx)).toEqual([]);
+    expect(scenarioTargets([...changed, "alpha"], ctx)).toEqual(["alpha"]);
+    expect(scenarioTargets(changed, { ...ctx, singleGuideId: "reference" })).toEqual(changed);
+  });
+
   test("a production-source change affects every guide", () => {
     expect(computeAffectedGuides("core/src/foo.ts", ctx)).toEqual(["alpha", "beta"]);
     expect(computeAffectedGuides("sdk/src/bar.ts", ctx)).toEqual(["alpha", "beta"]);
@@ -296,6 +309,37 @@ describe.serial("dev:guides one-shot pipeline", () => {
     const quiet = (await bunfig.text()).replace(/^\[test\]$/m, "[test]\nonlyFailures = true");
     expect(Bun.TOML.parse(quiet)).toMatchObject({ test: { onlyFailures: true } });
     await Bun.write(bunfig, quiet);
+  }, 60_000);
+
+  test("typecheck:guides checks existing scenario output without regenerating or running it", async () => {
+    const { root } = await fixtureWorkspace();
+    const id = "generated-check";
+    const page = "prose-only";
+    const check = () =>
+      Bun.spawnSync([process.execPath, "run", "typecheck:guides"], {
+        cwd: root,
+        env: workspaceEnv(),
+      });
+    try {
+      await writeGuide(page, `---\nid: ${page}\nprovider: test\n---\n\n# Reference\n`);
+      await writeGuide(id, guideContent(id));
+      const missing = check();
+      expect(missing.exitCode).toBe(1);
+      expect(missing.stderr.toString()).toContain(`no generated scenario output found for ${id}`);
+
+      const file = resolve(generatedRoot(root), id, "runs.test.ts");
+      await Bun.write(file, 'const value: number = "wrong";\n');
+      const invalid = check();
+      expect(invalid.exitCode).not.toBe(0);
+      expect(invalid.stdout.toString() + invalid.stderr.toString()).toContain("TS2322");
+
+      await Bun.write(file, 'throw new Error("must not execute scenarios");\n');
+      const valid = check();
+      expect(valid.exitCode, valid.stdout.toString() + valid.stderr.toString()).toBe(0);
+    } finally {
+      await removeGuide(id);
+      await removeGuide(page);
+    }
   }, 60_000);
 
   test("fixture guides are outside source discovery and Git's tracked tree", async () => {
@@ -463,6 +507,22 @@ describe.serial("dev:guides one-shot pipeline", () => {
       await removeGuide(guideId);
     }
   }, 60000);
+
+  test("an all-guides run checks and runs scenarios alongside prose-only pages", async () => {
+    const page = "dev-guides-reference";
+    const guide = "dev-guides-executable";
+    try {
+      await writeGuide(page, `---\nid: ${page}\nprovider: test\n---\n\n# Reference\n`);
+      await writeGuide(guide, guideContent(guide));
+      const result = await runDevGuides(["--once"]);
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      expect(result.generatedGuideIds).toEqual([guide]);
+      expect(result.stdout + result.stderr).toContain("1 pass");
+    } finally {
+      await removeGuide(page);
+      await removeGuide(guide);
+    }
+  }, 60_000);
 
   test("fails when a requested guide emits no scenarios", async () => {
     const guideId = "dev-guides-empty";

@@ -242,7 +242,7 @@ describe("compose coverage gate", () => {
       volumes: "normalized",
       networks: "normalized",
       configs: "preserved",
-      secrets: "preserved",
+      secrets: "normalized",
     });
   });
 

@@ -1,4 +1,5 @@
-import { expect, mock, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,6 @@ import { Readable, Writable } from "node:stream";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import * as RendererRuntime from "@lando/renderer/runtime";
 import { InteractionCancelledError } from "@lando/sdk/errors";
-import { appIdentityKey } from "@lando/sdk/schema";
 import { InteractionService, type SelectSpec } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,12 +14,11 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { createSpec } from "../../src/cli/command-specs/templates.ts";
 import { PluginGraphRefresh } from "../../src/cli/plugin-graph-refresh.ts";
-import * as templateFiles from "../../src/cli/templates/files.ts";
 import { makeInteractionService } from "../../src/interaction/service.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
-const fixture = async (beforePluginHandoff?: () => never) => {
+const fixture = async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lando-template-picker-")));
   const cwd = join(root, "projects");
   await mkdir(join(cwd, "drupal-module"), { recursive: true });
@@ -62,7 +61,6 @@ const fixture = async (beforePluginHandoff?: () => never) => {
         createSpec.run(compiledCommandInputFromArgv("apps:create", args)).pipe(
           Effect.provideService(InteractionService, {
             ...service,
-            ...(beforePluginHandoff === undefined ? {} : { confirm: () => Effect.sync(beforePluginHandoff) }),
             select: <A extends string | number | boolean>(spec: SelectSpec<A>) => {
               selections.push(spec);
               return cancelAt === "template" ? cancelled : service.select(spec);
@@ -246,133 +244,14 @@ test.each(["keep.txt", ".git"])(
   },
 );
 
-const occupiedPickerRuns = [
-  { template: "drupal-module", flags: ["--dry-run"] },
-  { template: "plugin", flags: ["--dry-run"] },
-  { template: "plugin", flags: [] },
-] as const;
-
-test.each(occupiedPickerRuns)(
-  "does not ask again when a typed destination has an unfinished template run: %o",
-  async ({ template, flags }) => {
-    await using site = await fixture();
-    const destination = join(site.cwd, "unfinished");
-    const journal = join(
-      site.cwd,
-      "..",
-      "data",
-      "template-runs",
-      appIdentityKey("owner", destination),
-      "journal.json",
-    );
-    await mkdir(join(journal, ".."), { recursive: true });
-    await mkdir(destination);
-    await writeFile(join(destination, "partial.txt"), "written before the interruption");
-    await writeFile(
-      journal,
-      JSON.stringify({
-        version: 1,
-        data: {
-          runId: crypto.randomUUID(),
-          revision: 0,
-          destination,
-          inputs: {
-            templateDigest: "1".repeat(64),
-            planDigest: "2".repeat(64),
-            answerDigest: "3".repeat(64),
-            mode: "new",
-          },
-          steps: [{ id: "files" }],
-          state: { phase: "planned" },
-          completed: [],
-          ownedResources: [],
-          notRestored: [],
-        },
-      }),
-    );
-    const before = await site.contents();
-    const run = await site.run([...flags], [template, "unfinished", "site-news", ""]);
-    expect(run.result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "TemplateRunStateError", destination },
-    });
-    expect(run.destinationPrompts).toBe(1);
-    expect(await site.contents()).toEqual(before);
-  },
-);
-
-test.each(occupiedPickerRuns)(
-  "does not ask again when a typed destination has a pending file update: %o",
-  async ({ template, flags }) => {
-    await using site = await fixture();
-    const destination = join(site.cwd, "pending");
-    await mkdir(destination);
-    await writeFile(join(destination, "partial.txt"), "published before the interruption");
-    const readJournal = mock((root: string) =>
-      Effect.succeed({
-        id: "pending-transaction",
-        root,
-        state: "committing" as const,
-        stagingDir: join(root, "staging"),
-        readConditions: [],
-        directoryPolicy: [],
-        entries: [],
-      }),
-    );
-    const batches = templateFiles.templateBatches;
-    using batchesSpy = spyOn(templateFiles, "templateBatches");
-    batchesSpy.mockImplementation((...args) =>
-      batches(...args).pipe(Effect.map((coordinator) => ({ ...coordinator, readJournal }))),
-    );
-    const before = await site.contents();
-    const run = await site.run([...flags], [template, "pending", "site-news", ""]);
-    expect(readJournal.mock.calls[0]).toEqual([destination]);
-    expect(run.result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "TemplateConflictError", path: destination },
-    });
-    expect(run.destinationPrompts).toBe(1);
-    expect(await site.contents()).toEqual(before);
-  },
-);
-
-test("keeps the ordinary occupancy refusal when a pending journal names another root", async () => {
+test("accepts a typed folder that holds only what a killed create left behind", async () => {
   await using site = await fixture();
-  const starter = join(site.cwd, "starter");
-  await mkdir(join(starter, "files"), { recursive: true });
-  await writeFile(
-    join(starter, "template.yml"),
-    "id: starter\ntitle: Starter\ndescription: A local template\nversion: 1.0.0\n",
-  );
-
-  const differentRoot = join(site.cwd, "other");
-  const readJournal = mock((_destination: string) =>
-    Effect.succeed({
-      id: "other-transaction",
-      root: differentRoot,
-      state: "committing" as const,
-      stagingDir: join(differentRoot, "staging"),
-      readConditions: [],
-      directoryPolicy: [],
-      entries: [],
-    }),
-  );
-  const batches = templateFiles.templateBatches;
-  using batchesSpy = spyOn(templateFiles, "templateBatches");
-  batchesSpy.mockImplementation((...args) =>
-    batches(...args).pipe(Effect.map((coordinator) => ({ ...coordinator, readJournal }))),
-  );
-
-  const { result } = await site.run(["./starter", ".", "--dry-run"]);
-  expect(readJournal.mock.calls).toEqual([[site.cwd]]);
-  expect(result).toMatchObject({
-    _tag: "Failure",
-    failure: {
-      _tag: "TemplateTargetError",
-      destination: site.cwd,
-      message: "The template destination must be a missing or empty directory, without symlinks.",
-    },
-  });
+  const destination = join(site.cwd, "site-news");
+  await mkdir(join(destination, `.lando-create-${randomUUID()}`, "docs"), { recursive: true });
+  const run = await site.run([], ["drupal-module", "site-news", ""]);
+  expect(run.result).toMatchObject({ _tag: "Success", success: { status: "created", destination } });
+  expect(run.destinationPrompts).toBe(1);
+  expect(await readdir(destination)).toEqual(["site_news.info.yml"]);
 });
 
 test.each([
@@ -452,44 +331,3 @@ test("picks the bundled plugin and collects its ordinary questions interactively
   });
   expect(await site.contents()).not.toContain("my-plugin");
 });
-
-test.skipIf(process.platform === "win32")(
-  "an eligible export checkpoint refuses a missing plugin before the interactive install handoff",
-  async () => {
-    const beforePluginHandoff = mock(() => {
-      throw new Error("checkpoint attempted to enter the interactive plugin handoff");
-    });
-    await using site = await fixture(beforePluginHandoff);
-    const starter = join(site.cwd, "starter");
-    const destination = join(site.cwd, "destination");
-    await mkdir(join(starter, "files"), { recursive: true });
-    await mkdir(destination);
-    await writeFile(
-      join(starter, "template.yml"),
-      "id: starter\ntitle: Starter\ndescription: Checkpoint fixture\nversion: 1.0.0\nrequires:\n  plugins: ['@fixture/checkpoint-required']\n",
-    );
-    await writeFile(join(starter, "files", "created.txt"), "new static file", { mode: 0o644 });
-    await writeFile(join(destination, "README.md"), "keep", { mode: 0o644 });
-
-    const { result, destinationPrompts, selections } = await site.run([
-      "./starter",
-      "destination",
-      "--checkpoint-for-export",
-      "--approve-export-file",
-      "README.md",
-    ]);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        _tag: "TemplateRequirementError",
-        message: "This template requires plugin @fixture/checkpoint-required.",
-      },
-    });
-    expect(beforePluginHandoff).not.toHaveBeenCalled();
-    expect(destinationPrompts).toBe(0);
-    expect(selections).toEqual([]);
-    expect(await readdir(destination)).toEqual(["README.md"]);
-    expect(await readFile(join(destination, "README.md"), "utf8")).toBe("keep");
-    expect(await readdir(site.root, { recursive: true })).not.toContain("data/template-runs");
-  },
-);

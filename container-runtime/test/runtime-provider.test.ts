@@ -8,7 +8,7 @@ import {
   ServiceName,
   type VolumeRestoreSpec,
 } from "@lando/sdk/schema";
-import type { VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { VolumeImportSpec } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, Option, Stream } from "effect";
 import type { ProviderDataPlane } from "../src/data-plane.ts";
@@ -140,7 +140,7 @@ const makeDataPlane = (calls: Call[]): ProviderDataPlane => ({
     calls.push({ name: "exportVolume", args: [ref] });
     return Stream.make(new Uint8Array([3]));
   },
-  importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) => {
+  importVolume: <E, R>(spec: VolumeImportSpec<E, R>) => {
     calls.push({ name: "importVolume", args: [spec] });
     return Effect.void;
   },
@@ -164,7 +164,7 @@ const makeInput = (
     ctx,
     resolvePlan,
     noPlanError,
-    readAppEnvironment: () => Effect.succeed([]),
+    readContainerSecrets: () => Effect.succeed([]),
     before: () => Effect.sync(() => calls.push({ name: "before", args: [] })),
     service: makeService(calls),
     ...(dataPlane === undefined ? {} : { dataPlane }),
@@ -193,7 +193,7 @@ describe("resolved provider operations", () => {
   test("secret read-back never invokes the runtime-starting before hook", async () => {
     const calls: Call[] = [];
     const ops = makeResolvedProviderOps(makeInput(calls));
-    expect(await Effect.runPromise(ops.readAppEnvironment({ app }, {}))).toEqual([]);
+    expect(await Effect.runPromise(ops.readContainerSecrets({ app }, { services: [] }))).toEqual([]);
     expect(calls).toEqual([]);
   });
   // destroy --purge removes snapshot images before teardown, so removal must start a stopped runtime.

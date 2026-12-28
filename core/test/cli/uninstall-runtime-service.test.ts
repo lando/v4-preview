@@ -33,7 +33,7 @@ describe("runtime-service uninstall execution", () => {
       id: "fake-runtime",
       teardown: (input) => {
         teardownInputs.push(input);
-        return Effect.succeed({ terminated: true, pid: 9876 });
+        return Effect.succeed({ state: "stopped", pid: 9876 });
       },
     };
     try {
@@ -111,7 +111,7 @@ describe("runtime-service uninstall execution", () => {
           userDataRoot,
           userCacheRoot,
           ...sandboxUninstallIo(root),
-          teardownRuntimeService: async () => ({ terminated: false }),
+          teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
           remove: async (path: string) => {
             removed.push(path);
             rmSync(path, { recursive: true, force: true });
@@ -144,7 +144,10 @@ describe("runtime-service uninstall execution", () => {
           userDataRoot,
           userCacheRoot,
           ...sandboxUninstallIo(root),
-          teardownRuntimeService: async () => ({ terminated: false, pid: 1234 }),
+          teardownRuntimeService: async () => ({
+            stopped: [],
+            notStopped: [{ plugin: "@lando/provider-lando", executable: "/opt/podman", pid: 1234 }],
+          }),
           remove: async (path: string) => {
             removed.push(path);
             rmSync(path, { recursive: true, force: true });
@@ -155,7 +158,8 @@ describe("runtime-service uninstall execution", () => {
       expect(result.failed).toBe(true);
       expect(result.steps.find((step) => step.id === "runtime-service")).toMatchObject({
         outcome: "failed",
-        error: "managed runtime service was not terminated",
+        error:
+          "/opt/podman (process 1234) is still running. End it, then run `lando uninstall --purge` again.",
       });
       expect(removed).not.toContain(runtimeDir);
       expect(existsSync(runtimeDir)).toBe(true);
@@ -177,7 +181,7 @@ describe("runtime-service uninstall execution", () => {
           userDataRoot,
           userCacheRoot,
           ...sandboxUninstallIo(root),
-          teardownRuntimeService: async () => ({ terminated: false }),
+          teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
           remove: async () => {
             // Leave the runtime directory in place.
           },

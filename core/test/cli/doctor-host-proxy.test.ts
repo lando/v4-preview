@@ -75,7 +75,7 @@ const buildRegistry = (provider: typeof testProvider) =>
 
 const buildConfigService = (userDataRoot: string): Context.Service.Shape<typeof ConfigService> => {
   const config = Schema.decodeUnknownSync(GlobalConfig)({
-    defaultProviderId: ProviderId.make("lando"),
+    defaultProvider: ProviderId.make("lando"),
     telemetry: { enabled: false },
     userDataRoot: AbsolutePath.make(userDataRoot),
   });

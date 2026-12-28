@@ -18,8 +18,8 @@ import type { ResolvedSetupNetworkTrust } from "../../src/cli/commands/setup-net
 import { type SetupReadinessStep, setupReadinessPath } from "../../src/cli/commands/setup-readiness.ts";
 
 const network = {
-  proxy: { noProxy: [], injectIntoServices: false },
-  ca: { trustHost: true, certs: [], loadedCerts: [], injectIntoServices: true },
+  outboundProxy: { noProxy: [] },
+  tls: { ca: { trustHost: true, certs: [], loadedCerts: [] } },
 } satisfies ResolvedSetupNetworkTrust;
 
 const slowProvider = {

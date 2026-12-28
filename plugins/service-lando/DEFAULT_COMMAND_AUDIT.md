@@ -60,12 +60,12 @@ section below.
 | `node`, `go`, `python`, `ruby`, `dotnet` | respective `src/services/*.ts` | none | works | safe |
 | `memcached`, `valkey`, `redis` without `password:` | respective `src/services/*.ts` | none | works | safe |
 | `static:caddy` | `src/services/static.ts` | none | write-free; default `:80` is still privileged | safe write, privileged port |
-| `postgres`, `mongodb` with `config.server` | `src/services/postgres.ts`, `src/services/mongodb.ts` | none; the command only names a config path | works | safe |
+| `postgres`, `mongodb` with `configFiles.server` | `src/services/postgres.ts`, `src/services/mongodb.ts` | none; the command only names a config path | works | safe |
 
 Service types with no Lando-emitted default command (`compose`, `lando`,
 `mariadb`, `mysql`, `mssql`, `mailhog`, `mailpit`, `phpmyadmin`, `tomcat`,
-`rabbitmq`, `localstack`, `elasticsearch`, `opensearch`, `meilisearch`) are out
-of scope here: their images own startup, and Lando adds no write.
+`rabbitmq`, `localstack`, `elasticsearch`, `opensearch`, `meilisearch`, `xhgui`) are
+out of scope here: their images own startup, and Lando adds no write.
 For catalog SQL Server, the activation credential worker, not a startup
 wrapper, creates the configured database when it is missing.
 
@@ -229,7 +229,7 @@ port.
 ## How the Solr and MinIO data trees were fixed
 
 Both launchers write into a named volume at start: Solr's `precreate-core` and
-the `config.dir` overlay copy under `/var/solr`, MinIO's bucket `mkdir` under
+the `configFiles.dir` overlay copy under `/var/solr`, MinIO's bucket `mkdir` under
 `/data`. Those writes cannot move to `/tmp`; the volume is the point. So the
 fix changes who owns the tree rather than where the write goes.
 
@@ -270,9 +270,9 @@ One limit:
   Docker builders.
 
 Verified against the real images on Podman 6.0.1: as uid `10001`, Solr
-precreates its cores and applies a `config.dir` overlay, and MinIO creates its
+precreates its cores and applies a `configFiles.dir` overlay, and MinIO creates its
 bucket and serves. One host-side requirement surfaced for Solr: the
-`config.dir` directory is bind-mounted read-only, so it has to be readable by
+`configFiles.dir` directory is bind-mounted read-only, so it has to be readable by
 the planned user. A `0700` host directory is not, and `0755` is.
 
 ## Where the shared error pages live

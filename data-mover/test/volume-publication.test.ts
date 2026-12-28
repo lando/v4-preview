@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { DataTransferError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import type { AbsolutePath } from "@lando/sdk/schema";
-import type { RuntimeProviderShape, StateStoreShape, VolumeArchiveImportSpec } from "@lando/sdk/services";
+import type { RuntimeProviderShape, StateStoreShape, VolumeImportSpec } from "@lando/sdk/services";
 import { type VolumePublicationRecord, readVolumePublication } from "@lando/state-store/volume-publication";
 import { Deferred, Effect, Exit, Fiber, type Scope, Stream } from "effect";
 import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
-import { tarArchive } from "./tar-fixture.ts";
+import { importedArchive, tarArchive } from "./tar-fixture.ts";
 
 /** A present target with a known generation, at the fixture's own coordination key. */
 const locatedAt = (
@@ -76,9 +76,9 @@ describe("DataMover volume publication record", () => {
       const provider = f.provider({
         listVolumes: () => Effect.succeed([]),
         exportVolume: () => Stream.make(archive),
-        importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+        importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
             observed.record = yield* Effect.orDie(readVolumePublication(f.stateStore, key));
           }),
@@ -108,9 +108,9 @@ describe("DataMover volume publication record", () => {
       const provider = f.provider({
         locateVolume: locatedAt(key, f.owner.appRoot),
         exportVolume: () => Stream.make(archive),
-        importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+        importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
             observed.record = yield* Effect.orDie(readVolumePublication(f.stateStore, key));
           }),
@@ -164,9 +164,9 @@ describe("DataMover volume publication record", () => {
       let published = false;
       const provider = f.provider({
         exportVolume: () => Stream.make(archive),
-        importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+        importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
             published = true;
           }),
@@ -227,9 +227,9 @@ describe("DataMover volume publication record", () => {
       let destructiveRan = false;
       const provider = f.provider({
         exportVolume: () => Stream.make(archive),
-        importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+        importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
             destructiveRan = true;
           }),
@@ -270,9 +270,9 @@ describe("DataMover volume publication record", () => {
 
       const failingProvider = f.provider({
         exportVolume: () => Stream.make(archive),
-        importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+        importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
             return yield* Effect.fail(publishBoom);
           }),
@@ -327,9 +327,9 @@ describe("DataMover volume publication record", () => {
         const entered = await run(Deferred.make<void>());
         const provider = f.provider({
           exportVolume: () => Stream.make(archive),
-          importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+          importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
             Effect.gen(function* () {
-              yield* Stream.runDrain(spec.archive);
+              yield* Stream.runDrain(importedArchive(spec));
               yield* spec.beforeCommit;
               yield* Deferred.succeed(entered, undefined);
               yield* Effect.never;
@@ -368,9 +368,9 @@ describe("DataMover volume publication record", () => {
       const key = (await run(f.recording.locateVolume(store))).coordinationKey;
       const provider = f.provider({
         exportVolume: () => Stream.make(archive),
-        importVolume: <E, R>(spec: VolumeArchiveImportSpec<E, R>) =>
+        importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
           Effect.gen(function* () {
-            yield* Stream.runDrain(spec.archive);
+            yield* Stream.runDrain(importedArchive(spec));
             yield* spec.beforeCommit;
           }),
       });
@@ -412,7 +412,9 @@ describe("DataMover volume publication record", () => {
           locateVolume: locatedAt(key, f.owner.appRoot),
           exportVolume: () => Stream.make(tarArchive([{ name: "payload", data: "data" }])),
           importVolume: (spec) =>
-            Stream.runDrain(spec.archive).pipe(Effect.andThen(publish(spec.beforeCommit, spec.onCommit))),
+            Stream.runDrain(importedArchive(spec)).pipe(
+              Effect.andThen(publish(spec.beforeCommit, spec.onCommit)),
+            ),
           restoreVolume: (_spec, options) => publish(options?.beforeCommit ?? Effect.void, options?.onCommit),
         });
         const clearing = makeFailingStore(f.stateStore, {

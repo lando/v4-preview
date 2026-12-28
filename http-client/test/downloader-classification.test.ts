@@ -121,7 +121,7 @@ test("maps a redirect refusal to reason redirect and preserves its message and r
     reason: "private",
     targetHost: "mirror-secret.internal",
     remediation:
-      "If the private mirror is trusted, add its exact hostname to network.redirects.allowPrivateHosts; otherwise redirect to a public endpoint.",
+      "If the private mirror is trusted, add its exact hostname to outboundRedirects.allowPrivateHosts; otherwise redirect to a public endpoint.",
   });
   const client = HttpClient.make((request) =>
     Effect.fail(
@@ -140,7 +140,7 @@ test("maps a redirect refusal to reason redirect and preserves its message and r
     status: undefined,
   });
   expect(failure.message).toContain("remote redirect to private address forbidden");
-  expect(failure.remediation).toContain("network.redirects.allowPrivateHosts");
+  expect(failure.remediation).toContain("outboundRedirects.allowPrivateHosts");
   expect(isTransientDownloadFailure(failure)).toBe(false);
   // Then the typed RedirectError survives as the cause with its redacted hostname intact.
   expect(Schema.is(RedirectError)(failure.cause)).toBe(true);
@@ -151,7 +151,7 @@ test("maps a redirect refusal to reason redirect and preserves its message and r
     targetHost: "[redacted].internal",
     message: "remote redirect to private address forbidden",
   });
-  expect(failure.cause.remediation).toContain("network.redirects.allowPrivateHosts");
+  expect(failure.cause.remediation).toContain("outboundRedirects.allowPrivateHosts");
 });
 
 test("a CONNECT 407 is proxy-authentication rather than a tunnel refusal", () => {

@@ -137,13 +137,21 @@ test("editing a definition without a mode consumer keeps its decimal value", asy
 
 test.each([
   { key: "services.web.configs[0].mode", expected: 0o755 },
+  { key: "services.web.mounts[0].mode", expected: 0o755 },
   { key: "x-count", expected: 755 },
 ])("--type number 0755 writes $expected at $key", async ({ key, expected }) => {
   const { actual } = await Effect.runPromise(
-    edit(document("x-count: 0", "    configs:\n      - source: a\n        mode: 292\n"), key, {
-      raw: "0755",
-      type: "number",
-    }),
+    edit(
+      document(
+        "x-count: 0",
+        "    configs:\n      - source: a\n        mode: 292\n    mounts:\n      - type: inline\n        target: /b\n        content: b\n        mode: 292\n",
+      ),
+      key,
+      {
+        raw: "0755",
+        type: "number",
+      },
+    ),
   );
 
   expect(getAtPath(actual, key)).toBe(expected);

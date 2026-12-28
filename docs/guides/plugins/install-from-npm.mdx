@@ -194,7 +194,7 @@ For a private registry signed by your company's CA, select its PEM file in the
 host shell before installing:
 
 ```sh
-export LANDO_NETWORK_CA_CERTS='["/path/to/company-ca.pem"]'
+export LANDO_TLS_CA_CERTS='["/path/to/company-ca.pem"]'
 lando plugin:add @acme/lando-plugin-x --trust
 ```
 
@@ -202,7 +202,7 @@ The PEM file can contain several certificates. Lando uses this trust for its own
 registry requests and passes a certificate-only cached bundle to the Bun child
 that runs a trusted plugin's postinstall. With the default host trust policy,
 `NODE_EXTRA_CA_CERTS` adds that bundle to Bun's host roots and preserves an
-inherited extra-CA file. With `network.ca.trustHost: false`, package commands use
+inherited extra-CA file. With `tls.ca.trustHost: false`, package commands use
 `--cafile` to trust only the configured certificates; an empty strict trust set
 fails before the child runs.
 
@@ -349,7 +349,7 @@ yield* Effect.addFinalizer(() => Effect.sync(() => server.stop(true)));
 const env = {
   NPM_CONFIG_REGISTRY: server.url.href,
   NPM_CONFIG_USERCONFIG: join(root, "absent.npmrc"),
-  LANDO_NETWORK_CA_CERTS: JSON.stringify([caPath]),
+  LANDO_TLS_CA_CERTS: JSON.stringify([caPath]),
 };
 const pluginsRoot = join(context.testDir, "host", "data", "plugins");
 const pathExists = (p: string) => Effect.promise(() => stat(p).then(() => true, () => false));

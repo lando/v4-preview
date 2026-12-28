@@ -196,8 +196,8 @@ const makeFixture = async (directory: string) => {
   let debuggerHost: string | undefined;
   const configFor = () =>
     Schema.decodeUnknownSync(GlobalConfig)({
-      defaultProviderId: "lando",
-      proxy: {},
+      defaultProvider: "lando",
+      router: {},
       ...(debuggerHost === undefined ? {} : { debugger: { host: debuggerHost } }),
     });
   const events: LandoEvent[] = [];
@@ -421,7 +421,12 @@ const makeFixture = async (directory: string) => {
     Layer.succeed(
       EnvironmentValueResolver,
       EnvironmentValueResolver.of({
-        openSession: () => Effect.succeed({ resolveEnvironment: () => Effect.succeed({}) }),
+        openSession: () =>
+          Effect.succeed({
+            resolveEnvironment: () => Effect.succeed({}),
+            resolveSecretFiles: () => Effect.succeed([]),
+            resolveBuildSecrets: () => Effect.succeed([]),
+          }),
       }),
     ),
     Layer.succeed(

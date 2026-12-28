@@ -52,12 +52,13 @@ test("sweep preserves store-wide named refs, foreign tags and named bare IDs acr
 });
 
 test.each([false, true])(
-  "a live claim on any provider protects claimed and dangling images (live=%s)",
+  "a live claim on any provider protects claimed, dangling, and build base images (live=%s)",
   async (live) => {
     const f = await fixture();
     try {
       f.setImages([
         { id: "dangling", refs: [] },
+        { id: "build-base", refs: [`${f.ref("claimed")}:base-1`] },
         { id: "tagged", refs: [f.ref("unused")] },
         { id: "claimed", refs: [f.ref("claimed")] },
       ]);
@@ -77,14 +78,30 @@ test.each([false, true])(
       );
       const result = await Effect.runPromise(sweepBuiltArtifacts(["test"]).pipe(Effect.provide(f.layer)));
       expect(f.removed.map((item) => item.ref)).toEqual(
-        live ? [f.ref("unused")] : ["dangling", f.ref("unused"), f.ref("claimed")],
+        live
+          ? [f.ref("unused")]
+          : ["dangling", `${f.ref("claimed")}:base-1`, f.ref("unused"), f.ref("claimed")],
       );
+      // Losing a temporary name can leave the image it was on, so it is not counted.
       expect(result.removed).toBe(live ? 1 : 3);
     } finally {
       await f.close();
     }
   },
 );
+
+test("a temporary build name is removed even when a record names its image by ID", async () => {
+  const f = await fixture();
+  try {
+    const temporary = `${f.ref("killed")}:base-1`;
+    f.setImages([{ id: "sha256:pulled", refs: [temporary] }]);
+    await Effect.runPromise(f.bucket.set({ results: [entry("sha256:pulled")], claims: [] }));
+    await Effect.runPromise(sweepBuiltArtifacts(["test"]).pipe(Effect.provide(f.layer)));
+    expect(f.removed.map((item) => item.ref)).toEqual([temporary]);
+  } finally {
+    await f.close();
+  }
+});
 
 test("in-use images return container evidence without command warnings", async () => {
   const f = await fixture();

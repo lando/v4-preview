@@ -23,7 +23,11 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { acceleratedStartStopError, pendingStartDisposal } from "./accelerated-start-disposal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { recordedSessionInventory } from "./accelerated-start-resume.ts";
-import { hasExactFileSyncSessionCoverage, terminateFileSyncSessions } from "./file-sync.ts";
+import {
+  hasExactFileSyncSessionCoverage,
+  readyFileSyncTargets,
+  terminateFileSyncSessions,
+} from "./file-sync.ts";
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { sameFileSyncSessionSpec } from "./file-sync-paths.ts";
@@ -191,9 +195,11 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   const dispose = Effect.gen(function* () {
     if (phase === "completed") return {};
     const receipt = !retainedUnapplied && quiesce !== undefined ? yield* quiesce({ app: plan.id, plan }) : {};
-    if (lifecycle !== undefined && phase !== undefined) {
+    const remaining = phase === undefined ? undefined : planFileSyncDisposal(phase);
+    if (remaining === undefined || remaining.includes("drain"))
+      yield* readyFileSyncTargets(provider, cleanupPlan);
+    if (lifecycle !== undefined && remaining !== undefined) {
       // Provider target cleanup sits between disposal and the completed receipt.
-      const remaining = planFileSyncDisposal(phase);
       for (const operation of remaining) {
         if (operation === "dispose") yield* markUpgradeTeardown(cleanupPlan.id);
         if (operation !== "completeDisposal") yield* lifecycle[operation](app);

@@ -7,6 +7,7 @@ import {
   NotImplementedError,
   type RecipeExtendsError,
   RecipeManifestNotFoundError,
+  RecipeManifestParseError,
   RecipeManifestValidationError,
   type RecipeSourceError,
   causeMessage,
@@ -98,6 +99,20 @@ const idMismatchError = (
     issues: [validationIssue(["id"], `"${declaredId}" must equal directory basename "${dirBasename}"`)],
   });
 
+const unreadableManifestError = (
+  file: "recipe.yml" | "recipe.ts",
+  path: string,
+  cause: unknown,
+): RecipeManifestParseError =>
+  new RecipeManifestParseError({
+    message: `Could not read ${file} at ${path}: ${causeMessage(cause)}.`,
+    source: path,
+    line: undefined,
+    column: undefined,
+    remediation: "Check that you can read the recipe manifest, then try again.",
+    cause,
+  });
+
 const resolveLocalTs = Effect.fnUntraced(function* (
   ref: string,
   expanded: string,
@@ -105,20 +120,11 @@ const resolveLocalTs = Effect.fnUntraced(function* (
   consent: RecipeTsConsent,
 ): Effect.fn.Return<
   ResolvedRecipe,
-  | RecipeExtendsError
-  | RecipeManifestNotFoundError
-  | RecipeManifestValidationError
-  | RecipeTsError
-  | RecipeSourceError
-  | NotImplementedError
+  RecipeExtendsError | RecipeManifestValidationError | RecipeTsError | RecipeSourceError | NotImplementedError
 > {
   const content = yield* Effect.tryPromise({
     try: () => Bun.file(tsPath).text(),
-    catch: (cause) =>
-      new RecipeManifestNotFoundError({
-        message: `Could not read recipe.ts at ${tsPath}: ${causeMessage(cause)}.`,
-        source: tsPath,
-      }),
+    catch: (cause) => unreadableManifestError("recipe.ts", tsPath, cause),
   });
   const parsed = yield* loadRecipeTs({
     filePath: tsPath,
@@ -198,11 +204,7 @@ const resolveLocal = Effect.fnUntraced(function* (
 
   const manifestYaml = yield* Effect.tryPromise({
     try: () => Bun.file(manifestPath).text(),
-    catch: (cause) =>
-      new RecipeManifestNotFoundError({
-        message: `Could not read recipe.yml at ${manifestPath}: ${causeMessage(cause)}.`,
-        source: manifestPath,
-      }),
+    catch: (cause) => unreadableManifestError("recipe.yml", manifestPath, cause),
   });
   const dirBasename = basename(expanded);
   const parsed = yield* parseRecipeYaml({ source: manifestPath, content: manifestYaml });

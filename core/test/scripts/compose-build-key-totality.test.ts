@@ -3,7 +3,14 @@ import { composeServiceDispositions } from "@lando/sdk/landofile";
 import { BuildBlock, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue } from "effect";
 
-const supportedBuildKeys = ["args", "context", "dockerfile", "dockerfile_inline", "target"] as const;
+const supportedBuildKeys = [
+  "args",
+  "context",
+  "dockerfile",
+  "dockerfile_inline",
+  "secrets",
+  "target",
+] as const;
 const decodeOptions = [{}, { onExcessProperty: "error" }] as const;
 
 const buildValue = (key: string): unknown => {
@@ -16,6 +23,8 @@ const buildValue = (key: string): unknown => {
       return "Dockerfile";
     case "dockerfile_inline":
       return "FROM scratch";
+    case "secrets":
+      return ["token"];
     case "target":
       return "release";
     default:

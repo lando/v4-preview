@@ -1,5 +1,10 @@
 import type { RecipeSource } from "@lando/sdk/schema";
-import { drupalSitePhpunitMessage, drupalVersionMessages, selectableDrupalMajors } from "../drupal-majors.ts";
+import {
+  defaultDrupalMajor,
+  drupalSitePhpunitMessage,
+  selectableDrupalMajors,
+  withDrupalVersionConstraints,
+} from "../drupal-majors.ts";
 import { drupalSiteTestingVariants } from "../drupal-testing.ts";
 import { drupalComposer, siteDr, siteDrush, siteQualityTooling } from "../drupal-tooling.ts";
 import { drupalCronVariant, drupalSiteOptions, drupalWebVariants, phpAppserver } from "../source-php.ts";
@@ -14,16 +19,16 @@ export const source = {
   options: {
     drupal: {
       type: { kind: "enum", values: selectableDrupalMajors },
-      default: "11",
+      default: defaultDrupalMajor,
       prompt: {
         message: "Drupal major version",
         validationMessage: `Choose a supported Drupal major: ${selectableDrupalMajors.join(" or ")}.`,
       },
     },
-    ...drupalSiteOptions,
+    ...withDrupalVersionConstraints(drupalSiteOptions),
   },
   config: {
-    runtime: 4,
+    lando: "^4",
     primary: "appserver",
     services: {
       appserver: {
@@ -50,7 +55,6 @@ export const source = {
     {
       text: "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush.",
     },
-    ...drupalVersionMessages,
     drupalSitePhpunitMessage,
   ],
 } as const satisfies RecipeSource;

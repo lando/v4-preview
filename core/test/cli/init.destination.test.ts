@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeManagedFileBatches } from "@lando/managed-file/batch";
 import { LANDOFILE_EDITOR_SCHEMA_URL } from "@lando/sdk/schema";
+import { Effect } from "effect";
 
-import { initAppWithOwnerOnlyFileAccess as initApp } from "../_support/private-file-access.ts";
+import {
+  initAppWithOwnerOnlyFileAccess as initApp,
+  ownerOnlyFileAccess,
+} from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
 const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> => {
@@ -70,6 +76,49 @@ describe("initApp destination", () => {
     });
   });
 
+  test("starts over in an emptied folder without bringing back an interrupted run's files", async () => {
+    await withTempDir("lando-init-emptied-", async (cwd) => {
+      const destination = join(cwd, "site");
+      const userDataRoot = join(cwd, "state");
+      await mkdir(destination);
+      const interrupted = makeManagedFileBatches({
+        journalRoot: () => userDataRoot,
+        privateFileAccess: ownerOnlyFileAccess,
+        checkpoint: (point) => (point === "after-mutation" ? Effect.fail("interrupted") : Effect.void),
+      });
+      const stopped = await Effect.runPromiseExit(
+        interrupted.run({
+          appRoot: destination,
+          operations: ["old-a.txt", "old-b.txt"].map((path) => ({ kind: "create", path, content: path })),
+        }),
+      );
+      expect(stopped._tag).toBe("Failure");
+      expect(await readdir(destination)).toEqual(["old-a.txt"]);
+      await rm(join(destination, "old-a.txt"));
+
+      await initApp({ cwd, destination, userDataRoot, recipe: "empty", name: "site", nonInteractive: true });
+
+      expect(await readdir(destination)).toEqual([".lando.yml"]);
+      expect(await Effect.runPromise(interrupted.pending(destination))).toBeNull();
+    });
+  });
+
+  test("removes a killed create's leftovers from a folder that holds nothing else", async () => {
+    await withTempDir("lando-init-leftovers-", async (cwd) => {
+      const destination = join(cwd, "site");
+      await mkdir(join(destination, `.lando-create-${randomUUID()}`, "docs"), { recursive: true });
+      await initApp({
+        cwd,
+        destination,
+        userDataRoot: join(cwd, "state"),
+        recipe: "empty",
+        name: "site",
+        nonInteractive: true,
+      });
+      expect(await readdir(destination)).toEqual([".lando.yml"]);
+    });
+  });
+
   test("renders into an explicit destination instead of <cwd>/<appName>", async () => {
     await withTempDir("lando-init-cwd-", async (cwd) => {
       await withTempDir("lando-init-dest-", async (destination) => {
@@ -77,19 +126,39 @@ describe("initApp destination", () => {
           cwd,
           destination,
           recipe: "empty",
-          name: "scratch-empty-abc123",
+          name: "my-empty-app",
           nonInteractive: true,
         });
 
         expect(result.directory).toBe(destination);
         expect(await fileExists(join(destination, ".lando.yml"))).toBe(true);
-        expect(await fileExists(join(cwd, "scratch-empty-abc123", ".lando.yml"))).toBe(false);
+        expect(await fileExists(join(cwd, "my-empty-app", ".lando.yml"))).toBe(false);
         const rendered = await readFile(join(destination, ".lando.yml"), "utf8");
         expect(rendered.startsWith(`# yaml-language-server: $schema=${LANDOFILE_EDITOR_SCHEMA_URL}\n`)).toBe(
           true,
         );
-        expect(rendered).toContain("name: scratch-empty-abc123");
+        expect(rendered).toContain("name: my-empty-app");
       });
+    });
+  });
+
+  test("accepts a scratch id only in that scratch app's managed root", async () => {
+    await withTempDir("lando-init-scratch-root-", async (cwd) => {
+      const id = "scratch-empty-abc123";
+      const scratchDir = join(cwd, "lando-data", "scratch");
+      const init = (destination: string, name: string) =>
+        initApp({ cwd, destination, recipe: "empty", name, nonInteractive: true });
+
+      for (const [destination, name] of [
+        [join(cwd, id, "root"), id],
+        [join(scratchDir, "scratch-other-abc123", "root"), id],
+        [join(cwd, "site"), "global"],
+      ] as const) {
+        await expect(init(destination, name)).rejects.toMatchObject({ _tag: "AppIdReservedError" });
+        expect(await fileExists(join(destination, ".lando.yml"))).toBe(false);
+      }
+
+      expect((await init(join(scratchDir, id, "root"), id)).appName).toBe(id);
     });
   });
 

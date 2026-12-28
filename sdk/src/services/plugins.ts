@@ -21,6 +21,7 @@ import type {
   ProviderId,
   ServiceConfig,
   ServiceCreds,
+  ServiceDataMigration,
   ServiceName,
   ServiceProjectUser,
   ToolingTaskShape,
@@ -98,7 +99,7 @@ export interface ServiceTypeInput {
   readonly name: string;
   readonly service: ServiceConfig;
   readonly appRoot: string;
-  readonly appName?: string;
+  readonly appName: string;
   /** Derive persisted defaults (databases, passwords, buckets) from this name so they survive a rename. Defaults to appName. */
   readonly dataName?: string;
   readonly metadata: typeof PlanMetadata.Encoded;
@@ -178,9 +179,12 @@ export interface ServiceTypeResolution {
 /**
  * What a service type knows about the identities inside the image it ships.
  * Planning reads this to place the planned user's home on a persistent store
- * without guessing a path. It describes the type's OWN image only: a service
- * that supplies its own `image:` or Compose `build:` is a custom image and this
- * metadata no longer applies to it.
+ * without guessing a path. It describes the type's OWN image: a service that
+ * supplies its own `image:` or Compose `build:` is a custom image and this
+ * metadata no longer applies to it, with one exception. An `image:` from a
+ * repository listed in {@link ServiceType.artifacts}, at any tag or digest,
+ * keeps `homes` except those of a non-root `defaultUser` and of
+ * `preparedHomes`. Leave `artifacts` out if another home differs between tags.
  */
 export interface ServiceImageIdentity {
   /** The identity the image runs as when the Landofile names none. */
@@ -212,8 +216,16 @@ export interface ServiceType {
   readonly base: "l337" | "lando";
   readonly versions?: ReadonlyArray<string>;
   readonly extends?: string;
+  /**
+   * Image reference per entry in `versions`. A type without `versions` lists its
+   * default image under `default`, which names the repository it ships from.
+   */
   readonly artifacts?: Readonly<Record<string, string>>;
   readonly identity?: ServiceImageIdentity;
+  /** Migration commands when the service inherits its image's CMD. Never stored in the plan. */
+  readonly migrationForImageCommand?: (
+    command: ReadonlyArray<string>,
+  ) => Pick<ServiceDataMigration, "dump" | "load"> | undefined;
   readonly toolingForConnection?: (
     name: ServiceName,
     connection: DatabaseConnection,

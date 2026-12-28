@@ -6,13 +6,14 @@ import {
   proveQuietVolume,
 } from "@lando/container-runtime/quiet-volume";
 import { mapFailures } from "@lando/sdk/command-result";
-import { ServiceRestorePointError } from "@lando/sdk/errors";
+import { type ServiceDataMigrationError, ServiceRestorePointError } from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type ServiceName,
   type ServicePlan,
   type SnapshotHandle,
   type SnapshotId,
+  type VolumeIdentity,
   type VolumeLocator,
   type VolumeMountPlan,
   planAppIdentity,
@@ -21,11 +22,15 @@ import { type DataMover, RuntimeProvider, type StateStoreShape } from "@lando/sd
 import { Effect } from "effect";
 import { type ReturningServices, readSettledVersion } from "../lifecycle/interrupted-restores.ts";
 import type { PreparedRuntimeProvider } from "../providers/prepared.ts";
+import { type MigrationProblem, migrationError } from "./data-migration-error.ts";
 import { type DataVersionVerdict, judgeDataVersion } from "./data-version-judgment.ts";
 import type { DataUpgrade } from "./data-version-types.ts";
 import { refuseDataVersion, warnDatabaseVersionUnverified } from "./upgrade-restore-remediation.ts";
 
-export type UndoCapture = Effect.Effect<string | undefined, ServiceRestorePointError>;
+export type UndoCapture = Effect.Effect<
+  string | undefined,
+  ServiceRestorePointError | ServiceDataMigrationError
+>;
 
 /** What one activation shares across the services it may save. */
 export interface CaptureContext {
@@ -36,10 +41,15 @@ export interface CaptureContext {
   readonly returning: ReturningServices;
   /** Absent when this activation only checks versions. */
   readonly mover: DataMover["Service"] | undefined;
-  readonly undos: UndoCapture[];
+  /** Keeps the first undo of a service: only its first capture saw the original run. */
+  readonly addUndo: (service: ServiceName, undo: UndoCapture) => void;
   readonly handles: Map<ServiceName, SnapshotHandle>;
   readonly discarded: Set<SnapshotId>;
   readonly warnedUnverified: Set<ServiceName>;
+  /** Volumes proven to belong to their service, for a step that runs once its container is gone. */
+  readonly proven: Map<ServiceName, VolumeIdentity>;
+  /** How far each data move got once its replacement may have begun. */
+  readonly moves: Map<ServiceName, { readonly phase: "committing" | "moved"; readonly upgrade: DataUpgrade }>;
 }
 
 /** The final decision for one service, from the data on disk at capture time. */
@@ -51,42 +61,63 @@ export type CaptureDecision =
       readonly verified: boolean;
       readonly write: (
         mover: DataMover["Service"],
-      ) => Effect.Effect<SnapshotHandle, ServiceRestorePointError>;
+      ) => Effect.Effect<SnapshotHandle, ServiceRestorePointError | ServiceDataMigrationError>;
     };
 
 /** Another volume took the admitted one's place. Fatal even when no copy was requested. */
 export class VolumeReplacedError extends ServiceRestorePointError {}
 
-export const RUNTIME_STATE_REMEDIATION =
-  "Check that the container runtime is healthy and retry, or pass `--no-snapshot` only if you have another backup.";
+/** The advice for storage Lando cannot prove, without its full stop. */
+export const STORAGE_RETRY = "Inspect the service's database volume mount and provider state, then retry";
 
-export const STORAGE_REMEDIATION =
-  "Inspect the service's database volume mount and provider state, then retry, or pass `--no-snapshot` only if you have another backup.";
-
-const errorFields = (
-  app: string,
-  { service, label, from, to }: DataUpgrade,
-  reason: string,
-  remediation: string,
-) => ({
+const errorFields = (app: string, { service, label, from, to }: DataUpgrade, problem: string) => ({
   app,
   service,
   dataVersion: { label, from, to },
-  message: `Could not save a restore point for ${service}: ${reason}`,
-  remediation,
+  message: `Could not save a restore point for ${service}: ${problem}`,
 });
 
+type CaptureFailure = {
+  readonly problem: string;
+  /** The code a data move reports. */
+  readonly reason?: MigrationProblem;
+  readonly cause?: unknown;
+} & (
+  | { readonly remediation: string }
+  /** What to do before another try. Skipping the copy is the other way out, but never out of a move. */
+  | { readonly retry?: string }
+);
+
+const withSkipAdvice = (retry: string) =>
+  `${retry}, or pass \`--no-snapshot\` only if you have another backup.`;
+
+/**
+ * Why the database could not be proven safe to change. `--no-snapshot` skips the copy of an upgrade the
+ * new server does itself, but not the proof that moving the data needs.
+ */
 export const captureError = (
   app: string,
   upgrade: DataUpgrade,
-  reason: string,
-  remediation = RUNTIME_STATE_REMEDIATION,
-  cause?: unknown,
-) =>
-  new ServiceRestorePointError({
-    ...errorFields(app, upgrade, reason, remediation),
+  failure: CaptureFailure,
+): ServiceRestorePointError | ServiceDataMigrationError => {
+  const { problem, reason = "storage-unproven", cause } = failure;
+  const advice = (finish: (retry: string) => string) =>
+    "remediation" in failure
+      ? failure.remediation
+      : finish(failure.retry ?? "Check that the container runtime is healthy and retry");
+  if (upgrade.migration !== undefined)
+    return migrationError(app, upgrade, {
+      problem,
+      reason,
+      cause,
+      remediation: advice((retry) => `${retry}.`),
+    });
+  return new ServiceRestorePointError({
+    ...errorFields(app, upgrade, problem),
+    remediation: advice(withSkipAdvice),
     ...(cause === undefined ? {} : { cause }),
   });
+};
 
 const OBSERVATION_FAILED = {
   volume: "the coordinated database volume could not be inspected.",
@@ -98,56 +129,58 @@ export const quietVolumeError = (
   app: string,
   upgrade: DataUpgrade,
   failure: Exclude<QuietVolumeObservation, { readonly kind: "quiet" }>,
-): ServiceRestorePointError => {
+): ServiceRestorePointError | ServiceDataMigrationError => {
   const { service, store } = upgrade;
-  const fail = (reason: string, remediation?: string, cause?: unknown) =>
-    captureError(app, upgrade, reason, remediation, cause);
+  const fail = (failure: CaptureFailure) => captureError(app, upgrade, failure);
   if (failure.kind === "absent")
-    return fail(
-      "the database volume is no longer present.",
-      `Find out what removed volume \`${store}\`. To start with an empty database, run \`lando start\`.`,
-    );
+    return fail({
+      reason: "volume-missing",
+      problem: "the database volume is no longer present.",
+      remediation: `Find out what removed volume \`${store}\`. To start with an empty database, run \`lando start\`.`,
+    });
   switch (failure.reason) {
     case "unproven-volume":
-      return fail(
-        `the coordinated database volume could not be proven: ${failure.detail}.`,
-        `Inspect volume \`${store}\` with your container runtime and confirm it belongs to this app, then retry, or pass \`--no-snapshot\` only if you have another backup.`,
-      );
+      return fail({
+        problem: `the coordinated database volume could not be proven: ${failure.detail}.`,
+        retry: `Inspect volume \`${store}\` with your container runtime and confirm it belongs to this app, then retry`,
+      });
     case "binding-mismatch":
-      return fail(
-        "the mounted database volume is not the locked physical volume.",
-        `Inspect the volume mounted by ${service} with your container runtime, then retry, or pass \`--no-snapshot\` only if you have another backup.`,
-      );
-    case "generation-changed":
-      return new VolumeReplacedError(
-        errorFields(
-          app,
-          upgrade,
-          "another volume replaced the database volume while Lando was preparing the change.",
-          `Check that volume \`${store}\` holds the data you expect, then run \`lando start\`.`,
-        ),
-      );
+      return fail({
+        problem: "the mounted database volume is not the locked physical volume.",
+        retry: `Inspect the volume mounted by ${service} with your container runtime, then retry`,
+      });
+    case "generation-changed": {
+      const problem = "another volume replaced the database volume while Lando was preparing the change.";
+      const remediation = `Check that volume \`${store}\` holds the data you expect, then run \`lando start\`.`;
+      return upgrade.migration === undefined
+        ? new VolumeReplacedError({ ...errorFields(app, upgrade, problem), remediation })
+        : migrationError(app, upgrade, { reason: "volume-replaced", problem, remediation });
+    }
     case "container-present":
-      return fail(
-        `a container for ${service} is present (${failure.status}).`,
-        "Run `lando destroy --keep-data` to remove the app's containers and keep its data, then run `lando start`.",
-      );
+      return fail({
+        reason: "container-not-ready",
+        problem: `a container for ${service} is present (${failure.status}).`,
+        remediation:
+          "Run `lando destroy --keep-data` to remove the app's containers and keep its data, then run `lando start`.",
+      });
     case "container-changed":
-      return fail(
-        `the database container is no longer the same stopped container (${failure.status}).`,
-        `Run \`lando stop --service ${service}\`, then retry.`,
-      );
+      return fail({
+        reason: "container-not-ready",
+        problem: `the database container is no longer the same stopped container (${failure.status}).`,
+        remediation: `Run \`lando stop --service ${service}\`, then retry.`,
+      });
     case "volume-held": {
       const { names, using } = volumeUsers(failure.holders);
-      return fail(
-        `${using}.`,
-        `Stop ${names}, then retry, or pass \`--no-snapshot\` only if you have another backup.`,
-      );
+      return fail({ reason: "volume-in-use", problem: `${using}.`, retry: `Stop ${names}, then retry` });
     }
     case "observation-failed":
-      return fail(OBSERVATION_FAILED[failure.step], undefined, failure.cause);
+      return fail({
+        ...(failure.step === "container" ? { reason: "container-unobserved" } : {}),
+        problem: OBSERVATION_FAILED[failure.step],
+        cause: failure.cause,
+      });
     case "capability-missing":
-      return fail("the provider could not prove the coordinated database storage.");
+      return fail({ problem: "the provider could not prove the coordinated database storage." });
     default:
       return failure satisfies never;
   }
@@ -177,13 +210,12 @@ export const acquireCaptureHelper = (
 ) =>
   prepareSnapshotHelper(provider).pipe(
     mapFailures((cause) =>
-      captureError(
-        plan.name,
-        upgrade,
-        "the snapshot helper image could not be acquired.",
-        "Check network access to the container registry and retry, or pass `--no-snapshot` only if you have another backup.",
+      captureError(plan.name, upgrade, {
+        reason: "helper-image-unavailable",
+        problem: "the snapshot helper image could not be acquired.",
+        retry: "Check network access to the container registry and retry",
         cause,
-      ),
+      }),
     ),
   );
 
@@ -213,6 +245,7 @@ export const decideCapture = Effect.fnUntraced(function* (
     purpose: "read",
   });
   if (quiet.kind !== "quiet") return yield* quietVolumeError(app, upgrade, quiet);
+  context.proven.set(service.name, quiet.identity);
   const recheck = Effect.gen(function* () {
     const observed = yield* quiet.recheck;
     if (observed.kind !== "quiet") return yield* quietVolumeError(app, upgrade, observed);
@@ -247,8 +280,19 @@ export const decideCapture = Effect.fnUntraced(function* (
       generation,
       containerState: input.occupant.kind === "none" ? "absent" : "stopped",
     });
+  if ("reason" in verdict && upgrade.migration !== undefined)
+    return yield* migrationError(app, upgrade, {
+      problem: `the version of its data could not be verified: ${verdict.reason}.`,
+      remediation: `Select ${upgrade.label} ${upgrade.from} again and check that the database starts, then retry.`,
+      reason: "data-version-unknown" satisfies MigrationProblem,
+    });
   if ("reason" in verdict)
-    yield* warnDatabaseVersionUnverified(service.name, verdict.reason, warnedUnverified);
+    yield* warnDatabaseVersionUnverified({
+      service: service.name,
+      reason: verdict.reason,
+      savesRestorePoint: context.mover !== undefined,
+      warned: warnedUnverified,
+    });
   const verified = verdict.kind === "upgrade" && verdict.source === "record";
   const decided: DataUpgrade = verified ? { ...upgrade, from: verdict.from } : upgrade;
   const { repoGroupKey } = planAppIdentity(volumePlan);
@@ -281,14 +325,14 @@ export const decideCapture = Effect.fnUntraced(function* (
         ),
       ).pipe(
         Effect.provideService(RuntimeProvider, provider),
-        mapFailures((cause) =>
-          captureError(
-            app,
-            decided,
-            "the snapshot could not be written.",
-            "Check free disk space and the database volume, then retry. Pass `--no-snapshot` only if you have another backup.",
-            cause,
-          ),
+        // About the copy itself, which a move can go without too.
+        mapFailures(
+          (cause) =>
+            new ServiceRestorePointError({
+              ...errorFields(app, decided, "the snapshot could not be written."),
+              remediation: withSkipAdvice("Check free disk space and the database volume, then retry"),
+              cause,
+            }),
         ),
       );
     }),

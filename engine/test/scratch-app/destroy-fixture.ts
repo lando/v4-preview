@@ -221,7 +221,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
   const sourceRoot = AbsolutePath.make(join(root, "source-app"));
   if (options.copyFail) {
     await mkdir(sourceRoot, { recursive: true });
-    await writeFile(join(sourceRoot, ".lando.yml"), "name: demo\nruntime: 4\nservices: {}\n");
+    await writeFile(join(sourceRoot, ".lando.yml"), "name: demo\nservices: {}\n");
   }
   let ownership: ReadonlyArray<ResourceOwnership> = options.ownershipOnly
     ? [
@@ -537,7 +537,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
                       proxyId: "test",
                       message: "route failure",
                       remediation:
-                        "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+                        "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
                     }),
                   )
                 : Effect.void,
@@ -596,6 +596,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         read: () => Stream.empty,
         snapshot: () => Effect.die("unused snapshot"),
         restore: () => Effect.die("unused restore"),
+        upgradeVolume: () => Effect.die("unused upgrade"),
         resolveSnapshot: () => Effect.die("unused resolve"),
         listSnapshots: (filter) =>
           Effect.sync(() => {

@@ -133,7 +133,7 @@ describe("LandofileShape — schema gate", () => {
       name: "myapp",
       commandAliases: {
         enabled: true,
-        disabled: ["stop", "scratch:gc"],
+        excludes: ["stop", "scratch:gc"],
         custom: { hi: "app:greet", start: "app:wrapped-start" },
       },
     };
@@ -198,30 +198,6 @@ describe("LandofileShape — schema gate", () => {
 
     // When
     const result = Schema.decodeUnknownResult(IncludeEntry)(input);
-
-    // Then
-    expect(Result.isSuccess(result)).toBe(true);
-  });
-
-  test("LandofileShape decodes the toolingIncludes shorthand", () => {
-    // Given
-    const input = {
-      name: "myapp",
-      toolingIncludes: {
-        docs: {
-          file: "./docs/.lando.tasks.yml",
-          optional: true,
-          flatten: false,
-          internal: false,
-          aliases: ["documentation"],
-          excludes: ["publish"],
-          vars: { DOCS_PORT: 4321 },
-        },
-      },
-    };
-
-    // When
-    const result = Schema.decodeUnknownResult(LandofileShape)(input, { onExcessProperty: "error" });
 
     // Then
     expect(Result.isSuccess(result)).toBe(true);
@@ -293,7 +269,6 @@ describe("LandofileShape — schema gate", () => {
     for (const key of [
       "configs",
       "serviceDefaults",
-      "include",
       "includes",
       "networks",
       "remotes",
@@ -302,7 +277,6 @@ describe("LandofileShape — schema gate", () => {
       "sshAgent",
       "sync",
       "tooling",
-      "version",
       "volumes",
     ] as const) {
       expect(properties).toHaveProperty(key);
@@ -316,7 +290,6 @@ describe("LandofileShape — schema gate", () => {
     const result = Schema.decodeUnknownResult(LandofileShape)(
       {
         name: "myapp",
-        version: "3.9",
         services: { web: { image: "node:20" } },
         volumes: { data: { name: "myapp-data" } },
         networks: { frontend: { name: "myapp-frontend" } },
@@ -326,7 +299,6 @@ describe("LandofileShape — schema gate", () => {
           db_password: { file: "./.secrets/db-password" },
           api_token: { environment: "LANDO_SECRET_API_TOKEN" },
         },
-        include: ["./compose.yml"],
         "x-team": { owner: "platform" },
       },
       { onExcessProperty: "error" },
@@ -359,7 +331,7 @@ describe("LandofileShape — schema gate", () => {
       { onExcessProperty: "error" },
     );
     const explicit = Schema.decodeUnknownResult(LandofileShape)(
-      { name: "myapp", sshAgent: { sidecar: true } },
+      { name: "myapp", sshAgent: { mode: "managed" } },
       { onExcessProperty: "error" },
     );
 
@@ -367,9 +339,9 @@ describe("LandofileShape — schema gate", () => {
     expect(Result.isSuccess(explicit)).toBe(true);
   });
 
-  test("strict decoding accepts sshAgent.sidecar false and an explicit socket", () => {
+  test("strict decoding accepts sshAgent.mode host and an explicit socket", () => {
     // Given
-    const input = { sshAgent: { sidecar: false, socket: "/tmp/agent.sock" } };
+    const input = { sshAgent: { mode: "host" as const, socket: "/tmp/agent.sock" } };
     // When
     const result = Schema.decodeUnknownSync(LandofileShape)(input, { onExcessProperty: "error" });
     // Then
@@ -672,11 +644,11 @@ describe("LandofileShape (MVP)", () => {
 });
 
 describe("GlobalConfig (MVP)", () => {
-  test("covers the PRD-mandated MVP fields (userDataRoot, userConfRoot, defaultProviderId, telemetry.enabled)", () => {
+  test("covers the PRD-mandated MVP fields (userDataRoot, userConfRoot, defaultProvider, telemetry.enabled)", () => {
     const fields = Object.keys(GlobalConfig.fields);
     expect(fields).toContain("userDataRoot");
     expect(fields).toContain("userConfRoot");
-    expect(fields).toContain("defaultProviderId");
+    expect(fields).toContain("defaultProvider");
     expect(fields).toContain("telemetry");
   });
 
@@ -684,12 +656,12 @@ describe("GlobalConfig (MVP)", () => {
     const decoded = Schema.decodeUnknownSync(GlobalConfig)({
       userDataRoot: "/srv/lando/data",
       userConfRoot: "/srv/lando/conf",
-      defaultProviderId: "lando",
+      defaultProvider: "lando",
       telemetry: { enabled: false },
     });
     expect(decoded.userDataRoot).toBe(AbsolutePath.make("/srv/lando/data"));
     expect(decoded.userConfRoot).toBe(AbsolutePath.make("/srv/lando/conf"));
-    expect(decoded.defaultProviderId).toBe(ProviderId.make("lando"));
+    expect(decoded.defaultProvider).toBe(ProviderId.make("lando"));
     expect(decoded.telemetry?.enabled).toBe(false);
   });
 
@@ -710,15 +682,12 @@ describe("GlobalConfig (MVP)", () => {
   test("decodes an empty object (every field is optional at MVP)", () => {
     const decoded = Schema.decodeUnknownSync(GlobalConfig)({});
     expect(decoded.telemetry.enabled).toBe(true);
-    expect(decoded.allowLoadOutsideRoot).toBe(false);
-    expect(decoded.loadMaxFileBytes).toBe(1_048_576);
-    expect(decoded.loadMaxFilesPerExpression).toBe(16);
-    expect(decoded.loadMaxRecursionDepth).toBe(4);
+    expect(decoded.landofileLoad.allowOutsideRoot).toBe(false);
   });
 
-  test("defaultProviderId accepts an explicit null (opt-out signal)", () => {
-    const decoded = Schema.decodeUnknownSync(GlobalConfig)({ defaultProviderId: null });
-    expect(decoded.defaultProviderId).toBeNull();
+  test("defaultProvider accepts an explicit null (opt-out signal)", () => {
+    const decoded = Schema.decodeUnknownSync(GlobalConfig)({ defaultProvider: null });
+    expect(decoded.defaultProvider).toBeNull();
   });
 });
 

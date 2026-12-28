@@ -55,7 +55,7 @@ export const cases: readonly GuideCase[] = [
           await mkdir(source, { recursive: true });
           await writeFile(
             join(source, "recipe.yml"),
-            "id: small\ntitle: Small\ndescription: Local recipe\nversion: 1.0.0\nconfig:\n  runtime: 4\n",
+            "id: small\ntitle: Small\ndescription: Local recipe\nversion: 1.0.0\nconfig:\n  ",
           );
         });
         const args = ["recipes:describe", path];
@@ -94,7 +94,7 @@ export const cases: readonly GuideCase[] = [
           await mkdir(source);
           await writeFile(
             join(source, "recipe.yml"),
-            "id: asks\ntitle: Asks\ndescription: Asks first\nversion: 1.0.0\noptions:\n  docroot:\n    type:\n      kind: string\n    prompt:\n      message: Docroot\nconfig:\n  runtime: 4\n",
+            "id: asks\ntitle: Asks\ndescription: Asks first\nversion: 1.0.0\noptions:\n  docroot:\n    type:\n      kind: string\n    prompt:\n      message: Docroot\nconfig:\n  ",
           );
         });
         const query = [

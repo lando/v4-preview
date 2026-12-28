@@ -146,7 +146,7 @@ const fakeRedactValue = (value: unknown): unknown => {
 
 const fakeRedactor: Redactor = {
   redactString: fakeRedactString,
-  redactPrefix: fakeRedactString,
+  redactPrefix: (text) => ({ text: fakeRedactString(text), open: undefined }),
   redactValue: fakeRedactValue,
 };
 

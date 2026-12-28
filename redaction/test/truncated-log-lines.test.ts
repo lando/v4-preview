@@ -17,7 +17,7 @@ describe("truncated log line redaction", () => {
 
   test("masks secret env prefixes at multiple markers inside a joined tail", () => {
     const redactor = createStandaloneRedactor("secrets", {
-      sourceEnv: { API_TOKEN: "private-credential" },
+      hostEnv: { API_TOKEN: "private-credential" },
     });
     const lines = makeLineFramer(12).feed(
       new TextEncoder().encode("prefix private-credential\nprefix private-credential\nlast\n"),

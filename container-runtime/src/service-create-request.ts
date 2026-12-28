@@ -216,8 +216,12 @@ export const buildServiceCreateRequest = (
     (fragment) => {
       const body = { ...fragment, ...lowered.knobs.topLevel, ...stopFields(lowered.stop) };
       const searchParams = new URLSearchParams({ name: materials.name, ...lowered.knobs.query });
+      const mountsSubpath = lowered.mounts.mounts.some(
+        (mount) => mount.Type === "volume" && mount.VolumeOptions !== undefined,
+      );
       const minimumApiVersions: ReadonlyArray<DockerFeatureApiVersion> = [
         ...(lowered.networks.gatewayPriority ? (["1.48"] as const) : []),
+        ...(mountsSubpath ? (["1.45"] as const) : []),
         ...(lowered.startIntervalNs === undefined ? [] : (["1.44"] as const)),
       ];
       return {

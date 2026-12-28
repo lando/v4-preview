@@ -69,6 +69,7 @@ test("a forced-pull recovery reads the image it will create from again", async (
       ensureImage: ({ force }) =>
         Effect.sync(() => {
           if (force) entrypoint = "second-entrypoint.sh";
+          return undefined;
         }),
     }),
   );
@@ -104,6 +105,7 @@ test("host-port recovery after a forced pull creates from the pulled image", asy
       ensureImage: ({ force }) =>
         Effect.sync(() => {
           if (force) entrypoint = "second-entrypoint.sh";
+          return undefined;
         }),
     }),
   );

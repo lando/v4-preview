@@ -22,7 +22,7 @@ const resolveAppliedTargetEvidence = resolveAppliedLogsTarget.pipe(
         root,
         {
           kind: "user",
-          id: normalizeAppSlug(landofile.document.name ?? "app", root),
+          id: normalizeAppSlug(landofile.document.name, root),
         },
         "exact",
       );

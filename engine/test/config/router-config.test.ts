@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { GlobalConfig, RouterConfig } from "@lando/sdk/schema";
+import type { GlobalConfig, InstallationRouterConfig } from "@lando/sdk/schema";
 import { ConfigService } from "@lando/sdk/services";
 import { Effect, Layer } from "effect";
 
@@ -12,8 +12,15 @@ import {
 const DEFAULT_HTTP_PORTS = [80, 8080, 8000, 8888, 8008, 18080, 28080, 38080] as const;
 const DEFAULT_HTTPS_PORTS = [443, 8443, 4443, 4433, 4444, 444, 18443, 28443, 38443] as const;
 
-const globalRouterLayer = (router: RouterConfig) => {
-  const load = Effect.succeed({ router } as GlobalConfig);
+/** A loaded installation router: the schema always fills these two. */
+const machine = (router: Partial<InstallationRouterConfig>): InstallationRouterConfig => ({
+  defaultDomain: "lndo.site",
+  portHelper: true,
+  ...router,
+});
+
+const globalRouterLayer = (router: Partial<InstallationRouterConfig>) => {
+  const load = Effect.succeed({ router: machine(router) } as GlobalConfig);
   return Layer.succeed(
     ConfigService,
     ConfigService.of({
@@ -39,7 +46,7 @@ describe("mergeRouterConfig", () => {
     // Given
     const globalRouter = { httpPort: 9080 };
     // When
-    const merged = mergeRouterConfig(globalRouter, undefined);
+    const merged = mergeRouterConfig(machine(globalRouter), undefined);
     // Then
     expect(merged.httpPorts).toEqual([9080, 8080, 8000, 8888, 8008, 18080, 28080, 38080]);
     expect(merged.httpsPorts).toEqual([...DEFAULT_HTTPS_PORTS]);
@@ -49,7 +56,7 @@ describe("mergeRouterConfig", () => {
     // Given
     const globalRouter = { httpFallbacks: [9000, 9001] };
     // When
-    const merged = mergeRouterConfig(globalRouter, undefined);
+    const merged = mergeRouterConfig(machine(globalRouter), undefined);
     // Then
     expect(merged.httpPorts).toEqual([80, 9000, 9001]);
   });
@@ -59,7 +66,7 @@ describe("mergeRouterConfig", () => {
     const globalRouter = { httpPort: 9080, bindAddress: "0.0.0.0" };
     const landofileRouter = { httpsPort: 9443 };
     // When
-    const merged = mergeRouterConfig(globalRouter, landofileRouter);
+    const merged = mergeRouterConfig(machine(globalRouter), landofileRouter);
     // Then
     expect(merged.httpPorts[0]).toBe(9080);
     expect(merged.httpsPorts[0]).toBe(9443);
@@ -70,7 +77,7 @@ describe("mergeRouterConfig", () => {
     // Given
     const globalRouter = { httpFallbacks: [] };
     // When
-    const merged = mergeRouterConfig(globalRouter, undefined);
+    const merged = mergeRouterConfig(machine(globalRouter), undefined);
     // Then
     expect(merged.httpPorts).toEqual([80]);
   });
@@ -84,31 +91,13 @@ describe("mergeRouterConfig", () => {
       httpsFallbacks: [9443],
       bindAddress: "10.0.0.1",
     };
-    const landofileRouter = { httpPort: 9090, bindAddress: "0.0.0.0" };
+    const landofileRouter = { httpPort: 9090 };
     // When
-    const merged = mergeRouterConfig(globalRouter, landofileRouter);
+    const merged = mergeRouterConfig(machine(globalRouter), landofileRouter);
     // Then
     expect(merged.httpPorts).toEqual([9090, 9000]);
     expect(merged.httpsPorts).toEqual([8443, 9443]);
     expect(merged.bindAddress).toBe("10.0.0.1");
-  });
-
-  test("ignores a Landofile bindAddress so it cannot widen the shared router", () => {
-    // Given a global bind and a widening Landofile bind.
-    const globalRouter = { bindAddress: "10.0.0.1" };
-    const landofileRouter = { bindAddress: "0.0.0.0" };
-    // When they merge.
-    const merged = mergeRouterConfig(globalRouter, landofileRouter);
-    // Then only the global bind survives.
-    expect(merged.bindAddress).toBe("10.0.0.1");
-  });
-
-  test("keeps the compiled loopback bind when only the Landofile sets bindAddress", () => {
-    // Given a Landofile that tries to publish on every interface.
-    // When no global overlay is present.
-    const merged = mergeRouterConfig(undefined, { bindAddress: "0.0.0.0" });
-    // Then the shared router stays on loopback.
-    expect(merged.bindAddress).toBe("127.0.0.1");
   });
 });
 
@@ -138,6 +127,16 @@ describe("extractRouterPins", () => {
 });
 
 describe("resolveRouterConfigForApp", () => {
+  test("reads the default domain from the installation, not the app", async () => {
+    const configured = await Effect.runPromise(
+      resolveRouterConfigForApp({ httpPort: 9090 }).pipe(
+        Effect.provide(globalRouterLayer({ defaultDomain: "example.test" })),
+      ),
+    );
+    expect(configured.defaultDomain).toBe("example.test");
+    expect((await Effect.runPromise(resolveRouterConfigForApp())).defaultDomain).toBe("lndo.site");
+  });
+
   test("returns compiled lists and empty pins when ConfigService is absent", async () => {
     // Given: no ConfigService in the runtime
     // When
@@ -178,16 +177,6 @@ describe("resolveRouterConfigForApp", () => {
     );
     expect(preferredOnly.router).toEqual({ enabled: true, bindAddress: "127.0.0.1", httpPort: 80 });
     expect(preferredOnly.routerPin).toEqual({});
-  });
-
-  test("ignores a Landofile bindAddress when resolving app router config", async () => {
-    const result = await Effect.runPromise(
-      resolveRouterConfigForApp({ bindAddress: "0.0.0.0", httpPort: 9090 }).pipe(
-        Effect.provide(globalRouterLayer({ bindAddress: "10.0.0.1" })),
-      ),
-    );
-    expect(result.router).toEqual({ enabled: true, bindAddress: "10.0.0.1", httpPort: 9090 });
-    expect(result.routerPin).toEqual({ httpPort: 9090 });
   });
 
   test("records Landofile router disablement while retaining explicit port settings", async () => {

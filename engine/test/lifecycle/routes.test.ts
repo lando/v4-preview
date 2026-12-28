@@ -69,7 +69,7 @@ describe("applyAppRoutes", () => {
                       message: "router unavailable",
                       proxyId: "test",
                       remediation:
-                        "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+                        "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
                     }),
                   )
                 : Effect.void,
@@ -92,7 +92,7 @@ describe("applyAppRoutes", () => {
                 code: "LANDO_ROUTES_NOT_WITHDRAWN",
                 body: "Routes that demo published earlier were not withdrawn, so its old URLs may still resolve. router unavailable",
                 remediation:
-                  "Install or repair the `test` router plugin and ensure `defaultRouterService` points at an installed id.",
+                  "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
                 context: { owner: String(routeOwnerFromPlan(plan).id), cause: "router-failed" },
               }),
             ]

@@ -5,7 +5,7 @@ const selectionLabels = {
   flag: "--provider",
   landofile: "Landofile",
   env: "LANDO_PROVIDER",
-  config: "defaultProviderId",
+  config: "defaultProvider",
   default: "default",
 } as const satisfies Record<DoctorSelection["source"], string>;
 

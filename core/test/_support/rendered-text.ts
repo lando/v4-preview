@@ -5,6 +5,7 @@ import { type RenderContext, renderUiResult } from "../../src/cli/renderer-bound
 export const renderedText = (rendered: RenderedResult, ctx?: RenderContext): string | undefined => {
   if (rendered === undefined || typeof rendered === "string") return rendered;
   if (rendered._tag === "UiDocument") {
+    if (typeof rendered.plain === "object") throw new Error("Expected plain text, got a result document.");
     return renderUiResult(rendered.doc, ctx, rendered.plain, {
       ...(rendered.leadingNewline === true ? { leadingNewline: true } : {}),
     });

@@ -1031,6 +1031,82 @@ describe("Mutagen process client", () => {
     expect(current()[0]?.paused).toBe(true);
   });
 
+  // What Mutagen reports for a session whose helper container restarted with its machine.
+  const disconnect = ({ current, setCurrent }: ReturnType<typeof fake>, status: string) =>
+    setCurrent(
+      current().map((entry) => ({
+        ...entry,
+        status,
+        alpha: { ...(entry.alpha as object), connected: false },
+        beta: { ...(entry.beta as object), connected: false },
+      })),
+    );
+
+  test.each(["disconnected", "connecting-alpha", "connecting-beta"])(
+    "a drain and a flush reconnect a session that is %s",
+    async (status) => {
+      const mutagen = fake();
+      await Effect.runPromise(mutagen.client.create({ name, spec }));
+      disconnect(mutagen, status);
+      await Effect.runPromise(mutagen.client.flush(name));
+      disconnect(mutagen, status);
+      await Effect.runPromise(mutagen.client.drainApp(spec.app));
+      expect(mutagen.current()[0]?.paused).toBe(true);
+    },
+  );
+
+  test.each([
+    ["disconnected", "running"],
+    ["connecting-beta", "running"],
+    ["halted-on-root-emptied", "errored"],
+  ])("lists a session that is %s after a lost connection as %s", async (status, expected) => {
+    const mutagen = fake();
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, status);
+    mutagen.setCurrent(mutagen.current().map((entry) => ({ ...entry, lastError: "connection lost" })));
+    const [listed] = await Effect.runPromise(mutagen.client.list);
+    expect(listed?.status).toBe(expected as "running" | "errored");
+  });
+
+  test("a drain fails before pausing when the session cannot reconnect", async () => {
+    const mutagen = fake({ failReconnect: true });
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, "connecting-beta");
+    const drain = await Effect.runPromiseExit(mutagen.client.drainApp(spec.app));
+    expect(Exit.isFailure(drain)).toBe(true);
+    expect(mutagen.current()[0]?.paused).toBe(false);
+  });
+
+  test.each([
+    ["halted-on-root-emptied", "emptied"],
+    ["halted-on-root-deletion", "deleted"],
+    ["halted-on-root-type-change", "replaced"],
+  ])("a session Mutagen halted for safety (%s) says why and is left alone", async (status, reason) => {
+    const mutagen = fake();
+    await Effect.runPromise(mutagen.client.create({ name, spec }));
+    disconnect(mutagen, status);
+    const before = mutagen.calls.length;
+    // Destroy and start read the disposal phase before they change anything; stop drains.
+    const refusals: ReadonlyArray<
+      Effect.Effect<{ readonly message: string; readonly remediation: string }, unknown>
+    > = [
+      Effect.flip(mutagen.client.disposalPhase(spec.app)),
+      Effect.flip(mutagen.client.flush(name)),
+      Effect.flip(mutagen.client.drainApp(spec.app)),
+    ];
+    for (const refusal of refusals) {
+      const failure = await Effect.runPromise(refusal);
+      expect(failure.message).toContain(reason);
+      expect(failure.message).toContain("only copy");
+      expect(failure.remediation).toContain("volumes");
+      expect(failure.remediation).not.toMatch(/mutagen|retry|try again/iu);
+    }
+    const [listed] = await Effect.runPromise(mutagen.client.list);
+    expect(listed?.status).toBe("errored");
+    expect(listed?.detail).toContain("only copy");
+    expect(new Set(mutagen.calls.slice(before).map((call) => call.args[1]))).toEqual(new Set(["list"]));
+  });
+
   test("a pause interrupted after mutation leaves preparing state and a later drain retries", async () => {
     const { client, reopen, calls, current } = fake({ failPauseOnce: true });
     await Effect.runPromise(client.create({ name, spec }));
@@ -1317,6 +1393,24 @@ describe("prepared Windows Mutagen transport", () => {
       expect(env.MUTAGEN_DATA_DIRECTORY).toBe("C:\\Lando\\mutagen-data");
     }
     expect(process.env.PATH).toBe(inheritedPath);
+  });
+
+  test("starts Mutagen outside the directory Lando runs in, because its daemon keeps that directory", async () => {
+    const directories: Array<string | undefined> = [];
+    const client = await Effect.runPromise(
+      makePreparedWindowsMutagenProcessClient({
+        ...makeOptions(() => Effect.succeed(alias), []),
+        runner: {
+          run: ({ cwd }: { cwd?: string }) =>
+            Effect.sync(() => {
+              directories.push(cwd);
+              return { exitCode: 0, stdout: "Mutagen version 0.18.1", stderr: "" };
+            }),
+        },
+      }),
+    );
+    await Effect.runPromise(client.version);
+    expect(directories).toEqual(["C:\\Lando\\bin"]);
   });
 
   test("fails before spawning when preparation is missing, redirected, or later changes", async () => {

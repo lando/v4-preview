@@ -14,6 +14,7 @@ The fixture record is exhaustive over `ProviderError["_tag"]`, including all thr
 | EnvironmentValueResolutionError | pass | pass | pass | pass | pass | pass | pass |
 | SecretNotFoundError | pass | pass | pass | pass | pass | pass | pass |
 | SecretStoreUnavailableError | pass | pass | pass | pass | pass | pass | pass |
+| SecretsUnavailableError | pass | pass | pass | pass | pass | pass | pass |
 | SecretReferenceInvalidError | pass | pass | pass | pass | pass | pass | pass |
 | ArtifactBuildError | pass | pass | pass | pass | pass | pass | pass |
 | ProviderCapabilityError | pass | pass | pass | pass | pass | pass | pass |

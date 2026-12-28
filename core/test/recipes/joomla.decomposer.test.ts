@@ -56,7 +56,7 @@ describe("joomla decomposition", () => {
       options: defaults,
     });
     expect(authoringOf(defaults)).toEqual({
-      runtime: 4,
+      lando: "^4",
       primary: "appserver",
       services: {
         appserver: {
@@ -67,7 +67,7 @@ describe("joomla decomposition", () => {
           allowOverride: true,
           port: 80,
           depends_on: ["database"],
-          routes: [{ hostname: "{{ app.name }}.{{ proxy.defaultDomain }}" }],
+          routes: [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }],
         },
         database: { type: "{{ recipe.database }}" },
       },

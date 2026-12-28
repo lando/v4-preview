@@ -27,9 +27,8 @@ You can work offline without running `lando setup` or installing dependencies.
     writing those files, without listing individual dependency files. After
     creation, the result reports that the kit was materialized.
     If the directory already contains files, choose a new or empty directory.
-    If an earlier create was interrupted, retry with the same answers and Lando
-    build. Lando resumes its recorded publication only when the existing files
-    still match it; it refuses competing files rather than replacing them.
+    [An interrupted create](../../docs/guides/cli/create-project.mdx#if-a-create-is-interrupted)
+    doesn't get in the way: run the command again.
     Leave off `--dry-run` to write the project.
 
     <Step name="create">

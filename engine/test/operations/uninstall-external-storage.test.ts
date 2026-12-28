@@ -95,7 +95,7 @@ const optionsFor = (fixture: ManagedFixture, extra: UninstallOptions = {}): Unin
     teardownRuntimeService: async () => {
       fixture.deletes.push("DELETE storage container");
       fixture.teardownCalls.push("teardown");
-      return { terminated: true };
+      return { stopped: [], notStopped: [] };
     },
     teardownProviderMachines: async () => {
       fixture.teardownCalls.push("machine");
@@ -270,7 +270,7 @@ test("a verified created machine tells its lando hook to skip live resources and
         exists: () => false,
         remove: async () => {},
         terminateRuntimeBinProcesses: async () => {},
-        teardownRuntimeService: async () => ({ terminated: true }),
+        teardownRuntimeService: async () => ({ stopped: [], notStopped: [] }),
       }),
     );
     expect(result.failed).toBe(false);

@@ -250,7 +250,7 @@ export const readRunningInventory = Effect.fnUntraced(function* () {
   for (const item of inventory.newerVersionIssues) {
     failures.push(providerInventoryFailure(String(item.providerId), item.error));
   }
-  failures.push(...inventory.unobservedHoldingsFailures);
+  failures.push(...inventory.recordedOwnershipFailures, ...inventory.unobservedHoldingsFailures);
   if (Result.isFailure(journalRead)) failures.push(providerInventoryFailure("journals", journalRead.failure));
   else {
     for (const unreadable of journalRead.success.unreadable)

@@ -64,7 +64,11 @@ export const decideDataRootOwnership = (
       case "network":
         return receipt.kind === resource.kind && receipt.nativeId === resource.nativeId;
       case "volume":
-        return resource.kind === "volume" && receipt.volumeInstance === resource.volumeInstance;
+        return (
+          resource.kind === "volume" &&
+          Boolean(receipt.volumeInstance) &&
+          receipt.volumeInstance === resource.volumeInstance
+        );
       default:
         return receipt satisfies never;
     }
