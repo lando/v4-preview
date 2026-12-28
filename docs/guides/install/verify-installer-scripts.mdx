@@ -7,31 +7,65 @@ tags: [docs, installer]
 
 # Verify the installer scripts
 
-Each installer script is keyless-signed with cosign through the GitHub Actions release workflow. Verify a script before you run it when your policy does not allow piping a download into a shell.
+Verify an installer script before you run it when your policy does not allow piping a download into a shell. What you can check depends on whether the release is signed.
 
-## Published URLs
+New releases attach their own `install.sh` and `install.ps1`. A signed release also attaches a Sigstore bundle for each script, `install.sh.sigstore.json` and `install.ps1.sigstore.json`. Unsigned `v4.0.0-dev.N` prereleases have no bundles. Those are the only releases published today, so skip to [Check an unsigned prerelease](#check-an-unsigned-prerelease) for them.
 
-| Script | URL | Signature | Certificate |
-| --- | --- | --- | --- |
-| POSIX installer | `https://get.lando.dev/install.sh` | `https://get.lando.dev/install.sh.sig` | `https://get.lando.dev/install.sh.crt` |
-| Windows installer | `https://get.lando.dev/install.ps1` | `https://get.lando.dev/install.ps1.sig` | `https://get.lando.dev/install.ps1.crt` |
+## Verify a signed release's script
 
-## Verify a script
+You need cosign 3 or newer. The bundle is one file that holds the signature, the signing certificate, and the transparency-log record.
 
-Download the script, its signature, and its certificate, then verify the blob against the release workflow identity:
+Download the script and its bundle from the same release, with the release tag in place of `<tag>`, then verify the script:
 
 ```sh
-curl -fsSLO https://get.lando.dev/install.sh
-curl -fsSLO https://get.lando.dev/install.sh.sig
-curl -fsSLO https://get.lando.dev/install.sh.crt
+curl -fsSLO https://github.com/lando/v4-preview/releases/download/<tag>/install.sh
+curl -fsSLO https://github.com/lando/v4-preview/releases/download/<tag>/install.sh.sigstore.json
 cosign verify-blob \
   --certificate-identity-regexp '^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  --signature install.sh.sig \
-  --certificate install.sh.crt \
+  --bundle install.sh.sigstore.json \
   install.sh
 ```
 
-Replace `install.sh` with `install.ps1` to verify the Windows script. `cosign verify-blob` prints `Verified OK` when the signature matches. Run the verified file afterwards with `sh install.sh` or `powershell -ExecutionPolicy Bypass -File install.ps1`.
+Replace `install.sh` with `install.ps1` in all three commands to verify the Windows script. In PowerShell, use `curl.exe` for the downloads. `cosign verify-blob` prints `Verified OK` when the bundle matches the script and the release workflow signed it. If verification fails, don't run the script. Download both files again from the release and try again.
 
-Each release's notes repeat these commands with the exact identity used for that tag. The same keyless signatures cover the release binaries; see [Install from a GitHub release](./github-releases.mdx).
+Run the verified file, not a fresh download:
+
+```sh
+sh install.sh
+```
+
+On Windows, pass the contents of the verified file to PowerShell:
+
+```powershell
+Get-Content -Raw ./install.ps1 | Invoke-Expression
+```
+
+### What the two identity flags prove
+
+The scripts are signed without a long-lived key. GitHub Actions gives the release job a short-lived identity, and Sigstore issues a certificate that records it. The flags pin that identity:
+
+- `--certificate-oidc-issuer` requires the certificate to come from a GitHub Actions run.
+- `--certificate-identity-regexp` requires that run to be `release.yml` in `lando/v4-preview`, started from a tag.
+
+A script signed by any other repository, workflow, or branch fails verification, even with a valid Sigstore signature. Each signed release's notes repeat the command with the exact identity for its tag.
+
+### Why verifying the script covers the binary
+
+The script carries the release binary's SHA-256 for each platform it supports. It installs a download only when the digest matches and reads no manifest that could point it elsewhere. Once the signature on the script checks out, the binary it installs is the one the release workflow built. You don't need to verify the binary separately.
+
+## Check an unsigned prerelease
+
+A `v4.0.0-dev.N` prerelease has no Sigstore bundle, so there is nothing for `cosign` to verify. Don't treat a missing bundle on a dev prerelease as a failed download, and don't treat a passing checksum as a signature.
+
+The script still checks the binary against its embedded SHA-256. That catches a corrupt or swapped download from the release or from a mirror. It can't tell you who published the script: someone able to replace `install.sh` on the release could change the digests inside it too. Your trust in an unsigned prerelease is your trust in the `lando/v4-preview` repository on GitHub and the HTTPS connection to it.
+
+To review before running, download the script instead of piping it:
+
+```sh
+curl -fsSLO https://github.com/lando/v4-preview/releases/download/<tag>/install.sh
+```
+
+Read it, and compare the SHA-256 it lists for your platform with that binary's line in the release's `SHA256SUMS`. Then run `sh install.sh`.
+
+If you need a signature before you install, wait for a signed release. [Install from a GitHub release](./github-releases.mdx) covers checking a binary you download by hand.

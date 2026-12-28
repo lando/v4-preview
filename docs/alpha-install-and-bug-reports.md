@@ -7,13 +7,13 @@ description: Install the Lando 4 Alpha, run setup, and attach the right diagnost
 
 Install an unsigned `v4.0.0-dev.N` binary, set up its container provider, and check the result with `lando doctor`. Lando v4 is an experimental Alpha, not a production-ready release.
 
-The recommended path is the GitHub prerelease below. Source builds and troubleshooting follow the installation and setup steps.
+The recommended path is the GitHub prerelease below, installed with the script attached to it. Source builds and troubleshooting follow the installation and setup steps.
 
 ## Current install options
 
 ### Option 1: GitHub dev prerelease (all six platforms)
 
-The GitHub prerelease ships unsigned `v4.0.0-dev.N` binaries for every compile target. Pick the asset for your host:
+The GitHub prerelease ships unsigned `v4.0.0-dev.N` binaries for every compile target, plus an installer script for each shell. Its assets are:
 
 - `lando-linux-x64`
 - `lando-linux-arm64`
@@ -22,12 +22,26 @@ The GitHub prerelease ships unsigned `v4.0.0-dev.N` binaries for every compile t
 - `lando-windows-x64.exe`
 - `lando-windows-arm64.exe`
 - `SHA256SUMS`
+- `install.sh` and `install.ps1`
 
 Targets: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, `windows-arm64`.
 
 Lando's managed runtime does not require Docker or a system Podman installation. On Intel Macs (`darwin-x64`), the managed runtime is not supported: install and start Docker Desktop before setup, then choose Docker when setup asks.
 
-**To install:**
+**To install with the release's installer script:**
+
+1. Go to the [Releases page](https://github.com/lando/v4-preview/releases) and find the latest `v4.0.0-dev.N` prerelease.
+2. Copy the install command for your shell from the release notes and run it. On Linux, macOS, and WSL it has this shape, with the release tag in place of `<tag>`:
+
+```bash
+curl -fsSL https://github.com/lando/v4-preview/releases/download/<tag>/install.sh | sh
+```
+
+The script installs that one release. It downloads the binary for your host, checks it against a SHA-256 written into the script, installs it as `lando` without touching a Lando 3 install, prints the command that puts it on PATH, and offers to run `lando setup`. [Install with the POSIX installer](./guides/install/posix-installer.mdx) and [Install Lando on Windows](./guides/install/windows-installer.mdx) describe each step and the variables that change it.
+
+The scripts on a dev prerelease are unsigned, like its binaries. [Verify the installer scripts](./guides/install/verify-installer-scripts.mdx#check-an-unsigned-prerelease) says what that does and doesn't protect against.
+
+**To install by hand:**
 
 1. Go to the [Releases page](https://github.com/lando/v4-preview/releases) and find the latest `v4.0.0-dev.N` prerelease. Pick the asset for your platform.
 2. Download that binary and `SHA256SUMS`.
@@ -69,7 +83,7 @@ Prefer the GitHub release. If no dev prerelease exists yet, download the `lando-
 
 ## Run lando setup
 
-Put the verified Alpha binary on PATH before continuing. Check that `lando` resolves to that binary, not an existing Lando 3 installation. See [Put lando on PATH and run setup](./guides/install/path-and-setup.mdx).
+If you installed by hand, put the verified Alpha binary on PATH before continuing. If you used the installer script, run the `shellenv` line it printed. Either way, check that `lando` resolves to that binary, not an existing Lando 3 installation. See [Put lando on PATH and run setup](./guides/install/path-and-setup.mdx).
 
 ### Choose setup for your platform
 
@@ -171,18 +185,17 @@ The in-container helper is built with Lando itself, so run setup first. You don'
 
 The following install paths are **not yet available** in Alpha:
 
-- **POSIX installer script** at `https://get.lando.dev/install.sh` (referenced in `scripts/install.sh`). Do not pipe a `get.lando.dev` URL into a shell; the host is not serving v4.
-- **PowerShell installer script** at `https://get.lando.dev/install.ps1` (referenced in `scripts/install.ps1`).
-- **Channel manifests** at `https://update.lando.dev/v4/{stable,next,dev}.json`. `lando update` cannot fetch a signed channel manifest, so in-place self-update is not a usable path in Alpha; replace the binary by hand from a new dev prerelease or from source. A permission failure during update still names the path and stops without elevating.
-- **Signed artifacts.** Alpha binaries are unsigned on every platform, including Windows and macOS. GPG and cosign signatures, `SHA512SUMS`, the CycloneDX SBOM, SLSA provenance, and signed installer scripts are not published for Alpha builds; only `SHA256SUMS` is. Follow the checksum steps above instead of the signature verification the guides describe.
-- **`releases/latest`.** There is no `releases/latest` v4 binary. Do not download `https://github.com/lando/core/releases/latest/download/lando-linux-x64`; that is Lando 3, not this product. In CI, pin a specific dev prerelease tag instead of the installer.
+- **Installer hosts.** `https://get.lando.dev` does not serve Lando 4. Do not pipe a `get.lando.dev` URL into a shell. Use the `install.sh` or `install.ps1` attached to a dev prerelease, with the command from that release's notes.
+- **Channel manifests** at `https://update.lando.dev/v4/{stable,next,dev}.json`. The host is not live. `lando update` cannot fetch a signed channel manifest, so in-place self-update is not a usable path in Alpha; install a newer dev prerelease with its installer script, by hand, or from source. A permission failure during update still names the path and stops without elevating.
+- **Signed artifacts.** Alpha binaries and installer scripts are unsigned on every platform, including Windows and macOS. GPG and cosign signatures, Sigstore bundles such as `install.sh.sigstore.json`, `SHA512SUMS`, the CycloneDX SBOM, and SLSA provenance are not published for Alpha builds; only `SHA256SUMS` is. The installer script checks the binary against the SHA-256 it carries, and the by-hand steps above check it against `SHA256SUMS`. Neither is a signature.
+- **`releases/latest`.** There is no stable release, so there is no `releases/latest` v4 binary or installer. Do not download `https://github.com/lando/core/releases/latest/download/lando-linux-x64`; that is Lando 3, not this product. In CI, use a specific dev prerelease tag in the installer URL.
 - **Windows setup** is still being validated in Alpha and may fail. Include `lando doctor` output when it does.
 
 These will be stood up before Beta. For now, use the GitHub prerelease or build from source paths above.
 
 ## Release status
 
-Public Alpha 1 is the current milestone. Earlier internal phases are pre-alpha, and Beta follows Alpha. The `dev` channel ships unsigned `4.0.0-dev.N` artifacts. Signing, installers, and self-update are later milestones, not Alpha delivery claims. The manual signed release pipeline is a separate path.
+Public Alpha 1 is the current milestone. Earlier internal phases are pre-alpha, and Beta follows Alpha. The `dev` channel ships unsigned `4.0.0-dev.N` artifacts and their installer scripts. Signing, signed installers at `get.lando.dev`, and self-update are later milestones, not Alpha delivery claims. The manual signed release pipeline is a separate path.
 
 The rest of the Lando documentation describes Lando as released. Where a documented install, update, signing, or catalog feature is not available in an Alpha build, this page is the record of that gap.
 
@@ -201,7 +214,7 @@ Include these artifacts when available:
 - The command you ran, its full stdout/stderr, and its exit code.
 - `lando doctor` output.
 - Any diagnostic `logsDir` and `cacheDir` paths printed in the failure report.
-- The install path you used: six-target unsigned binary or built from source.
+- The install path you used: the release's installer script, a binary you downloaded by hand, or built from source.
 - Host details: operating system, architecture, Bun version, and provider runtime details when the bug involves setup/start/stop/destroy.
 
 Do not paste secrets or credentials. Lando's own diagnostics redact secret-shaped values plus any secret value Lando resolved during that command, but shell transcripts and logs you copy from other tools or your project can still contain sensitive data.

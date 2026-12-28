@@ -8,17 +8,17 @@ tags: [docs, installer, wsl]
 
 # Install Lando on WSL
 
-WSL runs the Linux binary inside your distro. Install it with the POSIX installer, or download `lando-linux-x64` (or `lando-linux-arm64` on ARM WSL) from a GitHub release. Windows `.exe` assets exist on the same release if you also want a native Windows CLI; that is a separate install.
+WSL runs the Linux binary inside your distro. Install it with a release's POSIX installer script, or download `lando-linux-x64` (or `lando-linux-arm64` on ARM WSL) from a GitHub release. Windows `.exe` assets exist on the same release if you also want a native Windows CLI; that is a separate install.
 
 ## Install with the installer
 
-Work inside the WSL distro shell, not a Windows prompt:
+Work inside the WSL distro shell, not a Windows prompt. Open the release you want on the [Releases page](https://github.com/lando/v4-preview/releases) and copy the install command from its notes. It has this shape, with the release tag in place of `<tag>`:
 
 ```sh
-curl -fsSL https://get.lando.dev/install.sh | sh
+curl -fsSL https://github.com/lando/v4-preview/releases/download/<tag>/install.sh | sh
 ```
 
-The installer verifies the signed checksum, installs `lando` under `~/.local/share/lando/bin`, prints the `shellenv` command that puts it on PATH, and offers to run setup. [Install with the POSIX installer](./posix-installer.mdx) covers channels and install directories. Skip to [Keep the app off /mnt/c](#keep-the-app-off-mntc) when it finishes.
+The installer checks the binary against a SHA-256 the script carries, installs `lando` under `~/.local/share/lando/bin`, prints the `shellenv` command that puts it on PATH, and offers to run setup. [Install with the POSIX installer](./posix-installer.mdx) covers what the script checks, install directories, and the variables that change its behavior. Skip to [Keep the app off /mnt/c](#keep-the-app-off-mntc) when it finishes.
 
 ## Download the Linux binary by hand
 
