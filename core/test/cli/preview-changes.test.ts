@@ -139,8 +139,9 @@ test.each([
         "name: preview-bind\nservices:\n  web:\n    type: node:22\n    volumes: ['/etc/hostname:/h:ro']\n",
     },
   ],
-])("an unapproved project with %s is refused without a prompt or a saved approval", async (_label, files) => {
+])("an unapproved project with %s is refused without a prompt or any change", async (_label, files) => {
   const project = await makeProject(files);
+  const before = await project.state();
   for (const command of ["start", "app:rebuild"]) {
     const refused = await project.run(command, "--dry-run", "--renderer=plain");
     expect(refused.status).toBe(1);
@@ -149,7 +150,7 @@ test.each([
     expect(refused.output).not.toContain("--trust-project");
     expect(refused.prompts).toBe(0);
   }
-  expect(await project.approvals()).toBe(false);
+  expect(await project.state()).toEqual(before);
 });
 
 test("the command an approval error names lets the next preview through", async () => {
