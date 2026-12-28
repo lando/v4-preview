@@ -1,6 +1,48 @@
 import { expect, test } from "bun:test";
 import { convert } from "./lando3-php-extension-fixture.ts";
 
+for (const recipe of ["drupal7", "drupal9", "drupal10"]) {
+  test.each([
+    ["inherited", "", "8.1", ["recipe"], { line: 2, column: 1 }],
+    ["explicit", "config:\n  php: '8.3'\n", "8.3", ["config", "php"], { line: 4, column: 3 }],
+  ] as const)(
+    `reviews ${recipe}'s %s stock PHP without adding extensions`,
+    async (_, config, php, keyPath, start) => {
+      const { extensionNotes, outputs } = await convert(`recipe: ${recipe}\n${config}`);
+      expect(outputs[0]?.fragment).toMatchObject({
+        recipe: { id: "lamp", options: { php } },
+        services: { appserver: { type: "php:{{ recipe.php }}" } },
+      });
+      expect(outputs[0]?.fragment).not.toHaveProperty("services.appserver.extensions");
+      expect(extensionNotes).toEqual([
+        expect.objectContaining({
+          sourceId: "app:.lando.yml",
+          keyPath,
+          span: expect.objectContaining({ start: expect.objectContaining(start) }),
+          compatibility: expect.objectContaining({
+            service: "appserver",
+            phpVersion: php,
+            configured: [],
+            missing: expect.arrayContaining(["soap"]),
+          }),
+        }),
+      ]);
+    },
+  );
+}
+
+test.each([
+  ["image", "image: custom/php:8.3", "custom/php:8.3"],
+  ["build.context", "build: {context: ./php}", "./php"],
+])("does not review stock PHP for a Drupal LAMP app with its own %s", async (field, override, value) => {
+  const { outputs, extensionNotes } = await convert(
+    `recipe: drupal10\nconfig: {php: '8.3'}\nservices: {appserver: {overrides: {${override}}}}\n`,
+  );
+  expect(outputs[0]?.fragment).toHaveProperty(`services.appserver.${field}`, value);
+  expect(outputs[0]?.fragment).not.toHaveProperty("services.appserver.extensions");
+  expect(extensionNotes).toEqual([]);
+});
+
 test("locates a PHP extension review on the legacy alias that selected a stock PHP type", async () => {
   const { outputs, extensionNotes } = await convert("services:\n  web: {type: 'lamp-php:8.3', via: cli}\n");
   expect(outputs[0]?.fragment).toHaveProperty("services.web.type", "php:8.3");
@@ -188,6 +230,18 @@ test("moves an otherwise configured name to uncertain when a variant replaces th
     }),
   ]);
   expect(extensionNotes[0]?.compatibility.appendSelector).toBeUndefined();
+});
+
+test("offers an append path to a recipe app, whose variants add to the list", async () => {
+  const { extensionNotes, outputs } = await convert("recipe: laravel\nconfig: {php: '8.3', cache: redis}\n");
+  expect(outputs[0]?.fragment).toHaveProperty("variants");
+  expect(extensionNotes.map(({ compatibility }) => compatibility)).toEqual([
+    expect.objectContaining({
+      service: "appserver",
+      configured: ["redis"],
+      appendSelector: "services.appserver.extensions[+]",
+    }),
+  ]);
 });
 
 test("does not give a bare append path for a service with a dotted name", async () => {

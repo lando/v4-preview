@@ -28,7 +28,9 @@ export const translateComposerVersion = (
   if (input === null || input === true || input === "") return { value: undefined };
   const requested = typeof input === "number" || typeof input === "string" ? String(input) : undefined;
   // Lando 3 also accepted a floating minor line such as 2.2-latest.
-  const [, major, suffix] = requested?.match(/^(\d+)(\.\d+(?:\.(?:\d+|x))?)?(?:-latest)?$/) ?? [];
+  const [, requestedMajor, suffix] = requested?.match(/^(\d+)(\.\d+(?:\.(?:\d+|x))?)?(?:-latest)?$/) ?? [];
+  const upgrade = requestedMajor === "1" && facts?.majors["1"] === undefined && accepts("2");
+  const major = upgrade ? "2" : requestedMajor;
   const majors = Object.keys(facts?.majors ?? {}).filter(accepts);
   if (facts === undefined || requested === undefined || major === undefined || !majors.includes(major)) {
     const defaultMajor = majors.find((item) => facts?.majors[item] === facts?.defaultVersion);
@@ -50,7 +52,7 @@ export const translateComposerVersion = (
     !pins.includes(requested) &&
     accepts(requested) &&
     facts.exactVersionsFor(undefined).includes(requested);
-  const narrowed = suffix !== undefined && !pins.includes(requested);
+  const narrowed = upgrade || (suffix !== undefined && !pins.includes(requested));
   const value = suffix === undefined || narrowed ? major : requested;
   const keepCurrent =
     target.recipeService !== undefined &&
@@ -61,9 +63,11 @@ export const translateComposerVersion = (
       value: keepCurrent ? undefined : value,
       diagnostic: {
         kind: "needs-review",
-        message: blockedByPhp
-          ? `Composer "${requested}" isn't available for PHP ${target.phpVersion}; conversion selects major "${major}" instead.`
-          : `Composer was pinned to "${requested}"; conversion selects major "${major}" instead.`,
+        message: upgrade
+          ? `Lando 4 doesn't ship Composer "${requested}"; conversion selects major "2" instead.`
+          : blockedByPhp
+            ? `Composer "${requested}" isn't available for PHP ${target.phpVersion}; conversion selects major "${major}" instead.`
+            : `Composer was pinned to "${requested}"; conversion selects major "${major}" instead.`,
         remediation:
           pins.length === 0
             ? "Review the Composer version before starting the app."
@@ -85,6 +89,34 @@ export const translateComposerVersion = (
         : `Review the Composer selection at ${target.key} if you need to change it.`,
     },
   };
+};
+
+/** The Composer to use instead of an exact version that the PHP version can't run. */
+export const incompatibleComposerPin = (
+  pin: unknown,
+  php: string | undefined,
+  facts: ComposerFacts | undefined,
+) => {
+  if (
+    typeof pin !== "string" ||
+    !/^\d+\.\d+\.\d+$/.test(pin) ||
+    php === undefined ||
+    facts === undefined ||
+    facts.exactVersionsFor(php).includes(pin)
+  ) {
+    return undefined;
+  }
+  const [value] = Object.entries(facts.majors).find(([, version]) => version === facts.defaultVersion) ?? [];
+  return value === undefined
+    ? undefined
+    : {
+        value,
+        diagnostic: {
+          kind: "needs-review" as const,
+          message: `PHP ${php} can't run Composer ${pin}, so this changed to Composer ${value}.`,
+          remediation: `If the app needs an exact version, pin one that runs on PHP ${php}.`,
+        },
+      };
 };
 
 export type RecipeComposerRequest = {

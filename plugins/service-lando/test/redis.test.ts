@@ -74,7 +74,7 @@ describe("redis ServiceType", () => {
     });
 
     expect(plan.type).toBe("redis");
-    expect(plan.artifact).toEqual({ kind: "ref", ref: "redis:7" });
+    expect(plan.artifact).toEqual({ kind: "ref", ref: "redis:8" });
     expect(plan.command).toEqual(["redis-server", "--appendonly", "yes"]);
     const volumes = plan.mounts.filter((mount) => mount.type === "volume");
     expect(volumes).toHaveLength(1);

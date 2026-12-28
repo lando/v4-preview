@@ -6,6 +6,7 @@ import { lowerCatalogCommon } from "../src/lower-catalog-common.ts";
 import { lowerPhpOptions } from "../src/lower-php.ts";
 import { type ServiceLoweringContext, mergePatches } from "../src/lowering-contract.ts";
 import { document, documentSet, fakeDecomposers } from "./fixtures/fake-decomposers.ts";
+import { LANDO3_PHP_APACHE } from "./fixtures/lando3-defaults.ts";
 import { makeTestTranslator as makeLando3ConfigTranslator, testPorts } from "./fixtures/test-ports.ts";
 
 const ctx: ServiceLoweringContext = {
@@ -14,7 +15,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "app"],
   fallbackSourceId: "base",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 const diagnostic = (kind: string, ...relative: string[]) => ({
   kind,
@@ -51,9 +51,10 @@ test("uses the default memcached port when none is authored", () => {
 });
 test("keeps authored memcached command when mem also exists", () => {
   // Given / When
-  const result = lowerCatalogCommon({ type: "memcached", mem: 128, command: ["custom"] }, ctx);
-  // Then
-  expect(result.patch).toEqual({ type: "memcached", command: ["custom"] });
+  const service = { type: "memcached", mem: 128, overrides: { command: ["custom"] } };
+  const result = lowerCatalogCommon(service, ctx);
+  // Then: the caller adds the overrides.
+  expect(result.patch).toEqual({ type: "memcached" });
   expect(locations(result)).toEqual([diagnostic("dropped", "mem")]);
   expect(result.diagnostics[0]?.remediation).toContain("add -m 128 to command");
 });
@@ -114,7 +115,6 @@ test.each([true, false, "trigger"])("drops Xdebug request setting %j and maps th
     },
   });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("rewritten", "xdebug", "client_port"),
@@ -137,7 +137,6 @@ test.each(
   // Then
   expect(result.patch).toEqual({ type: "php:8.3", xdebug: true, environment: { XDEBUG_CONFIG: config } });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("dropped", "xdebug", "client_port"),
@@ -152,7 +151,6 @@ test("drops invalid Xdebug values and each ini key without retaining an object",
   // Then
   expect(result.patch).toEqual({ xdebug: true });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("dropped", "xdebug", "client_port"),
@@ -167,7 +165,6 @@ test("does not invent XDEBUG_CONFIG when only start_with_request is authored", (
   // Then
   expect(result.patch).toEqual({ xdebug: true });
   expect(locations(result)).toEqual([
-    diagnostic("needs-review", "type"),
     diagnostic("rewritten", "xdebug"),
     diagnostic("dropped", "xdebug", "start_with_request"),
     diagnostic("dropped", "xdebug", "config"),
@@ -214,8 +211,11 @@ test("translates memory and Xdebug targets into a decodable authoring fragment",
       cache: { type: "memcached", command: ["memcached", "-p", "11211", "-m", "128"] },
       php: {
         type: "php:8.3",
+        ...LANDO3_PHP_APACHE,
         xdebug: true,
-        environment: { XDEBUG_CONFIG: "client_host=host.lando.internal client_port=9005" },
+        environment: {
+          XDEBUG_CONFIG: "client_host=host.lando.internal client_port=9005",
+        },
       },
     },
   });

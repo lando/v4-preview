@@ -42,14 +42,14 @@ export const matrixFixtures: readonly MatrixFixture[] = [
   { contract: "elasticsearch", service: { type: "elasticsearch:8" } },
   {
     contract: "go",
-    service: { type: "go:1.23", appMount: "/app", command: ["go", "run", "/app/matrix.go"] },
+    service: { type: "go:1.27", appMount: "/app", command: ["go", "run", "/app/matrix.go"] },
     files: {
       "matrix.go": `package main
 import ("log"; "net/http"; "os")
 func main() { log.Fatal(http.ListenAndServe("0.0.0.0:" + os.Getenv("PORT"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))) }
 `,
     },
-  }, // golang:1.23
+  }, // golang:1.27
   { contract: "localstack", service: { type: "localstack" } }, // localstack/localstack:4.14.0
   { contract: "mailhog", service: { type: "mailhog" } }, // mailhog/mailhog:v1.0.1
   { contract: "mailpit", service: { type: "mailpit" } }, // axllent/mailpit:v1.30.1

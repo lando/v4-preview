@@ -1,9 +1,10 @@
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { appConfigLint } from "@lando/engine/operations/app-config-lint";
 import { layerWith as pluginRegistryLayer } from "@lando/engine/plugins/registry";
 import { mountCandidateFiles, mountedEntry } from "@lando/landofile/candidate-root";
 import { LANDOFILE_NAME } from "@lando/landofile/discovery";
 import { classify } from "@lando/landofile/include-source";
+import { containsExpressionOpener } from "@lando/sdk/expressions";
 import {
   decodeLandofileAuthoringLayer,
   emitLandofileYamlEither,
@@ -20,7 +21,47 @@ import { Effect, Result, Schema } from "effect";
 import { publicKey, valueAt } from "./report-lando3-apps-privacy.ts";
 import "../core/src/runtime/bundled-plugins.ts";
 
-function missingCandidateFile(issue: ConfigLintViolation, candidate: { root: string; effective: unknown }) {
+function missingCandidateFile(
+  issue: ConfigLintViolation,
+  candidate: { readonly root: string; readonly effective: unknown },
+) {
+  const { path, rule } = issue;
+  const [section, field, serviceField] = path;
+  // Only literal paths can prove absence in the mount; lint may have materialized an expression.
+  const absent = (source: unknown) =>
+    typeof source === "string" &&
+    !containsExpressionOpener(source) &&
+    mountedEntry(resolve(candidate.root, source))?.kind === "missing";
+
+  if (
+    rule === "landofile.validation" &&
+    section === "services" &&
+    serviceField === "configFiles" &&
+    path.length === 4
+  ) {
+    const source = valueAt(candidate.effective, path);
+    return (
+      typeof source === "string" &&
+      source !== "" &&
+      !isAbsolute(source) &&
+      !source.startsWith("~") &&
+      absent(source)
+    );
+  }
+  if (rule === "env-file.read") {
+    const index = path.at(-1);
+    if (
+      typeof index !== "number" ||
+      !(
+        (section === "serviceDefaults" && field === "env_file" && path.length === 3) ||
+        (section === "services" && serviceField === "env_file" && path.length === 4)
+      )
+    )
+      return false;
+    const files = valueAt(candidate.effective, path.slice(0, -1));
+    return absent(typeof files === "string" && index === 0 ? files : valueAt(files, [index]));
+  }
+
   // Node inference has no structured omission reason in the lint result.
   if (
     issue.rule === "landofile.service" &&
@@ -41,7 +82,9 @@ function missingCandidateFile(issue: ConfigLintViolation, candidate: { root: str
   return issue.reason === "LandofileParseError" && issue.message.startsWith("Landofile load could not read ");
 }
 
-export async function lintConverted(outputs: readonly ConfigTranslateOutput[]) {
+export async function lintConverted(
+  outputs: readonly Pick<ConfigTranslateOutput, "targetLayer" | "fragment">[],
+) {
   const run = Effect.scoped(
     Effect.gen(function* () {
       // Candidate lint accepts one canonical document. Replay the native

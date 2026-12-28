@@ -85,6 +85,13 @@ const lowerScanner = (
   } else if (value.okCodes !== undefined) {
     drop(["okCodes"], "Scanner okCodes must be a list of HTTP status codes.", "Use codes from 100 to 599.");
   }
+  if (value.delay !== undefined) {
+    drop(
+      ["delay"],
+      "Lando 3 waited this long between tries. Lando 4 sets the wait itself.",
+      "Raise scanner.retries if the service needs longer to come up.",
+    );
+  }
   const retry = nonNegativeInt(value.retry);
   const retries = retry === undefined ? undefined : Math.min(retry, MAX_RETRIES);
   if (retries !== undefined) scanner.retries = retries;
@@ -180,7 +187,8 @@ export const lowerScannerAndHome = (
 ): LoweringPatch => {
   const cursor = serviceCursor(service, ctx);
   cursor.take(["scanner"]);
-  for (const key of ["path", "okCodes", "retry", "timeout", "maxRedirects"]) cursor.mapTo(["scanner", key]);
+  for (const key of ["path", "okCodes", "delay", "retry", "timeout", "maxRedirects"])
+    cursor.mapTo(["scanner", key]);
   cursor.take(["home"]);
   cursor.mapTo(["home", "path"]);
   const diagnostics: ConfigTranslateDiagnostic[] = [];
@@ -207,7 +215,12 @@ export const withHomeIntent = (
 ): LoweringPatch => {
   const patch = lowered.patch;
   if (lowered.blocked === true || Object.hasOwn(patch, "home")) return lowered;
-  if (isInheritedServiceOverlay(service, ctx) && service.home === undefined) return lowered;
+  if (
+    isInheritedServiceOverlay(service, ctx) &&
+    ctx.inheritedFromRecipe !== true &&
+    service.home === undefined
+  )
+    return lowered;
   if (service.home !== undefined && service.home !== true) return lowered;
   if (service.api !== 4 && service.type === "compose") return lowered;
   if (service.api === 4 && service.type === "l337") return lowered;

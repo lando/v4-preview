@@ -239,7 +239,7 @@ Bee doesn't know the site's public URL on its own. Give it to Backdrop once. In 
 services:
   appserver:
     environment:
-      BACKDROP_SETTINGS: '{"databases":{"default":{"default":{"driver":"mysql","database":"{{ services.database.creds.database }}","username":"lando","password":"lando","host":"database","port":3306}}},"base_url":"{{ services.appserver.url }}"}'
+      BACKDROP_SETTINGS: '{"databases":{"default":{"default":{"driver":"mysql","database":"{{ services.database.creds.database }}","username":"{{ services.database.creds.user }}","password":"{{ services.database.creds.password }}","host":"database","port":3306}}},"base_url":"{{ services.appserver.url }}"}'
 ```
 
 Only the `,"base_url":"{{ services.appserver.url }}"` part before the last brace is new. `{{ services.appserver.url }}` is the URL the router publishes for `appserver`, the same one `lando info` prints, port included when the router isn't on 443. Backdrop takes top-level `BACKDROP_SETTINGS` fields as `settings.php` variables, so this sets `$base_url` for the site and for Bee. Apply it and ask for a link:

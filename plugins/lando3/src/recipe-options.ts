@@ -13,6 +13,7 @@ import {
 } from "./composer-version.ts";
 import type { Lando3TranslatorPorts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { type LegacyPrefixView, authoredAppserver } from "./effective-views.ts";
+import { type AppRecipe, LAMP_DRUPALS } from "./lando3-defaults.ts";
 import { mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import type { V4Wire } from "./lowering-contract.ts";
 import { spanOf } from "./service-diagnostics.ts";
@@ -36,17 +37,16 @@ const HOSTER_RECIPE_IDS: ReadonlySet<string> = new Set([
   "lagoon",
   "acquia",
 ]);
-const LEGACY_RECIPE_ALIASES: ReadonlyMap<
-  string,
-  { readonly recipeId: string; readonly pinned: Readonly<Record<string, RecipeOptionValue>> }
-> = new Map([["drupal11", { recipeId: "drupal", pinned: { drupal: "11" } }]]);
+interface RecipeAlias extends AppRecipe {
+  readonly pinned: Readonly<Record<string, RecipeOptionValue>>;
+}
+const LEGACY_RECIPE_ALIASES: ReadonlyMap<string, RecipeAlias> = new Map<string, RecipeAlias>([
+  ["drupal11", { recipeId: "drupal", lando3Id: "drupal", pinned: { drupal: "11" } }],
+  ...[...LAMP_DRUPALS].map((lando3Id) => [lando3Id, { recipeId: "lamp", lando3Id, pinned: {} }] as const),
+]);
 
 type RecipeClassification =
-  | {
-      readonly _tag: "supported";
-      readonly recipeId: string;
-      readonly pinned: Readonly<Record<string, RecipeOptionValue>>;
-    }
+  | ({ readonly _tag: "supported" } & RecipeAlias)
   | {
       readonly _tag: "unsupported";
       readonly legacyId: string;
@@ -75,10 +75,16 @@ export const classifyRecipe = (recipe: MergedLegacyValue | undefined): RecipeCla
   if (HOSTER_RECIPE_IDS.has(legacyId)) return { _tag: "unsupported", legacyId, reason: "hoster" };
   const alias = LEGACY_RECIPE_ALIASES.get(legacyId);
   if (alias !== undefined) return { _tag: "supported", ...alias };
-  if (/^drupal[0-9]+$/.test(legacyId)) return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
+  if (legacyId === "drupal6") return { _tag: "unsupported", legacyId, reason: "no-v4-version" };
   return LEGACY_RECIPE_IDS.has(legacyId)
-    ? { _tag: "supported", recipeId: legacyId, pinned: {} }
+    ? { _tag: "supported", recipeId: legacyId, lando3Id: legacyId, pinned: {} }
     : { _tag: "unsupported", legacyId, reason: "unknown" };
+};
+
+/** The Lando 3 recipe these files end up with, if one of them names it. */
+export const namedRecipe = (folded: readonly LegacyPrefixView[]): string | undefined => {
+  const named = classifyRecipe(folded.at(-1)?.recipe);
+  return named?._tag === "supported" ? named.lando3Id : undefined;
 };
 
 interface MappedConfigEntry {
@@ -87,7 +93,6 @@ interface MappedConfigEntry {
 }
 interface MappedOptions {
   readonly options: Readonly<Record<string, RecipeOptionValue>>;
-  readonly dropped: ReadonlyArray<MappedConfigEntry>;
   readonly invalid: ReadonlyArray<
     MappedConfigEntry & { readonly option: string; readonly spec: RecipeOptionType }
   >;
@@ -97,6 +102,23 @@ interface MappedOptions {
   readonly optionOccurrences: ReadonlyMap<string, LegacyOccurrence>;
   readonly diagnostics: readonly ConfigTranslateDiagnostic[];
 }
+
+/** The Lando 3 `config` key that sets a Lando 4 recipe option. */
+export const legacyConfigKey = (recipeId: string, option: string): string =>
+  recipeId === "drupal" && option === "webserver" ? "via" : option;
+
+/** The Lando 4 recipe option a Lando 3 `config` key sets, if the recipe has one. */
+export const configOption = (
+  recipeId: string,
+  legacyKey: string,
+  options: Readonly<Record<string, unknown>>,
+): string | undefined => {
+  // Lando 3's `composer` listed global packages; `composer_version` chose the release.
+  if (legacyKey === "composer") return undefined;
+  if (legacyKey === "composer_version" && Object.hasOwn(options, "php")) return "composer";
+  const option = legacyKey === legacyConfigKey(recipeId, "webserver") ? "webserver" : legacyKey;
+  return Object.hasOwn(options, option) ? option : undefined;
+};
 
 /** Historic provenance can contain answers the shipped recipe no longer accepts. */
 export const replayableOptions = (
@@ -148,7 +170,6 @@ export const mapConfigOptions = (
   const { recipeId, pinned } = recipe;
   const { optionTypes, defaults } = metadata;
   const options = { ...defaults, ...pinned, ...baseOptions };
-  const dropped: MappedConfigEntry[] = [];
   const invalid: Array<MappedOptions["invalid"][number]> = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const optionOccurrences = new Map<string, LegacyOccurrence>();
@@ -164,39 +185,35 @@ export const mapConfigOptions = (
         if (occurrence !== undefined) legacyComposer = { value: mergedToPlain(value), occurrence };
         continue;
       }
-      // Lando 3 Laravel and Symfony took "redis" or "redis:<version>" here, and "none" by default.
-      const cache =
-        LEGACY_CACHE_RECIPES.has(recipeId) && legacyKey === "cache" ? String(mergedToPlain(value)) : "";
-      if (/redis|^(?:none|false)$/u.test(cache)) {
-        options.redis = cache.includes("redis");
+      // Lando 3 Laravel and Symfony took "redis", "memcached", or either with a version, and "none" by default.
+      if (legacyKey === "cache" && LEGACY_CACHE_RECIPES.has(recipeId)) {
+        options.redis = String(mergedToPlain(value)).includes("redis");
         const occurrence = occurrences.at(-1);
-        if (occurrence === undefined) continue;
-        optionOccurrences.set("redis", occurrence);
-        if (cache.includes(":")) {
-          diagnostics.push({
-            sourceId: occurrence.sourceId,
-            keyPath: occurrence.keyPath,
-            ...spanOf(occurrence),
-            kind: "dropped",
-            message: `The redis option adds Lando's default Redis version, not ${cache}.`,
-            remediation: "If your app needs another version, set services.cache.type.",
-          });
-        }
+        if (occurrence !== undefined) optionOccurrences.set("redis", occurrence);
         continue;
       }
-      const option = recipeId === "drupal" && legacyKey === "via" ? "webserver" : legacyKey;
-      const spec = Object.hasOwn(optionTypes, option) ? optionTypes[option] : undefined;
-      if (spec === undefined) {
-        dropped.push({ legacyKey, occurrences });
-        continue;
-      }
-      const accepted = coerceOption(mergedToPlain(value), spec);
+      const option = configOption(recipeId, legacyKey, optionTypes);
+      const spec = option === undefined ? undefined : optionTypes[option];
+      if (option === undefined || spec === undefined) continue;
+      const authored = mergedToPlain(value);
+      const server =
+        option === "webserver" && typeof authored === "string" ? authored.split(":")[0] : undefined;
+      const accepted = coerceOption(authored, spec) ?? coerceOption(server, spec);
+      const winner = occurrences.at(-1);
+      if (accepted !== undefined && accepted === server && accepted !== authored && winner !== undefined)
+        diagnostics.push({
+          sourceId: winner.sourceId,
+          keyPath: winner.keyPath,
+          ...spanOf(winner),
+          kind: "needs-review",
+          message: `Lando 4 picks the ${server} version itself, so ${authored} became ${server}.`,
+          remediation: `Check the app on that version. recipe.options.${option} takes no version.`,
+        });
       if (accepted === undefined) {
         invalid.push({ legacyKey, occurrences, option, spec });
       } else {
         options[option] = accepted;
-        const occurrence = occurrences.at(-1);
-        if (occurrence !== undefined) optionOccurrences.set(option, occurrence);
+        if (winner !== undefined) optionOccurrences.set(option, winner);
       }
     }
   }
@@ -241,11 +258,10 @@ export const mapConfigOptions = (
   const occurrence =
     serviceVersion !== undefined
       ? occurrencesAt(view.merged, ["services", "appserver", "composer_version"]).at(-1)
-      : (legacyComposer?.occurrence ?? occurrencesAt(config, ["composer"]).at(-1));
+      : legacyComposer?.occurrence;
   if (occurrence !== undefined) optionOccurrences.set("composer", occurrence);
   return {
     options,
-    dropped,
     invalid,
     blocked: config?.kind === "tagged",
     composer,

@@ -24,7 +24,8 @@ import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addConfigFileMount } from "./_volume-helpers.ts";
 import { mongodbProbes } from "./mongodb-probes.ts";
 
-const DEFAULT_IMAGE = "mongo:7";
+export const MONGODB_DEFAULT_VERSION = "7";
+const DEFAULT_IMAGE = `mongo:${MONGODB_DEFAULT_VERSION}`;
 const VERSIONS = ["7"] as const;
 const ARTIFACTS = { "7": DEFAULT_IMAGE } as const;
 export const MONGODB_LISTENER = {

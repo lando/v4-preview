@@ -20,8 +20,8 @@ export interface PhpBuildCheck {
   /** Shell run before the step, for the layers it normally follows. */
   readonly before?: string;
   readonly step: ServiceBuildStepIntent;
-  /** PHP source that exits non-zero, saying why, unless the built PHP is right. */
-  readonly verify: string;
+  /** Verification exits non-zero, saying why, unless the build is right. */
+  readonly verify: string | { readonly shell: string };
 }
 
 const stepShell = ({ command }: ServiceBuildStepIntent): string => {
@@ -37,13 +37,15 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
   const directory = await mkdtemp(join(tmpdir(), "lando-php-build-check-"));
   try {
     await mkdir(join(directory, "files"));
-    await Bun.write(join(directory, "verify.php"), `<?php\n${check.verify}\n`);
+    const verify = check.verify;
+    if (typeof verify === "string") await Bun.write(join(directory, "verify.php"), `<?php\n${verify}\n`);
     const copies: string[] = [];
     for (const [index, acquisition] of (check.step.acquisitions ?? []).entries()) {
       if (acquisition.kind !== "file") throw new TypeError(`Unsupported acquisition ${acquisition.kind}.`);
       await verifyPin(download, check.subject, acquisition);
       await Bun.write(join(directory, "files", String(index)), (await download(acquisition.url)).bytes);
       copies.push(`cp ${MOUNT}/files/${index} ${quoteShellPath(acquisition.path)}`);
+      if (acquisition.executable) copies.push(`chmod 0755 ${quoteShellPath(acquisition.path)}`);
     }
     await Bun.write(
       join(directory, "run.sh"),
@@ -53,7 +55,7 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
         ...(check.before === undefined ? [] : [`( ${check.before} )`]),
         // The step runs in its own shell, as an image build runs it.
         `sh -c ${quoteShellPath(stepShell(check.step))}`,
-        `php ${MOUNT}/verify.php`,
+        typeof verify === "string" ? `php ${MOUNT}/verify.php` : verify.shell,
         "",
       ].join("\n"),
     );
@@ -69,7 +71,11 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
     ]);
     const seconds = Math.round((Date.now() - started) / 1000);
     if (exitCode === 0) {
-      process.stdout.write(`${check.image}: ${check.subject} built and loaded in ${seconds}s.\n`);
+      process.stdout.write(`${check.image}: ${check.subject} build check passed in ${seconds}s.\n`);
+      if (typeof verify !== "string") {
+        process.stdout.write(stdout);
+        process.stderr.write(stderr);
+      }
       return true;
     }
     process.stderr.write(

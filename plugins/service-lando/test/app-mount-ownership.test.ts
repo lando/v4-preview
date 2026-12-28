@@ -24,7 +24,7 @@ const families = [
   "node:22",
   "python:3.12",
   "ruby:3.3",
-  "go:1.23",
+  "go:1.27",
   "lando",
   "dotnet:8.0",
   "tomcat",

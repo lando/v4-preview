@@ -1,3 +1,4 @@
+import { sameImageReference } from "@lando/sdk/schema";
 import type { ServiceFeatureContext, ServiceFeatureDefinition } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { serviceFeatureApply, serviceFeatureValidateEffective } from "./_feature-helpers.ts";
@@ -10,6 +11,7 @@ import {
   servicePortEndpoints,
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields, applyRuntimeProcess } from "./_process-helpers.ts";
+import { addProjectCommandPath } from "./_volume-helpers.ts";
 import { NodePackageManagerConfig, isProvisionedPackageManager } from "./node-package-manager.ts";
 import { packageManagerBuildStep } from "./node-package-manager-install.ts";
 import { NODE_ARTIFACTS, SUPPORTED_NODE_VERSIONS } from "./node-versions.ts";
@@ -61,7 +63,12 @@ const applyNodeFeature = (ctx: ServiceFeatureContext): void => {
   const { version, packageManager, globals } = ctx.config as NodeFeatureConfig;
   const port = nodePlannedPort(service);
 
-  ctx.setArtifact({ kind: "ref", ref: service.image ?? artifactFor(version) });
+  const artifact = artifactFor(version);
+  const stock =
+    (service.build === undefined || !("context" in service.build)) &&
+    (service.image === undefined || sameImageReference(service.image, artifact));
+  ctx.setArtifact({ kind: "ref", ref: service.image ?? artifact });
+  if (stock) addProjectCommandPath(ctx, ["node_modules/.bin"]);
   const keepAlive = applyRuntimeProcess(ctx, DEFAULT_COMMAND);
   ctx.addEnv("PORT", String(port));
   ctx.defaultEnvFromPrimaryRouteHostname(VITE_ALLOWED_HOSTS_ENV);

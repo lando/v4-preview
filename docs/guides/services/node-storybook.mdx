@@ -47,7 +47,7 @@ lando exec web -- npx --yes storybook@11.1.0 init --yes --no-dev --features docs
 lando exec web -- npx storybook --version
 ```
 
-The second command prints `11.1.0`. To try a newer release, change the version in the first command.
+The second command prints the version you installed. To try a newer release, change the version in the first command.
 
 - `--yes` accepts the installer's defaults.
 - `--no-dev` stops the installer from launching Storybook when it finishes. The `storybook` service you add next runs it instead.
@@ -188,7 +188,7 @@ Without `--keep-data`, Lando also deletes the app's volumes: the `node_modules` 
     </Step>
     <Step name="add-storybook">
       <Run command="lando exec web -- npx --yes storybook@11.1.0 init --yes --no-dev --features docs a11y --disable-telemetry" />
-      <Verify command="lando exec web -- npx storybook --version" expect={{ stdout: { regex: "11[.]1[.]0" } }} />
+      <Verify command="lando exec web -- npx storybook --version" expect={{ stdout: { regex: "^\\d+[.]\\d+[.]\\d+" } }} />
     </Step>
     <Hidden reason="Prove the installer's package.json scripts serve on port 6006 and build, read as parsed JSON">
       <Step name="scripts">

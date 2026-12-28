@@ -1,9 +1,7 @@
 import { basename, relative } from "node:path";
 import { LANDOFILE_LAYER_POSITIONS, presentLandofileLayers } from "@lando/landofile/layers";
-import { parseLandofile } from "@lando/landofile/parser";
-import { mapFailures } from "@lando/sdk/command-result";
-import { ConfigTranslateError, type LandofileFormConflictError } from "@lando/sdk/errors";
-import { decodeLandofileAuthoringLayer, mergeLandofiles } from "@lando/sdk/landofile";
+import type { LandofileFormConflictError } from "@lando/sdk/errors";
+import { readLandofileFragment } from "@lando/sdk/landofile";
 import type {
   ConfigTranslateDocument,
   ConfigTranslateLayerFragment,
@@ -85,67 +83,58 @@ export const buildDocumentSetShape = (args: {
   };
 };
 
-interface LowerV4LayerFragmentsOptions {
-  readonly appRoot: string;
-  readonly selectedSourceIds: ReadonlyArray<string>;
-  readonly documents: ReadonlyArray<ConfigTranslateDocument>;
+/** A root layer file that conversion can't read as Lando 4, so it can't check others against it. */
+export interface UnreadableLayer {
+  readonly layer: LandofileLayer;
+  readonly file: string;
+  readonly cause: unknown;
 }
 
-export const lowerV4LayerFragments: (
-  args: LowerV4LayerFragmentsOptions,
-) => Effect.Effect<
-  ReadonlyArray<ConfigTranslateLayerFragment>,
-  ConfigTranslateError | LandofileFormConflictError
-> = Effect.fnUntraced(function* (
-  args: LowerV4LayerFragmentsOptions,
-): Effect.fn.Return<
-  ReadonlyArray<ConfigTranslateLayerFragment>,
-  ConfigTranslateError | LandofileFormConflictError
-> {
-  if (args.selectedSourceIds.length === 0) return [];
-  const highest = Math.max(...args.selectedSourceIds.map((id) => layerOrder(layerForSourcePath(id))));
-  const present = yield* presentLandofileLayers(args.appRoot);
-  const lower = present
-    .filter(
-      ({ order, filePath }) =>
-        order < highest &&
-        !args.selectedSourceIds.includes(relative(args.appRoot, filePath).replaceAll("\\", "/")),
-    )
-    .toSorted((left, right) => left.order - right.order);
-  let prefix: Readonly<Record<string, unknown>> = {};
-  return yield* Effect.forEach(lower, ({ layer, filePath }) => {
-    const relativePath = relative(args.appRoot, filePath).replaceAll("\\", "/");
-    const invalidFragment = (cause: unknown) =>
-      new ConfigTranslateError({
-        message: `${relativePath} is not a v4 Landofile fragment, so it cannot supply single-layer validation context.`,
-        remediation: `Convert ${relativePath} first with --file ${relativePath}, or run a full conversion without --file.`,
-        cause,
-      });
-    if (filePath.endsWith(".ts")) return Effect.fail(invalidFragment("TypeScript Landofiles are opaque."));
-    const document = args.documents.find((item) => String(item.path ?? item.sourceId) === relativePath);
-    if (document === undefined)
-      return Effect.fail(
-        new ConfigTranslateError({
-          message: `${relativePath} has no bounded translation snapshot, so it cannot supply single-layer validation context.`,
-          remediation: `Convert ${relativePath} first with --file ${relativePath}, or run a full conversion without --file.`,
-        }),
-      );
-    const content = new TextDecoder().decode(document.bytes);
-    return parseLandofile({ file: filePath, content, cwd: args.appRoot }).pipe(
-      Effect.flatMap((value) => decodeLandofileAuthoringLayer(filePath, value, prefix)),
-      Effect.tap((value) =>
-        Effect.sync(() => {
-          prefix = mergeLandofiles([prefix, value]);
-        }),
-      ),
-      Effect.flatMap((value) =>
-        Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(value, { onExcessProperty: "error" }),
-      ),
-      Effect.flatMap((value) =>
-        Schema.encodeEffect(LandofileAuthoringFragment)(value, { onExcessProperty: "error" }),
-      ),
-      mapFailures(invalidFragment),
-      Effect.map((fragment): ConfigTranslateLayerFragment => ({ layerId: layer, fragment })),
-    );
-  });
+/**
+ * Every root layer file that is valid Lando 4 by itself, in layer order. A translator builds on the ones it
+ * does not replace, and the converted app has to load with them.
+ */
+export const readLando4Layers: (args: {
+  readonly appRoot: string;
+  readonly documents: ReadonlyArray<ConfigTranslateDocument>;
+}) => Effect.Effect<
+  {
+    readonly fragments: ReadonlyArray<ConfigTranslateLayerFragment>;
+    readonly unreadable: ReadonlyArray<UnreadableLayer>;
+  },
+  LandofileFormConflictError
+> = Effect.fnUntraced(function* ({ appRoot, documents }) {
+  const present = yield* presentLandofileLayers(appRoot);
+  const fragments: ConfigTranslateLayerFragment[] = [];
+  const unreadable: UnreadableLayer[] = [];
+  for (const { layer, filePath } of present.toSorted((left, right) => left.order - right.order)) {
+    const file = relative(appRoot, filePath).replaceAll("\\", "/");
+    const document = documents.find((item) => String(item.path ?? item.sourceId) === file);
+    const read: Effect.Effect<ConfigTranslateLayerFragment["fragment"], unknown> =
+      document === undefined
+        ? Effect.fail("It is a TypeScript Landofile.")
+        : readLandofileFragment({
+            file: filePath,
+            content: new TextDecoder().decode(document.bytes),
+            cwd: appRoot,
+          }).pipe(
+            Effect.flatMap((value) =>
+              Schema.decodeUnknownEffect(LandofileAuthoringFragmentNative)(value, {
+                onExcessProperty: "error",
+              }),
+            ),
+            Effect.flatMap((value) =>
+              Schema.encodeEffect(LandofileAuthoringFragment)(value, { onExcessProperty: "error" }),
+            ),
+          );
+    yield* Effect.match(read, {
+      onSuccess: (fragment) => {
+        fragments.push({ layerId: layer, fragment });
+      },
+      onFailure: (cause) => {
+        unreadable.push({ layer, file, cause });
+      },
+    });
+  }
+  return { fragments, unreadable };
 });

@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { lstat, readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import { illegalTransitionMessage, planTransition } from "@lando/sdk/transitions";
 import { writeFileAtomic } from "@lando/state-store/atomic";
 import { Effect, Predicate, Result, Schema } from "effect";
@@ -97,6 +99,33 @@ export const inspectInstalledPluginRegistry = async (
 
 const defaultIo = { writeFileAtomic };
 
+export const PLUGIN_REMOVAL_PREFIX = ".removing-";
+const REMOVAL_UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/u;
+
+const sweepRetiredPluginDirectories = async (pluginsRoot: string): Promise<void> => {
+  const entries = await readdir(pluginsRoot).catch((cause: unknown) => {
+    process.emitWarning(
+      `plugin registry: could not inspect ${pluginsRoot} for cleanup: ${causeMessage(cause)}`,
+    );
+    return [];
+  });
+  for (const entry of entries) {
+    if (
+      !entry.startsWith(PLUGIN_REMOVAL_PREFIX) ||
+      !REMOVAL_UUID.test(entry.slice(PLUGIN_REMOVAL_PREFIX.length))
+    )
+      continue;
+    const path = join(pluginsRoot, entry);
+    try {
+      const stats = await lstat(path);
+      if (stats.isDirectory() && !stats.isSymbolicLink()) await rm(path, { recursive: true, force: true });
+    } catch (cause) {
+      if (!isErrnoCode(cause, "ENOENT"))
+        process.emitWarning(`plugin registry: could not clean up ${path}: ${causeMessage(cause)}`);
+    }
+  }
+};
+
 export const mutateInstalledPluginRegistry = <A, E, R>(
   input: {
     readonly pluginsRoot: string;
@@ -112,6 +141,9 @@ export const mutateInstalledPluginRegistry = <A, E, R>(
     input.pluginsRoot,
     `plugin:${input.mutation.operation}`,
     Effect.gen(function* () {
+      yield* Effect.promise(() => sweepRetiredPluginDirectories(input.pluginsRoot)).pipe(
+        Effect.uninterruptible,
+      );
       const path = installedPluginRegistryPath(input.pluginsRoot);
       const registry = yield* Effect.promise(() => readRawInstalledPluginRegistry(input.pluginsRoot));
       const snapshot = yield* Effect.promise(async () =>
