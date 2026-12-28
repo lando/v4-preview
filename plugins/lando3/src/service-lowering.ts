@@ -726,6 +726,20 @@ export const lowerServiceViews = (
           });
           services.set(name, mergeService(mergeService(moved.frontend, services.get(name) ?? {}), generated));
           underTasks(moved.tasks);
+          if (
+            moved.frontend.uploadDirs === undefined &&
+            [...facts].some(
+              ([layer, { services }]) =>
+                landofileLayerRank(layer) < landofileLayerRank(view.targetLayer) &&
+                services.get(serviceName)?.uploadDirs !== undefined,
+            )
+          )
+            report(
+              "needs-review",
+              ["services", legacyName, "via"],
+              `The earlier upload directories of ${serviceName} were cleared before nginx was added. They were not moved to services.${name}.uploadDirs.`,
+              `If nginx should serve those directories, set services.${name}.uploadDirs.`,
+            );
         }
       }
     }
