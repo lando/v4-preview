@@ -215,6 +215,9 @@ export const executeUninstall = async (
   );
   const binaryStep = steps.find((step) => step.id === "installed-binary");
   const recordStep = steps.find((step) => step.id === "install-record");
+  const lastStep = steps.at(-1);
+  const finalConfigStep = mode === "purge" && lastStep?.id === "user-conf-root" ? lastStep : undefined;
+  let pendingConfig = finalConfigStep?.status === "owned" ? literalHole(finalConfigStep.target) : undefined;
   const pendingInstallHoles =
     recordStep?.status !== "owned"
       ? []
@@ -243,6 +246,7 @@ export const executeUninstall = async (
   const holesFor = (holes: readonly ResolvedProtectedPath[]): readonly ResolvedProtectedPath[] => [
     ...holes,
     ...(keptStorage === undefined ? [] : [keptStorage]),
+    ...(pendingConfig === undefined ? [] : [pendingConfig]),
     ...retirementHoles,
   ];
   const removeTree = async (target: string): Promise<readonly string[]> => {
@@ -630,7 +634,7 @@ export const executeUninstall = async (
 
   for (const step of steps) {
     execution.signal.throwIfAborted();
-    if (step === binaryStep || step === recordStep) continue;
+    if (step === binaryStep || step === recordStep || step === finalConfigStep) continue;
     const nonFile = await runNonFileStep(step);
     if (nonFile === "break") break;
     if (nonFile === undefined && (await runRemovalStep(step)) === "break") break;
@@ -704,6 +708,26 @@ export const executeUninstall = async (
       }
     }
     execution.lock?.retireDataRoot(purgedThrough);
+  }
+
+  if (finalConfigStep !== undefined) {
+    if (
+      finalConfigStep.status === "owned" &&
+      executed.some(
+        ({ id, outcome }) =>
+          outcome === "failed" ||
+          (outcome === "manual" && (id === "installed-binary" || id === "install-record")),
+      )
+    ) {
+      executed.push({
+        ...finalConfigStep,
+        outcome: "manual",
+        detail: "Keep the configuration so rerunning the same uninstall command selects the same data root.",
+      });
+    } else {
+      pendingConfig = undefined;
+      await runRemovalStep(finalConfigStep);
+    }
   }
 
   const failed = executed.some((step) => step.outcome === "failed");

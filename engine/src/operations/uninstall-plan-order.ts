@@ -1,13 +1,15 @@
 import { join } from "node:path";
-import type { LandoPaths, normalizeHostPlatform } from "@lando/paths";
+import { type LandoPaths, isPathWithin, type normalizeHostPlatform } from "@lando/paths";
 import { Result } from "effect";
 import { inspectOwnedExecutable } from "../install/owned-executable";
 import type { ManagedProviderMachineClassification } from "../runtime/managed-provider-machine";
-import type { UninstallPlanStep } from "./uninstall";
+import type { UninstallMode, UninstallPlanStep } from "./uninstall";
+import { canonicalRoot } from "./uninstall-input";
 import { linkedPathStatus, managedProviderMachineStep, pathStatus } from "./uninstall-plan-steps";
 
 export const builtInUninstallSteps = (input: {
   readonly paths: LandoPaths;
+  readonly mode: UninstallMode | undefined;
   readonly platform: ReturnType<typeof normalizeHostPlatform>;
   readonly exists: (path: string) => boolean;
   readonly machineClassification: ManagedProviderMachineClassification;
@@ -20,6 +22,7 @@ export const builtInUninstallSteps = (input: {
 }): UninstallPlanStep[] => {
   const {
     paths,
+    mode,
     platform,
     exists,
     machineClassification,
@@ -37,6 +40,18 @@ export const builtInUninstallSteps = (input: {
   const mutagenBinary = join(paths.binDir, paths.platform === "win32" ? "mutagen.exe" : "mutagen");
   const mutagenAgents = join(paths.binDir, "mutagen-agents");
   const globalAppState = paths.globalAppRoot;
+  const configStep = removalStep({
+    id: "user-conf-root",
+    label: "user config root",
+    target: userConfRoot,
+    destructive: true,
+    status: pathStatus(userConfRoot, exists),
+    detail: "Remove Lando user config directory.",
+  });
+  const configRoot = canonicalRoot(userConfRoot);
+  const dataRoot = canonicalRoot(userDataRoot);
+  const configLast =
+    mode === "purge" && !isPathWithin(configRoot, dataRoot) && !isPathWithin(dataRoot, configRoot);
   return [
     runningAppsStep,
     managedProviderMachineStep(machineClassification),
@@ -123,14 +138,7 @@ export const builtInUninstallSteps = (input: {
         }
       : shellStep,
     gitStep,
-    removalStep({
-      id: "user-conf-root",
-      label: "user config root",
-      target: userConfRoot,
-      destructive: true,
-      status: pathStatus(userConfRoot, exists),
-      detail: "Remove Lando user config directory.",
-    }),
+    ...(configLast ? [] : [configStep]),
     removalStep({
       id: "user-data-root",
       label: "user data root",
@@ -160,8 +168,8 @@ export const builtInUninstallSteps = (input: {
           onSuccess: () => "owned" as const,
         },
       ),
-      detail:
-        "Remove the install record last, only after executable and shell cleanup completed or were skipped.",
+      detail: "Remove the install record after executable cleanup.",
     },
+    ...(configLast ? [configStep] : []),
   ];
 };

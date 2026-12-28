@@ -139,7 +139,7 @@ describe("record-backed uninstall", () => {
             expect(result.failed).toBe(false);
             if (scenario === "foreign-basename" || scenario === "digest-mismatch")
               expect(step?.detail).toContain(scenario);
-            expect(result.steps.at(-1)?.id).toBe("install-record");
+            expect(result.steps.at(-1)?.id).toBe(purge ? "user-conf-root" : "install-record");
             if (dryRun) {
               expect(removals).toEqual([]);
               if (before !== undefined) expect(readFileSync(binary)).toEqual(before);

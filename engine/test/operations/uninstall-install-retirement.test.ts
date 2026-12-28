@@ -17,6 +17,8 @@ const configSelectedInstall = () => {
   const roots = makeUninstallRoots();
   const { binary, record } = installLando(roots);
   const env = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
     HOME: roots.root,
     USERPROFILE: roots.root,
     APPDATA: join(roots.root, "appdata"),
@@ -49,6 +51,38 @@ test("purge also checks the data root commands will use when user config is gone
     failure: { _tag: "LandoInUseError", reason: "command-running" },
   });
   expect([binary, record, conf].every(existsSync)).toBe(true);
+});
+
+test("retrying a purge after failed executable removal keeps targeting the config-selected installation", async () => {
+  const { binary, record, conf, options, fallback } = configSelectedInstall();
+  const other = installLando({ ...makeUninstallRoots(), userDataRoot: fallback });
+  const otherBinary = readFileSync(other.binary);
+  const otherRecord = readFileSync(other.record);
+  let fail = true;
+  const purge = () =>
+    uninstall({
+      ...options,
+      remove: async (path) => {
+        if (fail && path === binary) throw new Error("fixture executable is busy");
+        await rm(path, { recursive: true, force: true });
+      },
+    });
+
+  const first = await purge();
+  fail = false;
+  const retry = await purge();
+
+  expect(first.failed).toBe(true);
+  expect(first.steps.find(({ id }) => id === "user-conf-root")?.outcome).toBe("manual");
+  expect(retry.failed).toBe(false);
+  expect(retry.steps.slice(-3).map(({ id }) => id)).toEqual([
+    "installed-binary",
+    "install-record",
+    "user-conf-root",
+  ]);
+  expect([binary, record, conf].filter(existsSync)).toEqual([]);
+  expect(readFileSync(other.binary)).toEqual(otherBinary);
+  expect(readFileSync(other.record)).toEqual(otherRecord);
 });
 
 test.each(["absent", "populated"] as const)(
