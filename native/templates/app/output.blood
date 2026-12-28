@@ -1,0 +1,89 @@
+namespace templates
+
+fn envelope(fmt: Format, ok: bool, payload: str) -> str {
+    let field = if ok { "result" } else { "error" }
+    "{\"apiVersion\":\"v4\",\"command\":${std.json.encode(fmt.command)},\"ok\":$ok,\"$field\":$payload,\"warnings\":[],\"deprecations\":[]}\n"
+}
+
+fn output(fmt: Format, result: str) -> u8 needs { std.sys.Stdio } {
+    let line = if fmt.json { envelope(fmt, true, result) } else { "$result\n" }
+    if (try std.sys.Stdio.write_out(line)).is_ok() { 0 } else { 1 }
+}
+
+fn reject(fmt: Format, tag: str, message: str, remedy: str) -> u8 needs { std.sys.Stdio } {
+    failure(fmt, Diagnostic { tag: tag.clone(), message: message.clone(), remedy: remedy.clone() })
+}
+
+fn invalid_project(fmt: Format) -> u8 needs { std.sys.Stdio } {
+    let issue = "Start with a lowercase letter and use only lowercase letters, digits and underscores."
+    let fields = ",\"promptName\":\"project\",\"promptType\":\"text\",\"issue\":${std.json.encode(issue)}"
+    failure(fmt, Diagnostic {
+        tag: "PromptValidationError", message: "Invalid value for prompt \"project\": $issue",
+        remedy: "Supply a valid template answer with --project=<value>.", fields: fields
+    })
+}
+
+struct Diagnostic { tag: str, message: str, remedy: str, fields: str = "" }
+
+fn failure(fmt: Format, d: Diagnostic) -> u8 needs { std.sys.Stdio } {
+    if fmt.json {
+        let error = "{\"_tag\":\"${d.tag}\",\"message\":${std.json.encode(d.message)},\"remediation\":${std.json.encode(d.remedy)}${d.fields}}"
+        if !(try std.sys.Stdio.write_out(envelope(fmt, false, error))).is_ok() {
+            std.sys.Stdio.eprintln("Could not write the error response.")
+        }
+    } else {
+        std.sys.Stdio.eprintln("${d.tag}: ${d.message}\n${d.remedy}")
+    }
+    1
+}
+
+fn usage(fmt: Format) -> u8 needs { std.sys.Stdio } {
+    reject(fmt, "InvalidCliInvocationError", "Unsupported arguments for native templates.",
+        "Use recipes, templates, or create <hugo|drupal-module> [new-folder] [--yes] [--dry-run].")
+}
+
+fn target_error(fmt: Format) -> u8 needs { std.sys.Stdio } {
+    reject(fmt, "TemplateTargetError",
+        "The template destination must be a missing or empty directory, without symlinks.",
+        "Use a missing folder directly under the current directory. Existing empty folders are unsupported here.")
+}
+
+struct Request {
+    id: str
+    instance: str
+    destination: str
+    project: str
+    dry: bool
+}
+
+fn report(request: Request, absolute: str, plan: Plan, fmt: Format) -> u8 needs { std.sys.Stdio } {
+    let id = request.id
+    let hugo = id == "hugo"
+    let dry = request.dry
+    if !fmt.json {
+        let heading = if dry { "Planned" } else { "Applied" }
+        let notes = if hugo { hugo_notes() } else { drupal_module_notes() }
+        let files = std.text.join(plan.lines, "\n")
+        let display = std.text.replace(absolute, "\u{7f}", "\\u007f")
+        return output(fmt, "$heading $id at $display\n$files$notes")
+    }
+    let status = if dry { "planned" } else { "created" }
+    let meta = if hugo { hugo_meta() } else { drupal_module_meta() }
+    let answers = if hugo { "{}" } else { "{\"project\":${std.json.encode(request.project)}}" }
+    let messages = if hugo { hugo_messages() } else { drupal_module_messages() }
+    let steps = if hugo { hugo_steps() } else { drupal_module_steps() }
+    let progress = std.text.replace(steps, "STATUS", if dry { "planned" } else { "completed" })
+    let approval = if dry {
+        r#""approval":{"requirement":"exempt","trustReasons":[],"items":[]}"#
+    } else {
+        r#""consent":"exempt","started":false"#
+    }
+    let path = std.json.encode(absolute)
+    let instance = std.json.encode(request.instance)
+    let files = std.json.encode(plan.files)
+    let identity = "\"status\":\"$status\",\"template\":$meta,\"source\":{\"kind\":\"bundled\"}"
+    let location = "\"mode\":\"new\",\"project\":$path,\"destination\":$path,\"instance\":$instance"
+    let changes = "\"answers\":$answers,\"files\":$files,\"unchanged\":[],\"messages\":$messages"
+    let result = "{$identity,$location,$changes,\"steps\":$progress,$approval}"
+    output(fmt, result)
+}

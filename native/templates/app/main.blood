@@ -1,0 +1,150 @@
+namespace templates
+
+pub extern service Publication {
+    fn terminal() -> u64 = "lando_template_terminal_v1"
+    fn cwd(mut out: [u8]) -> u64 = "lando_template_cwd_v1"
+    fn publish(destination: [u8], plan: [u8], dry_run: u64) -> u64 = "lando_template_publish_v1"
+}
+
+struct Format { json: bool, command: str }
+
+fn canonical(command: str) -> str {
+    match command {
+        "templates" | "templates:list" | "meta:templates:list" => "meta:templates:list",
+        "recipes" | "recipes:list" | "meta:recipes:list" => "meta:recipes:list",
+        "templates:describe" | "meta:templates:describe" => "meta:templates:describe",
+        "templates:validate" | "meta:templates:validate" => "meta:templates:validate",
+        "create" | "apps:create" => "apps:create",
+        _ => "",
+    }
+}
+
+pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
+    let args = Vec.new<str>()
+    let json = false
+    let index = 0u64
+    while index < argv.len() {
+        let token = argv[index]
+        index += 1
+        if token == "--format=json" { json = true; continue }
+        if token == "--format" && index < argv.len() && argv[index] == "json" {
+            json = true
+            index += 1
+            continue
+        }
+        args.push(token.clone())
+    }
+    let command = if args.is_empty() { "" } else { canonical(args[0]) }
+    let fmt = Format { json: json, command: command.clone() }
+    if command == "meta:templates:list" && args.len() == 1 {
+        return output(fmt, if json { templates_json() } else { templates_text() })
+    }
+    if command == "meta:recipes:list" && args.len() == 1 {
+        return output(fmt, if json { recipes_json() } else { recipes_text() })
+    }
+    let describe = command == "meta:templates:describe"
+    let validate = command == "meta:templates:validate"
+    if args.len() < 2 || (!validate && !describe && command != "apps:create") { return usage(fmt) }
+    let id = args[1]
+    let hugo = id == "hugo"
+    if !hugo && id != "drupal-module" {
+        return reject(fmt, "UnsupportedTemplate", "Only bundled Hugo and Drupal module file plans are supported.",
+            "Use the reference CLI for other templates, including local and remote sources.")
+    }
+    if describe && args.len() != 2 { return usage(fmt) }
+    if describe || !validate && args.len() == 3 && args[2] == "--describe" {
+        if hugo { return output(fmt, if json { hugo_description() } else { hugo_help() }) }
+        return output(fmt, if json { drupal_module_description() } else { drupal_module_help() })
+    }
+    let dry = validate
+    let defaults = json
+    let instance = ""
+    let dest = ""
+    let project = ""
+    let supplied = false
+    let i = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg == "--yes" || arg == "-y" || arg == "--no-interactive" { defaults = true; continue }
+        if arg == "--dry-run" { dry = true; continue }
+        if instance.is_empty() && (arg == "--name" || arg.starts_with("--name=")) {
+            if arg == "--name" {
+                if i == args.len() { return usage(fmt) }
+                instance = args[i].clone()
+                i += 1
+            } else {
+                instance = arg[7..arg.len()].clone()
+            }
+            if !valid_instance(instance) {
+                return reject(fmt, "TemplateTargetError", "Invalid project name.",
+                    "Pass --name starting with a letter or digit and using only letters, digits, hyphens, or underscores.")
+            }
+            continue
+        }
+        let named = arg == "--project" || arg.starts_with("--project=")
+        let answer = arg == "--answer" || arg.starts_with("--answer=")
+        if !hugo && !supplied && (named || answer) {
+            supplied = true
+            if arg == "--project" || arg == "--answer" {
+                if i == args.len() { return usage(fmt) }
+                project = args[i].clone()
+                i += 1
+            } else {
+                let prefix = if named { "--project=" } else { "--answer=" }
+                project = (try std.text.strip_prefix(arg, prefix)).unwrap_or("")
+            }
+            if answer {
+                if !project.starts_with("project=") { return usage(fmt) }
+                project = (try std.text.strip_prefix(project, "project=")).unwrap_or("")
+            }
+            continue
+        }
+        if arg.starts_with("-") || arg.is_empty() || !dest.is_empty() { return usage(fmt) }
+        dest = arg.clone()
+    }
+    let assume_missing = validate && dest.is_empty()
+    if dest.is_empty() { dest = if instance.is_empty() { id.clone() } else { instance.clone() } }
+    if instance.is_empty() { instance = dest.clone() }
+    if !hugo {
+        if !supplied && !defaults && Publication.terminal() != 0 {
+            return reject(fmt, "InvalidCliInvocationError", "Interactive module questions are unavailable.",
+                "Supply --project=<name> or use --yes to accept the folder-based default.")
+        }
+        if !supplied { project = module_default(dest) }
+        if !valid_module(project) {
+            return invalid_project(fmt)
+        }
+    }
+    let request = Request {
+        id: id.clone(), destination: dest, instance: instance, project: project, dry: dry
+    }
+    create(request, fmt, assume_missing)
+}
+
+fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs { Publication, std.sys.Stdio } {
+    let buf = [0u8; 4096]
+    let n = Publication.cwd(mut buf)
+    if n == 0 || n >= buf.len() { return target_error(fmt) }
+    let cwd = std.text.from_utf8_lossy(buf[..n])
+    let plan = render(request)
+    // Validation with an implicit target checks the declaration independent of occupancy.
+    let mode = if !request.dry { 0u64 } else if assume_missing { 2u64 } else { 1u64 }
+    let code = Publication.publish(request.destination, plan.payload, mode)
+    if code == 2 && request.id == "drupal-module" {
+        return reject(fmt, "TemplatePolicyError", "Refused unsafe template path ${plan.files[0].path}.",
+            "Use ordinary files and relative paths without links or reserved names.")
+    }
+    if code == 1 { return target_error(fmt) }
+    if code == 4 {
+        return reject(fmt, "TemplatePublishError", "Project published but directory sync failed.", "Inspect the new project before retrying.")
+    }
+    if code != 0 {
+        return reject(fmt, "TemplatePublishError", "Could not publish the file plan.", "Check filenames, permissions and available disk space.")
+    }
+    report(request, std.path.join(cwd, request.destination), plan, fmt)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { Publication } { return run(std.os.args()) }
+}

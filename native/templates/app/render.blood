@@ -1,0 +1,77 @@
+namespace templates
+
+struct Asset { path: str, content: str }
+
+@derive(std.Json)
+struct Receipt {
+    path: str, action: str, mode: str, replaced: bool, existed: bool, digest: str, byteLength: u64
+}
+
+struct Plan {
+    payload: Vec<u8> = []
+    files: Vec<Receipt> = []
+    lines: Vec<str> = []
+}
+
+fn valid_instance(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if i > 0 && (c == 45 || c == 95) { continue }
+        if !std.text.is_ascii_lower(std.text.ascii_lower(c)) && !std.text.is_ascii_digit(c) { return false }
+    }
+    true
+}
+
+fn module_default(name: str) -> str {
+    std.text.replace(std.text.ascii_lower_str(name), "-", "_")
+}
+
+fn valid_module(key: str) -> bool {
+    if key.is_empty() || !std.text.is_ascii_lower(key.byte(0)) { return false }
+    for i in 1..key.len() {
+        let c = key.byte(i)
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != 95 { return false }
+    }
+    true
+}
+
+// Specialize only the two pinned declarations. Hugo's own template syntax
+// (layouts and archetypes) is opaque and must survive byte-for-byte.
+fn render(request: Request) -> Plan {
+    let hugo = request.id == "hugo"
+    let project = request.project
+    let plan = Plan {}
+    let assets = if hugo { hugo_assets() } else { drupal_module_assets() }
+    for asset in assets {
+        let rendered = asset.path.ends_with(".tmpl")
+        let path = std.text.replace(std.text.replace(asset.path, ".tmpl", ""), "{{ answers.project }}", project)
+        let content = if !rendered {
+            asset.content.clone()
+        } else if hugo {
+            let title = std.text.replace(std.json.encode(request.destination), "\u{7f}", "\\u007f")
+            std.text.replace(asset.content, r#"{{ replace(json(destination.name), "\u007f", "\\u007f") }}"#, title)
+        } else {
+            std.text.replace(asset.content, "{{ answers.project }}", project)
+        }
+        let action = if rendered { "render" } else { "copy" }
+        plan.payload.push_str(path)
+        plan.payload.push(0)
+        plan.payload.push_str(content)
+        plan.payload.push(0)
+        plan.lines.push("$action  $path")
+        plan.files.push(Receipt {
+            path: path, action: action, mode: "0644", existed: false, replaced: false,
+            digest: std.enc.hex_str(std.crypto.sha256(content)), byteLength: content.len()
+        })
+    }
+    plan
+}
+
+test "module names must remain one validated filename component" {
+    assert module_default("Site-News") == "site_news"
+    assert valid_module("site_news2")
+    assert !valid_module("2site")
+    assert !valid_module("site/other")
+    assert !valid_module("site-news")
+}

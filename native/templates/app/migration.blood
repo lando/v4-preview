@@ -1,0 +1,64 @@
+namespace templates
+
+pub struct RecipeVersion {
+    manifest_version: str
+    content_digest: str
+}
+
+// As in core/src/recipes/compiled-source.ts. Local and plugin producers have
+// different family keys even when their recipe IDs match.
+pub fn bundled_recipe_family(recipe_id: str) -> str {
+    "bundled:@lando/recipe-$recipe_id:$recipe_id"
+}
+
+// Caller supplies already validated, same-family coordinates. A hunk ID
+// identifies a change. It establishes neither snapshot validity nor consent.
+pub fn bundled_hunk_id(recipe_id: str, before: RecipeVersion, after: RecipeVersion,
+                       layer: str, kind: str, path: str) -> str {
+    // canonicalJson preserves array order, with no whitespace or object keys.
+    let coordinates: Vec<str> = [
+        bundled_recipe_family(recipe_id),
+        before.manifest_version.clone(), before.content_digest.clone(),
+        after.manifest_version.clone(), after.content_digest.clone(),
+        layer.clone(), kind.clone(), path.clone()
+    ]
+    let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(coordinates)))
+    "hunk-${digest[0..24]}"
+}
+
+// core/test/cli/fixtures/recipe-migrations.ts, makeMigrationFixture.
+// Expected IDs computed separately with compact JSON and SHA-256.
+test "bundled migration hunk IDs bind both edges, all five hunk kinds, path and layer" {
+    let id = "migrate-demo"
+    assert bundled_recipe_family(id) == "bundled:@lando/recipe-migrate-demo:migrate-demo"
+    let first = RecipeVersion {
+        manifest_version: "1.0.0",
+        content_digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    }
+    let middle = RecipeVersion {
+        manifest_version: "1.1.0",
+        content_digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+    let last = RecipeVersion {
+        manifest_version: "1.2.0",
+        content_digest: "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    }
+    let feature = "services.appserver.environment.FEATURE"
+    assert bundled_hunk_id(id, first, middle, "canonical", "option-default", "recipe.options.php") ==
+        "hunk-f1ec066b130fcdda21f8f682"
+    assert bundled_hunk_id(id, first, middle, "canonical", "add", feature) ==
+        "hunk-dbad3c75f459a491a7a9cd16"
+    assert bundled_hunk_id(id, first, middle, "local", "add", feature) ==
+        "hunk-5946500514b10e0961a587bb"
+    assert bundled_hunk_id(id, first, middle, "canonical", "remove", "services.appserver.environment.LEGACY") ==
+        "hunk-dc8d8c989fd848a59e00ab41"
+    assert bundled_hunk_id(id, middle, last, "canonical", "replace", "services.appserver.port") ==
+        "hunk-a156bc4806ead20ccb0e4446"
+    assert bundled_hunk_id(id, middle, last, "canonical", "rename", "services.database") ==
+        "hunk-731f97e9bcf9f332874bc49b"
+    assert bundled_hunk_id(id, middle, last, "canonical", "replace", "services.appserver.webroot") ==
+        "hunk-2bf26d2d2e6add3b453f09ff"
+    let escaped = "services.web.environment.é\"\\"
+    assert bundled_hunk_id(id, first, middle, "canonical", "add", escaped) ==
+        "hunk-db840c1950955b81c99aadc5"
+}
