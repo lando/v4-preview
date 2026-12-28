@@ -1,4 +1,4 @@
-namespace acceptance
+namespace trial
 
 fn hex(value: str, length: u64) -> bool {
     if value.len() != length { return false }
@@ -8,13 +8,11 @@ fn hex(value: str, length: u64) -> bool {
     true
 }
 
-fn lease_from(line: str) -> Lease fails { Failure } {
-    let lease = std.json.decode<Lease>(line) ?? fail .Protocol
+fn validate(lease: Lease) fails { Failure } {
     if lease.kind != "synthetic-pair-v1" || !hex(lease.endpoint, 32) || !hex(lease.run, 32) ||
         lease.engine.len() != 36 || !hex(lease.engine.replace("-", ""), 32) ||
         lease.engine.byte(8) != 45 || lease.engine.byte(13) != 45 || lease.engine.byte(18) != 45 ||
         lease.engine.byte(23) != 45 || !hex(lease.image_id, 64) || lease.endpoint == lease.run { fail .Refused }
-    lease
 }
 
 fn digest() -> str {
@@ -69,8 +67,8 @@ fn create_body(lease: Lease) -> Create {
 @derive(std.Json)
 struct Facts { ID: str, OSType: str, SecurityOptions: Vec<str> }
 
-fn confirm_engine(lease: Lease) needs { std.sys.Stdio } fails { Failure } {
-    let value = get(lease, "/info")?
+fn confirm_engine(lease: Lease) needs { Peer } fails { Failure } {
+    let value = read(lease, .Engine, "")?
     let facts = std.json.decode<Facts>(std.json.encode(value)) ?? fail .Refused
     if facts.ID != lease.engine || facts.OSType != "linux" { fail .Replaced }
     for option in facts.SecurityOptions { if option == "name=rootless" { return } }
@@ -82,13 +80,11 @@ struct ImageConfig { Volumes: std.json.Value = std.json.Value.Null }
 @derive(std.Json)
 struct Image { Id: str, Config: ImageConfig, Os: str, Architecture: str, RepoDigests: Vec<str> }
 
-fn preflight(lease: Lease) needs { std.sys.Stdio } fails { Failure } {
+fn preflight(lease: Lease) needs { Peer } fails { Failure } {
     confirm_engine(lease)?
-    let rows = get(lease, "/containers/json?all=true")?
+    let rows = read(lease, .Inventory, "")?
     if std.json.encode(rows) != "[]" { fail .Occupied }
-    // This closed reference contains only two reserved characters.
-    let encoded = image().replace(":", "%3A").replace("@", "%40")
-    let raw = get(lease, "/images/$encoded/json")?
+    let raw = read(lease, .Image, "")?
     let info = std.json.decode<Image>(std.json.encode(raw)) ?? fail .Image
     if info.Os != "linux" || info.Architecture != "amd64" || info.Id != "sha256:${lease.image_id}" ||
         !(info.Config.Volumes is .Null) { fail .Image }

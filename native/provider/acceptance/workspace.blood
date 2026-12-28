@@ -1,1 +1,1 @@
-Workspace { toolchain: "0.0.26", members: ["driver"] }
+Workspace { toolchain: "0.0.26", members: ["contract", "driver", "memory"] }

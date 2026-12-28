@@ -1,0 +1,141 @@
+namespace memory
+
+fn lease() -> trial.Lease {
+    trial.Lease {
+        kind: "synthetic-pair-v1", endpoint: "00112233445566778899aabbccddeeff",
+        engine: "00000000-0000-4000-8000-000000000001", run: "ffeeddccbbaa99887766554433221100",
+        image_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    }
+}
+
+fn response(i: u64) -> trial.Reply fails { trial.Failure } {
+    let owner = lease()
+    let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let digest = "sha256:383395b794dffa5b53012a212365d40c8e37109a626ca30d6151c8348d380b5f"
+    let image_id = "sha256:${owner.image_id}"
+    let status = match i { 3 => 201u64, 6 | 9 | 12 => 204, 14 => 404, _ => 200 }
+    let body = match i {
+        0 | 4 | 7 | 10 | 13 => "{\"ID\":\"${owner.engine}\",\"OSType\":\"linux\",\"SecurityOptions\":[\"name=rootless\"]}",
+        1 | 15 => "[]",
+        2 => "{\"Id\":\"$image_id\",\"Config\":{},\"Os\":\"linux\",\"Architecture\":\"amd64\",\"RepoDigests\":[\"golang@$digest\"]}",
+        3 => "{\"Id\":\"$id\"}",
+        5 | 8 | 11 => {
+            let state = match i { 5 => "created", 8 => "running", _ => "exited" }
+            let active = if i == 8 { "true" } else { "false" }
+            inspection().replace("@state", state).replace("@active", active)
+        },
+        _ => "null",
+    }
+    trial.Reply {
+        endpoint: owner.endpoint, status, body: std.json.decode<std.json.Value>(body) ?? fail .Protocol,
+    }
+}
+
+fn inspection() -> str {
+    r#"{
+      "Id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "Image":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "Name":"/lando-proof-ffeeddccbbaa99887766554433221100--web",
+      "Config":{
+        "Labels":{
+          "dev.lando.app":"proof-ffeeddccbbaa99887766554433221100",
+          "dev.lando.app-root":"/synthetic/ffeeddccbbaa99887766554433221100",
+          "dev.lando.service":"web","dev.lando.provider":"docker",
+          "dev.lando.acceptance":"00112233445566778899aabbccddeeff"
+        },
+        "Image":"golang:1.23.12-alpine@sha256:383395b794dffa5b53012a212365d40c8e37109a626ca30d6151c8348d380b5f",
+        "User":"65534:65534","Entrypoint":["/bin/sleep"],"Cmd":["30"]
+      },
+      "HostConfig":{
+        "NetworkMode":"none","IpcMode":"private","Privileged":false,"ReadonlyRootfs":true,
+        "CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"PidsLimit":16
+      },
+      "Mounts":[],
+      "State":{"Status":"@state","Running":@active,"Paused":false,"Restarting":false,"Dead":false}
+    }"#
+}
+
+@derive(Copy, Eq)
+enum Fault { Abort, CancelReply, ReplaceEndpoint, Conflict, Retained }
+
+layer Script(count: std.sync.Atomic<u64>, cut: u64, fault: Fault): trial.Peer {
+    fn exchange(request: trial.Request) -> trial.Reply fails { trial.Failure } {
+        let i = count.fetch_add(1, .Relaxed)
+        let expected: trial.Operation = match i {
+            0 | 4 | 7 | 10 | 13 => .Engine,
+            1 | 15 => .Inventory,
+            2 => .Image,
+            3 => .Create,
+            5 | 8 | 11 | 14 => .Inspect,
+            6 => .Start,
+            9 => .Stop,
+            12 => .Remove,
+            _ => fail .Protocol,
+        }
+        if trial.operation(request) != expected { fail .Protocol }
+        let reply = response(i)?
+        if i == cut {
+            match fault {
+                .Abort => fail .Cancelled,
+                .CancelReply => reply.cancelled = true,
+                .ReplaceEndpoint => reply.endpoint = "different",
+                .Conflict => reply.status = 409,
+                .Retained => reply.body = std.json.decode<std.json.Value>("[{}]") ?? fail .Protocol,
+            }
+        }
+        reply
+    }
+}
+
+fn exercise(count: std.sync.Atomic<u64>, cut: u64, input: trial.Lease, fault: Fault) -> trial.Outcome {
+    provide { Script(count, cut, fault) } { trial.run(input) }
+}
+
+test "typed consumer verifies all 16 exchanges" {
+    let count = std.sync.Atomic.new(0u64)
+    assert exercise(count, 16, lease(), .Abort) == .Verified
+    assert count.load(.Relaxed) == 16
+}
+
+test "invalid admission never enters the adapter" {
+    let count = std.sync.Atomic.new(0u64)
+    let invalid = lease()
+    invalid.kind = "unrecognized"
+    assert exercise(count, 16, invalid, .Abort) == .Refused(trial.Failure.Refused)
+    assert count.load(.Relaxed) == 0
+}
+
+test "interruptions retain the most recent write until verified settlement" {
+    for cut in 0..16 {
+        let count = std.sync.Atomic.new(0u64)
+        let outcome = exercise(count, cut, lease(), .Abort)
+        assert count.load(.Relaxed) == cut + 1
+        if cut < 3 {
+            assert outcome == .Refused(trial.Failure.Cancelled)
+        } else {
+            let action: trial.Mutation = match cut {
+                3 | 4 | 5 => .Create,
+                6 | 7 | 8 => .Start,
+                9 | 10 | 11 => .Stop,
+                _ => .Remove,
+            }
+            assert outcome == trial.Outcome.Unconfirmed { mutation: action, cause: .Cancelled }
+        }
+    }
+}
+
+test "protocol failures and uncertain writes never trigger remedial requests" {
+    for fault in [Fault.Conflict, Fault.ReplaceEndpoint, Fault.CancelReply, Fault.Retained] {
+        let count = std.sync.Atomic.new(0u64)
+        let cut = match fault { .Conflict => 3u64, .ReplaceEndpoint => 8, .CancelReply => 11, _ => 15 }
+        let operation: trial.Mutation = match fault {
+            .Conflict => .Create, .ReplaceEndpoint => .Start, .CancelReply => .Stop, _ => .Remove,
+        }
+        let reason: trial.Failure = match fault {
+            .Conflict => .Create, .ReplaceEndpoint => .Replaced, .CancelReply => .Cancelled, _ => .Remove,
+        }
+        let outcome = exercise(count, cut, lease(), fault)
+        assert outcome == trial.Outcome.Unconfirmed { mutation: operation, cause: reason }
+        assert count.load(.Relaxed) == cut + 1
+    }
+}

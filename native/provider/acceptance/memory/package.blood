@@ -1,0 +1,5 @@
+Package {
+    name: "memory"
+    caps: []
+    deps: [Dep { name: "trial" }]
+}

@@ -1,30 +1,8 @@
 namespace acceptance
 
-@derive(Copy, Eq, Show)
-enum Failure { Protocol, Refused, Replaced, Occupied, Image, Create, Ownership, State, Start, Stop, Remove, Cancelled }
-
-@derive(std.Json)
-struct Lease { kind: str, endpoint: str, engine: str, run: str, image_id: str }
-
-@derive(std.Json)
-struct Request {
-    endpoint: str
-    method: str
-    path: str
-    @std.Json(omit_empty) body: Option<Create> = .None
-}
-
-@derive(std.Json)
-struct Reply {
-    endpoint: str
-    status: u64
-    body: std.json.Value
-    cancelled: bool = false
-}
-
 // The runner supplies one lease, then exactly one bounded reply per request.
 // No path, environment, daemon address, runtime command or credential input.
-fn receive() -> str needs { std.sys.Stdio } fails { Failure } {
+fn receive() -> str needs { std.sys.Stdio } fails { trial.Failure } {
     let bytes = std.bytes.Bytes.new()
     while bytes.len() < 65536 {
         let size = std.sys.Stdio.read_in_max(mut bytes, 65536 - bytes.len()) ?? fail .Protocol
@@ -37,23 +15,14 @@ fn receive() -> str needs { std.sys.Stdio } fails { Failure } {
     fail .Protocol
 }
 
-fn send(line: str) needs { std.sys.Stdio } fails { Failure } {
+fn send(line: str) needs { std.sys.Stdio } fails { trial.Failure } {
     std.sys.Stdio.write_out_no_sigpipe("$line\n") ?? fail .Protocol
 }
 
-fn exchange(lease: Lease, method: str, path: str, body: Option<Create>) -> Reply needs { std.sys.Stdio } fails { Failure } {
-    let request = Request { endpoint: lease.endpoint.clone(), method: method.clone(), path: "/v1.44$path", body: body.clone() }
-    send(std.json.encode(request))?
-    let line = receive()?
-    let response = std.json.decode<Reply>(line) ?? fail .Protocol
-    if response.endpoint != lease.endpoint { fail .Replaced }
-    if response.cancelled { fail .Cancelled }
-    if response.status < 100 || response.status > 599 { fail .Protocol }
-    response
-}
-
-fn get(lease: Lease, path: str) -> std.json.Value needs { std.sys.Stdio } fails { Failure } {
-    let result = exchange(lease, "GET", path, .None)?
-    if result.status != 200 { fail .Refused }
-    result.body
+layer Pair: trial.Peer needs { std.sys.Stdio } {
+    fn exchange(request: trial.Request) -> trial.Reply fails { trial.Failure } {
+        send(trial.encode(request))?
+        let line = receive()?
+        std.json.decode<trial.Reply>(line) ?? fail .Protocol
+    }
 }

@@ -1,89 +1,22 @@
 namespace acceptance
 
-// Only a fresh 201 response can mint a receipt. Never adopt by name or label.
-struct Receipt { lease: Lease, id: str }
-
-@derive(std.Json)
-struct Created { Id: str }
-@derive(std.Json)
-struct Config { Image: str, User: str, Entrypoint: Vec<str>, Cmd: Vec<str>, Labels: Map<str, str> }
-@derive(std.Json)
-struct State { Status: str, Running: bool, Paused: bool, Restarting: bool, Dead: bool }
-@derive(std.Json)
-struct Inspection {
-    Id: str
-    Image: str
-    Name: str
-    Config: Config
-    HostConfig: Limits
-    Mounts: Vec<std.json.Value>
-    State: State
-}
-
-fn create(lease: Lease) -> Receipt needs { std.sys.Stdio } fails { Failure } {
-    preflight(lease)?
-    let reply = exchange(lease, "POST", "/containers/create?name=${name(lease)}", .Some(create_body(lease)))?
-    if reply.status != 201 { fail .Create }
-    let row = std.json.decode<Created>(std.json.encode(reply.body)) ?? fail .Create
-    if !hex(row.Id, 64) { fail .Create }
-    Receipt { lease: lease.clone(), id: row.Id }
-}
-
-// Decode selected Docker defaults independently of the fields we supply.
-// Unexpected host attachments must fail closed before the next transition.
-fn check_host(value: std.json.Value) fails { Failure } {
-    let host = value.get("HostConfig") ?? fail .Ownership
-    for key in ["Binds", "Mounts", "VolumesFrom", "CapAdd", "Devices", "DeviceRequests", "GroupAdd"] {
-        let field = host.get(key) ?? std.json.Value.Null
-        if !(field is .Null) && std.json.encode(field) != "[]" { fail .Ownership }
-    }
-    for key in ["PidMode", "UTSMode", "UsernsMode"] {
-        let field = host.get(key) ?? std.json.Value.Str("")
-        if (field.as_str() ?? "invalid") != "" { fail .Ownership }
-    }
-}
-
-fn verify(receipt: Receipt, expected: str) needs { std.sys.Stdio } fails { Failure } {
-    let lease = receipt.lease
-    confirm_engine(lease)?
-    let value = get(lease, "/containers/${receipt.id}/json")?
-    check_host(value)?
-    let item = std.json.decode<Inspection>(std.json.encode(value)) ?? fail .Ownership
-    let desired = create_body(lease)
-    if item.Id != receipt.id || item.Image != "sha256:${lease.image_id}" || item.Name != "/${name(lease)}" ||
-        item.Config.Image != desired.Image || item.Config.User != desired.User ||
-        std.json.encode(item.Config.Entrypoint) != std.json.encode(desired.Entrypoint) ||
-        std.json.encode(item.Config.Cmd) != std.json.encode(desired.Cmd) ||
-        std.json.encode(item.HostConfig) != std.json.encode(desired.HostConfig) ||
-        !item.Mounts.is_empty() || item.Config.Labels.len() != desired.Labels.len() { fail .Ownership }
-    for key in ["dev.lando.app", "dev.lando.app-root", "dev.lando.service", "dev.lando.provider", "dev.lando.acceptance"] {
-        if (item.Config.Labels.get(key) ?? "") != (desired.Labels.get(key) ?? "") { fail .Ownership }
-    }
-    let state = item.State
-    if state.Status != expected || state.Running != (expected == "running") || state.Dead ||
-        state.Paused || state.Restarting { fail .State }
-}
-
-fn lifecycle() needs { std.sys.Stdio } fails { Failure } {
-    let lease = lease_from(receive()?)?
-    let receipt = create(lease)?
-    let path = "/containers/${receipt.id}"
-    verify(receipt, "created")?
-    if exchange(lease, "POST", "$path/start", .None)?.status != 204 { fail .Start }
-    verify(receipt, "running")?
-    if exchange(lease, "POST", "$path/stop?t=2", .None)?.status != 204 { fail .Stop }
-    verify(receipt, "exited")?
-    if exchange(lease, "DELETE", path, .None)?.status != 204 { fail .Remove }
-    confirm_engine(lease)?
-    if exchange(lease, "GET", "$path/json", .None)?.status != 404 { fail .Remove }
-    if std.json.encode(get(lease, "/containers/json?all=true")?) != "[]" { fail .Remove }
-}
-
 @derive(std.Json)
 struct ResultLine { outcome: str, reason: str }
 
+fn exercise() needs { std.sys.Stdio } fails { trial.Failure } {
+    let line = receive()?
+    let lease = std.json.decode<trial.Lease>(line) ?? fail .Protocol
+    provide { Pair } {
+        match trial.run(lease) {
+            .Verified => return,
+            .Refused(reason) => fail reason,
+            .Unconfirmed { cause, .. } => fail cause,
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    let result = match try lifecycle() {
+    let result = match try exercise() {
         .Ok(_) => ResultLine { outcome: "verified", reason: "" },
         .Err(e) => ResultLine { outcome: "discard", reason: std.text.show(e) },
     }

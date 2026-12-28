@@ -53,3 +53,31 @@ persistent recovery or live endpoint selection. Real acceptance requires the
 separately reviewed runner and teardown guarantees in
 [the isolation plan](../ACCEPTANCE.md#future-disposable-engine-run).
 Never forward this test protocol to an ambient or shared daemon.
+
+## Native integration contract
+
+The `trial` package has an empty capability list. Its only injected service is
+`trial.Peer`, with no default implementation. A consumer supplies one layer
+for a single synthetic run and calls `trial.run(lease)`. Each invocation needs
+a fresh peer and lease. The lease is a test input, not a grant of authority.
+
+- The layer implements `exchange(request: trial.Request) -> trial.Reply fails { trial.Failure }`.
+  Requests are opaque. Use `trial.operation(request)` for a typed operation or
+  `trial.encode(request)` for the original pipe envelope. Only the scenario
+  chooses routes, verbs, IDs and the create body.
+- The adapter returns a typed endpoint, status, JSON value and cancellation flag
+  or raises a typed failure. Adapters own the I/O deadline and framing bounds.
+  Neither a retry nor a second peer is selected by the contract.
+- `Verified` requires the full sequence, including the post-removal identity,
+  absence and inventory checks. `Refused(cause)` ends before entering a write.
+  `Unconfirmed { mutation, cause }` identifies the last write stage entered.
+  This includes a rejected create and failures before the adapter can prove
+  dispatch. It does not mean that a write took effect. Discard the synthetic
+  peer on either failure. Never infer permission to retry from an outcome.
+
+The Stdio layer in `driver/` preserves the original wire format and reduces
+both failure variants to the existing discard reason. The independent
+`memory/` consumer uses no host capabilities. Its release tests check the
+16-operation order, zero calls on invalid admission, interruption at every
+exchange, and the precise stage for conflict, endpoint replacement,
+cancellation and a nonempty final inventory.

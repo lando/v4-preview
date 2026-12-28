@@ -1,0 +1,80 @@
+namespace trial
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Protocol, Refused, Replaced, Occupied, Image, Create, Ownership, State, Start, Stop, Remove, Cancelled }
+
+@derive(std.Json)
+pub struct Lease {
+    pub kind: str
+    pub endpoint: str
+    pub engine: str
+    pub run: str
+    pub image_id: str
+}
+
+@derive(std.Json)
+struct WireRequest {
+    endpoint: str
+    method: str
+    path: str
+    @std.Json(omit_empty) body: Option<Create> = .None
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub endpoint: str
+    pub status: u64
+    pub body: std.json.Value
+    pub cancelled: bool = false
+}
+
+// Only the closed scenario can construct a request. Adapters cannot supply
+// arbitrary routes or payloads to the scenario.
+@derive(Copy, Eq)
+pub enum Operation { Engine, Inventory, Image, Create, Inspect, Start, Stop, Remove }
+
+pub struct Request { priv wire: WireRequest, priv op: Operation }
+
+pub fn operation(request: Request) -> Operation { request.op }
+
+pub fn encode(request: Request) -> str { std.json.encode(request.wire) }
+
+pub service Peer {
+    fn exchange(request: Request) -> Reply fails { Failure };
+}
+
+fn exchange(lease: Lease, op: Operation, id: str) -> Reply needs { Peer } fails { Failure } {
+    let method = match op {
+        .Create | .Start | .Stop => "POST",
+        .Remove => "DELETE",
+        .Engine | .Inventory | .Image | .Inspect => "GET",
+    }
+    let path = match op {
+        .Engine => "/info",
+        .Inventory => "/containers/json?all=true",
+        .Image => {
+            let encoded = image().replace(":", "%3A").replace("@", "%40")
+            "/images/$encoded/json"
+        },
+        .Create => "/containers/create?name=${name(lease)}",
+        .Inspect => "/containers/$id/json",
+        .Start => "/containers/$id/start",
+        .Stop => "/containers/$id/stop?t=2",
+        .Remove => "/containers/$id",
+    }
+    let wire = WireRequest {
+        endpoint: lease.endpoint.clone(), method, path: "/v1.44$path",
+        body: if op == .Create { .Some(create_body(lease)) } else { .None },
+    }
+    let response = Peer.exchange(Request { wire, op })?
+    if response.endpoint != lease.endpoint { fail .Replaced }
+    if response.cancelled { fail .Cancelled }
+    if response.status < 100 || response.status > 599 { fail .Protocol }
+    response
+}
+
+fn read(lease: Lease, op: Operation, id: str) -> std.json.Value needs { Peer } fails { Failure } {
+    let result = exchange(lease, op, id)?
+    if result.status != 200 { fail .Refused }
+    result.body
+}
