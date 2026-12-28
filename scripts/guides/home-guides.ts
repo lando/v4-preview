@@ -50,6 +50,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "landofile/src/app-name.ts",
       "engine/src/operations/app-id-collision.ts",
+      "engine/src/operations/app-id-collision-name.ts",
       "engine/src/operations/renamed-folder-warning.ts",
     ],
   },
