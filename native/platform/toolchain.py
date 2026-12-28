@@ -177,7 +177,7 @@ def setup(archive):
     print(compiler(dest, target))
 
 
-def build(workspace, entry, target, out, *, cc=None):
+def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
     current = host()
     root = HERE / ".local" / current
     exe = compiler(root, current)
@@ -195,6 +195,8 @@ def build(workspace, entry, target, out, *, cc=None):
             verify(notices / filename, digest)
         binary = package / name
         env = compiler_env()
+        if pkg_cache is not None:
+            env["BLOOD_PKG_CACHE"] = str(pkg_cache)
         if cc:
             env["BLOOD_CC"] = str(cc.resolve())
         if target.startswith("darwin-"):

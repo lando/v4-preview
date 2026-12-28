@@ -138,15 +138,21 @@ and failure diagnostics. Keep the target unverified until this run passes.
 
 ### Integrated CLI checks
 
-`--product` runs after the platform probe. It exports tracked HEAD into
-a separate temporary directory, configures and builds `lando.main`, then
-runs the installed CLI in an empty synthetic home with no inherited PATH.
-It compares version and version help byte-for-byte. Completion checks
-only the protocol header, or reports the exact unsupported response
-separately. Root help and JSON version must identify the actual OS.
-At `c479fd719`, `cli/help.blood` and `cli/version.blood` hardcode Linux.
-Expect an integrated failure on Windows even if all platform probes pass.
-The CLI owner must resolve platform reporting before product qualification.
+`--product` exports tracked HEAD, runs root configuration and normalizes
+generated CLI, config and discovery sources to LF. It requires Git and
+network access for one dependency. Before online fetch, the driver checks
+the root and standalone config locks and config manifest against reviewed
+SHA-256 pins. Only that standalone manifest and lock are used to fetch
+`pkg/yaml` at `anomalyco/blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d`
+into a new temporary cache. It rechecks the fetched lock, then verifies the
+workspace and builds `lando.main` frozen and offline with that cache.
+Dependency changes require explicit pin review.
+
+The installed CLI runs in an empty synthetic home without inherited PATH.
+Version, version help and the complete Bash response for `lando star`
+must match byte-for-byte, including the description of `start`. Root help
+and JSON version must report the native target (`win32-x64` and `win32`
+on Windows x64). Linux results cannot qualify Windows.
 
 Run `python3 native/platform/test_qualification.py` for portable fixture
 checks. The synthetic archive and simulated label checks cannot establish

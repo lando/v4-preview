@@ -42,6 +42,14 @@ class QualificationTests(unittest.TestCase):
             with self.subTest(length=len(metadata)), self.assertRaises(SystemExit):
                 self.unpack(metadata)
 
+    def test_changed_lock_blocks_fetch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(product.subprocess, "run") as run:
+            root = Path(tmp)
+            (root / "package.lock").write_bytes(b"unreviewed")
+            with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
+                product.fetch_yaml(root, root / "cache")
+            run.assert_not_called()
+
     def test_help_and_completion(self):
         def reply(stdout, status=0, stderr=b""):
             return CompletedProcess([], status, stdout, stderr)
@@ -58,12 +66,14 @@ class QualificationTests(unittest.TestCase):
                 product.smoke(Path("fixture.exe"), Path("fixture dir"))
                 return log.getvalue()
 
-        log = check(reply(b"lando-completion 1 none\nstart\n"))
+        expected = b"lando-completion 1 none\nstart\tStart the current Lando app.\n"
+        self.assertIn("Bash start completion matched byte-for-byte", check(reply(expected)))
         with self.assertRaisesRegex(SystemExit, "platform mismatch on win32-x64"):
-            check(reply(b"lando-completion 1 none\nstart\n"), "windows-x64")
-        self.assertIn("protocol header smoke passed", log)
-        with self.assertRaises(SystemExit):
-            check(reply(b"unexpected output"))
+            check(reply(expected), "windows-x64")
+        for result in (reply(b"lando-completion 1 none\n"), reply(b"lando-completion 1 none\nstart\n"),
+                       reply(expected + b"extra\n"), reply(expected, 2), reply(expected, stderr=b"warning")):
+            with self.subTest(result=result), self.assertRaisesRegex(SystemExit, "Unexpected bash"):
+                check(result)
 
 
 if __name__ == "__main__":

@@ -9,8 +9,12 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from toolchain import HERE, build, host
+from toolchain import HERE, build, check_version, compiler, host, verify
 
+# Sole LockedDep: anomalyco/blood 5e39bf1df33b6f948a10ad29dc8060682bf0233d, pkg/yaml.
+CONFIG_SHA256 = "bb766a0da91e51dd932942bb2a910be21962a6c76dd5134e30e85707dc82bb6d"
+LOCK_SHA256 = "edbb289a17b683818d7d1a02a7dfe43f0d701024471cefd50783e3323d1e668b"
+COMPLETION = b"lando-completion 1 none\nstart\tStart the current Lando app.\n"
 STAMP = "4.0.0-dev+native"
 VERSION_HELP = (
     b"Print the Lando version.\n\nlando version runs meta:version (built-in alias).\n\n"
@@ -27,14 +31,18 @@ def prepare(root):
     data = subprocess.check_output(["git", "archive", revision, ".bun-version", "native"], cwd=repo)
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         archive.extractall(root, filter="data")
+    # Bound Blood's checkout discovery even if the temp parent belongs to a repo.
+    subprocess.run(["git", "init", "--quiet", str(root)], check=True)
     workspace = root / "native"
     subprocess.run(
         [sys.executable, "-I", "-B", "-X", "utf8", "configure.py"], cwd=workspace,
         env={**runtime_env(root), "LANDO_CORE_VERSION": STAMP}, check=True,
     )
-    # configure.py emits host newlines. Blood's raw catalog strings require LF.
-    for name in ("catalog", "routes", "stamp"):
-        generated = workspace / "cli" / f"{name}.blood"
+    # configure.py writes host newlines to generated CLI and staged members.
+    files = [workspace / "cli" / f"{name}.blood" for name in ("catalog", "routes", "stamp")]
+    for member in ("config", "discovery"):
+        files.extend((workspace / ".local" / member).glob("*.blood"))
+    for generated in files:
         generated.write_bytes(generated.read_bytes().replace(b"\r\n", b"\n"))
     return workspace
 
@@ -48,6 +56,38 @@ def runtime_env(root):
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
     return env
+
+
+def fetch_yaml(workspace, cache):
+    lock = workspace / "package.lock"
+    verify(lock, LOCK_SHA256)
+    # Only the reviewed standalone manifest is visible to the online resolver.
+    source = workspace.parent / "yaml fetch"
+    source.mkdir()
+    for name, digest in (("package.blood", CONFIG_SHA256), ("package.lock", LOCK_SHA256)):
+        dest = source / name
+        dest.write_bytes((workspace / "config" / name).read_bytes())
+        verify(dest, digest)
+    cache.mkdir()
+    target = host()
+    exe = compiler(HERE / ".local" / target, target)
+    check_version(exe)
+    env = {
+        **runtime_env(cache), "PATH": os.environ["PATH"], "BLOOD_TOOLCHAIN": "local",
+        "BLOOD_PKG_CACHE": str(cache), "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    if os.name == "nt":
+        # Use the Windows trust store without loading system Git configuration.
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.sslBackend", GIT_CONFIG_VALUE_0="schannel")
+    for key in ("HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "GIT_SSL_CAINFO"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    # --frozen only validates existing receipts. Populate the empty cache first.
+    subprocess.run([exe, "pkg", "fetch"], cwd=source, env=env, check=True, timeout=180)
+    verify(source / "package.lock", LOCK_SHA256)
+    subprocess.run([exe, "--frozen", "pkg", "fetch", "--offline"], cwd=workspace,
+                   env={**env, "BLOOD_OFFLINE": "1"}, check=True, timeout=60)
 
 
 def smoke(binary, cwd):
@@ -74,14 +114,9 @@ def smoke(binary, cwd):
                    and json.loads(platform.stdout).get("result") == expected)
 
     completion = invoke("__internal:complete", "1", "bash", "1", "lando", "star")
-    if (completion.returncode, completion.stdout, completion.stderr) == (
-        2, b"", b"This operation is unavailable in the native preview. Use the complete Lando CLI.\n"
-    ):
-        print("Completion route unavailable in this build. No completion qualification.")
-    elif completion.returncode or completion.stderr or not completion.stdout.startswith(b"lando-completion 1 "):
-        raise SystemExit("Unexpected completion protocol response")
-    else:
-        print("Completion protocol header smoke passed")
+    if (completion.returncode, completion.stdout, completion.stderr) != (0, COMPLETION, b""):
+        raise SystemExit("Unexpected bash start completion")
+    print("Bash start completion matched byte-for-byte")
 
     if not header_ok or not platform_ok:
         raise SystemExit(f"Integrated CLI platform mismatch on {label}. "
@@ -92,8 +127,10 @@ def smoke(binary, cwd):
 def run():
     with tempfile.TemporaryDirectory(prefix="Lando product ") as tmp:
         root = Path(tmp).resolve()
-        workspace = prepare(root)
-        binary = build(workspace, "lando.main", host(), root / "installed CLI")
+        workspace = prepare(root / "source")
+        cache = root / "verified packages"
+        fetch_yaml(workspace, cache)
+        binary = build(workspace, "lando.main", host(), root / "installed CLI", pkg_cache=cache)
         cwd = root / "empty app"
         cwd.mkdir()
         smoke(binary, cwd)
