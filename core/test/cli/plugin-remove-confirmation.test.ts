@@ -28,7 +28,7 @@ const install = async (record: Readonly<Record<string, unknown>> | null = {}, ve
     await mkdir(checkout);
     await mkdir(dirname(path), { recursive: true });
     await Bun.write(join(checkout, "package.json"), JSON.stringify({ name, version }));
-    await symlink(checkout, path, "dir");
+    await symlink(checkout, path, process.platform === "win32" ? "junction" : "dir");
   } else {
     await mkdir(path, { recursive: true });
     await Bun.write(join(path, "package.json"), JSON.stringify({ name, version }));

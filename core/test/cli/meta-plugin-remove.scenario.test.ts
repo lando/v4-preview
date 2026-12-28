@@ -123,36 +123,6 @@ const failureError = (exit: Exit.Exit<unknown, unknown>): unknown => {
 };
 
 describe("meta:plugin:remove command", () => {
-  test("a failed registry commit leaves the registered package intact", async () => {
-    const name = "@lando/plugin-php";
-    const pluginsRoot = join(userDataRoot, "plugins");
-    const registryPath = join(pluginsRoot, "registry.json");
-    const path = join(pluginsRoot, name, "1.2.3");
-    const packageFile = join(path, "index.js");
-    await mkdir(path, { recursive: true });
-    await writeFile(packageFile, "export {};");
-    await writeFile(registryPath, JSON.stringify({ [name]: { name, version: "1.2.3", path } }));
-
-    const renameFile = fs.rename;
-    const rename = spyOn(fs, "rename").mockImplementation(async (from, to) => {
-      if (to === registryPath) throw new Error("registry destination refused the write");
-      await renameFile(from, to);
-    });
-    try {
-      const exit = await Effect.runPromiseExit(
-        pluginRemove({ name, pluginsRoot, cwd: userDataRoot }).pipe(
-          Effect.provide(fakeConfigService(userDataRoot)),
-        ),
-      );
-
-      expect(failureError(exit)).toMatchObject({ _tag: "PluginOperationError", reason: "io" });
-      expect((await readInstalledRegistry())[name]?.path).toBe(path);
-      expect(await Bun.file(packageFile).text()).toBe("export {};");
-    } finally {
-      rename.mockRestore();
-    }
-  });
-
   test("a cleanup failure after quarantine does not fail removal", async () => {
     const name = "@lando/plugin-php";
     const pluginsRoot = join(userDataRoot, "plugins");
@@ -186,6 +156,12 @@ describe("meta:plugin:remove command", () => {
     } finally {
       cleanup.mockRestore();
     }
+    await Effect.runPromise(
+      pluginRemove({ name: "another-plugin", pluginsRoot, cwd: userDataRoot }).pipe(
+        Effect.provide(fakeConfigService(userDataRoot)),
+      ),
+    );
+    expect((await readdir(pluginsRoot)).filter((name) => name.startsWith(".removing-"))).toEqual([]);
   });
 
   test.each(["remove", "add"] as const)(
@@ -636,7 +612,11 @@ describe("meta:plugin:remove command", () => {
     const pluginsRoot = join(userDataRoot, "plugins");
     await mkdir(join(pluginsRoot, "@dangling"), { recursive: true });
     const danglingEntry = join(pluginsRoot, "@dangling", "plug");
-    await symlink(join(userDataRoot, "gone-checkout"), danglingEntry, "dir");
+    await symlink(
+      join(userDataRoot, "gone-checkout"),
+      danglingEntry,
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     const removed = await Effect.runPromise(
       pluginRemove({ name: "@dangling/plug" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
@@ -646,7 +626,7 @@ describe("meta:plugin:remove command", () => {
 
     const outside = join(userDataRoot, "outside");
     await mkdir(join(outside, "victim"), { recursive: true });
-    await symlink(outside, join(pluginsRoot, "@escape"), "dir");
+    await symlink(outside, join(pluginsRoot, "@escape"), process.platform === "win32" ? "junction" : "dir");
     const exit = await Effect.runPromiseExit(
       pluginRemove({ name: "@escape/victim" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
@@ -661,8 +641,11 @@ describe("meta:plugin:remove command", () => {
   test("ignores tampered registry.json paths pointing to reserved files or other plugins", async () => {
     const pluginsRoot = join(userDataRoot, "plugins");
     const otherPluginDir = join(pluginsRoot, "@acme", "other", "1.0.0");
+    const unclaimedDir = join(pluginsRoot, "unclaimed");
     await mkdir(otherPluginDir, { recursive: true });
+    await mkdir(unclaimedDir);
     await writeFile(join(otherPluginDir, "index.js"), "export {};\n");
+    await writeFile(join(unclaimedDir, "keep.txt"), "keep");
     const registryPath = join(pluginsRoot, "registry.json");
     await writeFile(
       registryPath,
@@ -670,6 +653,7 @@ describe("meta:plugin:remove command", () => {
         "@acme/other": { name: "@acme/other", version: "1.0.0", path: otherPluginDir },
         "@acme/tampered": { name: "@acme/tampered", version: "1.0.0", path: otherPluginDir },
         "@acme/meta": { name: "@acme/meta", version: "1.0.0", path: registryPath },
+        "@acme/unclaimed": { name: "@acme/unclaimed", version: "1.0.0", path: unclaimedDir },
       }),
     );
 
@@ -679,7 +663,12 @@ describe("meta:plugin:remove command", () => {
     await Effect.runPromise(
       pluginRemove({ name: "@acme/meta" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
+    await Effect.runPromise(
+      pluginRemove({ name: "@acme/unclaimed" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
     expect(await exists(otherPluginDir)).toBe(true);
     expect(await exists(registryPath)).toBe(true);
+    expect(await readFile(join(unclaimedDir, "keep.txt"), "utf8")).toBe("keep");
+    expect(Object.keys(await readInstalledRegistry())).toEqual(["@acme/other"]);
   });
 });

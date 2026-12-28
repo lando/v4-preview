@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LandoEvent } from "@lando/sdk/events";
@@ -73,28 +73,32 @@ test("parallel installs preserve both records", async () => {
 });
 
 test("a registry mutation sweeps only top-level removal directories", async () => {
-  const leftover = join(root, ".removing-leftover");
+  const leftover = join(root, `.removing-${crypto.randomUUID()}`);
   const staging = join(root, ".staging-live");
-  const nested = join(staging, ".removing-nested");
-  const symlinkPath = join(root, ".removing-link");
+  const nested = join(staging, `.removing-${crypto.randomUUID()}`);
+  const symlinkPath = join(root, `.removing-${crypto.randomUUID()}`);
+  const unrelated = join(root, ".removing-not-a-uuid");
   await mkdir(leftover);
+  await mkdir(unrelated);
   await mkdir(nested, { recursive: true });
   await writeFile(join(leftover, "file"), "retired");
   await writeFile(join(nested, "file"), "live");
-  await symlink(staging, symlinkPath, "dir");
+  await writeFile(join(unrelated, "file"), "unrelated");
+  await symlink(staging, symlinkPath, process.platform === "win32" ? "junction" : "dir");
 
   await recordInstalledPlugin(root, entry);
 
   await expect(readFile(join(leftover, "file"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(join(nested, "file"), "utf8")).toBe("live");
-  expect(await readlink(symlinkPath)).toBe(staging);
+  expect(await readFile(join(unrelated, "file"), "utf8")).toBe("unrelated");
+  expect(await realpath(symlinkPath)).toBe(await realpath(staging));
 });
 
 test.each(["direct", "alias"] as const)(
   "registry mutation waits for the shared advisory lock through a %s root",
   async (mode) => {
     const alias = `${root}-alias`;
-    if (mode === "alias") await symlink(root, alias, "dir");
+    if (mode === "alias") await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
     try {
       await Effect.runPromise(
         Effect.gen(function* () {

@@ -63,7 +63,9 @@ const registrySymlinkTmpPath = (registryEntry: string): string =>
 
 const replaceRegistrySymlink = async (registryEntry: string, target: string): Promise<void> => {
   const tmpPath = registrySymlinkTmpPath(registryEntry);
-  await symlink(target, tmpPath, "dir");
+  if (process.platform === "win32")
+    await symlink(resolve(dirname(registryEntry), target), tmpPath, "junction");
+  else await symlink(target, tmpPath, "dir");
   try {
     await rename(tmpPath, registryEntry);
   } catch (cause) {
@@ -88,6 +90,24 @@ const safeRollback = async (label: string, op: () => Promise<void>): Promise<voi
     await op();
   } catch (rollbackCause) {
     process.emitWarning(`plugin-link: rollback step "${label}" failed: ${String(rollbackCause)}`);
+  }
+};
+
+/** Under the registry mutation lock, detach a link and restore it if publication fails. */
+export const removePluginLinkBeforeCommit = async (
+  path: string,
+  commit: () => Promise<void>,
+): Promise<void> => {
+  const previousTarget = await readlink(path).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT")) return undefined;
+    throw cause;
+  });
+  if (previousTarget !== undefined) await removeRegistrySymlink(path);
+  try {
+    await commit();
+  } catch (cause) {
+    await safeRollback("symlink", () => restoreRegistrySymlink(path, previousTarget));
+    throw cause;
   }
 };
 
@@ -190,14 +210,7 @@ export const revertPluginLink = async (
             throw cause;
           });
           if (stats !== undefined && !stats.isSymbolicLink()) throw new PluginUnlinkNotLinkedCauseError(name);
-          const previousTarget = stats === undefined ? undefined : await readlink(registryEntry);
-          await removeRegistrySymlink(registryEntry);
-          try {
-            await commit();
-          } catch (cause) {
-            await safeRollback("symlink", () => restoreRegistrySymlink(registryEntry, previousTarget));
-            throw cause;
-          }
+          await removePluginLinkBeforeCommit(registryEntry, commit);
           return { action: "removed" as const, registryEntry };
         }),
       io,
