@@ -33,11 +33,12 @@
     },
     {
       "customType": "regex",
-      "description": "Find each pinned npm spec in guide commands, including repeated fence and executable steps.",
+      "description": "Find pinned npm specs in direct and exec-wrapped guide commands, in fences and executable steps.",
       "managerFilePatterns": ["/^docs/guides/.*\\.mdx$/", "/^recipes/.+/README\\.mdx$/"],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
-        "(?:^|\\r?\\n)[ \\t]*lando[ \\t]+(?:npm|npx|pnpm|yarn|bunx)[ \\t]+(?:[^\\r\\n;&|]*\\\\\\r?\\n)*[^\\r\\n;&|]*|<(?:Run|Verify)[ \\t]+command=(?:\"lando[ \\t]+(?:npm|npx|pnpm|yarn|bunx)[ \\t]+[^\"\\r\\n;&|]*\"|\\{`lando[ \\t]+(?:npm|npx|pnpm|yarn|bunx)[ \\t]+[^`\\r\\n;&|]*`\\})",
+        "(?:^|\\r?\\n)[ \\t]*lando[ \\t]+(?:[^\\r\\n]*\\\\\\r?\\n)*[^\\r\\n]*|<(?:Run|Verify)\\s+command\\s*=\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|\\{\\s*(?:`[^`]*`|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')\\s*\\})",
+        "^(?:(?:\\r?\\n)?[ \\t]*|<[^=]+=[\\s{\"'`]+)lando[ \\t]+(?:exec[ \\t]+[\\w.-]+[ \\t]+--[ \\t]+)?(?:npm|npx|pnpm|yarn|bunx)[ \\t]+[^;&|#]+",
         "[^\\s\"'`]+",
         "^(?<depName>(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*)@(?<currentValue>\\^\\d+(?:\\.\\d+){0,2}|\\d+\\.\\d+\\.\\d+)$"
       ],
