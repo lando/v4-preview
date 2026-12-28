@@ -176,6 +176,7 @@ Conversion also writes down these Lando 3 defaults, under anything your file set
 | --- | --- |
 | `ports` on a recipe's `database` | Database apps on your computer can still connect |
 | `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
+| `PATH` on PHP and Node.js services with their own image | Project commands still run by name. Stock services set this path themselves, and an authored `path:` or `PATH` takes precedence |
 | `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
 | `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 sent traffic to port 80 when your file named none. Written when something reaches the service. See [Service ports](#service-ports) |
 | `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
@@ -508,7 +509,6 @@ A converted app starts on Lando 4's terms in a few places. Most need nothing fro
 | An app's `http://` address served pages | It redirects to `https://` |
 | `lando drush` in a `backdrop` app | Gone. Use `lando bee` |
 | A web root with no index file listed its files | It returns an error |
-| `lando ssh` found commands from `vendor/bin` and `node_modules/.bin` by name | [Stock PHP](../services/php.mdx#run-project-commands-by-name) and [Node](../services/node.mdx#run-a-binary-your-project-installed) services find these commands by name. Conversion only writes `PATH` when your input sets `path:` or `PATH`. |
 | `php.ini` hid PHP's deprecation notices | They show in a plain PHP app. Set [`ini.error_reporting`](../services/php-settings.mdx) to hide them |
 | `php.ini` threw away mail from PHP | Lando 4 leaves mail to your app. Add a [mail catcher](../services/mailpit.mdx) to read it |
 

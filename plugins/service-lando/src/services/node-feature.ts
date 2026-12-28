@@ -12,7 +12,6 @@ import {
 } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields, applyRuntimeProcess } from "./_process-helpers.ts";
 import { addProjectCommandPath } from "./_volume-helpers.ts";
-import { stockNodeCommand } from "./node-binaries.ts";
 import { NodePackageManagerConfig, isProvisionedPackageManager } from "./node-package-manager.ts";
 import { packageManagerBuildStep } from "./node-package-manager-install.ts";
 import { NODE_ARTIFACTS, SUPPORTED_NODE_VERSIONS } from "./node-versions.ts";
@@ -50,11 +49,11 @@ export const artifactFor = (version: string): string => {
   return supported === undefined ? `node:${version}` : NODE_ARTIFACTS[supported];
 };
 
-const nodeGlobalsCommandFor = (entries: ReadonlyArray<PackageEntry>, stock: boolean): string =>
+const nodeGlobalsCommandFor = (entries: ReadonlyArray<PackageEntry>): string =>
   [
     "set -eux",
     [
-      `${stock ? stockNodeCommand("npm").join(" ") : "npm"} install -g --force --no-fund --no-audit`,
+      "npm install -g --force --no-fund --no-audit",
       ...entries.map(([name, version]) => shellSingleQuote(`${name}@${version}`)),
     ].join(" "),
   ].join(" && ");
@@ -70,10 +69,7 @@ const applyNodeFeature = (ctx: ServiceFeatureContext): void => {
     (service.image === undefined || sameImageReference(service.image, artifact));
   ctx.setArtifact({ kind: "ref", ref: service.image ?? artifact });
   if (stock) addProjectCommandPath(ctx, ["node_modules/.bin"]);
-  const keepAlive = applyRuntimeProcess(
-    ctx,
-    stock ? [...stockNodeCommand("node"), ...DEFAULT_COMMAND.slice(1)] : DEFAULT_COMMAND,
-  );
+  const keepAlive = applyRuntimeProcess(ctx, DEFAULT_COMMAND);
   ctx.addEnv("PORT", String(port));
   ctx.defaultEnvFromPrimaryRouteHostname(VITE_ALLOWED_HOSTS_ENV);
   ctx.setListenerAuthority(applicationAuthority(NODE_LISTENER, port, keepAlive));
@@ -82,7 +78,7 @@ const applyNodeFeature = (ctx: ServiceFeatureContext): void => {
     ctx.addBuildStep({
       id: NODE_GLOBALS_STEP_ID,
       phase: "build",
-      command: nodeGlobalsCommandFor(globals, stock),
+      command: nodeGlobalsCommandFor(globals),
       user: "root",
       buildKeyInputs: { globals },
     });

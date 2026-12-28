@@ -121,7 +121,7 @@ Routes use `{{ app.name }}.{{ router.defaultDomain }}` on HTTPS. HTTP requests r
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"api\":\\s*\\{[^}]*\"type\":\\s*\"node:lts\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"API_FRAMEWORK\":\\s*\"express\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"postgres\"" } }} />
-      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"kind\":\"service\",\"name\":\"api\"[\\s\\S]*\"program\":\"/usr/local/bin/node\"" } }} />
+      <Verify command="lando help npm --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"api\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/npm\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"node\":\\s*\\{[^}]*\"service\":\\s*\"api\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DATABASE_URL\":\\s*\"\\{\\{ services\\.database\\.connectionUrl \\}\\}" } }} />
     </Step>

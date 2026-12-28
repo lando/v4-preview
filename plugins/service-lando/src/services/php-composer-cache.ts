@@ -32,7 +32,7 @@ export const PHP_COMPOSER_LAUNCHER = "/usr/local/bin/composer" as const;
  */
 export const phpComposerLauncherSource = (version: SupportedPhpVersion, root: string, phar: string): string =>
   [
-    "#!/usr/local/bin/php",
+    "#!/usr/bin/env php",
     "<?php",
     `const LANDO_COMPOSER_CACHE_ROOT = ${phpString(root)};`,
     `const LANDO_COMPOSER_PHAR = ${phpString(phar)};`,

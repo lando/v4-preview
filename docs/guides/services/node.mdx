@@ -453,7 +453,7 @@ both `started` and `parked` when the command parked it.
 yield* Effect.promise(() => Bun.write(join(context.testDir, "package.json"), JSON.stringify({ name: "node-park", private: true, scripts: { dev: "node server.js" } })));
 lastRun = yield* context.runCli("lando --format=json npm install");
 expect(lastRun.exitCode).toBe(0);
-expect(JSON.parse(lastRun.stdout).result.stdout).toBe("/usr/local/bin/node /usr/local/bin/npm install\n");
+expect(JSON.parse(lastRun.stdout).result.stdout).toBe("/usr/local/bin/npm install\n");
 expect(lastRun.stdout).toMatch(/"started":\["app"\],"parked":\["app"\]/);
 lastRun = yield* context.runCli("lando info --format=json");
 expect(lastRun.exitCode).toBe(0);

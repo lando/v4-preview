@@ -1,4 +1,4 @@
-const script = (php: string) => `if [ -z "$1" ]; then
+const script = `if [ -z "$1" ]; then
   printf '%s\\n' 'php-local: a command is required.' >&2
   exit 1
 fi
@@ -23,7 +23,7 @@ while :; do
     exec "$lando_vendor" "$@"
   fi
   lando_script="$lando_dir/$lando_cmd"
-  if [ -f "$lando_script" ]; then exec ${php} "$lando_script" "$@"; fi
+  if [ -f "$lando_script" ]; then exec php "$lando_script" "$@"; fi
   if [ "$lando_dir" = "$lando_root" ]; then break; fi
   lando_dir=\${lando_dir%/*}
 done
@@ -34,4 +34,4 @@ fi
 printf 'php-local: %s is not in vendor/bin or the app, or on PATH.\\n' "$lando_cmd" >&2
 exit 127`;
 
-export const phpLocalLauncher = (php = "php") => ["sh", "-c", script(php), "php-local"] as const;
+export const phpLocalLauncher = ["sh", "-c", script, "php-local"] as const;

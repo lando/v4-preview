@@ -25,7 +25,7 @@ The generated Landofile resolves to an Apache-backed `appserver` on `php:8.5`, p
       <Run command="lando app:config --format=json" />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"appserver\":\\s*\\{[^}]*\"type\":\\s*\"php:8\\.5\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"database\":\\s*\\{[^}]*\"type\":\\s*\"mariadb:11\\.4\"" } }} />
-      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"kind\":\"service\",\"name\":\"appserver\"[\\s\\S]*\"program\":\"/usr/local/bin/composer\"" } }} />
+      <Verify command="lando help composer --format=json" expect={{ stdout: { regex: "\"name\":\\s*\"appserver\"[\\s\\S]*\"program\":\\s*\"/usr/local/bin/composer\"" } }} />
     </Step>
   </Scenario>
 

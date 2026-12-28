@@ -12,6 +12,7 @@ import { canonicalImageReference } from "@lando/sdk/schema";
 import { DEFAULT_PASSWORD } from "@lando/sdk/secrets";
 import { LANDO3_CREDS_MEMBERS, SERVES_FILES, leavesPort, readsConfigFile, typeId } from "./catalog.ts";
 import { equal } from "./layer-delta-values.ts";
+import { LANDO3_PATH } from "./lower-builder-options.ts";
 import { numericPort, targetsPort } from "./lower-listen-port.ts";
 import { type V4Wire, asList } from "./lowering-contract.ts";
 import { list } from "./lowering-report.ts";
@@ -263,6 +264,7 @@ const withoutOldMail = (service: V4Wire, patch: V4Wire, { environment = {} }: Se
 /** What Lando 3 ran on a service, as far as its settings and the app around it decide that. */
 export const lando3Defaults = (name: string, service: V4Wire, world: Lando3World): ServiceDefaults => {
   const id = typeId(service.type);
+  const path = id === "php" || id === "node" ? LANDO3_PATH[id] : undefined;
   const own = ((): ServiceDefaults => {
     switch (id) {
       case "php": {
@@ -291,6 +293,7 @@ export const lando3Defaults = (name: string, service: V4Wire, world: Lando3World
     ...own,
     environment: {
       ...own.environment,
+      ...(path !== undefined && ownImageOf(service) !== undefined ? { PATH: path.join(":") } : {}),
       ...mailDefaults(name, service, world),
     },
   };

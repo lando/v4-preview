@@ -105,7 +105,6 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       const webroot = resolveWebroot("PHP", input.service.webroot, input.service.appMount);
       const allowOverride = input.service.allowOverride ?? false;
       const policy = resolvePhpRuntimePolicy(input.service, resolvedVersion, via);
-      const php = policy.artifactSource === "stock" ? "/usr/local/bin/php" : "php";
       resolvePhpExtensions({ extensions: input.service.extensions, version: resolvedVersion, policy });
       validatePhpIni({ ini: input.service.ini, policy, xdebug });
       validatePhpConfigFile(input.service.configFiles, policy);
@@ -119,7 +118,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
       });
       return {
         base: "lando" as const,
-        launchers: { ":php-local": phpLocalLauncher(php), ":drupal-local": drupalLocalLauncher(php) },
+        launchers: { ":php-local": phpLocalLauncher, ":drupal-local": drupalLocalLauncher },
         normalizedConfig: {
           ...input.service,
           type: `php:${resolvedVersion}`,
@@ -145,7 +144,7 @@ const makePhpServiceType = (version: SupportedPhpVersion): ServiceType => ({
         ],
         tooling: {
           ...(installsComposer ? phpComposerTooling(input.name) : {}),
-          ...(xdebug === false ? {} : phpXdebugTooling(input.name, { via, mode: xdebug.mode, php })),
+          ...(xdebug === false ? {} : phpXdebugTooling(input.name, via, xdebug.mode)),
           ...(xhprof === undefined
             ? {}
             : phpXhprofTooling(input.name, xhprof, { via, port: phpPlannedPort(input.service), webroot })),

@@ -148,7 +148,7 @@ describe("composer object form", () => {
     expect(step?.user).toBe("root");
     expect(step?.dependsOn).toEqual([PHP_COMPOSER_STEP_ID]);
     expect(step?.command).toBe(
-      "set -eux && COMPOSER_HOME=/usr/local/composer COMPOSER_BIN_DIR=/usr/local/bin COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 /usr/local/bin/composer global require --no-progress 'phpstan/phpstan:^1.11' 'squizlabs/php_codesniffer:^3.10' && chmod -R a+rX /usr/local/composer",
+      "set -eux && COMPOSER_HOME=/usr/local/composer COMPOSER_BIN_DIR=/usr/local/bin COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 composer global require --no-progress 'phpstan/phpstan:^1.11' 'squizlabs/php_codesniffer:^3.10' && chmod -R a+rX /usr/local/composer",
     );
     expect(step?.buildKeyInputs).toEqual({
       packages: [

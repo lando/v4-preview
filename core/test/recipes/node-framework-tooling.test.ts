@@ -12,10 +12,10 @@ import { runCli } from "../../src/cli/run.ts";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
 
 test.each([
-  { pin: "npm@10.10.0", prefix: ["/usr/local/bin/node", "/usr/local/bin/npm", "exec", "--no", "--"] },
+  { pin: "npm@10.10.0", prefix: ["/usr/local/bin/npm", "exec", "--no", "--"] },
   { pin: "pnpm@10.10.0", prefix: ["/usr/local/bin/pnpm", "exec"] },
   { pin: "yarn@4.9.2", prefix: ["/usr/local/bin/yarn", "run"] },
-  { pin: "bun@1.2.0", prefix: ["/usr/local/bin/node", "/usr/local/bin/npm", "exec", "--no", "--"] },
+  { pin: "bun@1.2.0", prefix: ["/usr/local/bin/npm", "exec", "--no", "--"] },
 ])(
   "runs the Next.js recipe alias with $pin from the caller's directory",
   async ({ pin, prefix }) => {

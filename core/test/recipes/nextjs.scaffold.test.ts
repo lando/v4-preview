@@ -79,12 +79,12 @@ const fixture = async (mode = "success") => {
     await writeFile(join(bin, name), script);
     await chmod(join(bin, name), 0o755);
   }
-  const command = NEXTJS_SCAFFOLD_COMMAND.replaceAll("/usr/local/bin/node /usr/local/bin/", "");
+  const command = NEXTJS_SCAFFOLD_COMMAND.replaceAll("/usr/local/bin/", `${bin}/`);
   const run = (stagingParent = stage) =>
     Bun.spawnSync(["/bin/sh", "-c", command], {
       env: {
         ...process.env,
-        PATH: `${bin}:/usr/bin:/bin`,
+        PATH: `${app}/node_modules/.bin:${bin}:/usr/bin:/bin`,
         LANDO_NEXTJS_APP_ROOT: app,
         LANDO_NEXTJS_STAGING_ROOT: stagingParent,
         TEST_MODE: mode,
@@ -95,6 +95,16 @@ const fixture = async (mode = "success") => {
     });
   return { app, stage, log, contention, run };
 };
+
+test("scaffolds with the image's tools when an old node_modules volume shadows npm and npx", async () => {
+  const { app, log, run } = await fixture();
+  const projectBin = join(app, "node_modules", ".bin");
+  await mkdir(projectBin);
+  for (const name of ["npm", "npx"])
+    await writeFile(join(projectBin, name), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+  expect(run().exitCode).toBe(0);
+  expect(await Bun.file(log).text()).toContain(`npm:${app}\n`);
+});
 
 test("publishes the pinned starter and installs in the app when mounted paths already exist", async () => {
   // Given a Landofile and populated mount directories.

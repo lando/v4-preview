@@ -58,7 +58,7 @@ esac
       await Bun.write(path, script);
       await chmod(path, 0o755);
     }
-    const task = phpXdebugTooling("php", { via: "cli", mode: "debug", php: "php" }).xdebug;
+    const task = phpXdebugTooling("php", "cli", "debug").xdebug;
     if (!Array.isArray(task?.cmd) || typeof task.cmd[2] !== "string") {
       throw new TypeError("Missing tooling script");
     }

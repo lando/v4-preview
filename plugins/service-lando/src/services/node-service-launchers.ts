@@ -1,6 +1,5 @@
 import type { ServiceLaunchers } from "@lando/sdk/services";
 
-import { stockNodeCommand } from "./node-binaries.ts";
 import type { NodePackageManagerName } from "./node-package-manager.ts";
 
 /** Argv prefix that runs a local package bin through the selected manager. */
@@ -8,10 +7,11 @@ const nodeLocalPrefix = (
   manager: NodePackageManagerName | undefined,
   catalogOwned: boolean,
 ): readonly [string, ...string[]] => {
-  if (manager === "pnpm") return catalogOwned ? [...stockNodeCommand("pnpm"), "exec"] : ["pnpm", "exec"];
-  if (manager === "yarn") return catalogOwned ? [...stockNodeCommand("yarn"), "run"] : ["yarn", "run"];
+  const bin = catalogOwned ? "/usr/local/bin/" : "";
+  if (manager === "pnpm") return [`${bin}pnpm`, "exec"];
+  if (manager === "yarn") return [`${bin}yarn`, "run"];
   // npm, Bun (unprovisioned), or no declaration: npm exec against node_modules/.bin.
-  return catalogOwned ? [...stockNodeCommand("npm"), "exec", "--no", "--"] : ["npm", "exec", "--no", "--"];
+  return [`${bin}npm`, "exec", "--no", "--"];
 };
 
 /**
@@ -24,7 +24,7 @@ const nodeInstallRunPrefix = (
   manager: Exclude<NodePackageManagerName, "bun"> | undefined,
 ): readonly [string, ...string[]] => {
   const selected = manager ?? "npm";
-  const binary = stockNodeCommand(selected).join(" ");
+  const binary = `/usr/local/bin/${selected}`;
   const install = selected === "npm" ? `${binary} install --no-audit --no-fund` : `${binary} install`;
   const run = `exec ${binary} run "$script"${selected === "npm" ? " --" : ""} "$@"`;
   return ["sh", "-c", [`${install} || exit $?`, "script=$1", "shift", run].join("\n"), "node-install-run"];

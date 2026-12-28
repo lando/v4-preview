@@ -41,9 +41,6 @@ volume on the same provider. Apps can reuse downloads when Composer runs
 with the same container UID and the same mapping of container UIDs to host
 UIDs. An install may still need network access.
 
-The bundled Composer launcher lives at `/usr/local/bin/composer`. A plain
-`composer` in an app script follows [the service's command lookup](../services/php.mdx#run-project-commands-by-name).
-
 Lando mounts the volume at `/var/lib/lando/composer-cache`. The `composer`
 launcher selects a folder there for each UID and mapping. To use your own
 cache, set `COMPOSER_CACHE_DIR` to a path outside `/var/lib/lando/composer-cache`

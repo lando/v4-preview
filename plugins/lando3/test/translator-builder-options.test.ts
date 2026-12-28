@@ -135,6 +135,23 @@ services:
   });
 
   test.each([
+    ['type: "php:8.3", image: acme/php:1', "/app/vendor/bin:/app/bin:"],
+    ['type: "node:22", overrides: {image: acme/node:1}', "/app/node_modules/.bin:"],
+    ['type: "php:8.3", overrides: {build: ./php}', "/app/vendor/bin:/app/bin:"],
+    ['type: "node:22", overrides: {build: ./node}', "/app/node_modules/.bin:"],
+  ])("preserves the legacy project PATH for %s without any tooling", async (config, prefix) => {
+    const { web } = await translate(`services: {web: {${config}}}`);
+    expect(web).toMatchObject({ environment: { PATH: expect.stringMatching(`^${prefix}`) } });
+  });
+
+  test("preserves an authored PATH instead of setting the custom image default", async () => {
+    const { web } = await translate(
+      'services: {web: {type: "php:8.3", overrides: {image: acme/php:1, environment: {PATH: /my/bin}}}}',
+    );
+    expect(web).toMatchObject({ environment: { PATH: "/my/bin" } });
+  });
+
+  test.each([
     ["scripts: [boot.sh]", "scripts", "every time the container started"],
     ["dataHome: shared_home", "dataHome", "/var/www"],
     ["refreshCerts: true", "refreshCerts", "CA certificates"],

@@ -95,8 +95,7 @@ const runInstallRun = async (
     await Bun.write(join(root, "once.sh"), ONCE_SCRIPT);
     const [shell, option, body, ...args] = prefix;
     if (option === undefined || body === undefined) throw new Error("Expected a shell launcher");
-    const imageBinary =
-      manager === "npm" ? "/usr/local/bin/node /usr/local/bin/npm" : `/usr/local/bin/${manager}`;
+    const imageBinary = `/usr/local/bin/${manager}`;
     const child = Bun.spawn(
       [shell, option, body.replaceAll(imageBinary, manager), ...args, script, "--port", "8080"],
       {
@@ -207,13 +206,7 @@ describe("Node ServiceType resolution launchers", () => {
     );
     const launchers = decodeLaunchers(resolution.launchers);
     expect(Object.keys(launchers)).toEqual([":node-local"]);
-    expect(launchers[":node-local"]).toEqual([
-      "/usr/local/bin/node",
-      "/usr/local/bin/npm",
-      "exec",
-      "--no",
-      "--",
-    ]);
+    expect(launchers[":node-local"]).toEqual(["/usr/local/bin/npm", "exec", "--no", "--"]);
   });
 
   test("BYO (no project files) keeps only :node-local", async () => {
@@ -243,18 +236,8 @@ describe("Node ServiceType resolution launchers", () => {
       }),
     );
     const launchers = decodeLaunchers(resolution.launchers);
-    expect(launchers[":node-local"]).toEqual([
-      "/usr/local/bin/node",
-      "/usr/local/bin/npm",
-      "exec",
-      "--no",
-      "--",
-    ]);
-    expect(launchers[":node-install-run"]?.[2]).toContain(
-      "/usr/local/bin/node /usr/local/bin/npm install --no-audit --no-fund",
-    );
-    expect(launchers[":node-install-run"]?.[2]).toContain(
-      'exec /usr/local/bin/node /usr/local/bin/npm run "$script" -- "$@"',
-    );
+    expect(launchers[":node-local"]).toEqual(["/usr/local/bin/npm", "exec", "--no", "--"]);
+    expect(launchers[":node-install-run"]?.[2]).toContain("/usr/local/bin/npm install --no-audit --no-fund");
+    expect(launchers[":node-install-run"]?.[2]).toContain('exec /usr/local/bin/npm run "$script" -- "$@"');
   });
 });

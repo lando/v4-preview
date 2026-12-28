@@ -19,7 +19,7 @@ export const NEXTJS_SCAFFOLD_COMMAND = [
   'case "$staging_parent/" in "$app_root/"*) fail "Next.js scaffold staging must be outside the app root. Set TMPDIR to a directory outside /app.";; esac',
   'staging_root=$(mktemp -d "$staging_parent/lando-nextjs.XXXXXX") || fail "Unable to create a Next.js scaffold staging directory."',
   'project="$staging_root/nextjs-app"',
-  'if ! /usr/local/bin/node /usr/local/bin/npx --yes create-next-app@16.4.6 "$project" --yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias "@/*" --no-react-compiler --empty; then fail "Next.js generation failed; app files were not changed. Check network access and rerun lando nextjs-scaffold."; fi',
+  'if ! /usr/local/bin/npx --yes create-next-app@16.4.6 "$project" --yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias "@/*" --no-react-compiler --empty; then fail "Next.js generation failed; app files were not changed. Check network access and rerun lando nextjs-scaffold."; fi',
   'test -f "$project/package.json" && test -d "$project/app" || fail "Next.js generation did not produce package.json and app/. App files were not changed."',
   "# Preflight every top-level publication target before copying anything.",
   'for source in "$project"/* "$project"/.[!.]* "$project"/..?*; do',
@@ -39,6 +39,6 @@ export const NEXTJS_SCAFFOLD_COMMAND = [
   "done",
   "# Install only in the real app root, preserving the node_modules volume.",
   'cd "$app_root"',
-  'if ! /usr/local/bin/node /usr/local/bin/npm install; then fail "Next.js sources were created, but dependency installation failed. Fix the npm error and rerun lando npm install."; fi',
+  'if ! /usr/local/bin/npm install; then fail "Next.js sources were created, but dependency installation failed. Fix the npm error and rerun lando npm install."; fi',
   'echo "Next.js sources and dependencies are ready. Run lando next dev."',
 ].join("\n");

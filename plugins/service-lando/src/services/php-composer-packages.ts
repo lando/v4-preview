@@ -1,7 +1,6 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 
 import { type PackageEntry, normalizeComposerPackages, shellSingleQuote } from "./_package-specs.ts";
-import { PHP_COMPOSER_LAUNCHER } from "./php-composer-cache.ts";
 
 export const PHP_COMPOSER_PACKAGES_STEP_ID = "service-lando.php:composer-packages" as const;
 
@@ -23,7 +22,7 @@ export const resolvePhpComposerPackages = (value: unknown): ReadonlyArray<Packag
   return normalizeComposerPackages((value as { readonly packages?: unknown }).packages);
 };
 
-const composerPackagesCommandFor = (entries: ReadonlyArray<PackageEntry>, composer: string): string =>
+const composerPackagesCommandFor = (entries: ReadonlyArray<PackageEntry>): string =>
   [
     "set -eux",
     [
@@ -31,7 +30,7 @@ const composerPackagesCommandFor = (entries: ReadonlyArray<PackageEntry>, compos
       `COMPOSER_BIN_DIR=${COMPOSER_BIN_DIR}`,
       "COMPOSER_ALLOW_SUPERUSER=1",
       "COMPOSER_NO_INTERACTION=1",
-      `${composer} global require --no-progress`,
+      "composer global require --no-progress",
       ...entries.map(([name, constraint]) => shellSingleQuote(`${name}:${constraint}`)),
     ].join(" "),
     `chmod -R a+rX ${COMPOSER_HOME}`,
@@ -52,10 +51,7 @@ export const phpComposerPackagesBuildStep = (
   return {
     id: PHP_COMPOSER_PACKAGES_STEP_ID,
     phase: "build",
-    command: composerPackagesCommandFor(
-      entries,
-      options.dependsOnComposerStep ? PHP_COMPOSER_LAUNCHER : "composer",
-    ),
+    command: composerPackagesCommandFor(entries),
     user: "root",
     ...(options.dependsOnComposerStep ? { dependsOn: [options.composerStepId] } : {}),
     buildKeyInputs: { packages: entries },

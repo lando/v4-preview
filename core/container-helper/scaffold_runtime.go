@@ -105,10 +105,10 @@ func lookPathIn(env map[string]string, name string) (string, error) {
 	if strings.ContainsRune(name, os.PathSeparator) {
 		return name, nil
 	}
-	// This image has Lando's pinned Composer. Scaffold with its toolchain even
-	// when a project bin directory comes first; other images own their PATH.
-	if (name == "composer" || name == "php") && isRegularFile("/usr/local/lib/lando/composer/composer.phar") {
-		return "/usr/local/bin/" + name, nil
+	// A project's vendor/bin/composer can rewrite its own vendor/ tree while
+	// running. Use Lando's Composer when installed, otherwise honor PATH.
+	if name == "composer" && isRegularFile("/usr/local/lib/lando/composer/composer.phar") {
+		return "/usr/local/bin/composer", nil
 	}
 	for _, directory := range filepath.SplitList(env["PATH"]) {
 		if directory == "" {

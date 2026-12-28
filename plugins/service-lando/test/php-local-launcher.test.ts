@@ -57,7 +57,7 @@ const runLocal = async (input: {
     }
     const command = input.command?.startsWith("/") ? join(root, input.command) : input.command;
     const argv = command === undefined ? [] : [command, ...(input.args ?? [])];
-    const result = Bun.spawnSync(["/bin/sh", ...phpLocalLauncher().slice(1), ...argv], {
+    const result = Bun.spawnSync(["/bin/sh", ...phpLocalLauncher.slice(1), ...argv], {
       cwd,
       env: {
         PATH: path,
