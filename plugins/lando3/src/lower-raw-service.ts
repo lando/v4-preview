@@ -86,7 +86,7 @@ export const lowerRawService = (
     diagnostics,
     claims: cursor.claims,
   });
-  const type = { id: String(service.type), raw: true };
+  const type = { id: String(service.type ?? ctx.inherited?.type), raw: true };
   const dependencies = mergeMixedComposeDependencies(nested.patch.depends_on, overrides.patch.depends_on);
   return mergePatches(
     earlier,

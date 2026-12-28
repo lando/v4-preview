@@ -1272,6 +1272,23 @@ test("keeps a previously converted app task when a later file introduces a recip
   expect(next.document.tooling?.composer).not.toHaveProperty("cmds");
 });
 
+test("ignores top-level path and command over an established raw Compose service", async () => {
+  const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
+  const local =
+    "services: {one: {path: [/unused], command: ignored, services: {command: [actual-command]}}}\n";
+  const below = await convert({ [ONE]: main });
+  const next = await convert({ [LOCAL]: local }, below.outputs);
+  const whole = await convert({ [ONE]: main, [LOCAL]: local });
+
+  expect(next.services.one).not.toHaveProperty("environment.PATH");
+  expect(next.services.one).toHaveProperty("command", ["actual-command"]);
+  expect(next.services.one).toEqual(whole.services.one);
+  for (const key of ["path", "command"])
+    expect(next.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped", keyPath: ["services", "one", key] }),
+    );
+});
+
 test("drops an unused webroot from a layer over a legacy Compose service", async () => {
   const main = "name: app\nservices: {one: {type: compose, services: {image: traefik/whoami}}}\n";
   const local = "# Keep this note.\nservices: {one: {webroot: web}}\n";
