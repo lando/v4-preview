@@ -686,6 +686,8 @@ jobs:
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          # An advisory published upstream must not block unrelated changes. The nightly run keeps Composer's check on.
+          LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT: '{"COMPOSER_POLICY_ADVISORIES_BLOCK":"0"}'
           # A pull request checks out its merge commit, whose first parent is the current base branch.
           CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}

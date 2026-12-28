@@ -13,12 +13,7 @@ import {
   lando3SourceLayerOrder,
   lando3TargetLayer,
 } from "./contract.ts";
-import {
-  type MountFilterLocation,
-  type V4Wire,
-  asStringArray,
-  hasPlainObjectPrototype,
-} from "./lowering-contract.ts";
+import { type V4Wire, hasPlainObjectPrototype } from "./lowering-contract.ts";
 import { slugifyAppName } from "./naming.ts";
 
 const encodeExtensionLiterals = (value: unknown): unknown => {
@@ -94,17 +89,11 @@ export interface TopLevelContext {
 
 export interface TopLevelResult {
   readonly fragment: V4Wire;
-  readonly appMountExcludes: ReadonlyArray<string>;
-  readonly appMountIncludes: ReadonlyArray<string>;
-  readonly appMountIncludeLocations?: readonly MountFilterLocation[];
   readonly diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>;
 }
 
 export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelContext): TopLevelResult => {
   const fragment: Record<string, unknown> = {};
-  const appMountExcludes: string[] = [];
-  const appMountIncludes: string[] = [];
-  const appMountIncludeLocations: MountFilterLocation[] = [];
   const diagnostics: ConfigTranslateDiagnostic[] = [];
   const report = (
     keyPath: Lando3Path,
@@ -172,17 +161,12 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
         break;
       }
       case "excludes":
-        for (const [index, pattern] of (asStringArray(value) ?? []).entries()) {
-          if (pattern.startsWith("!")) {
-            appMountIncludes.push(pattern.slice(1));
-            const keyPath = Array.isArray(value) ? [key, index] : [key];
-            appMountIncludeLocations.push({ keyPath, occurrence: ctx.occurrenceAt(keyPath) });
-          } else appMountExcludes.push(pattern);
-        }
         report([key], {
-          kind: "rewritten",
-          message: "Top-level excludes moved to service appMount.excludes and appMount.includes.",
-          remediation: "Apply these patterns to each app-mounted service and review negated includes.",
+          kind: "dropped",
+          message:
+            "Dropped top-level excludes used for Lando 3 file sharing. These folders stay in the project; Lando 4 syncs files itself where needed.",
+          remediation:
+            "If a service should start with an empty folder instead, set appMount.excludes on that service.",
         });
         break;
       case "plugins":
@@ -224,11 +208,5 @@ export const lowerTopLevel = (document: Record<string, unknown>, ctx: TopLevelCo
         if (key.startsWith("x-")) fragment[key] = encodeExtensionLiterals(value);
     }
   }
-  return {
-    fragment,
-    appMountExcludes,
-    appMountIncludes,
-    diagnostics,
-    ...(appMountIncludeLocations.length > 0 ? { appMountIncludeLocations } : {}),
-  };
+  return { fragment, diagnostics };
 };

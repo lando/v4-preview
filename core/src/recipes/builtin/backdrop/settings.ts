@@ -3,18 +3,17 @@
  * from the renderer so the published snapshot can carry the same text without
  * importing renderer machinery.
  */
-export const backdropSettings = (database: string): string =>
-  JSON.stringify({
-    databases: {
+export const backdropSettings: string = JSON.stringify({
+  databases: {
+    default: {
       default: {
-        default: {
-          driver: "mysql",
-          database,
-          username: "lando",
-          password: "lando",
-          host: "database",
-          port: 3306,
-        },
+        driver: "mysql",
+        database: "{{ services.database.creds.database }}",
+        username: "{{ services.database.creds.user }}",
+        password: "{{ services.database.creds.password }}",
+        host: "database",
+        port: 3306,
       },
     },
-  });
+  },
+});

@@ -13,7 +13,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 test("leaves descendants unclaimed when a parent is inspected or diagnosed", () => {

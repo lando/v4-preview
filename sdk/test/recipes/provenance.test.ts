@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { Result } from "effect";
 import {
   deriveRecipeProducer,
-  isBareRecipeReference,
   recipeFamilyKey,
   recipeVersionedKey,
   sameRecipeVersion,
@@ -29,16 +28,12 @@ test("versioned identity includes digest and rejects digest drift", () => {
   expect(sameRecipeVersion(left, drifted)).toBe(false);
   expect(sameRecipeVersion(left, deriveRecipeProducer(producer))).toBe(true);
 });
-test("bare-string provenance stays valid", () => {
-  expect(Result.getOrThrow(validateLandofileRecipeProvenance("php"))).toBe("php");
-  expect(isBareRecipeReference("php")).toBe(true);
-  expect(isBareRecipeReference(provenance)).toBe(false);
-});
 test.each([
   ["identity-mismatch", { ...provenance, id: "ruby" }, "producer.recipeId"],
   ["version-mismatch", { ...provenance, version: "2.0.0" }, "producer.manifestVersion"],
   ["service-map-not-injective", { ...provenance, services: { a: "web", b: "web" } }, "services"],
   ["malformed", 42, undefined],
+  ["malformed", "php", undefined],
 ] as const)("provenance reason %s", (reason, value, path) => {
   const result = validateLandofileRecipeProvenance(value);
   expect(Result.isFailure(result)).toBe(true);

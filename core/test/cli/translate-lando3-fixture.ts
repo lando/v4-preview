@@ -2,11 +2,12 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layerWith as pluginRegistryLayer } from "@lando/engine/plugins/registry";
+import * as BunFileSystem from "@lando/engine/services/file-system";
 import { makeConfigTranslators } from "@lando/lando3";
 import { configTranslators } from "@lando/lando4";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import {
   type AppConfigTranslateOptions,
   appConfigTranslate,
@@ -18,8 +19,8 @@ const { decomposer: lampDecomposer } = bundledRecipe("lamp");
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { withEnvVar } from "../_support/temp-cwd.ts";
 
-// The bundled service catalog the CLI supplies through its plugin bootstrap.
-const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
+// The bundled service catalog and the file system the CLI supplies through its plugin bootstrap.
+const bundledCatalog = Layer.merge(pluginRegistryLayer({ user: false, app: false }), BunFileSystem.layer);
 
 export const originals = {
   ".lando.yml": "name: commit-test\nrecipe: lamp\nconfig: {php: '8.3'}\n",
@@ -42,6 +43,7 @@ export const withFixture = async (
     readonly translators: readonly ConfigTranslatorShape[];
     readonly run: (options?: AppConfigTranslateOptions) => ReturnType<typeof appConfigTranslate>;
   }) => Promise<void>,
+  files: Readonly<Record<string, string>> = originals,
 ) => {
   const root = await mkdtemp(join(tmpdir(), "lando3-commit-"));
   const loader = configTranslators.get("lando4");
@@ -55,7 +57,7 @@ export const withFixture = async (
   if (legacyLoader === undefined) throw new Error("missing lando3 translator");
   const translators = [await legacyLoader(), await loader()];
   try {
-    for (const [name, bytes] of Object.entries(originals)) await Bun.write(join(root, name), bytes);
+    for (const [name, bytes] of Object.entries(files)) await Bun.write(join(root, name), bytes);
     await withEnvVar("LANDO_USER_DATA_ROOT", join(root, "journal"), () =>
       body({
         root,

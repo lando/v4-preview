@@ -7,14 +7,15 @@ import { type BatchCheckpoint, makeManagedFileBatches } from "@lando/managed-fil
 import { acquireColdConfig } from "@lando/paths";
 import { LANDOFILE_EDITOR_SCHEMA_URL, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
+import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Schema } from "effect";
+import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";
 import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context";
 import { bundledRecipe } from "../_support/bundled-recipe.ts";
-
-const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
-
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { failure, originals, snapshot, withFixture } from "./translate-lando3-fixture.ts";
+
+const { decomposer: wordpressDecomposer } = bundledRecipe("wordpress");
 
 test("full write folds recipe content and backs up every overwritten or removed source", () =>
   withFixture(async ({ root, run }) => {
@@ -30,17 +31,20 @@ test("full write folds recipe content and backs up every overwritten or removed 
     expect(result.mode).toBe("write");
     if (result.mode !== "write") throw new Error("expected write");
     expect(result.removed).toEqual([join(root, ".lando.recipe.yml")]);
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
-      expect.objectContaining({
-        keyPath: ["config", "php"],
-        compatibility: expect.objectContaining({
-          _tag: "PhpExtensions",
-          service: "appserver",
-          phpVersion: "8.3",
-          missing: expect.arrayContaining(["soap"]),
+    expect(result.diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
+      [
+        expect.objectContaining({
+          kind: "needs-review",
+          keyPath: ["config", "php"],
+          compatibility: expect.objectContaining({
+            _tag: "PhpExtensions",
+            service: "appserver",
+            phpVersion: "8.3",
+            missing: expect.arrayContaining(["soap"]),
+          }),
         }),
-      }),
-    ]);
+      ],
+    );
     expect(result.written.map((path) => basename(path)).sort()).toEqual([
       ".lando.dist.yml",
       ".lando.local.yml",
@@ -75,7 +79,7 @@ test("full write folds recipe content and backs up every overwritten or removed 
     expect(await Effect.runPromise(lintLandofile({ cwd: root }))).toMatchObject({ valid: true });
   }));
 
-test("a layered recipe removal emits native tags without relocation diagnostics", () =>
+test("turning a recipe option off in a later file changes only that option", () =>
   withFixture(async ({ root, run, translators }) => {
     await Bun.write(
       join(root, ".lando.yml"),
@@ -96,20 +100,68 @@ test("a layered recipe removal emits native tags without relocation diagnostics"
     );
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected a translation preview.");
-    const local = result.targets.find(({ path }) => basename(path) === ".lando.local.yml");
-    expect(local?.content).toContain("!reset");
-    expect(local?.content).toContain("!override");
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
-      expect.objectContaining({ keyPath: ["recipe"] }),
-      expect.objectContaining({
-        keyPath: ["recipe"],
-        compatibility: expect.objectContaining({
-          _tag: "PhpExtensions",
-          service: "appserver",
-          missing: expect.arrayContaining(["soap"]),
-        }),
-      }),
+    const target = (name: string) => result.targets.find(({ path }) => basename(path) === name);
+    expect(target(".lando.yml")?.content).toContain("    redis: true # true or false\n");
+    expect(target(".lando.yml")?.content).toMatch(
+      /\n# Edit the recipe options above [^\n]+\n# Matching entries [^\n]+\nvariants:\n/u,
+    );
+    const local = target(".lando.local.yml");
+    expect(local?.content).toContain("redis: false # true or false");
+    expect(local?.content).not.toContain("services:");
+    expect(local?.content).not.toMatch(/!reset|!override/u);
+    expect(
+      result.diagnostics
+        .filter(({ kind, compatibility }) => kind === "needs-review" && compatibility === undefined)
+        .map(({ sourceId, keyPath, message }) => [
+          sourceId,
+          keyPath,
+          message.split(" ").slice(0, 3).join(" "),
+        ]),
+    ).toEqual([
+      [".lando.yml", ["recipe"], "Lando 4 doesn't"],
+      [".lando.yml", ["recipe"], "Lando 4 doesn't"],
+      [".lando.yml", ["recipe"], "Kept the login"],
     ]);
+    expect(result.diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
+      [
+        expect.objectContaining({
+          kind: "needs-review",
+          sourceId: ".lando.yml",
+          keyPath: ["recipe"],
+          compatibility: expect.objectContaining({
+            _tag: "PhpExtensions",
+            service: "appserver",
+            missing: expect.arrayContaining(["soap"]),
+          }),
+        }),
+      ],
+    );
+  }));
+
+test("comments each converted layer's options for its own recipe", () =>
+  withFixture(async ({ root, run, translators }) => {
+    await Bun.write(join(root, ".lando.yml"), "name: switched\nrecipe: drupal11\nconfig: {webroot: web}\n");
+    await Bun.write(join(root, ".lando.local.yml"), "recipe: lemp\n");
+    await Bun.write(join(root, ".lando.recipe.yml"), "services: {}\n");
+    const load = makeConfigTranslators({
+      serviceFacts: serviceTypeFacts(),
+      decomposers: new Map([
+        ["drupal", bundledRecipe("drupal").decomposer],
+        ["lemp", bundledRecipe("lemp").decomposer],
+      ]),
+      recipeOptions: BUILTIN_RECIPE_SNAPSHOTS,
+      redactor: createRedactor("secrets"),
+    }).get("lando3");
+    if (load === undefined) throw new Error("Expected the Lando 3 translator.");
+    const lando3 = await load();
+    const result = await Effect.runPromise(
+      run({ translators: [lando3, ...translators.filter(({ id }) => id !== "lando3")] }),
+    );
+    if (result.mode !== "preview") throw new Error("Expected a translation preview.");
+    const canonical = result.targets.find(({ layer }) => layer === "canonical")?.content;
+    expect(canonical).toContain("webserver: apache # apache or nginx");
+    expect(canonical).toContain("testing: false # true or false");
+    expect(result.targets.find(({ layer }) => layer === "local")?.content).toContain("id: lemp");
   }));
 
 const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "converted"])[] = [
@@ -148,7 +200,6 @@ test.each(boundaries)("settles an interrupted write at %s/%i as %s", (point, ind
     expect(await snapshot(root)).toEqual(outcome === "unchanged" ? originals : converted);
   }),
 );
-
 test.each([
   ["recovering", -1],
   ["after-recovery-mutation", 0],
@@ -185,6 +236,3 @@ test.each([
     );
   }),
 );
-
-import { serviceTypeFacts } from "@lando/service-lando";
-import { BUILTIN_RECIPE_SNAPSHOTS } from "../../src/recipes/builtin/snapshots.ts";

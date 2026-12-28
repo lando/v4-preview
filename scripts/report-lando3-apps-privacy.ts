@@ -134,9 +134,7 @@ export function diagnosticFinding(diagnostic: ConfigTranslateDiagnostic, parsed:
   return {
     group: `${diagnostic.kind}: ${publicKey(diagnostic.keyPath)}${version === undefined ? "" : ` (${version})`}`,
     message: diagnostic.message,
-    ...(diagnostic.kind === "unsupported" &&
-    version !== undefined &&
-    (diagnostic.keyPath[0] === "config" || resolveCatalogType(version, facts)._tag === "unsupported-version")
+    ...(diagnostic.kind === "unsupported" && version !== undefined && diagnostic.keyPath[0] === "config"
       ? { missing: version }
       : {}),
   };

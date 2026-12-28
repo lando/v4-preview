@@ -31,7 +31,7 @@ test.each([
   { type: "ruby:3.3", framework: "rails", appMount: false, webroot: "public" },
   { type: "ruby:3.3", framework: "rails", appMount: false, webroot: "/srv/public" },
   { type: "python:3.12", webroot: "public" },
-  { type: "go:1.22", webroot: "/srv/public" },
+  { type: "go:1.26", webroot: "/srv/public" },
   { type: "mysql:8.0", webroot: "public" },
 ] satisfies readonly (typeof ServiceConfig.Encoded)[])(
   "rejects unsupported explicit webroot %j",
@@ -97,6 +97,17 @@ test.each(["php:8.3", "nginx", "apache", "static:nginx", "tomcat"])(
     expect(serviceAppMount(web ?? { mounts: [] })).toBeUndefined();
   },
 );
+
+test.each(["nginx", "apache"])("%s runs a command of its own without an app mount", async (type) => {
+  // Given / When
+  const result = await Effect.runPromise(
+    plan({ type, appMount: false, webroot: "/srv/public", command: ["serve"] }).pipe(
+      Effect.provide(PluginRegistryLayer.layer),
+    ),
+  );
+  // Then
+  expect(result.services[ServiceName.make("web")]?.command).toEqual(["serve"]);
+});
 
 test.each([undefined, null, 7, "", "public"])(
   "does not infer support from feature config %j",

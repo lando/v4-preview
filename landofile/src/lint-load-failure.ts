@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import type { ConfigLintViolation } from "@lando/sdk/schema";
 import type { Effect } from "effect";
 import { LANDOFILE_LAYER_POSITIONS } from "./layers.ts";
@@ -23,8 +24,21 @@ export const loadFailureViolation = (
 ): ConfigLintViolation => {
   const { file, scope, documents } = context;
   const diagnosticSource = error._tag === "ConfigExpressionError" ? error.source : undefined;
-  const path =
-    error._tag === "LandofileIncludeError"
+  const legacyFile =
+    error._tag === "Lando3LandofileDetected"
+      ? error.sourceFile
+      : error._tag === "LandofileDialectMixError"
+        ? error.conflictingLayer
+        : undefined;
+  const namesRecipe = documents.some(
+    (source) =>
+      source.file === legacyFile &&
+      isPlainRecord(source.document) &&
+      typeof source.document.recipe === "string",
+  );
+  const path = namesRecipe
+    ? ["recipe"]
+    : error._tag === "LandofileIncludeError"
       ? (error.path ?? [])
       : error._tag === "ConfigExpressionError"
         ? error.path
@@ -40,6 +54,8 @@ export const loadFailureViolation = (
     errorFile = diagnosticSource.file;
   } else if (error._tag === "LandofileIncludeError" && error.file !== undefined) {
     errorFile = error.file;
+  } else if (error._tag === "LandofileDialectMixError") {
+    errorFile = error.conflictingLayer;
   } else if ("sourceFile" in error) {
     errorFile = error.sourceFile ?? ("filePath" in error ? error.filePath : file);
   } else if ("filePath" in error) {

@@ -7,7 +7,7 @@ tags: [docs, dotnet, service]
 
 # Add .NET
 
-Add `type: dotnet` under `services` in `.lando.yml` at the root of your .NET project. That shorthand is the .NET 9 SDK image, which includes the ASP.NET runtime. Lando mounts the app at `/app` and keeps the container idle until you set `command:` to your dev server:
+Add `type: dotnet` under `services` in `.lando.yml` at the root of your .NET project. Lando uses the .NET 10 LTS SDK image, which includes the ASP.NET runtime. Lando mounts the app at `/app` and keeps the container idle until you set `command:` to your dev server:
 
 ```yaml
 name: dotnet-demo
@@ -51,8 +51,8 @@ services:
 
 ## Pick a version
 
-Use `dotnet:9.0` when you want the default major written out. Choose
-`dotnet:8.0` for the previous LTS line:
+Use `dotnet:10.0` to pin the default. Choose `dotnet:11.0` for .NET 11,
+or `dotnet:8.0` or `dotnet:9.0` if your project targets an older runtime:
 
 ```yaml
 services:

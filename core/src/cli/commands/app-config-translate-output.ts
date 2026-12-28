@@ -107,6 +107,13 @@ export const renderTranslateTargets = (targets: ReadonlyArray<AppConfigTranslate
   return targets.map((target) => `# ${target.path}\n${target.content.replace(/\n$/u, "")}`).join("\n\n");
 };
 
+const isBlocked = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): boolean =>
+  diagnostics.some(({ kind }) => kind === "unsupported" || kind === "non-portable");
+
+/** Any diagnostic says why something stayed as it is, so only its absence means the app is done. */
+const nothingConverted = (diagnostics: ReadonlyArray<ConfigTranslateDiagnostic>): string =>
+  diagnostics.length === 0 ? "Already Lando 4, nothing to convert" : "Nothing converted";
+
 export const renderConfigTranslateResult = (
   result: AppConfigTranslateResult,
   _format: AppConfigTranslateFormat = "yaml",
@@ -171,6 +178,12 @@ export const renderConfigTranslateResult = (
                 .join("\n"),
       );
     case "preview":
+      if (result.targets.length === 0 && result.deletions.length === 0 && !isBlocked(result.diagnostics))
+        return renderAnnotated(
+          comment(nothingConverted(result.diagnostics)),
+          renderTranslateDiagnostics(result.diagnostics),
+          [],
+        );
       return result.diagnostics.length === 0 && result.deletions.length === 0
         ? result.content
         : renderAnnotated(
@@ -179,6 +192,19 @@ export const renderConfigTranslateResult = (
             result.deletions,
           );
     case "write": {
+      const { rows, comments } = translateDiagnosticReport(result.diagnostics);
+      if (result.written.length === 0 && result.removed.length === 0) {
+        const title = nothingConverted(result.diagnostics);
+        return renderUiResult(
+          uiDocument({
+            title,
+            tone: rows.length > 0 ? "warn" : "ok",
+            blocks: rows.length > 0 ? [uiRows(rows)] : [],
+          }),
+          ctx,
+          () => renderAnnotated(comment(title), comments, []),
+        );
+      }
       const needsReview = result.diagnostics.filter((item) => item.kind === "needs-review").length;
       const dropped = result.diagnostics.filter((item) => item.kind === "dropped").length;
       const kv: UiKvItem[] = [
@@ -201,7 +227,6 @@ export const renderConfigTranslateResult = (
       if (result.written.length > 0) sections.push(uiSection("Written", [uiList(result.written)]));
       if (result.removed.length > 0) sections.push(uiSection("Removed", [uiList(result.removed)]));
       if (result.backups.length > 0) sections.push(uiSection("Backups", [uiList(result.backups)]));
-      const { rows, comments } = translateDiagnosticReport(result.diagnostics);
       if (rows.length > 0) sections.push(uiSection("Diagnostics", [uiRows(rows)]));
       if (result.deletions.length > 0) {
         sections.push(uiSection("Deletions", [uiList(result.deletions.map((item) => item.sourceId))]));

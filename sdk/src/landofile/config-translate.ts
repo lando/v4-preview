@@ -1,11 +1,15 @@
 import { Match, Result, Schema } from "effect";
 import { ConfigTranslateError } from "../errors/config.ts";
+import { mergeRecipeLayers } from "../recipes/select-variants.ts";
 import type {
   ConfigTranslateDiagnostic,
   ConfigTranslateInput,
+  ConfigTranslateLayerFragment,
   ConfigTranslateResult,
 } from "../schema/config-translate.ts";
 import { LandofileAuthoringFragment } from "../schema/landofile-authoring.ts";
+import { decodeLandofileSourceValue } from "../schema/landofile-directive-codec.ts";
+import { landofileLayerRank } from "./layer-order.ts";
 import { isPlainRecord } from "./record.ts";
 
 // ==== Input membership and selection invariants
@@ -77,6 +81,31 @@ const ordered = <A>(values: readonly A[], compare: (left: A, right: A) => number
   });
 
 // ==== Output ownership and authoring validation
+/** Services the outputs hold, including those a variant adds under the options of every file that stays. */
+export const configTranslateOutputServices = (
+  established: readonly ConfigTranslateLayerFragment[],
+  outputs: ConfigTranslateResult["outputs"],
+): ReadonlySet<string> => {
+  const replaced = new Set(outputs.map(({ targetLayer }) => targetLayer));
+  const kept = established.filter(({ layerId }) => !replaced.has(layerId));
+  const layers = [
+    ...kept.map(({ layerId, fragment }) => ({
+      layer: layerId,
+      fragment:
+        isPlainRecord(fragment) && Object.hasOwn(fragment, "recipe") ? { recipe: fragment.recipe } : {},
+    })),
+    ...outputs.map(({ targetLayer, fragment }) => ({ layer: targetLayer, fragment })),
+  ].sort((left, right) => landofileLayerRank(left.layer) - landofileLayerRank(right.layer));
+  const merged = mergeRecipeLayers(
+    layers.map(({ fragment }) => decodeLandofileSourceValue(fragment)).filter(isPlainRecord),
+  );
+  return new Set(
+    Result.isSuccess(merged) && isPlainRecord(merged.success.services)
+      ? Object.keys(merged.success.services)
+      : [],
+  );
+};
+
 export const validateConfigTranslateResult = (
   input: ConfigTranslateInput,
   result: ConfigTranslateResult,
@@ -160,10 +189,9 @@ export const validateConfigTranslateResult = (
         "Emit only supported Landofile authoring fields and expressions with the expected field type.",
       );
   }
-  const services = new Set(
-    result.outputs.flatMap(({ fragment }) =>
-      isPlainRecord(fragment) && isPlainRecord(fragment.services) ? Object.keys(fragment.services) : [],
-    ),
+  const services = configTranslateOutputServices(
+    input._tag === "landofile-document-set" ? input.currentLowerV4Fragments : [],
+    result.outputs,
   );
   if (result.expectations?.some(({ service }) => !services.has(service)))
     return invalid(

@@ -81,8 +81,9 @@ const stringFindings = (text: string): readonly Finding[] => {
   if (/\bLANDO_INFO\b/u.test(text))
     findings.push({
       kind: "needs-review",
-      message: "Lando 4 does not set LANDO_INFO; no compatibility alias is added.",
-      remediation: "Read the typed LANDO_DB_* / LANDO_SERVICE_* variables instead.",
+      message: "Lando 4 does not set LANDO_INFO.",
+      remediation:
+        "Write out the values it needs: a service's host is its name, and its login is under services.<name>.creds.",
     });
   if (/\bLANDO_MOUNT\b/u.test(text))
     findings.push({
@@ -94,9 +95,9 @@ const stringFindings = (text: string): readonly Finding[] => {
     findings.push({
       kind: "needs-review",
       message:
-        "settings.lando.php or wp-config may parse LANDO_INFO; conversion does not read or claim equivalence for that file.",
+        "settings.lando.php or wp-config may read LANDO_INFO, which Lando 4 does not set. Conversion does not read that file.",
       remediation:
-        "Review the referenced file and use typed LANDO_DB_* / LANDO_SERVICE_* variables; no compatibility alias is added.",
+        "If it does, write out the values: a service's host is its name, and its login is under services.<name>.creds.",
     });
   return findings;
 };
