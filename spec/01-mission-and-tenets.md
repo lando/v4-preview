@@ -58,6 +58,7 @@ Core owns:
 - Opt-in composition of environments, operations, and explicit lifetime ownership (§22).
 - Global-app identity, lifecycle, CLI, plugin enablement, and required-service integration; plugins own contributed services (§20).
 - Scratch-app identity, scoped lifecycle, isolation transforms, registry, and orphan cleanup; plugins MAY contribute inputs, not scratch ownership (§21).
+- Workspaces placement, resource admission, per-container ceiling application, SSH peer protocol, Git bundle/patch transfer, recovery, and built-in `apps:workspace:*` commands ([Workspaces](./workspaces.md), §24.8); runtime execution, agent sandboxes, and private tunnels remain pluggable (§4).
 - Container egress isolation (`egress`, `internalNetwork`, and the host-side `EgressProxy`, §6.2.8, §10.1, §10.15) and the agent-based development foundation: service profiles, `AgentProvider` registration and sandbox compilation, Streamable HTTP MCP, sensitive-target tunnel visibility, app checkpoints over `DataMover`, parallel worktree environments, verification-browser trust/projection, and onboarding (§24).
 - The embedded Bun user surface, its allowed verbs, redaction, recursion, and host-proxy policy (§2.1, §8.2.4, §10.10).
 - The canonical service-type catalog and recipe set. Recipes MUST decompose into ordinary Landofile data with inert provenance (§6.12, §8.8).
@@ -92,7 +93,6 @@ Bundled plugins remain separate packages governed by the public plugin contract.
 | File sync | `@lando/file-sync-mutagen` | Bundled; selected for slow bind mounts |
 | Global mail capture | `@lando/service-mailpit` | Bundled optional |
 | Scheduled jobs | `@lando/schedule` | Bundled. Contributes the `schedule.compile` AppFeature and the `schedule:list` and `schedule:run` commands (§6.2.2, §8.2.8). It creates schedule sidecars only for services with a non-empty `schedule` and MUST NOT add a host scheduler or host daemon. |
-| [Workspaces](./workspaces-plugin.md) | `@lando/workspaces` | Bundled optional. Contributes lazy `workspace:*` commands and depends only on `@lando/sdk`. |
 
 The built-in `providerExec` and `host` ToolingEngines and the `lando` expression/template engine are always available; plugin selection remains replaceable where §4 permits it.
 

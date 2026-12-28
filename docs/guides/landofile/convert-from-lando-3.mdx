@@ -301,6 +301,7 @@ The `mean` recipe's `appserver` is `api` in Lando 4, and conversion renames its 
 A Lando 3 higher layer that removes something becomes a native Lando 4 directive in the converted layer. The lower layers keep what they set, so every layer still means what it meant before.
 
 - A removed key or service becomes `!reset`. A `portforward: false` in `.lando.local.yml` over `portforward: true` in `.lando.yml` converts to `ports: !reset` in `.lando.local.yml`.
+- If a Lando 3 `environment` list replaced a lower map, the converted layer can contain `!reset` for variables the list left out. Keep those resets to preserve the old environment. Lando 4 [merges variables by name](./your-landofile.mdx#override-a-list-in-a-local-layer), so removing a reset brings the inherited variable back.
 - A list that loses, reorders, or rewrites an entry the merge cannot express becomes `!override` with the full list. An emptied list stays `[]`.
 
 A recipe option that a higher layer changes needs no directive. The converted layer lists it under `recipe.options`:

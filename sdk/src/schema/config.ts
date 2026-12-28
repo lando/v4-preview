@@ -21,6 +21,7 @@ import { DomainName } from "./hostname.ts";
 import { ScannerConfig } from "./networking.ts";
 import { NotifyConfig } from "./notify-config.ts";
 import { AbsolutePath, ProviderId } from "./primitives.ts";
+import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 import { InstallationRouterConfig } from "./proxy.ts";
 import { RegistryMirrors } from "./registry-mirrors.ts";
 
@@ -38,17 +39,13 @@ const AppEnvironmentValue = Schema.String.pipe(
   ),
 );
 
-export const AppEnvironmentDefaults = Schema.Record(Schema.String, AppEnvironmentValue).pipe(
-  Schema.check(
+// The global input projection publishes both maps' name constraints in globalConfigMapInputs.
+const AppEnvironmentDefaultsInput = propertyNameCheckedRecord(
+  Schema.Record(Schema.String, AppEnvironmentValue).check(
     Schema.makeFilter(
-      (value) => {
-        const keys = Object.keys(value);
-        return (
-          keys.length <= APP_DEFAULTS_MAX_PROPERTIES &&
-          keys.every((key) => APP_ENVIRONMENT_KEY.test(key) && !isCoreServiceEnvKey(key)) &&
-          encodedMapByteLength(value) <= APP_ENVIRONMENT_MAP_KIB * 1024
-        );
-      },
+      (value) =>
+        Object.keys(value).length <= APP_DEFAULTS_MAX_PROPERTIES &&
+        encodedMapByteLength(value) <= APP_ENVIRONMENT_MAP_KIB * 1024,
       {
         message:
           "Global app environment must use POSIX identifiers, exclude core-owned keys, contain at most 256 entries, and encode to at most 1 MiB",
@@ -56,18 +53,22 @@ export const AppEnvironmentDefaults = Schema.Record(Schema.String, AppEnvironmen
       },
     ),
   ),
-  Schema.annotate({
-    identifier: "AppEnvironmentDefaults",
-    title: "Global App Environment Defaults",
-    description: "Bounded environment defaults applied only to user-app services.",
-  }),
+  indexedPropertyNameCheck(
+    (key) => APP_ENVIRONMENT_KEY.test(key) && !isCoreServiceEnvKey(key),
+    (key) =>
+      isCoreServiceEnvKey(key)
+        ? "Choose a name not reserved for Lando's core service environment."
+        : "Use a POSIX environment-variable name ([A-Za-z_][A-Za-z0-9_]*).",
+  ),
 );
+// Keep both defaults' published definition names outside the declaration that projection unwraps.
+export const AppEnvironmentDefaults = Schema.suspend(() => AppEnvironmentDefaultsInput).annotate({
+  identifier: "AppEnvironmentDefaults",
+  title: "Global App Environment Defaults",
+  description: "Bounded environment defaults applied only to user-app services.",
+});
 export type AppEnvironmentDefaults = typeof AppEnvironmentDefaults.Type;
 
-const validAppLabelKey = (key: string): boolean => {
-  const bytes = encodedByteLength(key);
-  return bytes <= APP_LABEL_KEY_BYTES && APP_LABEL_KEY.test(key);
-};
 const AppLabelValue = Schema.String.pipe(
   Schema.check(
     Schema.makeFilter((value) => encodedByteLength(value) <= APP_LABEL_VALUE_KIB * 1024, {
@@ -76,17 +77,12 @@ const AppLabelValue = Schema.String.pipe(
   ),
 );
 
-export const AppLabelDefaults = Schema.Record(Schema.String, AppLabelValue).pipe(
-  Schema.check(
+const AppLabelDefaultsInput = propertyNameCheckedRecord(
+  Schema.Record(Schema.String, AppLabelValue).check(
     Schema.makeFilter(
-      (value) => {
-        const keys = Object.keys(value);
-        return (
-          keys.length <= APP_DEFAULTS_MAX_PROPERTIES &&
-          keys.every(validAppLabelKey) &&
-          encodedMapByteLength(value) <= APP_LABEL_MAP_KIB * 1024
-        );
-      },
+      (value) =>
+        Object.keys(value).length <= APP_DEFAULTS_MAX_PROPERTIES &&
+        encodedMapByteLength(value) <= APP_LABEL_MAP_KIB * 1024,
       {
         message:
           "Global app labels must use valid non-reserved keys, contain at most 256 entries, and encode to at most 256 KiB",
@@ -94,12 +90,19 @@ export const AppLabelDefaults = Schema.Record(Schema.String, AppLabelValue).pipe
       },
     ),
   ),
-  Schema.annotate({
-    identifier: "AppLabelDefaults",
-    title: "Global App Label Defaults",
-    description: "Bounded container-label defaults applied only to user-app services.",
-  }),
+  indexedPropertyNameCheck(
+    (key) => APP_LABEL_KEY.test(key) && encodedByteLength(key) <= APP_LABEL_KEY_BYTES,
+    (key) =>
+      APP_LABEL_KEY.test(key)
+        ? `Use a label name of at most ${APP_LABEL_KEY_BYTES} UTF-8 bytes.`
+        : "Use a nonempty label name without =, NUL, or the reserved dev.lando. prefix.",
+  ),
 );
+export const AppLabelDefaults = Schema.suspend(() => AppLabelDefaultsInput).annotate({
+  identifier: "AppLabelDefaults",
+  title: "Global App Label Defaults",
+  description: "Bounded container-label defaults applied only to user-app services.",
+});
 export type AppLabelDefaults = typeof AppLabelDefaults.Type;
 
 /**

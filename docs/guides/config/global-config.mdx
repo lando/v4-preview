@@ -372,12 +372,29 @@ Leave out the key to list every top-level key, or name a mapping such as `router
 
 Use dots to descend into a mapping. If a key itself contains a dot, put it in JSON-quoted brackets and wrap the whole selector in shell single quotes, for example `lando config set 'serviceDefaults.labels["team.owner"]' platform`. The same selector works with `get`, `unset`, and `describe`. See [Select inside a document](../landofile/config-views.mdx#select-inside-a-document) for the syntax shared with `lando app:config` and `lando global:config`.
 
+`lando config`, `lando global:config`, and `lando app:config` reject extra arguments and flags that don't apply to the command before changing a file. For example, `--type` belongs to `set`, not `unset`. Give `unset` the key once: use `lando config unset router.httpPort` or `lando config unset --path router.httpPort`, not both. A misspelled flag fails with `UnknownCliFlagError`.
+
+To pass a value that starts with a dash, put the flags first, then `--`, then the value, as in `lando config set <key> --dry-run -- -1`.
+
 Inside a list of mappings, `[field=value]` selects the one entry whose `field` is that text, the same way as in a Landofile; see [Select an entry by a field](../landofile/your-landofile.mdx#select-an-entry-by-a-field). With `--source raw`, it reads the entries written in `config.yml`.
 
   <Scenario id="quoted-label-selector" render={false} reason="Round-trip a quoted config.yml key">
     <Step name="write-and-read-label">
       <Run command={`lando config set 'serviceDefaults.labels["team.owner"]' platform --format=json`} />
       <Verify command={`lando config get 'serviceDefaults.labels["team.owner"]' --format=json`} expect={{ stdout: { regex: "\"value\":\\s*\"platform\"" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="config-write-strict-flags" render={false} reason="Host and global config writes reject unknown or misplaced flags and duplicate selectors before writing">
+    <Step name="refuse-a-mistyped-flag">
+      <Verify command="lando config set router.httpPort 8081 --dry-rnu --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCliFlagError\"" } }} />
+      <Verify command="lando global:config set name shop --dry-rnu --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"UnknownCliFlagError\"" } }} />
+    </Step>
+    <Step name="refuse-a-flag-for-another-verb">
+      <Run command="lando config set router.httpPort 8081 --format=json" />
+      <Verify command="lando config unset router.httpPort --type number --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
+      <Verify command="lando config set router.httpPort 8082 --source raw --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
+      <Verify command="lando config get --path router.httpPort --jq '.result.value'" expect={{ stdout: "8081\n" }} />
+      <Verify command="lando global:config unset name --path name --format=json" expectExit={2} expect={{ stdout: { regex: "\"_tag\":\\s*\"CommandInputValidationError\"" } }} />
     </Step>
   </Scenario>
   <Scenario id="config-edit-refusal" render={false} reason="config.yml edits append to an empty list as block YAML, and edits the text editor cannot make or an entry selector that matches nothing are refused with a reason code and the file left alone">
@@ -451,7 +468,9 @@ expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"
 
 `set` works out the value type for you. It reads `true` and `false` as booleans wherever the key accepts one. It tries any other value as text first, then as a YAML document: a number, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, `--type=string` to store the word `true` there, or `--type yaml` to store a list in a field that also accepts text.
 
-When no reading of the value fits, the error reports the one that got past the type check, so `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`, and its remediation names what the key takes: an integer from 1 to 65535. Each issue in `--format=json` carries `kind`: `type` when the value is the wrong kind of value, `value` when the kind fits but a limit or allowed value rejects it, and `unexpected` or `missing` for a key that shouldn't or must be there.
+When no reading of the value fits, the error reports the one that got past the type check. For example, `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`. In `--format=json`, the issue's `kind` is `value` for a failed range or allowed-value check, `type` for the wrong type, and `unexpected` or `missing` for a key that shouldn't or must be there.
+
+If `kind` is `key-name`, correct the name, not the value. For example, use `docker.io` rather than `index.docker.io` under `registryMirrors`. If `set` rejected a new key, there's nothing to undo. If the invalid name is already in `config.yml`, `lando config validate` tells you how to remove it.
 
   <Scenario id="secret-named-settings" render={false} reason="config.yml settings with secret-looking names stay readable, and a key Lando does not know is still masked">
     <Step name="read-settings-as-written">

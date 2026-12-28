@@ -196,6 +196,24 @@ don't see it. Tests that call internal modules directly stay in the owning
 package's `test/` tree. See
 [put a feature's tests in its home guide](./guide-authoring.md#put-a-features-tests-in-its-home-guide).
 
+## Measure Lando 3 conversion on public apps
+
+Run this from the repository root to count conversions and group blockers in a
+pinned sample of public Lando 3 apps:
+
+```bash
+bun run scripts/report-lando3-apps.ts --public --lint
+```
+
+The report caches only the pinned Landofiles outside the checkout. It counts
+unavailable apps separately and never runs project code. Planning lint checks
+the converted Landofiles without the rest of the project. Add `--show-paths`
+to see the pinned GitHub locations.
+
+To compare a change, use the same manifest on both branches. Run the command
+with `--format=json` on each branch and compare the outcomes and blocker counts.
+Check that both runs scanned the same sample before comparing rates.
+
 ## Format and lint
 
 `biome.jsonc` holds the formatting and lint configuration. Biome parses a file

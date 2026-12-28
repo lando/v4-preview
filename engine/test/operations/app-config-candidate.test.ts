@@ -635,6 +635,27 @@ test.each(["set", "unset", "create"] as const)(
   },
 );
 
+test("app config set preserves a symlink to identical bytes installed before publication", async () => {
+  const file = join(app, ".lando.yml");
+  const target = join(app, "shared.yml");
+  await writeFile(target, original);
+  let checks = 0;
+  beforeReadable = () =>
+    Effect.promise(async () => {
+      if (++checks !== 3) return;
+      await rm(file);
+      await symlink(target, file);
+    });
+
+  const outcome = await run(
+    appConfigSet({ cwd: app, key: "x-ordinary", value: "after" }).pipe(Effect.result),
+  );
+
+  expect(outcome).toMatchObject({ _tag: "Failure", failure: { _tag: "NotImplementedError" } });
+  expect((await lstat(file)).isSymbolicLink()).toBe(true);
+  expect(await Bun.file(target).text()).toBe(original);
+});
+
 test("app config set gives up when the file keeps changing during validation", async () => {
   const file = join(app, ".lando.yml");
   let checks = 0;

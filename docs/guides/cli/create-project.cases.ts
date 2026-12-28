@@ -4029,6 +4029,7 @@ lando:
         const runJson = runAddCaseCli(context);
         const template = join(context.testDir, "queue");
         const listed = join(context.testDir, "listed");
+        const layered = join(context.testDir, "layered");
         const typescript = join(context.testDir, "typescript");
         yield* Effect.promise(async () => {
           for (const dir of [template, listed, typescript, join(listed, ".lando")])
@@ -4077,6 +4078,11 @@ services:
 `,
           );
           await writeFile(join(listed, ".lando", "early.yml"), "services:\n  assets:\n    type: node:22\n");
+          await cp(listed, layered, { recursive: true });
+          await writeFile(
+            join(layered, ".lando.local.yml"),
+            "services:\n  web:\n    environment: [TRACE=1]\n",
+          );
           await writeFile(join(typescript, ".lando.ts"), 'export default { name: "typed" };\n');
         });
         const stack = join(context.testDir, "stack");
@@ -4117,6 +4123,12 @@ steps:
             web: { environment: { QUEUE_HOST: "queue", SEEN: '["MODE"]' } },
           },
         });
+        yield* runJson(0, ["create", template, "--add"], layered);
+        expect(yield* services(layered, "queue")).toHaveProperty(
+          "services.web.environment.SEEN",
+          '["MODE","TRACE"]',
+        );
+
         const unknown = yield* runJson(
           1,
           ["create", template, "--add", "--name", "other", "--service", "nope"],
