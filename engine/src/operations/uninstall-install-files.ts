@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { link, mkdir, open, rm, rmdir, unlink } from "node:fs/promises";
 import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import type { HostPlatform, UninstallStepResult } from "@lando/sdk/schema";
@@ -27,6 +27,7 @@ interface InstallRemoval {
   readonly platform: HostPlatform;
   readonly removeFile: (path: string) => Promise<void>;
   readonly signal: AbortSignal;
+  readonly purgedDataRoot?: string;
 }
 
 interface StagedExecutable {
@@ -54,7 +55,7 @@ const verifyUninstallExecutable = (owned: OwnedExecutable) => {
 const stageExecutable = async (
   owned: OwnedExecutable,
   workspace: string,
-  removeFile: InstallRemoval["removeFile"],
+  { removeFile, purgedDataRoot }: Pick<InstallRemoval, "removeFile" | "purgedDataRoot">,
 ): Promise<StagedExecutable> => {
   const stat = verifyUninstallExecutable(owned);
   if (process.platform !== "win32") {
@@ -101,7 +102,7 @@ const stageExecutable = async (
   if (running !== undefined && sameExecutableFile(running, stat)) {
     const { stageRunningWindowsExecutable } = await import("../install/windows-self-uninstall");
     verifyUninstallExecutable(owned);
-    return stageRunningWindowsExecutable(owned.path);
+    return stageRunningWindowsExecutable(realpathSync(owned.path), purgedDataRoot);
   }
 
   // Keep a verified name for the executable only until deleting the record commits.
@@ -142,6 +143,7 @@ export const retireInstalledFiles = async ({
   platform,
   removeFile,
   signal,
+  purgedDataRoot,
 }: InstallRemoval): Promise<readonly UninstallStepResult[]> => {
   const keepRecord: UninstallStepResult = {
     ...recordStep,
@@ -179,7 +181,10 @@ export const retireInstalledFiles = async ({
     await removeEmptyWorkspace(workspace);
     signal.throwIfAborted();
     if (inspected.success !== undefined)
-      staged = await stageExecutable(inspected.success, workspace, removeFile);
+      staged = await stageExecutable(inspected.success, workspace, {
+        removeFile,
+        ...(purgedDataRoot === undefined ? {} : { purgedDataRoot }),
+      });
   } catch (cause) {
     if (signal.aborted) throw cause;
     if (binaryStep.status === "manual") return [{ ...binaryStep, outcome: "manual" }, keepRecord];

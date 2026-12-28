@@ -661,6 +661,7 @@ export const executeUninstall = async (
               platform,
               removeFile: removeInstallFile,
               signal: execution.signal,
+              ...(purgedThrough === undefined ? {} : { purgedDataRoot: dataRoot }),
             })
           : [binaryStep, recordStep].map(
               (step): UninstallStepResult =>

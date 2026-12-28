@@ -7,7 +7,7 @@ import { withLandoInUse } from "@lando/state-store/in-use-lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { installWorkspace } from "../../src/install/previous-builds";
-import { uninstall as operation } from "../../src/operations/uninstall";
+import { buildUninstallPlan, uninstall as operation } from "../../src/operations/uninstall";
 import { installLando, makeUninstallRoots, sandboxUninstallOptions } from "./uninstall-support";
 
 const uninstall = (options: Parameters<typeof operation>[0]) =>
@@ -67,6 +67,22 @@ test.each(["absent", "populated"] as const)(
     else expect(readFileSync(unrelated, "utf8")).toBe("leave me");
   },
 );
+
+test("Windows purge reports a possible interrupted self-uninstall without claiming ownership by name", async () => {
+  const roots = makeUninstallRoots();
+  const bin = makeLandoPaths(roots).binDir;
+  const leftover = join(bin, "lando-uninstall-758a02da-4aca-4a2f-98d8-6bbafb082e9d.exe");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(leftover, "ownership not proven");
+  writeFileSync(join(bin, "lando.bak"), "foreign file");
+
+  const plan = await buildUninstallPlan(sandboxUninstallOptions(roots), "purge", "win32");
+
+  expect(plan.find(({ target }) => target === leftover)).toMatchObject({
+    destructive: false,
+    status: "manual",
+  });
+});
 
 test.skipIf(process.platform === "win32")(
   "record removal leaves no executable stage in an external directory",

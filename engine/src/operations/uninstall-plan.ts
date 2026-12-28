@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveManagedRuntimeTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { isPathWithin, normalizeHostPlatform } from "@lando/paths";
 import type { HostChangeReceipt } from "@lando/sdk/schema";
@@ -201,6 +201,24 @@ export const buildUninstallPlanWithContributions = async (
     privateRuntimeTarget,
     removalStep,
   });
+  if (platform === "win32") {
+    const { windowsSelfUninstallLeftovers } = await import("../install/windows-self-uninstall");
+    const directories = new Set([paths.binDir]);
+    if (binaryStep.target !== paths.installRecordFile) directories.add(dirname(binaryStep.target));
+    if (Bun.isStandaloneExecutable) directories.add(dirname(process.execPath));
+    const leftovers = [...directories].flatMap(windowsSelfUninstallLeftovers);
+    if (leftovers.length > 0) {
+      steps.unshift({
+        id: "windows-self-uninstall-leftovers",
+        label: "possible Windows self-uninstall leftovers",
+        target: leftovers.join(", "),
+        destructive: false,
+        status: "manual",
+        detail:
+          "Check these files from a possible earlier self-uninstall. Lando does not delete them by name.",
+      });
+    }
+  }
 
   const contributionPlan = await Effect.runPromise(
     Effect.result(
