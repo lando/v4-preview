@@ -1,0 +1,129 @@
+namespace completion
+
+priv fn names(groups: Vec<str>, prefix: str) -> Vec<str> {
+    let short = false
+    let namespace_match = false
+    for line in groups {
+        for spelling in line.split("\t")[0].split(" ") {
+            if spelling.starts_with(prefix) && !spelling.contains(":") { short = true }
+            if spelling.starts_with("$prefix:") { namespace_match = true }
+        }
+    }
+    let expand = !prefix.is_empty() && (!short || namespace_match)
+    let rows: Vec<str> = []
+    for line in groups {
+        let fields = line.split("\t")
+        let tokens = fields[0].split(" ")
+        let has_short = false
+        for name in tokens { if !name.contains(":") { has_short = true } }
+        for name in tokens {
+            if !name.starts_with(prefix) || !expand && has_short && name.contains(":") { continue }
+            rows.push(if fields.len() > 1 { "$name\t${fields[1]}" } else { name.clone() })
+            if !expand && (!has_short || prefix.is_empty()) { break }
+        }
+    }
+    rows.sort()
+    rows
+}
+
+priv fn reply(fallback: str, rows: Vec<str>) -> str {
+    let out = "lando-completion 1 $fallback\n"
+    for i in 0..rows.len() {
+        if i == 1000 { break }
+        out.push("${rows[i]}\n")
+    }
+    out
+}
+
+priv fn at(args: Vec<str>, i: u64) -> str {
+    if i < args.len() { args[i].clone() } else { "" }
+}
+
+priv fn answer(args: Vec<str>, index: u64) -> str needs { std.sys.Env, std.sys.Fs } {
+    let current = at(args, 4 + index)
+    let command = at(args, 5)
+    let previous = at(args, 3 + index)
+    let rows: Vec<str> = []
+    if index == 1 && current.starts_with("-") && current.contains("=") {
+        for row in choices().lines() { if row.starts_with(current) { rows.push(row.clone()) } }
+        return reply("none", rows)
+    }
+    if index == 1 && current.starts_with("-") {
+        for row in flags().lines() {
+            let flag = row.split("\t")[0].clone()
+            if flag.starts_with(current) && (flag.starts_with("--") || flag == current) { rows.push(row.clone()) }
+        }
+        return reply("none", rows)
+    }
+    if (command == "start" || command == "app:start") &&
+        (index == 2 && current.starts_with("--format=") || index == 3 && previous == "--format") {
+        for format in ["text", "json", "yaml", "ndjson"] {
+            let value = if index == 2 { "--format=$format" } else { format.clone() }
+            if value.starts_with(current) { rows.push(value) }
+        }
+        return reply("none", rows)
+    }
+    let app = discover()
+    let groups = if app.fresh { app.groups } else { defaults().lines() }
+    if index == 1 { return reply("none", names(groups, current)) }
+    let exec = command == "exec" || command == "app:exec"
+    let service = exec || command == "logs" || command == "ssh" || command == "app:logs" || command == "app:ssh"
+    let attached = index == 2 && current.starts_with("--service=")
+    let config = index == 3 && command == "app:config" && previous == "get" && current.starts_with("services.")
+    if config || service && (attached || index == 3 && (previous == "--service" || previous == "-s") ||
+        index == 2 && exec && !current.starts_with("-")) {
+        for name in app.services {
+            let value = if config { "services.$name." } else if attached { "--service=$name" } else { name.clone() }
+            if value.starts_with(current) { rows.push(value) }
+        }
+        return reply(if exec && index == 2 && !attached { "files" } else { "none" }, rows)
+    }
+    if exec && index > 2 && (previous == "--" || !current.starts_with("-")) { return reply("files", rows) }
+    for group in groups {
+        if group.split("\t")[0].split(" ").contains(command) { return reply("none", rows) }
+    }
+    reply(if app.inside && !app.fresh { "files" } else { "none" }, rows)
+}
+
+priv fn invalid(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+priv fn output(text: str) -> u8 needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out(text)).is_ok() { 0 } else { 1 }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let head = at(args, 0)
+    if args.len() == 1 && head == "--version" {
+        return output("${version()}\n")
+    }
+    if args.len() == 1 && head == "--help" {
+        return output("Lando Blood completion prototype (Linux x64)\nUsage: --version | __internal:complete 1 <shell> <index> lando [words...]\nRead-only fixture support for command names, global flag names, start formats and service names.\n")
+    }
+    if head != "__internal:complete" {
+        std.sys.Stdio.eprintln("Unsupported by the Blood completion prototype. See --help.")
+        return 2
+    }
+    if at(args, 1) != "1" { return invalid("Unsupported completion protocol version; expected 1.") }
+    let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
+    if !shells.contains(at(args, 2)) { return invalid("Unsupported completion shell; expected one of: bash, zsh, fish, powershell.") }
+    let position = at(args, 3)
+    let index = (try std.num.parse_u64(position)).ok() ?? 0u64
+    if index == 0 || position != "$index" || position.len() > 6 || args.len() < 4 || index > args.len() - 4 {
+        return invalid("The completion word index must name a word after the program or the next one.")
+    }
+    output(answer(args, index))
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    run(std.os.args())
+}
+
+test "namespace aliases stay hidden until requested" {
+    let groups: Vec<str> = ["start app:start\tStart", "stop app:stop\tStop"]
+    assert names(groups, "") == ["start\tStart", "stop\tStop"]
+    assert names(groups, "app") == ["app:start\tStart", "app:stop\tStop"]
+    assert names(groups, "app:sto") == ["app:stop\tStop"]
+}

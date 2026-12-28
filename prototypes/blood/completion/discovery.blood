@@ -1,0 +1,114 @@
+namespace completion
+
+@derive(std.Json)
+priv struct Projection {
+    version: str, cwd: str, cache: str, data: str, stamp: str,
+    services: Vec<str>, groups: Vec<str>
+}
+
+priv struct App {
+    inside: bool = false
+    fresh: bool = false
+    services: Vec<str> = []
+    groups: Vec<str> = []
+}
+
+priv fn env(key: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(key) ?? ""
+}
+
+priv fn absent(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path) {
+        .Err(e) => e.kind is .NotFound,
+        .Ok(_) => false,
+    }
+}
+
+priv fn marker(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path) {
+        .Ok(s) => s.kind is .File | .Symlink,
+        .Err(e) => !(e.kind is .NotFound),
+    }
+}
+
+priv fn hash(data: [u8]) -> str {
+    std.enc.hex_str(std.crypto.sha256(data))
+}
+
+priv fn fingerprint(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.stat(path)?
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+    "${stat.modified.ns}:${hash(data.view_of())}"
+}
+
+priv fn token(value: str) -> bool {
+    if value.is_empty() || value.starts_with("-") { return false }
+    for c in value.chars() {
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 58 || c == 95) { return false }
+    }
+    true
+}
+
+priv fn safe(p: Projection) -> bool {
+    if p.groups.is_empty() || p.groups.len() > 1000 || p.services.len() > 1000 { return false }
+    for service in p.services { if !token(service) { return false } }
+    let count = 0u64
+    for group in p.groups {
+        let parts = group.split("\t")
+        if parts.is_empty() || parts.len() > 2 { return false }
+        for name in parts[0].split(" ") {
+            count = count + 1
+            if count > 1000 || !token(name) { return false }
+        }
+        if parts.len() == 2 {
+            let length = 0u64
+            for c in parts[1].chars() {
+                length = length + 1
+                if length > 160 { return false }
+                if c < 32 || c >= 127 && c <= 159 || c == 8232 || c == 8233 { return false }
+            }
+        }
+    }
+    true
+}
+
+priv fn projected(root: str, data: str) -> App needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let missing = App { inside: true }
+    let index = env("BLOOD_COMPLETION_INDEX")
+    let cache = env("LANDO_USER_CACHE_ROOT")
+    if !index.starts_with("/") || !data.starts_with("/") || !cache.starts_with("/") { return missing }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(index, 65536)?
+    if hash(bytes.view_of()) != env("BLOOD_COMPLETION_SHA256") { return missing }
+    let p = std.json.decode<Projection>(bytes.to_str()?)?
+    if p.version != version() || p.cwd != root || p.data != data || p.cache != cache || !safe(p) { return missing }
+    for name in [".lando.lock.yml", "package.json", ".yarnrc.yml"] {
+        if !absent("$root/$name") { return missing }
+    }
+    if !absent("$data/app-data-identity") { return missing }
+    let key = hash(root)
+    let source = fingerprint("$root/.lando.yml")?
+    let bin = fingerprint("$cache/apps/tooling-${key[0..12]}/commands.bin")?
+    if p.stamp != "$source/$bin" { return missing }
+    App { inside: true, fresh: true, services: p.services, groups: p.groups }
+}
+
+priv fn discover() -> App needs { std.sys.Fs, std.sys.Env } {
+    let data = env("LANDO_USER_DATA_ROOT")
+    let .Ok(root) = try std.sys.Fs.resolve(".") else { return App { inside: true } }
+    for depth in 0..65 {
+        if data.starts_with("/") && (root == "$data/global" || root == "$data/scratch" || root.starts_with("$data/scratch/")) { break }
+        for suffix in [".base", ".dist", ".upstream", ".local", ".user", ""] {
+            if marker("$root/.lando$suffix.ts") { return App { inside: true } }
+            if marker("$root/.lando$suffix.yml") {
+                if suffix != "" { return App { inside: true } }
+                // Failed proofs hide all tooling and leave file completion available.
+                return (try projected(root, data)).ok() ?? App { inside: true }
+            }
+        }
+        if marker("$root/.lando.stop") || root == "/" || depth == 64 { break }
+        let .Ok(parent) = try std.path.parent(root) else { break }
+        root = parent
+    }
+    App {}
+}
