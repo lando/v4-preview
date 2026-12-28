@@ -1,0 +1,1908 @@
+{
+  "commands": [
+    [
+      "app:agent:skills:install",
+      "agent:skills:install"
+    ],
+    [
+      "app:agent:skills:remove",
+      "agent:skills:remove"
+    ],
+    [
+      "app:agent:skills:update",
+      "agent:skills:update"
+    ],
+    [
+      "app:cache:refresh"
+    ],
+    [
+      "app:trust"
+    ],
+    [
+      "app:check",
+      "check"
+    ],
+    [
+      "app:config"
+    ],
+    [
+      "app:config:describe"
+    ],
+    [
+      "app:config:edit"
+    ],
+    [
+      "app:config:explain"
+    ],
+    [
+      "app:config:lint"
+    ],
+    [
+      "app:config:migrate"
+    ],
+    [
+      "app:config:set"
+    ],
+    [
+      "app:config:translate"
+    ],
+    [
+      "app:config:unset"
+    ],
+    [
+      "app:config:validate"
+    ],
+    [
+      "app:destroy",
+      "destroy"
+    ],
+    [
+      "app:exec",
+      "exec"
+    ],
+    [
+      "app:includes:update"
+    ],
+    [
+      "app:includes:verify"
+    ],
+    [
+      "app:info",
+      "info"
+    ],
+    [
+      "app:logs",
+      "logs"
+    ],
+    [
+      "app:open",
+      "open"
+    ],
+    [
+      "app:pull",
+      "pull"
+    ],
+    [
+      "app:push",
+      "push"
+    ],
+    [
+      "app:rebuild",
+      "rebuild"
+    ],
+    [
+      "app:remote:add"
+    ],
+    [
+      "app:remote:env:list"
+    ],
+    [
+      "app:remote:list"
+    ],
+    [
+      "app:remote:remove"
+    ],
+    [
+      "app:remote:setup"
+    ],
+    [
+      "app:remote:test"
+    ],
+    [
+      "app:restart",
+      "restart"
+    ],
+    [
+      "app:share",
+      "share"
+    ],
+    [
+      "app:share:list",
+      "share:list"
+    ],
+    [
+      "app:share:stop",
+      "share:stop"
+    ],
+    [
+      "app:shell",
+      "shell"
+    ],
+    [
+      "app:ssh",
+      "ssh"
+    ],
+    [
+      "app:start",
+      "start"
+    ],
+    [
+      "app:stop",
+      "stop"
+    ],
+    [
+      "app:storage:list",
+      "storage:list"
+    ],
+    [
+      "app:storage:prune",
+      "storage:prune"
+    ],
+    [
+      "app:storage:reset",
+      "storage:reset"
+    ],
+    [
+      "apps:gc"
+    ],
+    [
+      "apps:create",
+      "create"
+    ],
+    [
+      "apps:init",
+      "init"
+    ],
+    [
+      "apps:list",
+      "list"
+    ],
+    [
+      "apps:poweroff",
+      "poweroff"
+    ],
+    [
+      "apps:scratch:destroy",
+      "scratch:destroy"
+    ],
+    [
+      "apps:scratch:gc",
+      "scratch:gc"
+    ],
+    [
+      "apps:scratch:info",
+      "scratch:info"
+    ],
+    [
+      "apps:scratch:list",
+      "scratch:list"
+    ],
+    [
+      "apps:scratch:logs",
+      "scratch:logs"
+    ],
+    [
+      "apps:scratch:run",
+      "run",
+      "scratch:run"
+    ],
+    [
+      "apps:scratch:start",
+      "scratch",
+      "scratch:start"
+    ],
+    [
+      "apps:scratch:stop",
+      "scratch:stop"
+    ],
+    [
+      "meta:bun",
+      "bun"
+    ],
+    [
+      "meta:completion",
+      "completion"
+    ],
+    [
+      "meta:config",
+      "config"
+    ],
+    [
+      "meta:doctor",
+      "doctor"
+    ],
+    [
+      "meta:events:follow",
+      "events"
+    ],
+    [
+      "meta:global:config",
+      "global:config"
+    ],
+    [
+      "meta:global:config:describe",
+      "global:config:describe"
+    ],
+    [
+      "meta:global:config:edit",
+      "global:config:edit"
+    ],
+    [
+      "meta:global:config:set",
+      "global:config:set"
+    ],
+    [
+      "meta:global:config:unset",
+      "global:config:unset"
+    ],
+    [
+      "meta:global:config:validate",
+      "global:config:validate"
+    ],
+    [
+      "meta:global:destroy",
+      "global:destroy"
+    ],
+    [
+      "meta:global:disable",
+      "global:disable"
+    ],
+    [
+      "meta:global:enable",
+      "global:enable"
+    ],
+    [
+      "meta:global:info",
+      "global:info"
+    ],
+    [
+      "meta:global:list",
+      "global:list"
+    ],
+    [
+      "meta:global:logs",
+      "global:logs"
+    ],
+    [
+      "meta:global:rebuild",
+      "global:rebuild"
+    ],
+    [
+      "meta:global:reconcile",
+      "global:reconcile"
+    ],
+    [
+      "meta:global:restart",
+      "global:restart"
+    ],
+    [
+      "meta:global:start",
+      "global:start"
+    ],
+    [
+      "meta:global:status",
+      "global:status"
+    ],
+    [
+      "meta:global:stop",
+      "global:stop"
+    ],
+    [
+      "meta:mcp",
+      "mcp"
+    ],
+    [
+      "meta:plugin:add",
+      "plugin:add",
+      "plugin:install"
+    ],
+    [
+      "meta:plugin:build"
+    ],
+    [
+      "meta:plugin:link"
+    ],
+    [
+      "meta:plugin:publish"
+    ],
+    [
+      "meta:plugin:remove",
+      "plugin:remove"
+    ],
+    [
+      "meta:plugin:test"
+    ],
+    [
+      "meta:plugin:trust",
+      "plugin:trust"
+    ],
+    [
+      "meta:plugin:trust-authoring-root"
+    ],
+    [
+      "meta:plugin:unlink"
+    ],
+    [
+      "meta:recipes:describe",
+      "recipes:describe"
+    ],
+    [
+      "meta:templates:list",
+      "templates",
+      "templates:list"
+    ],
+    [
+      "meta:templates:describe",
+      "templates:describe"
+    ],
+    [
+      "meta:templates:trust",
+      "templates:trust"
+    ],
+    [
+      "meta:templates:validate",
+      "templates:validate"
+    ],
+    [
+      "meta:recipes:list",
+      "recipes",
+      "recipes:list"
+    ],
+    [
+      "meta:recipes:validate",
+      "recipes:validate"
+    ],
+    [
+      "meta:setup",
+      "setup"
+    ],
+    [
+      "meta:shellenv",
+      "shellenv"
+    ],
+    [
+      "meta:snapshots:gc",
+      "snapshots:gc"
+    ],
+    [
+      "meta:sources:gc",
+      "sources:gc"
+    ],
+    [
+      "meta:uninstall",
+      "uninstall"
+    ],
+    [
+      "meta:update",
+      "update"
+    ],
+    [
+      "meta:version",
+      "--version",
+      "-v",
+      "version"
+    ],
+    [
+      "meta:x",
+      "x"
+    ],
+    [
+      "profile:list"
+    ],
+    [
+      "profile:show"
+    ],
+    [
+      "db:import"
+    ],
+    [
+      "db:export"
+    ],
+    [
+      "db:snapshot"
+    ],
+    [
+      "db:snapshots"
+    ],
+    [
+      "db:snapshots:prune"
+    ],
+    [
+      "db:restore"
+    ],
+    [
+      "db:reset"
+    ],
+    [
+      "db:creds:apply"
+    ],
+    [
+      "db:seed"
+    ],
+    [
+      "schedule:list"
+    ],
+    [
+      "schedule:run"
+    ],
+    [
+      "github-actions:list"
+    ],
+    [
+      "github-actions:plan"
+    ]
+  ],
+  "pages": {
+    "": {
+      "usage": "lando <command> [flags]",
+      "sections": [
+        {
+          "title": "COMMON",
+          "intro": "",
+          "rows": [
+            {
+              "term": "start",
+              "summary": "Start the current Lando app.",
+              "aside": "app:start"
+            },
+            {
+              "term": "stop",
+              "summary": "Stop the current Lando app.",
+              "aside": "app:stop"
+            },
+            {
+              "term": "restart",
+              "summary": "Restart the current app (stop + start).",
+              "aside": "app:restart"
+            },
+            {
+              "term": "rebuild",
+              "summary": "Rebuild artifacts and restart the current app.",
+              "aside": "app:rebuild"
+            },
+            {
+              "term": "destroy",
+              "summary": "Destroy the current Lando app and its data volumes, including databases.",
+              "aside": "app:destroy"
+            },
+            {
+              "term": "info",
+              "summary": "Print provider-neutral runtime info for the current app.",
+              "aside": "app:info"
+            },
+            {
+              "term": "check",
+              "summary": "Re-run the URL checks for the running app.",
+              "aside": "app:check"
+            },
+            {
+              "term": "logs",
+              "summary": "Stream logs from the current app.",
+              "aside": "app:logs"
+            },
+            {
+              "term": "exec",
+              "summary": "Run a command in a Lando service.",
+              "aside": "app:exec"
+            },
+            {
+              "term": "ssh",
+              "summary": "Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh).",
+              "aside": "app:ssh"
+            },
+            {
+              "term": "init",
+              "summary": "Generate a new Lando app.",
+              "aside": "apps:init"
+            },
+            {
+              "term": "list",
+              "summary": "List Lando apps applied across discovered providers on this host.",
+              "aside": "apps:list"
+            },
+            {
+              "term": "setup",
+              "summary": "Run host setup (provider, CA, router, shell integration).",
+              "aside": "meta:setup"
+            },
+            {
+              "term": "doctor",
+              "summary": "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
+              "aside": "meta:doctor"
+            }
+          ]
+        },
+        {
+          "title": "MORE",
+          "intro": "",
+          "rows": [
+            {
+              "term": "lando help app",
+              "summary": "Config, remotes, share, includes",
+              "aside": ""
+            },
+            {
+              "term": "lando help apps",
+              "summary": "Poweroff and scratch apps",
+              "aside": ""
+            },
+            {
+              "term": "lando help meta",
+              "summary": "Config, setup, updates, and diagnostics",
+              "aside": ""
+            },
+            {
+              "term": "lando help plugin",
+              "summary": "Install and author plugins",
+              "aside": ""
+            },
+            {
+              "term": "lando help global",
+              "summary": "Host-level global app",
+              "aside": ""
+            },
+            {
+              "term": "lando help recipes",
+              "summary": "Bundled recipes",
+              "aside": ""
+            },
+            {
+              "term": "lando help scratch",
+              "summary": "Short-lived scratch apps.",
+              "aside": ""
+            },
+            {
+              "term": "lando help agent",
+              "summary": "Project-local agent skill packs for this app.",
+              "aside": ""
+            },
+            {
+              "term": "lando help snapshots",
+              "summary": "Inspect and clean up provider snapshot data.",
+              "aside": ""
+            },
+            {
+              "term": "lando help sources",
+              "summary": "Inspect and clean up the remote source cache.",
+              "aside": ""
+            },
+            {
+              "term": "lando help storage",
+              "summary": "Inspect, reset, and prune this app's data volumes.",
+              "aside": ""
+            },
+            {
+              "term": "lando help templates",
+              "summary": "Inspect project templates.",
+              "aside": ""
+            },
+            {
+              "term": "lando help db",
+              "summary": "Bundled database import, export, snapshot, restore, and reset commands.",
+              "aside": ""
+            },
+            {
+              "term": "lando help github-actions",
+              "summary": "Offline GitHub Actions workflow inspection and planning for Lando.",
+              "aside": ""
+            },
+            {
+              "term": "lando help profile",
+              "summary": "The opinionated `lando` service base.",
+              "aside": ""
+            },
+            {
+              "term": "lando help schedule",
+              "summary": "Bundled per-service scheduled jobs for Lando.",
+              "aside": ""
+            },
+            {
+              "term": "lando help --all",
+              "summary": "Every command and alias",
+              "aside": ""
+            },
+            {
+              "term": "lando <command> --help",
+              "summary": "",
+              "aside": ""
+            }
+          ]
+        }
+      ]
+    },
+    "--all": {
+      "usage": "lando help --all",
+      "sections": [
+        {
+          "title": "ALL",
+          "intro": "",
+          "rows": [
+            {
+              "term": "agent:skills:install",
+              "summary": "Write the Lando agent skill pack into this app (opt-in, never on start or rebuild).",
+              "aside": "app:agent:skills:install"
+            },
+            {
+              "term": "agent:skills:remove",
+              "summary": "Delete Lando-owned agent skill files in this app. Adopted or user files stay.",
+              "aside": "app:agent:skills:remove"
+            },
+            {
+              "term": "agent:skills:update",
+              "summary": "Refresh Lando-owned agent skill files in this app.",
+              "aside": "app:agent:skills:update"
+            },
+            {
+              "term": "app:cache:refresh",
+              "summary": "Rebuild the app plan, tooling graph, and command index without starting services.",
+              "aside": ""
+            },
+            {
+              "term": "app:config",
+              "summary": "Read or write the current app's Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:describe",
+              "summary": "Describe accepted values for a Landofile key.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:edit",
+              "summary": "Edit the app's Landofile in $EDITOR.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:explain",
+              "summary": "Report recipe provenance and which generated value sites are still managed.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:lint",
+              "summary": "Check the app's Landofile without starting it; report every problem and every check that was skipped.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:migrate",
+              "summary": "Migrate managed recipe configuration through satisfied recipe history.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:set",
+              "summary": "Set a value in the app's Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:translate",
+              "summary": "Translate a non-canonical config file into a canonical v4 Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:unset",
+              "summary": "Remove a key from the app's Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:validate",
+              "summary": "Validate the app's Landofile against the schema.",
+              "aside": ""
+            },
+            {
+              "term": "app:includes:update",
+              "summary": "Refresh includes lockfile entries; scope to named sources and run offline with --no-network.",
+              "aside": ""
+            },
+            {
+              "term": "app:includes:verify",
+              "summary": "Verify the includes lockfile pins every remote include and the pinned content matches, without updating it.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:add",
+              "summary": "Add a remote to the current app Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:env:list",
+              "summary": "List environments for a configured remote.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:list",
+              "summary": "List remotes configured for the current app.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:remove",
+              "summary": "Remove a remote from the current app Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:setup",
+              "summary": "Run remote setup checks for the current app.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:test",
+              "summary": "Test remote connectivity for the current app.",
+              "aside": ""
+            },
+            {
+              "term": "app:trust",
+              "summary": "Approve or revoke host access for this project, or list all approved project roots.",
+              "aside": ""
+            },
+            {
+              "term": "apps:gc",
+              "summary": "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
+              "aside": ""
+            },
+            {
+              "term": "bun",
+              "summary": "Proxy to the embedded Bun CLI using the current executable.",
+              "aside": "meta:bun"
+            },
+            {
+              "term": "check",
+              "summary": "Re-run the URL checks for the running app.",
+              "aside": "app:check"
+            },
+            {
+              "term": "completion",
+              "summary": "Print the tab completion script for your shell.",
+              "aside": "meta:completion"
+            },
+            {
+              "term": "config",
+              "summary": "Read or write the global Lando config.",
+              "aside": "meta:config"
+            },
+            {
+              "term": "create",
+              "summary": "Create project files from a bundled, local, or files-only Git template.",
+              "aside": "apps:create"
+            },
+            {
+              "term": "db:creds:apply",
+              "summary": "Preview or repair credentials for a running database service.",
+              "aside": ""
+            },
+            {
+              "term": "db:export",
+              "summary": "Export a database dump from a service.",
+              "aside": ""
+            },
+            {
+              "term": "db:import",
+              "summary": "Import a database dump into a service.",
+              "aside": ""
+            },
+            {
+              "term": "db:reset",
+              "summary": "Reset a database service to an empty state.",
+              "aside": ""
+            },
+            {
+              "term": "db:restore",
+              "summary": "Restore a database service from a snapshot.",
+              "aside": ""
+            },
+            {
+              "term": "db:seed",
+              "summary": "Seed a fresh database from a dump, snapshot, or running app.",
+              "aside": ""
+            },
+            {
+              "term": "db:snapshot",
+              "summary": "Create a named snapshot of a database service.",
+              "aside": ""
+            },
+            {
+              "term": "db:snapshots",
+              "summary": "List database snapshots and recovery points.",
+              "aside": ""
+            },
+            {
+              "term": "db:snapshots:prune",
+              "summary": "Preview or apply database snapshot retention.",
+              "aside": ""
+            },
+            {
+              "term": "destroy",
+              "summary": "Destroy the current Lando app and its data volumes, including databases.",
+              "aside": "app:destroy"
+            },
+            {
+              "term": "doctor",
+              "summary": "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
+              "aside": "meta:doctor"
+            },
+            {
+              "term": "events",
+              "summary": "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
+              "aside": "meta:events:follow"
+            },
+            {
+              "term": "exec",
+              "summary": "Run a command in a Lando service.",
+              "aside": "app:exec"
+            },
+            {
+              "term": "github-actions:list",
+              "summary": "Inspect local GitHub Actions workflows without executing or fetching anything.",
+              "aside": ""
+            },
+            {
+              "term": "github-actions:plan",
+              "summary": "Show which local GitHub Actions workflows and jobs an event would start, and why, without executing or fetching anything.",
+              "aside": ""
+            },
+            {
+              "term": "global:config",
+              "summary": "Read or write the host-level global Lando app Landofile stack.",
+              "aside": "meta:global:config"
+            },
+            {
+              "term": "global:config:describe",
+              "summary": "Describe accepted values for a global Landofile key.",
+              "aside": "meta:global:config:describe"
+            },
+            {
+              "term": "global:config:edit",
+              "summary": "Edit the global app's Landofile in $EDITOR.",
+              "aside": "meta:global:config:edit"
+            },
+            {
+              "term": "global:config:set",
+              "summary": "Set a value in the global app's Landofile.",
+              "aside": "meta:global:config:set"
+            },
+            {
+              "term": "global:config:unset",
+              "summary": "Remove a key from the global app's Landofile.",
+              "aside": "meta:global:config:unset"
+            },
+            {
+              "term": "global:config:validate",
+              "summary": "Validate the global app's Landofile against the schema.",
+              "aside": "meta:global:config:validate"
+            },
+            {
+              "term": "global:destroy",
+              "summary": "Destroy the host-level global Lando app provider resources.",
+              "aside": "meta:global:destroy"
+            },
+            {
+              "term": "global:disable",
+              "summary": "Disable selected global contributions or a plugin's current and future contributions.",
+              "aside": "meta:global:disable"
+            },
+            {
+              "term": "global:enable",
+              "summary": "Enable selected global contributions or a plugin's current and future contributions.",
+              "aside": "meta:global:enable"
+            },
+            {
+              "term": "global:info",
+              "summary": "Print runtime information for the host-level global Lando app.",
+              "aside": "meta:global:info"
+            },
+            {
+              "term": "global:list",
+              "summary": "List every contributed global service, its source plugin, enabled state, and per-service commands.",
+              "aside": "meta:global:list"
+            },
+            {
+              "term": "global:logs",
+              "summary": "Stream logs from the host-level global Lando app.",
+              "aside": "meta:global:logs"
+            },
+            {
+              "term": "global:rebuild",
+              "summary": "Rebuild the host-level global Lando app.",
+              "aside": "meta:global:rebuild"
+            },
+            {
+              "term": "global:reconcile",
+              "summary": "Reconcile saved global policy and retry pending cleanup without starting services.",
+              "aside": "meta:global:reconcile"
+            },
+            {
+              "term": "global:restart",
+              "summary": "Restart the host-level global Lando app (stop + start).",
+              "aside": "meta:global:restart"
+            },
+            {
+              "term": "global:start",
+              "summary": "Start the host-level global Lando app.",
+              "aside": "meta:global:start"
+            },
+            {
+              "term": "global:status",
+              "summary": "Show runtime status for the host-level global Lando app.",
+              "aside": "meta:global:status"
+            },
+            {
+              "term": "global:stop",
+              "summary": "Stop the host-level global Lando app.",
+              "aside": "meta:global:stop"
+            },
+            {
+              "term": "info",
+              "summary": "Print provider-neutral runtime info for the current app.",
+              "aside": "app:info"
+            },
+            {
+              "term": "init",
+              "summary": "Generate a new Lando app.",
+              "aside": "apps:init"
+            },
+            {
+              "term": "list",
+              "summary": "List Lando apps applied across discovered providers on this host.",
+              "aside": "apps:list"
+            },
+            {
+              "term": "logs",
+              "summary": "Stream logs from the current app.",
+              "aside": "app:logs"
+            },
+            {
+              "term": "mcp",
+              "summary": "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
+              "aside": "meta:mcp"
+            },
+            {
+              "term": "meta:plugin:build",
+              "summary": "Build the current plugin source (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:link",
+              "summary": "Symlink the current plugin into the user-global plugin store (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:publish",
+              "summary": "Publish the current plugin (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:test",
+              "summary": "Run the current plugin's Bun test suite (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:trust-authoring-root",
+              "summary": "Authorize an absolute path as a plugin authoring root.",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:unlink",
+              "summary": "Remove a previously linked plugin (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "open",
+              "summary": "Open a resolved app URL in the host browser.",
+              "aside": "app:open"
+            },
+            {
+              "term": "plugin:add",
+              "summary": "Install a plugin from npm or Git after validating its manifest.",
+              "aside": "plugin:install, meta:plugin:add"
+            },
+            {
+              "term": "plugin:remove",
+              "summary": "Remove an installed Lando plugin.",
+              "aside": "meta:plugin:remove"
+            },
+            {
+              "term": "plugin:trust",
+              "summary": "Manage trusted npm plugins and authoring roots.",
+              "aside": "meta:plugin:trust"
+            },
+            {
+              "term": "poweroff",
+              "summary": "Stop every Lando-managed service across apps.",
+              "aside": "apps:poweroff"
+            },
+            {
+              "term": "profile:list",
+              "summary": "List the PHP requests and scripts XHProf profiled, newest first.",
+              "aside": ""
+            },
+            {
+              "term": "profile:show",
+              "summary": "Show which functions took the time in a PHP profile, and what called them.",
+              "aside": ""
+            },
+            {
+              "term": "pull",
+              "summary": "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
+              "aside": "app:pull"
+            },
+            {
+              "term": "push",
+              "summary": "Push local datasets to an explicitly selected remote environment.",
+              "aside": "app:push"
+            },
+            {
+              "term": "rebuild",
+              "summary": "Rebuild artifacts and restart the current app.",
+              "aside": "app:rebuild"
+            },
+            {
+              "term": "recipes",
+              "summary": "List canonical recipes shipped with the binary.",
+              "aside": "recipes:list, meta:recipes:list"
+            },
+            {
+              "term": "recipes:describe",
+              "summary": "Print a recipe's prompts and metadata.",
+              "aside": "meta:recipes:describe"
+            },
+            {
+              "term": "recipes:validate",
+              "summary": "Validate a recipe and lint generated Landofiles across answer variants.",
+              "aside": "meta:recipes:validate"
+            },
+            {
+              "term": "restart",
+              "summary": "Restart the current app (stop + start).",
+              "aside": "app:restart"
+            },
+            {
+              "term": "run",
+              "summary": "Run a one-off command in a disposable scratch app.",
+              "aside": "scratch:run, apps:scratch:run"
+            },
+            {
+              "term": "schedule:list",
+              "summary": "List scheduled jobs with their next run, last run, and scheduler state.",
+              "aside": ""
+            },
+            {
+              "term": "schedule:run",
+              "summary": "Run a scheduled job once in its sidecar, waiting for a run in progress unless the job allows overlap.",
+              "aside": ""
+            },
+            {
+              "term": "scratch",
+              "summary": "Start a scratch Lando app.",
+              "aside": "scratch:start, apps:scratch:start"
+            },
+            {
+              "term": "scratch:destroy",
+              "summary": "Destroy a scratch Lando app.",
+              "aside": "apps:scratch:destroy"
+            },
+            {
+              "term": "scratch:gc",
+              "summary": "Inspect scratch Lando app orphans.",
+              "aside": "apps:scratch:gc"
+            },
+            {
+              "term": "scratch:info",
+              "summary": "Show information for a scratch Lando app.",
+              "aside": "apps:scratch:info"
+            },
+            {
+              "term": "scratch:list",
+              "summary": "List scratch Lando apps.",
+              "aside": "apps:scratch:list"
+            },
+            {
+              "term": "scratch:logs",
+              "summary": "Show logs for a scratch Lando app.",
+              "aside": "apps:scratch:logs"
+            },
+            {
+              "term": "scratch:stop",
+              "summary": "Stop and destroy a scratch Lando app.",
+              "aside": "apps:scratch:stop"
+            },
+            {
+              "term": "setup",
+              "summary": "Run host setup (provider, CA, router, shell integration).",
+              "aside": "meta:setup"
+            },
+            {
+              "term": "share",
+              "summary": "Start a public tunnel for the current app.",
+              "aside": "app:share"
+            },
+            {
+              "term": "share:list",
+              "summary": "List public tunnel sessions for the current app.",
+              "aside": "app:share:list"
+            },
+            {
+              "term": "share:stop",
+              "summary": "Stop a public tunnel session.",
+              "aside": "app:share:stop"
+            },
+            {
+              "term": "shell",
+              "summary": "Open an interactive host shell for the current app, or a service shell with --service.",
+              "aside": "app:shell"
+            },
+            {
+              "term": "shellenv",
+              "summary": "Print shell-profile snippets to integrate Lando into your PATH.",
+              "aside": "meta:shellenv"
+            },
+            {
+              "term": "snapshots:gc",
+              "summary": "Inspect orphaned native volume snapshots.",
+              "aside": "meta:snapshots:gc"
+            },
+            {
+              "term": "sources:gc",
+              "summary": "Inspect unused entries in the remote source cache.",
+              "aside": "meta:sources:gc"
+            },
+            {
+              "term": "ssh",
+              "summary": "Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh).",
+              "aside": "app:ssh"
+            },
+            {
+              "term": "start",
+              "summary": "Start the current Lando app.",
+              "aside": "app:start"
+            },
+            {
+              "term": "stop",
+              "summary": "Stop the current Lando app.",
+              "aside": "app:stop"
+            },
+            {
+              "term": "storage:list",
+              "summary": "List planned storage and unused volumes without starting the runtime.",
+              "aside": "app:storage:list"
+            },
+            {
+              "term": "storage:prune",
+              "summary": "Delete this app's volumes that no service in the Landofile mounts.",
+              "aside": "app:storage:prune"
+            },
+            {
+              "term": "storage:reset",
+              "summary": "Replace selected services' data volumes and start on fresh storage.",
+              "aside": "app:storage:reset"
+            },
+            {
+              "term": "templates",
+              "summary": "List bundled and reviewed templates.",
+              "aside": "templates:list, meta:templates:list"
+            },
+            {
+              "term": "templates:describe",
+              "summary": "Describe a bundled, local, or Git template: its questions, steps, and required approval.",
+              "aside": "meta:templates:describe"
+            },
+            {
+              "term": "templates:trust",
+              "summary": "List or revoke saved template source approvals.",
+              "aside": "meta:templates:trust"
+            },
+            {
+              "term": "templates:validate",
+              "summary": "Check a bundled, local, or Git template and its planned files.",
+              "aside": "meta:templates:validate"
+            },
+            {
+              "term": "uninstall",
+              "summary": "Remove Lando-owned installed files after confirmation.",
+              "aside": "meta:uninstall"
+            },
+            {
+              "term": "update",
+              "summary": "Update Lando core and plugins.",
+              "aside": "meta:update"
+            },
+            {
+              "term": "version",
+              "summary": "Print the Lando version.",
+              "aside": "meta:version"
+            },
+            {
+              "term": "x",
+              "summary": "Run a package with the embedded Bun executable (bunx-equivalent).",
+              "aside": "meta:x"
+            }
+          ]
+        }
+      ]
+    },
+    "app": {
+      "usage": "lando help app",
+      "sections": [
+        {
+          "title": "APP",
+          "intro": "Operate on the current Lando app.",
+          "rows": [
+            {
+              "term": "agent:skills:install",
+              "summary": "Write the Lando agent skill pack into this app (opt-in, never on start or rebuild).",
+              "aside": "app:agent:skills:install"
+            },
+            {
+              "term": "agent:skills:remove",
+              "summary": "Delete Lando-owned agent skill files in this app. Adopted or user files stay.",
+              "aside": "app:agent:skills:remove"
+            },
+            {
+              "term": "agent:skills:update",
+              "summary": "Refresh Lando-owned agent skill files in this app.",
+              "aside": "app:agent:skills:update"
+            },
+            {
+              "term": "app:cache:refresh",
+              "summary": "Rebuild the app plan, tooling graph, and command index without starting services.",
+              "aside": ""
+            },
+            {
+              "term": "app:config",
+              "summary": "Read or write the current app's Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:describe",
+              "summary": "Describe accepted values for a Landofile key.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:edit",
+              "summary": "Edit the app's Landofile in $EDITOR.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:explain",
+              "summary": "Report recipe provenance and which generated value sites are still managed.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:lint",
+              "summary": "Check the app's Landofile without starting it; report every problem and every check that was skipped.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:migrate",
+              "summary": "Migrate managed recipe configuration through satisfied recipe history.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:set",
+              "summary": "Set a value in the app's Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:translate",
+              "summary": "Translate a non-canonical config file into a canonical v4 Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:unset",
+              "summary": "Remove a key from the app's Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:config:validate",
+              "summary": "Validate the app's Landofile against the schema.",
+              "aside": ""
+            },
+            {
+              "term": "app:includes:update",
+              "summary": "Refresh includes lockfile entries; scope to named sources and run offline with --no-network.",
+              "aside": ""
+            },
+            {
+              "term": "app:includes:verify",
+              "summary": "Verify the includes lockfile pins every remote include and the pinned content matches, without updating it.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:add",
+              "summary": "Add a remote to the current app Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:env:list",
+              "summary": "List environments for a configured remote.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:list",
+              "summary": "List remotes configured for the current app.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:remove",
+              "summary": "Remove a remote from the current app Landofile.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:setup",
+              "summary": "Run remote setup checks for the current app.",
+              "aside": ""
+            },
+            {
+              "term": "app:remote:test",
+              "summary": "Test remote connectivity for the current app.",
+              "aside": ""
+            },
+            {
+              "term": "app:trust",
+              "summary": "Approve or revoke host access for this project, or list all approved project roots.",
+              "aside": ""
+            },
+            {
+              "term": "open",
+              "summary": "Open a resolved app URL in the host browser.",
+              "aside": "app:open"
+            },
+            {
+              "term": "pull",
+              "summary": "Pull remote datasets into the current app. Omit the environment only for a sole choice or unique default.",
+              "aside": "app:pull"
+            },
+            {
+              "term": "push",
+              "summary": "Push local datasets to an explicitly selected remote environment.",
+              "aside": "app:push"
+            },
+            {
+              "term": "share",
+              "summary": "Start a public tunnel for the current app.",
+              "aside": "app:share"
+            },
+            {
+              "term": "share:list",
+              "summary": "List public tunnel sessions for the current app.",
+              "aside": "app:share:list"
+            },
+            {
+              "term": "share:stop",
+              "summary": "Stop a public tunnel session.",
+              "aside": "app:share:stop"
+            },
+            {
+              "term": "shell",
+              "summary": "Open an interactive host shell for the current app, or a service shell with --service.",
+              "aside": "app:shell"
+            },
+            {
+              "term": "storage:list",
+              "summary": "List planned storage and unused volumes without starting the runtime.",
+              "aside": "app:storage:list"
+            },
+            {
+              "term": "storage:prune",
+              "summary": "Delete this app's volumes that no service in the Landofile mounts.",
+              "aside": "app:storage:prune"
+            },
+            {
+              "term": "storage:reset",
+              "summary": "Replace selected services' data volumes and start on fresh storage.",
+              "aside": "app:storage:reset"
+            }
+          ]
+        }
+      ]
+    },
+    "apps": {
+      "usage": "lando help apps",
+      "sections": [
+        {
+          "title": "APPS",
+          "intro": "Discover and operate across Lando apps on the host.",
+          "rows": [
+            {
+              "term": "apps:gc",
+              "summary": "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.",
+              "aside": ""
+            },
+            {
+              "term": "create",
+              "summary": "Create project files from a bundled, local, or files-only Git template.",
+              "aside": "apps:create"
+            },
+            {
+              "term": "poweroff",
+              "summary": "Stop every Lando-managed service across apps.",
+              "aside": "apps:poweroff"
+            },
+            {
+              "term": "run",
+              "summary": "Run a one-off command in a disposable scratch app.",
+              "aside": "scratch:run, apps:scratch:run"
+            },
+            {
+              "term": "scratch",
+              "summary": "Start a scratch Lando app.",
+              "aside": "scratch:start, apps:scratch:start"
+            },
+            {
+              "term": "scratch:destroy",
+              "summary": "Destroy a scratch Lando app.",
+              "aside": "apps:scratch:destroy"
+            },
+            {
+              "term": "scratch:gc",
+              "summary": "Inspect scratch Lando app orphans.",
+              "aside": "apps:scratch:gc"
+            },
+            {
+              "term": "scratch:info",
+              "summary": "Show information for a scratch Lando app.",
+              "aside": "apps:scratch:info"
+            },
+            {
+              "term": "scratch:list",
+              "summary": "List scratch Lando apps.",
+              "aside": "apps:scratch:list"
+            },
+            {
+              "term": "scratch:logs",
+              "summary": "Show logs for a scratch Lando app.",
+              "aside": "apps:scratch:logs"
+            },
+            {
+              "term": "scratch:stop",
+              "summary": "Stop and destroy a scratch Lando app.",
+              "aside": "apps:scratch:stop"
+            }
+          ]
+        }
+      ]
+    },
+    "meta": {
+      "usage": "lando help meta",
+      "sections": [
+        {
+          "title": "META",
+          "intro": "Operate on Lando itself: config, plugins, host setup.",
+          "rows": [
+            {
+              "term": "bun",
+              "summary": "Proxy to the embedded Bun CLI using the current executable.",
+              "aside": "meta:bun"
+            },
+            {
+              "term": "completion",
+              "summary": "Print the tab completion script for your shell.",
+              "aside": "meta:completion"
+            },
+            {
+              "term": "config",
+              "summary": "Read or write the global Lando config.",
+              "aside": "meta:config"
+            },
+            {
+              "term": "mcp",
+              "summary": "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
+              "aside": "meta:mcp"
+            },
+            {
+              "term": "shellenv",
+              "summary": "Print shell-profile snippets to integrate Lando into your PATH.",
+              "aside": "meta:shellenv"
+            },
+            {
+              "term": "snapshots:gc",
+              "summary": "Inspect orphaned native volume snapshots.",
+              "aside": "meta:snapshots:gc"
+            },
+            {
+              "term": "sources:gc",
+              "summary": "Inspect unused entries in the remote source cache.",
+              "aside": "meta:sources:gc"
+            },
+            {
+              "term": "templates",
+              "summary": "List bundled and reviewed templates.",
+              "aside": "templates:list, meta:templates:list"
+            },
+            {
+              "term": "templates:describe",
+              "summary": "Describe a bundled, local, or Git template: its questions, steps, and required approval.",
+              "aside": "meta:templates:describe"
+            },
+            {
+              "term": "templates:trust",
+              "summary": "List or revoke saved template source approvals.",
+              "aside": "meta:templates:trust"
+            },
+            {
+              "term": "templates:validate",
+              "summary": "Check a bundled, local, or Git template and its planned files.",
+              "aside": "meta:templates:validate"
+            },
+            {
+              "term": "uninstall",
+              "summary": "Remove Lando-owned installed files after confirmation.",
+              "aside": "meta:uninstall"
+            },
+            {
+              "term": "update",
+              "summary": "Update Lando core and plugins.",
+              "aside": "meta:update"
+            },
+            {
+              "term": "version",
+              "summary": "Print the Lando version.",
+              "aside": "meta:version"
+            },
+            {
+              "term": "x",
+              "summary": "Run a package with the embedded Bun executable (bunx-equivalent).",
+              "aside": "meta:x"
+            }
+          ]
+        }
+      ]
+    },
+    "plugin": {
+      "usage": "lando help plugin",
+      "sections": [
+        {
+          "title": "PLUGIN",
+          "intro": "Plugin install, remove, and authoring commands.",
+          "rows": [
+            {
+              "term": "plugin:add",
+              "summary": "Install a plugin from npm or Git after validating its manifest.",
+              "aside": "plugin:install, meta:plugin:add"
+            },
+            {
+              "term": "plugin:remove",
+              "summary": "Remove an installed Lando plugin.",
+              "aside": "meta:plugin:remove"
+            },
+            {
+              "term": "plugin:trust",
+              "summary": "Manage trusted npm plugins and authoring roots.",
+              "aside": "meta:plugin:trust"
+            }
+          ]
+        },
+        {
+          "title": "AUTHORING",
+          "intro": "",
+          "rows": [
+            {
+              "term": "meta:plugin:test",
+              "summary": "Run the current plugin's Bun test suite (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:build",
+              "summary": "Build the current plugin source (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:link",
+              "summary": "Symlink the current plugin into the user-global plugin store (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:unlink",
+              "summary": "Remove a previously linked plugin (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:publish",
+              "summary": "Publish the current plugin (authoring command).",
+              "aside": ""
+            },
+            {
+              "term": "meta:plugin:trust-authoring-root",
+              "summary": "Authorize an absolute path as a plugin authoring root.",
+              "aside": ""
+            }
+          ]
+        }
+      ]
+    },
+    "global": {
+      "usage": "lando help global",
+      "sections": [
+        {
+          "title": "GLOBAL",
+          "intro": "Manage the host-level global Lando app.",
+          "rows": [
+            {
+              "term": "global:config",
+              "summary": "Read or write the host-level global Lando app Landofile stack.",
+              "aside": "meta:global:config"
+            },
+            {
+              "term": "global:config:describe",
+              "summary": "Describe accepted values for a global Landofile key.",
+              "aside": "meta:global:config:describe"
+            },
+            {
+              "term": "global:config:edit",
+              "summary": "Edit the global app's Landofile in $EDITOR.",
+              "aside": "meta:global:config:edit"
+            },
+            {
+              "term": "global:config:set",
+              "summary": "Set a value in the global app's Landofile.",
+              "aside": "meta:global:config:set"
+            },
+            {
+              "term": "global:config:unset",
+              "summary": "Remove a key from the global app's Landofile.",
+              "aside": "meta:global:config:unset"
+            },
+            {
+              "term": "global:config:validate",
+              "summary": "Validate the global app's Landofile against the schema.",
+              "aside": "meta:global:config:validate"
+            },
+            {
+              "term": "global:destroy",
+              "summary": "Destroy the host-level global Lando app provider resources.",
+              "aside": "meta:global:destroy"
+            },
+            {
+              "term": "global:disable",
+              "summary": "Disable selected global contributions or a plugin's current and future contributions.",
+              "aside": "meta:global:disable"
+            },
+            {
+              "term": "global:enable",
+              "summary": "Enable selected global contributions or a plugin's current and future contributions.",
+              "aside": "meta:global:enable"
+            },
+            {
+              "term": "global:info",
+              "summary": "Print runtime information for the host-level global Lando app.",
+              "aside": "meta:global:info"
+            },
+            {
+              "term": "global:list",
+              "summary": "List every contributed global service, its source plugin, enabled state, and per-service commands.",
+              "aside": "meta:global:list"
+            },
+            {
+              "term": "global:logs",
+              "summary": "Stream logs from the host-level global Lando app.",
+              "aside": "meta:global:logs"
+            },
+            {
+              "term": "global:rebuild",
+              "summary": "Rebuild the host-level global Lando app.",
+              "aside": "meta:global:rebuild"
+            },
+            {
+              "term": "global:reconcile",
+              "summary": "Reconcile saved global policy and retry pending cleanup without starting services.",
+              "aside": "meta:global:reconcile"
+            },
+            {
+              "term": "global:restart",
+              "summary": "Restart the host-level global Lando app (stop + start).",
+              "aside": "meta:global:restart"
+            },
+            {
+              "term": "global:start",
+              "summary": "Start the host-level global Lando app.",
+              "aside": "meta:global:start"
+            },
+            {
+              "term": "global:status",
+              "summary": "Show runtime status for the host-level global Lando app.",
+              "aside": "meta:global:status"
+            },
+            {
+              "term": "global:stop",
+              "summary": "Stop the host-level global Lando app.",
+              "aside": "meta:global:stop"
+            }
+          ]
+        }
+      ]
+    },
+    "recipes": {
+      "usage": "lando help recipes",
+      "sections": [
+        {
+          "title": "RECIPES",
+          "intro": "Inspect canonical recipes shipped with Lando.",
+          "rows": [
+            {
+              "term": "recipes",
+              "summary": "List canonical recipes shipped with the binary.",
+              "aside": "recipes:list, meta:recipes:list"
+            },
+            {
+              "term": "recipes:describe",
+              "summary": "Print a recipe's prompts and metadata.",
+              "aside": "meta:recipes:describe"
+            },
+            {
+              "term": "recipes:validate",
+              "summary": "Validate a recipe and lint generated Landofiles across answer variants.",
+              "aside": "meta:recipes:validate"
+            }
+          ]
+        }
+      ]
+    },
+    "scratch": {
+      "usage": "lando help scratch",
+      "sections": [
+        {
+          "title": "SCRATCH",
+          "intro": "Short-lived scratch apps.",
+          "rows": [
+            {
+              "term": "run",
+              "summary": "Run a one-off command in a disposable scratch app.",
+              "aside": "scratch:run, apps:scratch:run"
+            },
+            {
+              "term": "scratch",
+              "summary": "Start a scratch Lando app.",
+              "aside": "scratch:start, apps:scratch:start"
+            },
+            {
+              "term": "scratch:destroy",
+              "summary": "Destroy a scratch Lando app.",
+              "aside": "apps:scratch:destroy"
+            },
+            {
+              "term": "scratch:gc",
+              "summary": "Inspect scratch Lando app orphans.",
+              "aside": "apps:scratch:gc"
+            },
+            {
+              "term": "scratch:info",
+              "summary": "Show information for a scratch Lando app.",
+              "aside": "apps:scratch:info"
+            },
+            {
+              "term": "scratch:list",
+              "summary": "List scratch Lando apps.",
+              "aside": "apps:scratch:list"
+            },
+            {
+              "term": "scratch:logs",
+              "summary": "Show logs for a scratch Lando app.",
+              "aside": "apps:scratch:logs"
+            },
+            {
+              "term": "scratch:stop",
+              "summary": "Stop and destroy a scratch Lando app.",
+              "aside": "apps:scratch:stop"
+            }
+          ]
+        }
+      ]
+    },
+    "agent": {
+      "usage": "lando help agent",
+      "sections": [
+        {
+          "title": "AGENT",
+          "intro": "Project-local agent skill packs for this app.",
+          "rows": [
+            {
+              "term": "agent:skills:install",
+              "summary": "Write the Lando agent skill pack into this app (opt-in, never on start or rebuild).",
+              "aside": "app:agent:skills:install"
+            },
+            {
+              "term": "agent:skills:remove",
+              "summary": "Delete Lando-owned agent skill files in this app. Adopted or user files stay.",
+              "aside": "app:agent:skills:remove"
+            },
+            {
+              "term": "agent:skills:update",
+              "summary": "Refresh Lando-owned agent skill files in this app.",
+              "aside": "app:agent:skills:update"
+            }
+          ]
+        }
+      ]
+    },
+    "snapshots": {
+      "usage": "lando help snapshots",
+      "sections": [
+        {
+          "title": "SNAPSHOTS",
+          "intro": "Inspect and clean up provider snapshot data.",
+          "rows": [
+            {
+              "term": "snapshots:gc",
+              "summary": "Inspect orphaned native volume snapshots.",
+              "aside": "meta:snapshots:gc"
+            }
+          ]
+        }
+      ]
+    },
+    "sources": {
+      "usage": "lando help sources",
+      "sections": [
+        {
+          "title": "SOURCES",
+          "intro": "Inspect and clean up the remote source cache.",
+          "rows": [
+            {
+              "term": "sources:gc",
+              "summary": "Inspect unused entries in the remote source cache.",
+              "aside": "meta:sources:gc"
+            }
+          ]
+        }
+      ]
+    },
+    "storage": {
+      "usage": "lando help storage",
+      "sections": [
+        {
+          "title": "STORAGE",
+          "intro": "Inspect, reset, and prune this app's data volumes.",
+          "rows": [
+            {
+              "term": "storage:list",
+              "summary": "List planned storage and unused volumes without starting the runtime.",
+              "aside": "app:storage:list"
+            },
+            {
+              "term": "storage:prune",
+              "summary": "Delete this app's volumes that no service in the Landofile mounts.",
+              "aside": "app:storage:prune"
+            },
+            {
+              "term": "storage:reset",
+              "summary": "Replace selected services' data volumes and start on fresh storage.",
+              "aside": "app:storage:reset"
+            }
+          ]
+        }
+      ]
+    },
+    "templates": {
+      "usage": "lando help templates",
+      "sections": [
+        {
+          "title": "TEMPLATES",
+          "intro": "Inspect project templates.",
+          "rows": [
+            {
+              "term": "templates:describe",
+              "summary": "Describe a bundled, local, or Git template: its questions, steps, and required approval.",
+              "aside": "meta:templates:describe"
+            },
+            {
+              "term": "templates:trust",
+              "summary": "List or revoke saved template source approvals.",
+              "aside": "meta:templates:trust"
+            },
+            {
+              "term": "templates:validate",
+              "summary": "Check a bundled, local, or Git template and its planned files.",
+              "aside": "meta:templates:validate"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

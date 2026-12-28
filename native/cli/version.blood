@@ -1,0 +1,72 @@
+namespace lando
+
+fn version_help(token: str) -> u8 needs { std.sys.Stdio } {
+    let resolution = if token == "version" { "lando version runs meta:version (built-in alias).\n\n" } else { "" }
+    support.line("Print the Lando version.\n\n${resolution}USAGE\n  lando version\n\nALIASES\n  meta:version\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.")
+}
+
+priv fn projection_error(inv: Invocation, keys: Vec<str>, reason: str) -> u8 needs { std.sys.Stdio } {
+    let message = "Unknown projection key."
+    let remedy = "Pass a key from the command result."
+    let command = "meta:version"
+    if reason == "duplicate_key" {
+        message = "Duplicate projection key."
+        remedy = "Pass each result key once."
+    } else if reason == "format_conflict" {
+        message = "JSON projection requires an envelope format."
+        remedy = "Use --format=json or --format=yaml, or omit --format when projecting or using --jq."
+        command = "cli:json-control"
+    }
+    let requested: Vec<str> = []
+    for field in inv.fields { requested.push(diagnostic_token(field)) }
+    if inv.format == "yaml" {
+        let yaml = "apiVersion: v4\ncommand: $command\nok: false\nerror:\n  _tag: JsonProjectionError\n  message: ${std.json.encode(message)}\n  remediation: ${std.json.encode(remedy)}\n  reason: $reason\n  keys:"
+        for field in requested { yaml.push("\n    - ${yaml_scalar(field)}") }
+        yaml.push("\n  available:")
+        for field in keys { yaml.push("\n    - $field") }
+        let _ = support.line("$yaml\nwarnings: []\ndeprecations: []")
+    } else {
+        let error = "{\"_tag\":\"JsonProjectionError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"reason\":\"$reason\",\"keys\":${std.json.encode(requested)},\"available\":${std.json.encode(keys)}}"
+        let _ = support.line(support.envelope(command, false, error))
+    }
+    if reason == "format_conflict" { 2 } else { 1 }
+}
+
+priv fn structured_version(inv: Invocation) -> u8 needs { std.sys.Stdio } {
+    let keys: Vec<str> = ["core", "bun", "platform"]
+    if inv.json_list { return support.line(std.json.encode(keys)) }
+    let fields = if inv.fields.is_empty() { keys.clone() } else { inv.fields.clone() }
+    let result = ""
+    let seen: Vec<str> = []
+    for key in fields {
+        if seen.contains(key) { return projection_error(inv, keys, "duplicate_key") }
+        if !keys.contains(key) { return projection_error(inv, keys, "unknown_key") }
+        seen.push(key.clone())
+        let value = if key == "core" { version() } else if key == "bun" { catalog_bun() } else { "linux" }
+        if inv.format == "yaml" {
+            result.push("\n  $key: $value")
+        } else {
+            if !result.is_empty() { result.push(",") }
+            result.push("\"$key\":${std.json.encode(value)}")
+        }
+    }
+    if inv.format == "yaml" {
+        return support.line("apiVersion: v4\ncommand: meta:version\nok: true\nresult:$result\nwarnings: []\ndeprecations: []")
+    }
+    support.line(support.envelope("meta:version", true, "{$result}"))
+}
+
+fn print_version(inv: Invocation) -> u8 needs { std.sys.Stdio } {
+    if inv.help {
+        if inv.format != "text" { return unsupported(inv) }
+        return version_help(inv.command)
+    }
+    let index = if !inv.rest.is_empty() && inv.rest[0] == "--" { 1u64 } else { 0u64 }
+    if !inv.command.is_empty() && inv.rest.len() > index { return version_arg_error(inv.rest[index], inv) }
+    if inv.format == "json" || inv.format == "yaml" || inv.format == "text" && inv.json_list {
+        return structured_version(inv)
+    }
+    if !inv.fields.is_empty() { return projection_error(inv, [], "format_conflict") }
+    if inv.format == "text" { return support.line(version()) }
+    unsupported_format("meta:version", inv)
+}

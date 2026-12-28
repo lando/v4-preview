@@ -1,0 +1,75 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "samples_per_case": 30,
+  "payload": {
+    "baseline": {
+      "files": {
+        "lando": {
+          "bytes": 275954192,
+          "gzip9_bytes": 150425139,
+          "sha256": "f04501f25ffed43b6c3b63b3ffdfb4cb887f9b7a72d5cf852e4f5634c6689a0a"
+        }
+      },
+      "direct_dependencies": [
+        "libc.so.6",
+        "ld-linux-x86-64.so.2",
+        "libpthread.so.0",
+        "libdl.so.2",
+        "libm.so.6"
+      ],
+      "bytes": 275954192,
+      "gzip9_bytes": 150425139
+    },
+    "native": {
+      "files": {
+        "lando": {
+          "bytes": 452936,
+          "gzip9_bytes": 191852,
+          "sha256": "c7d983200b29b349c213c4ac4d4763b904119d16890969495884cc5634b21266"
+        },
+        "licenses/blood/LICENSE": {
+          "bytes": 1064,
+          "gzip9_bytes": 645,
+          "sha256": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+        },
+        "licenses/blood/THIRD-PARTY-NOTICES.md": {
+          "bytes": 27891,
+          "gzip9_bytes": 9169,
+          "sha256": "0920dac6e3c806e9d752e8ce3a78fa1b67db77ad0dd921880f85cd349963d9d5"
+        },
+        "licenses/blood/UNICODE-LICENSE.txt": {
+          "bytes": 1995,
+          "gzip9_bytes": 1063,
+          "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+        }
+      },
+      "direct_dependencies": [
+        "libc.so.6"
+      ],
+      "bytes": 483886,
+      "gzip9_bytes": 202729
+    }
+  },
+  "fresh_process_ms": {
+    "--version": {
+      "baseline": {
+        "median": 15.46799,
+        "p95": 23.626351
+      },
+      "native": {
+        "median": 1.6238345,
+        "p95": 2.61192
+      }
+    },
+    "--help": {
+      "baseline": {
+        "median": 23.9493195,
+        "p95": 42.374834
+      },
+      "native": {
+        "median": 1.702175,
+        "p95": 2.746012
+      }
+    }
+  }
+}

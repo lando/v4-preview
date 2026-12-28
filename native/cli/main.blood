@@ -1,0 +1,56 @@
+namespace lando
+
+fn unsupported(inv: Invocation) -> u8 needs { std.sys.Stdio } {
+    let message = "This operation is unavailable in the native preview."
+    if inv.format == "json" || inv.format == "ndjson" {
+        let payload = "{\"_tag\":\"NativeUnsupportedError\",\"message\":${std.json.encode(message)},\"remediation\":\"Use the complete Lando CLI.\"}"
+        let result = support.envelope("cli:native", false, payload)
+        let _ = support.line(if inv.format == "json" { result.clone() } else { "{\"_tag\":\"result\",\"envelope\":$result}" })
+        return 2
+    }
+    support.failure("$message Use the complete Lando CLI.", 2)
+}
+
+fn canonical(token: str) -> str {
+    for row in aliases().lines() {
+        let names = row.split(" ")
+        if names.contains(token) { return names[0].clone() }
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if !args.is_empty() && args[0].starts_with("__internal:") {
+        return route(args[0], args) ?? unsupported(Invocation {})
+    }
+    let inv = parse(args)
+    if !inv.error.is_empty() { return selection_error(inv) }
+    if inv.command == "help" && inv.version {
+        for arg in args {
+            if arg == "--" { break }
+            if arg == "-v" || arg == "-V" || arg == "--version" { return flag_error("cli:help", arg, inv) }
+        }
+    }
+    if inv.has_jq { return unsupported(inv) }
+    if inv.help && inv.rest.is_empty() && !inv.command.is_empty() &&
+        !page_data(inv.command).is_empty() && inv.format == "text" {
+        return help(inv.command, inv)
+    }
+    let id = canonical(inv.command)
+    if id == "meta:version" || inv.version && !inv.help && inv.command.is_empty() {
+        return print_version(inv)
+    }
+    if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
+        if inv.format != "text" || inv.rest.len() > 1 { return unsupported(inv) }
+        let topic = if inv.rest.is_empty() { "" } else { inv.rest[0].clone() }
+        if canonical(topic) == "meta:version" { return version_help(topic) }
+        return help(topic, inv)
+    }
+    let token = if inv.command.is_empty() { inv.rest[0].clone() } else { inv.command.clone() }
+    let key = if id.is_empty() { token.clone() } else { id.clone() }
+    if key.starts_with("__internal:") { return unknown(token, inv) }
+    if route(key, args) is .Some(status) { return status }
+    if !id.is_empty() { return unsupported(inv) }
+    unknown(token, inv)
+}

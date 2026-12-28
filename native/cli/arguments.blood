@@ -1,0 +1,219 @@
+namespace lando
+
+// Dispatcher selections only. Command handlers receive the original argv so
+// their own option arity, passthrough boundaries and consent stay intact.
+pub struct Invocation {
+    pub command: str = "",
+    pub rest: Vec<str> = [],
+    pub help: bool = false,
+    pub version: bool = false,
+    pub format: str = "",
+    pub json_list: bool = false,
+    pub fields: Vec<str> = [],
+    pub has_jq: bool = false,
+    pub jq: str = "",
+    pub renderer: str = "",
+    pub log_level: str = "",
+    pub color: str = "auto",
+    pub trace: bool = false,
+    pub trust_project: bool = false,
+    pub deprecation_warnings: bool = true,
+    pub error: str = "",
+    pub flag: str = "",
+    pub value: str = "",
+}
+
+// Only consume a space-separated field list if unambiguous. A single key
+// requires '=' so "exec --json echo" still executes echo.
+priv fn space_fields(raw: str) -> bool {
+    if !raw.contains(",") && !raw.contains(".") { return false }
+    for field in raw.split(",") {
+        if field.is_empty() { return false }
+        for i in 0..field.len() {
+            let c = field.byte(i)
+            if c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+            if i > 0 && (c == 45 || c == 46 || c >= 48 && c <= 57) { continue }
+            return false
+        }
+    }
+    true
+}
+
+// The reference resolves selections by category, then by occurrence.
+priv fn priority(flag: str) -> u8 {
+    if flag == "--log-level" { return 1 }
+    if flag == "--renderer" { return 3 }
+    if flag == "--color" { return 4 }
+    if flag == "--format" || flag == "--json" || flag == "--jq" { return 5 }
+    2
+}
+
+priv fn Invocation.reject(mut inv: Invocation, flag: str, value: str, message: str) {
+    if !inv.error.is_empty() && priority(inv.flag) <= priority(flag) { return }
+    inv.flag = flag.clone()
+    inv.value = value.clone()
+    inv.error = message.clone()
+}
+
+priv fn Invocation.select(mut inv: Invocation, flag: str, value: str, missing: bool) {
+    let label = "result format"
+    let choices = "text, json, yaml, table, ndjson"
+    if flag == "--renderer" {
+        label = "renderer"
+        choices = "lando, json, plain, verbose"
+    } else if flag == "--log-level" {
+        label = "log level"
+        choices = "none, error, warn, info, debug, trace"
+    } else if flag == "--color" {
+        label = "color"
+        choices = "auto, always, never"
+    }
+    if missing {
+        inv.reject(flag, value, "$flag requires a value (one of: $choices).")
+    } else if !choices.split(", ").contains(value) {
+        inv.reject(flag, value, "Unsupported $label value \"$value\" from flag. Allowed: $choices.")
+    } else if flag == "--format" {
+        inv.format = value.clone()
+    } else if flag == "--renderer" {
+        inv.renderer = value.clone()
+    } else if flag == "--color" {
+        inv.color = value.clone()
+    } else {
+        inv.log_level = value.clone()
+    }
+}
+
+pub fn parse(args: Vec<str>) -> Invocation {
+    let inv = Invocation {}
+    let head = true
+    let json = false
+    let debug = false
+    let verbose = false
+    let i = 0u64
+    while i < args.len() {
+        let token = args[i]
+        if token == "--" {
+            for n in i..args.len() { inv.rest.push(args[n].clone()) }
+            break
+        }
+        i += 1
+        if token == "--help" || token == "-h" {
+            inv.help = true
+            head = false
+            continue
+        }
+        if token == "--version" || token == "-v" || token == "-V" {
+            inv.version = true
+            head = false
+            continue
+        }
+        if token == "-j" { json = true; continue }
+        if token == "--debug" { debug = true; continue }
+        if token == "--verbose" { verbose = true; continue }
+        if token == "--trace" { inv.trace = true; continue }
+        if token == "--trust-project" { inv.trust_project = true; continue }
+        if token == "--no-deprecation-warnings" { inv.deprecation_warnings = false; continue }
+        let eq = token.find("=") ?? token.len()
+        let flag = token[..eq].clone()
+        let adjacent = i < args.len() && !args[i].starts_with("-")
+        if flag == "--expand" || flag == "--no-expand" || flag == "--collapse" || flag == "--no-collapse" ||
+            flag == "--no-tail" || token == "--tail" && !adjacent {
+            let kind = if flag.ends_with("expand") { "expand" } else { "collapse" }
+            let feature = if flag.ends_with("tail") { "renderer `task.detail` streaming-tail control flag" }
+                else { "renderer task tree $kind configuration flag" }
+            inv.reject(flag, "", "Renderer flag $flag: $feature is not available.")
+            continue
+        }
+        if flag == "--json" || flag == "--jq" || flag == "--format" || flag == "--renderer" ||
+            flag == "--log-level" || flag == "--color" {
+            let attached = eq < token.len()
+            let consume = !attached && adjacent && (flag != "--json" || space_fields(args[i]))
+            let value = if attached { token[eq+1..].clone() } else if consume { args[i].clone() } else { "" }
+            if consume { i += 1 }
+            let missing = !consume && value.is_empty()
+            if flag == "--json" {
+                let keys: Vec<str> = []
+                if attached || consume {
+                    for field in value.split(",") { keys.push(field.trim()) }
+                }
+                if keys.contains("") {
+                    inv.reject(flag, value, "Invalid --json field list \"$value\".")
+                } else {
+                    json = true
+                    inv.json_list = keys.is_empty()
+                    inv.fields = keys
+                }
+            } else if flag == "--jq" {
+                if missing { inv.reject(flag, value, "--jq requires a value.") }
+                else {
+                    json = true
+                    inv.has_jq = true
+                    inv.jq = value
+                }
+            } else {
+                inv.select(flag, value, missing)
+            }
+            continue
+        }
+        if head && (token == "-" || !token.starts_with("-")) { inv.command = token.clone() }
+        else { inv.rest.push(token.clone()) }
+        head = false
+    }
+    if inv.renderer.is_empty() { inv.renderer = if debug || verbose { "verbose" } else { "lando" } }
+    if inv.log_level.is_empty() { inv.log_level = if debug { "debug" } else { "none" } }
+    if inv.format.is_empty() {
+        let absent = inv.command.is_empty() && inv.rest.is_empty() && !inv.version && !inv.help
+        inv.format = if json && inv.json_list && absent && inv.error.is_empty() { "text" }
+            else if json || inv.renderer == "json" { "json" } else { "text" }
+    }
+    inv
+}
+
+test "control flags and global selections respect the end of options" {
+    let inv = parse(["--color", "never", "start", "-h", "--", "--format", "json", "-v"])
+    assert inv.command == "start" && inv.color == "never" && inv.help && !inv.version
+    assert inv.format == "text" && inv.rest == ["--", "--format", "json", "-v"]
+    for token in ["--version", "-v", "-V"] { assert parse([token.clone()]).version }
+    assert parse(["--help", "start"]).command.is_empty()
+    assert parse(["--verbose=true", "start"]).rest == ["--verbose=true", "start"]
+}
+
+test "json projections preserve positionals and jq filters with equals" {
+    let inv = parse(["exec", "--json", "echo"])
+    assert inv.json_list && inv.format == "json" && inv.rest == ["echo"]
+    assert parse(["--json"]).format == "text"
+    assert parse(["--json", "--version"]).format == "json"
+    assert parse(["--json", "--help"]).format == "json"
+    assert parse(["--jq", ""]).has_jq && !parse(["--jq="]).has_jq
+    assert parse(["--json", "app.name,_b-2", "start"]).fields == ["app.name", "_b-2"]
+    assert parse(["--json", "a,2", "start"]).command == "a,2"
+    assert parse(["--json=a, b", "--json=c"]).fields == ["c"]
+    assert parse(["--json="]).flag == "--json"
+    assert parse(["--jq=.a==1"]).jq == ".a==1"
+}
+
+test "explicit selections win and failures follow category order" {
+    let inv = parse(["--format=yaml", "--renderer=json", "-j", "--log-level", "warn", "--debug"])
+    assert inv.format == "yaml" && inv.renderer == "json" && inv.log_level == "warn"
+    assert parse(["--debug"]).renderer == "verbose"
+    assert parse(["--format", "--color=bad", "--log-level"]).flag == "--log-level"
+    assert parse(["--format=bad", "-j"]).format == "json"
+    assert parse(["--color", "--help"]).error == "--color requires a value (one of: auto, always, never)."
+    assert parse(["logs", "--tail", "5", "--tail=6"]).rest == ["--tail", "5", "--tail=6"]
+    assert parse(["--tail", "-h"]).flag == "--tail"
+}
+
+test "diagnostic selections and reserved spellings retain their roles" {
+    let inv = parse(["--verbose", "--trace", "--no-deprecation-warnings", "--trust-project", "start"])
+    assert inv.renderer == "verbose" && inv.trace && !inv.deprecation_warnings && inv.trust_project
+    assert inv.log_level == "none" && inv.command == "start"
+    for name in ["--expand", "--no-expand", "--collapse", "--no-collapse", "--no-tail"] {
+        assert parse(["$name=1"]).flag == name
+    }
+    assert parse(["--renderer=plain", "--verbose"]).renderer == "plain"
+    assert parse(["--renderer=json"]).format == "json"
+    assert parse(["--color=always", "--color", "auto"]).color == "auto"
+    assert parse(["--format", "text", "-j"]).format == "text"
+    assert parse(["--format=ndjson"]).format == "ndjson"
+    assert parse(["--format=table"]).format == "table"
+}

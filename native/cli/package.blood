@@ -1,0 +1,8 @@
+Package {
+    name: "lando"
+    entry: "lando.main"
+    caps: [.Stdio, .Env]
+    deps: [
+        Dep { name: "support", caps: [.Stdio] }
+    ]
+}

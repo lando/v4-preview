@@ -1,0 +1,16 @@
+namespace support
+
+pub fn line(text: str) -> u8 needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { 0 } else { 1 }
+}
+
+pub fn failure(message: str, status: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    status
+}
+
+// Payload is already JSON. Keep field order stable for machine clients.
+pub fn envelope(command: str, ok: bool, payload: str) -> str {
+    let field = if ok { "result" } else { "error" }
+    "{\"apiVersion\":\"v4\",\"command\":${std.json.encode(command)},\"ok\":${std.json.encode(ok)},\"$field\":$payload,\"warnings\":[],\"deprecations\":[]}"
+}

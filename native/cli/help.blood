@@ -1,0 +1,67 @@
+namespace lando
+
+@derive(std.Json)
+priv struct Row { term: str, summary: str, aside: str }
+
+@derive(std.Json)
+priv struct Section { title: str, intro: str, rows: Vec<Row> }
+
+@derive(std.Json)
+priv struct Page { usage: str, sections: Vec<Section> }
+
+priv fn env(key: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(key) ?? ""
+}
+
+priv fn style(inv: Invocation) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    if inv.renderer != "lando" { return false }
+    let mode = if inv.color == "auto" { env("LANDO_COLOR") } else { inv.color.clone() }
+    if mode == "always" || mode == "never" { return mode == "always" }
+    if !env("NO_COLOR").is_empty() || env("TERM") == "dumb" { return false }
+    for key in ["FORCE_COLOR", "CLICOLOR_FORCE"] {
+        let value = env(key)
+        if !value.is_empty() && value != "0" && value != "false" { return true }
+    }
+    std.sys.Stdio.is_tty(1)
+}
+
+priv fn paint(enabled: bool, code: str, text: str) -> str {
+    if enabled { "\x1b[${code}m$text\x1b[0m" } else { text.clone() }
+}
+
+priv fn render(page: Page, styled: bool) -> str {
+    let out = paint(styled, "1", "Lando  ${version()}  linux-x64")
+    out.push("\n\n${paint(styled, "2", "USAGE")}\n  ${paint(styled, "36", page.usage)}")
+    for section in page.sections {
+        out.push("\n\n${paint(styled, "2", section.title)}")
+        if !section.intro.is_empty() { out.push("\n${section.intro}") }
+        let width = 0u64
+        for row in section.rows {
+            let size = row.term.len()
+            if size <= 28 && size > width { width = size }
+        }
+        for row in section.rows {
+            out.push("\n  ${paint(styled, "36", row.term)}")
+            if row.summary.is_empty() && row.aside.is_empty() { continue }
+            out.push("  ")
+            if row.term.len() < width {
+                for _ in row.term.len()..width { out.push(" ") }
+            }
+            out.push(row.summary)
+            if !row.aside.is_empty() {
+                if !row.summary.is_empty() { out.push(" ") }
+                out.push(paint(styled, "2", "(${row.aside})"))
+            }
+        }
+    }
+    out
+}
+
+fn help(topic: str, inv: Invocation) -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let data = page_data(topic)
+    if data.is_empty() { return unsupported(inv) }
+    match try std.json.decode<Page>(data) {
+        .Ok(page) => support.line(render(page, style(inv))),
+        .Err(_) => support.failure("Invalid embedded help catalog.", 1),
+    }
+}

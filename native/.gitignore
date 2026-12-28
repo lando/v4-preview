@@ -1,0 +1,7 @@
+/.local/
+/dist/
+/.blood/
+/cli/routes.blood
+/cli/stamp.blood
+__pycache__/
+/cli/catalog.blood
