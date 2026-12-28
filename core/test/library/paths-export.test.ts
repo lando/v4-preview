@@ -115,6 +115,7 @@ describe("@lando/core/paths package export", () => {
       "./account-database": "./src/account-database.ts",
       "./config-sources": "./src/config-sources.ts",
       "./exclusion-matcher": "./src/exclusion-matcher.ts",
+      "./executable": "./src/executable.ts",
       "./host-directory": "./src/host-directory.ts",
       "./overlay": "./src/overlay.ts",
       "./private-group": "./src/private-group.ts",
