@@ -140,3 +140,16 @@ test.each([
   expect(error._tag === "Some" ? error.value._tag : undefined).toBe("LandofileValidationError");
   expect(error._tag === "Some" ? error.value.message : "").toContain("!override the containing value");
 });
+
+test("an unmergeable lower prefix fails authoring validation without a defect", () => {
+  const result = decodeLandofileAuthoringLayer(
+    ".lando.local.yml",
+    { toolingDefaults: { env: { B: "2" } } },
+    { toolingDefaults: { env: ["BAD"] } },
+  );
+  expect(Effect.runSync(Effect.flip(result))).toMatchObject({
+    _tag: "LandofileValidationError",
+    file: ".lando.local.yml",
+    issues: expect.arrayContaining([expect.objectContaining({ path: ["toolingDefaults", "env", 0] })]),
+  });
+});

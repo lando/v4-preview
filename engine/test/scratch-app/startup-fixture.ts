@@ -53,7 +53,7 @@ interface StartupFixtureOptions {
   readonly routes?: AppPlan["routes"];
   readonly defaultDomain?: string | undefined;
   /** Fields merged into the source app's `web` service. */
-  readonly web?: Partial<Pick<ServicePlan, "processUser" | "endpoints" | "environment">>;
+  readonly web?: Partial<Pick<ServicePlan, "dotenv" | "environment">>;
   /** Model a replaced volume whose planful removal is skipped. */
   readonly changedVolume?: boolean;
 }

@@ -76,6 +76,7 @@ export interface ServiceCreateLowering {
   readonly stop: CreateStop;
   readonly knobs: PodmanComposeKnobRealization;
   readonly defaultLogConfig: ContainerLogConfig;
+  readonly defaultSysctls: LifecycleDialect["defaultSysctls"];
   readonly networks: CreateNetworks;
 }
 
@@ -208,6 +209,7 @@ export const lowerServiceCreate = (
       stop: createStop(process, knobs),
       knobs,
       defaultLogConfig: dialect.defaultLogConfig,
+      defaultSysctls: dialect.defaultSysctls,
       networks: createNetworks(plan, service, dialect),
     };
   });

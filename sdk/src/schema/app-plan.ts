@@ -124,7 +124,7 @@ const ServicePlanFields = {
   }),
   processUser: ServiceProcessUser.annotate({
     description:
-      "Resolved main-process identity every runtime consumer reads: container creation, volume-root initialization, probes, low-port warnings, and `lando info`.",
+      "Resolved main-process identity used for container creation, volume-root initialization, probes, and `lando info`.",
   }),
   projectUser: Schema.optionalKey(ServiceProjectUser).annotate({
     description:

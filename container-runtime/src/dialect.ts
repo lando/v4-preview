@@ -45,6 +45,7 @@ export interface LifecycleDialect {
    * service that logs heavily cannot fill the disk. Authored `logging` replaces it whole.
    */
   readonly defaultLogConfig: ContainerLogConfig;
+  readonly defaultSysctls: Readonly<Record<string, string>>;
   /**
    * How service containers join the shared Lando network.
    *
@@ -206,6 +207,7 @@ export const libpodLifecycleDialect: LifecycleDialect = {
   // The pinned Podman 6.0.1 starts the log file over at `max-size`, so one file holds the
   // whole budget. Name the file driver because journald's limits are journal-wide.
   defaultLogConfig: { Type: "k8s-file", Config: { "max-size": "30m" } },
+  defaultSysctls: { "net.ipv4.ip_unprivileged_port_start": "0" },
   sharedNetworkAttachment: "create-body",
   volumePrune: { enabled: true },
 };
@@ -216,6 +218,7 @@ export const dockerLifecycleDialect: LifecycleDialect = {
   // Docker checks log options against the driver, so the driver is named. `json-file` rotates
   // only when a create request asks: three files of 10 MB.
   defaultLogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
+  defaultSysctls: {},
   sharedNetworkAttachment: "connect-after-create",
 };
 

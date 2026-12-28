@@ -453,6 +453,15 @@ test.each([
     },
   },
   {
+    row: "an expression in a bare label's key",
+    path: ["services", "web", "labels", 0],
+    value: "{{ env.LABEL }}",
+    refusal: {
+      message: "Key expressions are not supported at services.web.labels.0.",
+      suggestion: "Write the key before = as plain text; only the value after = can hold an expression.",
+    },
+  },
+  {
     row: "a plan-time extra_hosts address",
     path: ["services", "web", "extra_hosts", 0],
     value: "peer.test={{ app.name }}",

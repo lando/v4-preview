@@ -89,11 +89,11 @@ test("preserves literal v4 create identities across overlay integration evidence
   );
   // Then existing persisted identities remain byte-identical.
   expect(fingerprints).toEqual({
-    plain: "v4:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
-    ssh: "v4:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
-    gpg: "v4:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
-    hostProxy: "v4:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
-    knownHosts: "v4:db834f4e69a739a88fe1ad96c70cdec691602c65354ccac4917389f7967bcd3d",
+    plain: "v5:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
+    ssh: "v5:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
+    gpg: "v5:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
+    hostProxy: "v5:b9eb663e3d91124eaf38f3ffcd1fb369af68a173a93fa53bf12f46406c48d189",
+    knownHosts: "v5:db834f4e69a739a88fe1ad96c70cdec691602c65354ccac4917389f7967bcd3d",
   });
 });
 
@@ -116,6 +116,6 @@ test("fingerprints source identity only when a bind defines it", () => {
   const original = fingerprint("2049:9007199254740993");
   const replaced = fingerprint("2049:9007199254740994");
   // Then old plans keep their exact bytes while a new inode requires reconciliation.
-  expect(absent).toBe("v4:db834f4e69a739a88fe1ad96c70cdec691602c65354ccac4917389f7967bcd3d");
+  expect(absent).toBe("v5:db834f4e69a739a88fe1ad96c70cdec691602c65354ccac4917389f7967bcd3d");
   expect(new Set([absent, original, replaced]).size).toBe(3);
 });

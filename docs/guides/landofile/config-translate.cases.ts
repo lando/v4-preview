@@ -45,6 +45,37 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "translate-refuses-v4-assignment-name-expression",
+    reason: "Conversion identifies the lower assignment by index without disclosing its contents.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            join(context.testDir, ".lando.yml"),
+            `name: layers\nlando: ^4\nservices:\n  web:\n    type: node:22\n    environment: ["A=1", "{{ env.PRIVATE_ENTRY }}"]\n`,
+          );
+          await Bun.write(
+            join(context.testDir, ".lando.local.yml"),
+            "# lando-lint: expect-invalid Lando 3 service overrides\nservices:\n  web:\n    overrides:\n      environment: [B=2]\n",
+          );
+        });
+        const preview = yield* context.runCli(
+          "lando app:config:translate --from lando3 --file .lando.local.yml --format=json",
+        );
+        expect(preview.exitCode, preview.stdout).toBe(1);
+        expect(JSON.parse(preview.stdout).error).toMatchObject({
+          _tag: "ConfigTranslateError",
+          cause: {
+            file: ".lando.yml",
+            issues: [{ path: ["services", "web", "environment", 1], source: { layer: "canonical" } }],
+          },
+        });
+        expect(preview.stdout + preview.stderr).not.toContain("PRIVATE_ENTRY");
+      }),
+  },
+  {
     id: "translate-preview-secrets",
     reason: "A preview hides a whole password but shows an expression that only names one.",
     tags: ["translate"],
