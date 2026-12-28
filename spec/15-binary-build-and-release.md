@@ -110,7 +110,7 @@ Every released artifact MUST be signed; self-signed artifacts are limited to loc
 | Windows | Authenticode with trusted timestamping plus a cosign signature over the same bytes. |
 | Linux | GPG- and cosign-signed SHA-256 and SHA-512 checksum manifests; ELF binaries are not signed inline. |
 
-Installers and self-update MUST verify checksums and signatures. Trust roots are embedded or vendored as appropriate, active fingerprints are published, and rotation MUST be bootstrapped by a release trusted by the previous roots.
+The release pipeline MUST verify signatures before publication. Installer scripts verify the selected binary against their embedded checksum (§17.7). Self-update verifies the channel manifest signature and the binary against that manifest (§17.6). Trust roots are embedded or vendored as appropriate, active fingerprints are published, and rotation MUST be bootstrapped by a release trusted by the previous roots.
 
 ### 17.5 Supply-chain artifacts
 
@@ -152,7 +152,7 @@ On POSIX, link (or exclusively copy) the live build to its digest-named backup b
 
 `lando update --rollback` selects the newest intact recorded build that is not live. It verifies and copies that build through the same operation, making the formerly live build the next rollback target. It does not use the network, update plugins, or change the signed-manifest floor. `--dry-run` reports the version or the blocker without writing. Rollback is incompatible with `--channel`, `--only`, and `--trust-git`. It restores the executable, not mutable state that a newer build wrote.
 
-Updater operations MUST touch only the recorded executable (§17.7) and its recorded siblings. They MUST NOT alter a Lando 3 executable, Lando 3 state, or unrelated PATH entries. Permission failure MUST surface explicit manual elevation instructions; Lando MUST NOT invoke `sudo` or UAC silently.
+These operations MUST NOT alter a Lando 3 executable, Lando 3 state, an unrelated file such as `lando.bak`, or unrelated PATH entries. Permission failure MUST name the blocked path. Lando MUST NOT invoke `sudo` or request UAC on its own.
 
 Update telemetry, when enabled, records only outcome, versions, channel, and platform. It MUST NOT include paths, hostnames, or user identifiers.
 
