@@ -53,6 +53,7 @@ import { readAppFiles } from "./file-dialects.ts";
 import { establishedAppRecipe } from "./lando3-defaults.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
+import { versionNote } from "./lower-catalog-version.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
@@ -149,6 +150,17 @@ const convertFiles = Effect.fnUntraced(function* (
     authored.prefixes,
   );
   const recipePresent = below.recipe !== undefined || folded.some((view) => view.recipe !== undefined);
+  const versionChanges = [
+    ...versioned.versionChanges,
+    ...authored.prefixes
+      .filter(({ targetLayer }) => versioned.effectiveLayers.has(targetLayer))
+      .flatMap(({ versionChanges }) => versionChanges)
+      .map((change) =>
+        change.setting === "services.appserver.type"
+          ? { ...change, phpUpgrade: versioned.phpUpgrade }
+          : change,
+      ),
+  ];
   const diagnostics = [
     ...topLevelDispositions(merged, fallback),
     ...legacyReferenceDiagnostics(merged, fallback),
@@ -156,6 +168,7 @@ const convertFiles = Effect.fnUntraced(function* (
     ...emptySectionDiagnostics(prefixes, established, authored.prefixes),
     ...planned.diagnostics,
     ...versioned.diagnostics,
+    ...versionNote(versionChanges, ports.serviceFacts),
     ...settled.diagnostics,
     ...authored.diagnostics,
     ...prefixes.flatMap(({ merged }) =>

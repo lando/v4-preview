@@ -7,6 +7,7 @@ import { Result, Schema } from "effect";
 import { readsLegacyTopLevelImage } from "./catalog.ts";
 import type { ClaimCursor } from "./claims.ts";
 import type { Lando3Path, Lando3TranslatorPorts, LegacyOccurrence } from "./contract.ts";
+import type { VersionChange } from "./lower-catalog-version.ts";
 import { mapping } from "./recipe-layer-choices.ts";
 
 export type V4Wire = Readonly<Record<string, unknown>>;
@@ -33,6 +34,7 @@ export interface ServiceLoweringContext {
   readonly isUsedByOthers?: boolean;
   /** Any file in this conversion, even a later one, or a lower converted file replaces the type's image. */
   readonly hasOwnImage?: boolean;
+  readonly recordVersionChange?: (change: VersionChange) => void;
   readonly appSlug?: string;
   readonly cursor?: ClaimCursor;
   readonly keyPath: Lando3Path;

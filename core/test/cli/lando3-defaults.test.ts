@@ -603,6 +603,24 @@ test("one note names every version an app's services move to, whichever file has
     expect(about[0]?.remediation).toContain(setting);
 });
 
+test.each([
+  ["8.2.10", [".lando.yml"]],
+  ["8.2.11", [".lando.yml", ".lando.local.yml"]],
+])(
+  "a recipe's PHP patch narrowing is noted once per change when the local file asks for %s",
+  async (php, sources) => {
+    const { diagnostics } = await convert({
+      ".lando.yml": "name: app\nrecipe: lamp\nconfig: {php: '8.2.10', database: 'mysql:8.0'}\n",
+      ".lando.local.yml": `config: {php: '${php}'}\n`,
+    });
+    const reviews = diagnostics.filter(
+      ({ kind, keyPath, compatibility }) =>
+        kind === "needs-review" && compatibility === undefined && keyPath.join(".") === "config.php",
+    );
+    expect(reviews.map(({ sourceId }) => String(sourceId))).toEqual(sources);
+  },
+);
+
 /** What Lando 3 ran for a database that names no version: its own default, or the one a recipe's config read. */
 const BARE = { mysql: "5.7", mariadb: "10.3", postgres: "10", mongodb: "4.2" };
 const BARE_CONFIG = { lamp: BARE, drupal11: { ...BARE, mysql: "8.0", mariadb: "10.6", postgres: "16" } };

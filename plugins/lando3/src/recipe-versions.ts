@@ -11,42 +11,6 @@ import { lando3Webroot } from "./unmounted-app.ts";
 
 const RECIPE_DATABASES: ReadonlySet<string> = new Set(["mysql", "mariadb", "postgres", "mongodb"]);
 
-type ServiceFacts = Lando3TranslatorPorts["serviceFacts"];
-/** The version changes from services' own types, rather than from recipe options. */
-export const serviceVersionChanges = (
-  services: V4Wire,
-  serviceFacts: ServiceFacts,
-  { established, recipe }: { readonly established: V4Wire; readonly recipe: string },
-): readonly (VersionChange & { readonly service: string })[] =>
-  Object.entries(services).flatMap(([service, value]) => {
-    const settings = mapping(value);
-    const target = service === "appserver" && recipe === "mean" ? "api" : service;
-    if (
-      typeof settings.type !== "string" ||
-      settings.api === 4 ||
-      hasOwnImage(settings) ||
-      hasOwnImage(mapping(established[target]), "established")
-    )
-      return [];
-    const resolved = resolveCatalogType(settings.type, serviceFacts);
-    if (
-      resolved._tag !== "resolved" ||
-      resolved.versionChange?.kind !== "changed" ||
-      resolved.version === undefined
-    )
-      return [];
-    return [
-      {
-        service,
-        id: resolved.id,
-        from: resolved.versionChange.from,
-        to: resolved.version,
-        setting: `services.${target}.type`,
-        phpUpgrade: service === "appserver" ? LANDO3_RECIPES[recipe]?.phpUpgrade : undefined,
-      },
-    ];
-  });
-
 type RecipeVersionKey = "php" | "node" | "database" | "cache";
 type RecipeVersionReview = VersionChange & {
   readonly key: RecipeVersionKey;
@@ -70,6 +34,7 @@ export const settleVersions = (
   app: {
     readonly config: V4Wire;
     readonly services: V4Wire;
+    readonly established?: V4Wire;
     /** Whether Lando 3's defaults apply: these files name the recipe. */
     readonly isNamed: boolean;
     /** The database an earlier Lando 4 file sets on the service itself, over the recipe's option. */
@@ -96,8 +61,15 @@ export const settleVersions = (
   // The app's own service or image decides its version, whatever the recipe's config says.
   const decides = (name: string, type: string): boolean => {
     const service = app.services[name];
+    const held = mapping(app.established?.[name]);
     return (
-      mapping(service).type !== undefined || hasOwnImage({ ...mapping(service), type }) || service === false
+      mapping(service).type !== undefined ||
+      hasOwnImage({ ...mapping(service), type }) ||
+      hasOwnImage(held, "established") ||
+      (["php", "node"].includes(type) &&
+        typeof held.type === "string" &&
+        !held.type.includes(`recipe.${type}`)) ||
+      service === false
     );
   };
   const isUnset = (key: string): boolean => app.isNamed && !Object.hasOwn(app.config, key);
@@ -207,7 +179,9 @@ export const settleVersions = (
   const hasDatabaseOption = hasOption("database");
   const hasImage = hasOwnImage({ ...mapping(app.services.database), type: own ?? id });
   const isServiceSetting = !isOffered || (app.databaseBelow !== undefined && app.databaseBelow !== type);
-  config.database = !hasDatabaseOption || isOffered ? type : fallbackOption();
+  const heldImage = own === undefined && hasOwnImage(mapping(app.established?.database), "established");
+  config.database =
+    heldImage && !hasDatabaseOption ? undefined : !hasDatabaseOption || isOffered ? type : fallbackOption();
   if (kind !== "kept" && !decides("database", id))
     reviews.push({
       key: "database",
@@ -220,6 +194,13 @@ export const settleVersions = (
     });
   return {
     ...settled,
-    databaseType: hasImage ? id : hasDatabaseOption && isServiceSetting ? type : undefined,
+    databaseType:
+      own !== undefined || heldImage
+        ? undefined
+        : hasImage
+          ? id
+          : hasDatabaseOption && isServiceSetting
+            ? type
+            : undefined,
   };
 };

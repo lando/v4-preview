@@ -20,7 +20,8 @@ export const catalogVersionDiagnostics = (
   const relative = ["type"];
   switch (kind) {
     case "changed":
-      // One note names all version changes in the app.
+      if (version !== undefined)
+        ctx.recordVersionChange?.({ id, from, to: version, setting: `services.${ctx.serviceName}.type` });
       return [];
     case "narrowed":
       return version === undefined
@@ -58,6 +59,9 @@ export interface VersionChange {
   readonly phpUpgrade?: string | undefined;
 }
 
+export type LocatedVersionChange = VersionChange &
+  Pick<ConfigTranslateDiagnostic, "sourceId" | "keyPath" | "span">;
+
 const NAMES: Readonly<Record<string, string>> = {
   mysql: "MySQL",
   mariadb: "MariaDB",
@@ -72,9 +76,11 @@ const nameOf = (id: string): string => NAMES[id] ?? `${id.charAt(0).toUpperCase(
 
 /** One note for every version the app runs in Lando 4 that it did not run in Lando 3. */
 export const versionNote = (
-  changes: readonly VersionChange[],
+  changes: readonly LocatedVersionChange[],
   facts: Lando3TranslatorPorts["serviceFacts"],
-): { readonly message: string; readonly remediation: string } => {
+): readonly ConfigTranslateDiagnostic[] => {
+  const [first] = changes;
+  if (first === undefined) return [];
   const missing = changes.find(({ notOffered }) => notOffered)?.id;
   const moves = changes.map(({ id, from, to }) => {
     const lts = facts[id]?.lts;
@@ -85,19 +91,25 @@ export const versionNote = (
     if (to === "8.1" && phpUpgrade !== undefined) return [phpUpgrade];
     return /^[57](?:\D|$)/u.test(from) ? [`Check that the app supports PHP ${to}.`] : [];
   });
-  return {
-    message: `Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${list([...new Set(moves)], "and")}.`,
-    remediation: [
-      ...new Set(needs),
-      ...(changes.some(({ id }) => Object.hasOwn(DATABASE_FAMILY_ENV_KEYS, id))
-        ? ["Export the database with Lando 3 before you start this app in Lando 4."]
-        : []),
-      ...(missing === undefined
-        ? []
-        : [
-            `The recipe's database option doesn't offer ${nameOf(missing)}, so services.database.type sets it.`,
-          ]),
-      `To use a different version, change ${list([...new Set(changes.map(({ setting }) => setting))], "or")}.`,
-    ].join(" "),
-  };
+  return [
+    {
+      kind: "needs-review",
+      sourceId: first.sourceId,
+      keyPath: first.keyPath,
+      ...(first.span === undefined ? {} : { span: first.span }),
+      message: `Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${list([...new Set(moves)], "and")}.`,
+      remediation: [
+        ...new Set(needs),
+        ...(changes.some(({ id }) => Object.hasOwn(DATABASE_FAMILY_ENV_KEYS, id))
+          ? ["Export the database with Lando 3 before you start this app in Lando 4."]
+          : []),
+        ...(missing === undefined
+          ? []
+          : [
+              `The recipe's database option doesn't offer ${nameOf(missing)}, so services.database.type sets it.`,
+            ]),
+        `To use a different version, change ${list([...new Set(changes.map(({ setting }) => setting))], "or")}.`,
+      ].join(" "),
+    },
+  ];
 };

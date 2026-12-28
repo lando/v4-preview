@@ -1816,6 +1816,80 @@ test("the app's own service decides its version", async () => {
   expect(diagnostics.filter(({ message }) => message.includes("every version"))).toEqual([]);
 });
 
+test("reviews every version moved by a service under config.services", async () => {
+  const { diagnostics, outputs } = await convertRecipe(
+    "lamp",
+    `config:
+  php: "8.3"
+  database: mysql:8.0
+  services:
+    worker: {type: "node:18"}
+    warehouse: {type: "mysql:5.7"}
+    legacy-php: {type: "lamp-php:7.4"}
+    custom: {api: 4, type: lando, image: "node:18"}
+`,
+  );
+  expect(serviceTypes(outputs[0]?.fragment)).toMatchObject({
+    worker: "node:22",
+    warehouse: "mysql:8.0",
+    "legacy-php": "php:8.1",
+    custom: "lando",
+  });
+  const notes = diagnostics.filter(({ message }) => message.includes("every version this app ran"));
+  expect(notes).toEqual([
+    expect.objectContaining({
+      keyPath: ["config", "services", "worker", "type"],
+    }),
+  ]);
+  for (const move of ["Node.js 18 to 22", "MySQL 5.7 to 8.0", "PHP 7.4 to 8.1"])
+    expect(notes[0]?.message).toContain(move);
+  for (const setting of [
+    "services.worker.type",
+    "services.warehouse.type",
+    "services.legacy-php.type",
+    "Export the database",
+  ])
+    expect(notes[0]?.remediation).toContain(setting);
+  expect(notes[0]?.remediation).not.toContain("services.custom.type");
+  expect(loadedSettings(outputs[0]?.fragment)).toHaveProperty("services.custom.image", "node:18");
+});
+
+test.each([
+  ["appserver", 'type: "php:8.3"', 'php: "7.4"', "type", "php:8.3"],
+  ["appserver", 'overrides: {image: "custom/php:7.4"}', 'php: "7.4"', "image", "custom/php:7.4"],
+  ["database", 'overrides: {image: "mysql:5.7"}', 'database: "mysql:5.7"', "image", "mysql:5.7"],
+] as const)(
+  "does not review a recipe version shadowed by the %s's %s",
+  async (service, own, option, key, value) => {
+    const setup = `services: {${service}: {${own}}}\n`;
+    const overlay = `config: {${option}}\n`;
+    const base = (await convertRecipe("lamp", setup)).outputs[0]?.fragment;
+    const incremental = await convertOverlay(overlay, [{ layerId: "canonical", fragment: base }]);
+    const together = await convertRecipe("lamp", `${setup}${overlay}`);
+    const moved = ({ message }: { readonly message: string }) =>
+      message.includes("every version this app ran") &&
+      message.includes(service === "database" ? "MySQL" : "PHP");
+    expect(together.diagnostics.filter(moved)).toEqual([]);
+    expect(incremental.diagnostics.filter(moved)).toEqual([]);
+    const merged = Result.getOrThrow(
+      mergeRecipeLayers(
+        [base, ...incremental.outputs.map(({ fragment }) => fragment)].map((fragment) => {
+          const decoded = decodeLandofileSourceValue(fragment);
+          if (!isPlainRecord(decoded)) throw new Error("Expected a converted fragment.");
+          return decoded;
+        }),
+      ),
+    );
+    expect(merged).toHaveProperty(`services.${service}.${key}`, value);
+    const combined = loadedSettings(together.outputs[0]?.fragment);
+    const runtime = (fragment: typeof merged) => {
+      const entry = isPlainRecord(fragment.services) ? fragment.services[service] : undefined;
+      return isPlainRecord(entry) ? { type: entry.type, image: entry.image } : undefined;
+    };
+    expect(runtime(merged)).toEqual(runtime(combined));
+  },
+);
+
 test("a database image the app picked keeps its own version", async () => {
   for (const recipe of ["lamp", "wordpress"]) {
     const { diagnostics, outputs } = await convertRecipe(
