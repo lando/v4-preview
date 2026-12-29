@@ -1,7 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Effect, Exit, Stream } from "effect";
 import { createAppCheckpoint, restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
+import { sqlParticipant } from "../../src/operations/checkpoint-stores.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { beta, storeB } from "./checkpoint-plan-fixture.ts";
 
@@ -119,6 +121,65 @@ test.each([
       });
       expect(await snapshots()).toEqual(members);
       expect(await runtimes()).toEqual(before);
+    }, "mariadb"),
+);
+
+test.each([
+  { state: "running", replace: true, older: true, noSnapshot: true },
+  { state: "running", replace: true, older: false, noSnapshot: true },
+  { state: "running", replace: false, older: true, noSnapshot: true },
+  { state: "idle", replace: false, older: false, noSnapshot: true },
+  { state: "absent", replace: false, older: false, noSnapshot: true },
+  { state: "running", replace: true, older: true, noSnapshot: false },
+])(
+  "restore refuses MariaDB drift after $state admission (replace: $replace, older: $older, noSnapshot: $noSnapshot)",
+  ({ state, replace, older, noSnapshot }) =>
+    withApp(async ({ applied, capture, faults, provider, provide, snapshots, stop }) => {
+      const checkpoint = await capture();
+      const members = await snapshots();
+      if (state !== "running") await stop(beta, state === "idle" ? "stop" : "remove");
+      const participant = await Effect.runPromise(sqlParticipant());
+      const validate = participant.validate;
+      const drift = Effect.promise(async () => {
+        if (replace) await stop(beta, "remove");
+        if (older) {
+          faults.databaseImage = "older-image";
+          faults.databaseVersion = "11.4.5-MariaDB";
+        }
+        await Effect.runPromise(
+          Effect.scoped(provider.apply(makeAppPlanFixture(applied), { reconcile: false })),
+        );
+      });
+      const admission = spyOn(participant, "validate").mockImplementationOnce((input) =>
+        validate(input).pipe(Effect.tap(() => drift)),
+      );
+      const query = spyOn(provider, "execStream");
+      const suspend = spyOn(provider, "suspend");
+      const resume = spyOn(provider, "resume");
+      const write = spyOn(provider, "importVolume");
+      try {
+        const restore = restoreAppCheckpoint({ reference: checkpoint.id, services: [beta], noSnapshot });
+        const outcome = await Effect.runPromise(provide(restore).pipe(Effect.result));
+        expect(suspend).not.toHaveBeenCalled();
+        expect(resume).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+        expect(outcome).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "AppCheckpointRestoreError",
+            reason: "restore-preparation",
+            cause: { _tag: "AppCheckpointConflictError", reason: "holder-not-quiet" },
+          },
+        });
+        expect(query).toHaveBeenCalledTimes(state === "running" ? 1 : 0);
+        expect(await snapshots()).toEqual(members);
+      } finally {
+        write.mockRestore();
+        resume.mockRestore();
+        suspend.mockRestore();
+        query.mockRestore();
+        admission.mockRestore();
+      }
     }, "mariadb"),
 );
 

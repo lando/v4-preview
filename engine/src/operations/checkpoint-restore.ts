@@ -7,7 +7,7 @@ import {
   type ServiceName,
   planDataId,
 } from "@lando/sdk/schema";
-import { DataMover } from "@lando/sdk/services";
+import { DataMover, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
 import { type ResolvedCheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
@@ -129,6 +129,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
           cause,
         });
       const databases: DatabaseCapture[] = [];
+      const admittedServers = new Map<ServiceName, ServiceRuntimeInfo>();
       const restore = withCheckpointSuspension(
         locked,
         ({ suspend, verifyQuiet, affected, keepStopped, allowResume }) =>
@@ -143,7 +144,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                     recoveryReason: "pre-restore",
                     selection: input.services?.length ? "filtered" : "checkpoint",
                   });
-            yield* suspend(holderNames);
+            yield* suspend(holderNames, admittedServers);
             yield* quiet;
             const quietDuringRestore = verifyQuiet.pipe(
               Effect.andThen(assertQuietCheckpointVolumes(locked, ordinaryVolumes)),
@@ -212,8 +213,17 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
         // Validation can query a live server. Keep its own diagnostic, but never query torn data.
         for (const entry of admitted) {
           if (entry.kind !== "participant") continue;
-          const { prepareRecovery } = yield* entry.participant.validate(entry.request);
-          databases.push({ entry: entry.store, prepare: prepareRecovery });
+          const admission = yield* entry.participant.validate(entry.request);
+          switch (admission.kind) {
+            case "sql":
+              admittedServers.set(entry.request.service, admission.runtime);
+              break;
+            case "sqlite":
+              break;
+            default:
+              return admission satisfies never;
+          }
+          databases.push({ entry: entry.store, prepare: admission.prepareRecovery });
         }
         return yield* restore.pipe(mapFailures(fail));
       });

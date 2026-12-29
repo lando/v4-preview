@@ -124,12 +124,12 @@ export const snapshotParticipant: SnapshotParticipant = {
       const member = yield* checkpointMember(input);
       switch (member.kind) {
         case "sql": {
-          const observed = yield* validateCheckpointServer(input, member);
-          return { prepareRecovery: prepareServerCapture(input, member, observed) };
+          const { runtime, observed } = yield* validateCheckpointServer(input, member);
+          return { kind: "sql", runtime, prepareRecovery: prepareServerCapture(input, member, observed) };
         }
         case "sqlite":
           yield* validateCheckpointSqlite(input, member);
-          return { prepareRecovery: snapshotParticipant.prepareCapture(input) };
+          return { kind: "sqlite", prepareRecovery: snapshotParticipant.prepareCapture(input) };
         default:
           return absurd(member);
       }

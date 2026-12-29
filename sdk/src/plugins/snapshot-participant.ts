@@ -10,6 +10,7 @@ import type {
   RuntimeProvider,
   RuntimeProviderRegistry,
   ServiceReadiness,
+  ServiceRuntimeInfo,
   StateStore,
   UserAppResolver,
 } from "../services/index.ts";
@@ -47,6 +48,10 @@ export type SnapshotParticipantServices =
 type ParticipantEffect<A> = Effect.Effect<A, SqlRecoveryUnavailableError, SnapshotParticipantServices>;
 type CommitCapture = (onCommit: (handle: SnapshotHandle) => void) => ParticipantEffect<SnapshotHandle>;
 type PrepareCapture = ParticipantEffect<CommitCapture>;
+type RestoreAdmission = { readonly prepareRecovery: PrepareCapture } & (
+  | { readonly kind: "sql"; readonly runtime: ServiceRuntimeInfo }
+  | { readonly kind: "sqlite" }
+);
 
 /** Database-specific checkpoint work under the caller's app and physical-store locks. */
 export interface SnapshotParticipant {
@@ -58,10 +63,8 @@ export interface SnapshotParticipant {
     inputs: readonly SnapshotParticipantTarget[],
     body: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | SqlRecoveryUnavailableError, R | SnapshotParticipantServices>;
-  /** Bind recovery to the observation used for admission. Skip only the returned preparation for --no-snapshot. */
-  readonly validate: (
-    input: SnapshotParticipantRestore,
-  ) => ParticipantEffect<{ readonly prepareRecovery: PrepareCapture }>;
+  /** Bind suspension to the admitted server, including idle or absent states. Only recovery is optional. */
+  readonly validate: (input: SnapshotParticipantRestore) => ParticipantEffect<RestoreAdmission>;
   /** Hold each SQLite writer lock across both recovery capture and its replacement. */
   readonly withRestoreLocks: <A, E, R>(
     inputs: readonly SnapshotParticipantRestore[],

@@ -2,7 +2,7 @@ import { matchesServiceContainer, observeWithinLimit } from "@lando/container-ru
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
 import { type ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
-import { ServiceReadiness, type ServiceRuntimeIdentity } from "@lando/sdk/services";
+import { ServiceReadiness, type ServiceRuntimeIdentity, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { mergeFailure, runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import type { CheckpointTarget, LockedCheckpoint } from "./checkpoint-context.ts";
@@ -20,6 +20,7 @@ const selector = ({ plan }: CheckpointTarget, service: ServiceName) => ({ app: p
 const observeCheckpointService = Effect.fnUntraced(function* (
   target: CheckpointTarget,
   service: ServiceName,
+  admitted?: ServiceRuntimeInfo,
 ) {
   const { plan, provider } = target;
   const observed = yield* observeWithinLimit(provider.inspect(selector(target, service)), {
@@ -29,6 +30,13 @@ const observeCheckpointService = Effect.fnUntraced(function* (
     Effect.catchTag("ServiceNotFoundError", () => Effect.succeed(undefined)),
     mapFailures((cause) => runtimeConflict(`The runtime for ${service} could not be inspected.`, cause)),
   );
+  if (
+    admitted !== undefined &&
+    (admitted.status !== (observed?.status ?? "absent") ||
+      admitted.containerId !== observed?.containerId ||
+      admitted.imageIdentity !== observed?.imageIdentity)
+  )
+    return yield* runtimeConflict(`The runtime for ${service} changed after restore validation.`);
   if (observed === undefined || observed.status === "absent") return undefined;
   if (
     observed.containerId === undefined ||
@@ -80,7 +88,10 @@ export const assertQuietCheckpointVolumes = Effect.fnUntraced(function* (
 });
 
 type Suspension = {
-  readonly suspend: (services: readonly ServiceName[]) => Effect.Effect<void, AppCheckpointConflictError>;
+  readonly suspend: (
+    services: readonly ServiceName[],
+    admitted?: ReadonlyMap<ServiceName, ServiceRuntimeInfo>,
+  ) => Effect.Effect<void, AppCheckpointConflictError>;
   readonly verifyQuiet: Effect.Effect<void, AppCheckpointConflictError>;
   readonly affected: () => readonly ServiceName[];
   readonly keepStopped: Effect.Effect<void>;
@@ -112,9 +123,12 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
         return yield* runtimeConflict(`Service ${service} started before the checkpoint finished.`);
     }
   });
-  const suspend = Effect.fnUntraced(function* (services: readonly ServiceName[]) {
+  const suspend = Effect.fnUntraced(function* (
+    services: readonly ServiceName[],
+    admitted?: ReadonlyMap<ServiceName, ServiceRuntimeInfo>,
+  ) {
     for (const service of new Set(services)) {
-      const observed = yield* observeCheckpointService(target, service);
+      const observed = yield* observeCheckpointService(target, service, admitted?.get(service));
       expected.set(service, observed);
       if (observed?.running !== true) continue;
       const stop = provider.suspend;

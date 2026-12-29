@@ -87,7 +87,7 @@ export const validateCheckpointServer = Effect.fn("Sql.validateCheckpointServer"
   input: SnapshotParticipantRestore,
   member: SqlCheckpointMember,
 ) {
-  const { provider, volume, observed } = yield* serverMember(input, member);
+  const { provider, volume, runtime, observed } = yield* serverMember(input, member);
   const current = yield* provider.locateVolume(volume);
   yield* requireRestoreVolumeIdentity({
     source: input.snapshot,
@@ -102,7 +102,7 @@ export const validateCheckpointServer = Effect.fn("Sql.validateCheckpointServer"
       reason: "The located volume does not belong to this checkout.",
       remediation: "Inspect the selected provider and the original volume before retrying.",
     });
-  return observed;
+  return { runtime, observed };
 });
 
 export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(function* (
