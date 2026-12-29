@@ -9,13 +9,7 @@ import {
   planDataId,
   plannedFileSyncSessions,
 } from "@lando/sdk/schema";
-import {
-  RuntimeCwd,
-  RuntimeProvider,
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-  StateStore,
-} from "@lando/sdk/services";
+import { RuntimeCwd, RuntimeProvider, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
 import { type ResolvedAppTarget, userAppRef, withResolvedCwd } from "../landofile/app-resolution.ts";
@@ -29,7 +23,7 @@ import {
 import type { LocatedPlanVolume } from "../lifecycle/volume-location.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
-import { prepareProvider } from "../providers/prepared.ts";
+import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { readJournal } from "./accelerated-start-journal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { appliedStateTarget } from "./applied-state-target.ts";
@@ -44,7 +38,7 @@ export const withCheckpointOwnerLock = <A, E, R>(owner: AppIdentity, body: Effec
 
 export type CheckpointTarget = {
   readonly plan: AppliedAppPlan;
-  readonly provider: RuntimeProviderShape;
+  readonly provider: PreparedRuntimeProvider;
 };
 
 export type ResolvedCheckpointTarget = CheckpointTarget & { readonly resolved: ResolvedAppTarget };
@@ -91,9 +85,10 @@ export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(functi
       remediation: "Run this command in a user app, not in a scratch workspace or the global app.",
     });
   const resolved = yield* appliedStateTarget(plan);
-  const provider = yield* registry.select(plan);
-  yield* requireOwningEngine(provider, resolved.app.kind, [plan]);
+  const selected = yield* registry.select(plan);
+  yield* requireOwningEngine(selected, resolved.app.kind, [plan]);
   yield* requireOrdinarySuspensionPlan(plan);
+  const provider = yield* prepareProvider(selected);
   yield* requireOrdinarySuspensionRuntime({ plan, provider });
   return yield* withResolvedCwd(
     owner.appRoot,
@@ -129,11 +124,10 @@ const settleCheckpointVolumes = Effect.fn("AppCheckpoint.settleVolumes")(functio
   // A swap can replace sibling SQLite files too. Take their command locks before any writer opens.
   const physical = new Set(pending.map(({ ref }) => ref.store));
   const sqlite = checkpointSqliteTargets(plan, inventory, physical);
-  const prepared = yield* prepareProvider(provider);
   const settle = verify.pipe(
     Effect.andThen(
       finishInterruptedRestores({
-        provider: prepared,
+        provider,
         stateStore,
         plans: [plan],
         // Only activation can check the recovered data's version before bringing a live holder back.
