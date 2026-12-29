@@ -189,7 +189,7 @@ describe("in a project that reads the user's environment", () => {
     expect(await plain.review(plain.plan.services)).toEqual([]);
   });
 
-  const DEFAULTS = "toolingDefaults:\n  env: { A: '{{ env.REVIEW_SETTING }}' }\n";
+  const DEFAULTS = "toolingDefaults:\n  env: { A: '{{ env.REVIEW_SETTING }}', B: '${secret:DEFAULT}' }\n";
   test.each<[string, string, string, readonly string[]]>([
     ["the defaults of no task", WEB_WITH(""), DEFAULTS, []],
     [
@@ -201,20 +201,20 @@ describe("in a project that reads the user's environment", () => {
     [
       "a default that every container task replaces",
       WEB_WITH(""),
-      `${DEFAULTS}tooling:\n  build: { service: web, cmd: echo, env: { A: own } }\n`,
+      `${DEFAULTS}tooling:\n  build: { service: web, cmd: echo, env: { A: own, B: own } }\n`,
       [],
     ],
     [
       "the defaults of a container task",
       WEB_WITH(""),
       `${DEFAULTS}tooling:\n  build: { service: web, cmd: echo }\n`,
-      ["toolingDefaults.env.A"],
+      ["toolingDefaults.env.A", "toolingDefaults.env.B"],
     ],
     [
       "the defaults of a task that a service type adds",
       "  web: { type: postgres }\n",
       DEFAULTS,
-      ["toolingDefaults.env.A"],
+      ["toolingDefaults.env.A", "toolingDefaults.env.B"],
     ],
     [
       "the variable of a secret that no service uses",
@@ -267,6 +267,33 @@ describe("in a project that reads the user's environment", () => {
       delete process.env.HTTP_PROXY;
     }
   });
+});
+
+test("a recorded plan still checks each secret reference it holds, until the project is approved", async () => {
+  const { recorded, trust } = await app(
+    `  web:
+    type: compose
+    build: { context: ., secrets: ['\${secret:BUILD}'] }
+    environment: { ONE: '\${secret:ONE}', TWO: 'x-\${secret:TWO}-\${secret:ONE}' }
+    secrets: [example, '\${secret:FILE}']
+tooling:
+  inside: { service: web, cmd: 'echo \${secret:TASK}' }
+  outside: { service: ':host', cmd: 'echo \${secret:HOST_TASK}' }
+`,
+    landofile,
+    makeTestStateStore().service,
+    "secrets:\n  example: { content: '${secret:TABLE}' }\n  unused: { content: '${secret:UNUSED}' }\n",
+  );
+  expect((await recorded({})).sort()).toEqual([
+    "services.web.build.secrets.0",
+    "services.web.environment.ONE",
+    "services.web.environment.TWO",
+    "services.web.secrets.0",
+    "services.web.secrets.1",
+    "tooling.inside",
+  ]);
+  expect((await trust()).filter(({ kind }) => kind === "secret-reference")).toHaveLength(6);
+  expect(await recorded({})).toEqual([]);
 });
 
 test("trust saves the approval of a secret that a TypeScript layer takes from the environment", async () => {
@@ -558,14 +585,21 @@ secrets:
     expect(await changed.review(changed.plan.services)).toEqual(secret);
   }
 
-  // A secret-store reference of the same name reads no host file, so it asks nothing.
-  for (const extra of [
-    worker("    secrets:\n      - '${secret:token}'\n"),
-    worker("    secrets:\n      - source: '${secret:op://team/npm/key}'\n        target: /etc/app/token\n"),
-    worker("    build:\n      secrets: ['${secret:token}']\n      artifact:\n        - 'true'\n"),
-  ]) {
+  // A secret-store reference of the same name reads no host file, so only the reference is asked about.
+  const references: readonly [extra: string, reads: string][] = [
+    [worker("    secrets:\n      - '${secret:token}'\n"), "Read the secret token"],
+    [
+      worker("    secrets:\n      - source: '${secret:op://team/npm/key}'\n        target: /etc/app/token\n"),
+      "Read op://team/npm/key from your secret store",
+    ],
+    [
+      worker("    build:\n      secrets: ['${secret:token}']\n      artifact:\n        - 'true'\n"),
+      "Read the secret token",
+    ],
+  ];
+  for (const [extra, reads] of references) {
     const reference = await load(extra);
-    expect(await reference.review(reference.plan.services)).toEqual([]);
+    expect((await reference.asked(reference.plan.services)).map(({ detail }) => detail)).toEqual([reads]);
   }
 
   const again = await load(unchanged);

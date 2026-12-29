@@ -98,6 +98,7 @@ test.each(["start", "restart", "rebuild"] as const)(
   "%s --dry-run succeeds with a missing secret and no runtime, and changes nothing",
   async (operation) => {
     const project = await makeProject({ ".lando.yml": landofile });
+    expect((await project.run("app:trust")).status).toBe(0);
     const before = await project.state();
 
     const machine = await project.run(operation, "--dry-run", "--format=json");

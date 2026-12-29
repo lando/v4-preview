@@ -33,6 +33,7 @@ import { Effect, Redacted, Result } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const source = join(plan.root, "relaunch-token.txt");
@@ -179,7 +180,7 @@ const run = async (
         },
         { plan: planned, root: planned.root, app: { kind: "user", id: planned.id, root: planned.root } },
       ),
-    ).pipe(Effect.provide(harness.layer)),
+    ).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(harness.layer)),
   );
   return { outcome, actions, delivered, reads, previews };
 };

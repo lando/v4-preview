@@ -564,6 +564,7 @@ export const CONFIG_LINT_RULES = {
       { id: "secret-file", summary: "A secret reads a file outside the project." },
       { id: "env-file", summary: "An `env_file` is outside the project." },
       { id: "environment", summary: "The project reads a variable set in your environment." },
+      { id: "secret-reference", summary: "The project uses a `${secret:...}` reference." },
       { id: "build-context", summary: "An image is built from a folder outside the project." },
       {
         id: "container-security",

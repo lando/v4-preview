@@ -324,6 +324,7 @@ export const HostApprovalRequest = Schema.Struct({
     "secret-file",
     "env-file",
     "environment",
+    "secret-reference",
     "build-context",
     "container-security",
     "readiness-command",

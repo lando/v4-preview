@@ -5,7 +5,7 @@ import { type ValueOrigins, isPlainRecord, valueOriginAt } from "@lando/sdk/land
 import type { AppPlan, ToolingTaskShape } from "@lando/sdk/schema";
 import { effectiveToolingForPlan, toolingTaskSetForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
-import { projectReads } from "./environment-exposure.ts";
+import { projectReads, referencesIn, secretUses } from "./environment-exposure.ts";
 import { reviewedInput } from "./exposure.ts";
 import { atPath } from "./exposure-facts.ts";
 
@@ -22,20 +22,24 @@ const filesOf = ({ source, children }: ValueOrigins<AuthoredOrigin>): readonly s
 ];
 
 /**
- * Whether the container task or event step at `path` can hold a value from the user's environment,
- * so whether it needs the approvals of all that the project reads there. `own` is what a run
+ * Whether the container task or event step at `path` can hold a value from the user's environment or a
+ * secret store, so whether it needs the approvals of all that the project reads there. `own` is what a run
  * has of the task when that isn't what the plan says. A plan that a provider recorded has its interpolated
- * values already.
+ * values already, so there only the secret references count.
  */
 export const holdsUserValues = (
   plan: AppPlan,
   path: readonly ["tooling", string] | readonly ["events", string, number],
   own?: { readonly task: ToolingTaskShape; readonly sites: InvocationProgram },
 ): boolean => {
-  const [section, name] = path;
+  const [section, name, index] = path;
   const tasks =
     section === "tooling" ? [effectiveToolingForPlan(plan)?.[name], own?.task].filter((task) => task) : [];
+  const step = Object.entries(plan.events ?? {})
+    .find(([event]) => section === "events" && event === name)?.[1]
+    .find(({ source, sourceIndex }) => source === "project" && sourceIndex === index)?.step;
   const sites = [...sitesUnder(shownSitesForPlan(plan), path), ...(own?.sites ?? [])];
+  if (referencesIn([tasks, step, sites.map(({ captures }) => captures)]).length > 0) return true;
   const input = reviewedInput(plan);
   const provenance = provenanceOf(input?.landofile);
   if (input === undefined || provenance === undefined) return false;
@@ -67,7 +71,11 @@ export const holdsUserValues = (
       ({ id, template }) => ids.has(id) && readsServices(template),
     )
   )
-    return fromServices.length > 0 || rendered(origins(["services"]));
+    return (
+      fromServices.length > 0 ||
+      secretUses(input.landofile).some(({ path: [root] }) => root === "services") ||
+      rendered(origins(["services"]))
+    );
   // A service type writes a service's own values into the tasks it adds, such as a database client.
   if (section !== "tooling" || Object.hasOwn(document.tooling ?? {}, name)) return false;
   if (rendered(origins(["services"]))) return true;
