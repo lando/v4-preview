@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 
-import { HostChangeFailedError, PrivilegeCredentialsRequiredError } from "@lando/sdk/errors";
+import {
+  HostChangeFailedError,
+  PrivilegeCredentialsRequiredError,
+  UninstallUndoNeedsPurgeError,
+  UninstallUndoUnavailableError,
+  UninstallUndoUnknownError,
+} from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import {
   HostChangeId,
@@ -19,9 +25,6 @@ import { Cause, Effect, Exit, Layer } from "effect";
 import { type HostChangeReceiptStore, makeHostChangeReceiptStore } from "../../src/host-changes/receipts.ts";
 import { type UninstallOptions, uninstall } from "../../src/operations/uninstall.ts";
 import {
-  UninstallUndoNeedsPurgeError,
-  UninstallUndoUnavailableError,
-  UninstallUndoUnknownError,
   gateContributedUndo,
   planUnlistedReceiptSteps,
   validateUndoSelection,
