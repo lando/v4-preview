@@ -1705,9 +1705,22 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       confirmHelperEngine.pipe(
         Effect.andThen(() => ensureHelperImage(options, "witness.image", volumeWitnessImage)),
         Effect.andThen(confirmHelperEngine),
-        Effect.andThen(() =>
-          Effect.scoped(runBytes(options, { ...spec, image: volumeWitnessImage.ref }, source)),
-        ),
+        Effect.andThen(() => {
+          const run = Effect.scoped(runBytes(options, { ...spec, image: volumeWitnessImage.ref }, source));
+          return spec.mounts === undefined || spec.mounts.length === 0
+            ? run
+            : run.pipe(
+                withHelperMountVolumes(
+                  spec.mounts.map(({ store }) =>
+                    guardExistingVolume(options.providerId, {
+                      store,
+                      name: store,
+                      operation: "observeVolume",
+                    }),
+                  ),
+                ),
+              );
+        }),
         Effect.map((result) => ({
           exitCode: result.exitCode,
           stdout: textDecoder.decode(result.stdout),

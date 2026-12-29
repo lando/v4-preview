@@ -15,8 +15,18 @@ const HelperMountVolumes = Context.Reference<readonly HelperVolumeGuard[] | unde
   { defaultValue: () => undefined },
 );
 
-export const withHelperMountVolumes = (volumes: readonly HelperVolumeGuard[]) =>
-  Effect.provideService(HelperMountVolumes, volumes);
+export const withHelperMountVolumes =
+  (volumes: readonly HelperVolumeGuard[]) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    volumes.length === 0
+      ? effect
+      : Effect.gen(function* () {
+          const existing = (yield* HelperMountVolumes) ?? [];
+          if (existing.length === 0) return yield* Effect.provideService(effect, HelperMountVolumes, volumes);
+          const seen = new Set(existing.map(({ name }) => name));
+          const merged = [...existing, ...volumes.filter(({ name }) => !seen.has(name))];
+          return yield* Effect.provideService(effect, HelperMountVolumes, merged);
+        });
 
 const guardedMountVolumes = Effect.gen(function* () {
   const publication = (yield* publicationVolumes) ?? [];

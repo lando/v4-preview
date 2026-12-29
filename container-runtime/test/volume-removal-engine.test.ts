@@ -16,6 +16,7 @@ import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
+import { volumeWitnessImage } from "../src/helper-images.ts";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
 import { bringDown } from "../src/podman/bring-down.ts";
 import { standaloneSecretsRedactor } from "../src/redact.ts";
@@ -24,7 +25,7 @@ import { volumeCreationLabels } from "../src/volume-creation.ts";
 import { VOLUME_OWNER_LABEL } from "../src/volume-ownership.ts";
 import { volumeRemovalEngine } from "../src/volume-removal-engine.ts";
 import { fakeEngineIdentity } from "./support/fake-engine.ts";
-import { seededEngine, switchableEngine } from "./support/seeded-engine.ts";
+import { nativeEngineProvider, seededEngine, switchableEngine } from "./support/seeded-engine.ts";
 import { generation, helperLabels } from "./support/stale-helper-engine.ts";
 
 const nonRetiringReceipts = VolumeReceipts.of({
@@ -219,6 +220,65 @@ test.each(["exact removal", "teardown"] as const)(
     expect(failure.remediation).toContain(outage.remediation);
     expect(engine.containers.get("old")).toBeDefined();
     expect(engine.assets.volumes.has(name)).toBe(true);
+    expect(await Effect.runPromise(readVolumePublication(state.service, key))).toEqual(before);
+  },
+);
+
+test.each(["locate", "list", "remove"] as const)(
+  "volumeRemovalEngine.observe does not recreate an adopted unlabeled volume lost during witness (%s)",
+  async (path) => {
+    const state = makeTestStateStore();
+    const { engine, info } = switchableEngine();
+    const providerId = "lando";
+    const appId = AppId.make("app");
+    const ownerRoot = AbsolutePath.make("/apps/app");
+    const name = "data";
+    const plane = nativeEngineProvider(() => engine, info);
+    const { coordinationKey: key } = await Effect.runPromise(
+      plane.locateVolume({ app: appId, store: name }, { metadataOnly: true }),
+    );
+    const volume = { coordinationKey: key, nativeName: name, generation, ownerRoot };
+    await Effect.runPromise(
+      recordInterruptedPublication(state.service, {
+        ...volume,
+        key,
+        operation: "restore-native",
+        engine: fakeEngineIdentity,
+      }),
+    );
+    const before = await Effect.runPromise(readVolumePublication(state.service, key));
+    engine.assets.volumes.set(name, { Name: name, Driver: "local" });
+    engine.assets.images.delete(volumeWitnessImage.ref);
+    engine.assets.registry.set(volumeWitnessImage.ref, {
+      Id: volumeWitnessImage.digest,
+      Size: 1,
+      RepoDigests: [volumeWitnessImage.ref],
+    });
+    let vanished = false;
+    engine.observers.set("image.inspect", () => {
+      engine.observers.delete("image.inspect");
+      vanished = engine.assets.volumes.delete(name);
+    });
+    const failure = await Effect.runPromise(
+      withPhysicalVolumeLock(
+        state.service,
+        { key, name, mode: "exclusive" },
+        Effect.gen(function* () {
+          const guard = yield* volumeRemovalEngine(providerId, volume);
+          const action =
+            path === "locate"
+              ? plane.locateVolume({ app: appId, store: name }).pipe(Effect.asVoid)
+              : path === "list"
+                ? plane.listVolumes({ app: appId, store: name }).pipe(Effect.asVoid)
+                : plane.removeVolume({ app: appId, store: name }, generation).pipe(Effect.asVoid);
+          return yield* guard.observe(action);
+        }),
+      ).pipe(Effect.provide(TestClock.layer()), Effect.provide(state.layer), Effect.flip),
+    );
+    expect(vanished).toBe(true);
+    expect(failure).toBeInstanceOf(VolumeOperationError);
+    expect(engine.assets.volumes.has(name)).toBe(false);
+    expect(engine.containers.history).toHaveLength(0);
     expect(await Effect.runPromise(readVolumePublication(state.service, key))).toEqual(before);
   },
 );

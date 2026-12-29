@@ -155,6 +155,7 @@ export const nativeEngineProvider = (
     capabilities,
     locateVolume: operations.locateVolume,
     listVolumes: operations.listVolumes,
+    removeVolume: operations.removeVolume,
     snapshotVolume: operations.snapshotVolume,
     restoreVolume: operations.restoreVolume,
     volumeHolders: operations.volumeHolders,

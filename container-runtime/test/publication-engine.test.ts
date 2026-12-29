@@ -316,3 +316,59 @@ test.each(["helper acquisition", "holder discovery", "helper sweep"] as const)(
     expect(await Effect.runPromise(readVolumeInitialization(stateStore, key))).toBeNull();
   },
 );
+
+test.each(["acquisition", "sweep"] as const)(
+  "recovery does not recreate an adopted unlabeled volume lost during witness %s",
+  async (when) => {
+    const { engine, provider, stateStore, key, finish, record, before } = await recovery();
+    const { identity } = await Effect.runPromise(provider.locateVolume(target));
+    if (!identity) throw new Error("Missing volume identity");
+    const lock = { key, name: target.store, mode: "exclusive" as const };
+    await Effect.runPromise(
+      withPhysicalVolumeLock(
+        stateStore,
+        lock,
+        Effect.gen(function* () {
+          yield* (yield* volumeInitialization(stateStore, identity)).recordCreation;
+          yield* recordDatabaseMigration(stateStore, identity);
+        }),
+      ),
+    );
+    // Replace the labeled volume with an adopted unlabeled local volume so locateVolume runs the witness.
+    engine.assets.volumes.set(target.store, { Name: target.store, Driver: "local" });
+    if (when === "acquisition") {
+      engine.assets.images.delete(volumeWitnessImage.ref);
+      engine.assets.registry.set(volumeWitnessImage.ref, {
+        Id: volumeWitnessImage.digest,
+        Size: 1,
+        RepoDigests: [volumeWitnessImage.ref],
+      });
+      engine.observers.set("image.inspect", () => {
+        engine.observers.delete("image.inspect");
+        engine.assets.volumes.delete(target.store);
+      });
+    } else {
+      engine.observers.set("container.list", ({ path }) => {
+        if (!decodeURIComponent(path).includes('"label"')) return;
+        engine.observers.delete("container.list");
+        engine.assets.volumes.delete(target.store);
+      });
+    }
+
+    const first = await finish();
+
+    expect(engine.assets.volumes.has(target.store)).toBe(false);
+    expect(engine.requests.some(({ operation }) => operation === "volume.create")).toBe(false);
+    expect(engine.containers.history).toHaveLength(0);
+    expect(first).toMatchObject({ kind: "refused", reason: "observation-failed", step: "volume" });
+    expect(await record()).toEqual(before);
+    expect(await Effect.runPromise(databaseMigrationUnsettled(stateStore, target.store))).toBe(true);
+    expect((await Effect.runPromise(readVolumeInitialization(stateStore, key)))?.identity).toEqual(identity);
+
+    const retry = await finish();
+    expect(retry).toEqual({ kind: "retired", because: "volume-absent" });
+    expect(await record()).toBeNull();
+    expect(await Effect.runPromise(databaseMigrationUnsettled(stateStore, target.store))).toBe(false);
+    expect(await Effect.runPromise(readVolumeInitialization(stateStore, key))).toBeNull();
+  },
+);

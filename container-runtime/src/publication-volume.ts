@@ -27,8 +27,23 @@ const recoveryAdvice =
 const presenceFailure = (
   providerId: string,
   absent: boolean,
-  options?: { readonly store?: string; readonly journaled?: boolean },
+  options?: {
+    readonly store?: string;
+    readonly operation?: "locateVolume" | "observeVolume" | "restoreVolume";
+    readonly journaled?: boolean;
+  },
 ) => {
+  if (options?.operation === "observeVolume") {
+    return new VolumeOperationError({
+      providerId,
+      operation: "observeVolume",
+      ...(options.store === undefined ? {} : { store: options.store }),
+      message: absent
+        ? "The container engine couldn't inspect the storage volume (HTTP 404)."
+        : "Lando could not confirm that the storage volume still exists.",
+      remediation: "Run `lando doctor` to check the container runtime, then retry.",
+    });
+  }
   if (options?.journaled === false) {
     return new VolumeOperationError({
       providerId,
@@ -90,8 +105,14 @@ export const guardExistingVolume = (
   {
     store,
     name,
+    operation,
     isJournaled,
-  }: { readonly store: string; readonly name: string; readonly isJournaled?: () => boolean },
+  }: {
+    readonly store: string;
+    readonly name: string;
+    readonly operation?: "locateVolume" | "observeVolume" | "restoreVolume";
+    readonly isJournaled?: () => boolean;
+  },
 ): HelperVolumeGuard => {
   let refusal: VolumeOperationError | undefined;
   const confirm = Effect.fnUntraced(function* (
@@ -120,6 +141,7 @@ export const guardExistingVolume = (
     if (state === "present") return;
     refusal = presenceFailure(providerId, state === "absent", {
       store,
+      ...(operation === undefined ? {} : { operation }),
       journaled: isJournaled === undefined ? true : isJournaled(),
     });
     return yield* refusal;
