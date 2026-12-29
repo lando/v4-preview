@@ -30,7 +30,7 @@ import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { preDestroyEvent, publishDestroyCompletion } from "./destroy-events.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
-import { prepareRootRecovery, readRootRecovery } from "./missing-root-recovery.ts";
+import { prepareRootRecovery, readRootRecovery, recoveryRuntimeBlocker } from "./missing-root-recovery.ts";
 
 export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function* (
   roots: ReadonlyArray<AbsolutePath>,
@@ -191,11 +191,14 @@ export const removeTeardownSnapshots = Effect.fnUntraced(function* (
 /** A backup token grants no authority over workers, applied state, volume claims or app caches. */
 export const removeRecoveryOnly = Effect.fnUntraced(function* (root: AbsolutePath, approval: string) {
   const current = yield* readRootRecovery(root);
-  if (!current.records.some((row) => row.root === root && row.recovery.approval === approval))
+  const confirmed = current.records.find((row) => row.root === root && row.recovery.approval === approval);
+  if (!confirmed)
     return {
       outcome: "retained" as const,
       reason: "Recovery records changed after confirmation; run apps:gc again.",
     };
+  const blocker = yield* recoveryRuntimeBlocker(confirmed.recovery);
+  if (blocker) return blocker;
   const recovery = yield* prepareRootRecovery(root, approval);
   const events = yield* EventService;
   const { refs } = recovery;

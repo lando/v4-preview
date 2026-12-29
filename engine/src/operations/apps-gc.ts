@@ -15,7 +15,7 @@ import { runMissingTeardown } from "./destroy-execute.ts";
 import { removeRecoveryOnly } from "./destroy-snapshots.ts";
 import { MissingAppRoot, MissingRootScan, UnreadableRootRecord } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
-import { prepareRootRecovery } from "./missing-root-recovery.ts";
+import { prepareRootRecovery, recoveryRuntimeBlocker } from "./missing-root-recovery.ts";
 import {
   type ObservedProviderScan,
   type OrphanOutcome,
@@ -295,18 +295,8 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               outcome: "retained" as const,
               reason: "Evidence changed after confirmation; run apps:gc again.",
             };
-          if (
-            recovery?.snapshots.some(
-              ({ provider }) =>
-                provider !== undefined &&
-                !current.scans.some((scan) => scan.providerId === provider && scan.complete),
-            )
-          )
-            return {
-              outcome: "retained" as const,
-              reason:
-                "A snapshot provider could not be verified. Reconnect the recording engine and run apps:gc again.",
-            };
+          const blocker = yield* recoveryRuntimeBlocker(recovery, current.scans);
+          if (blocker) return blocker;
           // Never let destroy rediscover unconfirmed snapshots or archives, even under --purge.
           const { providerId: _filter, purgeSnapshots: _purge, ...cleanup } = options;
           const destroyed = yield* runMissingTeardown(

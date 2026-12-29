@@ -1,12 +1,13 @@
 import { isAbsolute } from "node:path";
 import { prepareConfirmedRecovery, recoveryInventory } from "@lando/data-mover/recovery-catalog";
 import { isPathWithin } from "@lando/paths";
-import type { AbsolutePath, AppRef } from "@lando/sdk/schema";
-import { FileSystem, PathsService, StateStore } from "@lando/sdk/services";
+import { type AbsolutePath, type AppRef, ProviderId } from "@lando/sdk/schema";
+import { FileSystem, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { runtimeOnline } from "../providers/runtime-observation.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { readTeardownSeed } from "./landofile-events.ts";
-import type { MissingAppRoot, UnreadableRootRecord } from "./missing-app-root-schema.ts";
+import type { MissingAppRoot, MissingRootScan, UnreadableRootRecord } from "./missing-app-root-schema.ts";
 
 const canonicalOwner = (root: AbsolutePath) =>
   canonicalMissingAppRoot(root).pipe(
@@ -64,6 +65,33 @@ export const readRootRecovery = Effect.fnUntraced(function* (only?: AbsolutePath
     records.push({ root, apps, recovery });
   }
   return { records, unreadable };
+});
+
+/** Reuse the general teardown scan. Backup-only cleanup observes just the recording engines, never starts them. */
+export const recoveryRuntimeBlocker = Effect.fnUntraced(function* (
+  recovery: MissingAppRoot["recovery"],
+  scans?: readonly MissingRootScan[],
+) {
+  if (!recovery) return;
+  const registry = yield* RuntimeProviderRegistry;
+  for (const id of new Set(recovery.snapshots.map(({ provider }) => provider))) {
+    if (id === undefined) continue;
+    const scan = scans?.find((scan) => scan.providerId === id);
+    const ready =
+      scans === undefined
+        ? yield* runtimeOnline(yield* registry.select(ProviderId.make(id)))
+        : scan?.complete;
+    if (ready) continue;
+    const action =
+      scan?.remediation ??
+      (id === "lando"
+        ? "Start or reconnect the recording engine (`lando setup` if `lando` is your selected provider)."
+        : "Start or reconnect the recording engine.");
+    return {
+      outcome: "retained" as const,
+      reason: `Lando could not verify the snapshots on ${id}. Backup cleanup does not start runtimes. ${action} Run \`lando apps:gc\` to review the backups again.`,
+    };
+  }
 });
 
 export const prepareRootRecovery = Effect.fnUntraced(function* (root: AbsolutePath, approval: string) {
