@@ -365,6 +365,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | secret files: give a service a secret as a file | `docs/guides/config/secret-files.mdx` | Shipped |
 | - | - | build secrets: use a secret in an image build | `docs/guides/config/build-secrets.mdx` | Shipped |
 | - | - | secrets in tooling commands, event steps, and var commands | `docs/guides/config/secrets-in-commands.mdx` | Shipped |
+| - | - | project approval: what asks before a project uses your computer, `lando app:trust`, and `--trust-project` | `docs/guides/config/project-approval.mdx` | Shipped |
 | n/a | n/a | sign commits with the host gpg-agent | `docs/guides/subsystems/gpg-agent.mdx` | Shipped |
 | - | - | Typesense via Compose passthrough | `docs/guides/services/typesense.mdx` | Shipped |
 | - | - | FrankenPHP via Compose passthrough | `docs/guides/services/frankenphp.mdx` | Shipped |

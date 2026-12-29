@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import { parseEnvFile } from "@lando/landofile/env-file";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -7,6 +6,7 @@ import type { ServiceConfig, ValidationIssuePath } from "@lando/sdk/schema";
 import { validationIssue } from "@lando/sdk/schema";
 import type { FileSystem } from "@lando/sdk/services";
 import { type Context, Effect } from "effect";
+import { bindSource } from "./authored-mount-entry.ts";
 import { type PlanningInputUnavailableError, requireOfferedInput } from "./input-availability.ts";
 
 type EnvFileInput = {
@@ -18,9 +18,16 @@ type EnvFileInput = {
   readonly issuePath: ValidationIssuePath;
 };
 
+/** An env file that planning read. `path` is its entry in the Landofile, and `hash` that of its text. */
+export interface ReadEnvFile {
+  readonly path: ValidationIssuePath;
+  readonly source: string;
+  readonly hash: string;
+}
+
 type LoadedEnvFiles = {
   readonly environment: Readonly<Record<string, string>>;
-  readonly inputs: ReadonlyArray<{ readonly source: string; readonly hash: string }>;
+  readonly inputs: ReadonlyArray<ReadEnvFile>;
 };
 
 const loadEnvFiles = Effect.fnUntraced(function* (
@@ -44,9 +51,9 @@ const loadEnvFiles = Effect.fnUntraced(function* (
   }
 
   const environment: Record<string, string> = {};
-  const inputs: Array<{ readonly source: string; readonly hash: string }> = [];
+  const inputs: ReadEnvFile[] = [];
   for (const [index, authoredPath] of input.envFiles.entries()) {
-    const source = resolve(input.appRoot, authoredPath);
+    const source = bindSource(authoredPath, input.appRoot);
     yield* requireOfferedInput({
       what: "Env file",
       declaredBy: input.readContext,
@@ -87,7 +94,7 @@ const loadEnvFiles = Effect.fnUntraced(function* (
       );
     }
     Object.assign(environment, parsed.environment);
-    inputs.push({ source, hash: sha256Hex(content) });
+    inputs.push({ path: [...input.issuePath, index], source, hash: sha256Hex(content) });
   }
   return { environment, inputs };
 });

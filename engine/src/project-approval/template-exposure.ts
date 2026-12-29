@@ -28,9 +28,10 @@ import {
   collectSecretFileExposures,
   exposureGrant,
   exposureItem,
-  physicalBind,
   refused,
 } from "./exposure-facts.ts";
+import { physicalBind } from "./host-files.ts";
+import { collectInputExposures } from "./input-exposure.ts";
 import { coveredContentDigest, makeHostApprovalStore } from "./store.ts";
 
 type TemplateFinalFile = {
@@ -54,6 +55,16 @@ const templateExposureReviews = new WeakMap<
     readonly finalFiles: readonly TemplateFinalFile[];
   }
 >();
+
+/** What a template may add to a project. It runs nothing on the host. */
+const TEMPLATE_KINDS: ReadonlySet<PendingApproval["kind"]> = new Set([
+  "bind-mount",
+  "secret-file",
+  "env-file",
+  "build-context",
+  "container-security",
+  "agent-forwarding",
+]);
 
 const templateProjectRefusal = (root: string) =>
   refused(root, [{ kind: "template-host-exposure", file: join(root, ".lando.yml"), path: [] }]);
@@ -116,18 +127,12 @@ const projectTemplateFacts = Effect.fnUntraced(function* (
   const input = { landofile };
   const file = provenance.landofilePath ?? join(root, ".lando.yml");
   const exposure = [
-    ...collectConfigurationExposures(input, file),
+    ...(yield* collectConfigurationExposures(input, file)),
     ...(yield* collectBindExposures(input, [root], file)),
+    ...(yield* collectInputExposures(input, [root], file)),
     ...(yield* collectSecretFileExposures(input, [root], file)).exposures,
   ];
-  if (
-    exposure.some(
-      ({ kind, unresolved }) =>
-        unresolved === true ||
-        kind === "readiness-command" ||
-        !["bind-mount", "secret-file", "container-security", "agent-forwarding"].includes(kind),
-    )
-  )
+  if (exposure.some(({ kind, unresolved }) => unresolved === true || !TEMPLATE_KINDS.has(kind)))
     return yield* refusal;
   return {
     grants: (yield* Effect.forEach(exposure, exposureGrant)).map(({ scope, digest }) => ({

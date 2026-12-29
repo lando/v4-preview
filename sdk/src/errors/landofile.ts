@@ -322,6 +322,8 @@ export const HostApprovalRequest = Schema.Struct({
     "git-credentials",
     "bind-mount",
     "secret-file",
+    "env-file",
+    "build-context",
     "container-security",
     "readiness-command",
     "agent-forwarding",

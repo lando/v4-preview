@@ -182,6 +182,37 @@ Lando reads these settings only from `deploy.resources`. The flat Compose keys `
 
 `lando app:config:lint` checks these values before anything starts. `limits.cpus` takes a number or a decimal string such as `"0.5"`, from `0` up to `9007199`. `limits.memory` and `reservations.memory` take a byte size such as `512m` or a whole number of bytes. `limits.pids` takes a whole number. Anything else fails lint and `lando start` at the value's own path, such as `services.worker.deploy.resources.limits.cpus`, so you can fix the Landofile before Lando creates a network or a container.
 
+## Tighten a service's security settings
+
+A hardened Compose service pastes in as it is. Save this as `.lando.yml`, with your seccomp profile beside it as `seccomp.json`:
+
+```yaml
+name: hardened-demo
+services:
+  worker:
+    type: compose
+    image: alpine:3.20
+    appMount: false
+    command: sleep infinity
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./seccomp.json
+```
+
+`read_only`, `cap_drop`, and `no-new-privileges` only take power away from the service, so Lando applies them without a question. Any other `security_opt` entry changes what keeps the service apart from your computer, so Lando [asks for your approval](./project-approval.mdx) before `lando start` uses it. The seccomp profile here is one of those: it replaces the container engine's own rules.
+
+Run `lando app:config:lint` to check the Landofile and the profile, then `lando app:trust` to review and approve the question.
+
+A seccomp profile works on every provider:
+
+- The path starts at the app root, and `~/` means your home folder.
+- The file is a JSON object with a `defaultAction`, the format Docker and Podman read, and holds at most 256 KiB.
+- A missing or invalid file fails lint and `lando start` at its entry, such as `services.worker.security_opt[1]`.
+- Your approval covers the profile's rules. After you edit them, Lando asks again and the next `lando start` replaces the container. Reformatting the file changes nothing.
+- `seccomp=unconfined` and `seccomp=builtin` work too.
+
 ## Change how much console output a service keeps
 
 By default, newly created service containers keep about 30 MB of console output each. To choose a different limit, set `logging:`, the Compose key, on the service. Save this as `.lando.yml`:
@@ -201,6 +232,10 @@ services:
 ```
 
 `max-size` takes a number with a `k`, `m`, or `g` suffix. Your `logging:` block replaces Lando's default as a whole. A block that names only a `driver` has no size limit unless the driver sets one.
+
+Lando [asks for your approval](./project-approval.mdx) when `logging` can send a service's output somewhere else. That is any `driver` other than `json-file`, `k8s-file`, `local`, `journald`, or `none`, and any option other than `max-size`, `max-file`, `max-buffer-size`, `compress`, `mode`, `tag`, `labels`, `labels-regex`, `env`, or `env-regex`. For example, `driver: syslog` asks.
+
+Lando doesn't support the `path` option, because the container engine would write the service's output to any file you can write. Lint fails at `services.<name>.logging.options.path`. Read the output with `lando logs`, or have the service write a file in the project.
 
 Run `lando app:config:lint` to check the Landofile. Lando applies the limit when it creates the service's container, so after you change `logging:`, the next `lando start` replaces that container. If you upgrade Lando without changing the Landofile, existing containers keep their old logging settings. Run `lando rebuild` to recreate your app services with the default; this discards the old containers’ console history.
 

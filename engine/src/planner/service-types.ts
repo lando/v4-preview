@@ -28,6 +28,7 @@ import { LANDO_BASE_DEFAULT_FEATURE_IDS } from "../services/base/lando.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import type { ApplicationConfig, PreparedServiceComposition } from "../services/feature-preparation.ts";
 import type { AuthoredSecretFile } from "./authored-secret-files.ts";
+import type { ReadEnvFile } from "./env-files.ts";
 import type { ServiceHomeIntent } from "./home.ts";
 import type { ServiceConfigSource } from "./service-config-files.ts";
 
@@ -205,7 +206,7 @@ export interface ResolvedService {
   readonly endpointContributions: readonly EndpointPlan[];
   readonly applicationConfigs: ReadonlyMap<number, ApplicationConfig>;
   readonly resolvedArtifactTag: string | undefined;
-  readonly envFileInputs: ReadonlyArray<{ readonly source: string; readonly hash: string }>;
+  readonly envFileInputs: ReadonlyArray<ReadEnvFile>;
   readonly projectFiles: readonly import("./project-files.ts").PlannedProjectFile[];
   readonly configSourceInputs: ReadonlyArray<ServiceConfigSource>;
 }

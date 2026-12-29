@@ -8,6 +8,7 @@ import {
   type StateStore,
 } from "@lando/sdk/services";
 import { Cause, type Context, DateTime, Effect, Exit, type Option } from "effect";
+import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import {
   buildStepFor,
   cachedArtifact,
@@ -209,6 +210,9 @@ export const buildService = Effect.fn("BuildOrchestrator.buildService")(function
       const secrets = builds
         ? yield* input.buildSecrets.resolve(resolvedPlan, resolvedService).pipe(noteFailure)
         : [];
+      // A container could have pointed the build folder somewhere else since the project was approved.
+      if (resolvedService.artifact?.kind === "build")
+        yield* recheckProjectExposure(resolvedPlan).pipe(noteFailure);
       if (builds) {
         if (input.buildProxy.unreachable.length > 0) {
           yield* publishCommandWarnings([buildProxyUnreachableWarning(input.buildProxy.unreachable)], {

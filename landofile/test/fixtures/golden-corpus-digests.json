@@ -1916,6 +1916,10 @@
       "digest": "49211b18af970f06b228684fb7eda873866f8d9865a2582fd204c114db989963"
     },
     {
+      "fixture": "docs/guides/project-approval/fixtures/shop",
+      "digest": "2b792e36023e98c6a2f10c3487715771cfb946387c2c3e6252ea9e111d792fbd"
+    },
+    {
       "fixture": "docs/guides/project-skills/fixtures/project-skills-app",
       "digest": "0cee390a27c7a29e083c5efef281fce7f25b6fc81fff72c2791bd17b39fcbea7"
     },
