@@ -1,53 +1,77 @@
 import { VolumeRemovalProof } from "@lando/container-runtime/volume-removal-engine";
-import type { AbsolutePath, VolumeIdentity } from "@lando/sdk/schema";
-import { StateStore, type StateStoreShape, VolumeReceipts } from "@lando/sdk/services";
+import type { VolumeIdentity } from "@lando/sdk/schema";
+import { StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { databaseMigrationUnsettled, settleDatabaseMigration } from "@lando/state-store/database-migration";
-import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
+import {
+  planVolumeInitializationWrite,
+  readVolumeInitialization,
+  volumeInitialization,
+} from "@lando/state-store/volume-initialization";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
-import { readVolumePublication, volumePublication } from "@lando/state-store/volume-publication";
+import {
+  planVolumePublicationWrite,
+  readVolumePublication,
+  volumePublication,
+} from "@lando/state-store/volume-publication";
 import { Effect, Layer, Option } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
-type GoneVolume = Pick<VolumeIdentity, "coordinationKey" | "nativeName" | "ownerRoot"> &
-  Partial<Pick<VolumeIdentity, "generation">>;
+type AbsentVolume = Pick<VolumeIdentity, "coordinationKey" | "nativeName" | "ownerRoot">;
 
-// An engine switch also invalidates a 404. Keep the migration and initialization
-// evidence with the journal when the client cannot prove which volume disappeared.
-const forgetInterruptedRestore = Effect.fnUntraced(
-  function* (store: StateStoreShape, volume: GoneVolume) {
-    const { coordinationKey } = volume;
+const settleVolume = Effect.fnUntraced(
+  function* (volume: VolumeIdentity | AbsentVolume) {
+    const state = yield* Effect.serviceOption(StateStore);
+    if (Option.isNone(state)) return false;
+    const store = state.value;
+    const { coordinationKey, nativeName, ownerRoot } = volume;
     const record = yield* readVolumePublication(store, coordinationKey);
-    if (record) {
-      const hold = yield* requireExclusiveVolumeLock(coordinationKey, "volume-publication.retire");
-      const proof = yield* VolumeRemovalProof;
-      if (
-        record.nativeName !== volume.nativeName ||
-        (record.ownerRoot && record.ownerRoot !== volume.ownerRoot) ||
-        (record.engine && !proof) ||
-        (proof && (proof.key !== coordinationKey || proof.transactionId !== record.transactionId))
-      )
-        return false;
-      const publication = yield* volumePublication(store, coordinationKey);
-      const retired = yield* publication.retire(hold, {
-        ...(proof && { engine: proof.identity }),
-        ...(volume.generation && { generation: volume.generation }),
-      });
-      if (!retired) return false;
+    const proof = yield* VolumeRemovalProof;
+    if (proof && (proof.key !== coordinationKey || proof.transactionId !== record?.transactionId))
+      return false;
+
+    // An absence supplies the key, name and owner, but only the receipt can supply
+    // the missing generation. Check the resulting identity against the whole receipt.
+    const receipt = yield* readVolumeInitialization(store, coordinationKey);
+    const identity = "generation" in volume ? volume : receipt && { ...receipt.identity, ...volume };
+    if (identity && !planVolumeInitializationWrite(receipt, identity, { operation: "retire" }).result)
+      return false;
+
+    const options = {
+      ...(proof && { engine: proof.identity }),
+      ...(identity && { generation: identity.generation }),
+    };
+    if (
+      record &&
+      (record.nativeName !== nativeName ||
+        (record.ownerRoot && record.ownerRoot !== ownerRoot) ||
+        !planVolumePublicationWrite(record, coordinationKey, { operation: "retire", ...options }).result)
+    )
+      return false;
+
+    // The physical lock covers all three records. The caller treats a missing journal
+    // as permission to reuse the name, so retire it only after both other writes succeed.
+    const hold = record
+      ? yield* requireExclusiveVolumeLock(coordinationKey, "volume-publication.retire")
+      : undefined;
+    if (yield* databaseMigrationUnsettled(store, nativeName)) yield* settleDatabaseMigration(store, volume);
+    if (receipt) {
+      const initialization = yield* volumeInitialization(store, receipt.identity);
+      if (!(yield* initialization.retire)) return false;
     }
-    if (yield* databaseMigrationUnsettled(store, volume.nativeName))
-      yield* settleDatabaseMigration(store, volume);
-    return true;
+    if (!hold) return true;
+    const publication = yield* volumePublication(store, coordinationKey);
+    return yield* publication.retire(hold, options);
   },
-  (effect, _store, volume) =>
+  (effect, volume) =>
     effect.pipe(
       Effect.catch(() => Effect.succeed(false)),
-      Effect.tap((retired) =>
+      Effect.flatMap((retired) =>
         retired
           ? Effect.void
           : publishCommandWarnings([
               {
                 code: "LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED",
-                message: `Lando could not retire recovery records for volume ${volume.nativeName} and kept its initialization receipt.`,
+                message: `Lando could not retire all recovery records for volume ${volume.nativeName}.`,
                 context: { volume: volume.nativeName },
                 remediation:
                   "Check that the original engine is connected and the volume is gone before retrying.",
@@ -57,51 +81,16 @@ const forgetInterruptedRestore = Effect.fnUntraced(
     ),
 );
 
-/** The one function that retires a receipt. Best effort; warns
- *  LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED when the store refuses. */
 export const settleGoneVolume = Effect.fn("Lifecycle.settleGoneVolume")(function* (identity: VolumeIdentity) {
-  const warnRetireFailed = () =>
-    publishCommandWarnings([
-      {
-        code: "LANDO_VOLUME_INITIALIZATION_RETIRE_FAILED",
-        message: `Could not retire the initialization receipt for deleted volume ${identity.nativeName}.`,
-        context: { volume: identity.nativeName },
-      },
-    ]);
-  const store = yield* Effect.serviceOption(StateStore);
-  if (Option.isNone(store)) return yield* warnRetireFailed();
-  if (!(yield* forgetInterruptedRestore(store.value, identity))) return;
-  const retired = yield* volumeInitialization(store.value, identity).pipe(
-    Effect.flatMap((initialization) => initialization.retire),
-    Effect.catch(() => Effect.succeed(false)),
-  );
-  if (retired) return;
-  yield* warnRetireFailed();
+  yield* settleVolume(identity);
 });
 
-/** A volume is gone and its generation is unknown: retire the receipt recorded under its key
- *  only when it names this volume and owner root. */
-export const settleAbsentVolume = Effect.fn("Lifecycle.settleAbsentVolume")(function* (volume: {
-  readonly coordinationKey: string;
-  readonly nativeName: string;
-  readonly ownerRoot: AbsolutePath;
-}) {
-  const store = yield* Effect.serviceOption(StateStore);
-  if (Option.isNone(store)) return;
-  const recorded = yield* readVolumeInitialization(store.value, volume.coordinationKey).pipe(
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
-  // Only a missing receipt permits retirement without a generation. An unreadable
-  // or conflicting one may name a different lifetime of the same native volume.
-  if (recorded === null) return yield* forgetInterruptedRestore(store.value, volume).pipe(Effect.asVoid);
-  if (
-    recorded === undefined ||
-    recorded.identity.coordinationKey !== volume.coordinationKey ||
-    recorded.identity.nativeName !== volume.nativeName ||
-    recorded.identity.ownerRoot !== volume.ownerRoot
-  )
-    return;
-  yield* settleGoneVolume(recorded.identity);
+export const settleAbsentVolume = Effect.fn("Lifecycle.settleAbsentVolume")(function* ({
+  coordinationKey,
+  nativeName,
+  ownerRoot,
+}: AbsentVolume) {
+  yield* settleVolume({ coordinationKey, nativeName, ownerRoot });
 });
 
 /** The provider-side port that settles volume initialization receipts under its delete lock. */

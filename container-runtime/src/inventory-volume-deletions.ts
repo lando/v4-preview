@@ -21,6 +21,7 @@ import {
 } from "./teardown-volumes.ts";
 import { STORAGE_SCOPE_LABEL, volumeClassFromLabels } from "./volume-classes.ts";
 import { GLOBAL_CACHE_OWNER, ownedVolumeLockTier, volumeOwnershipLabels } from "./volume-ownership.ts";
+import { teardownVolumeFailure } from "./volume-removal.ts";
 import { teardownRemovalEngine } from "./volume-removal-engine.ts";
 
 type Inventory = NonNullable<
@@ -35,8 +36,8 @@ const settleAbsentInventoryVolume = Effect.fnUntraced(
   function* (runtime: TeardownVolumeRuntime, root: AbsolutePath, nativeName: string) {
     const state = yield* Effect.serviceOption(StateStore);
     const receipts = yield* Effect.serviceOption(VolumeReceipts);
-    if (Option.isNone(state) || (Option.isNone(receipts) && runtime.endpointNamespace === undefined))
-      return "absent" as const;
+    if (Option.isNone(receipts) && runtime.endpointNamespace === undefined) return "absent" as const;
+    if (Option.isNone(state)) return "unverified" as const;
     const key = yield* volumeCoordinationKey(
       { ...runtime, api: runtime, providerId: runtime.ctx.providerId },
       nativeName,
@@ -203,7 +204,10 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
               skipped.push(skippedVolume(volume, "volume changed after enumeration"));
               break;
             case "unverified":
-              break;
+              return yield* teardownVolumeFailure(
+                volumeRuntime.ctx,
+                `Could not confirm that volume ${resource.nativeName} is still absent.`,
+              );
             default:
               return absent satisfies never;
           }

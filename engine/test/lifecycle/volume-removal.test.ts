@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
+import { makeProviderDataPlane } from "@lando/container-runtime/data-plane";
+import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { identityRedactor } from "@lando/sdk/command-result";
+import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type VolumeIdentity, type VolumeRef } from "@lando/sdk/schema";
 import { EventService, StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
+import { databaseMigrationUnsettled, recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
@@ -204,3 +209,61 @@ test("an absent volume with no initialization receipt still forgets its interrup
   );
   expect(await Effect.runPromise(readVolumePublication(store, identity.coordinationKey))).toBeNull();
 });
+
+test.each(["database-migration", "volume-initialization", "other-generation", "other-owner"] as const)(
+  "removal refuses incomplete restore settlement and preserves the journal (%s)",
+  async (fault) => {
+    const store = makeTestStateStore().service;
+    const volume = volumeOf("alpha", "gen-one");
+    const { identity } = volume;
+    const { coordinationKey: key, nativeName: name } = identity;
+    const info = { host: { hostname: "original" }, store: { graphRoot: "/storage" } };
+    const engine = podmanEngineIdentity(info, "test");
+    if (!engine) throw new TypeError("Expected a Podman identity.");
+    const plane = makeProviderDataPlane({
+      providerId: "lando",
+      endpointNamespace: "test",
+      redactor: identityRedactor,
+      capabilities: { volumeSnapshot: "native" },
+      api: { info: Effect.succeed(info), request: () => Effect.succeed({ status: 404, body: "" }) },
+    });
+    const receipt = {
+      ...identity,
+      generation: fault === "other-generation" ? "gen-two" : identity.generation,
+      ownerRoot: fault === "other-owner" ? AbsolutePath.make("/other") : ownerRoot,
+    };
+    await Effect.runPromise(recordReceipt(store, receipt));
+    await Effect.runPromise(
+      withPhysicalVolumeLock(store, { key, name }, recordDatabaseMigration(store, identity)),
+    );
+    await Effect.runPromise(
+      recordInterruptedPublication(store, { ...identity, key, engine, operation: "restore-native" }),
+    );
+    const remove = removeExactVolumes({ ...plane, id: "lando" }, "destroy", [volume], () => Effect.void);
+    const failure = new StateStoreError({ reason: "io", operation: "mutate", remediation: "Retry." });
+    const failingStore: StateStoreShape = {
+      ...store,
+      open: (spec) =>
+        spec.namespace === fault
+          ? Effect.map(store.open(spec), (bucket) => ({ ...bucket, mutate: () => Effect.fail(failure) }))
+          : store.open(spec),
+    };
+    const result = await Effect.runPromise(
+      Effect.result(remove.pipe(Effect.provideService(StateStore, failingStore))),
+    );
+    const journal = await Effect.runPromise(readVolumePublication(store, key));
+    expect({ result, journal }).toMatchObject({
+      result: { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "removeVolume" } },
+      journal: { state: "publishing", engine },
+    });
+    expect((await Effect.runPromise(readReceipt(store, identity)))?.identity).toEqual(receipt);
+    if (fault !== "volume-initialization")
+      expect(await Effect.runPromise(databaseMigrationUnsettled(store, name))).toBe(true);
+    if (fault === "other-generation" || fault === "other-owner") return;
+
+    await Effect.runPromise(remove.pipe(Effect.provideService(StateStore, store)));
+    expect(await Effect.runPromise(readVolumePublication(store, key))).toBeNull();
+    expect(await Effect.runPromise(databaseMigrationUnsettled(store, name))).toBe(false);
+    expect(await Effect.runPromise(readReceipt(store, identity))).toBeNull();
+  },
+);
