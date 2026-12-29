@@ -1044,6 +1044,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/scratch-app/fork-copy.ts",
       "engine/src/scratch-app/fork-copy-warning.ts",
       "engine/src/scratch-app/fork-input-exclusions.ts",
+      "engine/src/scratch-app/fork-inputs.ts",
       "engine/src/scratch-app/fork-policy.ts",
       "engine/src/scratch-app/fork-source.ts",
     ],

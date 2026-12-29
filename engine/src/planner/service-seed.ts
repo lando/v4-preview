@@ -9,6 +9,7 @@ import type { AbsolutePath, CompilationContext, NamedLandofile, ServiceConfig } 
 import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
+import { resolveForkServiceInputs } from "../scratch-app/fork-inputs.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import { normalizeConnectionClients } from "../services/connection-client-resolution.ts";
 import { type UserAppDefaults, withUserAppDefaults } from "./app-defaults.ts";
@@ -155,7 +156,11 @@ export const resolveSeed = Effect.fnUntraced(function* (
     serviceType,
     pathPrefix,
     landofilePath: input.landofilePath,
-  });
+  }).pipe(
+    Effect.flatMap((resolved) =>
+      resolveForkServiceInputs(resolved, { appRoot, file: input.landofilePath, entry: pathPrefix }),
+    ),
+  );
   const loadedEnvFiles = yield* loadServiceEnvFiles({ appRoot, serviceName: name, service });
   const serviceWithEnvironment = withUserAppDefaults({
     service,

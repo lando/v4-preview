@@ -29,6 +29,7 @@ import {
 import { type Context, DateTime, Effect, Option, Result } from "effect";
 import { routerEnabledFrom } from "../config/router-config.ts";
 import { hostProviderIdFrom } from "../providers/host-provider.ts";
+import { resolveForkSecretInputs } from "../scratch-app/fork-inputs.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { resolveUserAppDefaults } from "./app-defaults.ts";
 import {
@@ -212,7 +213,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
       dependentSkips,
       unavailableInputs: seeds.unavailableInputs,
     };
-  landofile = scoped.success.document;
+  landofile = yield* resolveForkSecretInputs(scoped.success.document, { appRoot, file: landofilePath });
   const { pendingSites } = scoped.success;
   const blockedPaths = blocked.map((site) => site.path);
   const excludedPrimaryTargets = yield* ExcludedGlobalPrimaryTargets;
