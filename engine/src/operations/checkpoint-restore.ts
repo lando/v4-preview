@@ -162,6 +162,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                   case "participant":
                     yield* entry.participant.restore({
                       ...entry.request,
+                      verifyQuiet: quietDuringRestore,
                       beforeCommit: beginPublication,
                       onCommit,
                     });

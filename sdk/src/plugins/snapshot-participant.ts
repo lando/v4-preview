@@ -1,11 +1,12 @@
 import type { Effect } from "effect";
-import type { SqlRecoveryUnavailableError } from "../errors/index.ts";
+import type { AppCheckpointConflictError, SqlRecoveryUnavailableError } from "../errors/index.ts";
 import type { AppPlanBase, ServiceName, SnapshotHandle, SnapshotInfo } from "../schema/index.ts";
 import type {
   DataMover,
   EnvironmentValueResolver,
   EventService,
   PathsService,
+  ProviderError,
   RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
@@ -72,11 +73,13 @@ export interface SnapshotParticipant {
     captureRecovery?: boolean,
   ) => Effect.Effect<A, E | SqlRecoveryUnavailableError, R | SnapshotParticipantServices>;
   /**
-   * Holders are already stopped. Run `beforeCommit` after staging and checks, immediately before
-   * live data may change. Call `onCommit` synchronously once publication is proven, before cleanup.
+   * After staging and local checks, run `verifyQuiet` to recheck the whole suspended group.
+   * Only then record any migration and run `beforeCommit` immediately before live data may change.
+   * Call `onCommit` synchronously once publication is proven, before cleanup.
    */
   readonly restore: (
     input: SnapshotParticipantRestore & {
+      readonly verifyQuiet: Effect.Effect<void, AppCheckpointConflictError | ProviderError>;
       readonly beforeCommit: Effect.Effect<void>;
       readonly onCommit: () => void;
     },

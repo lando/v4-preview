@@ -5,15 +5,8 @@ import { dirname, join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
 import { snapshotArchivePath, sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
-import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import {
-  AbsolutePath,
-  AppId,
-  PortablePath,
-  ServiceName,
-  SnapshotInfo,
-  planAppIdentity,
-} from "@lando/sdk/schema";
+import { AppCheckpointConflictError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { AbsolutePath, PortablePath, ServiceName, SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
 import { PathsService, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -33,6 +26,8 @@ const cases = [
   { captureRecovery: false, volume: true },
   { captureRecovery: false, interrupt: true },
   { captureRecovery: false, damaged: true },
+  { captureRecovery: true, peerRestarted: true },
+  { captureRecovery: false, missing: true, peerRestarted: true },
   { captureRecovery: false, missing: true },
   { captureRecovery: false, missing: true, nested: true },
   { captureRecovery: false, missing: true, nested: true, user: foreignWriter },
@@ -70,7 +65,6 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
     const storage = { type: "volume", store: data.name, target, readOnly: false } as const;
     const plan = makeExecutableAppPlanFixture({
       root,
-      id: AppId.make("app"),
       stores: volume ? [data] : [],
       services: {
         [service]: makeServicePlanFixture({
@@ -108,8 +102,10 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
     const controller = new AbortController();
     const run = hostSqliteRunner(plan.provider);
     const progress: string[] = [];
+    const active = new AppCheckpointConflictError({ message: "Peer restarted.", remediation: "Stop it." });
     const restore = {
       ...request,
+      verifyQuiet: options.peerRestarted ? Effect.fail(active) : Effect.void,
       beforeCommit: Effect.sync(() => void progress.push("publishing")),
       onCommit: () => progress.push("committed"),
     };
@@ -190,10 +186,12 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
       else expect(await readdir(dirname(db))).toEqual([]);
       return;
     }
-    if (damaged) {
-      expect(Exit.isFailure(outcome)).toBe(true);
+    if (damaged || options.peerRestarted) {
+      if (!Exit.isFailure(outcome)) throw new Error("Restore ignored a publication veto.");
+      if (options.peerRestarted) expect(Cause.squash(outcome.cause)).toBe(active);
       expect(progress).toEqual([]);
-      expect((await sqlite(db, "SELECT value FROM state;")).value).toBe("before restore");
+      if (missing) await expect(lstat(db)).rejects.toMatchObject({ code: "ENOENT" });
+      else expect((await sqlite(db, "SELECT value FROM state;")).value).toBe("before restore");
       return;
     }
     if (externalCreates) {

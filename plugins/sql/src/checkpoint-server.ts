@@ -160,6 +160,7 @@ export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(
         return yield* verified.kind === "absent"
           ? refuse("The volume disappeared before restore.")
           : databaseVolumeError(service, verified);
+      yield* input.verifyQuiet;
       if (needsMigrationRecord) yield* recordDatabaseMigration(stateStore, identity);
       yield* input.beforeCommit;
     }),

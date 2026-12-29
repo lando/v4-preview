@@ -79,8 +79,9 @@ export const restoreCheckpointSqlite = Effect.fn("Sql.restoreCheckpointSqlite")(
       reason: "Restore must hold the database lock continuously from recovery capture to publication.",
       remediation: "Retry the checkpoint restore with the admitted SQLite targets.",
     });
+  const verify = held.verify.pipe(Effect.andThen(input.verifyQuiet));
   if (held.publish !== undefined) {
-    yield* held.verify;
+    yield* verify;
     return yield* Effect.uninterruptible(
       input.beforeCommit.pipe(Effect.andThen(held.publish), Effect.andThen(Effect.sync(input.onCommit))),
     );
@@ -91,7 +92,7 @@ export const restoreCheckpointSqlite = Effect.fn("Sql.restoreCheckpointSqlite")(
     target,
     snapshot: input.snapshot,
   });
-  yield* held.verify;
+  yield* verify;
   yield* input.beforeCommit;
   return yield* held.mutation.commit(randomUUID(), source, input.onCommit);
 }, Effect.scoped);

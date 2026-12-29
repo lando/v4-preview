@@ -4,7 +4,34 @@ import { VolumeOperationError } from "@lando/sdk/errors";
 import { Cause, Effect, Exit } from "effect";
 import { restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
 import { withApp } from "./checkpoint-fixture.ts";
-import { beta, checkpointProvider, storeB } from "./checkpoint-plan-fixture.ts";
+import { beta, checkpointProvider, peer, storeB } from "./checkpoint-plan-fixture.ts";
+import { writePayload } from "./checkpoint-publication-fixture.ts";
+
+test("a peer restarting during database staging vetoes publication and resumes the other holders", () =>
+  withApp(async (app) => {
+    const checkpoint = await app.capture();
+    await app.stop(beta);
+    const current = await writePayload(app, storeB, "new work");
+    const before = await app.runtimes();
+    const restart = app.provider.restart({ app: app.applied.id, service: peer });
+    const importVolume = app.provider.importVolume;
+    const fault = spyOn(app.provider, "importVolume").mockImplementationOnce((spec) =>
+      importVolume({ ...spec, beforeCommit: restart.pipe(Effect.andThen(spec.beforeCommit)) }),
+    );
+    try {
+      const restore = restoreAppCheckpoint({ reference: checkpoint.id, noSnapshot: true });
+      const result = await Effect.runPromiseExit(app.provide(restore));
+      if (!Exit.isFailure(result)) throw new Error("Restore ignored a restarted writer.");
+      expect(failureOutcomeFromCause(result.cause)).toMatchObject({
+        error: { reason: "restore-preparation", cause: { cause: { reason: "holder-not-quiet" } } },
+        failureContext: { restored: [] },
+      });
+      expect(await current()).toBe("new work");
+      expect(await app.runtimes()).toEqual(before);
+    } finally {
+      fault.mockRestore();
+    }
+  }, "postgres"));
 
 test("a rejected first database import resumes the suspended server", () =>
   withApp(async ({ capture, faults, provide, runtimes }) => {

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { makeLandoPaths } from "@lando/paths";
-import { StateStoreError } from "@lando/sdk/errors";
+import { AppCheckpointConflictError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, PortablePath, ServiceName } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -30,15 +30,16 @@ import { makeRetentionTestDeps } from "./support/retention-store.ts";
 afterEach(cleanupSqlTestDeps);
 
 test.each([
-  ["record", false, "settled"],
-  ["record", true, "settled"],
-  ["server-version", true, "settled"],
-  ["exact-image", true, "settled"],
-  ["applied-plan", false, "unsettled"],
-  ["applied-plan", true, "refused"],
+  ["record", "none", "settled"],
+  ["record", "write denied", "settled"],
+  ["server-version", "write denied", "settled"],
+  ["exact-image", "write denied", "settled"],
+  ["applied-plan", "none", "unsettled"],
+  ["applied-plan", "write denied", "refused"],
+  ["applied-plan", "peer restarted", "refused"],
 ] as const)(
-  "checkpoint restore (%s, migration write denied=%s) is %s",
-  async (source, denyWrite, expected) => {
+  "native MySQL checkpoint restore (version source: %s, fault: %s) is %s",
+  async (source, fault, expected) => {
     const runtime = makeTestRuntimeProvider();
     const { harness, mover } = await makeRetentionTestDeps({ password: "test" }, runtime);
     const service = ServiceName.make("database");
@@ -68,6 +69,7 @@ test.each([
     const imageIdentity = "sha256:mysql-runtime";
     const state = makeTestStateStore().service;
     const denied = new StateStoreError({ reason: "io", operation: "mutate", remediation: "Check access." });
+    const active = new AppCheckpointConflictError({ message: "Peer restarted.", remediation: "Stop it." });
     const unused = Effect.die("Unexpected checkpoint restore dependency");
     const before = await new Bun.Archive({ payload: "before restore" }).bytes();
     const checkpoint = await new Bun.Archive({ payload: "checkpoint" }).bytes();
@@ -105,6 +107,7 @@ test.each([
             service,
             store,
             snapshot,
+            verifyQuiet: fault === "peer restarted" ? Effect.fail(active) : Effect.void,
             beforeCommit: Effect.sync(() => void progress.push("publishing")),
             onCommit: () => progress.push("committed"),
           })
@@ -122,7 +125,7 @@ test.each([
         Effect.provideService(StateStore, {
           ...state,
           open: (spec) =>
-            denyWrite && spec.namespace === "database-migration"
+            fault === "write denied" && spec.namespace === "database-migration"
               ? Effect.map(state.open(spec), (bucket) => ({ ...bucket, mutate: () => Effect.fail(denied) }))
               : state.open(spec),
         }),
@@ -146,7 +149,7 @@ test.each([
     if (expected === "refused") {
       expect(result).toMatchObject({
         _tag: "Failure",
-        failure: { _tag: "SqlRecoveryUnavailableError", cause: denied },
+        failure: { _tag: "SqlRecoveryUnavailableError", cause: fault === "peer restarted" ? active : denied },
       });
     } else {
       expect(result).toMatchObject({ _tag: "Success" });
