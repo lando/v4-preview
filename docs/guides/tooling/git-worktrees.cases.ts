@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import {
   create,
+  destroyByName,
   git,
   landofile,
   linkedPaths,
@@ -178,6 +179,14 @@ export const cases: readonly GuideCase[] = [
         yield* succeed(context, shop, ["worktree:destroy", "keep", "--remove-git-worktree", "--yes"]);
         expect(linkedPaths(context, shop)).toEqual(["shop"]);
       }),
+  },
+  {
+    id: "destroy-by-name",
+    reason:
+      "Destroy accepts the name used at creation but never guesses between checkouts or treats a missing path as a name.",
+    tags: ["worktree", "git"],
+    layer: "scenario",
+    run: destroyByName,
   },
   {
     id: "runtime-worktrees",

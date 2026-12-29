@@ -28,6 +28,7 @@ import {
   withWorktreeRepository,
   worktreePath,
 } from "./worktree-repository.ts";
+import { normalizeWorktreeSlug } from "./worktree-request.ts";
 import { refuseWorktreeTeardownHooks } from "./worktree-teardown-hooks.ts";
 
 export { createAppWorktree } from "./worktree-create.ts";
@@ -43,14 +44,17 @@ const selectWorktree = Effect.fnUntraced(function* (repository: WorktreeReposito
   if (byPath !== undefined) return byPath;
 
   const inventory = yield* observeHostInventory({ retryCommand: "lando worktree:destroy" });
+  const slug = normalizeWorktreeSlug(name);
   const matches: GitWorktree[] = [];
   for (const tree of repository.trees) {
     const local = tree.prunable
       ? undefined
       : yield* readLocalWorktree(tree.path).pipe(Effect.catch(() => Effect.succeed(undefined)));
+    const storedSlug = local?.["x-lando-worktree"].slug;
     if (
       local?.name === name ||
-      local?.["x-lando-worktree"].slug === name ||
+      storedSlug === name ||
+      (slug !== undefined && storedSlug === slug) ||
       inventory.appliedPlans.some((plan) => planAppIdentity(plan).appRoot === tree.path && plan.name === name)
     ) {
       matches.push(tree);

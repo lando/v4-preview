@@ -14,11 +14,17 @@ import { proveWorktreeLocal } from "./worktree-local.ts";
 import { provisionChanged } from "./worktree-provision.ts";
 import type { WorktreeRepository } from "./worktree-repository.ts";
 
-export const worktreeSlug = Effect.fnUntraced(function* (input: CreateWorktreeOptions) {
-  const slug = asciiAppSlug(input.name)
+export function normalizeWorktreeSlug(name: string): string | undefined {
+  if (/[/\\\p{Cc}]/u.test(name)) return undefined;
+  const slug = asciiAppSlug(name)
     .slice(0, APP_SLUG_MAX_LENGTH - 2)
     .replace(/-+$/u, "");
-  if (slug === "" || /[/\\\p{Cc}]/u.test(input.name))
+  return slug === "" ? undefined : slug;
+}
+
+export const worktreeSlug = Effect.fnUntraced(function* (input: CreateWorktreeOptions) {
+  const slug = normalizeWorktreeSlug(input.name);
+  if (slug === undefined)
     return yield* new AppWorktreeError({
       reason: "invalid-name",
       message: "A worktree name must contain letters or digits and cannot be a path.",

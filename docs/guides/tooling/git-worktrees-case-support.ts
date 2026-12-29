@@ -117,6 +117,38 @@ export const linkedPaths = (context: Context, root: string) =>
     .filter((line) => line.startsWith("worktree "))
     .map((line) => basename(line));
 
+export const destroyByName: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop");
+    const { worktree } = yield* create(context, shop, ["Feature_X"]);
+    for (const name of ["./Feature_X", "Feature\\X", "Shop_Feature_X"]) {
+      expect(yield* refuse(context, shop, ["worktree:destroy", name, "--yes"])).toMatchObject({
+        _tag: "AppWorktreeError",
+        reason: "not-found",
+      });
+    }
+    for (const name of ["feature-x", "Feature_X"]) {
+      const destroyed = yield* succeed(context, shop, ["worktree:destroy", name, "--yes"]);
+      expect(destroyed.result()).toMatchObject({ path: worktree.path });
+    }
+
+    const longName = `${"X".repeat(54)}_Preview`;
+    const { worktree: long } = yield* create(context, shop, [longName, "--branch", "preview"]);
+    const byName = yield* succeed(context, shop, ["worktree:destroy", longName, "--yes"]);
+    expect(byName.result()).toMatchObject({ path: long.path });
+
+    // The long app's exact name truncates to a different checkout's slug.
+    const appName = long.name;
+    if (appName === undefined) return yield* Effect.die("Missing app name for the new worktree");
+    yield* create(context, shop, [appName]);
+    expect(yield* refuse(context, shop, ["worktree:destroy", appName, "--yes"])).toMatchObject({
+      _tag: "AppWorktreeError",
+      reason: "ambiguous-target",
+    });
+    const byPath = yield* succeed(context, shop, ["worktree:destroy", long.path, "--yes"]);
+    expect(byPath.result()).toMatchObject({ path: long.path });
+  });
+
 export const localOverrides: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const shop = yield* repository(context, "shop", { ignoreLocal: false });
