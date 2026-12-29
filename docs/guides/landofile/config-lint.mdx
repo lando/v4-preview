@@ -72,7 +72,7 @@ Lint warns when a whole value such as `$HOME` appears in a service environment e
 - `local-file-not-ignored`: [run setup](../install/path-and-setup.mdx) to restore your global Git excludes. If the warning persists, check the repository's `.gitignore` for a rule that includes the file again.
 - `local-file-tracked`: an ignore rule alone won't help. If the file should be private, run `git rm --cached .lando.local.yml` from the app directory, substituting the reported filename. That keeps your copy and stages the file's removal from the repository. Make sure Git ignores it before staging other changes.
 
-Run lint again to check the fix. This check doesn't edit your files or Git index. It skips missing files and files Git ignores. If you're outside a Git repository or Git can't determine a file's status, there's no override warning. If lint finds a [literal credential](../config/secret-stores.mdx#keep-credentials-out-of-git) in an override, you get `env.committed-secret-literal` instead of a second warning for the file.
+Run lint again to check the fix. This check doesn't edit your files or Git index. It doesn't run the project's Git hooks or file monitor. It skips missing files and files Git ignores. If you're outside a Git repository or Git can't determine a file's status, there's no override warning. If lint finds a [literal credential](../config/secret-stores.mdx#keep-credentials-out-of-git) in an override, you get `env.committed-secret-literal` instead of a second warning for the file.
 
 ## What only start still catches
 
@@ -554,10 +554,10 @@ expect(checks).toEqual([
 const app = yield* context.fixtures.use("config-lint-demo");
 const env = { GIT_CONFIG_GLOBAL: join(context.testDir, "empty-config"), GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: context.testDir };
 const git = (...args: string[]) => {
-  const result = Bun.spawnSync(["git", ...args], { cwd: context.testDir, env: { PATH: process.env.PATH, ...env } });
-  expect(result.exitCode).toBe(0);
+  const result = Bun.spawnSync(["git", ...args], { cwd: context.testDir, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: context.testDir, ...env } });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
 };
-git("init", "-q");
+git("init", "-q", "-b", "main");
 const local = join(app, ".lando.local.ts");
 const user = join(app, ".lando.user.yml");
 yield* Effect.promise(() => Bun.write(local, "export default {};\n"));
@@ -569,13 +569,19 @@ const index = Bun.file(join(context.testDir, ".git", "index"));
 const before = yield* Effect.promise(() => index.bytes());
 const approval = yield* context.runCli("lando app:trust --format=json", { env });
 expect(approval.exitCode, approval.stdout).toBe(0);
-const lint = yield* context.runCli("lando app:config:lint --format=json", { env });
+git("config", "core.fsmonitor", ".git/missing-test-monitor");
+const traceFile = join(context.testDir, "git-trace.jsonl");
+const lint = yield* context.runCli("lando app:config:lint --format=json", { env: { ...env, GIT_TRACE2_EVENT: traceFile } });
 expect(lint.exitCode).toBe(0);
 expect(JSON.parse(lint.stdout).result.violations).toEqual([
   expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-tracked", source: { file: local, layer: "local", path: [] }, suggestion: expect.stringContaining("git rm --cached .lando.local.ts") }),
   expect.objectContaining({ rule: "landofile.local-override-git", reason: "local-file-not-ignored", source: { file: user, layer: "user", path: [] }, suggestion: expect.stringContaining(".gitignore") }),
   expect.objectContaining({ rule: "landofile.host-access", reason: "typescript", severity: "info", source: { file: local, layer: "local", path: [] } }),
 ]);
+const trace = yield* Effect.promise(() => Bun.file(traceFile).text());
+const events = trace.trim().split("\n").map((line: string): { event: string; name?: string; argv?: ReadonlyArray<string> } => JSON.parse(line));
+expect(events.some((entry) => entry.event === "cmd_name" && entry.name === "ls-files")).toBe(true);
+expect(events.filter((entry) => entry.event === "child_start").flatMap((entry) => entry.argv ?? [])).toEqual([]);
 const doctor = yield* context.runCli("lando doctor --app --section app-config --format=json", { env });
 expect(doctor.exitCode).toBe(0);
 const checks = JSON.parse(doctor.stdout).result.checks.filter((check: { section: string }) => check.section === "app-config");

@@ -72,6 +72,8 @@ test/               cross-package tests
 
 The private `@lando/git` primitive owns shared Git inspection and transport, not consumer policy. `@lando/source-acquisition` uses those transports for immutable sources (§12.8); inspecting a checkout or acquiring a snapshot neither synchronizes application code (§10.12.1) nor manages worktrees (§24.8).
 
+Host Git that Lando runs in or against a user's repository MUST be inert. Repository configuration, hooks, and attributes MUST NOT start a program (hook, fsmonitor, filter, diff, textconv or merge driver, credential helper, signing program, or transport command), because a container can write them through the app mount. The user's own global and system Git configuration, with its credential helpers and SSH setup, is ambient host authority and still applies to source acquisition (§12.8.1), whose ref discovery MUST NOT read the repository configuration of the invoking directory.
+
 ### 3.4 Core Effect services
 
 All services are consumed through their tags inside Effect. Core-provided does not imply plugin-replaceable; §4.2 is the canonical replaceability catalog.

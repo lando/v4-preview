@@ -158,7 +158,10 @@ export const gitWorkTreeAt = Effect.fnUntraced(function* (
     if (Result.isFailure(top) || top.success.exitCode !== 0 || top.success.stderr !== "")
       return { status: "unknown" } as const;
     const root = top.success.stdout.trim();
-    return root === "" ? ({ status: "unknown" } as const) : ({ status: "inside", root } as const);
+    // Git prints forward slashes on Windows.
+    return root === ""
+      ? ({ status: "unknown" } as const)
+      : ({ status: "inside", root: resolve(root) } as const);
   }
   if (exitCode === 0 && stderr === "" && stdout.trim() === "false")
     return { status: "git-directory" } as const;
