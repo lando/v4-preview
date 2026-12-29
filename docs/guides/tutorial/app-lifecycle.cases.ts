@@ -7,6 +7,7 @@ import { PreviewAppResult } from "@lando/sdk/schema";
 import { Duration, Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import { podman } from "../config/secret-case-support.ts";
+import { previewCatalogs, previewDestroy } from "./app-lifecycle-destroy-case-support.ts";
 
 const reports = (cache: string) =>
   Effect.promise(async () =>
@@ -107,6 +108,107 @@ const execOutput = Effect.fnUntraced(function* (context: ScenarioContext, comman
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "destroy-preview-catalogs",
+    reason: "A retained catalog can be unreadable without hiding other inventory, but purge must refuse.",
+    tags: ["cli", "lifecycle"],
+    layer: "scenario",
+    run: previewCatalogs,
+  },
+  {
+    id: "destroy-preview",
+    reason:
+      "Preview deletion and retention without consent, lifecycle events, or a change to the running app.",
+    tags: ["cli", "lifecycle"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = yield* context.fixtures.use("app-lifecycle-demo");
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(app, ".lando.local.yml"),
+            "events:\n  pre-stop:\n    - lando: app:destroy\n      flags: { dry-run: true }\n",
+          ),
+        );
+        yield* destroyAfter(context);
+        // Match the applied plan's provider to the one the scenario registry lists.
+        const start = yield* context.runCli("lando start", { env: { LANDO_PROVIDER: "test" } });
+        expect(start.exitCode, start.stderr).toBe(0);
+        const preview = previewDestroy(context);
+        expect(yield* preview("destroy")).toMatchObject({
+          dryRun: true,
+          actions: {
+            containers: "remove",
+            routes: "withdraw",
+            dataVolumes: "remove",
+            snapshots: "keep",
+            checkpoints: "keep",
+            cacheVolumes: "keep",
+            builtImages: "keep",
+          },
+          inventory: {
+            providers: [
+              {
+                recorded: [{ app: "app-lifecycle-demo", services: ["app", "db"] }],
+                runtime: { state: "observed", containers: ["app", "db"] },
+              },
+            ],
+          },
+        });
+        expect(yield* preview("app:destroy --keep-data --purge-caches")).toMatchObject({
+          actions: {
+            dataVolumes: "keep",
+            cacheVolumes: "remove-unused",
+            builtImages: "remove-unused",
+            checkpoints: "keep",
+          },
+        });
+        expect(yield* preview("destroy --provider=test --purge -y")).toMatchObject({
+          providerId: "test",
+          actions: {
+            dataVolumes: "remove",
+            snapshots: "remove",
+            checkpoints: "remove",
+            snapshotScope: "all-providers",
+            cacheVolumes: "keep",
+          },
+        });
+        expect(yield* preview("destroy --root gone --keep-data")).toMatchObject({
+          target: { kind: "missing" },
+          actions: { retainedFileSyncCopies: "keep" },
+          inventory: { providers: [{ recorded: [], runtime: { containers: [] } }] },
+        });
+        const plain = yield* context.runCli("lando destroy --dry-run --keep-data");
+        expect(plain.exitCode, plain.stderr).toBe(0);
+        expect(plain.stdout).toMatch(/Keep:.*data volumes.*checkpoints/u);
+        const conflict = yield* context.runCli(
+          "lando destroy --dry-run --keep-data --purge -y --format=json",
+        );
+        expect(conflict.exitCode).toBe(2);
+        expect(decodeFrame(conflict.stdout).error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          reason: "conflict",
+        });
+        const exists = yield* context.runCli("lando destroy --dry-run --root . --format=json");
+        expect(exists.exitCode).toBe(1);
+        expect(decodeFrame(exists.stdout).error).toMatchObject({
+          _tag: "AppResolveError",
+          detail: "root-exists",
+        });
+        const info = yield* context.runCli("lando info --format=json");
+        expect(info.exitCode, info.stderr).toBe(0);
+        expect(decodeFrame(info.stdout).result).toMatchObject({
+          services: expect.arrayContaining([expect.objectContaining({ service: "db", status: "running" })]),
+        });
+        const stop = yield* context.runCli("lando stop --format=json", { env: { LANDO_PROVIDER: "test" } });
+        expect(stop.exitCode, stop.stdout + stop.stderr).toBe(0);
+        expect(decodeFrame(stop.stdout).result, stop.stdout).toMatchObject({
+          outcome: "stopped",
+          landofileEvents: { status: "ran" },
+        });
+        expect(stop.events.some((event) => event._tag.startsWith("cli-app:destroy-"))).toBe(false);
+      }),
+  },
+  {
     id: "web-status",
     reason: "Each non-interactive web command leaves a private report without terminal credentials.",
     tags: ["cli", "lifecycle"],
@@ -133,6 +235,7 @@ export const cases: readonly GuideCase[] = [
           ),
         );
 
+        expect((yield* context.runCli("lando app:trust")).exitCode).toBe(0);
         const report = Effect.fnUntraced(function* (command: string, exitCode: number) {
           const before = yield* reports(cache);
           const run = yield* context.runCli(command, { env });
@@ -483,6 +586,7 @@ services:
 `,
           ),
         );
+        expect((yield* context.runCli("lando app:trust")).exitCode).toBe(0);
         const text = yield* context.runCli("lando start --dry-run");
         expect(text.exitCode, text.stderr).toBe(0);
         expect(text.stdout).toContain(

@@ -22,6 +22,7 @@ import {
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { resolveLandofileEventPlan } from "../../src/operations/landofile-events.ts";
@@ -73,6 +74,7 @@ const runtime = (input: {
   readonly redaction?: false;
 }) =>
   Layer.mergeAll(
+    makeTestStateStore().layer,
     input.redaction === false ? Layer.empty : redactionLayer,
     Layer.succeed(
       EventService,

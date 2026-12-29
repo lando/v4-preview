@@ -1,5 +1,6 @@
 import type { AppPlan } from "@lando/sdk/schema";
 import { Context, Effect } from "effect";
+import type { BuiltInEventCommands } from "../commands/event-command-policy.ts";
 
 // Nested event commands inherit the same source policy, scoped to this scratch alone.
 export const InlineScratchInvocation = Context.Reference<AppPlan | undefined>(
@@ -35,7 +36,7 @@ interface EventCommandExecutorResult {
 
 export class EventCommandExecutor extends Context.Service<
   EventCommandExecutor,
-  {
+  Pick<BuiltInEventCommands, "isPreview"> & {
     readonly validate?: (input: EventCommandExecutorInput) => Effect.Effect<void, unknown>;
     readonly run: (input: EventCommandExecutorInput) => Effect.Effect<EventCommandExecutorResult, unknown>;
   }

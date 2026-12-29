@@ -118,6 +118,13 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
     ],
   },
   {
+    abstraction: "SnapshotParticipant",
+    makeExport: "makeSnapshotParticipantContractSuite",
+    runExport: "runSnapshotParticipantContractSuite",
+    defaultPolicy: "built-in",
+    invocationFiles: ["plugins/sql/test/plugin-descriptor.test.ts"],
+  },
+  {
     abstraction: "ConfigTranslator",
     makeExport: "makeConfigTranslatorContractSuite",
     runExport: "runConfigTranslatorContractSuite",

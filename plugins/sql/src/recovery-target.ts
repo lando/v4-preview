@@ -21,6 +21,7 @@ import type { VolumeInitialization } from "@lando/sdk/services";
 import { Effect, Option, Ref, absurd } from "effect";
 
 import type { SqlMover } from "./actions.ts";
+import { CheckpointRecoveryObservation } from "./checkpoint-recovery-observation.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 import type { SqlFamily } from "./families.ts";
 import type { InterruptedRestoreFinisher } from "./interrupted-restore.ts";
@@ -37,6 +38,7 @@ import {
   type SqlRuntimeObservationDeps,
   recoveryUnavailable,
   requireRuntimeIdentity,
+  sameRuntime,
   verifyRuntimeState,
 } from "./runtime-observation.ts";
 import { requireRestoreVolumeIdentity } from "./snapshot-compatibility.ts";
@@ -142,6 +144,7 @@ export type SqlPhysicalContextInput = {
   readonly preflight?: (context: SqlRecoveryContext) => Effect.Effect<void, unknown>;
   readonly restore?: SqlPhysicalRestore;
   readonly adoptLegacy?: boolean;
+  readonly checkpointCapture?: boolean;
 };
 
 type SqlPhysicalTargetBase = {
@@ -184,7 +187,7 @@ export const resolvePhysicalTarget = Effect.fnUntraced(function* (
   const mount = yield* requireDatabaseMount(input.service, input.plan.id);
   const observed = yield* input.deps.inspect(input.serviceName);
   if (observed.status === "missing") {
-    if (input.restore !== undefined) {
+    if (input.restore !== undefined || input.checkpointCapture === true) {
       const volumeRef = volumeRefForMount(input.plan, mount.store);
       const locate = input.deps.locateVolume;
       if (locate === undefined)
@@ -206,7 +209,7 @@ export const resolvePhysicalTarget = Effect.fnUntraced(function* (
             detail: "it is not a volume this Lando created",
           }),
         );
-      if (input.restore.kind === "exact") {
+      if (input.restore?.kind === "exact") {
         yield* requireRestoreVolumeIdentity({
           source: input.restore.source,
           service: input.serviceName,
@@ -337,7 +340,24 @@ const isSafeToRestart = ({ reason }: QuietVolumeRefusal): boolean =>
 export const resolvePhysicalContext = Effect.fnUntraced(function* (
   input: SqlPhysicalContextInput,
   target: SqlIdentifiedLockTarget,
+  earlierDataUnchanged: boolean,
 ): Effect.fn.Return<SqlRecoveryContext, unknown> {
+  const recoveryCapture = input.checkpointCapture === true ? yield* CheckpointRecoveryObservation : undefined;
+  const observed = recoveryCapture?.observed;
+  if (
+    recoveryCapture !== undefined &&
+    ((target._tag === "identified" && target.runtime.running) ||
+      (observed !== undefined &&
+        (target._tag !== "identified" ||
+          !sameRuntime(observed.runtime, target.runtime) ||
+          observed.generation !== target.identity.generation)))
+  )
+    return yield* recoveryUnavailable(
+      input.serviceName,
+      "The database runtime or volume changed before the stopped recovery capture.",
+      "Inspect the service container and volume before retrying the checkpoint restore.",
+    );
+  const recoveryVersion = earlierDataUnchanged ? observed?.version : undefined;
   const seriesRestore = input.restore?.kind === "series" ? input.restore.plan : undefined;
   let own: Exclude<DataReplacement, "earlier"> = "none";
   let earlier: EarlierRestoreState = "unchanged";
@@ -422,15 +442,19 @@ export const resolvePhysicalContext = Effect.fnUntraced(function* (
                 ? {}
                 : { dataVersion: seriesRestore.appliedDataVersion }),
             }
-          : input.observeVersion === undefined
-            ? yield* Effect.fail(
-                recoveryUnavailable(
-                  input.serviceName,
-                  "Database version observation is unavailable.",
-                  "Create a logical export before mutating this database.",
-                ),
-              )
-            : { version: yield* input.observeVersion(target.runtime) };
+          : input.checkpointCapture === true && !target.runtime.running
+            ? recoveryVersion === undefined
+              ? {}
+              : { version: recoveryVersion }
+            : input.observeVersion === undefined
+              ? yield* Effect.fail(
+                  recoveryUnavailable(
+                    input.serviceName,
+                    "Database version observation is unavailable.",
+                    "Create a logical export before mutating this database.",
+                  ),
+                )
+              : { version: yield* input.observeVersion(target.runtime) };
       const mountTarget = PortablePath.make(target.mountTarget);
       const { containerId, imageIdentity } = target.runtime;
       const verifyVolume = input.deps

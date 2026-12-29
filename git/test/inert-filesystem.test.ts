@@ -54,7 +54,7 @@ describe.skipIf(Bun.which("git") === null)("inert checkout file identity", () =>
       expect(before.nestedRepositories).toEqual([]);
       expect(state).toMatchObject({
         changed: [],
-        untracked: [],
+        untracked: ["vendor/module/.git"],
         ignored: [],
         nestedRepositories: ["vendor/module"],
       });
@@ -63,6 +63,9 @@ describe.skipIf(Bun.which("git") === null)("inert checkout file identity", () =>
         { kind: "untracked", path: "vendor/module/.git" },
       ]);
       expect(state.identity).not.toBe(before.identity);
+      expect((await Effect.runPromise(inspectGitWorktree(f.host, pin))).identity).toBe(state.identity);
+      f.git(module, "branch", "only-here");
+      expect((await Effect.runPromise(inspectGitWorktree(f.host, pin))).identity).not.toBe(state.identity);
     }));
 
   test("reports an edited tracked managed override as tracked only", () =>

@@ -9,6 +9,7 @@ import {
   verifyNativeProjectRootPin,
   withProjectApprovalTransaction,
 } from "@lando/engine/project-approval/authorize";
+import { projectEnvironmentApprovalLayer } from "@lando/engine/project-approval/environment";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { admitProjectHostCode } from "@lando/engine/project-approval/host-code";
 import { itemsForReport } from "@lando/engine/project-approval/masking";
@@ -121,6 +122,7 @@ const run = Effect.fn("AppTrustCommand.run")(function* (input: unknown) {
             gitItems.push(item);
           }),
         ),
+        Effect.provide(projectEnvironmentApprovalLayer(root)),
       );
       const hostCode = yield* admitProjectHostCode(authored);
       return {

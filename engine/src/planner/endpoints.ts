@@ -80,6 +80,7 @@ import { resolveServiceArtifact } from "./service-artifact.ts";
 import { type AuthoredStorageInfo, type PlannedServiceDraft, servicePlanError } from "./service-types.ts";
 import type { ShadowHostCheck } from "./shadow-host-checks.ts";
 import { collectPlannedStores } from "./storage.ts";
+import { type WorktreeIsolation, isolateWorktreePorts } from "./worktree-isolation.ts";
 
 export { resolveRoute } from "./endpoint-routes.ts";
 
@@ -122,6 +123,7 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
   readonly localCaSource?: string | undefined;
   /** The `NO_PROXY` entries `lando.security` was given for every service. */
   readonly serviceNoProxy: readonly string[];
+  readonly worktreeIsolation?: WorktreeIsolation | undefined;
 }): Effect.fn.Return<
   FinalizedServices,
   | LandofileValidationError
@@ -401,11 +403,12 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
         ...redirectSteps,
       ],
     };
-    const { endpoints, conflicts } = normalizeEndpointFacts(
+    const { endpoints: normalizedEndpoints, conflicts } = normalizeEndpointFacts(
       draft.endpoints,
       draft.normalizedConfig,
       authoredRoutes === undefined ? undefined : { service: name, routes: authoredRoutes },
     );
+    const endpoints = isolateWorktreePorts(normalizedEndpoints, input.worktreeIsolation);
     const endpointError = endpointValidationError(endpoints, { appRoot: input.appRoot, serviceName: name });
     if (endpointError !== undefined) return yield* Effect.fail(endpointError);
     const planned = applyHostReachability(
@@ -567,7 +570,6 @@ export const finalizeServices = Effect.fn("AppPlanner.finalizeServices")(functio
       );
     }
   }
-
   reconcileEachWriterStoreInitializations(environments.consumers);
   const dependencyServices = environments.finish();
   if (dependencyServices instanceof LandofileValidationError) return yield* dependencyServices;

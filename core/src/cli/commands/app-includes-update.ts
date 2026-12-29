@@ -106,6 +106,7 @@ export const appIncludesUpdate = Effect.fn("AppIncludesUpdate.update")(function*
       })),
       runtime.compilationContext?.env,
       runtime.pendingSites,
+      runtime.environmentRecorder,
     )),
     recorder: runtime.recorder,
   };

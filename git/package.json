@@ -32,7 +32,8 @@
     "./workspace-repository": "./src/workspace-repository.ts",
     "./worktree-inspection": "./src/worktree-inspection.ts",
     "./worktree-patch": "./src/worktree-patch.ts",
-    "./worktree-pin": "./src/worktree-pin.ts"
+    "./worktree-pin": "./src/worktree-pin.ts",
+    "./worktrees": "./src/worktrees.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "git"],

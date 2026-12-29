@@ -171,7 +171,7 @@ export const lowerServiceCreate = (
     const parked = Result.isSuccess(decided) && decided.success.entrypoint.source === "parked";
     const knobs = yield* realizePodmanComposeKnobs(
       service,
-      dialect.engine,
+      { dialect: dialect.engine, stage: inputs.stage },
       parked ? PARKED_PROCESS_KNOBS : [],
     );
     const mounts = withSecretFilesDirectory(

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
+import { matchesArtifactSource } from "@lando/container-runtime/artifact-input";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Queue, Redacted } from "effect";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import { withAppServices } from "../../src/services/build-orchestrator.ts";
 import { withRefreshedImages } from "../../src/services/operation-images.ts";
@@ -84,7 +86,10 @@ test("a cold worker-only build records the source image without adding the sourc
       "web",
     ]);
     expect(Object.keys(built.plan.services)).toEqual(["worker"]);
-    expect(built.plan.services[worker.name]).toMatchObject({
+    const realized = built.plan.services[worker.name];
+    if (realized === undefined) throw new TypeError("Missing built worker.");
+    expect(await Effect.runPromise(matchesArtifactSource(realized, worker))).toBe(true);
+    expect(realized).toMatchObject({
       name: "worker",
       command: ["bin/jobs"],
       provenance: { derivedFrom: "web" },
@@ -206,7 +211,10 @@ test.each([
       const built = await Effect.runPromise(
         Effect.flatMap(BuildOrchestrator, (builds) =>
           builds.build(f.selected(workerSidecar, sidecar, worker, web), { refresh: true }),
-        ).pipe(Effect.provide(f.layer.pipe(Layer.provide(resolver)))),
+        ).pipe(
+          Effect.provideService(ProjectApprovals, () => Effect.void),
+          Effect.provide(f.layer.pipe(Layer.provide(resolver))),
+        ),
       );
 
       expect(f.requests.map(({ service }) => service)).toEqual([web.name]);

@@ -1,6 +1,6 @@
 import { databaseClientEnvironment } from "@lando/sdk/database-creds";
 import { SqlSeedSourceError, SqlServiceAmbiguousError } from "@lando/sdk/errors";
-import { ServiceName } from "@lando/sdk/schema";
+import { type AppPlanBase, ServiceName } from "@lando/sdk/schema";
 import { Effect, absurd } from "effect";
 import type { BoundDbCommandInput } from "./command-paths.ts";
 import type { SqlCommandDeps } from "./command-types.ts";
@@ -67,6 +67,42 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
     }
   }
   const service = resolved.success;
+  const { family, details } = yield* requireStreamingSeedSource(source, service, target);
+  const info = yield* deps.inspectSource({
+    app: source.id,
+    service: ServiceName.make(service.name),
+    plan: source,
+  });
+  if (info.status !== "running") {
+    return yield* Effect.fail(
+      new SqlSeedSourceError({
+        ...details,
+        message: `Source database ${service.name} in ${source.root} is not running.`,
+        remediation: `Run \`lando start\` in ${source.root}, then retry with --from-path ${source.root}.`,
+      }),
+    );
+  }
+  const appliedService = plan.services[service.name];
+  if (appliedService === undefined) return yield* Effect.die(new Error("Selected SQL source disappeared"));
+  const connection = yield* currentAppliedDatabaseConnection(appliedService, {
+    app: plan.id,
+    providerId: deps.providerId,
+  });
+  const creds = resolveSqlCreds(connection);
+  return {
+    plan,
+    applied: source,
+    service: ServiceName.make(service.name),
+    family,
+    creds,
+  };
+});
+
+export const requireStreamingSeedSource = Effect.fnUntraced(function* (
+  source: AppPlanBase,
+  service: SqlTarget,
+  target: SqlTarget,
+) {
   const details = {
     service: target.name,
     sourceApp: source.id,
@@ -105,34 +141,7 @@ export const resolveSeedSource = Effect.fn("Sql.resolveSeedSource")(function* (
       }),
     );
   }
-  const info = yield* deps.inspectSource({
-    app: source.id,
-    service: ServiceName.make(service.name),
-    plan: source,
-  });
-  if (info.status !== "running") {
-    return yield* Effect.fail(
-      new SqlSeedSourceError({
-        ...details,
-        message: `Source database ${service.name} in ${source.root} is not running.`,
-        remediation: `Run \`lando start\` in ${source.root}, then retry with --from-path ${source.root}.`,
-      }),
-    );
-  }
-  const appliedService = plan.services[service.name];
-  if (appliedService === undefined) return yield* Effect.die(new Error("Selected SQL source disappeared"));
-  const connection = yield* currentAppliedDatabaseConnection(appliedService, {
-    app: plan.id,
-    providerId: deps.providerId,
-  });
-  const creds = resolveSqlCreds(connection);
-  return {
-    plan,
-    applied: source,
-    service: ServiceName.make(service.name),
-    family: service.family,
-    creds,
-  };
+  return { family: service.family, details };
 });
 
 export const prepareAppSeedDump = Effect.fn("Sql.prepareAppSeedDump")(function* (

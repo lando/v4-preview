@@ -10,6 +10,7 @@ import {
   resolveManagedRuntimeBase,
 } from "@lando/container-runtime/podman/managed-runtime-base";
 import { prepareManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
+import { IdleRuntimeGuard } from "@lando/container-runtime/runtime-provider";
 import type { PrivateGroupHost } from "@lando/paths/private-group";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { RetryPolicy } from "@lando/sdk/probe";
@@ -1786,6 +1787,61 @@ describe("ensureRuntime", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  test.each([
+    ["darwin", "stopped"],
+    ["win32", "stopped"],
+    ["darwin", "missing"],
+    ["win32", "missing"],
+  ] as const)(
+    "%s idle-only startup checks the original machine is still stopped, not missing (%s)",
+    async (platform, status) => {
+      const calls: string[] = [];
+      const result = await Effect.runPromise(
+        ensureRuntime({
+          platform,
+          arch: "arm64",
+          podmanApi: apiReachableAfterMachineAction(calls),
+          serviceRunner: throwingLaunchRunner(),
+          machineRunner: machineRunner(status, calls),
+          ...paths("/unused"),
+        }).pipe(Effect.provideService(IdleRuntimeGuard, Effect.succeed("idle")), Effect.result),
+      );
+      if (status === "stopped") {
+        expect(calls).toEqual(["inspect", "start"]);
+        expect(result._tag).toBe("Success");
+      } else {
+        expect(calls).toEqual(["inspect"]);
+        expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
+      }
+    },
+  );
+
+  test.each(["linux", "darwin", "win32"] as const)(
+    "%s rechecks idle evidence under the launch lock before starting a recording runtime",
+    async (platform) => {
+      const calls: string[] = [];
+      const result = await Effect.runPromise(
+        ensureRuntime({
+          platform,
+          arch: "arm64",
+          podmanApi: unreachableApi(),
+          serviceRunner: throwingLaunchRunner(),
+          machineRunner: machineRunner("stopped", calls),
+          withLaunchLock: (body) => Effect.sync(() => calls.push("lock")).pipe(Effect.andThen(body)),
+          ...paths("/unused"),
+        }).pipe(
+          Effect.provideService(
+            IdleRuntimeGuard,
+            Effect.sync(() => calls.push("check")).pipe(Effect.andThen(Effect.fail(unavailable()))),
+          ),
+          Effect.result,
+        ),
+      );
+      expect(calls).toEqual(["lock", "check"]);
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "podman-api" } });
+    },
+  );
 
   test("darwin fails when the machine starts but the API socket stays unreachable", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lando-ensure-runtime-"));

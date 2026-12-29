@@ -578,7 +578,7 @@ test.skipIf(process.platform !== "linux")(
     const root = await mkdtemp(join(tmpdir(), "lando-host-repl-input-failure-"));
     const pidFile = join(root, "pid");
     const started = Promise.withResolvers<void>();
-    const script = `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid)); process.stdout.write("started"); await Bun.sleep(30000);`;
+    const script = `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid)); process.stdout.write("started\\n"); await Bun.sleep(30000);`;
     let reads = 0;
     const failingInput: AsyncIterable<ShellReplInput> = {
       [Symbol.asyncIterator]: () => ({

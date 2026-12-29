@@ -463,7 +463,7 @@ Tagged errors in `@lando/sdk/errors` with `message`, `remediation`, and a closed
 | `WorkspaceExportError` | `not-stopped`, `too-large`, `unstable`, `unrepresentable`, `output-exists`, `output-unsafe`, `output-in-source`, `base-missing` |
 | `WorkspaceRemoveRefusedError` | `not-host`, `not-stopped`, `dirty`, `untracked`, `ignored`, `unmerged`, `main-checkout`, `submodule`, `changed`, `replaced`, `recreated`; `items` names what to act on: refs for `unmerged`, and paths relative to the workspace folder for `dirty`, `untracked`, `ignored`, and `submodule`. It never holds a host path, because it goes to SSH callers, and a replayed verdict omits it |
 
-Live owner errors pass through unchanged, including `CommandConfirmationError`, provider and readiness failures, `AgentProviderUnavailableError`, `TunnelVisibilityError`, `CommandStdioError`, and `StateStoreError`. Only a recorded terminal failure can be replayed, with the tag and reason Workspaces §5 recorded.
+Live owner errors pass through unchanged, including `CommandConfirmationError`, `AppWorktreeError`, provider and readiness failures, `AgentProviderUnavailableError`, `TunnelVisibilityError`, `CommandStdioError`, and `StateStoreError`. Only a recorded terminal failure can be replayed, with the tag and reason Workspaces §5 recorded.
 
 ## 12. Conformance
 

@@ -9,14 +9,16 @@ import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths } from "@lando/paths";
 import { plugin as providerLando } from "@lando/provider-lando";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  ProviderUnavailableError,
+  UninstallRelocatedStorageError,
+  UninstallResourceCleanupError,
+} from "@lando/sdk/errors";
 import type { LandoPluginModule, ProviderPurgeHook } from "@lando/sdk/plugins";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { PurgeEngineReport } from "../../src/install/purge-engine-report.ts";
-import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
-import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup, providerPurgeHooks } from "../../src/install/uninstall-discovery.ts";
 
 const missingRuntime = async () => {

@@ -72,6 +72,8 @@ services:
         run: 'curl -fsS -H "Authorization: Bearer $API_TOKEN" https://api.example.com/sync'
 ```
 
+Lando asks for your [approval to read that secret](../config/project-approval.mdx#approve-secret-references) at the first start.
+
 A list `run` has no shell, so the program has to read the variable from its environment itself.
 
 `schedule:` belongs to a service. There is no top-level `schedule:` key.

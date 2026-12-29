@@ -1,6 +1,7 @@
 import type { ProviderId } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Clock, Context, Duration, Effect } from "effect";
+import { Clock, Duration, Effect } from "effect";
+import { CurrentOperationScope } from "../runtime/operation-scope.ts";
 
 /**
  * How long a constructed provider is reused. An engine can be replaced behind the same socket while a
@@ -19,19 +20,13 @@ interface Selection {
 /** Selections by registry, then provider id: registries for different roots never share one. */
 export type ProviderSelections = WeakMap<object, Map<ProviderId, Selection>>;
 
-/** The providers the current command or operation may reuse. Outside a scope every selection builds its own. */
-export const CurrentProviderSelections = Context.Reference<ProviderSelections | undefined>(
-  "@lando/engine/CurrentProviderSelections",
-  { defaultValue: () => undefined },
-);
-
 export const reuseProvider = Effect.fnUntraced(function* <E, R>(input: {
   readonly registry: object;
   readonly id: ProviderId;
   readonly captured: ReadonlyArray<unknown>;
   readonly build: Effect.Effect<RuntimeProviderShape, E, R>;
 }): Effect.fn.Return<RuntimeProviderShape, E, R> {
-  const selections = yield* CurrentProviderSelections;
+  const selections = (yield* CurrentOperationScope)?.providers;
   if (selections === undefined) return yield* input.build;
   const now = yield* Clock.currentTimeMillis;
   const reusable = selections.get(input.registry)?.get(input.id);
@@ -55,23 +50,6 @@ export const reuseProvider = Effect.fnUntraced(function* <E, R>(input: {
 });
 
 export const forgetProvider = (registry: object, id: ProviderId): Effect.Effect<void> =>
-  Effect.map(CurrentProviderSelections, (selections) => {
-    selections?.get(registry)?.delete(id);
+  Effect.map(CurrentOperationScope, (scope) => {
+    scope?.providers.get(registry)?.delete(id);
   });
-
-/** Run a command with its own selections, never an outer command's. */
-export const withFreshProviderSelectionScope = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.suspend(() => Effect.provideService(effect, CurrentProviderSelections, new WeakMap()));
-
-/** Run one engine operation inside the calling command's scope, or in its own when a library host calls it. */
-export const withProviderSelectionScope = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.flatMap(CurrentProviderSelections, (existing) =>
-    existing === undefined ? withFreshProviderSelectionScope(effect) : effect,
-  );
-
-/** Run a session whose reads must each see the current engine; the work inside opens its own scopes. */
-export const withoutProviderSelectionScope = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => Effect.provideService(effect, CurrentProviderSelections, undefined);

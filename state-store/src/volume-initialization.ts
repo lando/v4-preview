@@ -1,14 +1,30 @@
 import {
   type VolumeIdentity,
   VolumeInitializationPhase,
-  VolumeInitializationRecord,
-  type VolumeRootInitializationPhase,
+  type VolumeInitializationRecord,
 } from "@lando/sdk/schema";
-import { type StateStoreShape, type StateWrite, physicalVolumeLockKey } from "@lando/sdk/services";
+import type { StateStoreShape } from "@lando/sdk/services";
 import { type TransitionEdge, defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { Effect, Schema, absurd } from "effect";
+import {
+  CheckpointImage,
+  type InitializationWrite,
+  type StoredVolumeInitialization,
+  matchesInitializationIdentity as matchesIdentity,
+  openInitialization,
+  refusedInitializationWrite as refused,
+  toInitializationWrite,
+} from "./volume-initialization-record.ts";
+import { type ExclusiveVolumeLockHandle, verifyExclusiveVolumeLock } from "./volume-lock.ts";
+import { planVolumeRootInitializationWrite } from "./volume-root-initialization.ts";
 
-export const VOLUME_INITIALIZATION_VERSION = 2 as const;
+export type { CheckpointImage } from "./volume-initialization-record.ts";
+export {
+  planVolumeRootInitializationWrite,
+  rootTransitions,
+  volumeNeedsRootInitialization,
+  volumeRootSettleDeferred,
+} from "./volume-root-initialization.ts";
 
 const edges = {
   "record-creation": {
@@ -19,6 +35,7 @@ const edges = {
   begin: { from: ["fresh"], to: "in-progress" },
   "finish-seeded": { from: ["in-progress"], to: "seeded" },
   "finish-failed": { from: ["in-progress"], to: "failed" },
+  "settle-checkpoint-image": { from: ["seeded"] },
   retire: {
     from: ["fresh", "in-progress", "seeded", "failed"],
     to: "absent",
@@ -28,68 +45,11 @@ const edges = {
 
 export const transitions = defineTransitions<VolumeInitializationPhase | "absent">()(edges);
 
-/**
- * `deferred` is stored as an `initialized` root plus `sharedRoot`, so every reader that does not
- * know it, older releases included, sees a settled root and never re-owns the volume.
- */
-type VolumeRootPhase = VolumeRootInitializationPhase | "deferred";
-
-const rootEdges = {
-  "begin-root": { from: ["pending", "in-progress", "failed"], to: "in-progress" },
-  "finish-root": { from: ["in-progress"], to: "initialized", settledIn: ["initialized"] },
-  "fail-root": { from: ["in-progress"], to: "failed" },
-  "skip-root": {
-    from: ["pending", "in-progress", "failed", "deferred"],
-    to: "initialized",
-    settledIn: ["initialized"],
-  },
-  "defer-root": { from: ["pending", "in-progress", "failed"], to: "deferred", settledIn: ["deferred"] },
-} as const satisfies Record<string, TransitionEdge<VolumeRootPhase>>;
-
-export const rootTransitions = defineTransitions<VolumeRootPhase>()(rootEdges);
-
 export type VolumeInitializationWrite =
   | { readonly operation: "record-creation"; readonly baseline: VolumeInitializationRecord | null }
-  | { readonly operation: "begin" | "finish-seeded" | "finish-failed"; readonly operationId: string }
+  | { readonly operation: "begin"; readonly operationId: string; readonly checkpointImage?: CheckpointImage }
+  | { readonly operation: "finish-seeded" | "finish-failed"; readonly operationId: string }
   | { readonly operation: "retire" };
-
-export type VolumeRootInitializationWrite = {
-  readonly operation: "begin-root" | "finish-root" | "fail-root" | "skip-root" | "defer-root";
-};
-
-const matchesIdentity = (current: VolumeInitializationRecord | null, identity: VolumeIdentity) =>
-  current !== null &&
-  current.identity.coordinationKey === identity.coordinationKey &&
-  current.identity.nativeName === identity.nativeName &&
-  current.identity.origin === identity.origin &&
-  current.identity.generation === identity.generation &&
-  current.identity.ownerRoot === identity.ownerRoot;
-
-/**
- * True when `record` proves this Lando-created volume generation still needs
- * fresh-volume root initialization (including retry after interruption or
- * failure). Absent records, adopted volumes, and v1 records without `root`
- * return false.
- */
-export const volumeNeedsRootInitialization = (
-  record: VolumeInitializationRecord | null,
-  identity: VolumeIdentity | undefined,
-): boolean =>
-  identity !== undefined &&
-  identity.origin === "created" &&
-  matchesIdentity(record, identity) &&
-  record !== null &&
-  record.root !== undefined &&
-  record.root !== "initialized";
-
-/** True when only a settle that keeps the current owner may still run for this volume generation. */
-export const volumeRootSettleDeferred = (
-  record: VolumeInitializationRecord | null,
-  identity: VolumeIdentity,
-): boolean => matchesIdentity(record, identity) && record?.sharedRoot === "undecided";
-
-type Write = StateWrite<VolumeInitializationRecord | null, boolean>;
-const refused: Write = { _tag: "Keep", result: false };
 
 const meetsPreconditions = (
   current: VolumeInitializationRecord | null,
@@ -100,7 +60,11 @@ const meetsPreconditions = (
     case "record-creation":
       return identity.origin === "created";
     case "begin":
-      return identity.origin === "created" && write.operationId.length > 0;
+      return (
+        identity.origin === "created" &&
+        write.operationId.length > 0 &&
+        (write.checkpointImage === undefined || Schema.is(CheckpointImage)(write.checkpointImage))
+      );
     case "finish-seeded":
     case "finish-failed":
       return (
@@ -131,10 +95,10 @@ const baselineDrifted = (
  * operation keeps the record and reports `false`; a settled one reports `true`.
  */
 export const planVolumeInitializationWrite = (
-  current: VolumeInitializationRecord | null,
+  current: StoredVolumeInitialization | null,
   identity: VolumeIdentity,
   write: VolumeInitializationWrite,
-): Write => {
+): InitializationWrite => {
   if (!meetsPreconditions(current, identity, write)) return refused;
   if (
     write.operation === "record-creation" &&
@@ -147,7 +111,7 @@ export const planVolumeInitializationWrite = (
     transitions,
     write.operation,
     phase,
-    (to): VolumeInitializationRecord | null => {
+    (to): StoredVolumeInitialization | null => {
       switch (to) {
         case "absent":
           return null;
@@ -155,7 +119,7 @@ export const planVolumeInitializationWrite = (
           return { identity, state: { _tag: to }, root: "pending" };
         case "in-progress":
         case "seeded":
-        case "failed":
+        case "failed": {
           if (
             write.operation !== "begin" &&
             write.operation !== "finish-seeded" &&
@@ -165,90 +129,30 @@ export const planVolumeInitializationWrite = (
               `Unreachable volume initialization target "${to}" for operation "${write.operation}".`,
             );
           }
+          const checkpointImage =
+            write.operation === "begin"
+              ? write.checkpointImage
+              : current?.state._tag === "in-progress"
+                ? current.state.checkpointImage
+                : undefined;
           return {
             identity,
-            state: { _tag: to, operationId: write.operationId },
+            state: {
+              _tag: to,
+              operationId: write.operationId,
+              ...(checkpointImage === undefined ? {} : { checkpointImage }),
+            },
             ...(current?.root === undefined ? {} : { root: current.root }),
             ...(current?.sharedRoot === undefined ? {} : { sharedRoot: current.sharedRoot }),
           };
+        }
         default:
           return absurd(to);
       }
     },
   );
-  switch (plan._tag) {
-    case "Illegal":
-      return refused;
-    case "Keep":
-      return { _tag: "Keep", result: true };
-    case "Write":
-      return plan.value === null
-        ? { _tag: "Remove", result: true }
-        : { _tag: "Set", value: plan.value, result: true };
-  }
+  return toInitializationWrite(plan);
 };
-
-/**
- * Pure planner for fresh-volume root initialization transitions. Preserves the
- * data-seeding `state` untouched, requires an existing verified `created`
- * record for the same generation, and treats earlier v1 records without `root`
- * as already `"initialized"`.
- */
-export const planVolumeRootInitializationWrite = (
-  current: VolumeInitializationRecord | null,
-  identity: VolumeIdentity,
-  write: VolumeRootInitializationWrite,
-): Write => {
-  if (identity.origin !== "created" || !matchesIdentity(current, identity) || current === null) {
-    return refused;
-  }
-  const { sharedRoot, ...record } = current;
-  const rootPhase: VolumeRootPhase =
-    sharedRoot === "undecided" ? "deferred" : (current.root ?? "initialized");
-  const plan = planTransition(
-    rootTransitions,
-    write.operation,
-    rootPhase,
-    (to): VolumeInitializationRecord =>
-      to === "deferred"
-        ? { ...record, root: "initialized", sharedRoot: "undecided" }
-        : { ...record, root: to },
-  );
-  switch (plan._tag) {
-    case "Illegal":
-      return refused;
-    case "Keep":
-      return { _tag: "Keep", result: true };
-    case "Write":
-      return plan.value === null
-        ? { _tag: "Remove", result: true }
-        : { _tag: "Set", value: plan.value, result: true };
-  }
-};
-
-const migrateVolumeInitialization = (
-  raw: unknown,
-  fromVersion: number,
-): VolumeInitializationRecord | null => {
-  if (fromVersion !== 1) {
-    throw new Error(`Unsupported volume-initialization envelope version ${fromVersion}.`);
-  }
-  // v1 records predate root-initialization tracking; keep `root` absent so
-  // existing volumes are treated as already initialized and never re-owned.
-  return Schema.decodeUnknownSync(Schema.NullOr(VolumeInitializationRecord))(raw);
-};
-
-const openInitialization = (store: StateStoreShape, coordinationKey: string) =>
-  store.open({
-    root: "userData",
-    namespace: "volume-initialization",
-    key: `${physicalVolumeLockKey(coordinationKey)}.json`,
-    schema: Schema.NullOr(VolumeInitializationRecord),
-    version: VOLUME_INITIALIZATION_VERSION,
-    onVersionMismatch: migrateVolumeInitialization,
-    lock: "advisory",
-    onCorrupt: "fail",
-  });
 
 export const readVolumeInitialization = Effect.fn("StateStore.readVolumeInitialization")(function* (
   store: StateStoreShape,
@@ -271,9 +175,15 @@ export const volumeInitialization = Effect.fn("StateStore.volumeInitialization")
         planVolumeInitializationWrite(current, identity, { operation: "record-creation", baseline }),
       ),
     ),
-    begin: (operationId: string) =>
+    begin: (operationId: string, checkpointImage?: CheckpointImage) =>
       bucket.mutate((current) =>
-        Effect.succeed(planVolumeInitializationWrite(current, identity, { operation: "begin", operationId })),
+        Effect.succeed(
+          planVolumeInitializationWrite(current, identity, {
+            operation: "begin",
+            operationId,
+            ...(checkpointImage === undefined ? {} : { checkpointImage }),
+          }),
+        ),
       ),
     finish: (input: { readonly operationId: string; readonly outcome: "seeded" | "failed" }) =>
       bucket.mutate((current) =>
@@ -281,6 +191,28 @@ export const volumeInitialization = Effect.fn("StateStore.volumeInitialization")
           planVolumeInitializationWrite(current, identity, {
             operation: `finish-${input.outcome}`,
             operationId: input.operationId,
+          }),
+        ),
+      ),
+    settleCheckpointImage: (hold: ExclusiveVolumeLockHandle, expected: CheckpointImage) =>
+      verifyExclusiveVolumeLock(hold, identity.coordinationKey, "settle-checkpoint-image").pipe(
+        Effect.andThen(
+          bucket.mutate((current): Effect.Effect<InitializationWrite> => {
+            if (
+              current === null ||
+              current.state._tag === "fresh" ||
+              !matchesIdentity(current, identity) ||
+              transitions.step("settle-checkpoint-image", current.state._tag)._tag !== "Advance"
+            )
+              return Effect.succeed(refused);
+            const { checkpointImage, ...state } = current.state;
+            return Effect.succeed(
+              checkpointImage === undefined
+                ? { _tag: "Keep", result: true }
+                : checkpointImage.service === expected.service && checkpointImage.imageId === expected.imageId
+                  ? { _tag: "Set", value: { ...current, state }, result: true }
+                  : refused,
+            );
           }),
         ),
       ),

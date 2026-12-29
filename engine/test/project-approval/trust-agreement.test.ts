@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Effect } from "effect";
 import * as EventHostChoices from "../../src/planner/event-host-choices.ts";
-import { type MachineOptions, makeMachine } from "./machine.ts";
+import { type MachineOptions, itemPath, makeMachine } from "./machine.ts";
 
 let project = "";
 beforeEach(async () => {
@@ -71,7 +72,13 @@ const ranEverywhere = (value: string) => ({
 const cases: Readonly<
   Record<
     string,
-    { readonly files: Files; readonly tasks: readonly string[]; readonly ran: { host: unknown; refused: [] } }
+    {
+      readonly files: Files;
+      readonly tasks: readonly string[];
+      readonly ran: { host: unknown; refused: [] };
+      /** What needs an approval too, but is never the first thing that a step is refused for. */
+      readonly also?: string;
+    }
   >
 > = {
   ...Object.fromEntries(
@@ -89,7 +96,12 @@ const cases: Readonly<
       ],
     ].map(([name = "", text = "", value = ""]) => [
       name,
-      { files: { ".lando.yml": everywhere(text) }, tasks: ["hosty"], ran: ranEverywhere(value) },
+      {
+        files: { ".lando.yml": everywhere(text) },
+        tasks: ["hosty"],
+        ran: ranEverywhere(value),
+        ...(text.includes("env.") ? { also: "events.post-start.3" } : {}),
+      },
     ]),
   ),
   toolingDefaults: {
@@ -167,6 +179,7 @@ variants:
     },
     tasks: ["hosty"],
     ran: { host: ["echo local-5433", "echo variant-trust-probe"], refused: [] },
+    also: "variants.0.when",
   },
   "a secret in a command": {
     files: {
@@ -221,15 +234,46 @@ events:
 };
 
 describe("what app:trust approves is what a run accepts", () => {
-  test.each(Object.entries(cases))("%s, which lint lists too", async (_name, { files, tasks, ran }) => {
+  test.each(Object.entries(cases))("%s, which lint lists too", async (_name, { files, tasks, ran, also }) => {
     await write(files);
     const { lint, trust, start } = machine();
     const before = await start(tasks);
     expect(before.host).toEqual([]);
     expect(before.asked.length).toBeGreaterThan(0);
-    expect(await lint()).toEqual(before.asked);
+    expect(await lint()).toEqual([...before.asked, ...(also === undefined ? [] : [also])].sort());
     await trust();
     expect(await start(tasks)).toMatchObject({ ...ran, asked: [] });
+  });
+
+  test("an env file and a build folder whose paths read a service are the ones a start asks about", async () => {
+    await Bun.write(join(project, "../5433/web.env"), "SHARED=1\n");
+    await Bun.write(join(project, "../5433/Dockerfile"), "FROM alpine:3.22\n");
+    await write({
+      ".lando.yml": `name: trust-probe
+${services}  api:
+    type: compose
+    build:
+      context: "../{{ services.db.port }}"
+    env_file:
+      - "../{{ services.db.port }}/web.env"
+`,
+    });
+    const questions: string[][] = [];
+    const { lint, trust, start } = makeMachine(project, {
+      decide: ({ items }) => {
+        questions.push(items.map(itemPath).sort());
+        return Effect.succeed(false);
+      },
+    });
+    await expect(start()).rejects.toMatchObject({ _tag: "HostApprovalRequiredError" });
+    expect(questions).toEqual([["services.api.build.context", "services.api.env_file.0"]]);
+    expect(await lint()).toEqual(questions[0] ?? []);
+    expect(await trust()).toMatchObject([
+      { kind: "env-file", outside: [{ path: join(project, "../5433/web.env") }] },
+      { kind: "build-context", outside: [{ path: join(project, "../5433") }] },
+    ]);
+    expect(await start()).toMatchObject({ refused: [] });
+    expect(questions).toHaveLength(1);
   });
 
   test("a new app name that changes a host command asks again", async () => {
@@ -371,6 +415,34 @@ ${services}tooling:
       message: expect.stringContaining(reason),
       remediation: expect.stringContaining("lando app:config:lint"),
     });
+  });
+
+  test("trust approves nothing and says what is missing when it cannot read a seccomp profile", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe\n${services}    security_opt: ["seccomp:./web.json"]\n${hostStep("echo first")}`,
+    });
+    const { trust, approved } = machine();
+    await expect(trust()).rejects.toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "container-security", path: ["services", "db", "security_opt"] }],
+      message: expect.stringContaining("Lando can't find the seccomp profile ./web.json of service db."),
+      remediation: expect.stringContaining("lando app:config:lint"),
+    });
+    expect(await approved()).toEqual([]);
+  });
+
+  test("trust approves nothing when it cannot tell which env file a service gets", async () => {
+    await write({
+      ".lando.yml": `name: trust-probe\n${services}    env_file: ["../{{ services.helper.port }}.env"]\n  helper:\n    type: nobody-has-this\n`,
+    });
+    const { trust, approved } = machine();
+    await expect(trust()).rejects.toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "env-file", path: ["services", "db", "env_file", 0] }],
+      message: expect.stringContaining("nobody-has-this"),
+      remediation: expect.stringContaining("lando app:config:lint"),
+    });
+    expect(await approved()).toEqual([]);
   });
 
   test("trust still approves known content in a project that cannot be planned", async () => {

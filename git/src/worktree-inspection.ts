@@ -30,8 +30,6 @@ type WorktreeState = {
   readonly untracked: readonly string[];
   readonly ignored: readonly string[];
   readonly nestedRepositories: readonly string[];
-  /** The nested repositories no other list covers, because Git tracks files in their folder. */
-  readonly hiddenRepositories: readonly string[];
   readonly submodules: readonly Submodule[];
   readonly submoduleMetadata: readonly string[];
   readonly links: readonly GitlinkChange[];
@@ -105,7 +103,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
   const digest = new Bun.CryptoHasher("sha256");
   const prefix = options.prefix ?? "";
   const metadata = yield* readSubmoduleMetadata(pin.gitDir);
-  const submoduleMetadata = metadata.map((name) => `${prefix}${name.toString("latin1")}`).sort();
+  const submoduleMetadata = metadata.map((name) => `${prefix}${name}`).sort();
   for (const entry of index.entries) {
     if (entry.mode !== "160000" || entry.stage !== "0") continue;
     const sub = yield* readSubmodule(host, repo, entry);
@@ -161,10 +159,11 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
     if (!matches) untracked.add(path);
   }
   const hiddenRepositories = yield* readTrackedRepositories(pin.root, tracked);
+  for (const folder of hiddenRepositories) untracked.add(`${folder}/.git`);
   digest
     .update(head)
     .update(index.raw)
-    .update(JSON.stringify([status.fields, submodules, submoduleMetadata, hiddenRepositories]));
+    .update(JSON.stringify([status.fields, submodules, submoduleMetadata]));
   const omittedRepositories = yield* pathIdentity(
     pin.root,
     {
@@ -184,7 +183,6 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
     nestedRepositories: [
       ...new Set([...hiddenRepositories, ...omittedRepositories, ...submoduleRepositories]),
     ].sort(),
-    hiddenRepositories,
     submodules,
     submoduleMetadata: [...new Set(submoduleMetadata)].sort(),
     links,
@@ -214,7 +212,10 @@ const unfinishedOperation = Effect.fnUntraced(function* ({ pin, refs }: PinnedGi
   return undefined;
 });
 
-/** Everything that deleting the checkout would lose. `identity` changes when any of it does. */
+/**
+ * Everything that deleting the checkout would lose. `identity` changes when any of it does, except commits and
+ * refs in a submodule: never delete while `submoduleMetadata` or a populated submodule is listed.
+ */
 export const inspectGitWorktree = (
   host: InertGitHost,
   pin: GitWorktreePin,

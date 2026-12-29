@@ -4,20 +4,9 @@ import {
   managedStoragePlacement,
 } from "@lando/container-runtime/podman/managed-storage-placement";
 import type { LandoPaths } from "@lando/paths";
-import { Effect, Schema } from "effect";
+import { UninstallRelocatedStorageError } from "@lando/sdk/errors";
+import { Effect } from "effect";
 import { uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
-
-export class UninstallRelocatedStorageError extends Schema.TaggedError<UninstallRelocatedStorageError>()(
-  "UninstallRelocatedStorageError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    entry: Schema.Literals(["runtime", "storage"]),
-    link: Schema.String,
-    target: Schema.optionalKey(Schema.String),
-    dataRoot: Schema.String,
-  },
-) {}
 
 type StorageLocation = {
   readonly runtimeDir: string;
