@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { StateStoreError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import {
   SNAPSHOT_INFO_VERSION,
   SnapshotInfo,
@@ -85,22 +85,71 @@ test.each(["legacy", "capture"])(
     }),
 );
 
-test.each(["unsupported", "absent", "write failed"])(
+const unavailable = (operation: string) =>
+  new ProviderUnavailableError({
+    providerId: native.provider,
+    operation,
+    message: "The recording runtime is stopped.",
+    remediation: "Start the recording runtime.",
+  });
+
+test("legacy removal starts the stopped recording provider once and persists its binding before deletion", () =>
+  withCatalog(async (f) => {
+    const info = { ...f.info(native.id), native, digest: native.digest };
+    await f.put(info);
+    let preparations = 0;
+    const ensureReady = Effect.sync(() => {
+      preparations++;
+    });
+    const provider = f.provider({
+      id: native.provider,
+      ensureReady,
+      inspectVolumeSnapshot: () =>
+        preparations === 0
+          ? Effect.fail(unavailable("inspectVolumeSnapshot"))
+          : Effect.succeed({ engine, status: "present" as const }),
+      removeVolumeSnapshot: (ref, options) =>
+        Effect.gen(function* () {
+          if (options?.startRuntime !== false) yield* ensureReady;
+          const saved = yield* f.mover().resolveSnapshot(info.id, {}).pipe(Effect.orDie);
+          expect(saved.native).toEqual({ ...native, engine });
+          yield* f.recording.removeVolumeSnapshot(ref);
+        }),
+    });
+    const registry = makeTestRuntimeProviderRegistry({
+      base: f.registry,
+      select: () => Effect.succeed(provider),
+    });
+    const mover = f.mover(f.recording, f.stateStore, registry);
+
+    await run(mover.removeSnapshot(snapshotHandle(info)));
+
+    expect(preparations).toBe(1);
+    expect(f.removals).toEqual([info.id]);
+    expect(await run(mover.listSnapshots({}))).toEqual([]);
+  }));
+
+test.each(["unsupported", "startup failed", "unknown", "absent", "write failed"])(
   "legacy deletion retains catalog protection: %s",
   (scenario) =>
     withCatalog(async (f) => {
       const info = { ...f.info(native.id), native, digest: native.digest };
       await f.put(info);
+      let inspected = false;
       const provider = f.provider({
         id: native.provider,
+        ensureReady: scenario === "startup failed" ? Effect.fail(unavailable("ensureReady")) : Effect.void,
         ...(scenario === "unsupported"
           ? {}
           : {
-              inspectVolumeSnapshot: () =>
-                Effect.succeed({
+              inspectVolumeSnapshot: () => {
+                inspected = true;
+                if (scenario === "unknown") return Effect.fail(unavailable("inspectVolumeSnapshot"));
+                return Effect.succeed({
                   engine,
                   status: scenario === "absent" ? ("absent" as const) : ("present" as const),
-                }),
+                });
+              },
             }),
       });
       const registry = makeTestRuntimeProviderRegistry({
@@ -127,6 +176,7 @@ test.each(["unsupported", "absent", "write failed"])(
         f.mover(provider, storage, registry).removeSnapshot(snapshotHandle(info)).pipe(Effect.result),
       );
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+      expect(inspected).toBe(scenario !== "startup failed" && scenario !== "unsupported");
       expect(f.removals).toEqual([]);
       expect(await run(f.mover().listSnapshots({}))).toEqual([info]);
     }),

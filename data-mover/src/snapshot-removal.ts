@@ -41,9 +41,12 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
           ).pipe(mapFailures(failure));
           if (recording.id !== recordingId)
             return yield* Effect.fail(failure("The recording provider is unavailable."));
-          if (recordingId === "lando" && native.engine === undefined) {
+          const needsBinding = recordingId === "lando" && native.engine === undefined;
+          const prepare = needsBinding ? recording.ensureReady : undefined;
+          if (needsBinding) {
             if (!recording.inspectVolumeSnapshot)
               return yield* Effect.fail(failure("The recording provider cannot verify legacy snapshots."));
+            if (prepare) yield* prepare.pipe(mapFailures(failure));
             const observed = yield* recording.inspectVolumeSnapshot(native).pipe(mapFailures(failure));
             if (observed.status !== "present")
               return yield* Effect.fail(failure("The original snapshot engine could not be established."));
@@ -53,7 +56,9 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
               .set({ ...info, native })
               .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
           }
-          yield* Effect.scoped(recording.removeVolumeSnapshot(native)).pipe(mapFailures(failure));
+          yield* Effect.scoped(
+            recording.removeVolumeSnapshot(native, prepare ? { startRuntime: false } : undefined),
+          ).pipe(mapFailures(failure));
         }
         yield* removeSnapshotArchive(archive);
         yield* bucket.remove.pipe(mapFailures((cause) => stateFailure("remove-sidecar", cause)));
