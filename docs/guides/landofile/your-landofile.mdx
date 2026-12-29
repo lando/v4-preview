@@ -432,7 +432,7 @@ Lando also asks before it mounts a folder, config file, or [secret file](../conf
 
 `lando start` puts everything that is new or changed in one question, before it starts anything. A TypeScript layer or a Git include that needs your credentials is a separate, earlier question, because Lando can't read the rest of the project without it. If you answer no, the command doesn't ask anything else.
 
-Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions. `--trust-project` approves only what that one command uses.
+Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions. `--trust-project` approves only what that one command uses. It works before or after the command's name, so `lando --trust-project deploy` and `lando deploy --trust-project` both approve a host task named `deploy`. If the task takes the flag as its own argument, for example after `--`, Lando approves nothing.
 
 
 ```ts
