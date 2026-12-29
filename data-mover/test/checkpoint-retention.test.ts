@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { publishCheckpoint, verifyCheckpointMember } from "@lando/data-mover/checkpoints";
+import {
+  publishCheckpoint,
+  verifyCheckpointMember,
+  withCheckpointCapture,
+} from "@lando/data-mover/checkpoints";
+import { StateStoreError } from "@lando/sdk/errors";
 import { DataMover, type StateBucket, type StateBucketSpec, StateStore } from "@lando/sdk/services";
+import { LockHolder } from "@lando/state-store/lock";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { manifest, nativeSnapshot, withCheckpoints } from "./checkpoint-catalog-fixture.ts";
@@ -12,6 +18,37 @@ const orderedPair = Effect.gen(function* () {
   const newer = yield* nativeSnapshot;
   return { older, newer };
 }).pipe(Effect.provide(TestClock.layer()));
+
+test("a prune blocked by checkpoint capture reports the holder and wait option without echoing its labels", () =>
+  withCheckpoints((f) =>
+    Effect.gen(function* () {
+      const snapshot = yield* nativeSnapshot;
+      const mover = f.mover(f.recording, {
+        ...f.stateStore,
+        withLock: (key, body, options) => f.stateStore.withLock(key, body, { ...options, timeoutMs: 0 }),
+      });
+      const error = yield* mover
+        .pruneSnapshots({ keepLatest: 0 })
+        .pipe(
+          Effect.flip,
+          Effect.forkChild,
+          Effect.flatMap(Fiber.join),
+          withCheckpointCapture(f.owner),
+          Effect.provideService(LockHolder, { command: "untrusted-label" }),
+        );
+      expect(error.cause).toBeInstanceOf(StateStoreError);
+      expect(error).toMatchObject({
+        _tag: "DataTransferError",
+        operation: "lock",
+        reason: "timeout",
+        cause: { reason: "lock", lockFailure: "timeout", ownerPid: process.pid, timeoutMs: 0 },
+      });
+      expect(error.remediation).toContain("LANDO_LOCK_TIMEOUT_MS");
+      expect(error.message).toContain(String(process.pid));
+      expect(`${error.message} ${error.remediation}`).not.toContain("untrusted-label");
+      expect(f.artifacts.has(snapshot.id)).toBe(true);
+    }),
+  ));
 
 test("a newer member being published cannot displace the last ordinary snapshot", () =>
   withCheckpoints((f) =>

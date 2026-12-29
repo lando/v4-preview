@@ -1,10 +1,34 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { StateStoreError } from "@lando/sdk/errors";
+import { DataTransferError, StateStoreError } from "@lando/sdk/errors";
+import { formatLockWaitPhrase } from "@lando/sdk/renderer";
 import type { AppIdentity, SnapshotHandle } from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
 import { stateFailure } from "./snapshot-paths.ts";
+
+const catalogResource = "checkpoint snapshots";
+
+const catalogLockFailure = <E>(cause: E | StateStoreError) => {
+  if (!(cause instanceof StateStoreError)) return cause;
+  if (cause.reason !== "lock" || cause.lockFailure !== "timeout" || cause.resource !== catalogResource)
+    return stateFailure("lock", cause);
+
+  // The store's message includes untrusted command and app labels from the holder record.
+  const { ownerPid, heldMs } = cause;
+  const target = formatLockWaitPhrase({
+    resource: catalogResource,
+    subject: "resource",
+    holder: ownerPid === undefined || heldMs === undefined ? undefined : { pid: ownerPid, heldMs },
+  });
+  return new DataTransferError({
+    operation: "lock",
+    reason: "timeout",
+    message: `${cause.timeoutMs === 0 ? "Did not wait" : "Timed out waiting"} for ${target}.`,
+    remediation: cause.remediation,
+    cause,
+  });
+};
 
 // Checkpoint captures expose sidecars before they can pin every member. Only retention needs
 // to see one side of that whole operation. Deletion still checks the individual member lock.
@@ -15,9 +39,9 @@ const catalogLock =
       .withLock(sha256Hex(JSON.stringify(["checkpoint-catalog", ownerKey])), body, {
         mode,
         wait: "operation",
-        resource: "checkpoint snapshots",
+        resource: catalogResource,
       })
-      .pipe(mapFailures((cause) => (cause instanceof StateStoreError ? stateFailure("lock", cause) : cause)));
+      .pipe(mapFailures(catalogLockFailure));
 
 const capturingOwner = Context.Reference<string | undefined>("@lando/data-mover/CheckpointCapture", {
   defaultValue: () => undefined,
