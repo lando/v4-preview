@@ -152,6 +152,18 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
       ],
     };
   })(),
+  "apps-gc-recovery": {
+    root: "/tmp/app",
+    dataRoot: "/tmp/data",
+    checkpoints: [],
+    snapshots: [
+      {
+        ownerKey: appIdentityKey("owner", "/tmp/app"),
+        id: "snap-1",
+        store: { app: "demo", store: "database" },
+      },
+    ],
+  },
   "snapshot-sidecar": {
     owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },
     id: "snap-1",

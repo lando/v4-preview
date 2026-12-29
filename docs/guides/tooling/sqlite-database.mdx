@@ -127,6 +127,8 @@ lando db:snapshots:prune --service appserver --keep-latest=3 --preview
 
 `--keep-latest` applies per service and database path within the selected scope. Pruning covers the snapshots you took with `db:snapshot`; add `--recovery` to prune the automatic recovery snapshots instead, with the same `--keep-latest`, `--preview`, and `--yes` behavior. `--preview` lists the candidate IDs; running without it removes only those confirmed IDs, so snapshots added while you confirm stay intact.
 
+Snapshots protected by an app checkpoint or an [interrupted cleanup of a deleted app folder](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder) don't count toward `--keep-latest`. Lando keeps them even when you set it to `0`.
+
 ## Storage limits
 
 The helper borrows the service container's mounts, so the default file-synced (accelerated) app mount on macOS and Windows works without changing anything. With file sync, the host copy of the file updates once sync catches up.

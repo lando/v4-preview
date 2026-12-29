@@ -1,63 +1,48 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppCheckpointConflictError, AppCheckpointNotFoundError } from "@lando/sdk/errors";
 import { AppCheckpointInfo, type AppIdentity, type SnapshotHandle } from "@lando/sdk/schema";
-import { DataMover, PathsService, StateStore } from "@lando/sdk/services";
+import { DataMover } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
+import { checkpointEntries, checkpointPersistence } from "./checkpoint-inventory.ts";
 import {
   advanceCheckpointEntry,
   changedCheckpoint,
   checkpointEntry,
-  checkpointOwnerDirectory,
   liveCheckpointRefs,
   sameCheckpoint,
 } from "./checkpoint-store.ts";
 import { preflightSnapshotRemovals, requireCheckpointPayload } from "./checkpoint-verify.ts";
-import {
-  type SnapshotPersistence,
-  findSnapshotInfo,
-  openSnapshot,
-  readSnapshotDirectory,
-} from "./snapshot-catalog.ts";
+import { recoveryJournal } from "./recovery-journal.ts";
+import { type SnapshotPersistence, findSnapshotInfo, openSnapshot } from "./snapshot-catalog.ts";
 import { type SnapshotLocks, withCheckpointCapture, withSnapshotLocks } from "./snapshot-lock.ts";
 import { stateFailure } from "./snapshot-paths.ts";
 
+export {
+  hasCheckpointsToPurge,
+  purgeCheckpointManifests,
+  readCheckpointsToPurge,
+} from "./checkpoint-inventory.ts";
 export { admitMemberOn, requireCheckpointNotRetiring, verifyCheckpointMember } from "./checkpoint-verify.ts";
 export { preflightSnapshotRemovals, withCheckpointCapture };
 
-const persistence = Effect.gen(function* () {
-  return { paths: yield* PathsService, stateStore: yield* StateStore };
-});
-
-const entries = Effect.fnUntraced(function* (
-  access: SnapshotPersistence,
-  owner: AppIdentity,
-  kind: "manifest" | "retirement",
-) {
-  const suffix = kind === "manifest" ? ".json" : ".removing.json";
-  const directory = yield* checkpointOwnerDirectory(access, owner);
-  const records: AppCheckpointInfo[] = [];
-  for (const { name } of yield* readSnapshotDirectory(directory)) {
-    if (!name.endsWith(suffix) || (kind === "manifest" && name.endsWith(".removing.json"))) continue;
-    const entry = yield* checkpointEntry(access, { owner, id: name.slice(0, -suffix.length) }, kind);
-    const record = yield* entry.read;
-    if (record !== null) records.push(record);
-  }
-  return records;
-});
-
 export const listCheckpoints = Effect.fn("DataMover.listCheckpoints")(function* (owner: AppIdentity) {
-  const access = yield* persistence;
-  return (yield* entries(access, owner, "manifest")).toSorted(
-    (left, right) =>
-      DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt) ||
-      left.id.localeCompare(right.id),
-  );
+  const access = yield* checkpointPersistence;
+  const { pins } = yield* recoveryJournal(access, owner.ownerKey);
+  return (yield* checkpointEntries(access, owner, "manifest"))
+    .filter((entry) => !pins.has(entry.id))
+    .toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
 });
 
 export const listCheckpointRetirements = Effect.fn("DataMover.listCheckpointRetirements")(function* (
   owner: AppIdentity,
 ) {
-  return yield* entries(yield* persistence, owner, "retirement");
+  const access = yield* checkpointPersistence;
+  const { pins } = yield* recoveryJournal(access, owner.ownerKey);
+  return (yield* checkpointEntries(access, owner, "retirement")).filter((entry) => !pins.has(entry.id));
 });
 
 export const resolveCheckpoint = Effect.fn("DataMover.resolveCheckpoint")(function* (
@@ -87,9 +72,11 @@ export const resolveCheckpointRemoval = Effect.fn("DataMover.resolveCheckpointRe
   reference: string,
 ) {
   if (Schema.is(AppCheckpointInfo.fields.id)(reference)) {
-    const retirement = yield* checkpointEntry(yield* persistence, { owner, id: reference }, "retirement");
+    const access = yield* checkpointPersistence;
+    const retirement = yield* checkpointEntry(access, { owner, id: reference }, "retirement");
     const pending = yield* retirement.read;
-    if (pending !== null) return pending;
+    if (pending !== null && !(yield* recoveryJournal(access, owner.ownerKey)).pins.has(reference))
+      return pending;
   }
   return yield* resolveCheckpoint(owner, reference);
 });
@@ -102,6 +89,7 @@ const writePin = Effect.fnUntraced(function* (
   const { handle, id, add } = request;
   if (!locks.holds(handle))
     return yield* Effect.fail(stateFailure("checkpoint-pin", "The snapshot lock was not acquired."));
+  const { pins } = yield* recoveryJournal(access, handle.ownerKey);
   const bucket = yield* openSnapshot(access, handle);
   yield* bucket
     .mutate(
@@ -110,7 +98,7 @@ const writePin = Effect.fnUntraced(function* (
         if (current === null) return { _tag: "Keep", result } as const;
         const { checkpointRefs, ...snapshot } = current;
         const refs = add
-          ? [...new Set([...(yield* liveCheckpointRefs(access, current)), id])]
+          ? [...new Set([...(yield* liveCheckpointRefs(access, current, pins)), id])]
           : (checkpointRefs?.filter((ref) => ref !== id) ?? []);
         if (
           refs.length === (checkpointRefs?.length ?? 0) &&
@@ -135,8 +123,10 @@ const writePin = Effect.fnUntraced(function* (
 export const publishCheckpoint = Effect.fn("DataMover.publishCheckpoint")(function* (
   checkpoint: AppCheckpointInfo,
 ) {
-  const access = yield* persistence;
+  const access = yield* checkpointPersistence;
   if (!Schema.is(AppCheckpointInfo)(checkpoint)) return yield* changedCheckpoint(checkpoint);
+  if ((yield* recoveryJournal(access, checkpoint.owner.ownerKey)).pins.has(checkpoint.id))
+    return yield* changedCheckpoint(checkpoint);
   const entry = yield* checkpointEntry(access, checkpoint);
   const existing = yield* entry.read;
   if (existing !== null) {
@@ -206,8 +196,10 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
     readonly onComplete: (id: string) => void;
   },
 ) {
-  const access = yield* persistence;
+  const access = yield* checkpointPersistence;
   const mover = yield* DataMover;
+  if ((yield* recoveryJournal(access, checkpoint.owner.ownerKey)).pins.has(checkpoint.id))
+    return yield* changedCheckpoint(checkpoint);
   const entry = yield* checkpointEntry(access, checkpoint);
   const retirement = yield* checkpointEntry(access, checkpoint, "retirement");
   const current = yield* entry.read;
@@ -238,37 +230,4 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
     Effect.tap(() => Effect.sync(() => removal?.onComplete(checkpoint.id))),
     Effect.uninterruptible,
   );
-});
-
-export const hasCheckpointsToPurge = Effect.fn("DataMover.hasCheckpointsToPurge")(function* (
-  owner: AppIdentity,
-) {
-  const directory = yield* checkpointOwnerDirectory(yield* persistence, owner);
-  return (yield* readSnapshotDirectory(directory)).some(({ name }) => name.endsWith(".json"));
-});
-
-export const readCheckpointsToPurge = Effect.fn("DataMover.readCheckpointsToPurge")(function* (
-  owner: AppIdentity,
-) {
-  const access = yield* persistence;
-  const manifests = yield* entries(access, owner, "manifest");
-  const retirements = yield* entries(access, owner, "retirement");
-  return { manifests, retirements };
-});
-
-/** Retire manifests before the enclosing owner purge removes their snapshots. */
-export const purgeCheckpointManifests = Effect.fn("DataMover.purgeCheckpointManifests")(function* (
-  owner: AppIdentity,
-) {
-  const access = yield* persistence;
-  const { manifests, retirements } = yield* readCheckpointsToPurge(owner);
-  for (const record of manifests) {
-    const { bucket } = yield* checkpointEntry(access, record);
-    yield* advanceCheckpointEntry(bucket, "remove", record);
-  }
-  for (const record of retirements) {
-    const { bucket } = yield* checkpointEntry(access, record, "retirement");
-    yield* advanceCheckpointEntry(bucket, "complete", record);
-  }
-  return manifests.length > 0 || retirements.length > 0;
 });

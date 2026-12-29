@@ -1,0 +1,149 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeDataMoverService } from "@lando/data-mover/service";
+import { makeLandoPaths } from "@lando/paths";
+import { sha256Hex } from "@lando/sdk/digest";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  SNAPSHOT_INFO_VERSION,
+  ServiceName,
+  SnapshotInfo,
+  planAppIdentity,
+  snapshotHandle,
+} from "@lando/sdk/schema";
+import { DataMover, PathsService, StateStore } from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeStateStore } from "@lando/state-store/service";
+import { DateTime, Effect, Layer, Schema } from "effect";
+import { makeHarness } from "./destroy-progress-topology-support.ts";
+
+export const appliedRoot = (owner: ReturnType<typeof planAppIdentity>, app: AppId) => {
+  const providerId = ProviderId.make("lando");
+  const plan = makeAppliedAppPlanFixture({
+    id: app,
+    name: app,
+    root: owner.appRoot,
+    identity: owner,
+    provider: providerId,
+  });
+  let plans = [plan];
+  const registry = makeTestRuntimeProviderRegistry({
+    list: Effect.succeed([providerId]),
+    appliedPlansFor: () => Effect.sync(() => plans),
+    appliedState: () =>
+      Effect.sync(() => (plans.length ? { kind: "applied" as const, plan } : { kind: "absent" as const })),
+    observeRuntime: Effect.sync(() => [
+      {
+        providerId,
+        runtimeObservation: { state: "running" as const },
+        appliedPlans: plans,
+        services: [],
+        volumes: [],
+      },
+    ]),
+    select: () =>
+      Effect.succeed({
+        ...TestRuntimeProvider,
+        id: providerId,
+        bringDown: () =>
+          Effect.sync(() => {
+            plans = [];
+            return {
+              kind: "removed" as const,
+              containers: [],
+              volumesRemoved: { data: 0, cache: 0 },
+            };
+          }),
+      }),
+  });
+  return { providerId, registry, plan, applied: () => plans.length > 0 };
+};
+
+const backup = async (base: string, harness: ReturnType<typeof makeHarness>) => {
+  const root = AbsolutePath.make(join(base, "missing-app"));
+  const paths = makeLandoPaths({ userDataRoot: join(base, "state") });
+  const owner = planAppIdentity({ root });
+  const app = AppId.make("orphan");
+  const info: SnapshotInfo = {
+    owner,
+    id: randomUUID(),
+    store: { app, store: "database" },
+    digest: sha256Hex("payload"),
+    sizeBytes: 7,
+    createdAt: DateTime.makeUnsafe(0),
+  };
+  const directory = join(paths.ownerSnapshotsDir(owner.ownerKey), info.store.store);
+  const archive = join(directory, `${info.id}.tar`);
+  const sidecar = join(directory, `${info.id}.json`);
+  const writeSnapshot = (snapshot: SnapshotInfo) =>
+    writeFile(
+      sidecar,
+      JSON.stringify({
+        version: SNAPSHOT_INFO_VERSION,
+        data: Schema.encodeSync(SnapshotInfo)(snapshot),
+      }),
+    );
+  await mkdir(directory, { recursive: true });
+  await writeFile(archive, "payload");
+  await writeSnapshot(info);
+  const access = await Effect.runPromise(
+    PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
+  );
+  const stateStore = makeStateStore({ privateFileAccess: access, roots: paths.roots });
+  const mover = makeDataMoverService(
+    Effect.succeed(TestRuntimeProvider),
+    { publish: () => Effect.void, redactText: (text) => text },
+    { paths, stateStore, privateFileAccess: access },
+  );
+  const handle = snapshotHandle(info);
+  const checkpoint = {
+    id: randomUUID(),
+    owner,
+    dataName: app,
+    recoveryReason: "manual",
+    createdAt: DateTime.makeUnsafe(0),
+    members: [{ service: ServiceName.make("database"), store: info.store.store, handle }],
+  } as const;
+  const layer = Layer.mergeAll(
+    harness.layer,
+    Layer.succeed(DataMover, mover),
+    Layer.succeed(PathsService, paths),
+    Layer.succeed(StateStore, stateStore),
+  );
+  return {
+    root,
+    owner,
+    app,
+    info,
+    directory,
+    archive,
+    sidecar,
+    mover,
+    checkpoint,
+    writeSnapshot,
+    layer,
+    events: harness.events,
+  };
+};
+
+export const withBackup = async (run: (fixture: Awaited<ReturnType<typeof backup>>) => Promise<void>) => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), "lando-destroy-checkpoint-")));
+  const harness = makeHarness({
+    destroyEffect: Effect.die("Recovery records must not authorize runtime teardown"),
+  });
+  try {
+    await run(await backup(base, harness));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+    await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+};

@@ -388,11 +388,12 @@ export const SnapshotHandle = Schema.Struct({
 export type SnapshotHandle = typeof SnapshotHandle.Type;
 
 /**
- * StateStore version of the DataMover snapshot sidecar. Version 6 adds checkpoint
- * references. Earlier versions added the native recording engine (5), offline-volume
- * metadata (4), data-series evidence (3) and SQLite metadata (2). All decode unchanged.
+ * StateStore version of the DataMover snapshot sidecar. Version 7 adds private native
+ * removal evidence. Earlier versions added checkpoint references (6), the recording
+ * engine (5), offline-volume metadata (4), data-series evidence (3) and SQLite
+ * metadata (2). All decode unchanged.
  */
-export const SNAPSHOT_INFO_VERSION = 6;
+export const SNAPSHOT_INFO_VERSION = 7;
 
 /**
  * Persisted snapshot sidecar record.

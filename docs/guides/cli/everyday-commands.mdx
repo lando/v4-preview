@@ -257,20 +257,53 @@ lando destroy --keep-data --purge-caches
 
 If a `post-stop` or `post-destroy` step fails after cleanup, `lando destroy` still exits zero. Lando warns with remediation, and `--format=json` reports the failures under [`result.landofileEvents`](../landofile/events.mdx#change-stop-and-destroy-hooks).
 
+### Clean up after deleting an app folder
+
 If you've deleted or moved app folders before tearing them down, inspect their
 leftovers with `lando apps:gc`. It reports a missing folder even when all that
-remains is an ownership record, a host worker, the app's command cache, or a
-record of its data identity. A cache that apps share doesn't count as a leftover.
-Lando reports and keeps unreadable worker and data-identity records, as well as
+remains is a checkpoint, a snapshot, an ownership record, a host worker, the app's
+command cache, or a record of its data identity. A cache that apps share doesn't
+count as a leftover. Lando reports and keeps unreadable records, as well as
 older records that name no folder. By themselves, these records don't make a
 prune fail. Listing never starts a runtime.
 
-Run `lando apps:gc --prune` to review what Lando will delete or keep. It asks
-once for all reported roots, and doesn't ask when it found nothing to delete.
-Before asking, Lando starts any idle runtime that holds reported resources so it
-can list their containers and volumes. The confirmation also
-includes completed start journals, but doesn't inventory snapshots. If a root
-or its ownership changes after confirmation, Lando keeps it for another review.
+**To delete only one missing folder's backups**, find its checkpoint and snapshot
+IDs in `lando apps:gc`. Copy the `lando apps:gc --prune --approve <token>` command
+beside that folder. Run it as shown, **without `--yes`**. It deletes those
+backups without another prompt and leaves containers, data volumes, and other
+folders' backups alone. Adding `--yes` also approves general cleanup of
+missing app folders. In JSON, use `result.candidates[].recovery.approveCommand`.
+If the folder comes back or the backups change, list them again before deciding
+what to delete.
+
+Lando can remove host archives even if the app's runtime is offline. For a
+snapshot stored as an image, connect to the engine that recorded it first.
+If an older snapshot has no engine on record, Lando must find and verify the
+original image before it can delete it.
+
+If cleanup stops partway through, Lando protects the remaining backups. Even
+if the folder comes back, checkpoint commands and snapshot pruning won't
+finish the deletion. While the folder is missing, run `lando apps:gc` again,
+review what's left, and use the approval command it now shows if you still
+want to delete those backups.
+
+If Lando already deleted a snapshot image, it can finish removing the record
+once the same engine confirms the image is gone. An empty image list alone
+isn't enough.
+
+Ordinary `--prune` keeps checkpoints and snapshots, even with `--volumes` or
+`--yes`. **`lando apps:gc --prune --purge` deletes the listed backups for all
+missing folders as well as their data volumes and file-sync copies.** A run with
+`--provider` skips backups because a checkpoint can span providers. Lando
+doesn't guess which folder owns an archive with no snapshot record.
+
+For general cleanup, run `lando apps:gc --prune` to review what Lando will
+delete or keep. It asks once for all reported roots, and doesn't ask when it
+found nothing to delete. Before asking, Lando starts idle runtimes that hold
+app resources so it can list their containers and volumes. It doesn't start a
+runtime just to remove backups. The confirmation also includes completed start
+journals and lists which backups it will keep or delete. If a root or its
+ownership changes after confirmation, Lando keeps it for another review.
 
 Pruning retires recorded host workers and deletes the app's shell history, app
 caches, worker logs, and any unfinished config update. It keeps ownership records
@@ -309,7 +342,7 @@ command for each row. `--yes` confirms missing app roots only and never removes 
 orphaned data root. `lando apps:gc --prune` includes the listed orphan rows in its
 interactive confirmation and removes the approved ones after you accept. To remove
 one row without a prompt, pass its token with `--approve <token>`; repeat the flag
-for more rows. Without `--yes`, `--approve` leaves missing app roots untouched.
+for more rows. Without `--yes`, `--approve` skips general cleanup of missing app roots.
 
 An approved container is stopped and removed together with its anonymous volumes.
 Named volumes are never removed for an orphaned data root. Lando cannot tell a

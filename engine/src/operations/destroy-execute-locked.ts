@@ -1,6 +1,6 @@
 import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
-import { PostStopEvent, PreDestroyEvent, PreStopEvent } from "@lando/sdk/events";
+import { PostStopEvent, PreStopEvent } from "@lando/sdk/events";
 import {
   type AppRef,
   type ContainerBringDownReceipt,
@@ -27,7 +27,7 @@ import { TeardownProvider } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { clearAppDataIdentityWhenComplete } from "./data-identity-clear.ts";
-import { completesDestroy, publishDestroyCompletion } from "./destroy-events.ts";
+import { completesDestroy, preDestroyEvent, publishDestroyCompletion } from "./destroy-events.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
@@ -152,8 +152,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     applied !== undefined && authored !== undefined && fileSync?.resumed !== true
       ? { app: applied.app, plan: authored }
       : undefined;
-  const preDestroy = (app: AppRef) =>
-    PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
+  const preDestroy = (app: AppRef) => preDestroyEvent(app, evidence);
   const preStop = (app: AppRef) => PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
   if (plan.options.yes !== true && destroyRemovesData(plan.options)) {
     yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks));
@@ -189,12 +188,13 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     (owner) => owner.id === target?.app.id && owner.root === target.app.root,
   );
   const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
-  // Steps can create or retire checkpoints under this same app lock, even from an empty catalog.
+  // Steps can change an owner purge, but a GC approval never covers newly created backups.
   const purge =
-    teardownEvents === undefined || plan.refreshSnapshotPurge === undefined
+    plan.recovery !== undefined || teardownEvents === undefined || plan.refreshSnapshotPurge === undefined
       ? plan
       : yield* plan.refreshSnapshotPurge;
-  const purgesSnapshots = purge.snapshots.length > 0 || purge.leftoverRoots.length > 0;
+  const purgesSnapshots =
+    plan.recovery !== undefined || purge.snapshots.length > 0 || purge.leftoverRoots.length > 0;
   // A failure is raised once the app's post-stop steps have run.
   let buildOutput: Exit.Exit<
     Effect.Success<typeof removeBuildOutput>,

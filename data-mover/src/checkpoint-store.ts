@@ -18,7 +18,7 @@ import { containedCatalogPath, requireOwnerKey, stateFailure } from "./snapshot-
 export const CHECKPOINT_VERSION = 2;
 const isCheckpointId = Schema.is(AppCheckpointInfo.fields.id);
 
-export const checkpointTransitions = defineTransitions<"absent" | "present">()({
+export const checkpointTransitions = defineTransitions<"absent" | "present" | "changed">()({
   publish: { from: ["absent"], to: "present", settledIn: ["present"] },
   remove: { from: ["present"], to: "absent", settledIn: ["absent"] },
   remember: { from: ["absent"], to: "present", settledIn: ["present"] },
@@ -34,7 +34,8 @@ export const advanceCheckpointEntry = (
     .transition({
       transitions: checkpointTransitions,
       operation,
-      state: (current) => (current === null ? "absent" : "present"),
+      state: (current) =>
+        current === null ? "absent" : sameCheckpoint(current, record) ? "present" : "changed",
       next: (to) => (to === "present" ? record : null),
       illegal: (cause) => stateFailure("checkpoint-transition", cause),
     })
@@ -61,22 +62,23 @@ export const changedCheckpoint = (checkpoint: AppCheckpointInfo) =>
 
 export const checkpointOwnerDirectory = Effect.fnUntraced(function* (
   persistence: SnapshotPersistence,
-  owner: AppIdentity,
+  owner: AppIdentity | string,
 ) {
-  yield* requireOwnerKey(owner.ownerKey);
-  if (owner.ownerKey !== appIdentityKey("owner", owner.appRoot))
+  const key = typeof owner === "string" ? owner : owner.ownerKey;
+  yield* requireOwnerKey(key);
+  if (typeof owner !== "string" && key !== appIdentityKey("owner", owner.appRoot))
     return yield* Effect.fail(
       stateFailure("checkpoint-owner", "Checkpoint owner key disagrees with its root."),
     );
-  return yield* containedCatalogPath(persistence.paths.checkpointsDir, [owner.ownerKey]);
+  return yield* containedCatalogPath(persistence.paths.checkpointsDir, [key]);
 });
 
-export const checkpointEntry = Effect.fnUntraced(function* (
+const openCheckpoint = Effect.fnUntraced(function* (
   persistence: SnapshotPersistence,
-  address: { readonly owner: AppIdentity; readonly id: string },
-  kind: "manifest" | "retirement" = "manifest",
+  owner: AppIdentity | string,
+  id: string,
+  kind: "manifest" | "retirement",
 ) {
-  const { owner, id } = address;
   if (!isCheckpointId(id))
     return yield* Effect.fail(stateFailure("checkpoint-id", "Expected a checkpoint UUID."));
   const directory = yield* checkpointOwnerDirectory(persistence, owner);
@@ -105,7 +107,10 @@ export const checkpointEntry = Effect.fnUntraced(function* (
     mapFailures((cause) => stateFailure("checkpoint-read", cause)),
     Effect.flatMap((record) =>
       record === null ||
-      (record.id === id && record.owner.ownerKey === owner.ownerKey && record.owner.appRoot === owner.appRoot)
+      (record.id === id &&
+        (typeof owner === "string"
+          ? record.owner.ownerKey === owner
+          : record.owner.ownerKey === owner.ownerKey && record.owner.appRoot === owner.appRoot))
         ? Effect.succeed(record)
         : Effect.fail(stateFailure("checkpoint-read", "Checkpoint content disagrees with its address.")),
     ),
@@ -113,8 +118,25 @@ export const checkpointEntry = Effect.fnUntraced(function* (
   return { bucket, read };
 });
 
-/** A staged pin becomes live only when the exact manifest appears. While deciding whether
- * to remove a snapshot, all callers hold its lock; publication holds it until commit. */
+/** Discovery has only the directory key. The manifest schema binds it to the recorded root. */
+export const readCheckpointAt = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  ownerKey: string,
+  filename: string,
+) {
+  const retiring = filename.endsWith(".removing.json");
+  const id = filename.slice(0, retiring ? -".removing.json".length : -".json".length);
+  return yield* (yield* openCheckpoint(persistence, ownerKey, id, retiring ? "retirement" : "manifest")).read;
+});
+
+export const checkpointEntry = (
+  persistence: SnapshotPersistence,
+  { owner, id }: { readonly owner: AppIdentity; readonly id: string },
+  kind: "manifest" | "retirement" = "manifest",
+) => openCheckpoint(persistence, owner, id, kind);
+
+/** Ordinary callers seed this owner-local cache with manifests held by interrupted GC.
+ * Only confirmed GC itself checks the remaining on-disk manifests alone. */
 export const liveCheckpointRefs = Effect.fnUntraced(function* (
   persistence: SnapshotPersistence,
   info: SnapshotInfo,
@@ -122,11 +144,10 @@ export const liveCheckpointRefs = Effect.fnUntraced(function* (
 ) {
   const live: string[] = [];
   for (const id of new Set(info.checkpointRefs ?? [])) {
-    const key = `${info.owner.ownerKey}:${id}`;
-    let entry = cache?.get(key);
+    let entry = cache?.get(id);
     if (entry === undefined) {
       entry = yield* (yield* checkpointEntry(persistence, { owner: info.owner, id })).read;
-      cache?.set(key, entry);
+      cache?.set(id, entry);
     }
     if (entry === null) continue;
     if (!entry.members.some(({ handle }) => sameSnapshotHandle(handle, snapshotHandle(info))))

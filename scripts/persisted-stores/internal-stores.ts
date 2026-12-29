@@ -11,6 +11,12 @@ import {
 } from "../../container-runtime/src/resource-ownership.ts";
 import { CHECKPOINT_VERSION, checkpointTransitions } from "../../data-mover/src/checkpoint-store.ts";
 import {
+  PendingRecovery,
+  RECOVERY_JOURNAL_VERSION,
+  recoveryTransitions,
+} from "../../data-mover/src/recovery-journal.ts";
+import { SnapshotSidecar } from "../../data-mover/src/snapshot-catalog.ts";
+import {
   GLOBAL_RECONCILIATION_VERSION,
   GlobalReconciliationState,
   pendingOperations,
@@ -86,7 +92,7 @@ import {
 } from "../../plugins/provider-lando/src/windows-sync-helper-receipt.ts";
 import { SqliteSnapshotInfo } from "../../plugins/sql/src/sqlite-snapshot.ts";
 import { AppCheckpointInfo } from "../../sdk/src/schema/app-checkpoints.ts";
-import { SNAPSHOT_INFO_VERSION, SnapshotInfo } from "../../sdk/src/schema/data-transfer.ts";
+import { SNAPSHOT_INFO_VERSION } from "../../sdk/src/schema/data-transfer.ts";
 import { HostChangeReceipts } from "../../sdk/src/schema/host-change.ts";
 import {
   DATABASE_MIGRATION_VERSION,
@@ -219,8 +225,8 @@ export const INTERNAL_PERSISTED_STORES = [
     source: { file: "plugins/sql/src/sqlite-snapshot.ts", schema: "SqliteSnapshotInfo" },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "--purge-snapshots, with the snapshot",
-      foundBy: { notNeeded: "snapshots outlive their app until purged" },
+      retiredBy: "snapshot removal, destroy --purge, or approved apps:gc recovery cleanup",
+      foundBy: "recovery",
     },
   },
   {
@@ -398,19 +404,30 @@ export const INTERNAL_PERSISTED_STORES = [
     source: { file: "data-mover/src/checkpoint-store.ts", schema: "AppCheckpointInfo" },
     lifecycle: { presence: checkpointTransitions },
     appOwnership: {
-      retiredBy: "app checkpoint removal or --purge-snapshots",
-      foundBy: { notNeeded: "checkpoints outlive their app until purged" },
+      retiredBy: "checkpoint removal, destroy --purge, or approved apps:gc recovery cleanup",
+      foundBy: "recovery",
+    },
+  },
+  {
+    id: "apps-gc-recovery",
+    schema: PendingRecovery,
+    version: RECOVERY_JOURNAL_VERSION,
+    source: { file: "data-mover/src/recovery-journal.ts", schema: "PendingRecovery" },
+    lifecycle: { presence: recoveryTransitions },
+    appOwnership: {
+      retiredBy: "reapproved apps:gc recovery cleanup or destroy --purge",
+      foundBy: "recovery",
     },
   },
   {
     id: "snapshot-sidecar",
-    schema: SnapshotInfo,
+    schema: SnapshotSidecar,
     version: SNAPSHOT_INFO_VERSION,
-    source: { file: "data-mover/src/snapshot-catalog.ts", schema: "SnapshotInfo" },
+    source: { file: "data-mover/src/snapshot-catalog.ts", schema: "SnapshotSidecar" },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "--purge-snapshots, with the snapshot",
-      foundBy: { notNeeded: "snapshots outlive their app until purged" },
+      retiredBy: "snapshot removal, destroy --purge, or approved apps:gc recovery cleanup",
+      foundBy: "recovery",
     },
   },
   {

@@ -19,6 +19,7 @@ import {
 import {
   DataMover,
   type DataMoverError,
+  EventService,
   PathsService,
   type RuntimeProviderShape,
   StateStore,
@@ -26,6 +27,10 @@ import {
 import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { Cause, Effect } from "effect";
 import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
+import { preDestroyEvent, publishDestroyCompletion } from "./destroy-events.ts";
+import type { TeardownPlan } from "./destroy-plan.ts";
+import { withDestroyProgress } from "./destroy-progress.ts";
+import { prepareRootRecovery, readRootRecovery } from "./missing-root-recovery.ts";
 
 export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function* (
   roots: ReadonlyArray<AbsolutePath>,
@@ -41,7 +46,7 @@ export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function*
 });
 
 const pinReads = new Set(["checkpoint-id", "checkpoint-open", "checkpoint-read"]);
-const checkpointReads = new Set([...pinReads, "validate-path"]);
+const checkpointReads = new Set([...pinReads, "validate-path", "checkpoint-gc-journal"]);
 const catalogReads = new Set([...checkpointReads, "list", "open", "read-sidecar"]);
 const failedReads = (cause: Cause.Cause<DataMoverError>, operations: ReadonlySet<string>) =>
   cause.reasons.length > 0 &&
@@ -167,11 +172,13 @@ const purgeSnapshotLeftovers = Effect.fn("AppOperation.purgeSnapshotLeftovers")(
 });
 
 export const removeTeardownSnapshots = Effect.fnUntraced(function* (
-  plan: SnapshotPurge,
+  plan: Pick<TeardownPlan, "snapshots" | "leftoverRoots" | "recovery">,
   tree: TaskTreeController,
 ) {
   yield* tree.startTask("snapshots");
   const result = yield* Effect.gen(function* () {
+    if (plan.recovery !== undefined)
+      return { snapshotsRemoved: yield* plan.recovery.remove, leftoversRemoved: true };
     const checkpointsRemoved = yield* purgeCheckpoints(plan.leftoverRoots);
     const snapshotsRemoved = yield* removeSnapshots(plan.snapshots);
     const leftoversRemoved = (yield* purgeSnapshotLeftovers(plan.leftoverRoots)) || checkpointsRemoved;
@@ -179,6 +186,33 @@ export const removeTeardownSnapshots = Effect.fnUntraced(function* (
   }).pipe(Effect.tapError(() => tree.failTask("snapshots")));
   yield* tree.completeTask("snapshots");
   return result;
+});
+
+/** A backup token grants no authority over workers, applied state, volume claims or app caches. */
+export const removeRecoveryOnly = Effect.fnUntraced(function* (root: AbsolutePath, approval: string) {
+  const current = yield* readRootRecovery(root);
+  if (!current.records.some((row) => row.root === root && row.recovery.approval === approval))
+    return {
+      outcome: "retained" as const,
+      reason: "Recovery records changed after confirmation; run apps:gc again.",
+    };
+  const recovery = yield* prepareRootRecovery(root, approval);
+  const events = yield* EventService;
+  const { refs } = recovery;
+  const id = refs[0]?.id ?? root;
+  for (const app of refs) yield* events.publish(preDestroyEvent(app, "snapshots"));
+  yield* withDestroyProgress({
+    events,
+    plan: { id, name: id },
+    children: { snapshots: true, provider: false, fileSync: false, proxy: false, hostProxy: false },
+    outcome: () => "destroyed",
+    work: (tree) => removeTeardownSnapshots({ recovery, snapshots: [], leftoverRoots: [] }, tree),
+  });
+  yield* publishDestroyCompletion(
+    { refs, evidence: "snapshots", authored: undefined },
+    { outcome: "destroyed" },
+  );
+  return { outcome: "destroyed" as const, reason: "Removed the confirmed checkpoints and snapshots only." };
 });
 
 export const scratchOwnedSnapshots = Effect.fn("AppOperation.scratchOwnedSnapshots")(function* (

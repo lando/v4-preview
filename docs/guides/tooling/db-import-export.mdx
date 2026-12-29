@@ -435,6 +435,8 @@ Before `db:import`, `db:reset`, or `db:restore` changes your data, Lando takes a
 
 Neither automatic retention nor `db:snapshots:prune` deletes a snapshot that an [app checkpoint](./app-checkpoints.mdx#remove-old-checkpoints) still uses, whatever `--keep-latest` says. Remove the checkpoint to release it.
 
+If [cleanup of a deleted app folder](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder) stops partway through, `db:snapshots` still lists the remaining snapshots when the folder comes back. Neither automatic retention nor pruning counts those copies toward the number to keep or deletes them.
+
 `lando db:snapshots:prune` handles manual snapshots created by `db:snapshot`. It keeps the newest 3 by default; `--keep-latest` changes that number. Add `--recovery` to prune recovery snapshots, including upgrade restore points, instead. A recovery snapshot holds a full copy of the database as it was before the change, so delete it when that copy shouldn't stay on disk, such as after importing production data. Preview first, then delete every recovery snapshot for the database:
 
 ```sh
