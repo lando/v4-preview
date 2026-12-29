@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { observeCheckpointRecoveryVersion } from "./checkpoint-recovery-observation.ts";
 import type { SqlCheckpointMember } from "./checkpoint-target.ts";
 import { matchesCheckpointSeries } from "./checkpoint-version.ts";
-import { planRestoreResume, planSeriesRestore } from "./restore-data-series.ts";
+import { planRestoreResume, planSeriesRestore, restoresAppliedSeries } from "./restore-data-series.ts";
 import { databaseVolumeError, makeDatabaseVolumeDeps } from "./retained-target.ts";
 import { requireRestoreVolumeIdentity } from "./snapshot-compatibility.ts";
 import { requireExclusiveRestoreVolume, volumeRefForMount } from "./volume-target.ts";
@@ -57,6 +57,8 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
     : undefined;
   if (running && !compatibleSeries && observed?.version !== metadata.version)
     return yield* refuse("The checkpoint requires the same database version and immutable image.");
+  // The exact-image fallback alone does not prove the applied data series.
+  let needsMigrationRecord = contract?.series !== undefined;
   if (compatibleSeries) {
     const match = yield* planSeriesRestore({
       source: snapshot,
@@ -67,6 +69,7 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
       versionKey: selected.artifact?.kind === "build" ? "build" : "image",
     });
     if (match.kind === "series") {
+      needsMigrationRecord = !restoresAppliedSeries(match.plan);
       const resume = yield* planRestoreResume({
         source: snapshot,
         service,
@@ -80,7 +83,7 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
         return yield* refuse("The running database cannot safely reopen the checkpoint's data.");
     }
   }
-  return { provider, volume, runtime, refuse, contract, observed };
+  return { provider, volume, runtime, refuse, needsMigrationRecord, observed };
 });
 
 export const validateCheckpointServer = Effect.fn("Sql.validateCheckpointServer")(function* (
@@ -109,7 +112,7 @@ export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(
   input: SnapshotParticipantRestore,
   member: SqlCheckpointMember,
 ) {
-  const { provider, volume, runtime, refuse, contract } = yield* serverMember(input, member);
+  const { provider, volume, runtime, refuse, needsMigrationRecord } = yield* serverMember(input, member);
   const { plan, service } = input;
   const mover = yield* DataMover;
   const current = yield* provider.locateVolume(volume);
@@ -157,7 +160,7 @@ export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(
         return yield* verified.kind === "absent"
           ? refuse("The volume disappeared before restore.")
           : databaseVolumeError(service, verified);
-      if (contract?.series !== undefined) yield* recordDatabaseMigration(stateStore, identity);
+      if (needsMigrationRecord) yield* recordDatabaseMigration(stateStore, identity);
     }),
   });
 }, Effect.scoped);
