@@ -1452,6 +1452,7 @@
       "hasConfiguredProxy",
       "isLexicalLoopbackHost",
       "parseProxyUrl",
+      "proxyEnvironmentNames",
       "proxyUrlWithHost",
       "proxyVariables",
       "resolveNetworkTrustPlan",

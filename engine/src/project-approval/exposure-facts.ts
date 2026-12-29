@@ -39,6 +39,7 @@ import { derivedServiceSource } from "../planner/derived-source.ts";
 import type { ReadEnvFile } from "../planner/env-files.ts";
 import { type ServiceCredsScope, loadedScopeContext } from "../planner/landofile-scopes.ts";
 import { coveredAuthoredOptions, coveredPlannedOptions } from "../planner/seccomp-profiles.ts";
+import type { EffectiveTooling } from "../planner/tooling-composition.ts";
 import { resolveGpgAgentIntent } from "../subsystems/gpg-agent/intent.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
 import { resolveSshAgentIntent } from "../subsystems/ssh/intent.ts";
@@ -59,7 +60,7 @@ import { type ReportApprovals, reportApprovals } from "./masking.ts";
 import type { OutsideApproval } from "./outside-files.ts";
 import type { ScratchApproval } from "./scratch-approval.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
-import { coveredContentDigest } from "./store.ts";
+import { coveredContentDigest, exposureDigest } from "./store.ts";
 
 /** Something that an approval covers. */
 interface CoveredPart {
@@ -88,6 +89,8 @@ export type DeclaredExposure = Exposure & {
 export interface ExposureInput {
   readonly landofile: LoadScopedLandofile;
   readonly plan?: AppPlanBase;
+  /** The tasks of a project without a plan, with those that its service types add. */
+  readonly tasks?: EffectiveTooling;
   /** Why the project has no plan, when Lando tried to make one. */
   readonly unplanned?: string;
   /** The paths whose expressions planning left as they are, once it filled in the others. */
@@ -220,7 +223,7 @@ const bindExposure = Effect.fnUntraced(function* (
  * Every secret a service of the Landofile is given, by service. A `from:` service gets its parent's. A plan
  * has those services too, and jobs that Lando adds.
  */
-const authoredSecretGrants = (
+export const authoredSecretGrants = (
   input: { readonly plan: AppPlanBase } | ExposureInput,
   root: string,
 ): readonly (readonly [service: string, SecretFilePlan | BuildSecretPlan])[] => {
@@ -321,7 +324,7 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
   return { exposures, paths };
 });
 
-const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
+export const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
   path.reduce<unknown>(
     (value, part) => (typeof value === "object" && value !== null ? Reflect.get(value, part) : undefined),
     document,
@@ -935,7 +938,7 @@ export const exposureGrant = Effect.fnUntraced(function* (
   );
   return {
     scope,
-    digests: Arr.map(parts, ({ content, links }) => coveredContentDigest("exposure", [content, links])),
+    digests: Arr.map(parts, ({ content, links }) => exposureDigest(content, links)),
     items: [
       {
         ...item,

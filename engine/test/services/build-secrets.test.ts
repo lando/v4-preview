@@ -23,6 +23,7 @@ import {
 } from "@lando/sdk/test";
 import { Deferred, Effect, Layer, Redacted } from "effect";
 import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "../../src/planner/naming.ts";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -61,6 +62,9 @@ const planWith = (buildSecret: BuildSecretPlan, services = [web]) =>
     ),
   });
 
+/** The user has approved what the project asks for. */
+const approved = Effect.provideService(ProjectApprovals, () => Effect.void);
+
 test.each<
   [
     label: string,
@@ -92,12 +96,14 @@ test.each<
           : { kind: "file", path, ...(kind === "app" ? { relativeTo: "app" } : {}) };
       const plan = planWith(secret("UNUSED", { source }));
       await run(
-        build({
-          ...plan,
-          name,
-          root: AbsolutePath.make(join(root, directory)),
-          ...(folderNamed ? { extensions: { [FOLDER_NAMED_PLAN_EXTENSION_KEY]: true } } : {}),
-        }),
+        approved(
+          build({
+            ...plan,
+            name,
+            root: AbsolutePath.make(join(root, directory)),
+            ...(folderNamed ? { extensions: { [FOLDER_NAMED_PLAN_EXTENSION_KEY]: true } } : {}),
+          }),
+        ),
       );
     }
     expect(builds).toHaveLength(shared ? 1 : 2);
@@ -200,7 +206,15 @@ test.each([
   ["host variable", secret("NPM_TOKEN", { source: { kind: "environment", variable: "PATH" } })],
 ])("a changed secret %s builds the image again", async (_label, changed) => {
   const { run, builds } = setup();
-  await run(Effect.andThen(build(planWith(secret("NPM_TOKEN"))), build(planWith(changed))));
+  const root = AbsolutePath.make(await realpath(tmpdir()));
+  await run(
+    approved(
+      Effect.andThen(
+        build({ ...planWith(secret("NPM_TOKEN")), root }),
+        build({ ...planWith(changed), root }),
+      ),
+    ),
+  );
   expect(builds).toHaveLength(2);
   expect(builds[0]?.buildKey).not.toBe(builds[1]?.buildKey);
 });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { resolveLandofileIncludes } from "../src/includes.ts";
+import { AuthorizeProjectEnvironment } from "../src/ports.ts";
 import { loadAuthoredDocuments } from "../src/root-compile.ts";
 import { loadLandofileFile, loadLandofileLayers, validateLandofileReplacement } from "../src/service.ts";
 import { isIncludeLockKey, makeTestLandofilePorts, makeTestLandofileStateStore } from "./support.ts";
@@ -68,6 +69,105 @@ test("does not publish a successful remote proposal when an independent local in
   expect(acquisitions).toEqual(["a".repeat(40)]);
   expect(includePublications()).toEqual([]);
   expect(await Bun.file(join(root, ".lando.lock.yml")).exists()).toBe(false);
+});
+
+test.each([
+  ["github:acme/shared", "version", "'{{ env.REVIEW_INCLUDE_REF }}'", "main"],
+  ["github:acme/shared", "when", "'{{ boolean(env.REVIEW_INCLUDE_REF) }}'", "true"],
+  ["npm:@acme/shared", "version", "'{{ env.REVIEW_INCLUDE_REF }}'", "1.0.0"],
+] as const)(
+  "asks before acquiring %s when its %s reads a variable",
+  async (remote, field, expression, value) => {
+    const { inputs, acquisitions, includePublications } = fixture();
+    const file = join(root, ".lando.yml");
+    await writeFile(
+      file,
+      `name: review-include\nincludes:\n  - source: '${remote}'\n    path: fragment.yml\n    ${field}: ${expression}\n`,
+    );
+    const error = await Effect.runPromise(
+      Effect.flip(
+        loadLandofileLayers(root, file, {
+          ...inputs,
+          templates: {
+            modules: [],
+            context: { bootstrapLevel: "app", scope: "landofile", env: { REVIEW_INCLUDE_REF: value } },
+          },
+        }),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "environment", path: ["includes", 0, field] }],
+    });
+    expect(acquisitions).toEqual([]);
+    expect(includePublications()).toEqual([]);
+  },
+);
+
+test("asks before acquiring an include of a Landofile that Lando was handed", async () => {
+  const { inputs, acquisitions } = fixture();
+  const file = join(root, ".lando.yml");
+  const value = {
+    name: "handed",
+    includes: [
+      { source: "github:acme/shared", path: "fragment.yml", version: "{{ env.REVIEW_INCLUDE_REF }}" },
+    ],
+  };
+  const error = await Effect.runPromise(
+    Effect.flip(
+      loadAuthoredDocuments(
+        [{ file, value }],
+        { appRoot: root, file },
+        {
+          ...inputs,
+          templates: {
+            modules: [],
+            context: { bootstrapLevel: "app", scope: "landofile", env: { REVIEW_INCLUDE_REF: "main" } },
+          },
+        },
+      ),
+    ),
+  );
+  expect(error).toMatchObject({ _tag: "HostApprovalRequiredError", items: [{ kind: "environment" }] });
+  expect(acquisitions).toEqual([]);
+});
+
+test("a remote include's own include asks for the variable it reads and for the parent's", async () => {
+  const { inputs } = fixture();
+  const file = join(root, ".lando.yml");
+  await writeFile(
+    file,
+    "name: nested\nincludes:\n  - source: github:acme/shared\n    path: fragment.yml\n    version: '{{ env.PARENT_REF }}'\n",
+  );
+  const git = {
+    fetch: async ({ dest }: { readonly dest: string }) => {
+      await mkdir(dest, { recursive: true });
+      await writeFile(join(dest, "fragment.yml"), "includes:\n  - './{{ env.CHILD_FILE }}.yml'\n");
+      await writeFile(join(dest, "child.yml"), "services:\n  web:\n    image: alpine:3.22\n");
+      return { commit: "a".repeat(40) };
+    },
+  };
+  const asked: string[] = [];
+  await Effect.runPromise(
+    loadLandofileLayers(root, file, {
+      ...inputs,
+      ports: { ...inputs.ports, sources: { ...inputs.ports.sources, git } },
+      templates: {
+        modules: [],
+        context: {
+          bootstrapLevel: "app",
+          scope: "landofile",
+          env: { PARENT_REF: "main", CHILD_FILE: "child" },
+        },
+      },
+    }).pipe(
+      Effect.provideService(AuthorizeProjectEnvironment, ({ reads }) =>
+        Effect.sync(() => void asked.push(...reads.map(({ name }) => name))),
+      ),
+    ),
+  );
+  expect(asked[0]).toBe("PARENT_REF");
+  expect(new Set(asked)).toEqual(new Set(["PARENT_REF", "CHILD_FILE"]));
 });
 
 test.each(["load", "candidate"] as const)(

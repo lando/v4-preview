@@ -6,6 +6,7 @@ import type { TemplateRenderContext } from "@lando/sdk/schema";
 import type { StateStoreShape } from "@lando/sdk/services";
 import type { SourceTransports } from "@lando/source-acquisition";
 import { Context, type Effect } from "effect";
+import type { EnvironmentRead } from "./environment-dependencies.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
 
 type AuthorizeProjectGit = (input: {
@@ -19,6 +20,14 @@ export const AuthorizeProjectGitHostAccess = Context.Reference<AuthorizeProjectG
   "@lando/landofile/AuthorizeProjectGitHostAccess",
   { defaultValue: () => undefined },
 );
+
+export const AuthorizeProjectEnvironment = Context.Reference<
+  | ((input: {
+      readonly appRoot: string;
+      readonly reads: readonly EnvironmentRead[];
+    }) => Effect.Effect<void, HostApprovalRequiredError>)
+  | undefined
+>("@lando/landofile/AuthorizeProjectEnvironment", { defaultValue: () => undefined });
 
 /**
  * Runtime ports for Landofile resolution. Remote acquisition goes through
