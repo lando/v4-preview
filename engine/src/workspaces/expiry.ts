@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect";
 import type { WorkspaceLifecycleCapability, WorkspaceObservation } from "./capabilities.ts";
 import type { TargetBucket } from "./journal.ts";
+import { markPreflightEvidence } from "./preflight-evidence.ts";
 import type { TargetState, TargetWorkspace } from "./state.ts";
 import { maintainStop } from "./stop-maintenance.ts";
 import type { TargetLocks } from "./target-locks.ts";
@@ -49,7 +50,7 @@ export const reconcileExpiryLocked = Effect.fnUntraced(function* (
   return stop._tag === "Success" && stop.success !== undefined
     ? ({ outcome: "expiry-settled", warning: probe._tag === "Failure", observation: stop.success } as const)
     : pending(observation);
-});
+}, markPreflightEvidence);
 
 export const reconcileExpiry = Effect.fnUntraced(function* (context: Reconciliation, target: ExpiryTarget) {
   const commonDir = target.workspace.repository.commonDir;

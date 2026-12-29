@@ -2,6 +2,7 @@ import { Cause, Clock, Effect, Exit, Option } from "effect";
 import type { AdmissionInput } from "./admission.ts";
 import type { WorkspaceLifecycleCapability, WorkspaceObservation } from "./capabilities.ts";
 import { type Reconciliation, expiryDue, reconcileExpiry, reconcileExpiryLocked } from "./expiry.ts";
+import { markPreflightEvidence } from "./preflight-evidence.ts";
 import { contention, receipt } from "./receipts.ts";
 import { currentRequestIn, workspaceIn } from "./selectors.ts";
 import { observedReconciliation, reconcileRecord } from "./settlement.ts";
@@ -10,15 +11,18 @@ import type { TargetState, TargetWorkspace } from "./state.ts";
 export const probeWorkspace = Effect.fnUntraced(function* (
   lifecycle: WorkspaceLifecycleCapability,
   workspace: TargetWorkspace,
-  mode: "bounded" | "unbounded",
+  mode: "bounded" | "unbounded" | "required",
 ) {
   const observe = Effect.scoped(lifecycle.observe(workspace));
   const probe = yield* Effect.exit(
-    mode === "bounded"
+    mode !== "unbounded"
       ? observe.pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrUndefined))
       : observe,
   );
-  if (Exit.isFailure(probe) && (Cause.hasDies(probe.cause) || Cause.hasInterrupts(probe.cause))) {
+  if (
+    Exit.isFailure(probe) &&
+    (mode === "required" || Cause.hasDies(probe.cause) || Cause.hasInterrupts(probe.cause))
+  ) {
     return yield* Effect.failCause(probe.cause);
   }
   const observed = Exit.isSuccess(probe) ? probe.value : undefined;
@@ -44,7 +48,7 @@ export const observeStartAdmission = Effect.fnUntraced(function* (
   const { lifecycle, state, workspace } = start;
   if (expiryDue(workspace, yield* Clock.currentTimeMillis)) return undefined;
   // The workspace and repository locks cover the probe; don't hold the installation-wide lock.
-  const { observation } = yield* probeWorkspace(lifecycle, workspace, "bounded");
+  const { observation } = yield* probeWorkspace(lifecycle, workspace, "required").pipe(markPreflightEvidence);
   const { id, generation } = workspace;
   if (observation.runtime === "running") return { id, generation, reason: "running" } as const;
   const request = currentRequestIn(state, workspace);
@@ -95,7 +99,7 @@ export const reconcileWorkspace = Effect.fnUntraced(function* (
     context.lifecycle,
     workspace,
     context.mode === "sibling" || context.bounded ? "bounded" : "unbounded",
-  );
+  ).pipe(markPreflightEvidence);
   if (!timedOut && expiryDue(workspace, yield* Clock.currentTimeMillis)) {
     const result = yield* expired();
     return { ...result, warning: warning || result.warning };
@@ -119,7 +123,7 @@ const reconcileSibling = Effect.fnUntraced(function* (
   const request = currentRequestIn(snapshot, item);
   let warning = false;
   if (request?.result.state !== "in-flight" && !expiryDue(item, yield* Clock.currentTimeMillis)) {
-    const hint = yield* probeWorkspace(context.lifecycle, item, "bounded");
+    const hint = yield* probeWorkspace(context.lifecycle, item, "bounded").pipe(markPreflightEvidence);
     if (hint.timedOut) return true;
     warning = hint.warning;
     if (

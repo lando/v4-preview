@@ -15,9 +15,8 @@ import { makeTargetAdministration } from "./target-administration.ts";
 import { makeTargetLocks } from "./target-locks.ts";
 import {
   type PreflightEvidence,
-  failPreflightWithReceipt,
+  makePreflightFailures,
   prepareExisting,
-  rejectPreflight,
   removalCheckpoint,
   restoreRemovalQuiescence,
 } from "./target-preflight.ts";
@@ -52,6 +51,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
       return yield* failureError({ tag: "remove", reason: "not-host" }, receipt(intent));
     }
     let preflight: PreflightEvidence = "unread";
+    const failures = makePreflightFailures(bucket, input);
     return yield* Effect.gen(function* () {
       const initial = yield* getState(bucket, input);
       const prior = lookup(initial, input);
@@ -109,11 +109,11 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
               });
             if (expiryPending)
               return yield* contention("busy", { ...receipt(intent, { warnings }), delivery: "unknown" });
+            const reject = failures.reject(found, warnings);
             const sampled = yield* Effect.exit(
               sampleForAdmission(admissionSample, needsClaim(intent, found, phase)),
             );
-            if (Exit.isFailure(sampled))
-              return yield* rejectPreflight(bucket, input, { cause: sampled.cause, found, warnings });
+            if (Exit.isFailure(sampled)) return yield* reject(sampled.cause);
             const sample = sampled.value;
             const state = yield* getState(bucket, input);
             const earlyRefusal = precheck(state, input, found, sample, phase);
@@ -150,16 +150,12 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                   )
                 : Effect.succeed(undefined),
             );
-            if (Exit.isFailure(preparationResult))
-              return yield* rejectPreflight(bucket, input, {
-                cause: preparationResult.cause,
-                found,
-                warnings,
-              });
+            if (Exit.isFailure(preparationResult)) return yield* reject(preparationResult.cause);
             const preparation = preparationResult.value;
             const insideRepo = Effect.gen(function* () {
               const ready = yield* beforeStartApproval(reconciliation, input, { found, state, warnings });
               preflight = ready;
+              const rejectReady = failures.reject(ready, warnings);
               const checked = yield* Effect.exit(
                 Effect.gen(function* () {
                   const current = removalResume
@@ -173,27 +169,18 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                   return yield* prepareExisting(input, current, { lifecycle, locks, ...policy });
                 }),
               );
-              if (Exit.isFailure(checked))
-                return yield* rejectPreflight(bucket, input, {
-                  cause: checked.cause,
-                  found: ready,
-                  warnings,
-                });
+              if (Exit.isFailure(checked)) return yield* rejectReady(checked.cause);
+              const removal = checked.value;
               const admission = yield* Effect.exit(
                 admit(bucket, input, {
                   start: { lifecycle, state, workspace: ready.workspace },
                   sampleHeadroom: admissionSample,
                   warnings,
                   ...(preparation === undefined ? {} : { preparation }),
-                  ...(checked.value === undefined ? {} : { removal: checked.value }),
+                  ...(removal === undefined ? {} : { removal }),
                 }),
               );
-              if (Exit.isFailure(admission))
-                return yield* rejectPreflight(bucket, input, {
-                  cause: admission.cause,
-                  found: ready,
-                  warnings,
-                });
+              if (Exit.isFailure(admission)) return yield* rejectReady(admission.cause);
               // Admission handed off; work reports its own progress.
               preflight = undefined;
               const result = admission.value;
@@ -219,7 +206,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                   warnings: result.warnings,
                   ...(git === undefined ? {} : { git }),
                   ...(preparation === undefined ? {} : { preparation }),
-                  ...(checked.value === undefined ? {} : { removal: checked.value }),
+                  ...(removal === undefined ? {} : { removal }),
                 },
                 result,
               );
@@ -242,7 +229,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
           preflight = found;
         },
       });
-    }).pipe(Effect.catchCause((cause) => failPreflightWithReceipt(cause, input, preflight)));
+    }).pipe(Effect.catchCause((cause) => failures.report(cause, preflight)));
   });
   return {
     mutate,

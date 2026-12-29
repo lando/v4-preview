@@ -7,7 +7,12 @@ import {
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import { Cause, Context, Effect, Predicate } from "effect";
 import { type AdmissionInput, type Lookup, lookup, precheck } from "./admission.ts";
-import type { StepCommand, WorkspaceLifecycleCapability, WorkspaceTargetError } from "./capabilities.ts";
+import type {
+  StepCommand,
+  WorkspaceActivationError,
+  WorkspaceLifecycleCapability,
+  WorkspaceTargetError,
+} from "./capabilities.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import { type TargetBucket, journalInvariant } from "./journal.ts";
 import {
@@ -16,6 +21,7 @@ import {
   primaryWorkspaceFailure,
   receiptFromOwnerCause,
 } from "./owner-failure.ts";
+import { failedPreflightEvidence, markPreflightEvidence } from "./preflight-evidence.ts";
 import {
   failureError,
   isControllerObservation,
@@ -25,6 +31,7 @@ import {
   uncertain,
 } from "./receipts.ts";
 import { quiesced } from "./settlement.ts";
+import type { TargetWorkspace } from "./state.ts";
 import { maintainStop } from "./stop-maintenance.ts";
 import type { TargetLocks } from "./target-locks.ts";
 import { getState, recordRefusal, respond, unavailabilityReceipt } from "./target-response.ts";
@@ -56,7 +63,7 @@ const hasTypedReceipt = (error: unknown) =>
   Predicate.hasProperty(error.context, "receipt") &&
   error.context.receipt !== undefined;
 
-export const rejectPreflight = Effect.fnUntraced(function* (
+const rejectPreflight = Effect.fnUntraced(function* (
   bucket: TargetBucket,
   input: AdmissionInput,
   {
@@ -120,20 +127,37 @@ const pendingPreflightReceipt = <E extends { readonly _tag: string }>(
     : { ...receipt(intent), delivery: "unknown" as const, next: recoveryActions(intent, "inspect") };
 };
 
-export const failPreflightWithReceipt = <E extends { readonly _tag: string }>(
-  cause: Cause.Cause<E>,
-  input: AdmissionInput,
-  found: PreflightEvidence,
-) => {
-  if (receiptFromOwnerCause(cause) !== undefined || hasTypedReceipt(primaryWorkspaceFailure(cause)))
-    return Effect.failCause(cause);
-  const pending = pendingPreflightReceipt(cause, input, found);
-  return pending === undefined ? Effect.failCause(cause) : failWithOwnerReceipt(cause, pending);
-};
+export const makePreflightFailures = (bucket: TargetBucket, input: AdmissionInput) => ({
+  reject:
+    (found: Extract<Lookup, { _tag: "New" | "Resume" }>, warnings: readonly string[]) =>
+    (cause: Cause.Cause<WorkspaceTargetError>) =>
+      failedPreflightEvidence(cause)
+        ? Effect.failCause(cause)
+        : rejectPreflight(bucket, input, { cause, found, warnings }),
+  report: (cause: Cause.Cause<WorkspaceActivationError | ReplayedOwnerFailure>, found: PreflightEvidence) => {
+    const pending = pendingPreflightReceipt(cause, input, found);
+    if (pending === undefined) return Effect.failCause(cause);
+    if (failedPreflightEvidence(cause)) {
+      const diagnosed = mapFailureCause(cause, (error) => {
+        const diagnostic = error instanceof ReplayedOwnerFailure ? undefined : workspaceDiagnostic(error);
+        return diagnostic?.context?.receipt === undefined
+          ? error
+          : (presentWorkspaceFailure(diagnostic, pending) ?? error);
+      });
+      return failWithOwnerReceipt(diagnosed, pending);
+    }
+    return receiptFromOwnerCause(cause) !== undefined || hasTypedReceipt(primaryWorkspaceFailure(cause))
+      ? Effect.failCause(cause)
+      : failWithOwnerReceipt(cause, pending);
+  },
+});
 
 type RemovalInput = AdmissionInput & { readonly intent: Extract<WorkspaceIntent, { method: "remove" }> };
 type Resume = Extract<Lookup, { _tag: "Resume" }>;
 type RemovalResume = { readonly input: RemovalInput; readonly found: Resume };
+
+const observeRemoval = (lifecycle: WorkspaceLifecycleCapability, workspace: TargetWorkspace) =>
+  Effect.scoped(Effect.suspend(() => lifecycle.observe(workspace))).pipe(markPreflightEvidence);
 
 export const removalCheckpoint = (input: AdmissionInput, found: Lookup): RemovalResume | undefined =>
   input.intent.method === "remove" && found._tag === "Resume" && found.journal.state === "checkpoint"
@@ -153,12 +177,12 @@ export const restoreRemovalQuiescence = Effect.fnUntraced(function* (
   const failure = precheck(state, input, found, {}, "quiesce-removal");
   if (failure !== undefined) return yield* failureError(failure);
   const { workspace } = found;
-  const observed = yield* Effect.scoped(lifecycle.observe(workspace));
+  const observed = yield* observeRemoval(lifecycle, workspace);
   const recovered = yield* maintainStop(
     { bucket, lifecycle },
     { workspace, purpose: { kind: "remove", input, policy } },
     observed,
-  );
+  ).pipe(markPreflightEvidence);
   if (recovered === undefined)
     return yield* uncertain(receipt(input.intent, { journal: found.journal, warnings }));
   const refreshed = lookup(yield* getState(bucket, input), input);
@@ -195,7 +219,8 @@ export const prepareExisting = Effect.fnUntraced(function* (
   }
   if (intent.method !== "remove") return undefined;
   if (workspace === undefined) return yield* journalInvariant();
-  if (!quiesced(yield* lifecycle.observe(workspace))) {
+  const observed = yield* observeRemoval(lifecycle, workspace);
+  if (!quiesced(observed)) {
     return yield* failureError({ tag: "remove", reason: "not-stopped" });
   }
   return yield* lifecycle.guardRemoval({

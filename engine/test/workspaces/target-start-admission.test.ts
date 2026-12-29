@@ -1,36 +1,32 @@
 import { expect, test } from "bun:test";
-import { StateStoreError } from "@lando/sdk/errors";
-import { Deferred, Effect, Fiber } from "effect";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { HostApprovalRequiredError, StateStoreError, WorkspaceUncertainError } from "@lando/sdk/errors";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { intentDigest } from "../../src/workspaces/intent.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
 
-test.each(["inconclusive", "failed", "lost after reconcile", "stopped after reconcile"] as const)(
+test.each(["inconclusive", "lost after reconcile", "stopped after reconcile"] as const)(
   "start requires running proof at admission: %s",
   (mode) =>
     Effect.runPromise(
       Effect.gen(function* () {
         let observing = false;
-        let afterReconcile: (() => void) | undefined;
+        let stopAfterObservation = false;
         const steps: string[] = [];
         const h = yield* fixture({
           observe: () => {
             if (!observing) return undefined;
-            const externalStop = afterReconcile;
-            if (externalStop !== undefined) {
+            if (stopAfterObservation) {
               return Effect.sync(() => {
-                afterReconcile = undefined;
-                externalStop();
+                stopAfterObservation = false;
+                h.running.delete(workspaceId);
                 return { runtime: "running" } as const;
               });
             }
             if (mode === "stopped after reconcile") return undefined;
-            return mode === "failed"
-              ? Effect.fail(
-                  new StateStoreError({ operation: "observe", reason: "io", remediation: "Retry." }),
-                )
-              : Effect.succeed({ runtime: "unknown" });
+            return Effect.succeed({ runtime: "unknown" });
           },
           before: ({ entry }) =>
             Effect.sync(() => {
@@ -41,11 +37,8 @@ test.each(["inconclusive", "failed", "lost after reconcile", "stopped after reco
         const { workspaceId, name, scope, machine } = create;
         yield* h.run(create);
         yield* TestClock.adjust("4 seconds");
-        if (mode === "lost after reconcile" || mode === "stopped after reconcile") {
-          afterReconcile = () => h.running.delete(workspaceId);
-        } else {
-          h.running.delete(workspaceId);
-        }
+        stopAfterObservation = mode !== "inconclusive";
+        if (!stopAfterObservation) h.running.delete(workspaceId);
         observing = true;
         const start = {
           workspaceId,
@@ -79,13 +72,7 @@ test.each(["inconclusive", "failed", "lost after reconcile", "stopped after reco
         });
         expect(h.running.has(workspaceId)).toBe(false);
         expect(steps).toEqual([]);
-        const status = yield* h.target.status({
-          workspaceId,
-          scope,
-          origin: h.origin,
-          requestId: start.requestId,
-          method: "start",
-        });
+        const status = yield* h.target.status({ ...start, origin: h.origin });
         expect(status).toMatchObject({
           workspace: { state: "running", fresh: false, generation: 1, expiresAt: "1970-01-01T00:00:10.000Z" },
           pending: { delivery: "unknown" },
@@ -96,81 +83,175 @@ test.each(["inconclusive", "failed", "lost after reconcile", "stopped after reco
     ),
 );
 
-test.each(["initial", "after approval"] as const)("a stalled %s start observation is isolated", (phase) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const h = yield* fixture();
-      const { workspaceId, name, scope, machine } = h.create("one");
-      yield* h.run(h.create("one"));
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let approved = false;
-      const unexpected = () => Effect.die("A running refresh performs no lifecycle steps.");
-      const target = yield* makeWorkspaceTarget({
-        lifecycle: {
-          perform: unexpected,
-          evidence: unexpected,
-          resolveMaintenanceStop: unexpected,
-          guardRemoval: unexpected,
-          authorizeUse: unexpected,
-          authorizeStart: () =>
-            Effect.sync(() => {
-              approved = true;
-            }),
-          observe: () =>
-            Effect.gen(function* () {
-              if (phase === "initial" && !approved) {
-                yield* Deferred.succeed(entered, undefined);
-                yield* Effect.never;
-              }
-              if (phase === "after approval" && approved) {
-                yield* Deferred.succeed(entered, undefined);
-                yield* Deferred.await(release);
-              }
-              return { runtime: "running" } as const;
-            }),
-        },
-        sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
-      }).pipe(Effect.provide(h.storeContext));
-      const intent = {
-        workspaceId,
-        name,
-        scope,
-        machine,
-        generation: 1,
-        method: "start",
-        requestId: "refresh",
-      } as const;
-      const start = yield* Effect.forkScoped(
-        target.mutate({ origin: h.origin, intent, digest: intentDigest(intent) }),
-      );
-      yield* Deferred.await(entered);
-      if (phase === "initial") {
-        yield* TestClock.adjust("5 seconds");
-      } else {
-        const published = yield* TestClock.withLive(
-          h.target
-            .publishOffer({
-              label: "unrelated",
-              generation: "first",
-              repository: h.repository,
-              maxWorkspaces: 2,
-              maxTransferBytes: 32 * 1024 ** 2,
-              requireWorkspaceTrust: false,
-              allow: [],
-            })
-            .pipe(Effect.timeout("1 second"), Effect.result),
+test.each([
+  [
+    "storage",
+    new StateStoreError({ operation: "observe", reason: "io", remediation: "Retry the storage read." }),
+  ],
+  [
+    "explicit timeout",
+    new WorkspaceUncertainError({
+      reason: "timeout",
+      message: "The runtime owner reported a timeout.",
+      remediation: "Inspect runtime logs.",
+    }),
+  ],
+  [
+    "revoked approval",
+    new HostApprovalRequiredError({
+      appRoot: "/private/approval-app",
+      message: "Approval changed during observation.",
+      remediation: "Review changed commands.",
+      items: [{ kind: "event-command", file: ".lando.yml", path: [], detail: ["changed command"] }],
+    }),
+  ],
+] as const)("a post-approval %s observation failure does not refresh the workspace", (_, diagnostic) =>
+  Effect.gen(function* () {
+    const h = yield* fixture();
+    const { workspaceId, name, scope, machine } = h.create("one");
+    yield* h.run({ ...h.create("one"), ttlMs: 10_000 });
+    yield* TestClock.adjust("4 seconds");
+    let approved = false;
+    let fail = true;
+    const unexpected = () => Effect.die("A running refresh performs no lifecycle steps.");
+    const target = yield* makeWorkspaceTarget({
+      lifecycle: {
+        perform: unexpected,
+        evidence: unexpected,
+        resolveMaintenanceStop: unexpected,
+        guardRemoval: unexpected,
+        authorizeUse: unexpected,
+        authorizeStart: () =>
+          Effect.sync(() => {
+            approved = true;
+          }),
+        observe: () => (approved && fail ? Effect.fail(diagnostic) : Effect.succeed({ runtime: "running" })),
+      },
+      sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
+    }).pipe(Effect.provide(h.storeContext));
+    const intent = {
+      workspaceId,
+      name,
+      scope,
+      machine,
+      generation: 1,
+      method: "start",
+      requestId: "refresh",
+      ttlMs: 20_000,
+    } as const;
+    const dispatch = { origin: h.origin, intent, digest: intentDigest(intent) };
+
+    const result = yield* Effect.exit(target.mutate(dispatch));
+
+    if (Exit.isSuccess(result)) throw new Error("Expected the post-approval observation to fail.");
+    const outcome = failureOutcomeFromCause(result.cause);
+    expect(outcome.error).toBe(diagnostic);
+    expect(outcome.workspaceReceipt).toMatchObject({
+      requestId: intent.requestId,
+      delivery: "unknown",
+      next: [{ kind: "inspect" }],
+    });
+    expect(yield* h.target.status({ ...intent, origin: h.origin })).toMatchObject({
+      workspace: { state: "running", generation: 1, expiresAt: "1970-01-01T00:00:10.000Z" },
+      pending: { delivery: "unknown" },
+    });
+    fail = false;
+    expect(yield* target.mutate(dispatch)).toMatchObject({
+      delivery: "settled",
+      workspace: { generation: 2 },
+    });
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise),
+);
+
+test.each(["initial", "after approval", "deadline"] as const)(
+  "a stalled %s start observation is isolated",
+  (phase) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const h = yield* fixture();
+        const { workspaceId, name, scope, machine } = h.create("one");
+        yield* h.run({ ...h.create("one"), ttlMs: 10_000 });
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let approved = false;
+        const unexpected = () => Effect.die("A running refresh performs no lifecycle steps.");
+        const target = yield* makeWorkspaceTarget({
+          lifecycle: {
+            perform: unexpected,
+            evidence: unexpected,
+            resolveMaintenanceStop: unexpected,
+            guardRemoval: unexpected,
+            authorizeUse: unexpected,
+            authorizeStart: () =>
+              Effect.sync(() => {
+                approved = true;
+              }),
+            observe: () =>
+              Effect.gen(function* () {
+                if (phase === "initial" && !approved) {
+                  yield* Deferred.succeed(entered, undefined);
+                  yield* Effect.never;
+                }
+                if (phase !== "initial" && approved) {
+                  yield* Deferred.succeed(entered, undefined);
+                  yield* Deferred.await(release);
+                }
+                return { runtime: "running" } as const;
+              }),
+          },
+          sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
+        }).pipe(Effect.provide(h.storeContext));
+        const intent = {
+          workspaceId,
+          name,
+          scope,
+          machine,
+          generation: 1,
+          method: "start",
+          requestId: "refresh",
+          ttlMs: 20_000,
+        } as const;
+        const start = yield* Effect.forkScoped(
+          target.mutate({ origin: h.origin, intent, digest: intentDigest(intent) }),
         );
-        expect(published).toMatchObject({ _tag: "Success", success: { state: "active" } });
-        yield* Deferred.succeed(release, undefined);
-      }
-      const refreshed = yield* TestClock.withLive(
-        Fiber.join(start).pipe(Effect.timeout("1 second"), Effect.result),
-      );
-      expect(refreshed).toMatchObject({
-        _tag: "Success",
-        success: { delivery: "settled", workspace: { state: "running", generation: 2 } },
-      });
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
-  ),
+        yield* Deferred.await(entered);
+        if (phase === "initial") {
+          yield* TestClock.adjust("5 seconds");
+        } else {
+          const published = yield* TestClock.withLive(
+            h.target
+              .publishOffer({
+                label: "unrelated",
+                generation: "first",
+                repository: h.repository,
+                maxWorkspaces: 2,
+                maxTransferBytes: 32 * 1024 ** 2,
+                requireWorkspaceTrust: false,
+                allow: [],
+              })
+              .pipe(Effect.timeout("1 second"), Effect.result),
+          );
+          expect(published).toMatchObject({ _tag: "Success", success: { state: "active" } });
+          yield* phase === "deadline" ? TestClock.adjust("5 seconds") : Deferred.succeed(release, undefined);
+        }
+        const refreshed = yield* TestClock.withLive(
+          Fiber.join(start).pipe(Effect.timeout("1 second"), Effect.result),
+        );
+        if (phase === "deadline") {
+          expect(refreshed).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "WorkspaceAdmissionError", reason: "busy" },
+          });
+          expect(yield* h.target.status({ ...intent, origin: h.origin })).toMatchObject({
+            workspace: { generation: 1, expiresAt: "1970-01-01T00:00:10.000Z" },
+            pending: { delivery: "unknown" },
+          });
+          return;
+        }
+        expect(refreshed).toMatchObject({
+          _tag: "Success",
+          success: { delivery: "settled", workspace: { state: "running", generation: 2 } },
+        });
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    ),
 );
