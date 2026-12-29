@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { markSeedVolumePreparation } from "@lando/container-runtime/seed-volume-preparation";
 import { publishCheckpoint } from "@lando/data-mover/checkpoints";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -113,21 +114,16 @@ export const serverCheckpoint = async (
   return Effect.runPromise(provide(Effect.scoped(capture)));
 };
 
-export const seedUntilBuild = async (
-  { provider, paths, provide }: App,
-  input: {
-    readonly source: AppliedAppPlan;
-    readonly target: AppliedAppPlan;
-    readonly checkpoint?: string;
-    readonly sourceSync?: "ordinary" | "planned" | "pending" | "unknown" | "cold";
-  },
-) => {
-  const { source, sourceSync, checkpoint } = input;
-  const sourceRoot = source.root;
+type SeedPlans = {
+  readonly source: AppliedAppPlan;
+  readonly target: AppliedAppPlan;
+  readonly sourceSync?: "ordinary" | "planned" | "pending" | "unknown" | "cold";
+};
+
+export const seedBuildFixture = ({ provider, paths }: App, input: SeedPlans) => {
+  const { source, sourceSync } = input;
   const target = makeExecutableAppPlanFixture(input.target);
-  const targetRoot = target.root;
-  await mkdir(targetRoot);
-  await writeFile(join(targetRoot, ".lando.yml"), "name: worktree\n");
+  const planAt = (root: string) => (root === source.root ? makeExecutableAppPlanFixture(source) : target);
   const preparation: string[] = [];
   const selected = {
     ...provider,
@@ -154,6 +150,25 @@ export const seedUntilBuild = async (
   const runtime = Layer.mergeAll(
     fileSystemLayer,
     layerWith({ app: false, user: false }, []),
+    Layer.succeed(
+      RuntimeProviderRegistry,
+      makeTestRuntimeProviderRegistry({
+        select: (plan) =>
+          Effect.succeed(typeof plan === "object" && plan.root === target.root ? selected : provider),
+        resolveAppliedPlan: (root) => Effect.succeed(root === source.root ? source : undefined),
+      }),
+    ),
+    Layer.succeed(AppPlanner, { plan: ({ context }) => Effect.succeed(planAt(context.appRoot)) }),
+    Layer.succeed(LandofileService, {
+      discover: Effect.map(discoveryCwd(), (root) => literalTestLandofile({ name: planAt(root).name }, root)),
+    }),
+    Layer.succeed(BuildOrchestrator, {
+      build: () =>
+        Effect.sync(() => {
+          preparation.push("build");
+        }).pipe(Effect.andThen(Effect.fail(buildFailure))),
+      buildApp: () => Effect.die("Unexpected app build."),
+    }),
     Layer.effect(
       GlobalAppService,
       Effect.map(FileSystem, (files) =>
@@ -164,10 +179,18 @@ export const seedUntilBuild = async (
       throw new Error("Interactive shell is not available during seed preflight.");
     }),
   );
+  return { runtime, preparation };
+};
+
+export const seedUntilBuild = async (app: App, input: SeedPlans & { readonly checkpoint?: string }) => {
+  const { source, target, checkpoint } = input;
+  const { runtime, preparation } = seedBuildFixture(app, input);
+  await mkdir(target.root);
+  await writeFile(join(target.root, ".lando.yml"), "name: worktree\n");
   const request = "f".repeat(64);
-  const selection = await Effect.runPromise(pinWorktreeTarget(sourceRoot, targetRoot));
+  const selection = await Effect.runPromise(pinWorktreeTarget(source.root, target.root));
   const result = await Effect.runPromiseExit(
-    provide(
+    app.provide(
       startSeededWorktree({
         ...selection,
         name: target.name,
@@ -177,30 +200,7 @@ export const seedUntilBuild = async (
         pending: null,
         start: false,
         ...(checkpoint === undefined ? {} : { fromCheckpoint: checkpoint }),
-      }).pipe(
-        Effect.provideService(
-          RuntimeProviderRegistry,
-          makeTestRuntimeProviderRegistry({
-            select: (plan) =>
-              Effect.succeed(
-                (typeof plan === "string" ? plan : plan?.provider) === selected.id ? selected : provider,
-              ),
-            resolveAppliedPlan: (root) => Effect.succeed(root === sourceRoot ? source : undefined),
-          }),
-        ),
-        Effect.provideService(AppPlanner, { plan: () => Effect.succeed(target) }),
-        Effect.provideService(LandofileService, {
-          discover: Effect.succeed(literalTestLandofile({ name: target.name }, targetRoot)),
-        }),
-        Effect.provideService(BuildOrchestrator, {
-          build: () =>
-            Effect.sync(() => {
-              preparation.push("build");
-            }).pipe(Effect.andThen(Effect.fail(buildFailure))),
-          buildApp: () => Effect.die("Unexpected app build."),
-        }),
-        Effect.provide(runtime),
-      ),
+      }).pipe(Effect.provide(runtime)),
     ),
   );
   if (!Exit.isFailure(result)) throw new Error("Fixture expected seed to fail before building.");
