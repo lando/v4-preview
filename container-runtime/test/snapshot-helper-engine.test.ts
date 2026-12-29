@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AppId } from "@lando/sdk/schema";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
+import { snapshotEngineRemediation } from "../src/snapshot-engine.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
@@ -44,10 +46,12 @@ const coldPlane = (switchOnPull = false) => {
       pull(ref).pipe(Effect.tap(() => (switchOnPull ? Effect.sync(change) : Effect.void))),
     api: {
       ...engine.api,
-      info: Effect.sync(() => ({
-        host: { hostname: changed ? "foreign" : "fake-engine" },
-        store: { graphRoot: "/storage" },
-      })),
+      info: engine.request({ method: "GET", path: "/info" }).pipe(
+        Effect.map(() => ({
+          host: { hostname: changed ? "foreign" : "fake-engine" },
+          store: { graphRoot: "/storage" },
+        })),
+      ),
     },
   });
   return { engine, plane, change, foreign, changed: () => changed };
@@ -147,28 +151,69 @@ test("publication does not remove its helper on an engine switched by onCommit",
   expect(Exit.isFailure(exit)).toBe(true);
 });
 
-test("a replacement engine cannot report successful publication", async () => {
-  const { plane, engine, change, changed } = coldPlane();
-  engine.observers.set("container.wait", () => {
-    if (classifyVolumeArchiveCommand(engine.containers.history.at(-1)?.config.Cmd ?? []).kind === "publish")
-      change();
-  });
-  let committed = false;
+test.each([
+  ["replacement", false],
+  ["replacement", true],
+  ["transient /info failure", false],
+  ["transient /info failure", true],
+] as const)(
+  "a %s after zero exit leaves publication unconfirmed (interrupted: %s)",
+  async (scenario, interrupted) => {
+    const { plane, engine, change, changed, foreign } = coldPlane();
+    const controller = new AbortController();
+    const probe = new ProviderUnavailableError({
+      providerId: "lando",
+      operation: "info",
+      message: "Connection reset",
+      remediation: "Retry the probe.",
+    });
+    engine.observers.set("container.wait", () => {
+      const command = classifyVolumeArchiveCommand(engine.containers.history.at(-1)?.config.Cmd ?? []);
+      if (command.kind !== "publish") return;
+      if (scenario === "replacement") change();
+      else engine.fail("engine.info", probe);
+      if (interrupted) controller.abort();
+    });
+    let committed = false;
 
-  const exit = await Effect.runPromiseExit(
-    Effect.scoped(
-      plane.restoreVolume(restore, {
-        onCommit: () => {
-          committed = true;
-        },
-      }),
-    ),
-  );
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        plane.restoreVolume(restore, {
+          onCommit: () => {
+            committed = true;
+          },
+        }),
+      ),
+      { signal: controller.signal },
+    );
 
-  expect(changed()).toBe(true);
-  expect(committed).toBe(false);
-  expect(Exit.isFailure(exit)).toBe(true);
-});
+    expect(changed()).toBe(scenario === "replacement");
+    expect(foreign).toEqual([]);
+    expect(committed).toBe(false);
+    const calls = engine.containers.history.map(({ config }) =>
+      classifyVolumeArchiveCommand(config.Cmd ?? []),
+    );
+    expect(calls.some(({ kind }) => kind === "dispose")).toBe(false);
+    const publication = calls.find(({ kind }) => kind === "publish");
+    if (publication?.kind !== "publish" || !Exit.isFailure(exit))
+      throw new Error("Expected failed publication");
+    expect(Cause.hasInterrupts(exit.cause)).toBe(interrupted);
+    const { kind, error, additionalErrors } = failureOutcomeFromCause(exit.cause);
+    expect(kind).toBe("typed");
+    expect(error).toMatchObject({
+      _tag: "VolumeOperationError",
+      operation: "restoreVolume",
+      store: target.store,
+      details: { phase: "publish", exitCode: 0, replaced: `.lando-replaced-${publication.id}` },
+      cause: scenario === "replacement" ? { _tag: "VolumeOperationError" } : probe,
+      remediation: expect.stringContaining("`lando start`"),
+    });
+    expect(error).toMatchObject({ remediation: expect.stringContaining(snapshotEngineRemediation) });
+    expect(additionalErrors).toMatchObject(
+      scenario === "replacement" ? [{ role: "cleanup", error: { _tag: "VolumeOperationError" } }] : [],
+    );
+  },
+);
 
 test.each(["snapshot-extract", "publish", "dispose", "discard"])(
   "a switch while attaching %s prevents both start and cleanup on the new engine",
@@ -194,6 +239,8 @@ test.each(["snapshot-extract", "publish", "dispose", "discard"])(
     expect(changed()).toBe(true);
     expect(foreign).toEqual([]);
     expect(committed).toBe(phase === "dispose");
-    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) throw new Error("Expected helper refusal");
+    if (phase === "publish")
+      expect(failureOutcomeFromCause(exit.cause).error).not.toMatchObject({ details: { phase: "publish" } });
   },
 );

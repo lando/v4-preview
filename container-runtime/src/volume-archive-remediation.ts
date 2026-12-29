@@ -1,0 +1,39 @@
+import { VolumeOperationError } from "@lando/sdk/errors";
+import { snapshotEngineRemediation } from "./snapshot-engine.ts";
+import { runtimeRemediation } from "./transport-error.ts";
+
+export type ArchivePhase = "extract" | "publish" | "dispose";
+
+const freeSpaceRemediation =
+  "Free disk space and retry: replacing a volume's contents needs room for a second copy of its data while Lando swaps the new data in.";
+
+export const outOfSpace = (stderr: string): boolean => /no space left on device/iu.test(stderr);
+
+export interface ArchiveFailureInput {
+  readonly exitCode?: number | undefined;
+  readonly stderr?: string | undefined;
+  readonly store?: string | undefined;
+  readonly cause?: unknown;
+  readonly replaced?: string | undefined;
+  readonly spaceHint?: boolean;
+}
+
+export const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFailureInput): string => {
+  switch (phase) {
+    case "extract":
+      if (outOfSpace(stderr)) return freeSpaceRemediation;
+      return input.spaceHint === true
+        ? "The disk may be full. Free disk space, then retry. If it isn't full, run `lando doctor`."
+        : runtimeRemediation;
+    case "publish":
+      if (input.exitCode === 0)
+        return `The new contents may already be installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to finish the swap.`;
+      return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
+    case "dispose":
+      if (input.cause instanceof VolumeOperationError && input.cause.operation === "restoreVolume")
+        return `The new contents are installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to remove the previous copy.`;
+      return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
+    default:
+      return phase satisfies never;
+  }
+};

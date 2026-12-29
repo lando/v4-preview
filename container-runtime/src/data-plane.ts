@@ -33,7 +33,6 @@ import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
-import { snapshotEngineRemediation } from "./snapshot-engine.ts";
 import {
   captureSnapshotImage,
   listNativeSnapshots,
@@ -61,6 +60,12 @@ import {
 } from "./volume-archive.ts";
 import { VolumeArchiveCompleteness } from "./volume-archive-completeness.ts";
 import { VolumeArchiveGate } from "./volume-archive-gate.ts";
+import {
+  type ArchiveFailureInput,
+  type ArchivePhase,
+  outOfSpace,
+  phaseRemediation,
+} from "./volume-archive-remediation.ts";
 import { VOLUME_REPLACED_PREFIX } from "./volume-archive-reserved.ts";
 import {
   type MountedVolumeTarget,
@@ -1153,11 +1158,16 @@ const runBytes = (
       releaseEphemeralContainer({ options, name, remove: spec.remove !== false, exit, operation: "run" }),
   );
 
+interface Publication {
+  readonly unconfirmed: (cause: ProviderError) => ProviderError;
+  readonly markPublished: () => void;
+}
+
 const runByteStream = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
   serviceCreate?: ServiceRunCreate,
-  onPublished?: () => void,
+  publication?: Publication,
 ): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => {
   const diagnostic = makeCompletionDiagnosticContext();
   // The stream fiber records the command outcome; the finalizer reads it after that fiber finishes.
@@ -1250,12 +1260,14 @@ const runByteStream = (
             Effect.gen(function* () {
               yield* waitForEphemeralContainer(options, name, spec);
               const exitCode = yield* inspectEphemeralExitCode(options, name, spec);
-              yield* confirmHelperEngine;
-              observed.exitCode = exitCode;
-              if (exitCode === 0 && onPublished) {
+              if (exitCode === 0 && publication) {
+                yield* confirmHelperEngine.pipe(
+                  mapFailures((cause, role) => (role === undefined ? publication.unconfirmed(cause) : cause)),
+                );
                 observed.published = true;
-                onPublished();
-              }
+                publication.markPublished();
+              } else yield* confirmHelperEngine;
+              observed.exitCode = exitCode;
               return { exitCode } satisfies ExecChunk;
             }),
           );
@@ -1377,13 +1389,6 @@ const appendStderrTail = (current: string, chunk: Uint8Array): string => {
   return next.length > stderrTailLimit ? next.slice(-stderrTailLimit) : next;
 };
 
-type ArchivePhase = "extract" | "publish" | "dispose";
-
-const freeSpaceRemediation =
-  "Free disk space and retry: replacing a volume's contents needs room for a second copy of its data while Lando swaps the new data in.";
-
-const outOfSpace = (stderr: string): boolean => /no space left on device/iu.test(stderr);
-
 const outOfSpaceMessage =
   "The disk filled up while Lando unpacked the archive, so the volume's data is unchanged.";
 
@@ -1423,31 +1428,6 @@ const unsupportedVolumeSubpath = (options: ProviderDataPlaneOptions, operation: 
     options.redactor,
   );
 
-interface ArchiveFailureInput {
-  readonly exitCode?: number | undefined;
-  readonly stderr?: string | undefined;
-  readonly store?: string | undefined;
-  readonly cause?: unknown;
-  readonly replaced?: string | undefined;
-  readonly spaceHint?: boolean;
-}
-
-const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFailureInput): string => {
-  switch (phase) {
-    case "extract":
-      if (outOfSpace(stderr)) return freeSpaceRemediation;
-      return input.spaceHint === true
-        ? "The disk may be full. Free disk space, then retry. If it isn't full, run `lando doctor`."
-        : runtimeRemediation;
-    case "publish":
-      return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
-    case "dispose":
-      if (input.cause instanceof VolumeOperationError && input.cause.operation === "restoreVolume")
-        return `The new contents are installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to remove the previous copy.`;
-      return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
-  }
-};
-
 const archiveFailure = (
   options: ProviderDataPlaneOptions,
   operation: string,
@@ -1482,13 +1462,13 @@ const archiveFailure = (
 const collectHelperOutcome = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
-  onZeroExit?: () => void,
+  publication?: Publication,
   /** Keeps what the helper said when its connection then breaks. */
   onStderr?: (tail: string) => void,
 ): Effect.Effect<{ readonly exitCode: number | undefined; readonly stderr: string }, ProviderError> =>
   Effect.scoped(
     Stream.runFold(
-      runByteStream(options, spec, undefined, onZeroExit),
+      runByteStream(options, spec, undefined, publication),
       () => ({ exitCode: undefined as number | undefined, stderr: "" }),
       (state, chunk) => {
         if ("kind" in chunk) {
@@ -1509,7 +1489,7 @@ interface StagedArchive {
   readonly stagingId: string;
   readonly mount: ReturnType<typeof archiveMount>;
   readonly store: string;
-  /** Recorded when the publish helper observes exit code 0, before helper cleanup. */
+  /** Recorded after a verified zero exit, before helper cleanup. */
   readonly markPublished: () => void;
 }
 
@@ -1520,15 +1500,16 @@ const runArchiveHelper = (
     readonly phase: ArchivePhase;
     readonly command: readonly string[];
     readonly replaced?: string;
-    readonly onZeroExit?: () => void;
   },
 ) => {
-  const failure = (input: ArchiveFailureInput) =>
-    archiveFailure(options, staged.operation, helper.phase, helperFailureMessage[helper.phase], {
+  const failure = (input: ArchiveFailureInput, message = helperFailureMessage[helper.phase]) =>
+    archiveFailure(options, staged.operation, helper.phase, message, {
       ...input,
       store: staged.store,
       replaced: helper.replaced,
     });
+  const unconfirmed = (cause: ProviderError) =>
+    failure({ exitCode: 0, cause }, "Lando could not verify whether the volume now holds the snapshot.");
   return staged.confirmEngine.pipe(
     Effect.andThen(
       collectHelperOutcome(
@@ -1539,7 +1520,7 @@ const runArchiveHelper = (
           mounts: [staged.mount],
           remove: true,
         },
-        helper.onZeroExit,
+        helper.phase === "publish" ? { unconfirmed, markPublished: staged.markPublished } : undefined,
       ),
     ),
     mapFailures((cause, role) =>
@@ -1706,7 +1687,6 @@ const commitStagedArchive = (
       phase: "publish",
       command: volumeArchivePublishCommand(staged.stagingId),
       replaced,
-      onZeroExit: staged.markPublished,
     }),
   ).pipe(
     Effect.andThen(
