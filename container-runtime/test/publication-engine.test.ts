@@ -7,7 +7,7 @@ import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { dataHelperImage } from "../src/helper-images.ts";
+import { dataHelperImage, volumeWitnessImage } from "../src/helper-images.ts";
 import {
   type FinishInterruptedPublicationInput,
   finishInterruptedPublication,
@@ -90,6 +90,7 @@ const recovery = async (instance = generation) => {
 test.each([
   "absence",
   "generation change",
+  "missing witness image",
   "holder discovery",
   "helper creation",
   "helper removal",
@@ -103,6 +104,13 @@ test.each([
   redirected?.change();
   if (when === "absence") engine.assets.volumes.delete(target.store);
   if (when === "absence" || when === "generation change") engine.observers.set("volume.inspect", change);
+  if (when === "missing witness image") {
+    const { ref, digest } = volumeWitnessImage;
+    engine.assets.volumes.set(target.store, { Name: target.store, Driver: "local" });
+    engine.assets.images.delete(ref);
+    engine.assets.registry.set(ref, { Id: digest, Size: 1, RepoDigests: [ref] });
+    engine.observers.set("image.inspect", change);
+  }
   if (when === "holder discovery") engine.observers.set("container.list", change);
   if (when === "helper creation") engine.observers.set("container.create", change);
   if (when === "helper removal") engine.observers.set("container.delete", change);

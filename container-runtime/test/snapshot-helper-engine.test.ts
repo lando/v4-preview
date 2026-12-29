@@ -4,12 +4,12 @@ import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AppId } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
-import { makeProviderDataPlane } from "../src/data-plane.ts";
+import { dataHelperImage, makeProviderDataPlane } from "../src/data-plane.ts";
 import { snapshotEngineRemediation } from "../src/snapshot-engine.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { fakeEngineIdentity } from "./support/fake-engine.ts";
-import { switchableEngine } from "./support/seeded-engine.ts";
+import { nativeEngineProvider, switchableEngine } from "./support/seeded-engine.ts";
 import { generation, helperLabels } from "./support/stale-helper-engine.ts";
 
 const target = { app: AppId.make("app"), store: "data" };
@@ -23,14 +23,20 @@ const snapshot = {
   format: "native",
 } as const;
 
-const coldPlane = (switchOnPull = false) => {
+const snapshotClient = () => {
   const client = switchableEngine();
-  const { engine, info, change } = client;
+  const { engine } = client;
   engine.assets.volumes.set(target.store, {
     Name: target.store,
     Labels: { "dev.lando.volume-instance": generation },
   });
   engine.assets.images.set(tag, { Id: snapshot.digest, Size: snapshot.sizeBytes, RepoTags: [tag] });
+  return client;
+};
+
+const coldPlane = (switchOnPull = false) => {
+  const client = snapshotClient();
+  const { engine, info, change } = client;
   const pull = echoHelperPull();
   const plane = makeProviderDataPlane({
     providerId: "lando",
@@ -46,6 +52,35 @@ const coldPlane = (switchOnPull = false) => {
 
 const restore = { snapshot, target, expectedTargetGeneration: generation };
 const capture = { volume: target, snapshotId: "new" };
+
+test.each([
+  ["snapshotVolume", true],
+  ["snapshotVolume", false],
+  ["restoreVolume", true],
+  ["restoreVolume", false],
+] as const)("%s only pulls a missing helper on its original engine (switch: %s)", async (operation, swap) => {
+  const { engine, info, change, changed, foreign } = snapshotClient();
+  const provider = nativeEngineProvider(() => engine, info);
+  const { ref, digest } = dataHelperImage;
+  engine.assets.images.delete(ref);
+  engine.assets.registry.set(ref, { Id: digest, Size: 1, RepoDigests: [ref] });
+  engine.observers.set("image.inspect", ({ path }) => {
+    if (swap && decodeURIComponent(path).includes(ref)) change();
+  });
+
+  const action =
+    operation === "snapshotVolume"
+      ? provider.snapshotVolume(capture).pipe(Effect.asVoid)
+      : provider.restoreVolume(restore);
+  const result = await Effect.runPromise(Effect.scoped(action).pipe(Effect.result));
+
+  expect(changed()).toBe(swap);
+  expect(foreign).toEqual([]);
+  expect(engine.assets.images.has(ref)).toBe(!swap);
+  expect(result).toMatchObject(
+    swap ? { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation } } : { _tag: "Success" },
+  );
+});
 
 test.each(["image acquisition", "holder discovery"])(
   "capture cannot adopt a new engine during %s",

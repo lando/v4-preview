@@ -40,6 +40,7 @@ import {
 } from "./dialect.ts";
 import type { EngineHttpApi, ProviderErrorContext } from "./engine-api.ts";
 import { validateHealthcheckExecution } from "./healthcheck-attempt.ts";
+import { confirmHelperEngine } from "./helper-engine.ts";
 import { buildContainerArtifact } from "./image-build.ts";
 import { makeEnsureImage } from "./image-ensure.ts";
 import { listContainerArtifacts } from "./image-list.ts";
@@ -238,7 +239,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               ctx,
               dialect: dialect.pull,
               policy: "missing",
-              beforePull: confirmPublicationEngine,
+              beforePull: confirmHelperEngine,
             }),
         }),
     ...(appliedState.store === undefined ? {} : { appliedPlanState: appliedState.store }),
