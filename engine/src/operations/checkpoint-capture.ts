@@ -36,8 +36,11 @@ export type DatabaseCapture = {
   readonly prepare: ReturnType<SnapshotParticipant["prepareCapture"]>;
 };
 
-type CapturePreparation = { readonly databases: readonly DatabaseCapture[] } & (
-  | (ManualCapture & { readonly recoveryReason: "manual"; readonly onPublished: (id: string) => void })
+type CapturePreparation = {
+  readonly databases: readonly DatabaseCapture[];
+  readonly onPublished: (checkpoint: AppCheckpointInfo) => void;
+} & (
+  | (ManualCapture & { readonly recoveryReason: "manual" })
   | (Capture & { readonly recoveryReason: "pre-restore"; readonly selection: "checkpoint" | "filtered" })
 );
 
@@ -87,7 +90,7 @@ export const captureManualCheckpoint = Effect.fn("AppCheckpoint.manual")(functio
     ...input,
     databases,
     recoveryReason: "manual",
-    onPublished: (id) => {
+    onPublished: ({ id }) => {
       publishedId = id;
     },
   });
@@ -204,7 +207,7 @@ export const captureCheckpoint = Effect.fn("AppCheckpoint.capture")(function* <E
         publishAttempted = true;
         const saved = yield* publishCheckpoint(checkpoint);
         // A pending interrupt can prevent the caller from receiving the return value.
-        if (input.recoveryReason === "manual") input.onPublished(saved.id);
+        input.onPublished(saved);
         return saved;
       }),
     );

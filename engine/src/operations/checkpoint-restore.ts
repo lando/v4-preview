@@ -126,6 +126,9 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                     databases,
                     recoveryReason: "pre-restore",
                     selection: input.services?.length ? "filtered" : "checkpoint",
+                    onPublished: (saved) => {
+                      recovery = saved;
+                    },
                   });
             yield* suspend(holderNames, admittedServers);
             yield* quiet;
@@ -143,8 +146,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
               ),
             );
             const recoverThenMutate = Effect.gen(function* () {
-              if (prepared !== undefined)
-                recovery = yield* captureCheckpoint(locked, prepared, quietDuringRestore);
+              if (prepared !== undefined) yield* captureCheckpoint(locked, prepared, quietDuringRestore);
               for (const entry of admitted) {
                 yield* quietDuringRestore;
                 const onCommit = () => {

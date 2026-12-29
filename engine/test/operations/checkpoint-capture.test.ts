@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ServiceReadiness, type StateBucket, type StateBucketSpec, StateStore } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
-import { createAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
+import { createAppCheckpoint, restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { alpha, beta, peer, storeA, storeB } from "./checkpoint-plan-fixture.ts";
 
@@ -141,7 +141,7 @@ test("a failed export stays primary when readiness also fails before a checkpoin
     expect(await snapshots()).toEqual([]);
   }));
 
-const abortAtPublication = (controller: AbortController) =>
+const abortAtPublication = (controller: AbortController, when: "before" | "at" = "at") =>
   Effect.updateService(StateStore, (store) => ({
     ...store,
     open: <A, I>(spec: StateBucketSpec<A, I>) =>
@@ -149,10 +149,11 @@ const abortAtPublication = (controller: AbortController) =>
         Effect.map(
           (bucket): StateBucket<A> => ({
             ...bucket,
-            transition: (change) =>
-              change.operation === "publish"
-                ? bucket.transition(change).pipe(Effect.tap(() => Effect.sync(() => controller.abort())))
-                : bucket.transition(change),
+            transition: (change) => {
+              if (change.operation !== "publish") return bucket.transition(change);
+              if (when === "before") return Effect.interrupt;
+              return bucket.transition(change).pipe(Effect.tap(() => Effect.sync(() => controller.abort())));
+            },
           }),
         ),
       ),
@@ -172,6 +173,36 @@ test("cancellation at publication preserves the checkpoint id and resumes every 
     const id = failureOutcomeFromCause(result.cause).failureContext?.checkpointId;
     expect((await list()).checkpoints).toMatchObject([{ id }]);
   }));
+
+test.each(["before", "at"] as const)(
+  "cancellation %s recovery publication reports only a committed backup and resumes the holders",
+  (when) =>
+    withApp(async ({ capture, provide, runtimes, list }) => {
+      const source = await capture();
+      const before = await runtimes();
+      const controller = new AbortController();
+      const restore = restoreAppCheckpoint({ reference: source.id }).pipe(
+        abortAtPublication(controller, when),
+      );
+
+      const result = await Effect.runPromiseExit(provide(restore), { signal: controller.signal });
+
+      if (!Exit.isFailure(result)) throw new Error("Restore ignored cancellation during recovery capture.");
+      expect(Cause.hasInterruptsOnly(result.cause)).toBe(true);
+      expect(await runtimes()).toEqual(before);
+      const { failureContext } = failureOutcomeFromCause(result.cause);
+      expect(failureContext).toMatchObject({ checkpointId: source.id, restored: [] });
+      const { checkpoints } = await list();
+      if (when === "before") {
+        expect(checkpoints).toMatchObject([{ id: source.id }]);
+        expect(failureContext).not.toHaveProperty("recoveryCheckpointId");
+      } else {
+        const recovery = checkpoints.find(({ recoveryReason }) => recoveryReason === "pre-restore");
+        if (recovery === undefined) throw new Error("Lost the published recovery checkpoint.");
+        expect(failureContext?.recoveryCheckpointId).toBe(recovery.id);
+      }
+    }),
+);
 
 test("a failed restart during cancellation still identifies the published checkpoint", () =>
   withApp(async ({ provide, faults, list }) => {
