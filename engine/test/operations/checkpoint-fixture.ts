@@ -7,8 +7,10 @@ import { RedactionService, makeRedactionService } from "@lando/redaction/service
 import { DataTransferError, ServiceNotReadyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, planAppIdentity } from "@lando/sdk/schema";
 import {
+  AppPlanner,
   DataMover,
   EnvironmentValueResolver,
+  LandofileService,
   PathsService,
   ProcessRunner,
   RouterService,
@@ -16,7 +18,12 @@ import {
   ServiceReadiness,
   UserAppResolver,
 } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRouterService, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeTestRouterService,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { layerAt as stateStoreAt } from "@lando/state-store/service";
 import { Effect, Layer, Stream } from "effect";
@@ -33,6 +40,7 @@ import {
   checkpointProvider as providerId,
 } from "./checkpoint-plan-fixture.ts";
 import { checkpointRuntime } from "./checkpoint-runtime-fixture.ts";
+import { unstamped } from "./data-version-support.ts";
 
 export const withApp = async <A>(
   use: (app: Awaited<ReturnType<typeof fixture>>) => Promise<A>,
@@ -82,6 +90,10 @@ const fixture = async (directory: string, layout: CheckpointLayout) => {
   });
   const runtime = Layer.mergeAll(
     Layer.succeed(PathsService, paths),
+    Layer.succeed(LandofileService, {
+      discover: Effect.succeed(literalTestLandofile({ name: plan.name }, root)),
+    }),
+    Layer.succeed(AppPlanner, { plan: () => Effect.succeed(makeExecutableAppPlanFixture(unstamped(plan))) }),
     Layer.succeed(RuntimeProviderRegistry, registry),
     Layer.succeed(ProcessRunner, {
       run: () => Effect.succeed({ exitCode: 128, stdout: "", stderr: "Not a git repository." }),

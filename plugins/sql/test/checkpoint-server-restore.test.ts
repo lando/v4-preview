@@ -30,43 +30,88 @@ import { makeRetentionTestDeps } from "./support/retention-store.ts";
 afterEach(cleanupSqlTestDeps);
 
 test.each([
-  ["record", "none", "settled"],
-  ["record", "write denied", "settled"],
-  ["server-version", "write denied", "settled"],
-  ["exact-image", "write denied", "settled"],
-  ["applied-plan", "none", "unsettled"],
-  ["applied-plan", "write denied", "refused"],
-  ["applied-plan", "peer restarted", "refused"],
+  ["mysql", "record", "none", "settled"],
+  ["mysql", "record", "write denied", "settled"],
+  ["mysql", "server-version", "write denied", "settled"],
+  ["mysql", "exact-image", "write denied", "settled"],
+  ["mysql", "applied-plan", "none", "unsettled"],
+  ["mysql", "applied-plan", "write denied", "refused"],
+  ["mysql", "applied-plan", "peer restarted", "refused"],
+  ["mysql", "retagged", "none", "incompatible"],
+  ["mysql", "build", "write denied", "settled"],
+  ["mysql", "build-readback", "none", "unsettled"],
+  ["mysql", "build-retagged", "none", "incompatible"],
+  ["mysql", "new-build", "none", "incompatible"],
+  ["mongodb", "exact-image", "none", "settled"],
+  ["mongodb", "retagged", "none", "incompatible"],
+  ["mongodb", "build", "none", "settled"],
+  ["mssql", "exact-image", "none", "settled"],
+  ["mssql", "retagged", "none", "incompatible"],
 ] as const)(
-  "native MySQL checkpoint restore (version source: %s, fault: %s) is %s",
-  async (source, fault, expected) => {
+  "native %s checkpoint restore (scenario: %s, fault: %s) is %s",
+  async (family, source, fault, expected) => {
     const runtime = makeTestRuntimeProvider();
     const { harness, mover } = await makeRetentionTestDeps({ password: "test" }, runtime);
     const service = ServiceName.make("database");
-    const store = "mysql-data";
-    const target = PortablePath.make("/var/lib/mysql");
+    const built = source === "build" || source === "build-readback" || source === "build-retagged";
+    const retagged = source === "retagged" || source === "build-retagged";
+    const diskOnly = source === "record" || source === "build-readback" || source === "build-retagged";
+    const dataSource = diskOnly ? "record" : source === "applied-plan" ? source : undefined;
+    const imageIdentity = `sha256:${family}-runtime`;
+    const store = `${family}-data`;
+    const target = PortablePath.make(
+      { mysql: "/var/lib/mysql", mongodb: "/data/db", mssql: "/var/opt/mssql" }[family],
+    );
+    const refName = {
+      mysql: "mysql:8.0",
+      mongodb: "mongo:8",
+      mssql: "mcr.microsoft.com/mssql/server:2022-latest",
+    }[family];
     const plan = makeExecutableAppPlanFixture({
       root: AbsolutePath.make(harness.root),
       stores: [{ name: store, kind: "data", scope: "service" }],
       services: {
         [service]: makeServicePlanFixture({
           name: service,
-          type: "mysql:8.0",
-          artifact: { kind: "ref", ref: "mysql:8.0" },
+          type: family,
+          artifact: { kind: "ref", ref: refName, ...(built && { origin: "build" as const }) },
           mounts: [{ type: "volume", target, store, readOnly: false }],
-          dataVersion: {
-            label: "MySQL",
-            target,
-            ...(source === "exact-image"
-              ? {}
-              : { series: { image: "8.0", depth: 2, records: [], upgrade: "in-place" } }),
-            refusals: [],
-          },
+          ...(family === "mysql" && {
+            dataVersion: {
+              label: "MySQL",
+              target,
+              ...(source === "exact-image"
+                ? {}
+                : {
+                    series: {
+                      ...(source === "build-readback" || source === "build-retagged"
+                        ? { imageId: imageIdentity }
+                        : { image: "8.0" }),
+                      imageVersion: { env: "MYSQL_VERSION", pattern: String.raw`^(\d+\.\d+)` },
+                      depth: 2,
+                      records: [],
+                      upgrade: "in-place",
+                    },
+                  }),
+              refusals: [],
+            },
+          }),
         }),
       },
     });
+    const desired =
+      built || source === "new-build"
+        ? makeExecutableAppPlanFixture({
+            ...plan,
+            services: {
+              [service]: makeServicePlanFixture({
+                ...plan.services[service],
+                artifact: { kind: "build", context: plan.root },
+              }),
+            },
+          })
+        : plan;
     const ref = { app: plan.id, store, scope: "service" } as const;
-    const imageIdentity = "sha256:mysql-runtime";
     const state = makeTestStateStore().service;
     const denied = new StateStoreError({ reason: "io", operation: "mutate", remediation: "Check access." });
     const active = new AppCheckpointConflictError({ message: "Peer restarted.", remediation: "Stop it." });
@@ -89,11 +134,11 @@ test.each([
           volumeSnapshot: "native",
           metadata: {
             service,
-            family: "mysql",
-            ...(source === "record" ? {} : { version: "8.0.36" }),
-            ...(source === "record" || source === "applied-plan"
-              ? { dataVersion: { label: "MySQL", series: "8.0", source } }
-              : {}),
+            family,
+            ...(diskOnly ? {} : { version: family === "mssql" ? "16.0.1000" : "8.0.36" }),
+            ...(dataSource === undefined
+              ? {}
+              : { dataVersion: { label: "MySQL", series: "8.0", source: dataSource } as const }),
             volumeInstanceId: identity.generation,
             imageIdentity,
             recoveryReason: "manual",
@@ -104,6 +149,7 @@ test.each([
         const result = yield* snapshotParticipant
           .restore({
             plan,
+            desiredPlan: desired,
             service,
             store,
             snapshot,
@@ -118,6 +164,15 @@ test.each([
         Effect.scoped,
         Effect.provideService(RuntimeProvider, {
           ...runtime,
+          findArtifact: () =>
+            Effect.succeed({
+              providerId: plan.provider,
+              ref: refName,
+              imageId: retagged ? "sha256:retagged" : imageIdentity,
+              ...(family === "mysql" && {
+                env: { MYSQL_VERSION: source === "retagged" ? "8.4.1" : "8.0.36" },
+              }),
+            }),
           inspect: (input) => runtime.inspect(input).pipe(Effect.map((info) => ({ ...info, imageIdentity }))),
         }),
         Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
@@ -151,11 +206,17 @@ test.each([
         _tag: "Failure",
         failure: { _tag: "SqlRecoveryUnavailableError", cause: fault === "peer restarted" ? active : denied },
       });
+    } else if (expected === "incompatible") {
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SqlRecoveryUnavailableError", service },
+      });
     } else {
       expect(result).toMatchObject({ _tag: "Success" });
     }
-    expect(progress).toEqual(expected === "refused" ? [] : ["publishing", "committed"]);
-    expect(Buffer.concat(bytes)).toEqual(Buffer.from(expected === "refused" ? before : checkpoint));
+    const committed = expected === "settled" || expected === "unsettled";
+    expect(progress).toEqual(committed ? ["publishing", "committed"] : []);
+    expect(Buffer.concat(bytes)).toEqual(Buffer.from(committed ? checkpoint : before));
     expect(await Effect.runPromise(databaseMigrationUnsettled(state, store))).toBe(expected === "unsettled");
   },
 );

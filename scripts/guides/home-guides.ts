@@ -67,6 +67,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/checkpoint-runtime.ts",
       "engine/src/operations/checkpoint-selection.ts",
       "engine/src/operations/checkpoint-stores.ts",
+      "plugins/sql/src/checkpoint-desired.ts",
       "plugins/sql/src/checkpoint-recovery-observation.ts",
       "plugins/sql/src/checkpoint-server.ts",
       "plugins/sql/src/checkpoint-sqlite-context.ts",

@@ -13,6 +13,7 @@ import {
   peer,
   checkpointProvider as providerId,
 } from "./checkpoint-plan-fixture.ts";
+import { pulledDatabaseImage } from "./data-version-support.ts";
 
 const fail = (operation: string) =>
   new ProviderUnavailableError({
@@ -96,6 +97,12 @@ export const checkpointRuntime = (plan: AppPlan, layout: CheckpointLayout) => {
         ),
     listVolumeSnapshots: () => Effect.succeed(artifacts),
     inspect: inspected,
+    findArtifact: (spec) =>
+      Effect.succeed(
+        layout === "postgres-unstamped"
+          ? { ref: spec.ref, providerId, imageId: "fixture-image" }
+          : pulledDatabaseImage(spec, providerId),
+      ),
     pullArtifact: ({ ref }) =>
       ref === dataHelperImage.ref
         ? Effect.succeed({ ref, providerId, digest: dataHelperImage.digest })

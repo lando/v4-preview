@@ -1,9 +1,11 @@
+import { sameImageId } from "@lando/container-runtime/image-pull";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipant, SnapshotParticipantRestore } from "@lando/sdk/plugins";
 import { PortablePath, isIdleRunStatus, planAppIdentity, snapshotHandle } from "@lando/sdk/schema";
 import { DataMover, RuntimeProvider, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { Effect } from "effect";
+import { desiredCheckpointServer } from "./checkpoint-desired.ts";
 import { observeCheckpointRecoveryVersion } from "./checkpoint-recovery-observation.ts";
 import type { SqlCheckpointMember } from "./checkpoint-target.ts";
 import { matchesCheckpointSeries } from "./checkpoint-version.ts";
@@ -21,7 +23,6 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
   const owner = planAppIdentity(plan);
   const volume = volumeRefForMount(member.sqlPlan, member.store);
   const selector = { app: plan.id, service, plan };
-  const selected = plan.services[service];
   const metadata = snapshot.metadata;
   const refuse = (reason: string) =>
     new SqlRecoveryUnavailableError({
@@ -31,7 +32,6 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
       remediation: "Use a checkpoint of a compatible database, or move the data with a logical dump.",
     });
   if (
-    selected === undefined ||
     metadata?.family !== member.target.family ||
     metadata.service !== service ||
     metadata.path !== undefined ||
@@ -41,14 +41,28 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
     return yield* refuse("Snapshot owner, service, or database family does not match the operation.");
   yield* requireExclusiveRestoreVolume(member.sqlPlan, member.plannedService, member.mount);
   const runtime = yield* provider.inspect(selector);
-  const image = selected.artifact?.kind === "ref" ? selected.artifact.ref : undefined;
-  const contract = selected.dataVersion;
-  const compatibleSeries = matchesCheckpointSeries(metadata, contract);
+  const desired = yield* desiredCheckpointServer(input, member, runtime.imageIdentity);
+  const compatibleSeries = matchesCheckpointSeries(metadata, desired.contract);
+  if (!compatibleSeries && desired.contract?.series?.image !== undefined) {
+    // An unverified disk label can only fall back to an independently recorded server version.
+    const { dataVersion, ...server } = metadata;
+    if (dataVersion?.source !== "applied-plan" || !matchesCheckpointSeries(server, desired.contract))
+      return yield* new SqlRecoveryUnavailableError({
+        service,
+        message: `Cannot restore the checkpoint into ${service} on ${desired.contract.label} ${desired.contract.series.image}.`,
+        reason: "The checkpoint's data series does not match the image selected by the Landofile.",
+        remediation:
+          "Select the checkpoint's database version in the Landofile, or move the data with a logical dump.",
+      });
+  }
   const sameImage =
     runtime.containerId !== undefined &&
     metadata.version !== undefined &&
     metadata.imageIdentity !== undefined &&
-    metadata.imageIdentity === runtime.imageIdentity;
+    runtime.imageIdentity !== undefined &&
+    desired.imageId !== undefined &&
+    sameImageId(metadata.imageIdentity, runtime.imageIdentity) &&
+    sameImageId(metadata.imageIdentity, desired.imageId);
   if (!compatibleSeries && !sameImage)
     return yield* refuse("The checkpoint and target do not prove compatible database data series.");
   const running = runtime.status === "running";
@@ -58,28 +72,27 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
   if (running && !compatibleSeries && observed?.version !== metadata.version)
     return yield* refuse("The checkpoint requires the same database version and immutable image.");
   // The exact-image fallback alone does not prove the applied data series.
-  let needsMigrationRecord = contract?.series !== undefined;
+  let needsMigrationRecord = member.plannedService.dataVersion?.series !== undefined;
   if (compatibleSeries) {
     const match = yield* planSeriesRestore({
       source: snapshot,
       service: member.plannedService,
-      desiredDataVersion: () => Effect.succeed(contract),
-      desiredImageRef: () => Effect.succeed(image),
+      desiredDataVersion: () => Effect.succeed(desired.contract),
+      desiredImageRef: () => Effect.succeed(desired.ref),
       anySeries: false,
-      versionKey: selected.artifact?.kind === "build" ? "build" : "image",
+      versionKey: desired.ref === undefined ? "build" : "image",
     });
     if (match.kind === "series") {
       needsMigrationRecord = !restoresAppliedSeries(match.plan);
-      const resume = yield* planRestoreResume({
+      const check = {
         source: snapshot,
         service,
         family: member.target.family,
         plan: match.plan,
-        running,
-        runningVersion: observed?.version,
-      });
-      // Checkpoint restore resumes every suspended holder; unlike db:restore it cannot skip one.
-      if (running && !resume)
+      };
+      // A resumable holder must not mask an older desired patch until the stopped restore.
+      yield* planRestoreResume({ ...check, running: false, runningVersion: undefined });
+      if (running && !(yield* planRestoreResume({ ...check, running, runningVersion: observed?.version })))
         return yield* refuse("The running database cannot safely reopen the checkpoint's data.");
     }
   }

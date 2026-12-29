@@ -32,6 +32,8 @@ export type SnapshotParticipantTarget = {
 
 export type SnapshotParticipantRestore = SnapshotParticipantTarget & {
   readonly snapshot: SnapshotInfo;
+  /** Server compatibility evidence only. The applied `plan` still owns every runtime and store operation. */
+  readonly desiredPlan?: AppPlanBase;
 };
 
 export type SnapshotParticipantServices =

@@ -87,7 +87,9 @@ Two flags narrow or speed up a restore:
 | `--service <service>` | Restores only that service's stores and leaves the rest as they are. Repeat it for more than one. |
 | `--no-snapshot` | Skips the `pre-restore` checkpoint. **You can't undo this restore.** The services still stop for the restore. |
 
-`--no-snapshot` doesn't skip database version checks. Lando checks that each selected running server can reopen the saved data before it stops any services. For example, it refuses to restore MariaDB 11.4.6 data into a running 11.4.5 server. If Lando can't match the version series, the running server must use the exact image and report the same version as the checkpoint.
+`--no-snapshot` doesn't skip database version checks. After you confirm, Lando checks the database and volume your Landofile selects. If you changed PostgreSQL 16 to 17, Lando refuses a PostgreSQL 16 checkpoint even if 16 is still running. Select the compatible image and original store before retrying. Lando checks local images without pulling them.
+
+Before stopping any services, Lando also checks that each selected running server can reopen the saved data. For example, it refuses to restore MariaDB 11.4.6 data into a running 11.4.5 server. When the version series is unknown, the selected image and the container must match the checkpoint's exact image, and a running server must report the same version.
 
 If the server is incompatible with the saved data, choose a compatible checkpoint or move the data with a [logical dump](./db-import-export.mdx).
 

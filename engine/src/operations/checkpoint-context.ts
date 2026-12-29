@@ -12,7 +12,7 @@ import {
 import { RuntimeCwd, RuntimeProvider, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
-import { userAppRef, withResolvedCwd } from "../landofile/app-resolution.ts";
+import { reloadAppliedTargetAsDesired, userAppRef, withResolvedCwd } from "../landofile/app-resolution.ts";
 import { finishInterruptedRestores } from "../lifecycle/interrupted-restores.ts";
 import {
   ActiveLocatedVolumes,
@@ -40,6 +40,36 @@ export type CheckpointTarget = {
   readonly plan: AppliedAppPlan;
   readonly provider: PreparedRuntimeProvider;
 };
+
+/** Read once after confirmation, only for restores that select a server database. */
+export const desiredCheckpointPlan = Effect.fn("AppCheckpoint.desiredPlan")(function* ({
+  plan,
+  provider,
+}: CheckpointTarget) {
+  const { plan: desired } = yield* reloadAppliedTargetAsDesired(
+    { phase: "applied", plan, root: plan.root, app: userAppRef(plan) },
+    {
+      purpose: "existing",
+      readOnly: true,
+      capabilities: { placed: { provider: plan.provider, capabilities: provider.capabilities } },
+    },
+  );
+  const owner = planAppIdentity(plan);
+  const current = planAppIdentity(desired);
+  if (
+    current.appRoot !== owner.appRoot ||
+    current.ownerKey !== owner.ownerKey ||
+    (owner.dataRoot !== undefined && current.dataRoot !== owner.dataRoot) ||
+    planDataId(desired) !== planDataId(plan) ||
+    desired.provider !== plan.provider
+  )
+    return yield* new AppCheckpointConflictError({
+      message: "The Landofile no longer selects the applied app's data.",
+      reason: "data-identity",
+      remediation: "Check the app and provider, then apply the intended configuration before retrying.",
+    });
+  return desired;
+});
 
 const unsafeSuspension = (plan: AppPlanBase) =>
   new AppCheckpointConflictError({

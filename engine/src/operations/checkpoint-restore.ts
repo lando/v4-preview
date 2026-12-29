@@ -10,7 +10,7 @@ import {
 import { DataMover, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
-import { type CheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
+import { type CheckpointTarget, desiredCheckpointPlan, withCheckpointVolumes } from "./checkpoint-context.ts";
 import { assertQuietCheckpointVolumes } from "./checkpoint-observation.ts";
 import { type RestorePhase, checkpointRestoreFailure, undoCommand } from "./checkpoint-restore-failure.ts";
 import { withCheckpointSuspension } from "./checkpoint-runtime.ts";
@@ -52,6 +52,9 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
       verifyCheckpointMember(checkpoint, handle).pipe(Effect.map((snapshot) => [handle, snapshot] as const)),
     ),
   );
+  const desiredPlan = stores.some(({ kind }) => kind === "sql")
+    ? yield* desiredCheckpointPlan(target)
+    : undefined;
   const mover = yield* DataMover;
   return yield* withCheckpointVolumes(target, { stores, inventory }, (locked) =>
     Effect.gen(function* () {
@@ -74,7 +77,13 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                 "volume-generation",
               );
           }
-          const request = { plan, service: store.service, store: store.store, snapshot };
+          const request = {
+            plan,
+            service: store.service,
+            store: store.store,
+            snapshot,
+            ...(store.kind === "sql" && desiredPlan !== undefined ? { desiredPlan } : {}),
+          };
           if (store.kind === "volume") {
             if (snapshot.metadata !== undefined || volume === undefined)
               return yield* storeError(
