@@ -1,11 +1,13 @@
+import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { matchesServiceContainer, observeWithinLimit } from "@lando/container-runtime/quiet-volume";
 import { mapFailures } from "@lando/sdk/command-result";
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
 import { type ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
 import { ServiceReadiness, type ServiceRuntimeIdentity, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
-import { mergeFailure, runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
+import { mergeFailure } from "../lifecycle/failure-compensation.ts";
 import type { CheckpointTarget, LockedCheckpoint } from "./checkpoint-context.ts";
+import { checkpointStopOrder, resumeCheckpointHolders } from "./checkpoint-order.ts";
 
 const runtimeConflict = (message: string, cause?: unknown) =>
   new AppCheckpointConflictError({
@@ -49,6 +51,7 @@ const observeCheckpointService = Effect.fnUntraced(function* (
     service,
     identity: { containerId: observed.containerId, imageIdentity: observed.imageIdentity },
     running: observed.status === "running",
+    completed: observed.status === "exited" && observed.exitCode === 0,
   };
 });
 
@@ -127,7 +130,8 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
     services: readonly ServiceName[],
     admitted?: ReadonlyMap<ServiceName, ServiceRuntimeInfo>,
   ) {
-    for (const service of new Set(services)) {
+    const order = yield* checkpointStopOrder(target.plan, services);
+    for (const service of order) {
       const observed = yield* observeCheckpointService(target, service, admitted?.get(service));
       expected.set(service, observed);
       if (observed?.running !== true) continue;
@@ -150,23 +154,53 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
   });
   const resumeAll = Effect.fnUntraced(function* (interruptible: typeof Effect.interruptible) {
     if (attempted.size === 0) return;
-    yield* runAllAndMergeFailures(
-      [...attempted.values()].reverse().map((entry) =>
-        Effect.gen(function* () {
-          if ((yield* exactRuntime(target, entry)).running) return;
-          const resume = provider.resume?.(selector(target, entry.service), entry.identity);
-          if (resume === undefined) return yield* runtimeConflict(`Could not resume ${entry.service}.`);
-          yield* resume.pipe(
-            mapFailures((cause) => runtimeConflict(`Could not resume ${entry.service}.`, cause)),
-          );
-          if (!(yield* exactRuntime(target, entry)).running)
-            return yield* runtimeConflict(`Service ${entry.service} did not stay running after resume.`);
-        }),
-      ),
-    );
     const readiness = yield* ServiceReadiness;
-    // Finish every restart before honoring cancellation, but don't mask the probe budget.
-    yield* interruptible(readiness.wait({ plan: target.plan, provider, services: [...attempted.keys()] }));
+    const jobs = completionIntentServices(target.plan);
+    const pending = new Set(attempted.keys());
+    const wait = (services: readonly ServiceName[]) =>
+      interruptible(readiness.wait({ plan: target.plan, provider, services }));
+    yield* resumeCheckpointHolders(
+      target.plan,
+      [...pending],
+      Effect.fnUntraced(function* (node) {
+        const service = node.service.name;
+        const entry = attempted.get(service);
+        if (entry === undefined) return yield* runtimeConflict(`No suspended container for ${service}.`);
+        switch (node._tag) {
+          case "service": {
+            if ((yield* exactRuntime(target, entry)).running) return;
+            const resume = provider.resume?.(selector(target, service), entry.identity);
+            if (resume === undefined) return yield* runtimeConflict(`Could not resume ${service}.`);
+            yield* resume.pipe(
+              mapFailures((cause) => runtimeConflict(`Could not resume ${service}.`, cause)),
+            );
+            const observed = yield* exactRuntime(target, entry);
+            if (!observed.running && !(observed.completed && jobs.has(service)))
+              return yield* runtimeConflict(`Service ${service} did not stay running after resume.`);
+            return;
+          }
+          case "gate": {
+            if (node.condition === "service_started") return;
+            pending.delete(service);
+            yield* wait([service]);
+            // A successful one-shot exit is not evidence for a different consumer's healthy gate.
+            const checked = yield* exactRuntime(target, entry);
+            const met = {
+              service_healthy: checked.running,
+              service_completed_successfully: checked.completed,
+            };
+            if (!met[node.condition])
+              return yield* runtimeConflict(
+                `Service ${service} did not satisfy ${node.condition} after resume.`,
+              );
+            return;
+          }
+          default:
+            return node satisfies never;
+        }
+      }),
+    );
+    if (pending.size > 0) yield* wait([...pending]);
   });
   return yield* Effect.uninterruptibleMask((interruptible) =>
     Effect.gen(function* () {
