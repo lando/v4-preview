@@ -8,6 +8,7 @@ import {
   removeAppCheckpoint,
   restoreAppCheckpoint,
 } from "../../src/operations/app-checkpoint.ts";
+import { resolveAppliedPlanEvidence } from "../../src/providers/applied-state-resolution.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { alpha, beta, peer, storeA, storeB } from "./checkpoint-plan-fixture.ts";
 import { file, path, savedSqliteFile } from "./checkpoint-sqlite-fixture.ts";
@@ -95,37 +96,48 @@ test("a label reused during confirmation cannot redirect the restore", () =>
     expect(checkpoints[0]?.id).not.toBe(saved.id);
   }));
 
-test("a restore without a confirmation callback needs no separate preview", () =>
-  withApp(async ({ capture, provide }) => {
+const recorded = { fingerprint: "before-reset", endpoint: "unix:///engine.sock" };
+const replacement = { ...recorded, fingerprint: "after-reset" };
+
+test("a restore without a confirmation callback uses ordinary placement without a preview", () =>
+  withApp(async ({ applied, capture, provide, provider }) => {
     const saved = await capture();
     const restore = restoreAppCheckpoint({ reference: saved.id, noSnapshot: true }).pipe(
       Effect.updateService(RuntimeProviderRegistry, (registry) => ({
         ...registry,
         appliedPlansFor: () => Effect.die("An already approved restore needs no preview."),
+        resolveAppliedPlan: () => Effect.succeed({ ...applied, engineIdentity: recorded }),
+        select: () => Effect.succeed({ ...provider, engineIdentity: replacement }),
       })),
     );
     expect((await Effect.runPromise(provide(restore))).restored).toEqual([storeA, storeB]);
   }));
 
-test.each(["record", "connection"])("a changed engine %s cannot redirect an approved restore", (changed) =>
+test.each([
+  { scenario: "the applied engine changes during confirmation", reapply: true, reason: "selection-changed" },
+  { scenario: "the engine already differs from the record", reapply: false, reason: "engine-mismatch" },
+])("restore refuses when $scenario", ({ reapply, reason }) =>
   withApp(async ({ applied, capture, provide, provider, faults }) => {
     const saved = await capture();
     faults.denySuspend = true;
-    const original = { fingerprint: "first", endpoint: "unix:///engine.sock" };
-    const replacement = { ...original, fingerprint: "second" };
-    const restore = restoreAppCheckpoint({ reference: saved.id, noSnapshot: true }, () => Effect.void).pipe(
+    let current = { ...applied, engineIdentity: recorded };
+    const plans = Effect.sync(() => [current]);
+    const selected = { ...provider, engineIdentity: replacement, appliedPlans: plans };
+    const restore = restoreAppCheckpoint({ reference: saved.id, noSnapshot: true }, () =>
+      Effect.sync(() => {
+        if (reapply) current = { ...applied, engineIdentity: replacement };
+      }),
+    ).pipe(
       Effect.updateService(RuntimeProviderRegistry, (registry) => ({
         ...registry,
-        appliedPlansFor: () => Effect.succeed([{ ...applied, engineIdentity: original }]),
-        resolveAppliedPlan: () =>
-          Effect.succeed({ ...applied, engineIdentity: changed === "record" ? replacement : original }),
-        select: () => Effect.succeed({ ...provider, engineIdentity: replacement }),
+        appliedPlansFor: () => plans,
+        resolveAppliedPlan: (root, app, lookup) => resolveAppliedPlanEvidence(root, [selected], app, lookup),
+        select: () => Effect.succeed(selected),
       })),
     );
-    expect(await Effect.runPromise(provide(restore).pipe(Effect.flip))).toMatchObject({
-      _tag: "AppCheckpointConflictError",
-      reason: "selection-changed",
-    });
+    const failure = await Effect.runPromise(provide(restore).pipe(Effect.flip));
+    expect(failure).toMatchObject({ _tag: "AppCheckpointConflictError", checkpointId: saved.id, reason });
+    if (!reapply) expect(failure).toMatchObject({ remediation: expect.stringContaining("lando start") });
   }),
 );
 

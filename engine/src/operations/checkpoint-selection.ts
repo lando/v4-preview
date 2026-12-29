@@ -157,25 +157,31 @@ export const checkpointRestoreIdentity = (plan: AppliedAppPlan, stores: readonly
   });
 };
 
-export const requireApprovedRestore = (
+export const requireApprovedRestore = Effect.fnUntraced(function* (
   approved: string,
   checkpointId: string,
   { plan, provider }: CheckpointTarget,
   stores: readonly CheckpointStore[],
-) => {
-  // Placement allows reconciliation with a replacement at the same endpoint. Consent does not.
-  const changedEngine =
-    plan.engineIdentity !== undefined &&
-    provider.engineIdentity !== undefined &&
-    plan.engineIdentity.fingerprint !== provider.engineIdentity.fingerprint;
-  if (!changedEngine && provider.id === plan.provider && approved === checkpointRestoreIdentity(plan, stores))
-    return Effect.void;
-  return Effect.fail(
-    new AppCheckpointConflictError({
+) {
+  if (provider.id !== plan.provider || approved !== checkpointRestoreIdentity(plan, stores))
+    return yield* new AppCheckpointConflictError({
       checkpointId,
       reason: "selection-changed",
       message: "The restore target changed while you were confirming it. Nothing was restored.",
       remediation: "Run the restore again to review the current stores and services.",
-    }),
-  );
-};
+    });
+  // A replacement at the same address can reconcile, but cannot inherit approval for the recorded engine.
+  if (
+    plan.engineIdentity !== undefined &&
+    provider.engineIdentity !== undefined &&
+    plan.engineIdentity.fingerprint !== provider.engineIdentity.fingerprint
+  )
+    return yield* new AppCheckpointConflictError({
+      checkpointId,
+      reason: "engine-mismatch",
+      message:
+        "The connected engine's fingerprint differs from the one recorded for this app. Nothing was restored.",
+      remediation:
+        "Reconnect to the original engine. If you intended to replace it, verify the new engine and run `lando start` in this app. Then review the restore again.",
+    });
+});
