@@ -85,7 +85,13 @@ export const appliedRoot = (owner: ReturnType<typeof planAppIdentity>, app: AppI
 
 const backup = async (base: string, harness: ReturnType<typeof makeHarness>) => {
   const root = AbsolutePath.make(join(base, "missing-app"));
-  const paths = makeLandoPaths({ userDataRoot: join(base, "state") });
+  const paths = makeLandoPaths({
+    env: {},
+    userDataRoot: join(base, "state"),
+    userCacheRoot: join(base, "cache"),
+    userConfRoot: join(base, "conf"),
+    systemPluginRoot: join(base, "sys"),
+  });
   const owner = planAppIdentity({ root });
   const app = AppId.make("orphan");
   const info: SnapshotInfo = {
