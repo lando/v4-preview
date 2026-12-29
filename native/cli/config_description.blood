@@ -1,0 +1,133 @@
+namespace lando
+
+// Installation schema metadata only. No defaults here are effective settings.
+// See engine/src/config-write/key-schema.ts and sdk/src/schema/proxy.ts.
+@derive(Copy)
+priv enum SettingKind { Text, Boolean, Port, PortList }
+
+priv struct SettingDescription {
+    kind: SettingKind,
+    description: str,
+    preset: Option<bool> = .None,
+}
+
+priv fn setting_description(key: str) -> Option<SettingDescription> {
+    match key {
+        "router.httpPort" | "router.httpsPort" => {
+            let protocol = if key == "router.httpPort" { "HTTP" } else { "HTTPS" }
+            .Some(SettingDescription { kind: .Port, description: "Preferred host $protocol port for the shared router." })
+        },
+        "router.httpFallbacks" | "router.httpsFallbacks" => {
+            let protocol = if key == "router.httpFallbacks" { "HTTP" } else { "HTTPS" }
+            .Some(SettingDescription {
+                kind: .PortList, description: "Ordered fallback host $protocol ports when the preferred port is unavailable.",
+            })
+        },
+        "router.enabled" => .Some(SettingDescription {
+            kind: .Boolean, description: "Whether the shared host router is enabled.",
+        }),
+        "router.portHelper" => .Some(SettingDescription {
+            kind: .Boolean, preset: .Some(true),
+            description: "Allow Lando to install and activate the host port helper for HTTP and HTTPS.",
+        }),
+        "telemetry.enabled" => .Some(SettingDescription {
+            kind: .Boolean, preset: .Some(true), description: "Allow the CLI to send usage telemetry. Set false to opt out.",
+        }),
+        "landofileLoad.allowOutsideRoot" => .Some(SettingDescription {
+            kind: .Boolean, preset: .Some(false),
+            description: "Allow Landofile load/import paths outside the app root (default false).",
+        }),
+        "router.bindAddress" => .Some(SettingDescription { kind: .Text, description: "Host address the shared router binds to." }),
+        "userDataRoot" => .Some(SettingDescription { kind: .Text, description: "Root for durable user data." }),
+        "userCacheRoot" => .Some(SettingDescription { kind: .Text, description: "Root for disposable user caches." }),
+        "systemPluginRoot" => .Some(SettingDescription { kind: .Text, description: "Root for system-installed plugins." }),
+        "userConfRoot" => .Some(SettingDescription { kind: .Text, description: "Root containing user config files." }),
+        "logLevel" => .Some(SettingDescription {
+            kind: .Text, description: "Diagnostic log level: none, error, warn, info, debug, or trace. Config validation reports other values, and logging falls back to the default level.",
+        }),
+        _ => .None,
+    }
+}
+
+priv fn port_schema(mut out: std.json.Writer, description: str) {
+    out.field_str("description", description)
+    out.field_str("type", "integer")
+    out.field("minimum", 1u64)
+    out.field("maximum", 65535u64)
+}
+
+priv fn setting_fields(mut out: std.json.Writer, setting: SettingDescription) {
+    out.field_str("description", setting.description)
+    if setting.preset is .Some(value) { out.field("default", value) }
+}
+
+priv fn setting_schema(mut out: std.json.Writer, setting: SettingDescription) {
+    out.begin_object()
+    out.field_str(r#"$schema"#, "https://json-schema.org/draft/2020-12/schema")
+    if setting.kind is .Port {
+        port_schema(mut out, setting.description)
+    } else {
+        if setting.kind is .PortList {
+            out.field_str("type", "array")
+            out.key("items")
+            out.begin_object()
+            port_schema(mut out, "TCP or UDP port number from 1 through 65535.")
+            out.end_object()
+        } else {
+            out.field_str("type", if setting.kind is .Text { "string" } else { "boolean" })
+        }
+        setting_fields(mut out, setting)
+    }
+    out.end_object()
+}
+
+fn describe_installation(args: Vec<str>, inv: Invocation) -> support.Response {
+    if inv.rest.len() != 2 || inv.rest[0] != "describe" || args.len() < 3 || args[0] != inv.command ||
+        args[1] != "describe" || args[2] != inv.rest[1] { return unsupported(inv) }
+    let format = inv.format
+    let flags = args.slice(3, args.len())
+    if !flags.is_empty() && flags != ["--format=$format"] && flags != ["--format", format.clone()] &&
+        flags != ["-j"] { return unsupported(inv) }
+    let key = inv.rest[1]
+    let .Some(setting) = setting_description(key) else { return unsupported(inv) }
+    let summary = match setting.kind {
+        .Text => "text",
+        .Boolean => "`true` or `false`",
+        .Port => "an integer from 1 to 65535",
+        .PortList => "a list of integers from 1 to 65535",
+    }
+    if format == "text" || format == "table" {
+        if inv.policy.stdout.styled { return unsupported(inv) }
+        let text = "`$key` takes $summary.\n${setting.description}"
+        if setting.preset is .Some(value) {
+            text.push("\nDefault: ")
+            text.push(std.json.encode(value))
+        }
+        return support.line(text)
+    }
+    if format != "json" && format != "yaml" { return unsupported(inv) }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("subcommand", "describe")
+    out.field_str("key", key)
+    out.field_str("summary", summary)
+    setting_fields(mut out, setting)
+    out.key("schema")
+    setting_schema(mut out, setting)
+    out.field_str("format", format)
+    out.end_object()
+    let .Ok(value) = try std.json.Value.parse(out.finish()) else { return unsupported(inv) }
+    let .Ok(envelope) = try ui.redactor([]).success("meta:config", value) else { return unsupported(inv) }
+    if format == "json" { return support.line(ui.json_envelope(envelope)) }
+    let document: Option<str> = try ui.yaml_envelope(envelope)
+    let .Some(yaml) = document else { return unsupported(inv) }
+    support.line(yaml)
+}
+
+test "installation descriptions need no host observations" {
+    let args: Vec<str> = ["config", "describe", "telemetry.enabled", "-j"]
+    let response = describe_installation(args, parse(args, ui.Host {}))
+    assert response.status == 0 && response.text.contains(r#""default":true"#)
+    assert !response.text.contains(r#""value":"#)
+    assert setting_description("telemetry.enabled.extra").is_none()
+}
