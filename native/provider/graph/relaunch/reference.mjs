@@ -78,6 +78,31 @@ async function start(input, report) {
   }
 }
 
+// Compare the sealed adapter against the stop and start traces already
+// verified above. No responses, commands or operation choices go to stdin.
+function checkIncremental(report) {
+  const child = Bun.spawnSync([process.argv[3]], { env: {}, stdin: "ignore", timeout: 5000 });
+  assert.equal(child.exitCode, 0);
+  assert.equal(child.stderr.length, 0);
+  const events = JSON.parse(child.stdout.toString());
+  const names = ["db", "web"];
+  const stop = report.stop.requests.map(r => [names.indexOf(r.service), r.phase]);
+  const start = report.steps.map(step => [step.endsWith("Db") ? 0 : 1, step.replace(/Db$|Web$/, "")]);
+  assert.deepEqual(events.map(e => [e.index, e.operation]), [...stop, ...start]);
+  let stopped = 0, started = 0;
+  for (const { operation, progress } of events) {
+    if (operation === "After") stopped++;
+    if (operation === "Verify") started++;
+    const write = operation === "Stop" || operation === "Start";
+    assert.equal(progress.acknowledged, write);
+    assert.equal(progress.pending, write ? operation : null);
+    assert.equal(progress.stopped, stopped);
+    assert.equal(progress.started, started);
+    assert.equal(progress.stage, started === 2 ? "Settled" : "Ready");
+  }
+  console.log("PASS", events.length, "incremental callbacks and receipt transitions");
+}
+
 export async function compareRestart(node, stopOracle) {
   let schedules = 0, requests = 0, callbacks = 0, controls = 0;
   async function compare(input, barrier) {
@@ -89,6 +114,7 @@ export async function compareRestart(node, stopOracle) {
       assert.deepEqual(report.steps, []);
       assert.deepEqual(report.confirmed, []);
     } else await start(input, report);
+    if (input.condition === "Started" && input.required && input.stops.length === 2) checkIncremental(report);
     schedules++;
     requests += stop.requests.length;
     callbacks += report.steps.length;

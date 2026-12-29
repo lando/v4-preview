@@ -1,0 +1,37 @@
+namespace cyclecaller
+
+@derive(Copy, std.Json)
+struct Event { index: u64, operation: disposable.Operation, progress: disposable.Progress }
+
+fn drive(mut cycle: disposable.Cycle) -> Vec<Event> fails { disposable.Protocol } {
+    let events = Vec.new<Event>()
+    while disposable.progress(cycle).stage == .Ready {
+        let request = disposable.issue(mut cycle)?
+        disposable.dispatch(mut cycle, request)?
+        let reply = disposable.respond(mut cycle, request)?
+        disposable.accept(mut cycle, reply)?
+        events.push(Event {
+            index: disposable.slot(request), operation: disposable.operation(request),
+            progress: disposable.progress(cycle),
+        })
+    }
+    events
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let key = "v5:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let app = disposable.App { id: "demo", root: "/synthetic", services: [
+        disposable.Service { name: "web", fingerprint: key.clone(), gate: .Running, dependencies: ["db"] },
+        disposable.Service { name: "db", fingerprint: key, gate: .Running },
+    ] }
+    let peer = disposable.memory()
+    let session = disposable.open(mut peer, app) ?? return 1
+    if disposable.execute(mut peer, mut session, .Start, .Proceed).changed != 2 { return 2 }
+    let cycle = disposable.beginRestart(move peer, session) ?? return 3
+    let trace = try drive(mut cycle)
+    let result = disposable.finish(move cycle)
+    if result.stage != .Settled { return 4 }
+    let .Ok(events) = trace else { return 5 }
+    std.sys.Stdio.write_out_no_sigpipe(std.json.encode(events)) ?? return 6
+    0
+}

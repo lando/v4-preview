@@ -1,0 +1,210 @@
+namespace disposable
+
+// One retained chain, reserved from a previously opened Memory. No lookup by
+// name, request deserialization, create, remove, retry, or implicit compensation.
+@derive(Copy, Eq, std.Json)
+pub enum Operation { Before, Stop, After, Start, Verify }
+@derive(Copy, Eq, std.Json)
+pub enum Stage { Ready, Issued, InFlight, Settled, Cancelled, Refused }
+@derive(Copy, Eq, Show)
+pub enum Protocol { Busy, OutOfOrder, Evidence }
+
+@derive(Copy, Eq)
+pub struct Request {
+    priv ticket: u64
+    priv index: u64
+    priv target: u64
+    priv operation: Operation
+}
+
+pub fn operation(request: Request) -> Operation { request.operation }
+pub fn slot(request: Request) -> u64 { request.index }
+
+@derive(Copy)
+pub struct Delivery {
+    priv request: Request
+    priv run: u64
+    priv phase: Phase
+}
+
+@derive(Copy, std.Json)
+pub struct Progress {
+    pub stage: Stage = .Ready
+    pub stopped: u64 = 0
+    pub started: u64 = 0
+    pub pending: Option<Operation> = .None
+    pub acknowledged: bool = false
+    pub index: u64
+}
+
+pub linear struct Cycle {
+    priv peer: Memory
+    priv session: Session
+    priv prior: Vec<u64>
+    priv current: Vec<u64>
+    priv next: Operation
+    priv issued: Option<Request>
+    priv responded: bool = false
+    priv progress: Progress
+}
+
+// The dependency chain has one deterministic stop/start ordering. Reject
+// wider DAGs and non-running gates before reserving the session revision.
+pub fn beginRestart(move peer: Memory, session: Session) -> Cycle fails { Failure } {
+    admit(peer, session)?
+    let services = session.plan.app.services
+    let prior = Vec.new<u64>()
+    for i in 0..services.len() {
+        let spec = services[i]
+        if spec.gate != .Running || (i == 0 && !spec.dependencies.is_empty()) ||
+            (i > 0 && (spec.dependencies.len() != 1 || spec.dependencies[0] != services[i-1].name)) {
+            fail .InvalidPlan
+        }
+        let row = peer.rows.get(spec.name) ?? fail .Replaced
+        if row.state != .Running || row.run == 0 { fail .NotReady }
+        prior.push(row.run)
+    }
+    let reserved = session.clone()
+    peer.revision = std.sync.next_unique_id()
+    reserved.receipt.revision = peer.revision
+    Cycle {
+        peer, session: reserved, prior, current: Vec.filled<u64>(services.len(), 0),
+        next: .Before, issued: .None, progress: Progress { index: services.len() - 1 },
+    }
+}
+
+pub fn progress(cycle: Cycle) -> Progress { cycle.progress }
+
+pub fn issue(mut cycle: Cycle) -> Request fails { Protocol } {
+    if cycle.progress.stage != .Ready { fail .Busy }
+    let index = cycle.progress.index
+    let spec = cycle.session.plan.app.services[index]
+    let target = cycle.session.receipt.ids.get(spec.name) ?? fail .Evidence
+    let request = Request { ticket: std.sync.next_unique_id(), index, target, operation: cycle.next }
+    cycle.issued = .Some(request)
+    cycle.responded = false
+    cycle.progress.stage = .Issued
+    request
+}
+
+fn expect(cycle: Cycle, request: Request, stage: Stage) fails { Protocol } {
+    if cycle.progress.stage != stage || cycle.issued != .Some(request) { fail .OutOfOrder }
+}
+
+// The only callback implementation. Never infer a successful observation
+// from the acknowledgement. Recheck the reserved revision and retained run.
+priv fn callback(mut cycle: Cycle, request: Request) -> Delivery fails { Failure } {
+    let session = cycle.session
+    admit(cycle.peer, session)?
+    let i = request.index
+    let spec = session.plan.app.services[i]
+    let row = cycle.peer.rows.get(spec.name) ?? fail .Replaced
+    if row.id != request.target { fail .Replaced }
+    let run = cycle.prior[i]
+    match request.operation {
+        .Before | .Stop => {
+            if row.state != .Running || row.run != run { fail .Drift }
+            if request.operation == .Stop { transition(mut cycle.peer, session, spec, .Stopped, run)? }
+        },
+        .After | .Start => {
+            if row.state != .Stopped || row.run != run { fail .Drift }
+            if request.operation == .Start {
+                for j in 0..i {
+                    let parent = cycle.peer.rows.get(session.plan.app.services[j].name) ?? fail .Replaced
+                    if parent.state != .Running || parent.run != cycle.current[j] { fail .NotReady }
+                }
+                transition(mut cycle.peer, session, spec, .Running, std.sync.next_unique_id())?
+            }
+        },
+        .Verify => {
+            if row.state != .Running || row.run != cycle.current[i] || row.run == run { fail .Drift }
+        },
+    }
+    let actual = cycle.peer.rows.get(spec.name) ?? fail .Replaced
+    Delivery { request, run: actual.run, phase: actual.state }
+}
+
+pub fn dispatch(mut cycle: Cycle, request: Request) fails { Protocol } {
+    expect(cycle, request, .Issued)?
+    cycle.progress.stage = .InFlight
+    if request.operation == .Start || request.operation == .Stop {
+        cycle.progress.pending = .Some(request.operation)
+        cycle.progress.acknowledged = false
+    }
+}
+
+// The driver can pause or cancel after dispatch. The in-memory adapter is
+// polled once. A dropped delivery never makes the request dispatchable again.
+pub fn respond(mut cycle: Cycle, request: Request) -> Delivery fails { Protocol } {
+    expect(cycle, request, .InFlight)?
+    if cycle.responded { fail .OutOfOrder }
+    cycle.responded = true
+    callback(mut cycle, request) ?? {
+        cycle.progress.stage = .Refused
+        fail .Evidence
+    }
+}
+
+pub fn accept(mut cycle: Cycle, delivery: Delivery) fails { Protocol } {
+    let request = delivery.request
+    expect(cycle, request, .InFlight)?
+    if !cycle.responded { fail .OutOfOrder }
+    let i = request.index
+    let valid = match request.operation {
+        .Before => delivery.phase == .Running && delivery.run == cycle.prior[i],
+        .Stop | .After => delivery.phase == .Stopped && delivery.run == cycle.prior[i],
+        .Start => delivery.phase == .Running && delivery.run != 0 && delivery.run != cycle.prior[i],
+        .Verify => delivery.phase == .Running && delivery.run == cycle.current[i],
+    }
+    if !valid {
+        cycle.progress.stage = .Refused
+        fail .Evidence
+    }
+    cycle.progress.stage = .Ready
+    cycle.issued = .None
+    match request.operation {
+        .Before => cycle.next = .Stop,
+        .Stop => {
+            cycle.progress.acknowledged = true
+            cycle.next = .After
+        },
+        .After => {
+            cycle.progress.stopped += 1
+            cycle.progress.pending = .None
+            cycle.progress.acknowledged = false
+            if i == 0 { cycle.next = .Start } else {
+                cycle.progress.index = i - 1
+                cycle.next = .Before
+            }
+        },
+        .Start => {
+            cycle.current[i] = delivery.run
+            cycle.progress.acknowledged = true
+            cycle.next = .Verify
+        },
+        .Verify => {
+            cycle.progress.started += 1
+            cycle.progress.pending = .None
+            cycle.progress.acknowledged = false
+            if i + 1 == cycle.prior.len() { cycle.progress.stage = .Settled } else {
+                cycle.progress.index = i + 1
+                cycle.next = .Start
+            }
+        },
+    }
+}
+
+pub fn cancel(mut cycle: Cycle) {
+    match cycle.progress.stage {
+        .Ready | .Issued | .InFlight => cycle.progress.stage = .Cancelled,
+        _ => {},
+    }
+}
+
+// Consume the linear owner even on loss of the last reply. The fixture is
+// single-use. No session is returned to authorize another attempt.
+pub fn finish(move cycle: Cycle) -> Progress {
+    let Cycle { peer, session, prior, current, next, issued, progress } = cycle
+    if progress.stage != .Settled && progress.stage != .Refused { progress.stage = .Cancelled }
+    progress
+}

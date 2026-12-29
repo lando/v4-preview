@@ -1,0 +1,227 @@
+namespace disposable
+
+priv fn chain() -> App {
+    let key = "v5:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    App { id: "demo", root: "/synthetic", services: [
+        Service { name: "web", fingerprint: key.clone(), gate: .Running, dependencies: ["db"] },
+        Service { name: "db", fingerprint: key, gate: .Running },
+    ] }
+}
+
+priv fn active(mut peer: Memory) -> Session fails { Failure } {
+    let session = open(mut peer, chain())?
+    if execute(mut peer, mut session, .Start, .Proceed).changed != 2 { fail .NotReady }
+    session
+}
+
+priv fn send(mut cycle: Cycle, ticket: Request) -> Delivery fails { Protocol } {
+    dispatch(mut cycle, ticket)?
+    respond(mut cycle, ticket)?
+}
+
+priv fn tick(mut cycle: Cycle) fails { Protocol } {
+    let ticket = issue(mut cycle)?
+    let answer = send(mut cycle, ticket)?
+    accept(mut cycle, answer)?
+}
+
+test "single use tickets reject replay and out of phase requests" {
+    let peer = memory()
+    let session = active(mut peer)?
+    let cycle = beginRestart(move peer, session)?
+    assert (try admit(cycle.peer, session)).is_err()
+    let first = issue(mut cycle) ?? {
+        let _ = finish(move cycle)
+        fail Failure.ProviderFailure
+    }
+    assert operation(first) == .Before && slot(first) == 1
+    assert (try issue(mut cycle)).is_err()
+    let observation = send(mut cycle, first) ?? {
+        let _ = finish(move cycle)
+        fail Failure.ProviderFailure
+    }
+    assert (try respond(mut cycle, first)).is_err()
+    assert (try dispatch(mut cycle, first)).is_err()
+    assert (try issue(mut cycle)).is_err()
+    assert (try accept(mut cycle, observation)).is_ok()
+    let second = issue(mut cycle) ?? {
+        let _ = finish(move cycle)
+        fail Failure.ProviderFailure
+    }
+    assert (try dispatch(mut cycle, first)).is_err()
+    let ack = send(mut cycle, second) ?? {
+        let _ = finish(move cycle)
+        fail Failure.ProviderFailure
+    }
+    assert (try accept(mut cycle, observation)).is_err()
+    assert progress(cycle).pending == .Some(.Stop) && !progress(cycle).acknowledged
+    assert (try accept(mut cycle, ack)).is_ok()
+    assert (try accept(mut cycle, ack)).is_err()
+    assert progress(cycle).stopped == 0 && progress(cycle).acknowledged
+    for i in 0..8 { assert (try tick(mut cycle)).is_ok() }
+    assert (try issue(mut cycle)).is_err()
+    cancel(mut cycle)
+    let done = finish(move cycle)
+    assert done.stage == .Settled && done.stopped == 2 && done.started == 2
+}
+
+test "cancel with a lost callback at every phase preserves uncertainty" {
+    for n in 0..10 {
+        let peer = memory()
+        let session = active(mut peer)?
+        let cycle = beginRestart(move peer, session)?
+        for i in 0..n { assert (try tick(mut cycle)).is_ok() }
+        let request = issue(mut cycle) ?? {
+            let _ = finish(move cycle)
+            fail Failure.ProviderFailure
+        }
+        let late = send(mut cycle, request) ?? {
+            let _ = finish(move cycle)
+            fail Failure.ProviderFailure
+        }
+        cancel(mut cycle)
+        assert (try accept(mut cycle, late)).is_err()
+        assert (try dispatch(mut cycle, request)).is_err()
+        assert (try issue(mut cycle)).is_err()
+        let state = finish(move cycle)
+        assert state.stage == .Cancelled
+        let pending: Option<Operation> = match operation(request) {
+            .Before => .None,
+            .Stop | .After => .Some(.Stop),
+            .Start | .Verify => .Some(.Start),
+        }
+        assert state.pending == pending
+        assert state.acknowledged == (operation(request) == .After || operation(request) == .Verify)
+        assert state.started == (if n >= 8 { 1 } else { 0 })
+    }
+}
+
+test "an issued but undispatched start is cancellable without a start" {
+    let peer = memory()
+    let session = active(mut peer)?
+    let cycle = beginRestart(move peer, session)?
+    for i in 0..6 { assert (try tick(mut cycle)).is_ok() }
+    let request = issue(mut cycle) ?? {
+        let _ = finish(move cycle)
+        fail Failure.ProviderFailure
+    }
+    assert operation(request) == .Start
+    cancel(mut cycle)
+    assert (try dispatch(mut cycle, request)).is_err()
+    let row = try cycle.peer.rows.get("db")
+    assert finish(move cycle).pending == .None
+    assert row is .Ok(value) && value.state == .Stopped
+}
+
+priv fn rejectCross(mut a: Cycle, mut b: Cycle) -> bool fails { Protocol } {
+    let left = issue(mut a)?
+    let right = issue(mut b)?
+    if (try dispatch(mut a, right)).is_ok() { return false }
+    let one = send(mut a, left)?
+    let two = send(mut b, right)?
+    if (try accept(mut a, two)).is_ok() { return false }
+    if (try accept(mut b, one)).is_ok() { return false }
+    accept(mut a, one)?
+    accept(mut b, two)?
+    true
+}
+
+test "tickets and deliveries cannot cross even identical initial snapshots" {
+    let peer = memory()
+    let session = active(mut peer)?
+    let copy = peer.clone()
+    let a = beginRestart(move peer, session)?
+    let b = beginRestart(move copy, session) ?? {
+        let _ = finish(move a)
+        fail Failure.ProviderFailure
+    }
+    let result = try rejectCross(mut a, mut b)
+    let _ = finish(move a)
+    let _ = finish(move b)
+    assert result is .Ok(true)
+}
+
+test "lost store after acknowledgement leaves a pending stop and cannot restart" {
+    let peer = memory()
+    let session = active(mut peer)?
+    let cycle = beginRestart(move peer, session)?
+    assert (try tick(mut cycle)).is_ok()
+    assert (try tick(mut cycle)).is_ok()
+    cycle.peer = memory()
+    assert (try tick(mut cycle)) == .Err(Protocol.Evidence)
+    assert (try issue(mut cycle)).is_err()
+    let end = finish(move cycle)
+    assert end.stage == .Refused && end.pending == .Some(.Stop) && end.acknowledged
+    assert end.started == 0 && end.stopped == 0
+}
+
+priv fn rejected(move peer: Memory, session: Session) -> bool {
+    let .Ok(cycle) = try beginRestart(move peer, session) else { return true }
+    let _ = finish(move cycle)
+    false
+}
+
+test "inactive, unsupported and drifted snapshots cannot reserve a cycle" {
+    let peer = memory()
+    let session = open(mut peer, chain())?
+    assert rejected(move peer, session)
+    let other = memory()
+    let mixed = open(mut other, sample())?
+    assert execute(mut other, mut mixed, .Start, .Proceed).changed == 3
+    assert rejected(move other, mixed)
+    let changed = memory()
+    let live = active(mut changed)?
+    let row = changed.rows.get("db")?
+    row.id = std.sync.next_unique_id()
+    changed.rows.insert("db", row)
+    assert rejected(move changed, live)
+}
+
+test "unanswered stop and start are uncertain even before polling the adapter" {
+    for n in [1u64, 6u64] {
+        let peer = memory()
+        let session = active(mut peer)?
+        let cycle = beginRestart(move peer, session)?
+        for i in 0..n { assert (try tick(mut cycle)).is_ok() }
+        let ticket = issue(mut cycle) ?? {
+            let _ = finish(move cycle)
+            fail Failure.ProviderFailure
+        }
+        assert (try respond(mut cycle, ticket)).is_err()
+        assert (try dispatch(mut cycle, ticket)).is_ok()
+        cancel(mut cycle)
+        assert (try respond(mut cycle, ticket)).is_err()
+        let end = finish(move cycle)
+        let expected: Operation = if n == 1 { .Stop } else { .Start }
+        assert end.stage == .Cancelled && end.pending == .Some(expected) && !end.acknowledged
+    }
+}
+
+priv fn corruptStart(mut cycle: Cycle, stale: bool) fails { Protocol } {
+    let ticket = issue(mut cycle)?
+    let answer = send(mut cycle, ticket)?
+    if !stale {
+        answer.phase = .Stopped
+        accept(mut cycle, answer)?
+        return
+    }
+    accept(mut cycle, answer)?
+    let row = cycle.peer.rows.get("db") ?? fail .Evidence
+    row.run = std.sync.next_unique_id()
+    cycle.peer.rows.insert("db", row)
+    tick(mut cycle)?
+}
+
+test "malformed acknowledgement or stale verification cannot release the consumer" {
+    for stale in [false, true] {
+        let peer = memory()
+        let session = active(mut peer)?
+        let cycle = beginRestart(move peer, session)?
+        for i in 0..6 { assert (try tick(mut cycle)).is_ok() }
+        assert (try corruptStart(mut cycle, stale)) == .Err(Protocol.Evidence)
+        assert (try issue(mut cycle)).is_err()
+        let end = finish(move cycle)
+        assert end.stage == .Refused && end.pending == .Some(.Start)
+        assert end.started == 0 && end.acknowledged == stale
+    }
+}
