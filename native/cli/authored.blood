@@ -142,7 +142,7 @@ fn view_path(path: str) -> bool {
 
 // Only non-service projections of a single canonical document can
 // tolerate unrelated service environments. Never expose their values.
-priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool) -> bool {
+priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool, model: bool) -> bool {
     let hidden = Set.new<u64>()
     if narrow {
         if doc.get(root, "name") is .Some(app) && lint_app_name(doc.nodes[app].text) { hidden.insert(app) }
@@ -164,6 +164,7 @@ priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool) ->
         }
     }
     for key in doc.nodes[root].keys {
+        if model && (key == "runtime" || key == "recipe" || key == "primary") { continue }
         if !(narrow && key == "primary") && key != "name" && key != "services" && key != "tooling" && !key.starts_with("x-") { return false }
     }
     for i in first..doc.nodes.len() {
@@ -321,6 +322,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         files.insert(entry.name.clone())
     }
     if !files.contains(".lando.yml") { return unsupported(inv) }
+    let model = false
     let layer_count = 0u64
     for layer in names {
         let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
@@ -346,7 +348,14 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         }
         let narrow = single && !parts.is_empty() && parts[0] != "services" && parts[0] != "name" &&
             (req.source == "raw" || req.source == "merged")
-        if !safe_layer(doc, first, item, narrow) { return unsupported(inv) }
+        // Extend the root key allowlist only for a closed single-scalar view.
+        // Keep the existing whole-layer atom and redaction checks in both paths.
+        model = single && entries.len() == 1 && !req.validate && !req.get && req.source != "raw" &&
+            inv.format == "json" && !inv.json_list && inv.fields.is_empty() && content.len() <= 16384 &&
+            (doc.get(item, "runtime").is_some() || doc.get(item, "recipe").is_some() || doc.get(item, "primary").is_some()) &&
+            !content.contains("&") && !content.contains("*") && !content.contains("!") && !content.contains("<<") &&
+            model_path(doc, item, req.source, req.selector)
+        if !safe_layer(doc, first, item, narrow, model) { return unsupported(inv) }
         // A changed field could reappear under a different name in another
         // layer. Refuse the entire request before any selection or text output.
         let .Ok(source) = try std.json.Value.parse(config.json(doc, item, false)) else { return unsupported(inv) }
@@ -357,7 +366,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
     }
     if req.validate { return validate_view(id, inv, mut doc, merged, layers, root) }
     if req.source == "resolved" {
-        let .Some(decoded) = resolved_root(mut doc, merged) else { return unsupported(inv) }
+        let .Some(decoded) = resolved_root(mut doc, merged, model) else { return unsupported(inv) }
         merged = decoded
     }
     view_output(id, inv, req, doc, merged, layers, parts)

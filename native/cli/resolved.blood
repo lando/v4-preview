@@ -20,11 +20,13 @@ priv fn order_record(mut doc: config.Document, index: u64, fields: Vec<str>) -> 
 
 // Only literal typed records with no lookup, expansion or event processing.
 // No plan, plugin policy or execution decision is produced here.
-fn resolved_root(mut doc: config.Document, merged: u64) -> Option<u64> {
+fn resolved_root(mut doc: config.Document, merged: u64, model: bool) -> Option<u64> {
     let report = config.Diagnostics {}
     let .Some(root) = config.inspect(mut doc, merged, mut report) else { return .None }
     if report.inconclusive || report.truncated || !report.issues.is_empty() { return .None }
-    if !order_record(mut doc, root, ["name", "services", "tooling"]) { return .None }
+    if model {
+        if !order_record(mut doc, root, ["name", "primary", "services"]) { return .None }
+    } else if !order_record(mut doc, root, ["name", "services", "tooling"]) { return .None }
     let .Some(name) = doc.get(root, "name") else { return .None }
     let app = doc.nodes[name].text
     if doc.nodes[name].kind != .String || !static_slug(app) || !std.text.is_ascii_alpha(app.byte(0)) || !view_atom(app) ||

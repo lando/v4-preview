@@ -220,3 +220,28 @@ The harness reads the guide AST including hidden steps and passes only
 fixed lint arguments to the binaries. Four negative scenarios cover 19
 invocations. The other two scenarios are excluded. Guide and synthetic
 checks are separate from the official acceptance matrix.
+
+## Inspecting authored model fields
+
+Use `app:config --source merged --path runtime --format=json` to inspect
+an old runtime declaration before schema validation. The reference removed
+this field, including numeric 4. A merged result says nothing about validity.
+The native inspection accepts only 3, 4 and the literal labels `v3`, `v4`,
+`legacy`, `invalid` and `wrong`. It refuses resolved runtime records.
+
+The same JSON path support covers a stock scalar `recipe` or an ID-only
+`recipe.id` record, a literal `primary` pointing to a declared service, and
+`services.NAME.type` for type-only services from the bundled registry.
+Recipe inspection neither expands the recipe nor accepts it as resolved.
+Resolved primary and type paths require conclusive schema decoding and
+the existing literal service subset (`node:22` and `postgres`).
+
+This extension requires an isolated canonical `.lando.yml` up to 16 KiB,
+128 parser nodes including the merge root and 16 services. Whole-layer
+privacy checks still apply. It grants no additional raw views, includes,
+expressions, environment inspection or template execution.
+
+Run `python3 native/test-model-views.py SOURCE REFERENCE_BINARY` after the
+root build. Use the bootstrapped pinned source above with Bun on PATH.
+Only `config-views/inspect-invalid` is counted here. The other ten scenarios,
+including the expression used by `compare-stages`, are outside this check.
