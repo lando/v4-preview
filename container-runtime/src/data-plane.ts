@@ -36,6 +36,7 @@ import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { guardExistingVolume } from "./publication-volume.ts";
 import { redactDetails } from "./redact.ts";
+import { prepareSeedMountParents } from "./seed-mount-parents.ts";
 import { onPublicationEngine, onPublicationStream } from "./snapshot-engine.ts";
 import {
   captureSnapshotImage,
@@ -43,13 +44,18 @@ import {
   removeSnapshotImage,
   restoreSnapshotImage,
 } from "./snapshot-images.ts";
+import {
+  type ArchiveTarget,
+  type StagedArchive,
+  allocateStagedArchive,
+  archiveMount,
+} from "./staged-archive.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
 import { makeAttachDecoder } from "./streams.ts";
 import { UstarHeaderError, encodeUstarHeader, padToBlock, TAR_BLOCK_SIZE as tarBlockSize } from "./tar.ts";
 import { extractFirstTarFile } from "./tar-file-stream.ts";
 import { ContainerTransportError } from "./transport-error.ts";
 import {
-  VOLUME_ARCHIVE_MOUNT,
   VOLUME_ARCHIVE_SWAP_HELD_EXIT,
   volumeArchiveDiscardStagingCommand,
   volumeArchiveDisposeCommand,
@@ -63,6 +69,7 @@ import {
 } from "./volume-archive.ts";
 import { VolumeArchiveCompleteness } from "./volume-archive-completeness.ts";
 import { VolumeArchiveGate } from "./volume-archive-gate.ts";
+import { VOLUME_SEED_REFUSED_EXIT } from "./volume-archive-publication.ts";
 import {
   type ArchiveFailureInput,
   type ArchivePhase,
@@ -109,7 +116,6 @@ import {
 import {
   AppId,
   type AppPlanBase,
-  PortablePath,
   type ProviderCapabilities,
   ProviderId,
   type ServiceName,
@@ -309,14 +315,6 @@ const ephemeralContainerName = (providerId: string): string =>
 const envList = (env: Readonly<Record<string, string>> | undefined): ReadonlyArray<string> | undefined =>
   env === undefined ? undefined : Object.entries(env).map(([key, value]) => `${key}=${value}`);
 
-const archiveMountTarget = PortablePath.make(VOLUME_ARCHIVE_MOUNT);
-/** The volume mounted read-write where every archive helper script `cd`s. */
-const archiveMount = (nativeName: string) => ({
-  type: "volume" as const,
-  store: nativeName,
-  target: archiveMountTarget,
-  readOnly: false,
-});
 const volumeError = (
   options: ProviderDataPlaneOptions,
   operation: string,
@@ -1372,6 +1370,7 @@ const archiveFailure = (
   message: string,
   input: ArchiveFailureInput = {},
 ) => {
+  const refusedSeed = input.seed && input.exitCode === VOLUME_SEED_REFUSED_EXIT;
   const stderr = input.stderr ?? "";
   const stderrTail =
     stderr.length === 0
@@ -1381,14 +1380,16 @@ const archiveFailure = (
     new VolumeOperationError({
       providerId: options.providerId,
       operation,
-      message,
-      remediation: phaseRemediation(phase, stderr, input),
+      message: refusedSeed ? "Lando could not prove the worktree seed volume was empty and unused." : message,
+      remediation: refusedSeed
+        ? "Keep the existing data and retry with a new, unused worktree volume."
+        : phaseRemediation(phase, stderr, input),
       ...(input.store === undefined ? {} : { store: input.store }),
       details: {
-        phase,
+        phase: refusedSeed ? "extract" : phase,
         ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
         ...(stderrTail === undefined ? {} : { stderrTail }),
-        ...(input.replaced === undefined ? {} : { replaced: input.replaced }),
+        ...(input.replaced === undefined || refusedSeed ? {} : { replaced: input.replaced }),
       },
       ...(input.cause === undefined ? {} : { cause: input.cause }),
     }),
@@ -1419,17 +1420,6 @@ const collectHelperOutcome = (
     ),
   );
 
-/** One staged replacement of a volume's contents, keyed by its staging id. */
-interface StagedArchive {
-  readonly operation: string;
-  readonly confirmEngine: Effect.Effect<void, ProviderError>;
-  readonly stagingId: string;
-  readonly mount: ReturnType<typeof archiveMount>;
-  readonly store: string;
-  /** Recorded after a verified zero exit, before helper cleanup. */
-  readonly markPublished: () => void;
-}
-
 const runArchiveHelper = (
   options: ProviderDataPlaneOptions,
   staged: StagedArchive,
@@ -1442,6 +1432,7 @@ const runArchiveHelper = (
   const failure = (input: ArchiveFailureInput, message = helperFailureMessage[helper.phase]) =>
     archiveFailure(options, staged.operation, helper.phase, message, {
       ...input,
+      seed: staged.seed,
       store: staged.store,
       replaced: helper.replaced,
     });
@@ -1475,7 +1466,11 @@ const extractStagedArchive = <E, R>(
   Effect.scoped(
     Effect.gen(function* () {
       const failure = (message: string, input: ArchiveFailureInput = {}) =>
-        archiveFailure(options, staged.operation, "extract", message, { store: staged.store, ...input });
+        archiveFailure(options, staged.operation, "extract", message, {
+          seed: staged.seed,
+          store: staged.store,
+          ...input,
+        });
       const gate = new VolumeArchiveGate(`volume:${staged.store}`);
       const invalid = (cause: unknown) =>
         failure("Lando refused the volume archive because it is not a safe tar of the volume.", { cause });
@@ -1521,7 +1516,7 @@ const extractStagedArchive = <E, R>(
         options,
         {
           image: dataHelperImage.ref,
-          command: volumeArchiveExtractCommand(staged.stagingId, use),
+          command: volumeArchiveExtractCommand(staged.stagingId, { ...use, seed: staged.seed }),
           mounts: [staged.mount],
           remove: true,
           stdinStream: stdin,
@@ -1587,7 +1582,7 @@ const fillStaging = Effect.fnUntraced(function* <E, R>(
   const use = yield* observeVolumeUse(options, operation, store);
   const { exitCode, stderr } = yield* collectHelperOutcome(options, {
     image: dataHelperImage.ref,
-    command: volumeArchiveStageCommand(stagingId, use),
+    command: volumeArchiveStageCommand(stagingId, { ...use, seed: staged.seed }),
     mounts: [mount],
     remove: true,
   });
@@ -1596,6 +1591,7 @@ const fillStaging = Effect.fnUntraced(function* <E, R>(
   if (exitCode !== 0)
     return yield* Effect.fail(
       archiveFailure(options, operation, "extract", helperFailureMessage.extract, {
+        seed: staged.seed,
         exitCode,
         stderr,
         store,
@@ -1623,7 +1619,7 @@ const commitStagedArchive = (
   return Effect.uninterruptible(
     runArchiveHelper(options, staged, {
       phase: "publish",
-      command: volumeArchivePublishCommand(staged.stagingId),
+      command: volumeArchivePublishCommand(staged.stagingId, staged.seed),
       replaced,
     }),
   ).pipe(
@@ -1644,38 +1640,20 @@ const commitStagedArchive = (
  */
 const withStagedArchive = <A, E, R>(
   options: ProviderDataPlaneOptions,
-  target: Omit<StagedArchive, "stagingId" | "markPublished"> & {
-    readonly onCommit: (() => void) | undefined;
-  },
+  target: ArchiveTarget,
   use: (staged: StagedArchive) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      let published = false;
-      return {
-        staged: {
-          ...target,
-          stagingId: randomUUID(),
-          markPublished: () => {
-            published = true;
-            target.onCommit?.();
-          },
-        } satisfies StagedArchive,
-        isPublished: () => published,
-      };
-    }),
-    ({ staged }) => use(staged),
-    ({ staged, isPublished }) =>
-      isPublished()
-        ? Effect.void
-        : runArchiveHelper(options, staged, {
-            phase: "extract",
-            command: volumeArchiveDiscardStagingCommand(staged.stagingId),
-          }).pipe(
-            Effect.timeoutOption(Duration.seconds(10)),
-            Effect.catchCause(() => Effect.void),
-            Effect.asVoid,
-          ),
+  Effect.acquireUseRelease(allocateStagedArchive(target), use, (staged) =>
+    staged.isPublished()
+      ? Effect.void
+      : runArchiveHelper(options, staged, {
+          phase: "extract",
+          command: volumeArchiveDiscardStagingCommand(staged.stagingId, staged.seed),
+        }).pipe(
+          Effect.timeoutOption(Duration.seconds(10)),
+          Effect.catchCause(() => Effect.void),
+          Effect.asVoid,
+        ),
   );
 
 export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
@@ -1699,11 +1677,10 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       remediation:
         "Use a provider with native snapshot support and a native snapshot reference, or use DataMover host archives.",
     });
-  const observation = {
-    ...options,
-    ...volumeWitnessRunners((spec, source) =>
+  const bunHelper =
+    (operation: string) => (spec: Omit<EphemeralRunSpec, "image">, source?: WitnessMountSource) =>
       confirmHelperEngine.pipe(
-        Effect.andThen(() => ensureHelperImage(options, "witness.image", volumeWitnessImage)),
+        Effect.andThen(() => ensureHelperImage(options, operation, volumeWitnessImage)),
         Effect.andThen(confirmHelperEngine),
         Effect.andThen(() => {
           const run = Effect.scoped(runBytes(options, { ...spec, image: volumeWitnessImage.ref }, source));
@@ -1726,9 +1703,13 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           stdout: textDecoder.decode(result.stdout),
           stderr: result.stderr,
         })),
-      ),
-    ),
+      );
+  const observation = {
+    ...options,
+    ...volumeWitnessRunners(bunHelper("witness.image")),
   };
+  const prepareParents = (staged: StagedArchive) =>
+    prepareSeedMountParents(options.providerId, staged, bunHelper(staged.operation));
   const observeExpectedIdentity = (input: {
     readonly ref: VolumeRef;
     readonly expectedGeneration: string;
@@ -1967,6 +1948,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 yield* spec.fill === undefined
                   ? extractStagedArchive(options, staged, spec.archive)
                   : fillStaging(options, staged, spec.fill);
+                yield* prepareParents(staged);
                 yield* spec.beforeCommit;
                 yield* commitStagedArchive(options, staged);
               }),
@@ -2027,7 +2009,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           yield* staged.confirmEngine;
           const extraction = yield* collectHelperOutcome(options, {
             image: snapshotImage,
-            command: volumeSnapshotExtractCommand(staged.stagingId, use),
+            command: volumeSnapshotExtractCommand(staged.stagingId, { ...use, seed: staged.seed }),
             mounts: [mount],
             remove: true,
           });
@@ -2040,10 +2022,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
                 "restoreVolume",
                 "extract",
                 "Lando's snapshot helper could not stage the snapshot, so the volume's data is unchanged.",
-                { exitCode: extraction.exitCode, stderr: extraction.stderr, store },
+                { seed: staged.seed, exitCode: extraction.exitCode, stderr: extraction.stderr, store },
               ),
             );
           }
+          yield* prepareParents(staged);
           yield* verifyRestoreTarget(spec);
           if (callOptions?.beforeCommit !== undefined) {
             journaled = true;

@@ -72,6 +72,7 @@
     "./capabilities": "./src/capabilities.ts",
     "./applied-global-service": "./src/applied-global-service.ts",
     "./applied-state": "./src/applied-state.ts",
+    "./seed-volume-preparation": "./src/seed-volume-preparation.ts",
     "./applied-plan-cache": "./src/applied-plan-cache.ts",
     "./volume-classes": "./src/volume-classes.ts",
     "./dependency-gates": "./src/dependency-gates.ts",
