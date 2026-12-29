@@ -1,0 +1,5 @@
+Package {
+    name: "doctorread"
+    caps: []
+    deps: [Dep { name: "selection" }, Dep { name: "identity" }, Dep { name: "provider" }]
+}

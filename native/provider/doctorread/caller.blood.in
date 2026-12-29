@@ -1,0 +1,78 @@
+namespace doctorreadoracle
+
+fn input(id: str) -> selection.Doctor {
+    selection.Doctor {
+        flag: .Value(id.clone()), landofile: .Absent, config: .Absent,
+        invocation: .Absent, environment: .Disabled, overrideEnv: .None
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 { return 2 }
+    let scenario = args[0]
+    let valid = match scenario {
+        "read" | "ready" | "failed" | "cancel" | "missing" | "idle" | "deadline" |
+        "full-deadline-completion" | "unknown" | "mismatch" | "load-failed" |
+        "backend-mismatch" | "missing-engine" => true,
+        _ => false,
+    }
+    if !valid { return 2 }
+    let path = args[1]
+    // This test binary accepts a closed synthetic path, never an ambient endpoint.
+    if path.len() != 70 || !path.starts_with("/tmp/PRIVATE-doctorread-") ||
+        path[40..48] != "/PRIVATE" || path.byte(48) != 45 ||
+        !path.ends_with(".sock") { return 2 }
+    for token in [path[24..40].clone(), path[49..65].clone()] {
+        for byte in token.chars() {
+            if !(byte >= 48 && byte <= 57 || byte >= 97 && byte <= 102) { return 2 }
+        }
+    }
+    let engine = provider.Engine {
+        backend: if scenario == "backend-mismatch" { .Podman } else { .Docker }, socket: path.clone(), cancel_fd: if scenario == "cancel" { 0 } else { -1 }
+    }
+    let id = if scenario == "idle" { "lando" } else if scenario == "missing" { "absent" } else { "docker" }
+    let registry: doctorread.Registry = match scenario {
+        "missing" => .Absent("absent"),
+        "unknown" => .Unknown("docker"),
+        "mismatch" => .Selected("lando"),
+        "load-failed" => .LoadFailed("docker"),
+        _ => .Selected(id.clone()),
+    }
+    let result = if scenario == "idle" {
+        try doctorread.project(input(id), registry, .Linux, .ManagedIdle)
+    } else if scenario == "deadline" || scenario == "full-deadline-completion" {
+        try doctorread.project(input(id), registry, .Linux, .SectionTimeout)
+    } else {
+        let supplied: Option<provider.Engine> = if scenario == "missing" || scenario == "missing-engine" { .None } else { .Some(engine) }
+        provide { provider.Transport } {
+            try doctorread.read(input(id), registry, .Linux, supplied)
+        }
+    }
+    match result {
+        .Ok(report) => {
+            let json = if scenario == "full-deadline-completion" {
+                let summary = report.findingSummary
+                summary.checks += 1
+                summary.failed += 1
+                summary.selfFailed += 1
+                std.json.encode(doctorread.complete(summary))
+            } else { std.json.encode(report) }
+            std.sys.Stdio.write_out_no_sigpipe(json) ?? return 1
+            0
+        },
+        .Err(error) => {
+            let refusal = match error {
+                .RegistryUnknown => "RegistryUnknown",
+                .RegistryLoadFailed => "RegistryLoadFailed",
+                .RegistryMismatch => "RegistryMismatch",
+                .EngineMismatch => "EngineMismatch",
+                .EngineRequired => "EngineRequired",
+                .Cancelled => "Cancelled",
+                _ => "OtherRefusal",
+            }
+            std.sys.Stdio.eprintln(std.json.encode(refusal))
+            3
+        },
+    }
+}

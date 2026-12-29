@@ -1,0 +1,261 @@
+namespace doctorread
+
+@derive(Copy)
+pub enum Platform { Linux, Darwin, Windows, Wsl }
+
+pub enum Registry {
+    Unknown(str)
+    LoadFailed(str)
+    Absent(str)
+    Selected(str)
+}
+
+pub enum Observation {
+    NotRequested
+    DockerInfo(std.json.Value)
+    ReadFailure(provider.Failure)
+    SectionTimeout
+    ManagedIdle
+}
+
+@derive(Copy)
+pub enum Refusal {
+    SelectionUnknown(selection.Source)
+    RegistryUnknown
+    RegistryLoadFailed
+    RegistryMismatch
+    UnsupportedProvider
+    EngineRequired
+    EngineMismatch
+    UnexpectedObservation
+    Cancelled
+    CancellationChannel
+    InvalidRequest
+}
+
+@derive(Copy, std.Json)
+pub enum ReadFailure {
+    SocketMissing, SocketAccessDenied, ConnectionRefused, Unavailable, Http(u64), TooLarge,
+    Timeout, IncompatibleApi, InvalidLength, InvalidInfo
+}
+
+@derive(std.Json)
+pub struct Context {
+    pub platform: str
+    @std.Json(omit_empty) pub runtimeStatus: Option<str> = .None
+    @std.Json(omit_empty) pub statusProbe: Option<str> = .None
+    @std.Json(omit_empty) pub message: Option<str> = .None
+    @std.Json(omit_empty) pub failure: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Solution {
+    pub kind: str = "manual"
+    pub description: str
+    @std.Json(omit_empty) pub command: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Check {
+    pub id: str = "provider/selected-provider"
+    pub section: str = "provider"
+    pub name: str = "selected-provider"
+    pub status: str
+    pub severity: str
+    pub context: Context
+    pub solutions: Vec<Solution>
+}
+
+@derive(Copy, std.Json)
+pub struct Summary { pub checks: u64, pub passed: u64, pub warned: u64, pub failed: u64, pub selfFailed: u64 }
+
+@derive(Copy, std.Json)
+pub struct Completion { pub ok: bool, pub exitCode: u8 }
+
+pub fn complete(summary: Summary) -> Completion {
+    Completion { ok: summary.selfFailed == 0, exitCode: if summary.failed > 0 { 1 } else { 0 } }
+}
+
+@derive(std.Json)
+pub struct Runtime {
+    pub running: bool
+    @std.Json(omit_empty) pub message: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Identity { pub source: identity.Source, pub fingerprint: str }
+
+@derive(std.Json)
+pub struct Report {
+    pub check: Check
+    pub findingSummary: Summary
+    pub findingCompletion: Completion
+    pub requiresTimeoutSelfCheck: bool = false
+    pub selectionSource: str = ""
+    pub runtimeState: str
+    pub statusKnown: bool
+    @std.Json(omit_empty) pub runtime: Option<Runtime>
+    @std.Json(omit_empty) pub runtimeMessage: Option<str>
+    @std.Json(omit_empty) pub readFailure: Option<ReadFailure>
+    @std.Json(omit_empty) pub identity: Option<Identity>
+}
+
+fn platform_name(platform: Platform) -> str {
+    match platform { .Linux => "linux", .Darwin => "darwin", .Windows => "win32", .Wsl => "wsl" }
+}
+
+@derive(Copy)
+enum Setup { Managed, Docker, Podman }
+
+fn setup(kind: Setup) -> Solution {
+    if !(kind is .Managed) {
+        let command = if kind is .Docker { "lando setup --provider=docker" } else { "lando setup --provider=podman" }
+        return Solution {
+            description: "Selected runtime provider is not running. Run `$command` to prepare that runtime, then retry.",
+            command: .Some(command)
+        }
+    }
+    Solution {
+        description: "Selected runtime provider is not running. Run `lando setup` to provision the managed runtime, then retry.",
+        command: .Some("lando setup")
+    }
+}
+
+fn report(state: str, move context: Context, move solutions: Vec<Solution>,
+    move runtime: Option<Runtime>, move message: Option<str>, read_failure: Option<ReadFailure>,
+    move evidence: Option<Identity>) -> Report {
+    let known = state == "running" || state == "idle"
+    let summary = Summary {
+        checks: 1, passed: if known { 1 } else { 0 }, warned: 0, failed: if known { 0 } else { 1 }, selfFailed: 0
+    }
+    Report {
+        check: Check { status: if known { "pass" } else { "fail" }, severity: if known { "info" } else { "error" },
+            context: move context, solutions: move solutions },
+        findingSummary: summary, findingCompletion: complete(summary), runtimeState: state.clone(), statusKnown: known,
+        runtime: move runtime, runtimeMessage: move message, readFailure: read_failure, identity: move evidence
+    }
+}
+
+fn absent(platform: Platform, kind: Setup) -> Report {
+    report("missing", Context { platform: platform_name(platform), runtimeStatus: .Some("unavailable"),
+        message: .Some("Selected runtime provider is not installed."), failure: .Some("NoProviderInstalledError") },
+        [Solution { description: "Run `lando setup` to install a runtime provider." }, setup(kind)],
+        .None, .None, .None, .None)
+}
+
+fn idle(platform: Platform) -> Report {
+    report("idle", Context { platform: platform_name(platform) }, [], .Some(Runtime { running: false }),
+        .Some("idle (starts on demand)"), .None, .None)
+}
+
+fn deadline(platform: Platform) -> Report {
+    let result = report("unknown", Context { platform: platform_name(platform), statusProbe: .Some("timeout") },
+        [setup(.Docker)], .Some(Runtime { running: false }), .Some("unreachable (status probe timed out)"), .None, .None)
+    result.requiresTimeoutSelfCheck = true
+    result
+}
+
+fn failed(platform: Platform, failure: provider.Failure) -> Report fails { Refusal } {
+    let reason: ReadFailure = match failure {
+        .Cancelled => fail .Cancelled,
+        .CancelError => fail .CancellationChannel,
+        .InvalidRequest => fail .InvalidRequest,
+        .SocketMissing => .SocketMissing,
+        .SocketAccessDenied => .SocketAccessDenied,
+        .ConnectionRefused => .ConnectionRefused,
+        .Unavailable => .Unavailable,
+        .Http(code) => .Http(code),
+        .TooLarge => .TooLarge,
+        .Timeout => .Timeout,
+        .IncompatibleApi => .IncompatibleApi,
+        .InvalidLength => .InvalidLength,
+        .InvalidJson | .InvalidInfo => .InvalidInfo,
+        _ => fail .UnexpectedObservation,
+    }
+    let tag = match reason {
+        .InvalidInfo => "ProviderCapabilityError",
+        .InvalidLength | .TooLarge => "ProviderInternalError",
+        _ => "ProviderUnavailableError",
+    }
+    let message = match reason {
+        .SocketMissing => "Engine socket path was not found.",
+        .SocketAccessDenied => "Access to the engine socket was denied.",
+        .ConnectionRefused => "Engine socket connection was refused.",
+        .Unavailable => "Engine request failed.",
+        .Http(code) => "Docker info failed with HTTP $code.",
+        .TooLarge => "Engine response exceeded 4 MiB.",
+        .Timeout => "Engine request timed out.",
+        .IncompatibleApi => "Cannot negotiate a Docker Engine API version. Lando supports 1.43-1.44.",
+        .InvalidLength => "Engine transport reported an invalid response length.",
+        .InvalidInfo => "Docker API returned malformed info JSON.",
+    }
+    let remediation = match reason {
+        .SocketAccessDenied => "Check whether this account has access to the engine socket.",
+        .IncompatibleApi => "Select a Docker engine supporting API 1.43 or 1.44.",
+        .InvalidLength => "Check the provider transport implementation.",
+        _ => "Check the engine and its Unix socket.",
+    }
+    report("unknown", Context { platform: platform_name(platform), statusProbe: .Some("failure"),
+        message: .Some(message.clone()), failure: .Some(tag) },
+        [Solution { description: remediation }],
+        .Some(Runtime { running: false, message: .Some(message.clone()) }), .Some(message), .Some(reason), .None)
+}
+
+fn source_keys_unique(keys: buf<str>) -> bool {
+    if keys.len() > 4096 { return false }
+    for name in ["BuildahVersion", "ID", "Name", "DockerRootDir"] {
+        let seen = false
+        for i in 0..keys.len() {
+            if std.buf.get(keys, i) == name {
+                if seen { return false }
+                seen = true
+            }
+        }
+    }
+    true
+}
+
+fn identity_from(data: std.json.Value) -> Option<Identity> {
+    if data is .Object { keys } {
+        if source_keys_unique(keys) && identity.observe(.DockerInfo, data) is .Some(item) {
+            return .Some(Identity { source: identity.source(item), fingerprint: identity.fingerprint(item) })
+        }
+    }
+    .None
+}
+
+fn ready(platform: Platform, data: std.json.Value) -> Report fails { Refusal } {
+    if !(data is .Object { keys, values } && keys.len() == values.len()) { return failed(platform, .InvalidInfo)? }
+    report("running", Context { platform: platform_name(platform) }, [],
+        .Some(Runtime { running: true, message: .Some("ready") }), .Some("ready"), .None, identity_from(data))
+}
+
+test "nonobject JSON is an invalid info observation and object success may omit identity" {
+    let malformed = ready(.Linux, std.json.decode<std.json.Value>("17")?)?
+    assert malformed.readFailure is .Some(.InvalidInfo)
+    assert !malformed.statusKnown
+    let data = ready(.Darwin, std.json.decode<std.json.Value>("{}")?)?
+    assert data.runtimeState == "running" && data.statusKnown
+    assert data.identity is .None
+}
+
+test "completion distinguishes failing findings from a separately counted self failure" {
+    let finding = complete(Summary { checks: 1, passed: 0, warned: 0, failed: 1, selfFailed: 0 })
+    assert finding.ok && finding.exitCode == 1
+    let self_failure = complete(Summary { checks: 2, passed: 0, warned: 0, failed: 2, selfFailed: 1 })
+    assert !self_failure.ok && self_failure.exitCode == 1
+}
+
+test "decoded duplicate identity fields never establish identity" {
+    let decoded = std.json.decode<std.json.Value>(r#"{"ID":"first","ID":"second"}"#)?
+    let result = ready(.Linux, decoded)?
+    assert result.statusKnown && result.identity is .None
+}
+
+test "identity reads the same successful report body without surfacing raw fields" {
+    let data = std.json.decode<std.json.Value>(r#"{"ID":"raw-secret","Name":"untrusted-host","DockerRootDir":"/private/engine"}"#)?
+    let result = ready(.Linux, data)?
+    let output = std.json.encode(result)
+    assert result.identity is .Some(_)
+    assert !output.contains("raw-secret") && !output.contains("untrusted-host") && !output.contains("/private/engine")
+}

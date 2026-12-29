@@ -1,0 +1,125 @@
+namespace doctorread
+
+@derive(Copy)
+enum Target { Absent(Setup), Docker, Lando }
+
+@derive(Copy)
+struct Selection { target: Target, source: selection.Source }
+
+fn target(input: selection.Doctor, registry: Registry) -> Selection fails { Refusal } {
+    let selected = match try selection.resolve(input) {
+        .Ok(record) => record,
+        .Err(source) => fail .SelectionUnknown(source),
+    }
+    let bound = match registry {
+        .Unknown(id) | .LoadFailed(id) | .Absent(id) | .Selected(id) => id.clone(),
+    }
+    if bound != selected.providerId { fail .RegistryMismatch }
+    let target: Target = match registry {
+        .Unknown(_) => fail .RegistryUnknown,
+        .LoadFailed(_) => fail .RegistryLoadFailed,
+        .Absent(_) => .Absent(if bound == "docker" { .Docker } else if bound == "podman" { .Podman } else { .Managed }),
+        .Selected(_) => {
+            if bound == "docker" { .Docker }
+            else if bound == "lando" { .Lando }
+            else { fail .UnsupportedProvider }
+        },
+    }
+    Selection { target, source: selected.source }
+}
+
+fn project_target(target: Target, platform: Platform, observation: Observation) -> Report fails { Refusal } {
+    match target {
+        .Absent(kind) => {
+            if !(observation is .NotRequested) { fail .UnexpectedObservation }
+            absent(platform, kind)
+        },
+        .Lando => {
+            if !(observation is .ManagedIdle) { fail .UnexpectedObservation }
+            idle(platform)
+        },
+        .Docker => match observation {
+            .DockerInfo(data) => ready(platform, data)?,
+            .ReadFailure(failure) => failed(platform, failure)?,
+            .SectionTimeout => deadline(platform),
+            _ => fail .UnexpectedObservation,
+        },
+    }
+}
+
+fn with_source(move result: Report, source: selection.Source) -> Report {
+    result.selectionSource = selection.name(source)
+    move result
+}
+
+pub fn project(input: selection.Doctor, registry: Registry, platform: Platform,
+    observation: Observation) -> Report fails { Refusal } {
+    let selected = target(input, registry)?
+    with_source(project_target(selected.target, platform, observation)?, selected.source)
+}
+
+fn read_target(target: Target, platform: Platform,
+    engine: Option<provider.Engine>) -> Report needs { provider.Transport } fails { Refusal } {
+    if target is .Lando { fail .UnsupportedProvider }
+    if !(target is .Docker) {
+        if engine.is_some() { fail .EngineMismatch }
+        return project_target(target, platform, .NotRequested)?
+    }
+    if engine is .Some(bound) {
+        if bound.backend != .Docker { fail .EngineMismatch }
+        return match try provider.info(bound) {
+            .Ok(data) => ready(platform, data)?,
+            .Err(failure) => failed(platform, failure)?,
+        }
+    }
+    fail .EngineRequired
+}
+
+pub fn read(input: selection.Doctor, registry: Registry, platform: Platform,
+    engine: Option<provider.Engine>) -> Report needs { provider.Transport } fails { Refusal } {
+    let selected = target(input, registry)?
+    with_source(read_target(selected.target, platform, engine)?, selected.source)
+}
+
+test "registry evidence is scoped, failures cannot prove absence, and absence requires no observation" {
+    let input = selection.Doctor { flag: .Value("docker"), landofile: .Absent,
+        config: .Absent, invocation: .Absent, environment: .Invocation }
+    assert (try project(input, .Unknown("docker"), .Linux, .NotRequested)) is .Err(.RegistryUnknown)
+    assert (try project(input, .LoadFailed("docker"), .Linux, .NotRequested)) is .Err(.RegistryLoadFailed)
+    assert (try project(input, .Absent("other"), .Linux, .NotRequested)) is .Err(.RegistryMismatch)
+    assert (try project(input, .Absent("docker"), .Linux, .ManagedIdle)) is .Err(.UnexpectedObservation)
+    let missing = project(input, .Absent("docker"), .Linux, .NotRequested)?
+    assert missing.runtimeState == "missing" && !missing.statusKnown
+    assert missing.runtime is .None
+    assert missing.findingCompletion.ok && missing.findingCompletion.exitCode == 1
+}
+
+test "losing selection inputs must be known" {
+    let input = selection.Doctor { flag: .Value("docker"), landofile: .Absent,
+        config: .Unknown, invocation: .Absent, environment: .Invocation }
+    assert (try project(input, .Absent("docker"), .Linux, .NotRequested)) is .Err(.SelectionUnknown(.Config))
+}
+
+test "a read timeout differs from the section deadline and cancellation produces no report" {
+    let input = selection.Doctor { flag: .Value("docker"), landofile: .Absent,
+        config: .Absent, invocation: .Absent, environment: .Invocation }
+    let transport_timeout = project(input, .Selected("docker"), .Linux, .ReadFailure(.Timeout))?
+    let section_timeout = project(input, .Selected("docker"), .Linux, .SectionTimeout)?
+    assert transport_timeout.readFailure is .Some(.Timeout)
+    assert transport_timeout.check.context.statusProbe == .Some("failure")
+    assert section_timeout.readFailure is .None
+    assert !transport_timeout.requiresTimeoutSelfCheck && section_timeout.requiresTimeoutSelfCheck
+    assert section_timeout.check.context.statusProbe == .Some("timeout")
+    assert (try project(input, .Selected("docker"), .Linux, .ReadFailure(.Cancelled))) is .Err(.Cancelled)
+    assert (try project(input, .Selected("docker"), .Linux, .ReadFailure(.CancelError))) is .Err(.CancellationChannel)
+    assert (try project(input, .Selected("docker"), .Linux, .ReadFailure(.InvalidRequest))) is .Err(.InvalidRequest)
+}
+
+test "only explicit managed observations may report idle" {
+    let input = selection.Doctor { flag: .Absent, landofile: .Absent,
+        config: .Absent, invocation: .Absent, environment: .Invocation }
+    let observed = project(input, .Selected("lando"), .Wsl, .ManagedIdle)?
+    assert observed.runtimeState == "idle" && observed.statusKnown
+    assert observed.check.context.platform == "wsl"
+    assert (try project(input, .Selected("lando"), .Linux, .ReadFailure(.Timeout))) is .Err(.UnexpectedObservation)
+}
