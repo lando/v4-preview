@@ -16,8 +16,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * - 1Password: the guide inspects config without accessing the store.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
- * - `plugins/sql/src/checkpoint-sqlite*.ts`: the SQLite checkpoint case rejects
- *   overlapping stores before it locks, captures, or restores a file.
+ * - `plugins/sql/src/checkpoint-sqlite-fresh-lock.ts`: the guide restores an existing
+ *   file on a volume, not a missing file on a direct app bind.
  * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
  *   managed Linux runtime, which no doctor scenario selects.
  * - `engine/src/host/root-privacy-repair.ts`: setup re-invokes the CLI to apply the repair,
@@ -66,6 +66,10 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/checkpoint-stores.ts",
       "plugins/sql/src/checkpoint-recovery-observation.ts",
       "plugins/sql/src/checkpoint-server.ts",
+      "plugins/sql/src/checkpoint-sqlite-context.ts",
+      "plugins/sql/src/checkpoint-sqlite-locks.ts",
+      "plugins/sql/src/checkpoint-sqlite-payload.ts",
+      "plugins/sql/src/checkpoint-sqlite.ts",
       "plugins/sql/src/checkpoint-target.ts",
       "plugins/sql/src/checkpoint-version.ts",
       "plugins/sql/src/snapshot-participant.ts",
