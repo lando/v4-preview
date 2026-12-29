@@ -415,6 +415,10 @@ If another service fails after Lando creates the database volume, fix that error
 lando db:seed ../shared/baseline.sql.gz
 ```
 
+To [seed a new Git worktree](./git-worktrees.mdx#seed-the-worktrees-database), run `lando worktree:create <name> --seed-data` in the checkout whose data you want. As with `db:seed --from-path`, each source database must be running and the database families must match. Neither command can copy directly from SQL Server, so use `--from-checkpoint` to create a worktree with SQL Server data.
+
+If `worktree:create` stops partway, run `lando worktree:list` in the source checkout and [check `Provisioning`](./git-worktrees.mdx#retry-an-interrupted-create) instead of running `db:seed` yourself. If it shows `writing`, the copy may be incomplete. Lando blocks its database clients even if the database is running. Preserve anything you need and use a new worktree.
+
 Snapshots survive `lando destroy` and `lando destroy --volumes`. **`lando destroy --purge` deletes this folder's data volumes, catalogued snapshots, and [app checkpoints](./app-checkpoints.mdx)**, including native data through each snapshot's recording provider. Purge may start a stopped runtime to remove those snapshots. It works even when only ownership inventory remains after an earlier destroy. Snapshots from another folder or Git worktree stay put, even when the apps share a name.
 
 If Lando is killed while it copies a database, the partial copy stays in the snapshot store but never appears in `db:snapshots`. The next snapshot of that database removes it, except that a SQLite copy stays until you purge. **`lando destroy --purge` also deletes every copy in this folder's snapshot store that has no catalog entry**, including a SQLite recovery file that an earlier error told you to keep.
