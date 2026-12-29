@@ -39,3 +39,10 @@ pub fn fixture_help(args: Vec<str>, wire: str) -> str fails { DiscoveryError } {
     let spec = verified_spec(id, wire)?
     project_help(spec, reference_version(), json)?
 }
+
+// Staged fixtures only. Bind the exact ordered sources, including raw registry
+// and manifest bytes, to the same reviewed pins before decoding any metadata.
+pub fn observed_help(args: Vec<str>, sources: Vec<InstalledSource>) -> str fails { DiscoveryError } {
+    validate_sources(sources)?
+    fixture_help(args, std.json.encode(Observations { sources: sources.clone() }))?
+}

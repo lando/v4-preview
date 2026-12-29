@@ -82,14 +82,18 @@ def synthetic(roots, scope, rich):
         id=row["id"], plugin=row["pluginName"], summary=summary, scope=scope, flags=flags, args=args)
 
 
-def build(root, rows):
+def build(root, rows, *, playback=None):
     sdk, probe = root / "sdk", root / "probe"
     sdk.mkdir()
     probe.mkdir()
     for path in SDK.glob("*.blood"):
         shutil.copy(path, sdk)
     shutil.copy(HERE / "descriptor.blood.in", sdk / "descriptor.blood")
-    shutil.copy(HERE / "main.blood.in", probe / "main.blood")
+    if playback is None:
+        shutil.copy(HERE / "main.blood.in", probe / "main.blood")
+    else:
+        shutil.copy(HERE / "playback.blood.in", probe / "main.blood")
+        (probe / "cases.blood").write_text(playback)
     commands = json.loads((SDK.parent / "catalog.json").read_text())["commands"]
     occupied = sorted({name for command in commands for name in command} | {"help"})
     code = ["namespace sdk", f"priv fn reference_version() -> str {{ {literal(VERSION)} }}",
@@ -239,6 +243,7 @@ def main():
         root = Path(tmp)
         env, app, roots = _fixture(tmp)
         renderer = compile_renderer(root, opts.source, opts.bun, env)
+        subprocess.run([sys.executable, "-B", HERE / "playback.py", renderer], check=True)
         rows = bundled(opts.source)
         cases = [synthetic(roots, scope, rich) for scope in SCOPES for rich in (False, True)]
         incompatible = list(conflicts(*cases[0][:2]))

@@ -69,3 +69,30 @@ The standard installed-help suite imports its synthetic entry module in the
 reference. It is excluded here. For a production gate the nine installed
 cases remain unsupported until an independently approved host and descriptor
 validation contract exists.
+
+## Typed observation playback
+
+The comparison driver also builds a separate argv-only playback probe.
+Python reads three disposable, stationary registry layers and the known
+`@example-fx/package.json` file at test setup. It never follows registry paths.
+The test embeds those samples at compile time. The probe takes a sample name
+and help arguments, with no filesystem access or stdin reader. There is no
+entry module. For an already compiled local renderer from the same source,
+run `python3 -B installed/help/playback.py /path/to/oracle` from native/sdk.
+
+The fixture seam is `sdk.observed_help(args, sources: Vec<sdk.InstalledSource>)`.
+It bounds the three layers and uses Blood 0.0.26 JSON encoding in declaration
+order to reuse the reviewed observation check. The pins come from fixture
+construction before capture. They include the absolute synthetic roots,
+ordered layers and raw registry and manifest bytes. The empty field schema,
+owner, version and manifest SHA-256 are constants independent of capture.
+The 16 refusals include five matching observation pins with deliberately
+inconsistent descriptors. Six text responses match the compiled renderer
+exactly. Three JSON projections preserve the status distinction above.
+
+A discovery fixture owner could pass the original typed sources after
+checking the stationary root and current app. A command list alone omits
+the raw observations needed for binding. Different source ordering, empty
+layer representation or registry bytes require explicit fixture review.
+This test does not exercise the native disk reader, concurrent changes,
+production routing or a loaded plugin.
