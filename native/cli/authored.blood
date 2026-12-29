@@ -40,12 +40,6 @@ priv fn view_request(id: str, args: Vec<str>) -> Option<ViewRequest> {
     .Some(req)
 }
 
-priv fn decimal_key(text: str) -> bool {
-    if text.is_empty() || text.len() > 1 && text.starts_with("0") { return false }
-    for i in 0..text.len() { if text.byte(i) < 48 || text.byte(i) > 57 { return false } }
-    true
-}
-
 // Bracketed strings are JSON strings, so dots inside them remain literal.
 priv fn selector_parts(text: str) -> Option<Vec<str>> {
     if text.len() > 512 { return .None }
@@ -64,12 +58,13 @@ priv fn selector_parts(text: str) -> Option<Vec<str>> {
                 if i >= text.len() { return .None }
                 i += 1
                 let .Ok(key) = try std.json.decode<str>(text[start..i].clone()) else { return .None }
-                if !view_atom(key) { return .None }
+                if !selector_key(key) { return .None }
                 parts.push(key)
             } else {
                 while i < text.len() && text.byte(i) != 93 { i += 1 }
                 let index = text[start..i].clone()
-                if !decimal_key(index) { return .None }
+                if index.is_empty() || index.len() > 16 { return .None }
+                for c in index.chars() { if c < 48 || c > 57 { return .None } }
                 parts.push(index)
             }
             if i >= text.len() || text.byte(i) != 93 { return .None }
@@ -90,22 +85,23 @@ priv fn selector_parts(text: str) -> Option<Vec<str>> {
     .Some(parts)
 }
 
-priv fn select_node(doc: config.Document, root: u64, parts: Vec<str>) -> Option<u64> {
-    let id = root
-    for key in parts {
-        let node = doc.nodes[id]
-        if node.kind == .Array {
-            if !decimal_key(key) { return .None }
-            let parsed: Option<u64> = try std.num.parse_u64(key)
-            let .Some(index) = parsed else { return .None }
-            if index >= node.children.len() { return .None }
-            id = node.children[index]
-        } else {
-            let .Some(next) = doc.get(id, key) else { return .None }
-            id = next
-        }
+// A quoted map key may contain punctuation or Unicode. Keep the sensitive
+// field policy on the decoded key, including escaped JSON spellings.
+priv fn selector_key(key: str) -> bool {
+    if key.len() > 96 || ui.secret_field(key) { return false }
+    if key.is_empty() { return true }
+    // Single non-ASCII labels are safe only outside control/format ranges.
+    let single = 0u64
+    for c in key.chars() {
+        if c >= 192 && c <= 687 || c >= 127744 && c <= 129791 { single += 1 }
+        else { return view_atom(key.replace("\"", "")) }
     }
-    .Some(id)
+    single == 1
+}
+
+priv fn selected(doc: config.Document, root: u64, path: str) -> config.Selection {
+    if path.is_empty() { return .Found(root) }
+    config.select_authored(doc, root, path)
 }
 
 fn static_slug(name: str) -> bool {
@@ -144,14 +140,41 @@ fn view_path(path: str) -> bool {
     true
 }
 
-priv fn safe_layer(doc: config.Document, first: u64, root: u64) -> bool {
+// Only non-service projections of a single canonical document can
+// tolerate unrelated service environments. Never expose their values.
+priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool) -> bool {
+    let hidden = Set.new<u64>()
+    if narrow {
+        if doc.get(root, "name") is .Some(app) && lint_app_name(doc.nodes[app].text) { hidden.insert(app) }
+        if doc.get(root, "services") is .Some(group) {
+            for service in doc.nodes[group].children {
+                if doc.get(service, "environment") is .Some(env) {
+                    let map = doc.nodes[env]
+                    if map.kind != .Object { return false }
+                    hidden.insert(env)
+                    for i in 0..map.keys.len() {
+                        let key = map.keys[i]
+                        if key != "APP_ENV" && (key.len() != 1 || !std.text.is_ascii_digit(key.byte(0))) { return false }
+                        let value = doc.nodes[map.children[i]]
+                        if value.kind != .String || !static_slug(value.text) { return false }
+                        hidden.insert(map.children[i])
+                    }
+                }
+            }
+        }
+    }
     for key in doc.nodes[root].keys {
-        if key != "name" && key != "services" && key != "tooling" && !key.starts_with("x-") { return false }
+        if !(narrow && key == "primary") && key != "name" && key != "services" && key != "tooling" && !key.starts_with("x-") { return false }
     }
     for i in first..doc.nodes.len() {
         let node = doc.nodes[i]
         if !node.directive.is_empty() { return false }
-        for key in node.keys { if !view_atom(key) { return false } }
+        if hidden.contains(i) { continue }
+        for j in 0..node.keys.len() {
+            let key = node.keys[j]
+            if narrow && key == "environment" && hidden.contains(node.children[j]) { continue }
+            if !view_atom(key) && !(narrow && selector_key(key)) { return false }
+        }
         if node.kind != .String { continue }
         if node.text.len() > 160 || node.text.contains("//") { return false }
         for part in node.text.replace("/", " ").replace(":", " ").split(" ") {
@@ -246,7 +269,9 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
                 rows.field_str("form", "yaml")
                 if !text.is_empty() { text.push("\n") }
                 text.push("${layer.layer}\t${layer.path}\t")
-                if select_node(doc, layer.root, parts) is .Some(index) {
+                let choice = selected(doc, layer.root, req.selector)
+                if choice is .Unknown { return unsupported(inv) }
+                if choice is .Found(index) {
                     any = true
                     let raw = config.json(doc, index, false)
                     let .Ok(item) = try std.json.Value.parse(raw) else { return unsupported(inv) }
@@ -262,11 +287,15 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
                 let .Ok(values) = try std.json.Value.parse(raw) else { return unsupported(inv) }
                 out.field(if req.get { "value" } else { "layers" }, values)
             }
-        } else if select_node(doc, root, parts) is .Some(index) {
-            let raw = config.json(doc, index, false)
-            let .Ok(item) = try std.json.Value.parse(raw) else { return unsupported(inv) }
-            out.field("value", item)
-            text = item.as_str() ?? raw
+        } else {
+            let choice = selected(doc, root, req.selector)
+            if choice is .Unknown { return unsupported(inv) }
+            if choice is .Found(index) {
+                let raw = config.json(doc, index, false)
+                let .Ok(item) = try std.json.Value.parse(raw) else { return unsupported(inv) }
+                out.field("value", item)
+                text = item.as_str() ?? raw
+            }
         }
     }
     out.end_object()
@@ -292,8 +321,10 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         files.insert(entry.name.clone())
     }
     if !files.contains(".lando.yml") { return unsupported(inv) }
+    let layer_count = 0u64
     for layer in names {
         let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
+        if files.contains("$stem.yml") { layer_count += 1 }
         if files.contains("$stem.ts") { return unsupported(inv) }
     }
     for layer in names {
@@ -308,7 +339,14 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
             .Ok(node) => node,
             .Err(problem) => return parse_failure(id, inv, content, problem),
         }
-        if doc.nodes.len() > 65536 || !safe_layer(doc, first, item) { return unsupported(inv) }
+        if doc.nodes.len() > 65536 { return unsupported(inv) }
+        let single = layer_count == 1 && layer == "canonical" && !inv.trust_project
+        if req.validate && single && inv.format == "json" {
+            if strict_view(id, inv, content, path, doc, item) is .Some(answer) { return answer }
+        }
+        let narrow = single && !parts.is_empty() && parts[0] != "services" && parts[0] != "name" &&
+            (req.source == "raw" || req.source == "merged")
+        if !safe_layer(doc, first, item, narrow) { return unsupported(inv) }
         // A changed field could reappear under a different name in another
         // layer. Refuse the entire request before any selection or text output.
         let .Ok(source) = try std.json.Value.parse(config.json(doc, item, false)) else { return unsupported(inv) }
@@ -328,7 +366,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
 fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env } {
     if inv.help || inv.version || inv.has_jq { return unsupported(inv) }
     let .Some(req) = view_request(id, inv.rest) else { return unsupported(inv) }
-    if inv.format == "ndjson" || req.validate && (inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
+    if inv.format == "ndjson" || req.validate && (inv.trust_project || inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
     let .Some(parts) = selector_parts(req.selector) else { return unsupported(inv) }
     // Implicit variant selection addresses raw authored data in the reference.
     if req.source == "resolved" && (inv.trust_project || !parts.is_empty() && parts[0] == "variants") {
@@ -397,6 +435,8 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
     if report.inconclusive || report.truncated { return unsupported(inv) }
     let file = std.path.join(dir, ".lando.yml")
     if decoded.is_some() && report.issues.is_empty() {
+        // Canonical JSON success is reserved for project_canonical.
+        if inv.format == "json" && layers.len() == 1 { return unsupported(inv) }
         let result = "{\"filePath\":${std.json.encode(file)},\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]}"
         return view_result(id, inv, result, "$file: valid.")
     }
@@ -411,6 +451,7 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
         if parts.len() != 3 || parts[0] != "services" || parts[2] != "type" || problem.line == 0 {
             return unsupported(inv)
         }
+        if parts[1] != "web" && parts[1] != "app" { return unsupported(inv) }
         let key = parts[2]
         let col = 0u64
         for layer in layers {
@@ -435,7 +476,8 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
 
 test "authored selectors isolate keys, quoted segments and array indices" {
     assert selector_parts(r#"services["my.site"].items[1]"#) == .Some(["services", "my.site", "items", "1"])
-    for bad in ["x..y", "x.", "x[1", "x[]", "x[01]", "x[-1]", "x.password"] {
+    assert selector_parts("x[01]") == .Some(["x", "01"])
+    for bad in ["x..y", "x.", "x[1", "x[]", "x[-1]", "x.password"] {
         assert selector_parts(bad).is_none()
     }
 }

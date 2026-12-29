@@ -1,0 +1,58 @@
+namespace lando
+
+// Only the schema decision and approved diagnostics can leave this branch.
+// The wider scalar grammar here cannot be used by the authored value renderer.
+priv fn strict_context(doc: config.Document, root: u64) -> bool {
+    for key in doc.nodes[root].keys {
+        if key != "name" && key != "lando" && key != "services" && key != "tooling" && !key.starts_with("x-") { return false }
+    }
+    for node in doc.nodes {
+        if !node.directive.is_empty() { return false }
+        for key in node.keys { if !view_atom(key) { return false } }
+        if node.kind == .String && (node.text.contains("$") || node.text.contains("{{")) { return false }
+    }
+    let .Ok(source) = try std.json.Value.parse(config.json(doc, root, false)) else { return false }
+    let .Ok(public) = try ui.redactor([]).value(source) else { return false }
+    public == source
+}
+
+fn strict_view(id: str, inv: Invocation, content: str, file: str, doc: config.Document,
+               item: u64) -> Option<support.Response> {
+    if !strict_context(doc, item) { return .Some(unsupported(inv)) }
+    // Only these fixed public identifiers may enter a diagnostic. In
+    // particular, never authorize a path using names found in the document.
+    let path = std.json.encode(file)
+    match config.project_canonical(content, ["app", "demo"]) {
+        .Validated => {
+            let result = "{\"filePath\":$path,\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]}"
+            .Some(view_result(id, inv, result, "$file: valid."))
+        },
+        .Rejected(issue) => {
+            let message = "The resulting config failed validation for $file."
+            let remedy = std.json.encode(issue.remediation)
+            let error = "{\"_tag\":\"LandofileWriteValidationError\",\"message\":${std.json.encode(message)},\"remediation\":$remedy,\"issues\":[${issue.json(file)}],\"file\":$path}"
+            .Some(view_error(id, inv, error, message))
+        },
+        // A rejected range appears verbatim in the reference parse error.
+        .SuppressedRange | .Unknown => .Some(unsupported(inv)),
+        // The existing guarded renderer handles service type errors.
+        .Suppressed => .None,
+    }
+}
+
+test "canonical validation does not publish rejected ranges or relative git paths" {
+    let clauses = [
+        "lando: 'bad synthetic_private'",
+        "services: {app: {build: {artifact: {run: test, sources: [{git: '../synthetic_private', path: /srv}]}}}}",
+    ]
+    for i in 0..clauses.len() {
+        let doc = config.document()
+        let file = "/tmp/example/.lando.yml"
+        let content = "name: demo\n${clauses[i]}\n"
+        let .Ok(root) = try config.parse(mut doc, file, "canonical", content) else { assert false; return }
+        let inv = Invocation { format: "json" }
+        let .Some(answer) = strict_view("app:config:validate", inv, content, file, doc, root) else { assert false; return }
+        assert answer.status == (if i == 0 { 2u8 } else { 1u8 })
+        assert !answer.text.contains("synthetic_private")
+    }
+}

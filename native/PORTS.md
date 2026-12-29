@@ -4,6 +4,27 @@ Reference tree [48d4e918701ed311fcef13826167c09619fdc4f2](https://github.com/lan
 
 The integrated CLI covers selected global flags, static text help, machine-readable version help, version, completion, static metadata, bounded config views, validation and lint. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
 
+## Canonical validation and authored selectors
+
+The Linux x64 builds on `906a681f` use the published config projection
+for single-layer JSON validation and raw/merged selector traversal.
+Standard installed size is 2,519,710 bytes. Generic opt-z occupies
+1,815,198 bytes with the three notices. No package grants changed.
+
+Both builds matched 362/424 functional cases and 257/309 grouped
+contracts. All 668 separate markers matched. Compared with `8e8ffb99`,
+38 refusals became matches and no passing case regressed. The 30/36 selector
+matches exclude six direct environment value reads. The 9/10 strict matches
+exclude an invalid range whose reference error reproduces private input.
+The full gate remains blocked by 52 refusals and 10 installed plugin
+mismatches. One sample per workload does not qualify latency.
+
+[Supplemental comparison](test-projection.py) matched 76/123 on each
+build. These cover 40 projected issues, 17 validated inputs, 13 found
+selectors including null and six missing selectors. The CLI refused
+21 suppressed and 26 unknown cases. All 14 separate disclosure controls
+refused. The matrix provides no execution or provider authorization.
+
 ## Stock descriptions on the pure config workspace
 
 On the `9badcd7a` base the linked Linux x64 release measured 2,464,184

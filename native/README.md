@@ -68,7 +68,7 @@ lock is unchanged.
 The config reader walks upward for an app, requires a canonical YAML file,
 and checks each bounded layer before selection. It supports a conservative
 ASCII subset of name, services, tooling and extension fields. It refuses
-unsupported source forms, sensitive contexts, environment maps, dynamic
+unsupported source forms, sensitive contexts, environment output, dynamic
 expressions, directives and any layer changed by the UI redactor. A refusal
 exits 2. Explicit raw and merged views show authored inputs. Default and
 `--source resolved` views require a conclusive strict decode of literal
@@ -77,6 +77,13 @@ type records and commands targeting those services are supported. The
 resolved YAML view emits the document directly. The missing-app diagnostic
 requires an observed regular `.lando.stop` boundary. No plan, jq, app
 mutation or trust override is implemented.
+
+Raw and merged selectors distinguish a present null from a missing field.
+An unknown selector exits 2. A single canonical layer may contain unrelated
+service environment labels when selecting outside services and name. This
+exception accepts only literal slugs under APP_ENV or single-digit keys.
+Selecting an environment value, its parent service or the whole document
+still refuses. No environment values are registered for output.
 
 JSON lint has a narrower scope. It accepts one canonical YAML layer with
 only optional README.md and LICENSE siblings. Use a disposable, isolated
@@ -99,7 +106,16 @@ installed plugin or full application planner runs.
 Validation uses the published strict config decoder. Success requires a
 decoded root, no issues, and a complete report. Inconclusive or truncated
 results and unrecognized diagnostics refuse. Error rendering is partial.
-Validation grants no permission to execute a plan.
+Single-layer JSON validation uses the pure canonical projection. The
+caller supplies the approved canonical file path and a fixed public name
+list (`app`, `demo`). The older service type diagnostic is limited to
+`web` and `app`. Unsupported ranges exit 2 without printing the submitted
+range. Validation grants no permission to execute a plan.
+
+Run `python3 -B test-projection.py --baseline /absolute/path/to/lando`
+to exercise the supplemental config matrix. Repeat `--candidate PATH` to
+compare multiple builds against each reference run in the same fixture.
+These cases are separate from the official acceptance totals.
 
 The static catalogs list bundled recipes, expose selected fields of recipe
 descriptions and describe the eight bundled templates. Remote or local
