@@ -29,6 +29,7 @@ type Fault =
   | "foreign-journal"
   | "other-owner"
   | "other-generation"
+  | "unknown-owner"
   | "unknown-generation";
 
 export const fixture = async (fault: Fault, shared = false, cause?: Cause.Cause<StateStoreError>) => {
@@ -76,7 +77,8 @@ export const fixture = async (fault: Fault, shared = false, cause?: Cause.Cause<
         yield* recordDatabaseMigration(store, identity);
         yield* recordInterruptedPublication(store, {
           nativeName: dbStore,
-          ...(fault === "unknown-generation" ? {} : identity),
+          ...(fault !== "unknown-generation" && { generation: identity.generation }),
+          ...(fault !== "unknown-owner" && { ownerRoot: identity.ownerRoot }),
           ...(fault === "foreign-journal" && { ownerRoot: AbsolutePath.make("/other") }),
           key,
           engine,

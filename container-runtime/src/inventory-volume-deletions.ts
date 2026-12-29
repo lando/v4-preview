@@ -65,7 +65,9 @@ const settleAbsentInventoryVolume = Effect.fnUntraced(
           ? receipts.value.settleAbsent(volume)
           : engine.bound?.generation && engine.bound.ownerRoot === ownerRoot
             ? receipts.value.settleGone({ ...volume, generation: engine.bound.generation, origin: "created" })
-            : Effect.void;
+            : undefined;
+        if (settle === undefined)
+          return skippedVolume(deletion, "the recovery record lacks the shared cache's owner or generation");
         yield* engine.settle("absent", settle);
         return "absent" as const;
       }),

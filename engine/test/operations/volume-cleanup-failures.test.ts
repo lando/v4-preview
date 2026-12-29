@@ -57,6 +57,26 @@ test.each(["foreign-journal", "publication-read"] as const)(
   },
 );
 
+test.each(["unknown-generation", "unknown-owner"] as const)(
+  "incomplete shared cache proof (%s) keeps the inventory without blocking teardown or retry",
+  async (fault) => {
+    const app = await fixture(fault, true);
+    app.volumes.delete(dbStore);
+    const { cleanup, ownsDb } = await app.ownedCleanup({ volumes: true, purgeCaches: true });
+    const before = await app.evidence();
+    for (const data of [2, 0]) {
+      const result = await Effect.runPromise(cleanup);
+      expect(result.volumesRemoved).toEqual({ data, cache: 0 });
+      expect(app.volumes.size).toBe(0);
+      expect(result.skipped).toMatchObject([
+        { kind: "volume", resource: dbStore, reason: expect.stringMatching(/\S/u) },
+      ]);
+      expect(await ownsDb()).toBe(true);
+      expect(await app.evidence()).toEqual(before);
+    }
+  },
+);
+
 test("a foreign journal on an absent app volume still blocks destructive cleanup", async () => {
   const app = await fixture("foreign-journal");
   app.volumes.delete(dbStore);
