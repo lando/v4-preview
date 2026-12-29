@@ -10,7 +10,7 @@ import { type LandofileEventPlan, readTeardownSeed, resolveLandofileEventPlan } 
 export const destroyRemovesData = (options: DestroyAppOptions) =>
   options.volumes === true || options.purgeCaches === true || options.purgeSnapshots === true;
 
-export const resolveDestroySteps = Effect.fnUntraced(function* (
+export const prepareDestroySteps = Effect.fnUntraced(function* (
   root: AbsolutePath,
   applied: ResolvedAppTarget | undefined,
   options: DestroyAppOptions,
@@ -20,8 +20,8 @@ export const resolveDestroySteps = Effect.fnUntraced(function* (
     destroyRemovesData(options) && (applied === undefined || applied.app.kind === "user")
       ? Effect.succeed(yield* readTeardownSeed(root))
       : undefined;
-  if (applied === undefined) return undefined;
-  return yield* resolveLandofileEventPlan(applied, "destroy", checkedSeed);
+  if (applied === undefined) return Effect.succeed(undefined);
+  return resolveLandofileEventPlan(applied, "destroy", checkedSeed);
 });
 
 /** Why a data-removing destroy would run without some of its Landofile steps, and how to keep them. */

@@ -10,7 +10,7 @@ import { TeardownProvider } from "../providers/app-placement.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { type SnapshotPurge, makeSnapshotPurgeSelection } from "./destroy-snapshots.ts";
-import { resolveDestroySteps } from "./destroy-steps.ts";
+import { prepareDestroySteps } from "./destroy-steps.ts";
 import type { LandofileEventPlan } from "./landofile-events.ts";
 import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
@@ -93,6 +93,8 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
       return unreachable;
     }
   }
+  // Native purge preflight can persist the recording engine on a legacy snapshot.
+  const resolveSteps = yield* prepareDestroySteps(root, applied, options);
   const selectPurge =
     options.purgeSnapshots === true
       ? makeSnapshotPurgeSelection({
@@ -187,7 +189,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     leftoverRoots.length === 0
   )
     return yield* Effect.fail(desiredResult.failure);
-  const authored = yield* resolveDestroySteps(root, retained === undefined ? applied : undefined, options);
+  const authored = retained === undefined ? yield* resolveSteps : undefined;
   if (desired !== undefined) yield* registry.readAppliedPlanStrict(desired.plan);
   const target = retained ?? applied;
   const evidenceRefs = uniqueDestroyRefs([

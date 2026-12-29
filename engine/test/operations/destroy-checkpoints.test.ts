@@ -24,6 +24,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Schema } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { provisionBucketSpecForKey } from "../../src/operations/worktree-provision.ts";
 import { byTag, makeHarness } from "./destroy-progress-topology-support.ts";
 
 const catalog = async (base: string, providerRegistry?: typeof RuntimeProviderRegistry.Service) => {
@@ -112,6 +113,36 @@ test.each([true, false])(
     }
   },
 );
+
+test("purge with unreadable worktree seed evidence leaves native snapshot metadata unchanged", async () => {
+  const engine = { endpoint: "/run/managed", fingerprint: "engine-a" };
+  const harness = makeHarness({ inspectVolumeSnapshot: () => Effect.succeed({ status: "present", engine }) });
+  const base = await realpath(harness.userDataRoot);
+  const root = AbsolutePath.make(join(base, "shop"));
+  await Bun.write(join(root, ".lando.yml"), "name: shop\n");
+  const owner = planAppIdentity({ root });
+  const { paths, stateStore, mover, put } = await catalog(base);
+  const snapshot = { id: "database", digest: "sha256:db", sizeBytes: 7 };
+  const native = { ...snapshot, provider: "lando", format: "native" } as const;
+  const store = { app: AppId.make("shop"), store: "database" };
+  const { sidecar } = await put({ owner, store, ...snapshot, native, createdAt: DateTime.makeUnsafe(0) });
+  const before = await Bun.file(sidecar).text();
+  const provision = provisionBucketSpecForKey(`${owner.ownerKey}.json`);
+  const bucket = await Effect.runPromise(stateStore.open(provision));
+  await Bun.write(bucket.path, "corrupt");
+
+  const refused = await Effect.runPromise(
+    withResolvedCwd(root, destroyApp({ volumes: true, purgeSnapshots: true, yes: true })).pipe(
+      Effect.provideService(DataMover, mover),
+      Effect.provideService(PathsService, paths),
+      Effect.provideService(StateStore, stateStore),
+      Effect.provide(harness.layer),
+      Effect.flip,
+    ),
+  );
+  expect(refused).toMatchObject({ _tag: "StateStoreError", reason: "decode" });
+  expect(await Bun.file(sidecar).text()).toBe(before);
+});
 
 test.each(["missing root", "provider-scoped destroy", "missing pinned image"] as const)(
   "purge validates every recording engine for the root before opening the destroy bracket: %s",
