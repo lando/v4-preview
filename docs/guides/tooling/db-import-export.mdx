@@ -337,9 +337,10 @@ tag and diagnostics. A manual snapshot also remains available when restarting
 the database fails; that failure reports the captured snapshot instead of losing
 its handle. Failures outside command execution may use a different error tag.
 Snapshot capture and restore failures caused by the runtime carry it under
-`error.cause` the same way. Fix the reported problem before retrying. Restore
-the snapshot only if recovery is needed. A failed capture never invents a
-snapshot ID.
+`error.cause` the same way. If a restore fails, check the
+[reported database state](#take-and-restore-a-snapshot). Don't repeat the
+restore if the database already holds the snapshot's data. A failed capture
+never invents a snapshot ID.
 
 Import and seed stop with the same diagnostics if their emptiness query fails.
 `--yes` skips confirmation, not a failed database check.
@@ -416,7 +417,11 @@ Snapshots survive `lando destroy` and `lando destroy --volumes`. **`lando destro
 
 If Lando is killed while it copies a database, the partial copy stays in the snapshot store but never appears in `db:snapshots`. The next snapshot of that database removes it, except that a SQLite copy stays until you purge. **`lando destroy --purge` also deletes every copy in this folder's snapshot store that has no catalog entry**, including a SQLite recovery file that an earlier error told you to keep.
 
-When Lando stores a snapshot as an image, it labels the image so it can find leftovers after a hard process kill before the catalog entry was saved. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
+When Lando saves a snapshot as an image on managed Podman, it records the engine's fingerprint and the local image's full ID and size. Restore and removal check the fingerprint, not the socket path. If the engine changed, reconnect to the original one.
+
+If Lando can't verify the image, check that the original image still has the snapshot tag and no other tags. Lando won't restore or delete a replacement. If the image is gone, `db:restore` won't pull it from a registry. If you still need the data, use another backup, such as a [dump you exported earlier](#export-or-import-a-dump).
+
+Lando labels snapshot images so it can find them if the process dies before it saves the catalog entry. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
 
 Doctor's filesystem-only `legacy-snapshot-catalogs` check lists the count and paths of catalogs written by older development builds. Those snapshots are no longer listed or restorable, but the catalogs still protect their referenced provider images from `lando snapshots:gc`. An unreadable legacy catalog blocks GC rather than risking those images. **Deleting a legacy catalog directory releases that protection so GC can reclaim its images.** Keep the directory if you still need those images. After deleting it, run `lando snapshots:gc` to review eligible images and `lando doctor` to check the remaining catalogs.
 
@@ -429,7 +434,9 @@ lando db:snapshots:prune --recovery --keep-latest 0 --preview
 lando db:snapshots:prune --recovery --keep-latest 0 --yes
 ```
 
-Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
+Prune and purge keep the catalog entry for a snapshot image until its provider deletes the image or verifies it's gone. If an older managed Podman snapshot has no recorded fingerprint, Lando must find the exact image to establish which engine saved it. Otherwise the snapshot stays listed.
+
+If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
 
 ## Restore points before version upgrades
 
