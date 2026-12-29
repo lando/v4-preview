@@ -29,12 +29,15 @@ test.each([
     Effect.gen(function* () {
       let restarted = false;
       let pruneInterrupted = false;
+      let siblingUnavailable = false;
       const effects: string[] = [];
       const stopTokens: string[] = [];
       const resolvedTokens: string[] = [];
       const stopStorage = interrupted("stop");
       let stopRunning = Effect.void;
       const h = yield* fixture({
+        observe: ({ id }) =>
+          siblingUnavailable && id === "unrelated" ? Effect.fail(interrupted("observe")) : undefined,
         ...(mode === "unknown stop" || mode === "fenced stop" ? { uncertainEvidenceFor: "stop" } : {}),
         ...(mode === "fenced stop"
           ? {
@@ -112,6 +115,7 @@ test.each([
         ).toMatchObject({ _tag: "Failure", failure: { reason: "invalid-state" } });
       }
       yield* h.run({ ...h.create("unrelated"), cpus: 1 });
+      siblingUnavailable = mode === "owner failure";
       expect(h.running.has(workspaceId)).toBe(true);
       effects.length = 0;
 
@@ -147,6 +151,9 @@ test.each([
               requestId: "remove-one",
               delivery: "unfinished",
               completed: ["destroy"],
+              workspace: { workspaceId, generation: 3, state: "partial" },
+              warnings: ["reconcile-failed"],
+              next: [{ kind: "inspect" }, { kind: "resume", flags: { request: remove.requestId } }],
             });
           } else {
             expect(resumed).toMatchObject({

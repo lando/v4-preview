@@ -4,6 +4,7 @@ import { type AdmissionInput, lookup } from "./admission.ts";
 import type { StepCommand, WorkspaceLifecycleCapability, WorkspaceObservation } from "./capabilities.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import { type TargetBucket, journalInvariant, move } from "./journal.ts";
+import { markPreflightEvidence } from "./preflight-evidence.ts";
 import { iso } from "./receipts.ts";
 import { workspaceIn } from "./selectors.ts";
 import { clearExpiry, quiesced } from "./settlement.ts";
@@ -154,7 +155,10 @@ export const maintainStop = Effect.fnUntraced(function* (
     pending === undefined ? undefined : yield* Effect.scoped(lifecycle.resolveMaintenanceStop(command));
   if (proof?.outcome === "unknown") return undefined;
   const observe = (item: TargetWorkspace) =>
-    Effect.scoped(lifecycle.observe(item)).pipe(Effect.timeoutOption("5 seconds"));
+    Effect.scoped(Effect.suspend(() => lifecycle.observe(item))).pipe(
+      Effect.timeoutOption("5 seconds"),
+      markPreflightEvidence,
+    );
   if (proof?.outcome === "not-applied") {
     // Resolution can span a restart; the probe made before it cannot release the claim.
     const observed = yield* observe(prepared);

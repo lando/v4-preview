@@ -51,6 +51,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
       return yield* failureError({ tag: "remove", reason: "not-host" }, receipt(intent));
     }
     let preflight: PreflightEvidence = "unread";
+    let preflightWarnings: readonly string[] = [];
     const failures = makePreflightFailures(bucket, input);
     return yield* Effect.gen(function* () {
       const initial = yield* getState(bucket, input);
@@ -72,6 +73,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
         intent.method === "create" || intent.method === "start" ? sampleHeadroom : undefined;
       const reconciliation = { bucket, locks, lifecycle, bounded: intent.method === "start" };
       const otherWarnings = yield* reconcileOthers(reconciliation, intent.workspaceId);
+      preflightWarnings = otherWarnings;
       const attempt = yield* locks.workspace(
         intent.workspaceId,
         "exclusive",
@@ -87,6 +89,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
               visit?.warning && !otherWarnings.includes("reconcile-failed")
                 ? [...otherWarnings, "reconcile-failed"]
                 : otherWarnings;
+            preflightWarnings = warnings;
             if (visit?.outcome === "reconciled" || visit?.outcome === "expiry-settled") {
               before = yield* getState(bucket, input);
               found = lookup(before, input);
@@ -229,7 +232,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
           preflight = found;
         },
       });
-    }).pipe(Effect.catchCause((cause) => failures.report(cause, preflight)));
+    }).pipe(Effect.catchCause((cause) => failures.report(cause, preflight, preflightWarnings)));
   });
   return {
     mutate,

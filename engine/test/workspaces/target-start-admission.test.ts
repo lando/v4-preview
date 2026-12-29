@@ -25,8 +25,7 @@ test.each(["inconclusive", "lost after reconcile", "stopped after reconcile"] as
                 return { runtime: "running" } as const;
               });
             }
-            if (mode === "stopped after reconcile") return undefined;
-            return Effect.succeed({ runtime: "unknown" });
+            return mode === "stopped after reconcile" ? undefined : Effect.succeed({ runtime: "unknown" });
           },
           before: ({ entry }) =>
             Effect.sync(() => {
@@ -72,8 +71,7 @@ test.each(["inconclusive", "lost after reconcile", "stopped after reconcile"] as
         });
         expect(h.running.has(workspaceId)).toBe(false);
         expect(steps).toEqual([]);
-        const status = yield* h.target.status({ ...start, origin: h.origin });
-        expect(status).toMatchObject({
+        expect(yield* h.target.status({ ...start, origin: h.origin })).toMatchObject({
           workspace: { state: "running", fresh: false, generation: 1, expiresAt: "1970-01-01T00:00:10.000Z" },
           pending: { delivery: "unknown" },
         });
@@ -109,10 +107,13 @@ test.each([
   Effect.gen(function* () {
     const h = yield* fixture();
     const { workspaceId, name, scope, machine } = h.create("one");
+    const subject = { workspaceId, name, scope, machine };
     yield* h.run({ ...h.create("one"), ttlMs: 10_000 });
+    yield* h.run(h.create("other"));
     yield* TestClock.adjust("4 seconds");
     let approved = false;
     let fail = true;
+    const failed = Effect.fail(diagnostic);
     const unexpected = () => Effect.die("A running refresh performs no lifecycle steps.");
     const target = yield* makeWorkspaceTarget({
       lifecycle: {
@@ -125,15 +126,13 @@ test.each([
           Effect.sync(() => {
             approved = true;
           }),
-        observe: () => (approved && fail ? Effect.fail(diagnostic) : Effect.succeed({ runtime: "running" })),
+        observe: ({ id }) =>
+          id === "other" || (approved && fail) ? failed : Effect.succeed({ runtime: "running" }),
       },
       sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
     }).pipe(Effect.provide(h.storeContext));
     const intent = {
-      workspaceId,
-      name,
-      scope,
-      machine,
+      ...subject,
       generation: 1,
       method: "start",
       requestId: "refresh",
@@ -149,6 +148,7 @@ test.each([
     expect(outcome.workspaceReceipt).toMatchObject({
       requestId: intent.requestId,
       delivery: "unknown",
+      warnings: ["reconcile-failed"],
       next: [{ kind: "inspect" }],
     });
     expect(yield* h.target.status({ ...intent, origin: h.origin })).toMatchObject({

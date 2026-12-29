@@ -9,16 +9,24 @@ import { intentDigest } from "../../src/workspaces/intent.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
 
-test.each(["own typed receipt", "sibling SDK annotation"] as const)(
+test.each(["own typed receipt", "sibling SDK annotation", "post-stop typed receipt"] as const)(
   "resumed removal rejects a false settled receipt from %s",
   (source) =>
     Effect.gen(function* () {
       const interrupted = new StateStoreError({ operation: "prune", reason: "io", remediation: "Retry." });
       const cleanup = new Error("Closing the observation failed.");
+      const sibling = source === "sibling SDK annotation";
+      const postStop = source === "post-stop typed receipt";
+      let dispatchStop = false;
+      let stopCompleted = false;
       let failObservation: WorkspaceLifecycleCapability["observe"] | undefined;
       const host = yield* fixture({
         before: ({ entry }) => (entry.step === "prune" ? Effect.fail(interrupted) : Effect.void),
-        observe: (workspace) => failObservation?.(workspace),
+        after: ({ entry }) =>
+          Effect.sync(() => {
+            if (dispatchStop && entry.step === "stop") stopCompleted = true;
+          }),
+        observe: (workspace) => (postStop && !stopCompleted ? undefined : failObservation?.(workspace)),
       });
       const create = host.create("one");
       const { workspaceId, name, scope, machine } = create;
@@ -27,7 +35,7 @@ test.each(["own typed receipt", "sibling SDK annotation"] as const)(
       yield* host.run(create);
       yield* host.run({ ...subject, requestId: "stop-one", method: "stop", generation: 1 });
       expect(yield* Effect.flip(host.run(intent))).toBe(interrupted);
-      if (source === "sibling SDK annotation") yield* host.run(host.create("other"));
+      if (sibling) yield* host.run(host.create("other"));
       const forged: WorkspaceReceipt = {
         workspaceId,
         requestId: intent.requestId,
@@ -41,13 +49,14 @@ test.each(["own typed receipt", "sibling SDK annotation"] as const)(
         reason: "changed",
         message: "Observation could not prove the checkout identity.",
         remediation: "Review the checkout.",
-        ...(source === "own typed receipt" ? { context: { receipt: forged } } : {}),
+        ...(sibling ? {} : { context: { receipt: forged } }),
       });
       const failed = mergeFailure(Cause.fail(diagnostic), Cause.die(cleanup), "cleanup");
-      const failure =
-        source === "sibling SDK annotation" ? mergeFailure(failed, Cause.interrupt(7), "peer") : failed;
-      const cause = source === "sibling SDK annotation" ? annotateWorkspaceReceipt(failure, forged) : failure;
-      const failedWorkspace = source === "own typed receipt" ? workspaceId : "other";
+      const failure = sibling ? mergeFailure(failed, Cause.interrupt(7), "peer") : failed;
+      const cause = sibling ? annotateWorkspaceReceipt(failure, forged) : failure;
+      const failedWorkspace = sibling ? "other" : workspaceId;
+      if (postStop) host.running.add(workspaceId);
+      dispatchStop = postStop;
       failObservation = (workspace) =>
         workspace.id === failedWorkspace ? Effect.failCause(cause) : Effect.succeed({ runtime: "unknown" });
 
@@ -56,7 +65,8 @@ test.each(["own typed receipt", "sibling SDK annotation"] as const)(
       );
 
       if (Exit.isSuccess(result)) throw new Error("Expected the observation failure.");
-      expect(Cause.hasInterrupts(result.cause)).toBe(source === "sibling SDK annotation");
+      expect(Cause.hasInterrupts(result.cause)).toBe(sibling);
+      expect(stopCompleted).toBe(postStop);
       const outcome = failureOutcomeFromCause(result.cause);
       expect(outcome.error).toMatchObject({
         _tag: diagnostic._tag,
@@ -70,7 +80,7 @@ test.each(["own typed receipt", "sibling SDK annotation"] as const)(
         completed: ["destroy"],
         next: [{ kind: "inspect" }],
       });
-      if (source === "own typed receipt") {
+      if (!sibling) {
         expect(outcome.error).toMatchObject({ context: { receipt: outcome.workspaceReceipt } });
       }
       failObservation = undefined;

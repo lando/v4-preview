@@ -134,17 +134,22 @@ export const makePreflightFailures = (bucket: TargetBucket, input: AdmissionInpu
       failedPreflightEvidence(cause)
         ? Effect.failCause(cause)
         : rejectPreflight(bucket, input, { cause, found, warnings }),
-  report: (cause: Cause.Cause<WorkspaceActivationError | ReplayedOwnerFailure>, found: PreflightEvidence) => {
+  report: (
+    cause: Cause.Cause<WorkspaceActivationError | ReplayedOwnerFailure>,
+    found: PreflightEvidence,
+    warnings: readonly string[],
+  ) => {
     const pending = pendingPreflightReceipt(cause, input, found);
     if (pending === undefined) return Effect.failCause(cause);
     if (failedPreflightEvidence(cause)) {
+      const value = warnings.length === 0 ? pending : { ...pending, warnings };
       const diagnosed = mapFailureCause(cause, (error) => {
         const diagnostic = error instanceof ReplayedOwnerFailure ? undefined : workspaceDiagnostic(error);
         return diagnostic?.context?.receipt === undefined
           ? error
-          : (presentWorkspaceFailure(diagnostic, pending) ?? error);
+          : (presentWorkspaceFailure(diagnostic, value) ?? error);
       });
-      return failWithOwnerReceipt(diagnosed, pending);
+      return failWithOwnerReceipt(diagnosed, value);
     }
     return receiptFromOwnerCause(cause) !== undefined || hasTypedReceipt(primaryWorkspaceFailure(cause))
       ? Effect.failCause(cause)
@@ -182,7 +187,7 @@ export const restoreRemovalQuiescence = Effect.fnUntraced(function* (
     { bucket, lifecycle },
     { workspace, purpose: { kind: "remove", input, policy } },
     observed,
-  ).pipe(markPreflightEvidence);
+  );
   if (recovered === undefined)
     return yield* uncertain(receipt(input.intent, { journal: found.journal, warnings }));
   const refreshed = lookup(yield* getState(bucket, input), input);
