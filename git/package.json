@@ -30,7 +30,8 @@
     "./transport": "./src/transport.ts",
     "./transport-error": "./src/transport-error.ts",
     "./workspace-repository": "./src/workspace-repository.ts",
-    "./worktree-pin": "./src/worktree-pin.ts"
+    "./worktree-pin": "./src/worktree-pin.ts",
+    "./worktrees": "./src/worktrees.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "git"],

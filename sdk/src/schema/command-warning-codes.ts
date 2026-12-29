@@ -467,6 +467,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/core",
   },
+  LANDO_GIT_WORKTREE_FILTERS_SKIPPED: {
+    summary:
+      "Lando skipped Git checkout filters that tracked files in the new worktree may need. Git LFS files may contain pointers instead of their contents.",
+    remediation:
+      "If the app needs those files, prepare and verify a separate linked worktree with Git in a trusted repository, then use `lando worktree:create <name> --adopt --path <dir>`.",
+    context: {
+      reason:
+        "Whether tracked files select a configured checkout filter (`matched`) or Git could not verify which files use filters (`unverified`).",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_GIT_WORKTREE_UNLISTED: {
     summary:
       "The app folder is a Git worktree that its repository lists in a different folder, so Lando doesn't mount the repository and git fails in the app's containers.",

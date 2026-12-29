@@ -1,4 +1,4 @@
-import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
+import { type AppsGcReport, isRecoveryOnlyRoot } from "@lando/engine/operations/apps-gc";
 import { type UiDocument, uiDocument, uiList, uiRows, uiSection } from "@lando/sdk/ui";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import {
@@ -14,6 +14,8 @@ import {
   skippedOrFailedOrphanScans,
 } from "./apps-gc-rows";
 import { builtImageCleanupLines } from "./service-summary";
+
+const unmatchedApprovalMessage = "An approval no longer matches the inventory. Run lando apps:gc again.";
 
 export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
   const incomplete = report.scans.filter(
@@ -37,6 +39,9 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
       remedy: "Rerun without `--volumes` to remove everything else.",
     }));
   const sections = [
+    ...(report.unmatchedApprovals.length === 0
+      ? []
+      : [uiSection("Unmatched approvals", [uiList([unmatchedApprovalMessage])])]),
     ...(report.prune
       ? [
           uiSection("Results", [
@@ -66,8 +71,16 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
               report.candidates.map((root) => ({
                 label: root.root,
                 tone: "warn" as const,
-                value: root.providers.length === 0 ? "host records only" : root.providers.join(", "),
+                value:
+                  root.providers.length > 0
+                    ? root.providers.join(", ")
+                    : isRecoveryOnlyRoot(root)
+                      ? "backups only"
+                      : "host records only",
                 detail: holdings(root),
+                ...(root.recovery === undefined
+                  ? {}
+                  : { remedy: `Delete only these backups: ${root.recovery.approveCommand}` }),
               })),
               { empty: "No missing app roots." },
             ),
@@ -174,6 +187,7 @@ export const buildAppsGcDocument = (report: AppsGcReport): UiDocument => {
       : [uiSection("Built images", [uiList(imageNotes, { style: "bullet" })])]),
   ];
   const hasFailed =
+    report.unmatchedApprovals.length > 0 ||
     report.unreadableJournals.length > 0 ||
     report.roots.some((root) => root.confirmed && root.outcome === "failed") ||
     report.orphans.some((orphan) => orphan.outcome === "failed") ||
@@ -204,6 +218,7 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
   const orphanScans = skippedOrFailedOrphanScans(report);
   return [
     `${report.candidates.length} missing app root${report.candidates.length === 1 ? "" : "s"}.`,
+    ...(report.unmatchedApprovals.length === 0 ? [] : [unmatchedApprovalMessage]),
     ...report.unreadableJournals.map(
       (journal) =>
         `Unreadable journal ${journal.path}: ${journal._tag}: ${journal.message} ${journal.remediation}`,
@@ -236,7 +251,7 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
         ]
       : report.candidates.map(
           (root) =>
-            `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}: ${holdings(root)}`,
+            `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}: ${holdings(root)}${root.recovery === undefined ? "" : `\n  Delete only these backups: ${root.recovery.approveCommand}`}`,
         )),
     ...(report.orphanedDataRoots.length === 0
       ? []
@@ -265,11 +280,13 @@ export const renderPlainAppsGcReport = (report: AppsGcReport): string => {
                 "Run lando apps:gc --prune --approve <token> to remove an orphaned data root or approved private runtime storage.",
               ]),
         ]
-      : [
-          report.candidates.some((root) => !root.fileSyncCopiesRemovable)
-            ? "Run lando apps:gc --prune to clean up while keeping data and file-sync copies of app files."
-            : "Run lando apps:gc --prune to clean up; add --volumes to delete data and file-sync copies of app files.",
-        ]),
+      : report.candidates.every(isRecoveryOnlyRoot)
+        ? []
+        : [
+            report.candidates.some((root) => !root.fileSyncCopiesRemovable)
+              ? "Run lando apps:gc --prune to clean up while keeping data and file-sync copies of app files."
+              : "Run lando apps:gc --prune to clean up; add --volumes to delete data and file-sync copies of app files.",
+          ]),
     ...builtImageCleanupLines(report.builtImages),
   ].join("\n");
 };

@@ -41,6 +41,8 @@ export const activeEventNames: Effect.Effect<ReadonlyArray<LandofileEventName>> 
   (frames) => frames.map((frame) => frame.event),
 );
 
+export const activeEventStep = Effect.map(ActiveEventFrames, (frames) => frames.at(-1));
+
 const eventChain = (active: ReadonlyArray<ActiveEventFrame>, event: LandofileEventName): string[] => [
   ...active.flatMap((entry) => (entry.command === undefined ? [entry.event] : [entry.event, entry.command])),
   event,
@@ -135,7 +137,7 @@ export const runCanonicalCommand = Effect.fnUntraced(function* (
     },
     active.flatMap((frame) => (frame.app === plan.id ? [frame.event] : [])),
   );
-  if (reentered !== undefined)
+  if (reentered !== undefined && !executor.value.isPreview?.(leaf.command, leaf.flags))
     return yield* Effect.fail(
       reentryError(invokingFrames, reentered, eventStepFile(leaf.source, plan.metadata.source)),
     );

@@ -40,6 +40,7 @@ const coreRuntimeAllowlist = new Set([
   "app/index.ts",
   "app/resolve.ts",
   "app/runtime.ts",
+  "app/worktrees.ts",
   "config/paths.ts",
   "errors/index.ts",
   "landofile/index.ts",

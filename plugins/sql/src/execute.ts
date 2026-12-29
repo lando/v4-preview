@@ -69,7 +69,11 @@ import { executeSeed } from "./seed.ts";
 import { precheckSeedEligibility } from "./seed-eligibility.ts";
 import { prepareAppSeedDump, resolveSeedSource } from "./seed-source.ts";
 import { requireRestoreCompatibleSnapshot } from "./snapshot-compatibility.ts";
-import { DEFAULT_SNAPSHOT_KEEP_LATEST, removeConfirmedSnapshots } from "./snapshot-retention.ts";
+import {
+  DEFAULT_SNAPSHOT_KEEP_LATEST,
+  listForRetention,
+  removeConfirmedSnapshots,
+} from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
 import { executeSqliteCommand } from "./sqlite-execute.ts";
 import { resolveSqlTarget } from "./target.ts";
@@ -105,15 +109,20 @@ type PreparedClientRuntime = {
 export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
   rawDeps: SqlCommandDeps,
   rawInput: DbCommandInput,
+  participant?: {
+    readonly target: import("./target.ts").SqlTarget;
+    readonly onCapture?: (handle: import("@lando/sdk/schema").SnapshotHandle) => void;
+  },
 ) {
   yield* validateExportCompression(rawInput);
   if (rawDeps.planSource !== "desired") {
     yield* requireAppliedSqliteTargets(rawDeps, rawInput.service);
   }
   const grantedStdio = yield* resolveDumpStdio(rawInput);
-  const resolved = resolveSqlTarget(rawDeps.plan, rawInput.service);
-  if (resolved._tag === "Failure") return yield* Effect.fail(resolved.failure);
-  const target = resolved.success;
+  const resolved = participant === undefined ? resolveSqlTarget(rawDeps.plan, rawInput.service) : undefined;
+  if (resolved?._tag === "Failure") return yield* Effect.fail(resolved.failure);
+  const target = participant?.target ?? resolved?.success;
+  if (target === undefined) return yield* Effect.die("SQL target did not resolve.");
   if (target.kind === "file") {
     if (rawDeps.planSource === "desired") {
       return yield* Effect.fail(
@@ -357,7 +366,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
     });
     const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
-    const snapshots = yield* rawDeps.listSnapshots(pruneFilter);
+    const snapshots = yield* listForRetention(rawDeps, pruneFilter);
     const recovery = input.recovery === true;
     // Explicit recovery pruning includes upgrade restore points.
     pruneCandidates = [...snapshots]
@@ -465,6 +474,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       family: target.family,
       observeVersion,
       prepareResume,
+      ...(participant?.onCapture === undefined ? {} : { onCapture: participant.onCapture }),
       ...(input.label === undefined ? {} : { label: input.label }),
       ...(input.compression === undefined ? {} : { format: snapshotArchiveFormat[input.compression] }),
       publish: rawDeps.publish,

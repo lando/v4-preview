@@ -65,6 +65,7 @@ export class PathsService extends Context.Service<
     readonly providerPidPath: string;
     readonly globalAppRoot: string;
     readonly snapshotsDir: string;
+    readonly checkpointsDir: string;
     readonly ownerSnapshotsDir: (ownerKey: string) => string;
     readonly managedFileLedger: (appId: string) => string;
     readonly scratchDir: string;

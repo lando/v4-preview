@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DataTransferError, LandofileValidationError } from "@lando/sdk/errors";
-import { SnapshotInfo, appIdentityKey } from "@lando/sdk/schema";
 import {
   DataMover,
   LandofileService,
@@ -12,12 +11,12 @@ import {
 } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Deferred, Effect, Schema } from "effect";
+import { Deferred, Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp, destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
-import { emptySnapshots } from "./data-mover-support.ts";
+import { emptySnapshots, ownedNativeSnapshot } from "./data-mover-support.ts";
 import { byTag, destroyTreeId, makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
 test("destroy fails closed before its bracket when only an unfinished root journal survives", async () => {
@@ -69,16 +68,13 @@ test("destroy fails closed before its bracket when only an unfinished root journ
 
 test.each([false, true])("retained destroy purges before disposal (purge fails=%s)", async (fails) => {
   // Given: an accelerated retained start and one owned snapshot.
-  const harness = await Effect.runPromise(recoveryHarness({ appliedState: "unknown" }));
-  const snapshot = Schema.decodeUnknownSync(SnapshotInfo)({
-    id: "owned",
-    owner: { appRoot: target.root, ownerKey: appIdentityKey("owner", target.root) },
-    store: { app: target.app.id, store: "database" },
-    digest: "sha256:snapshot",
-    sizeBytes: 1,
-    createdAt: "2026-05-15T00:00:00Z",
-    native: { provider: "lando", id: "owned", digest: "sha256:snapshot", sizeBytes: 1, format: "native" },
-  });
+  const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(target.app);
+  const harness = await Effect.runPromise(
+    recoveryHarness({
+      appliedState: "unknown",
+      harnessOptions: { providerOverrides: { inspectVolumeSnapshot } },
+    }),
+  );
   let snapshots = [snapshot];
   const failure = new DataTransferError({
     message: "Snapshot removal failed",

@@ -10,11 +10,11 @@ import {
   type ServiceName,
   noVolumesRemoved,
 } from "@lando/sdk/schema";
-import { EventService, type OwnedResourcesCleanupOptions, type ProviderError } from "@lando/sdk/services";
+import { EventService, type OwnedResourcesCleanupOptions } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Schema } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import { dataRootRefusal, decideDataRootOwnership } from "./data-root-ownership.ts";
-import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
+import type { EngineHttpRequest, ProviderErrorContext } from "./engine-api.ts";
 import { planInventoryVolumeDeletions } from "./inventory-volume-deletions.ts";
 import {
   Observations,
@@ -25,7 +25,12 @@ import {
 import { checkCleanupPlacement } from "./resource-cleanup-placement.ts";
 import type { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { ownershipFailure } from "./resource-ownership-inventory.ts";
-import { PlanfulVolumeCoverage, deleteVolumeSnapshot, protectedSkip } from "./teardown-volumes.ts";
+import {
+  PlanfulVolumeCoverage,
+  type TeardownVolumeRuntime,
+  deleteVolumeSnapshot,
+  protectedSkip,
+} from "./teardown-volumes.ts";
 
 export { privateNetworkLabels } from "./native-ownership.ts";
 
@@ -34,9 +39,7 @@ export const makeOwnedResourcesCleanup = (input: {
     appId: AppId,
   ) => Effect.Effect<void, ProviderUnavailableError | AppliedStateVersionError>;
   readonly store: ReturnType<typeof makeResourceOwnershipStore>;
-  readonly api?: {
-    readonly request?: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;
-  };
+  readonly api?: NonNullable<TeardownVolumeRuntime["api"]>;
   readonly ctx: ProviderErrorContext;
   readonly endpointNamespace?: string;
   readonly userDataRoot?: string | undefined;

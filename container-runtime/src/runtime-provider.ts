@@ -15,12 +15,17 @@ import type {
   VolumeImportSpec,
   WaitForExitOptions,
 } from "@lando/sdk/services";
-import { Effect, type Scope, Stream } from "effect";
+import { Context, Effect, type Scope, Stream } from "effect";
 
 import type { ProviderDataPlane } from "./data-plane.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
 
 export { readContainerSecrets } from "./container-secrets.ts";
+
+/** Restricted startup must still be justified when the managed runtime acquires its launch lock. */
+export const IdleRuntimeGuard = Context.Reference<
+  Effect.Effect<"idle" | "running", ProviderUnavailableError> | undefined
+>("@lando/container-runtime/IdleRuntimeGuard", { defaultValue: () => undefined });
 
 export interface ResolvedProviderOpsInput {
   readonly ctx: ProviderErrorContext;
