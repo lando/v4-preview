@@ -10,10 +10,6 @@ export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
       root,
       [
         "-c",
-        "core.hooksPath=",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
         "core.ignoreStat=false",
         "-c",
         "submodule.recurse=false",
@@ -33,13 +29,11 @@ export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
         "GIT_ATTR_SOURCE",
         "GIT_EXTERNAL_DIFF",
         "GIT_EXEC_PATH",
-        "GIT_ALLOW_PROTOCOL",
         "GIT_PROTOCOL_FROM_USER",
       ],
       env: {
         ...request.env,
         GIT_NO_REPLACE_OBJECTS: "1",
-        GIT_ALLOW_PROTOCOL: "",
         // A filter subsection name can contain '=', so a "-c key=value" argument cannot encode every key.
         GIT_CONFIG_COUNT: String(config.length),
         ...Object.fromEntries(
