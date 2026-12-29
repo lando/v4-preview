@@ -149,6 +149,10 @@ test.each(["sqlite-on-volume", "sqlite-subpath"] as const)(
       expect(message).toContain(storeA);
       expect(message).toContain(path);
       expect(message).toContain(file);
+      const refusal = await Effect.runPromise(
+        provide(restoreAppCheckpoint({ reference: checkpoint.id })).pipe(Effect.flip),
+      );
+      expect(message).toContain(refusal.remediation);
       expect(await snapshots()).toMatchObject([{ checkpointRefs: [checkpoint.id] }]);
       await Effect.runPromise(provide(removeAppCheckpoint({ reference: checkpoint.id })));
       expect(await list()).toEqual({ checkpoints: [] });

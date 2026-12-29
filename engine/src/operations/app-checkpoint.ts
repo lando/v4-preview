@@ -115,8 +115,14 @@ const describeCheckpoints = Effect.fnUntraced(function* (checkpoints: readonly A
       }
       const selection = yield* Effect.result(selectCheckpointRestore(checkpoint, stores.success, []));
       if (Result.isSuccess(selection)) return checkpoint;
-      const { reason, message } = selection.failure;
-      return { ...checkpoint, restoreIssue: { reason: reason ?? "store-selection", message } };
+      const { reason, message, remediation } = selection.failure;
+      return {
+        ...checkpoint,
+        restoreIssue: {
+          reason: reason ?? "store-selection",
+          message: reason === "overlapping-stores" ? `${message} ${remediation}` : message,
+        },
+      };
     }),
   );
 });
