@@ -31,12 +31,13 @@ const cases = [
   { captureRecovery: false, missing: true },
   { captureRecovery: false, missing: true, nested: true },
   { captureRecovery: false, missing: true, nested: true, user: foreignWriter },
+  { captureRecovery: false, missing: true, nested: true, user: "www-data" },
   { captureRecovery: false, missing: true, nested: true, mode: 0o500 },
   { captureRecovery: false, missing: true, nested: true, mode: 0o600 },
   { captureRecovery: false, missing: true, cancelAtLink: true },
   { captureRecovery: false, missing: true, externalCreates: true },
   { captureRecovery: false, missing: true, interrupt: true },
-  { captureRecovery: true, missing: true },
+  { captureRecovery: true, missing: true, user: "www-data" },
 ];
 const runnable = cases.filter(({ mode }) => mode === undefined || process.getuid?.() !== 0);
 
@@ -45,12 +46,12 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
   async ({ captureRecovery, interrupt, missing, externalCreates, volume, damaged, ...options }) => {
     const { nested, user, mode, cancelAtLink } = options;
     const root = AbsolutePath.make(makeProcessTestDir("lando-checkpoint-sqlite-lock-"));
+    const { uid, gid } = await lstat(root);
     const service = ServiceName.make("appserver");
     const path = volume || nested ? "data/site.sqlite" : "site.sqlite";
     const db = join(root, path);
     const source = nested ? join(root, "source.sqlite") : db;
-    if (volume) await mkdir(dirname(db));
-    if (mode !== undefined) await mkdir(dirname(db), { mode });
+    if (volume || mode !== undefined) await mkdir(dirname(db), mode);
     const store = sqliteSnapshotStore(path);
     const data = { name: "app-data", kind: "data", scope: "app" } as const;
     const app = {
@@ -70,7 +71,7 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
         [service]: makeServicePlanFixture({
           name: service,
           type: "php:8.3",
-          ...(user === undefined ? {} : { user }),
+          ...(user === undefined ? { projectUser: { name: "www-data", uid, gid } } : { user }),
           sqlite: { path },
           mounts: volume ? [app, storage] : [app],
         }),
@@ -179,7 +180,7 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
       { signal: controller.signal },
     );
     if (nested && (user !== undefined || mode !== undefined)) {
-      if (!Exit.isFailure(outcome)) throw new Error("The restore accepted an unsafe parent.");
+      if (!Exit.isFailure(outcome)) throw new Error("The restore accepted an unsafe writer or parent.");
       expect(Cause.squash(outcome.cause)).toBeInstanceOf(SqlRecoveryUnavailableError);
       expect(progress).toEqual([]);
       if (mode === undefined) await expect(lstat(dirname(db))).rejects.toMatchObject({ code: "ENOENT" });
@@ -202,7 +203,10 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
       return;
     }
     if (missing && captureRecovery) {
-      expect(Exit.isFailure(outcome)).toBe(true);
+      if (!Exit.isFailure(outcome)) throw new Error("The restore skipped recovery.");
+      expect(Cause.squash(outcome.cause)).toMatchObject({
+        remediation: expect.stringContaining(`db:restore ${snapshot.id} --service ${service}`),
+      });
       await expect(lstat(db)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await readdir(root)).toEqual(["state"]);
       return;
@@ -219,11 +223,8 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
       await Effect.runPromise(outcome);
     }
     expect(progress).toEqual(["publishing", "committed"]);
-    expect(await sqlite(db, "SELECT value FROM state;")).toEqual({
-      code: 0,
-      value: "checkpoint",
-      stderr: "",
-    });
+    const restored = await sqlite(db, "SELECT value FROM state;");
+    expect(restored).toEqual({ code: 0, value: "checkpoint", stderr: "" });
     if (missing) {
       expect((await sqlite(db, "PRAGMA main.journal_mode;")).value).toBe("delete");
       expect((await lstat(db)).mode & 0o777).toBe(0o600);

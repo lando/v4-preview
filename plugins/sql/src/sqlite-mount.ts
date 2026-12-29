@@ -120,11 +120,15 @@ export const sqliteHelperIdentity = (
       serviceProjectUserMapping(service) === "userns-keep-id" ? `keep-id:uid=${uid},gid=${gid}` : undefined;
     return { existed, user: `${uid}:${gid}`, usernsMode };
   }
-  // A checkpoint publishes a 0600 inode. Group access to the directory does not
-  // let the service open a file created as the directory owner.
-  if (checkpoint && service?.processUser.source === "user") {
-    const writer = sqliteHelperUser(service.processUser.user);
-    if (writer !== undefined && !isRootContainerUser(writer)) return { existed, user: writer };
-  }
-  return { existed, user: owner };
+  if (!checkpoint) return { existed, user: owner };
+  const writer =
+    service?.processUser.source === "user" ? sqliteHelperUser(service.processUser.user) : undefined;
+  if (writer === undefined)
+    return new SqlRecoveryUnavailableError({
+      message: `Cannot identify the SQLite writer for ${target.path} on ${target.name}.`,
+      service: target.name,
+      reason: "A file created as the directory owner with mode 0600 may be unreadable by the service.",
+      remediation: `Set \`projectUser\` or set \`user\` to the service account's numeric UID:GID for ${target.name} in the Landofile. Run \`lando start\`, then retry the checkpoint restore.`,
+    });
+  return { existed, user: isRootContainerUser(writer) ? owner : writer };
 };

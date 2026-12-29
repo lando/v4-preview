@@ -108,6 +108,7 @@ const withOneLock = <A, E, R>(request: LockRequest, body: Effect.Effect<A, E, R>
       captureRecovery,
       input: { snapshot },
     } = request;
+    const canCreate = !captureRecovery && context.directBind;
     return yield* deps.stateStore.withLock(
       lockKey,
       withSqliteHelper(
@@ -118,7 +119,7 @@ const withOneLock = <A, E, R>(request: LockRequest, body: Effect.Effect<A, E, R>
           Effect.scoped(
             Effect.gen(function* () {
               yield* verify;
-              if (!helper.existed && (captureRecovery || !context.directBind))
+              if (!helper.existed && !canCreate)
                 return yield* new SqlRecoveryUnavailableError({
                   message: `Cannot restore missing SQLite file ${member.target.path} as part of this checkpoint.`,
                   service: input.service,
@@ -160,7 +161,7 @@ const withOneLock = <A, E, R>(request: LockRequest, body: Effect.Effect<A, E, R>
               return yield* Effect.raceFirst(restore, locked.mutation.exited);
             }),
           ),
-        { mutation: "checkpoint-restore" },
+        { mutation: canCreate ? "checkpoint-restore" : true },
       ),
     );
   }).pipe(
