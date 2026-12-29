@@ -48,6 +48,7 @@ export const createAppCheckpoint = Effect.fn("AppCheckpoint.create")(function* (
           withRecoveryEvents(
             "checkpoint-create",
             captureManualCheckpoint(locked, { ...input, stores, selection }),
+            ({ id }) => ({ message: `Checkpoint ${id} was saved.`, context: { checkpointId: id } }),
           ),
         );
       }),

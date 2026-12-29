@@ -105,6 +105,11 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
       let mutationFinished = false;
       const restored = new Set<string>();
       const leftStopped = new Set<ServiceName>();
+      const progress = () => ({
+        checkpointId: checkpoint.id,
+        ...(recovery === undefined ? {} : { recoveryCheckpointId: recovery.id }),
+        restored: [...restored],
+      });
       const fail = (cause: unknown) =>
         new AppCheckpointRestoreError({
           checkpointId: checkpoint.id,
@@ -236,14 +241,19 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
             const incomplete = mutationStarted && !mutationFinished;
             return yield* Effect.failCause(
               annotateFailureContext(outcome.cause, {
-                checkpointId: checkpoint.id,
-                ...(recovery === undefined ? {} : { recoveryCheckpointId: recovery.id }),
-                restored: [...restored],
+                ...progress(),
                 ...(incomplete ? { stoppedServices: [...leftStopped] } : {}),
               }),
             );
           }),
         ),
+        (result) => ({
+          message: `Checkpoint ${checkpoint.id} was restored.`,
+          context: {
+            ...progress(),
+            ...(result.undoCommand === undefined ? {} : { undoCommand: result.undoCommand }),
+          },
+        }),
       );
     }),
   );
