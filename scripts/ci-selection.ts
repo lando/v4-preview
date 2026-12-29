@@ -223,7 +223,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
   // Null devices, empty environment values, and path spelling differ per system.
-  /^git\/src\/(?:git-host|repository(?:-request)?)\.ts$/u.test(path) ||
+  /^git\/src\/(?:git-(?:file-states|host|trust)|repository(?:-request)?)\.ts$/u.test(path) ||
   path === "state-store/src/path-resolution.ts" ||
   // Windows access lists: only the Windows runners exercise them.
   /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
