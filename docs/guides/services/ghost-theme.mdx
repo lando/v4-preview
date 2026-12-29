@@ -197,6 +197,13 @@ Without `--keep-data`, `lando destroy` also deletes the content volume, includin
       <Run command="lando start" />
       <Run command="lando info" />
       <Verify command={`lando info --jq '[.result.services[] | select(.service == "ghost") | .routes[] | select(.protocol == "https") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://ghost[.]ghost-theme[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
+    </Step>
+    <Hidden reason="Ghost returns 503 on the site URL while it creates the development database">
+      <Step name="wait-for-ghost">
+        <Run command={`lando exec ghost -- node --input-type=module --no-warnings -e 'for (let i = 0; i < 90; i++) { try { const r = await fetch("http://127.0.0.1:2368/ghost/api/admin/authentication/setup/"); if (r.status === 200) process.exit(0); } catch {} await new Promise((ok) => setTimeout(ok, 1000)); } process.exit(1);'`} />
+      </Step>
+    </Hidden>
+    <Step name="check-start">
       <Fetch url="{{route:ghost}}/" expect={{ status: 200 }} />
       <Fetch url="{{route:ghost}}/ghost/" expect={{ status: 200 }} />
     </Step>
