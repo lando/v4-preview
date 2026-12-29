@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Redactor } from "@lando/sdk/secrets";
 import { DateTime, Effect } from "effect";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
+import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
@@ -36,6 +36,7 @@ test("maps labeled and legacy snapshot images and restricts the image query", as
     engine.assets.images.set(image.Id, image);
   const plane = makeProviderDataPlane({
     providerId: "lando",
+    endpointNamespace: fakeEngineIdentity.endpoint,
     capabilities: { volumeSnapshot: "native" },
     redactor: passthroughRedactor,
     api: engine.api,
@@ -45,6 +46,7 @@ test("maps labeled and legacy snapshot images and restricts the image query", as
     {
       ref: {
         provider: "lando",
+        engine: fakeEngineIdentity,
         id: "Original-ID",
         digest: labeled,
         sizeBytes: 42,
@@ -54,7 +56,14 @@ test("maps labeled and legacy snapshot images and restricts the image query", as
       labels: { "dev.lando.snapshot-id": "Original-ID" },
     },
     {
-      ref: { provider: "lando", id: "old", digest: legacy, sizeBytes: 9, format: "native" },
+      ref: {
+        provider: "lando",
+        engine: fakeEngineIdentity,
+        id: "old",
+        digest: legacy,
+        sizeBytes: 9,
+        format: "native",
+      },
       createdAt: 200000,
       labels: {},
     },
@@ -73,7 +82,7 @@ test("returns no snapshot artifacts for a non-native provider without HTTP", asy
     providerId: "docker",
     capabilities: { volumeSnapshot: "none" },
     redactor: passthroughRedactor,
-    api: engine.api,
+    api: { ...engine.api, info: Effect.die("Non-native listing must not probe the engine") },
   });
   expect(await Effect.runPromise(plane.listVolumeSnapshots())).toEqual([]);
 });

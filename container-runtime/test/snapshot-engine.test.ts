@@ -105,6 +105,16 @@ test("an unbound reference cannot establish absence, even with approval", async 
   }
 });
 
+test.each(["unknown", "changed"])("managed listing rejects %s engine identity", async (scenario) => {
+  const { engine, plane, change } = managed(scenario === "unknown" ? "" : "a");
+  engine.observers.set("image.list", () => change("b"));
+  const result = await Effect.runPromise(plane.listVolumeSnapshots().pipe(Effect.result));
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "VolumeOperationError", operation: "listVolumeSnapshots" },
+  });
+});
+
 test.each(["probe", "stage", "publish"])(
   "restore stops if the recording engine changes before %s",
   async (when) => {

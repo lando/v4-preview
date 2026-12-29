@@ -7,6 +7,7 @@ import { podmanEngineIdentity } from "./engine-identity.ts";
 
 export type SnapshotOperation = "inspectVolumeSnapshot" | "removeVolumeSnapshot" | "restoreVolume";
 export type SnapshotWrite = "snapshotVolume" | "snapshotVolume.rollback";
+type EngineOperation = SnapshotOperation | SnapshotWrite | "listVolumeSnapshots";
 export type SnapshotEngine = Pick<ProviderDataPlaneOptions, "api" | "providerId" | "endpointNamespace"> & {
   readonly store?: string;
   readonly expectedEngine?: EngineIdentity;
@@ -18,7 +19,7 @@ export const snapshotEngineRemediation =
 
 export const verificationFailure = (
   { providerId, store }: SnapshotEngine,
-  operation: SnapshotOperation | SnapshotWrite | "listVolumeSnapshots",
+  operation: EngineOperation,
   reason?: string | number,
 ) =>
   new VolumeOperationError({
@@ -38,7 +39,7 @@ export const verificationFailure = (
 
 export const bindSnapshotEngine = Effect.fnUntraced(function* (
   engine: SnapshotEngine,
-  operation: SnapshotOperation | SnapshotWrite,
+  operation: EngineOperation,
   recorded?: EngineIdentity,
 ): Effect.fn.Return<BoundSnapshotEngine, ProviderError> {
   const identity =
@@ -64,7 +65,5 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
   return { ...engine, identity };
 });
 
-export const confirmSnapshotEngine = (
-  engine: BoundSnapshotEngine,
-  operation: SnapshotOperation | SnapshotWrite,
-) => bindSnapshotEngine(engine, operation, engine.identity).pipe(Effect.asVoid);
+export const confirmSnapshotEngine = (engine: BoundSnapshotEngine, operation: EngineOperation) =>
+  bindSnapshotEngine(engine, operation, engine.identity).pipe(Effect.asVoid);

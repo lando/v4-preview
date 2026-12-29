@@ -205,6 +205,9 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
   const failure = () =>
     verificationFailure(options, "listVolumeSnapshots", "Provider snapshot image listing failed.");
   if (options.api.request === undefined) return yield* Effect.fail(failure());
+  // Orphans have no capture record. Bind approval to the engine where we found the image.
+  const engine =
+    options.providerId === "lando" ? yield* bindSnapshotEngine(options, "listVolumeSnapshots") : undefined;
   const response = yield* options.api.request({
     method: "GET",
     path: `/images/json?filters=${encodeURIComponent(JSON.stringify({ reference: [`${nativeSnapshotRepo}:*`] }))}`,
@@ -215,6 +218,7 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
   const images = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ImageList))(response.body).pipe(
     mapFailures(failure),
   );
+  if (engine) yield* confirmSnapshotEngine(engine, "listVolumeSnapshots");
   const artifacts: VolumeSnapshotArtifact[] = [];
   for (const image of images) {
     const tag = image.RepoTags?.find((tag) => tag.startsWith(`${nativeSnapshotRepo}:`));
@@ -223,6 +227,7 @@ export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapsh
     artifacts.push({
       ref: {
         provider: options.providerId,
+        ...(engine ? { engine: engine.identity } : {}),
         id: labels[SNAPSHOT_ID_LABEL] ?? tag.slice(nativeSnapshotRepo.length + 1),
         digest: catalogImageId(image.Id),
         sizeBytes: image.Size,
