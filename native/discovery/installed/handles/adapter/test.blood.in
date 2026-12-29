@@ -1,0 +1,20 @@
+namespace discovery
+
+pub extern service Fixture {
+    fn offer(index: u64) -> u64 = "test_offer"
+}
+
+pub fn sample(args: Vec<str>) -> u8 needs { Registry, Fixture, std.sys.Stdio, std.sys.Fs } {
+    if args.len() < 11 || args[5] != "__internal:complete" { return 2 }
+    let index = (try std.num.parse_u64(args[0])).ok() ?? 99u64
+    let app = args[3].clone()
+    let absent = args[4].clone()
+    let host = Installation { system_plugin_root: args[1].clone(), environment_names: [], complete: args[4] != "unknown" }
+    let .Ok(base) = try std.path.parent(app) else { return 1 }
+    let paths = Roots { data: args[2].clone(), conf: "$base/conf", cache: "$base/cache", installation: .Some(host) }
+    if Fixture.offer(index) != 1 { return 1 }
+    let .Some(view) = acquire_installed(paths, app, occupied(), []) else { return 1 }
+    if std.json.encode(view.absent) != absent { return 3 }
+    let commands = InstalledCommands { app: view.app.clone(), entries: entries_for(view.snapshot) }
+    protocol(args.slice(5, args.len()), "4.0.0-dev+48d4e9187", .Some(paths), true, .Some(commands))
+}

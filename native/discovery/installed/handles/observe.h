@@ -15,6 +15,7 @@ typedef struct LandoScan LandoScan;
 typedef enum { LANDO_UNKNOWN, LANDO_ABSENT, LANDO_COMPLETE } LandoState;
 
 LandoScan *lando_begin(const LandoAnchor roots[3]);
+LandoScan *lando_begin_app(const LandoAnchor roots[3], const LandoAnchor *app);
 // Read one registry per scope, then its validated package directory names.
 // The caller must consume the whole registry. All bytes are provisional.
 LandoState lando_read(LandoScan *, unsigned scope, const uint8_t *directory,

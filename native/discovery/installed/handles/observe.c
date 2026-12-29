@@ -32,7 +32,8 @@ typedef struct {
 
 struct LandoScan {
     LandoAnchor roots[3];
-    struct stat pins[3];
+    struct stat pins[3], app_pin;
+    LandoAnchor app;
     Receipt rows[99];
     size_t count, bytes, packages[3];
     LandoState registry[3];
@@ -81,6 +82,23 @@ LandoScan *lando_begin(const LandoAnchor roots[3]) {
             if (roots[i].device == roots[j].device && roots[i].inode == roots[j].inode) goto fail;
         s->roots[i] = roots[i];
     }
+    return s;
+fail:
+    free(s);
+    return NULL;
+}
+
+LandoScan *lando_begin_app(const LandoAnchor roots[3], const LandoAnchor *app) {
+    if (!app) return NULL;
+    LandoScan *s = lando_begin(roots);
+    if (!s) return NULL;
+    if (!bound(app, &s->app_pin)) goto fail;
+    size_t n = strlen(app->canonical);
+    if (strncmp(roots[2].canonical, app->canonical, n) ||
+        strcmp(roots[2].canonical + n, "/.lando")) goto fail;
+    for (unsigned i = 0; i < 3; i++)
+        if (app->device == roots[i].device && app->inode == roots[i].inode) goto fail;
+    s->app = *app;
     return s;
 fail:
     free(s);
@@ -189,12 +207,19 @@ int lando_stable(const LandoScan *s) {
         struct stat actual;
         ok = s->registry[i] && bound(&s->roots[i], &actual) && equal(&s->pins[i], &actual);
     }
+    if (ok && s->app.canonical) {
+        struct stat actual;
+        ok = bound(&s->app, &actual) && equal(&actual, &s->app_pin);
+    }
     return ok;
 }
 #endif
 #endif
 
 #ifndef LANDO_HANDLES
+LandoScan *lando_begin_app(const LandoAnchor roots[3], const LandoAnchor *app) {
+    (void)roots; (void)app; return NULL;
+}
 LandoScan *lando_begin(const LandoAnchor roots[3]) { (void)roots; return NULL; }
 LandoState lando_read(LandoScan *s, unsigned scope, const uint8_t *name, size_t len,
                       uint8_t *out, size_t capacity, size_t *used) {
