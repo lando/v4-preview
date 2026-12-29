@@ -54,3 +54,52 @@ CLI readers above. The binding and ambiguity cases are local controls.
 The raw reader omits malformed restart counts and rejects unsafe exited codes.
 It discards health logs, environment, paths, labels, OOM and parked details.
 It never executes a check or infers readiness. No live platform was exercised.
+
+## Stop and keep, serial dry run
+
+`projectStops(nodes)` accepts a closed, already selected plan in declaration order.
+Each `StopCase` supplies an independent expected identity, effective dependencies
+from the running record, and private before/stop/after replies. Resolve recorded
+versus desired dependencies upstream. All edges order stops, including optional
+start edges. No label proves authority. No engine client, URL, callback, clock
+or executable operation is part of the package.
+
+The local reference is lando/v4-preview at
+`8dbb7d35f7a74062b06413882f900f4e0f7da4a0`. Run `bash graph/reference.sh`
+from native/provider. The compiled comparator in stops.mjs calls
+`container-runtime/src/service-stop-schedule.ts` at concurrency one with
+`stopContainer` from `container-runtime/src/stop-container.ts`. An injected
+in-memory API checks the method and path for each synthetic ID and returns only
+supplied evidence. It compares the ordered requests, reverse-plan outcomes,
+blockers and shutdown reasons. It uses the actual grace and deadline readers
+to check seconds, without exercising timers.
+
+| Phase | Symbolic request for the expected full ID | Evidence |
+| --- | --- | --- |
+| Before | GET /containers/{id}/json | 404 ends as absent. A matching inspection supplies grace. |
+| Stop | POST /containers/{id}/stop | 404 ends as absent. Other replies require a final observation. |
+| After | GET /containers/{id}/json | Record exit, absence, unavailability, failed inspection or lack of exit evidence. |
+
+A 204 or 304 lets dependencies proceed even without proof of exit. Other stop
+errors settle successfully only on observed exit. Failed services block their
+prerequisites while unrelated branches proceed. Cycles switch the whole plan to
+reverse declaration order and stop at the first failure. Request order and
+result order can differ. An interrupt ends the trace immediately. The upstream
+effect propagates interruption. Retaining partial results is local behavior.
+A final Stop request with no stopStatus is unconfirmed. Interrupted or refused
+final inspection keeps the answer code without asserting shutdown. No retry,
+cleanup or rollback is implied. Omitted services after interruption were never
+attempted. An interrupt only applies if its named phase is reached.
+
+Local limits are 1–32 services, unique lowercase ASCII alphanumeric names with
+at least one letter and at most 63 bytes, unique full IDs, one shared app/root/
+provider/owner/data-root scope, and no duplicate, missing or self edges.
+The same bounded inspection and identity checks apply to both 200 responses.
+Unlike the reference, unread initial identity or conflicting evidence halts
+the projection. The test caller accepts at most 128 KiB total. Unused scripted
+responses are placeholders. Cancellation is modeled by Effect interruption
+during a selected request. Network failures, real deadlines, parallel scheduling,
+record selection, removal, restart, platform qualification and live custody
+remain outside this comparison. A separate disposable VM with independently
+verified endpoint and resource custody, explicit admission and teardown would
+be required for live qualification. This adds no shipping route or acceptance credit.

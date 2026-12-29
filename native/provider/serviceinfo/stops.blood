@@ -1,0 +1,186 @@
+namespace serviceinfo
+
+@derive(Copy, Eq, std.Json)
+pub enum Phase { Before, Stop, After }
+@derive(Copy, Eq, std.Json)
+pub enum Shutdown { Absent, Exited, NotExited, Unavailable, InspectFailed, Unobserved }
+@derive(Copy, Eq, std.Json)
+pub enum Action { Absent, Stopped, AlreadyStopped, Failed, NotAttempted, Interrupted, Refused }
+@derive(Copy, Eq, Show)
+pub enum GraphError { Size, Identity, Dependency, Reply }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Reply { pub status: u16, pub body: str = "" }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StopCase {
+    pub expected: Expected
+    pub dependencies: Vec<str>
+    pub before: Reply
+    pub stop: u16
+    pub after: Reply
+    pub interrupt: Option<Phase> = .None
+}
+
+@derive(std.Json)
+pub struct Request {
+    pub service: str
+    pub phase: Phase
+    pub deadline: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct Settlement {
+    pub service: str
+    pub action: Action
+    pub stopStatus: Option<u16> = .None
+    pub observation: Shutdown = .Unobserved
+    pub by: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct StopReport {
+    pub cyclic: bool
+    pub requests: Vec<Request> = []
+    pub results: Vec<Settlement> = []
+}
+
+struct Order { indices: Vec<u64>, cyclic: bool, consumers: Vec<Vec<u64>> }
+
+// Match the Effect scheduler at concurrency one. Its ready layers sort by
+// service ID. Limit names to the subset where byte and locale order agree.
+fn stopOrder(nodes: Vec<StopCase>) -> Order fails { GraphError } {
+    if nodes.is_empty() || nodes.len() > 32 { fail .Size }
+    let base = nodes[0].expected
+    let index = Map.new<str, u64>()
+    let ids = Map.new<str, bool>()
+    let consumers = Vec.filled<Vec<u64>>(nodes.len(), [])
+    for i in 0..nodes.len() {
+        let node = nodes[i]
+        let e = node.expected
+        if (try validateExpected(e)).is_err() || e.app != base.app || e.root != base.root ||
+            e.provider != base.provider || e.owner != base.owner || e.dataRoot != base.dataRoot ||
+            e.service.len() > 63 || index.get_view(e.service) is .Some(_) ||
+            ids.get_view(e.containerId) is .Some(_) { fail .Identity }
+        let numeric = true
+        for c in e.service.chars() {
+            if c >= 48 && c <= 57 { continue }
+            if c < 97 || c > 122 { fail .Identity }
+            numeric = false
+        }
+        if numeric { fail .Identity }
+        index.insert(e.service.clone(), i)
+        ids.insert(e.containerId.clone(), true)
+        if node.dependencies.len() > nodes.len() { fail .Dependency }
+        for status in [node.before.status, node.stop, node.after.status] {
+            if status < 200 || status > 599 { fail .Reply }
+        }
+        if node.before.body.len() > 32768 || node.after.body.len() > 32768 { fail .Size }
+    }
+    for i in 0..nodes.len() {
+        let seen = Map.new<str, bool>()
+        for name in nodes[i].dependencies {
+            let k = index.get(name) ?? fail .Dependency
+            if seen.get_view(name) is .Some(_) || k == i { fail .Dependency }
+            seen.insert(name.clone(), true)
+            consumers[k].push(i)
+        }
+    }
+    let indices = Vec.new<u64>()
+    let done = Vec.filled<bool>(nodes.len(), false)
+    while indices.len() < nodes.len() {
+        let ready = Vec.new<str>()
+        for i in 0..nodes.len() {
+            if done[i] { continue }
+            let waiting = false
+            for k in consumers[i] { if !done[k] { waiting = true } }
+            if !waiting { ready.push(nodes[i].expected.service.clone()) }
+        }
+        if ready.is_empty() {
+            indices = []
+            for i in 0..nodes.len() { indices.push(i) }
+            indices.reverse()
+            return Order { indices, cyclic: true, consumers }
+        }
+        ready.sort()
+        for name in ready {
+            let k = index.get(name) ?? fail .Dependency
+            indices.push(k)
+            done[k] = true
+        }
+    }
+    Order { indices, cyclic: false, consumers }
+}
+
+fn settle(node: StopCase, mut report: StopReport) -> Settlement {
+    let service = node.expected.service
+    let row = Settlement { service: service.clone(), action: .Interrupted }
+    report.requests.push(Request { service: service.clone(), phase: .Before })
+    if node.interrupt == .Some(.Before) { return row }
+    if node.before.status == 404 {
+        row.action = .Absent
+        row.observation = .Absent
+        return row
+    }
+    // Stricter than upstream: never project a stop from an unread identity.
+    row.action = .Refused
+    if node.before.status != 200 { return row }
+    let before = snapshot(node.expected, node.before.body) ?? return row
+    report.requests.push(Request { service: service.clone(), phase: .Stop, deadline: before.deadline })
+    row.action = .Interrupted
+    if node.interrupt == .Some(.Stop) { return row }
+    row.stopStatus = .Some(node.stop)
+    if node.stop == 404 {
+        row.action = .Absent
+        row.observation = .Absent
+        return row
+    }
+    report.requests.push(Request { service: service.clone(), phase: .After, deadline: .Some(5) })
+    if node.interrupt == .Some(.After) { return row }
+    row.action = .Refused
+    row.observation = match node.after.status {
+        404 => .Absent,
+        200 => (snapshot(node.expected, node.after.body) ?? return row).fact,
+        _ => .InspectFailed,
+    }
+    row.action = match node.stop {
+        204 => .Stopped,
+        304 => .AlreadyStopped,
+        _ => if row.observation == .Exited { .Stopped } else { .Failed },
+    }
+    row
+}
+
+// Request entries are symbolic evidence only. No endpoint or executor.
+pub fn projectStops(nodes: Vec<StopCase>) -> StopReport fails { GraphError } {
+    let order = stopOrder(nodes)?
+    let report = StopReport { cyclic: order.cyclic }
+    let failed = Vec.filled<bool>(nodes.len(), false)
+    let first: Option<u64> = .None
+    let rows = Vec.filled<Option<Settlement>>(nodes.len(), .None)
+    for i in order.indices {
+        let by = Vec.new<str>()
+        if order.cyclic {
+            if first is .Some(k) { by.push(nodes[k].expected.service.clone()) }
+        } else {
+            for k in order.consumers[i] {
+                if failed[k] { by.push(nodes[k].expected.service.clone()) }
+            }
+            by.sort()
+        }
+        let row = if by.is_empty() { settle(nodes[i], mut report) } else {
+            Settlement { service: nodes[i].expected.service.clone(), action: .NotAttempted, by }
+        }
+        let action = row.action
+        rows[i] = .Some(row)
+        if action == .Interrupted || action == .Refused { break }
+        if action == .Failed || action == .NotAttempted {
+            failed[i] = true
+            if first == .None { first = .Some(i) }
+        }
+    }
+    while (try rows.pop()) is .Ok(row) { if row is .Some(value) { report.results.push(value) } }
+    report
+}

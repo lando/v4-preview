@@ -29,7 +29,10 @@ priv struct State {
     ExitCode: std.json.Value = std.json.Value.Null
 }
 @derive(std.Json)
-priv struct Config { Labels: Option<Map<str, str>> = .None }
+priv struct Config {
+    Labels: Option<Map<str, str>> = .None
+    StopTimeout: std.json.Value = std.json.Value.Null
+}
 @derive(std.Json)
 priv struct Document {
     ID: Option<str> = .None
@@ -118,8 +121,7 @@ priv fn uniqueFields(source: std.json.Cursor, depth: u64) -> bool fails { std.js
     true
 }
 
-pub fn normalize(expected: Expected, body: str, completionIntent: bool) -> Run fails { InspectError } {
-    if body.len() > 32768 { fail .TooLarge }
+fn validateExpected(expected: Expected) fails { InspectError } {
     if expected.containerId.len() != 64 || expected.app.trim().is_empty() || expected.root.trim().is_empty() ||
         expected.service.trim().is_empty() || expected.provider.trim().is_empty() { fail .InvalidExpected }
     if !expected.root.starts_with("/") || expected.owner is .Some(owner) && owner.trim().is_empty() ||
@@ -130,9 +132,18 @@ pub fn normalize(expected: Expected, body: str, completionIntent: bool) -> Run f
     for c in expected.containerId.chars() {
         if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { fail .InvalidExpected }
     }
+}
+
+priv fn readDocument(expected: Expected, body: str) -> Document fails { InspectError } {
+    if body.len() > 32768 { fail .TooLarge }
+    validateExpected(expected)?
     let cursor = std.json.Cursor.new(std.bytes.of_str(body).view_of())
     if !(uniqueFields(cursor, 0) ?? false) { fail .Malformed }
-    let doc = std.json.decode<Document>(body) ?? fail .Malformed
+    std.json.decode<Document>(body) ?? fail .Malformed
+}
+
+pub fn normalize(expected: Expected, body: str, completionIntent: bool) -> Run fails { InspectError } {
+    let doc = readDocument(expected, body)?
     let binding = bind(expected, doc)?
     let run = Run { binding, status: .Unknown, completionIntent }
     if binding == .Unverified { return run }
@@ -149,4 +160,37 @@ pub fn normalize(expected: Expected, body: str, completionIntent: bool) -> Run f
     let count = integer(doc.RestartCount) ?? .None
     if count is .Some(n) && n >= 0 { run.restartCount = .Some(n.to_u64()) }
     run
+}
+
+// Shutdown evidence differs from runtime status. Running wins over an exit
+// spelling, and dead counts as exited for shutdown only.
+@derive(Copy)
+struct Snapshot { deadline: Option<i64>, fact: Shutdown }
+
+// The runtime reader intentionally treats empty and missing Status alike.
+// Shutdown distinguishes those cases. Recheck presence only on that path.
+priv fn missingStatus(body: str) -> bool fails { InspectError } {
+    let value = std.json.decode<std.json.Value>(body) ?? fail .Malformed
+    let state = value.get("State") ?? return true
+    (try state.get("Status")).is_err()
+}
+
+fn snapshot(expected: Expected, body: str) -> Snapshot fails { InspectError } {
+    let doc = readDocument(expected, body)?
+    if bind(expected, doc)? != .Matched { fail .Conflict }
+    let state = doc.State
+    let fact: Shutdown = if state.Running { .NotExited } else {
+        match state.Status {
+            "exited" | "stopped" | "dead" => .Exited,
+            "" => if missingStatus(body)? { .Unavailable } else { .NotExited },
+            _ => .NotExited,
+        }
+    }
+    let .Some(config) = doc.Config else { fail .Conflict }
+    let seconds = integer(config.StopTimeout) ?? .None
+    let deadline: Option<i64> = match seconds {
+        .None => .Some(40),
+        .Some(n) => if n >= 0 && n <= 2147453 { .Some(n + 30) } else { .None },
+    }
+    Snapshot { deadline, fact }
 }

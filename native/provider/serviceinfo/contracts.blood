@@ -60,3 +60,36 @@ test "duplicate keys and excessive nesting are refused before typed decoding" {
     let deep = std.text.join([r#"{"ignored":"#, std.text.repeat("[", 17), std.text.repeat("]", 17), "}"], "")
     assert (try normalize(expected, deep, false)).is_err()
 }
+
+fn stopFixture(name: str, token: str, dependencies: Vec<str>) -> StopCase {
+    let id = std.text.repeat(token, 64)
+    let expected = Expected { containerId: id.clone(), app: "demo", root: "/demo", service: name.clone(), provider: "docker" }
+    let doc = r#"{"Id":"@id","Config":{"Labels":{"dev.lando.app":"demo","dev.lando.app-root":"/demo","dev.lando.service":"@name","dev.lando.provider":"docker"}},"State":{"Running":true}}"#
+    let reply = Reply { status: 200, body: doc.replace("@id", id).replace("@name", name) }
+    StopCase { expected, dependencies: dependencies.clone(), before: reply.clone(), stop: 204, after: reply }
+}
+
+test "an acknowledged stop releases prerequisites even without observed exit" {
+    let db = stopFixture("db", "a", [])
+    let web = stopFixture("web", "b", ["db"])
+    let report = projectStops([db, web])?
+    assert report.requests.len() == 6 && report.requests[0].service == "web"
+    assert report.requests[1].deadline == .Some(40)
+    assert report.results[0].action == .Stopped && report.results[0].observation == .NotExited
+}
+
+test "a failed stop blocks dependencies and permits independent work" {
+    let web = stopFixture("web", "a", ["db"])
+    web.stop = 500
+    let report = projectStops([stopFixture("db", "b", []), web, stopFixture("worker", "c", [])])?
+    assert report.results[0].action == .Stopped && report.results[1].action == .Failed
+    assert report.results[2].action == .NotAttempted && report.results[2].by[0] == "web"
+}
+
+test "interrupt during final inspect retains the answered stop and no exit claim" {
+    let web = stopFixture("web", "a", ["db"])
+    web.interrupt = .Some(.After)
+    let report = projectStops([stopFixture("db", "b", []), web])?
+    assert report.results.len() == 1 && report.results[0].stopStatus == .Some(204)
+    assert report.results[0].action == .Interrupted && report.results[0].observation == .Unobserved
+}

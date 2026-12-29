@@ -8,9 +8,18 @@ struct Input { policy: serviceinfo.Policy, run: serviceinfo.Run }
 @std.Json(deny_unknown_fields)
 struct Raw { policy: serviceinfo.Policy, expected: serviceinfo.Expected, body: str, completionIntent: bool }
 
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Scenario { stops: Vec<serviceinfo.StopCase> }
+
 pub fn main() -> u8 needs { std.sys.Stdio } {
     let bytes = std.sys.Stdio.read_all_bytes(131072) ?? return 2
     let document = bytes.to_str() ?? return 2
+    if (try std.json.decode<Scenario>(document)) is .Ok(scenario) {
+        let report = serviceinfo.projectStops(scenario.stops) ?? return 5
+        std.sys.Stdio.write_out_no_sigpipe(std.json.encode(report)) ?? return 1
+        return 0
+    }
     let input = std.json.decode<Input>(document) ?? {
         let raw = std.json.decode<Raw>(document) ?? return 2
         let run = serviceinfo.normalize(raw.expected, raw.body, raw.completionIntent) ?? return 4
