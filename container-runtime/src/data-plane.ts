@@ -1400,6 +1400,8 @@ const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFai
     case "publish":
       return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
+      if (input.cause !== undefined)
+        return "The new contents are installed. Do not repeat the restore. Reconnect the original engine, then run `lando start` to remove the previous copy.";
       return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
   }
 };
@@ -1479,8 +1481,17 @@ const runArchiveHelper = (
     readonly replaced?: string;
     readonly onZeroExit?: () => void;
   },
-) =>
-  staged.confirmEngine.pipe(
+) => {
+  const failure = (input: ArchiveFailureInput) =>
+    archiveFailure(options, staged.operation, helper.phase, helperFailureMessage[helper.phase], {
+      ...input,
+      store: staged.store,
+      replaced: helper.replaced,
+    });
+  return staged.confirmEngine.pipe(
+    mapFailures((cause, role) =>
+      helper.phase === "dispose" && role === undefined ? failure({ cause }) : cause,
+    ),
     Effect.andThen(
       collectHelperOutcome(
         options,
@@ -1493,19 +1504,9 @@ const runArchiveHelper = (
         helper.onZeroExit,
       ),
     ),
-    Effect.flatMap((outcome) =>
-      outcome.exitCode === 0
-        ? Effect.void
-        : Effect.fail(
-            archiveFailure(options, staged.operation, helper.phase, helperFailureMessage[helper.phase], {
-              exitCode: outcome.exitCode,
-              stderr: outcome.stderr,
-              store: staged.store,
-              ...(helper.replaced === undefined ? {} : { replaced: helper.replaced }),
-            }),
-          ),
-    ),
+    Effect.flatMap((outcome) => (outcome.exitCode === 0 ? Effect.void : Effect.fail(failure(outcome)))),
   );
+};
 
 const extractStagedArchive = <E, R>(
   options: ProviderDataPlaneOptions,

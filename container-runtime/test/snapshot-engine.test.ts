@@ -5,6 +5,7 @@ import { AppId, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeProviderDataPlane, volumeWitnessImage } from "../src/data-plane.ts";
 import { inspectPodmanSnapshot } from "../src/snapshot-images.ts";
+import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
@@ -176,6 +177,46 @@ test.each([
         ? { _tag: "Success" }
         : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "restoreVolume" } },
     );
+  },
+);
+
+test.each(["changed", "unknown"])(
+  "restore leaves only disposal pending when the engine is %s after publication",
+  async (state) => {
+    const { engine, plane, change } = managed("a");
+    const snapshot = await Effect.runPromise(Effect.scoped(plane.snapshotVolume(capture)));
+    let commits = 0;
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        plane.restoreVolume(
+          { snapshot, target: volume, expectedTargetGeneration: "gen-1" },
+          {
+            onCommit: () => {
+              commits++;
+              change(state === "changed" ? "b" : "");
+            },
+          },
+        ),
+      ).pipe(Effect.result),
+    );
+
+    expect(commits).toBe(1);
+    const calls = engine.containers.history.map(({ config }) =>
+      classifyVolumeArchiveCommand(config.Cmd ?? []),
+    );
+    expect(calls.map(({ kind }) => kind)).toEqual(["snapshot-capture", "snapshot-extract", "publish"]);
+    const publication = calls.at(-1);
+    if (publication?.kind !== "publish") throw new Error("Missing snapshot publication");
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "VolumeOperationError",
+        operation: "restoreVolume",
+        store: volume.store,
+        details: { phase: "dispose", replaced: `.lando-replaced-${publication.id}` },
+        cause: { _tag: "VolumeOperationError" },
+      },
+    });
   },
 );
 
