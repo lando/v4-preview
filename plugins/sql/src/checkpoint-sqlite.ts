@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import type { SnapshotParticipantRestore, SnapshotParticipantTarget } from "@lando/sdk/plugins";
+import type {
+  SnapshotParticipant,
+  SnapshotParticipantRestore,
+  SnapshotParticipantTarget,
+} from "@lando/sdk/plugins";
 import type { SnapshotHandle } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { admitSqliteCheckpoint, sqliteCheckpointContext } from "./checkpoint-sqlite-context.ts";
@@ -62,7 +66,7 @@ export const validateCheckpointSqlite = Effect.fn("Sql.validateCheckpointSqlite"
 }, Effect.scoped);
 
 export const restoreCheckpointSqlite = Effect.fn("Sql.restoreCheckpointSqlite")(function* (
-  input: SnapshotParticipantRestore,
+  input: Parameters<SnapshotParticipant["restore"]>[0],
   member: SqliteCheckpointMember,
 ) {
   yield* validateCheckpointSqlite(input, member);
@@ -75,17 +79,19 @@ export const restoreCheckpointSqlite = Effect.fn("Sql.restoreCheckpointSqlite")(
       reason: "Restore must hold the database lock continuously from recovery capture to publication.",
       remediation: "Retry the checkpoint restore with the admitted SQLite targets.",
     });
-  const { deps } = held.context;
   if (held.publish !== undefined) {
     yield* held.verify;
-    return yield* held.publish;
+    return yield* Effect.uninterruptible(
+      input.beforeCommit.pipe(Effect.andThen(held.publish), Effect.andThen(Effect.sync(input.onCommit))),
+    );
   }
   const source = yield* stageVerifiedSqliteCheckpoint({
-    deps,
+    deps: held.context.deps,
     helper: held.helper,
     target,
     snapshot: input.snapshot,
   });
   yield* held.verify;
-  return yield* held.mutation.commit(randomUUID(), source);
+  yield* input.beforeCommit;
+  return yield* held.mutation.commit(randomUUID(), source, input.onCommit);
 }, Effect.scoped);

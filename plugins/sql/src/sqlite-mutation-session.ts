@@ -1,6 +1,6 @@
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
-import { type Cause, Duration, Effect, Fiber, Queue, Stream } from "effect";
+import { type Cause, Duration, Effect, Exit, Fiber, Queue, Stream } from "effect";
 import {
   type SqliteHelperContext,
   type SqliteHelperDeps,
@@ -124,7 +124,7 @@ export const lockSqliteMutation = Effect.fn("Sql.lockSqliteMutation")(function* 
                 refuse("Cannot read SQLite version.", String(cause), "Check snapshot scratch permissions."),
             }),
           },
-    commit: Effect.fnUntraced(function* (id: string, source?: string) {
+    commit: Effect.fnUntraced(function* (id: string, source?: string, onCommit?: () => void) {
       // Dot-command arguments are generated scratch paths, never authored database names.
       const sql =
         source === undefined
@@ -136,32 +136,38 @@ export const lockSqliteMutation = Effect.fn("Sql.lockSqliteMutation")(function* 
         "Check database state before retrying.",
       );
       const receiptFile = Bun.file(completed.host);
+      const acknowledge = Effect.gen(function* () {
+        const receipt = yield* Effect.tryPromise({
+          try: () => receiptFile.text(),
+          catch: (cause) =>
+            refuse(
+              "Cannot verify SQLite mutation completion.",
+              String(cause),
+              "Check database state before retrying.",
+            ),
+        });
+        if (holdThroughScope === true ? receipt !== `${id}\n` : receipt.trim() !== id)
+          return yield* receiptError;
+        onCommit?.();
+      });
       const completion = `${sql}\n${sqliteIntegritySql}\n.output ${JSON.stringify(completed.target)}\n${sqliteCompletionReceiptSql(`'${id.replaceAll("'", "''")}'`)}\n.output stdout\n`;
       if (holdThroughScope === true) {
         // Open the settlement marker only after closing the receipt, even when no success was recorded.
-        yield* send(
+        return yield* send(
           `${completion}.output ${JSON.stringify(settled.target)}\n.print settled\n.output stdout\n`,
-        );
-        yield* Effect.raceFirst(
-          waitForFile("complete", settled.host, receiptError),
-          failOnExit(receiptError),
-        );
-      } else {
-        yield* send(`${completion}.quit\n`);
-        yield* Queue.end(input);
-        yield* Fiber.join(runner);
-      }
-      const receipt = yield* Effect.tryPromise({
-        try: () => receiptFile.text(),
-        catch: (cause) =>
-          refuse(
-            "Cannot verify SQLite mutation completion.",
-            String(cause),
-            "Check database state before retrying.",
+        ).pipe(
+          Effect.andThen(
+            Effect.raceFirst(waitForFile("complete", settled.host, receiptError), failOnExit(receiptError)),
           ),
-      });
-      if (holdThroughScope === true ? receipt !== `${id}\n` : receipt.trim() !== id)
-        return yield* receiptError;
+          // Cancellation or helper exit can win the wait after a valid receipt was written.
+          // Report that commit without turning an interrupted, unproven write into a receipt error.
+          Effect.onExit((exit) => (Exit.isSuccess(exit) ? acknowledge : Effect.ignore(acknowledge))),
+        );
+      }
+      yield* send(`${completion}.quit\n`);
+      yield* Queue.end(input);
+      yield* Fiber.join(runner);
+      yield* acknowledge;
     }),
   };
 });

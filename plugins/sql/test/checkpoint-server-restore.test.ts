@@ -73,6 +73,7 @@ test.each([
     const checkpoint = await new Bun.Archive({ payload: "checkpoint" }).bytes();
     const write = (bytes: Uint8Array) =>
       runtime.importVolume({ target: ref, archive: Stream.make(bytes), beforeCommit: Effect.void });
+    const progress: string[] = [];
 
     const { result, bytes } = await Effect.runPromise(
       Effect.gen(function* () {
@@ -99,7 +100,14 @@ test.each([
         const snapshot = yield* mover.resolveSnapshot(handle.id, { ownerKey: handle.ownerKey, store });
         yield* write(before);
         const result = yield* snapshotParticipant
-          .restore({ plan, service, store, snapshot })
+          .restore({
+            plan,
+            service,
+            store,
+            snapshot,
+            beforeCommit: Effect.sync(() => void progress.push("publishing")),
+            onCommit: () => progress.push("committed"),
+          })
           .pipe(Effect.result);
         const bytes = yield* Stream.runCollect(runtime.exportVolume(ref));
         return { result, bytes };
@@ -143,6 +151,7 @@ test.each([
     } else {
       expect(result).toMatchObject({ _tag: "Success" });
     }
+    expect(progress).toEqual(expected === "refused" ? [] : ["publishing", "committed"]);
     expect(Buffer.concat(bytes)).toEqual(Buffer.from(expected === "refused" ? before : checkpoint));
     expect(await Effect.runPromise(databaseMigrationUnsettled(state, store))).toBe(expected === "unsettled");
   },

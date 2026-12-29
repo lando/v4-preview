@@ -1,5 +1,5 @@
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
-import type { SnapshotParticipantRestore } from "@lando/sdk/plugins";
+import type { SnapshotParticipant, SnapshotParticipantRestore } from "@lando/sdk/plugins";
 import { PortablePath, isIdleRunStatus, planAppIdentity, snapshotHandle } from "@lando/sdk/schema";
 import { DataMover, RuntimeProvider, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { recordDatabaseMigration } from "@lando/state-store/database-migration";
@@ -109,7 +109,7 @@ export const validateCheckpointServer = Effect.fn("Sql.validateCheckpointServer"
 });
 
 export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(function* (
-  input: SnapshotParticipantRestore,
+  input: Parameters<SnapshotParticipant["restore"]>[0],
   member: SqlCheckpointMember,
 ) {
   const { provider, volume, runtime, refuse, needsMigrationRecord } = yield* serverMember(input, member);
@@ -161,6 +161,8 @@ export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(
           ? refuse("The volume disappeared before restore.")
           : databaseVolumeError(service, verified);
       if (needsMigrationRecord) yield* recordDatabaseMigration(stateStore, identity);
+      yield* input.beforeCommit;
     }),
+    onCommit: input.onCommit,
   });
 }, Effect.scoped);

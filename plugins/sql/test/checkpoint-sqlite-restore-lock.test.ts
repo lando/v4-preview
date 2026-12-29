@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
@@ -31,13 +32,15 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
   { captureRecovery: true, interrupt: false, missing: false, externalCreates: false, volume: true },
   { captureRecovery: false, interrupt: false, missing: false, externalCreates: false, volume: true },
   { captureRecovery: false, interrupt: true, missing: false, externalCreates: false },
+  { captureRecovery: false, interrupt: false, missing: false, externalCreates: false, damaged: true },
   { captureRecovery: false, interrupt: false, missing: true, externalCreates: false },
+  { captureRecovery: false, interrupt: false, missing: true, externalCreates: false, cancelAtLink: true },
   { captureRecovery: false, interrupt: false, missing: true, externalCreates: true },
   { captureRecovery: false, interrupt: true, missing: true, externalCreates: false },
   { captureRecovery: true, interrupt: false, missing: true, externalCreates: false },
 ])(
   "checkpoint restore excludes external SQLite writers (%p)",
-  async ({ captureRecovery, interrupt, missing, externalCreates, volume }) => {
+  async ({ captureRecovery, interrupt, missing, externalCreates, volume, damaged, cancelAtLink }) => {
     const root = AbsolutePath.make(makeProcessTestDir("lando-checkpoint-sqlite-lock-"));
     const service = ServiceName.make("appserver");
     const path = volume ? "data/site.sqlite" : "site.sqlite";
@@ -105,6 +108,15 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
       metadata: { service, family: "sqlite", path, version: "3.45.1", recoveryReason: "manual" },
     });
     const request = { plan, service, store, snapshot };
+    if (damaged) await Bun.write(archive, "damaged");
+    const controller = new AbortController();
+    const run = hostSqliteRunner(plan.provider);
+    const progress: string[] = [];
+    const restore = {
+      ...request,
+      beforeCommit: Effect.sync(() => void progress.push("publishing")),
+      onCommit: () => progress.push("committed"),
+    };
     const outcome = await Effect.runPromiseExit(
       Effect.gen(function* () {
         const member = yield* checkpointMember(request);
@@ -126,7 +138,7 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
                   ).toBe(0);
               });
               if (interrupt) return yield* Effect.interrupt;
-              yield* restoreCheckpointSqlite(request, member);
+              yield* restoreCheckpointSqlite(restore, member);
               const writer = yield* Effect.promise(() =>
                 sqlite(db, "UPDATE state SET value='write during remaining restore';"),
               );
@@ -139,7 +151,7 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
             const writer = yield* Effect.promise(() =>
               sqlite(db, "UPDATE state SET value='unprotected write';"),
             );
-            yield* restoreCheckpointSqlite(request, member);
+            yield* restoreCheckpointSqlite(restore, member);
             const laterWriter = yield* Effect.promise(() =>
               sqlite(db, "UPDATE state SET value='write during remaining restore';"),
             );
@@ -169,12 +181,25 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
             }),
           pullArtifact: ({ ref }) =>
             Effect.succeed({ providerId: plan.provider, ref, digest: sqliteHelperImage.digest }),
-          run: hostSqliteRunner(plan.provider),
+          run: (spec) =>
+            run(spec).pipe(
+              Effect.tap(() =>
+                cancelAtLink && existsSync(db) ? Effect.sync(() => controller.abort()) : Effect.void,
+              ),
+            ),
         }),
       ),
+      { signal: controller.signal },
     );
+    if (damaged) {
+      expect(Exit.isFailure(outcome)).toBe(true);
+      expect(progress).toEqual([]);
+      expect((await sqlite(db, "SELECT value FROM state;")).value).toBe("before restore");
+      return;
+    }
     if (externalCreates) {
       expect(Exit.isFailure(outcome)).toBe(true);
+      expect(progress).not.toContain("committed");
       expect((await sqlite(db, "SELECT value FROM state;")).value).toBe("external");
       expect((await readdir(root)).sort()).toEqual([path, "state"]);
       return;
@@ -185,10 +210,10 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
       expect(await readdir(root)).toEqual(["state"]);
       return;
     }
-    if (interrupt) {
+    if (interrupt || cancelAtLink) {
       if (!Exit.isFailure(outcome)) throw new Error("The restore scope was not interrupted.");
       expect(Cause.hasInterruptsOnly(outcome.cause)).toBe(true);
-      if (missing) {
+      if (missing && !cancelAtLink) {
         await expect(lstat(db)).rejects.toMatchObject({ code: "ENOENT" });
         expect(await readdir(root)).toEqual(["state"]);
         return;
@@ -196,6 +221,7 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
     } else if (Exit.isFailure(outcome)) {
       await Effect.runPromise(outcome);
     }
+    expect(progress).toEqual(["publishing", "committed"]);
     expect(await sqlite(db, "SELECT value FROM state;")).toEqual({
       code: 0,
       value: "checkpoint",

@@ -71,6 +71,14 @@ export interface SnapshotParticipant {
     body: Effect.Effect<A, E, R>,
     captureRecovery?: boolean,
   ) => Effect.Effect<A, E | SqlRecoveryUnavailableError, R | SnapshotParticipantServices>;
-  /** Same-owner holders are already stopped. */
-  readonly restore: (input: SnapshotParticipantRestore) => ParticipantEffect<void>;
+  /**
+   * Holders are already stopped. Run `beforeCommit` after staging and checks, immediately before
+   * live data may change. Call `onCommit` synchronously once publication is proven, before cleanup.
+   */
+  readonly restore: (
+    input: SnapshotParticipantRestore & {
+      readonly beforeCommit: Effect.Effect<void>;
+      readonly onCommit: () => void;
+    },
+  ) => ParticipantEffect<void>;
 }

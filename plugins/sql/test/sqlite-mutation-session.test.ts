@@ -16,12 +16,14 @@ test.each([
   ["successful helper exit without a receipt fails", "exit", undefined],
   ["settlement without a valid receipt fails", "invalid", undefined],
   ["interruption during restore closes the helper", "interrupt", undefined],
+  ["interruption after SQLite writes its receipt still reports the commit", "committed", undefined],
 ] as const)("SQLite mutation session: %s", async (_description, scenario, timedOutput) => {
   const root = AbsolutePath.make(makeProcessTestDir("sqlite-mutation-session-"));
   const target = { kind: "file", family: "sqlite", name: "app", type: "php", path: "site.sqlite" } as const;
   const started = Deferred.makeUnsafe<void>();
   const cleaned = Deferred.makeUnsafe<void>();
   const resume = Deferred.makeUnsafe<void>();
+  let commits = 0;
   const probeEntered = Promise.withResolvers<void>();
   const outputs = new Map(
     [".version", ".ready", ".settled"].map((suffix) => [suffix, Promise.withResolvers<boolean>()]),
@@ -63,9 +65,10 @@ test.each([
         writeOutput(prelude, "ready", "ready\n");
         if (scenario !== "backup") {
           const mutation = decode(yield* read);
+          if (scenario === "committed") writeOutput(mutation, "completed", "restore-id\n");
           yield* Deferred.succeed(started, undefined);
           if (scenario === "exit") return { exitCode: 0, stdout: "", stderr: "" };
-          if (scenario !== "interrupt") {
+          if (scenario !== "interrupt" && scenario !== "committed") {
             if (scenario === "restore") yield* Deferred.await(resume);
             writeOutput(mutation, "completed", scenario === "restore" ? "restore-id\n" : "");
             writeOutput(mutation, "settled", "settled\n");
@@ -117,7 +120,9 @@ test.each([
           if (mutation.backup === undefined) return yield* Effect.die("Missing verified backup.");
           expect(yield* mutation.backup.version).toBe("3.45.1");
         } else {
-          yield* mutation.commit("restore-id", "/scratch/source.sqlite");
+          yield* mutation.commit("restore-id", "/scratch/source.sqlite", () => {
+            commits++;
+          });
         }
         expect(yield* Deferred.isDone(cleaned)).toBe(false);
       }).pipe(Effect.scoped, Effect.forkChild);
@@ -127,7 +132,7 @@ test.each([
         yield* Effect.promise(() => probeEntered.promise);
         yield* TestClock.adjust("31 seconds");
         yield* Deferred.succeed(resume, undefined);
-      } else if (scenario === "interrupt") {
+      } else if (scenario === "interrupt" || scenario === "committed") {
         yield* Fiber.interrupt(restore);
       }
       const result = yield* Fiber.await(restore);
@@ -137,6 +142,7 @@ test.each([
           yield* result;
           break;
         case "interrupt":
+        case "committed":
           expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
           break;
         case "startup":
@@ -148,6 +154,7 @@ test.each([
           );
           break;
       }
+      expect(commits).toBe(scenario === "restore" || scenario === "committed" ? 1 : 0);
       expect(yield* Deferred.isDone(cleaned)).toBe(true);
     }).pipe(
       Effect.provide(TestClock.layer()),

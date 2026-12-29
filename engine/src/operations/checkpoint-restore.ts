@@ -131,8 +131,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
             const quietDuringRestore = verifyQuiet.pipe(
               Effect.andThen(assertQuietCheckpointVolumes(locked, ordinaryVolumes)),
             );
-            // Staging is reversible. Publication (or entering a participant that owns publication)
-            // makes the whole group unsafe to resume until all members have completed.
+            // Staging is reversible. Once any store may have changed, the whole group must finish.
             const beginPublication = Effect.uninterruptible(
               keepStopped.pipe(
                 Effect.andThen(
@@ -148,7 +147,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                 recovery = yield* captureCheckpoint(locked, prepared, quietDuringRestore);
               for (const entry of admitted) {
                 yield* quietDuringRestore;
-                const mark = () => {
+                const onCommit = () => {
                   restored.add(entry.request.store);
                 };
                 switch (entry.kind) {
@@ -156,18 +155,20 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                     yield* Effect.scoped(
                       mover.restore(entry.handle, entry.ref, {
                         beforeCommit: quietDuringRestore.pipe(Effect.andThen(beginPublication)),
-                        onCommit: mark,
+                        onCommit,
                       }),
                     );
                     break;
                   case "participant":
-                    yield* beginPublication;
-                    yield* entry.participant.restore(entry.request);
+                    yield* entry.participant.restore({
+                      ...entry.request,
+                      beforeCommit: beginPublication,
+                      onCommit,
+                    });
                     break;
                   default:
                     return entry satisfies never;
                 }
-                mark();
               }
             });
             yield* sqlite.length > 0 && participant !== undefined
