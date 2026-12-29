@@ -238,6 +238,7 @@ export * from "./service-route.ts";
 export * from "./service-run-observation.ts";
 export * from "./service-shutdown.ts";
 export * from "./services/index.ts";
+export * from "./snapshot-participant-contribution.ts";
 export * from "./sqlite.ts";
 export * from "./storage-reset.ts";
 export * from "./subscriber.ts";

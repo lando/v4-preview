@@ -1,8 +1,9 @@
 import { resolve } from "node:path";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { sqliteFileMount } from "@lando/data-mover/sqlite-mount";
 import { isPathWithin } from "@lando/paths";
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
-import type { SnapshotParticipant, SnapshotParticipantTarget } from "@lando/sdk/plugins";
+import type { SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import {
   type AppPlanBase,
   type ServiceName,
@@ -12,8 +13,8 @@ import {
   planAppIdentity,
   planDataId,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
-import { bundledPluginModules } from "../composition.ts";
+import { Context, Effect } from "effect";
+import { loadSnapshotParticipant } from "../plugins/snapshot-participants.ts";
 import { catalogDatabaseDataMount } from "./database-convergence/target.ts";
 
 export type CheckpointStore = {
@@ -63,23 +64,18 @@ export const checkpointMemberStore = (
         (entry.kind === "volume" && entry.holders.includes(member.service))),
   );
 
-const participantUnavailable = (cause?: unknown) =>
-  new AppCheckpointConflictError({
-    reason: "snapshot-participant",
-    message: "The SQL snapshot participant is unavailable.",
-    remediation: "Enable the bundled SQL plugin before capturing or restoring database stores.",
-    ...(cause === undefined ? {} : { cause }),
-  });
+const CheckpointParticipant = Context.Reference<ReturnType<typeof loadSnapshotParticipant>>(
+  "@lando/engine/CheckpointParticipant",
+  { defaultValue: loadSnapshotParticipant },
+);
 
-export const sqlParticipant: () => Effect.Effect<SnapshotParticipant, AppCheckpointConflictError> = Effect.fn(
-  "AppCheckpoint.sqlParticipant",
-)(function* () {
-  const load = bundledPluginModules().find(
-    ({ snapshotParticipant }) => snapshotParticipant !== undefined,
-  )?.snapshotParticipant;
-  if (load === undefined) return yield* participantUnavailable();
-  return yield* Effect.tryPromise({ try: load, catch: participantUnavailable });
-});
+// Inventory, writer locks and mutation must share one instance, even for a stateful loader.
+export const withCheckpointParticipant = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(Effect.cached(loadSnapshotParticipant()), (load) =>
+    Effect.provideService(body, CheckpointParticipant, load),
+  );
+
+export const sqlParticipant = () => Effect.flatten(CheckpointParticipant);
 
 // The SQL participant only admits bind-backed files on the checkout's direct app mount.
 const sqliteBindHolders = (plan: AppPlanBase, service: ServiceName, path: string): readonly ServiceName[] => {
@@ -100,8 +96,13 @@ export const checkpointStores = Effect.fn("AppCheckpoint.stores")(function* (pla
     const mount = catalogDatabaseDataMount(service);
     return mount === undefined ? [] : [{ service: service.name, store: mount.store }];
   });
+  const sqlite = services.flatMap((planned) =>
+    planned.sqlite === undefined || clonedServiceParent(planned) !== undefined
+      ? []
+      : [{ planned, path: canonicalSqlitePath(planned.sqlite.path) }],
+  );
   const participants =
-    databaseMounts.length > 0 || services.some(({ sqlite }) => sqlite !== undefined)
+    databaseMounts.length > 0 || sqlite.length > 0
       ? yield* Effect.flatMap(sqlParticipant(), (participant) => participant.stores(plan))
       : [];
   const excluded = new Set(services.flatMap(({ home }) => (home?.state === "persisted" ? [home.store] : [])));
@@ -136,17 +137,23 @@ export const checkpointStores = Effect.fn("AppCheckpoint.stores")(function* (pla
     const owner = holders.find((service) => clonedServiceParent(plan.services[service] ?? {}) === undefined);
     if (owner !== undefined) stores.push({ ...binding, service: owner, store: name, kind: "volume" });
   }
-  for (const entry of participants) {
-    if (entry.kind !== "sqlite") continue;
-    const { backingStore: physical, service, store } = entry;
-    const planned = plan.services[service];
+  for (const { planned, path } of sqlite.sort((a, b) => a.planned.name.localeCompare(b.planned.name))) {
+    const service = planned.name;
+    const covering = sqliteFileMount(planned, { path });
+    const physical = covering?.type === "volume" ? covering.store : undefined;
+    const files = participants.filter((entry) => entry.kind === "sqlite" && entry.service === service);
+    const [file] = files;
+    if (files.length !== 1 || file?.store !== sqliteSnapshotStore(path) || file.backingStore !== physical)
+      return yield* new AppCheckpointConflictError({
+        reason: "snapshot-participant",
+        message: `The snapshot participant did not identify the SQLite file and its backing store for ${service}.`,
+        remediation: "Enable a participant that supports all declared SQLite files before retrying.",
+      });
     const volume = stores.find((candidate) => candidate.physical === physical && candidate.kind !== "sqlite");
-    if (planned?.sqlite === undefined || (physical !== undefined && volume === undefined)) continue;
-    const path = canonicalSqlitePath(planned.sqlite.path);
-    const covering = physical === undefined ? undefined : sqliteFileMount(planned, { path });
+    if (physical !== undefined && volume === undefined) continue;
     stores.push({
       service,
-      store,
+      store: file.store,
       kind: "sqlite",
       physical,
       path,

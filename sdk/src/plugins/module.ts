@@ -325,7 +325,7 @@ export interface LandoPluginModule {
   readonly runtimeProviders?: ReadonlyMap<ProviderId, RuntimeProviderContribution>;
   readonly renderers?: ReadonlyMap<string, RendererContribution>;
   readonly commands?: ReadonlyMap<string, ExecutableCommandLoader>;
-  readonly snapshotParticipant?: () => Promise<SnapshotParticipant>;
+  readonly snapshotParticipants?: ReadonlyMap<string, () => Promise<SnapshotParticipant>>;
   readonly configTranslators?: ReadonlyMap<string, ConfigTranslatorLoader>;
   readonly fileSyncEngines?: ReadonlyMap<string, FileSyncEngineContribution>;
   readonly certificateAuthorities?: ReadonlyMap<string, CertificateAuthorityContributionLayer>;

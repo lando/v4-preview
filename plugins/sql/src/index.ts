@@ -14,6 +14,7 @@ export const manifest = Schema.decodeSync(PluginManifest)({
   enabled: true,
   entry: "./src/index.ts",
   contributes: {
+    snapshotParticipants: [{ id: "sql" }],
     commands: [
       { id: "db:import", summary: "Import a database dump into a service.", destructive: "when-needed" },
       { id: "db:export", summary: "Export a database dump from a service.", destructive: "when-needed" },
@@ -43,7 +44,9 @@ export const manifest = Schema.decodeSync(PluginManifest)({
 export const plugin = definePlugin({
   name: manifest.name,
   manifest,
-  snapshotParticipant: () => import("./snapshot-participant.ts").then((module) => module.snapshotParticipant),
+  snapshotParticipants: new Map([
+    ["sql", () => import("./snapshot-participant.ts").then((module) => module.snapshotParticipant)],
+  ]),
   commands: new Map([
     ["db:import", () => import("./commands/import.ts").then((module) => module.spec)],
     ["db:export", () => import("./commands/export.ts").then((module) => module.spec)],
