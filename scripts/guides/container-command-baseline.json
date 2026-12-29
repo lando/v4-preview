@@ -555,13 +555,7 @@
     "lando greet prod --loud"
   ],
   "docs/guides/tooling/git-worktrees.mdx": [
-    "lando db:restore before-migration --yes",
     "lando db:seed --from-app shop",
-    "lando db:seed --snapshot seeded",
-    "lando db:snapshot --label before-migration",
-    "lando db:snapshot --label seeded",
-    "lando db:snapshots",
-    "lando db:snapshots --from-app shop",
     "lando exec web -- printenv DB_NAME",
     "lando psql -tAc 'SELECT count(*) FROM products;'"
   ],

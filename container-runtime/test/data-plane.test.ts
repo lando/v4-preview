@@ -42,13 +42,16 @@ const volumeGeneration = "00000000-0000-4000-8000-000000000001";
 const adoptedGeneration = "00000000-0000-4000-8000-000000000009";
 const replacementGeneration = "00000000-0000-4000-8000-000000000010";
 const adoptedOwnerRoot = AbsolutePath.make("/canonical/app");
+const snapshotDigest = `sha256:${"c".repeat(64)}`;
 const removableSnapshot = {
   provider: "test",
   id: "SNAP/name",
-  digest: "sha256:snap",
+  digest: snapshotDigest,
   sizeBytes: 1,
   format: "native" as const,
 };
+const removableTag = "localhost/lando-volume-snapshot:snap-name";
+const removableImage = { Id: snapshotDigest, Size: 1, RepoTags: [removableTag] };
 
 describe("snapshot artifact removal", () => {
   test.each([
@@ -60,11 +63,7 @@ describe("snapshot artifact removal", () => {
   ] as const)(
     "rejects $operation with capability $capability and format $format before HTTP",
     async ({ capability, operation, format }) => {
-      let requests = 0;
       const engine = new FakeEngine();
-      engine.observers.set("image.delete", () => {
-        requests += 1;
-      });
       const plane = makeProviderDataPlane({
         providerId: "test",
         capabilities: { volumeSnapshot: capability },
@@ -95,14 +94,18 @@ describe("snapshot artifact removal", () => {
         },
       });
       if (result._tag === "Failure") expect(result.failure).toBeInstanceOf(ProviderCapabilityError);
-      expect(requests).toBe(0);
+      expect(engine.requests).toEqual([]);
     },
   );
 
   test.each([200, 204, 404])("native removal accepts HTTP %d", async (status) => {
     const requests: string[] = [];
     const engine = new FakeEngine().fail("image.delete", { status, body: "" });
-    engine.observers.set("image.delete", (request) => requests.push(`${request.method} ${request.path}`));
+    engine.assets.images.set(removableTag, removableImage);
+    engine.observers.set("image.delete", (request) => {
+      requests.push(`${request.method} ${request.path}`);
+      engine.assets.images.delete(removableTag);
+    });
     const plane = makeProviderDataPlane({
       providerId: "test",
       capabilities: { volumeSnapshot: "native" },
@@ -110,11 +113,12 @@ describe("snapshot artifact removal", () => {
       api: engine.api,
     });
     await Effect.runPromise(Effect.scoped(plane.removeVolumeSnapshot(removableSnapshot)));
-    expect(requests).toEqual(["DELETE /images/localhost%2Flando-volume-snapshot%3Asnap-name"]);
+    expect(requests).toEqual([`DELETE /images/${snapshotDigest.slice(7)}?noprune=true`]);
   });
 
   test("native removal fails tagged on an image in use", async () => {
     const engine = new FakeEngine().fail("image.delete", { status: 409, body: "image in use" });
+    engine.assets.images.set(removableTag, removableImage);
     const plane = makeProviderDataPlane({
       providerId: "test",
       capabilities: { volumeSnapshot: "native" },
@@ -131,11 +135,7 @@ describe("snapshot artifact removal", () => {
   });
 
   test("foreign provider snapshots fail without HTTP requests", async () => {
-    let requests = 0;
     const engine = new FakeEngine();
-    engine.observers.set("image.delete", () => {
-      requests += 1;
-    });
     const plane = makeProviderDataPlane({
       providerId: "test",
       capabilities: { volumeSnapshot: "native" },
@@ -151,7 +151,7 @@ describe("snapshot artifact removal", () => {
       _tag: "Failure",
       failure: { _tag: "VolumeOperationError", remediation: "Remove this snapshot with provider docker." },
     });
-    expect(requests).toBe(0);
+    expect(engine.requests).toEqual([]);
   });
 });
 const plan = makeAppPlanFixture({
@@ -175,7 +175,8 @@ const makeWitnessVolumeApi = (
     ...(Object.keys(labels).length === 0 ? {} : { Labels: labels }),
   };
   engine.assets.volumes.set("data", volume);
-  engine.assets.images.set("localhost/lando-volume-snapshot:snapshot", { Id: "sha256:snapshot", Size: 8 });
+  const tag = "localhost/lando-volume-snapshot:snapshot";
+  engine.assets.images.set(tag, { Id: snapshotDigest, Size: 8, RepoTags: [tag] });
   const setGeneration = (generation: string) => {
     engine.containers.behavior = {
       stdout: bytes(`${JSON.stringify({ version: 1, generation, ownerRoot: adoptedOwnerRoot })}\n`),
@@ -385,7 +386,8 @@ describe("provider data plane", () => {
 
     expect(snapshot.provider).toBe(ProviderId.make("test"));
     expect(snapshot.id).toBe("snap");
-    expect(snapshot).toMatchObject({ digest: "sha256:native-snapshot", sizeBytes: 4096, format: "native" });
+    const image = engine.assets.images.get("localhost/lando-volume-snapshot:snap");
+    expect(snapshot).toMatchObject({ digest: image?.Id, sizeBytes: 4096, format: "native" });
     expect(deletedImages).toEqual([]);
     expect(paths.some((path) => path.includes("/commit?"))).toBe(true);
     expect(commits).toEqual([
@@ -395,6 +397,7 @@ describe("provider data plane", () => {
           "dev.lando.snapshot-store": "store-key",
           "dev.lando.volume-snapshot": "TRUE",
           "dev.lando.snapshot-id": "snap",
+          "dev.lando.snapshot-attempt": expect.any(String),
           "dev.lando.app": "app",
           "dev.lando.store": "data",
           "dev.lando.provider": "test",
@@ -407,7 +410,6 @@ describe("provider data plane", () => {
     "rolls back a committed snapshot and preserves the inspect error when deletion returns %p",
     async (deleteResult) => {
       // Given: commit succeeds but the following image inspection fails.
-      const requests: string[] = [];
       const inspectError = new VolumeOperationError({
         providerId: "test",
         operation: "inspect",
@@ -425,8 +427,10 @@ describe("provider data plane", () => {
         "image.delete",
         deleteResult === "transport failure" ? deleteError : { status: deleteResult, body: "" },
       );
-      for (const operation of ["image.commit", "image.delete"] as const)
-        engine.observers.set(operation, (request) => requests.push(`${request.method} ${request.path}`));
+      let committedId: string | undefined;
+      engine.observers.set("image.inspect", () => {
+        committedId = engine.assets.images.get(removableTag)?.Id;
+      });
       const provider = makeProviderDataPlane({
         providerId: "test",
         capabilities: { volumeSnapshot: "native" },
@@ -436,60 +440,93 @@ describe("provider data plane", () => {
       });
 
       // When: the snapshot fails before a reference can be returned.
-      const result = await Effect.runPromise(
+      const result = await Effect.runPromiseExit(
         Effect.scoped(
           provider.snapshotVolume({ volume: { app: appId, store: "data" }, snapshotId: "SNAP/name" }),
-        ).pipe(Effect.result),
+        ),
       );
 
-      // Then: rollback targets the committed tag without replacing the original failure.
-      expect(requests.some((request) => request.startsWith("POST /commit?"))).toBe(true);
-      expect(requests.filter((request) => request.startsWith("DELETE /images/"))).toEqual([
-        "DELETE /images/localhost%2Flando-volume-snapshot%3Asnap-name",
-      ]);
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          _tag: "VolumeOperationError",
-          operation: inspectError.operation,
-          remediation: inspectError.remediation,
-        },
+      // Then: rollback targets the receipt, and even a 404 is a failure while the image still exists.
+      if (!committedId || !Exit.isFailure(result))
+        throw new Error("Expected a committed image and failed inspection");
+      expect(
+        engine.requests.filter(({ operation }) => operation === "image.delete").map(({ path }) => path),
+      ).toEqual([`/images/${committedId.slice(7)}?noprune=true`]);
+      const outcome = failureOutcomeFromCause(result.cause);
+      expect(outcome.error).toMatchObject({
+        _tag: "VolumeOperationError",
+        operation: inspectError.operation,
+        remediation: inspectError.remediation,
       });
+      if (deleteResult === 204) expect(outcome.additionalErrors).toEqual([]);
+      else
+        expect(outcome.additionalErrors).toMatchObject([
+          {
+            role: "rollback",
+            error: {
+              _tag: "VolumeOperationError",
+              operation: deleteResult === "transport failure" ? "delete" : "snapshotVolume.rollback",
+            },
+          },
+        ]);
     },
   );
 
-  test("rolls back a snapshot when interrupted during the commit request", async () => {
-    // Given: the daemon receives the commit but never returns a response.
-    const commitStarted = Deferred.makeUnsafe<void>();
-    const deletedImages: string[] = [];
-    const engine = new FakeEngine().hang("image.commit", commitStarted);
-    engine.observers.set("image.delete", (request) => deletedImages.push(request.path));
-    const provider = makeProviderDataPlane({
-      providerId: "test",
-      capabilities: { volumeSnapshot: "native" },
-      redactor: passthroughRedactor,
-      pullHelperImage: echoHelperPull(),
-      api: engine.api,
-    });
+  test.each(["committed", "previous attempt", "retagged before delete"])(
+    "interrupt during commit cleans up only this attempt: %s",
+    async (scenario) => {
+      // The engine may publish before losing the response, or leave a prior capture at the same tag.
+      const commitStarted = Deferred.makeUnsafe<void>();
+      const engine = new FakeEngine();
+      const tag = "localhost/lando-volume-snapshot:snap";
+      const spec = { volume: { app: appId, store: "data" }, snapshotId: "snap" };
+      const provider = makeProviderDataPlane({
+        providerId: "test",
+        capabilities: { volumeSnapshot: "native" },
+        redactor: passthroughRedactor,
+        pullHelperImage: echoHelperPull(),
+        api: engine.api,
+      });
 
-    // When: the snapshot fiber is interrupted only after the commit request starts.
-    const exit = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fiber = yield* Effect.forkScoped(
-            provider.snapshotVolume({ volume: { app: appId, store: "data" }, snapshotId: "snap" }),
-          );
-          yield* Deferred.await(commitStarted);
-          yield* Fiber.interrupt(fiber);
-          return yield* Fiber.await(fiber);
-        }),
-      ),
-    );
+      if (scenario === "previous attempt")
+        await Effect.runPromise(Effect.scoped(provider.snapshotVolume(spec)));
+      const previous = engine.assets.images.get(tag);
+      engine.hang("image.commit", commitStarted);
+      if (scenario !== "previous attempt")
+        engine.observers.set("image.commit", (request) => {
+          engine.assets.commit(request, new URL(request.path, "http://fake-engine"), engine.containers);
+        });
+      if (scenario === "retagged before delete")
+        engine.observers.set("image.delete", () => {
+          const committed = engine.assets.images.get(tag);
+          if (!committed) throw new Error("Missing committed image");
+          engine.assets.images.set(committed.Id, { ...committed, RepoTags: [] });
+          engine.assets.images.set(tag, { ...removableImage, RepoTags: [tag] });
+        });
+      const exit = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkScoped(provider.snapshotVolume(spec));
+            yield* Deferred.await(commitStarted);
+            expect(engine.assets.images.has(tag)).toBe(true);
+            yield* Fiber.interrupt(fiber);
+            return yield* Fiber.await(fiber);
+          }),
+        ),
+      );
 
-    // Then: cancellation stays cancellation, and the unreturned image is removed.
-    expect(Exit.hasInterrupts(exit)).toBe(true);
-    expect(deletedImages).toEqual(["/images/localhost%2Flando-volume-snapshot%3Asnap"]);
-  });
+      expect(Exit.hasInterrupts(exit)).toBe(true);
+      expect(engine.assets.images.get(tag)?.Id).toBe(
+        scenario === "retagged before delete" ? snapshotDigest : previous?.Id,
+      );
+      expect(engine.requests.filter(({ operation }) => operation === "image.delete")).toHaveLength(
+        scenario === "previous attempt" ? 0 : 1,
+      );
+      expect([...engine.assets.images.values()].filter((image) => image.RepoTags?.length === 0)).toHaveLength(
+        0,
+      );
+    },
+  );
 
   test.each([
     { phase: "before commit", snapshotId: "snap" },
@@ -1082,7 +1119,8 @@ describe("provider data plane", () => {
   test("rejects restore and removal when the observed volume generation changed", async () => {
     const mutations: string[] = [];
     const engine = new FakeEngine();
-    engine.assets.images.set("localhost/lando-volume-snapshot:snap", { Id: "sha256:snapshot", Size: 0 });
+    const tag = "localhost/lando-volume-snapshot:snap";
+    engine.assets.images.set(tag, { Id: snapshotDigest, Size: 0, RepoTags: [tag] });
     engine.assets.volumes.set("data", {
       Name: "data",
       Labels: { "dev.lando.volume-instance": volumeGeneration },
@@ -1105,7 +1143,7 @@ describe("provider data plane", () => {
           snapshot: {
             provider: ProviderId.make("test"),
             id: "snap",
-            digest: "sha256:snapshot",
+            digest: snapshotDigest,
             sizeBytes: 0,
             format: "native",
           },
@@ -1484,7 +1522,7 @@ describe("provider data plane", () => {
           snapshot: {
             provider: ProviderId.make("test"),
             id: "snapshot",
-            digest: "sha256:snapshot",
+            digest: snapshotDigest,
             sizeBytes: bytes("snapshot").byteLength,
             format: "native",
           },

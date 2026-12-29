@@ -85,7 +85,7 @@ const launchCleanup = (temporary: string, directories: readonly string[]): void 
 
 interface WindowsSelfUninstallPlatform {
   readonly temporaryDirectory: () => string;
-  readonly move: (from: string, to: string) => void;
+  readonly move: (from: string, to: string, verify?: () => void) => void | Promise<void>;
   readonly cleanup: (path: string, directories: readonly string[]) => void;
 }
 
@@ -109,8 +109,9 @@ export const windowsSelfUninstallLeftovers = (directory: string): readonly strin
   }
 };
 
-export const stageRunningWindowsExecutable = (
+export const stageRunningWindowsExecutable = async (
   installed: string,
+  verify: () => void,
   purgedDataRoot?: string,
   platform = windows,
 ) => {
@@ -119,13 +120,13 @@ export const stageRunningWindowsExecutable = (
   const directories: string[] = [];
   try {
     try {
-      platform.move(installed, temporary);
+      await platform.move(installed, temporary, verify);
     } catch (cause) {
       if (!(cause instanceof Error) || !("code" in cause) || cause.code !== ERROR_NOT_SAME_DEVICE)
         throw cause;
       const parent = win32.dirname(installed);
       temporary = win32.join(parent, name);
-      platform.move(installed, temporary);
+      await platform.move(installed, temporary, verify);
       if (purgedDataRoot !== undefined) {
         for (let dir = parent; isPathWithin(purgedDataRoot, dir, win32); dir = win32.dirname(dir)) {
           directories.push(dir);

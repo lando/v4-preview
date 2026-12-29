@@ -17,6 +17,8 @@ template: lando
 
 Use the documented `{{ ... }}` expressions rather than shell-style `${VARS}` interpolation; Lando rejects the latter anywhere in a Landofile. To read a host variable into the Landofile, write `{{ env.VAR }}`. To hand `${VAR}` to a container shell untouched, see [Keep `${VAR}` and `{{` as text](#keep-var-and--as-text).
 
+If `VAR` is set on your host, the project may need your [approval to read it](../config/project-approval.mdx#approve-environment-access).
+
 ## Load-time recipe and env
 
 Recipe Landofiles keep values like `php:{{ recipe.php }}`. Lando first composes the authored layers and their fragments, then fills those sites from the merged `recipe.options` before validating the effective Landofile once. It does not look up a recipe plugin or run recipe code.

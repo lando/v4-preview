@@ -85,6 +85,7 @@ export const providerMemberPolicy = {
   snapshotVolume: ["lifecycle", "effect"],
   removeVolumeSnapshot: ["lifecycle", "effect"],
   listVolumeSnapshots: ["metadata", "effect"],
+  inspectVolumeSnapshot: ["metadata", "effect"],
   restoreVolume: ["lifecycle", "effect"],
   listVolumes: ["metadata", "effect"],
   locateVolume: ["metadata", "effect"],

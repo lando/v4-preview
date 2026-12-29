@@ -93,14 +93,20 @@ const dedupeAppliedPlans = (plans: ReadonlyArray<AppPlanBase>): ReadonlyArray<Ap
  * probe per provider when the provider exposes `runtimeStatus`.
  */
 export const observeHostInventory = Effect.fnUntraced(function* (
-  options: { readonly retryCommand?: string; readonly journalProviders?: ReadonlySet<string> } = {},
+  options: {
+    readonly retryCommand?: string;
+    readonly journalProviders?: ReadonlySet<string>;
+    readonly providerId?: ProviderId;
+  } = {},
 ): Effect.fn.Return<HostInventory, never, RuntimeProviderRegistry | PathsService> {
   const registry = yield* RuntimeProviderRegistry;
   const retryCommand = options.retryCommand ?? "lando list";
   const journalProviders = options.journalProviders;
 
   const listResult = yield* registry.list.pipe(Effect.result);
-  const providerIds = Result.isSuccess(listResult) ? listResult.success : [];
+  const providerIds = Result.isSuccess(listResult)
+    ? listResult.success.filter((id) => options.providerId === undefined || id === options.providerId)
+    : [];
   const listError = Result.isFailure(listResult) ? listResult.failure : undefined;
 
   const rawSnapshots: ProviderRuntimeSnapshot[] = [];

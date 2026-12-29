@@ -9,6 +9,7 @@ import type { AbsolutePath, CompilationContext, NamedLandofile, ServiceConfig } 
 import { ServiceConfig as ServiceConfigSchema, validationIssue } from "@lando/sdk/schema";
 import type { FileSystem, PluginRegistry, ServiceTypeInput } from "@lando/sdk/services";
 import { type Context, Effect, Result, Schema } from "effect";
+import { resolveForkServiceInputs } from "../scratch-app/fork-inputs.ts";
 import { isComposeBuild } from "../services/compose-build-artifact.ts";
 import { normalizeConnectionClients } from "../services/connection-client-resolution.ts";
 import { type UserAppDefaults, withUserAppDefaults } from "./app-defaults.ts";
@@ -17,6 +18,7 @@ import { authoredExtraArgsConflict } from "./extra-args.ts";
 import { type DeferredExpressionSites, materializeServiceScopeSites } from "./landofile-scopes.ts";
 import { lowerLauncher } from "./launchers.ts";
 import { loadAuthorizedServiceProjectFiles } from "./node-authoring.ts";
+import { inlineSeccompProfiles } from "./seccomp-profiles.ts";
 import { materializeServicePort } from "./service-port-scope.ts";
 import type { PlanningUnavailableSite } from "./service-seeds.ts";
 import {
@@ -154,8 +156,12 @@ export const resolveSeed = Effect.fnUntraced(function* (
     serviceType,
     pathPrefix,
     landofilePath: input.landofilePath,
-  });
-  const loadedEnvFiles = yield* loadServiceEnvFiles({ appRoot, serviceName: name, service, fileSystem });
+  }).pipe(
+    Effect.flatMap((resolved) =>
+      resolveForkServiceInputs(resolved, { appRoot, file: input.landofilePath, entry: pathPrefix }),
+    ),
+  );
+  const loadedEnvFiles = yield* loadServiceEnvFiles({ appRoot, serviceName: name, service });
   const serviceWithEnvironment = withUserAppDefaults({
     service,
     defaults: appDefaults,
@@ -166,10 +172,19 @@ export const resolveSeed = Effect.fnUntraced(function* (
   const authored = authoredStorageScopes(appRoot, name, serviceWithEnvironment);
   if (authored.invalidCacheEntry !== undefined) yield* Effect.fail(authored.invalidCacheEntry);
   if (authored.globalEntry !== undefined) yield* Effect.fail(rejectGlobalScope(name, authored.globalEntry));
-  const pinnedService: ServiceConfig =
-    resolvedArtifactTag === undefined || serviceWithEnvironment.image !== undefined
-      ? serviceWithEnvironment
-      : { ...serviceWithEnvironment, image: resolvedArtifactTag };
+  const securityOptions = yield* inlineSeccompProfiles({
+    appRoot,
+    serviceName: name,
+    file: input.landofilePath,
+    options: service.security_opt,
+  });
+  const pinnedService: ServiceConfig = {
+    ...serviceWithEnvironment,
+    ...(resolvedArtifactTag === undefined || serviceWithEnvironment.image !== undefined
+      ? {}
+      : { image: resolvedArtifactTag }),
+    ...(securityOptions === undefined ? {} : { security_opt: securityOptions }),
+  };
   const projectFiles = yield* loadAuthorizedServiceProjectFiles({
     appRoot,
     name,

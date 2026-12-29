@@ -1,3 +1,5 @@
+import { sha256Hex } from "@lando/sdk/digest";
+import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import type { ProviderError } from "@lando/sdk/services";
 import { Deferred, Effect, Schema, Stream } from "effect";
 import {
@@ -19,6 +21,13 @@ import {
 } from "./fake-engine-state.ts";
 
 export type { Operation } from "./fake-engine-routes.ts";
+
+const info = { host: { hostname: "fake-engine" }, store: { graphRoot: "/storage" } };
+export const fakeEngineIdentity = engineIdentityFor(
+  ["podman", info.host.hostname, info.store.graphRoot],
+  "/test.sock",
+);
+
 export class FakeEngine implements DataPlaneApiClient {
   readonly containers = new FakeContainers();
   readonly assets = new FakeAssets();
@@ -29,6 +38,7 @@ export class FakeEngine implements DataPlaneApiClient {
   readonly observers = new Map<Operation, (input: DataPlaneHttpRequest) => void>();
   readonly feeds = new Map<Operation, Stream.Stream<Uint8Array, ProviderError>>();
   readonly api: DataPlaneApiClient = {
+    info: Effect.succeed(info),
     request: (input) => this.request(input),
     stream: (input) => this.stream(input),
   };
@@ -36,7 +46,7 @@ export class FakeEngine implements DataPlaneApiClient {
   constructor(behavior: HelperBehavior = {}) {
     this.containers.behavior = behavior;
     for (const ref of ["alpine:3.20", "fixture", "test", dataHelperImage.ref, volumeWitnessImage.ref]) {
-      this.assets.images.set(ref, { Id: "sha256:image", Size: 1, RepoDigests: [ref] });
+      this.assets.images.set(ref, { Id: `sha256:${sha256Hex(ref)}`, Size: 1, RepoDigests: [ref] });
     }
   }
 
@@ -86,10 +96,13 @@ export class FakeEngine implements DataPlaneApiClient {
           return Effect.succeed(json(200, { ID: "fake-engine" }));
         case "container.create": {
           const image = Schema.decodeUnknownSync(Schema.Struct({ Image: Schema.String }))(input.body).Image;
-          if (!this.assets.images.has(image)) return Effect.succeed(missing(image));
+          const resolved = this.assets.image(image);
+          if (!resolved) return Effect.succeed(missing(image));
           const response = this.containers.create(input, url);
           if (response.status === 201) {
-            for (const mount of this.containers.history.at(-1)?.mounts ?? []) {
+            const created = this.containers.history.at(-1);
+            if (created) created.imageId = resolved.Id;
+            for (const mount of created?.mounts ?? []) {
               if (!this.assets.volumes.has(mount.Name))
                 this.assets.volumes.set(mount.Name, { Name: mount.Name });
             }
@@ -116,12 +129,12 @@ export class FakeEngine implements DataPlaneApiClient {
           return Effect.sync(() => this.assets.removeVolume(name, this.containers));
         case "image.commit":
           return Effect.sync(() => this.assets.commit(input, url, this.containers));
-        case "image.inspect":
-          return Effect.succeed(
-            this.assets.images.has(name) ? json(200, this.assets.images.get(name)) : missing(name),
-          );
+        case "image.inspect": {
+          const image = this.assets.image(name);
+          return Effect.succeed(image ? json(200, image) : missing(name));
+        }
         case "image.delete":
-          return Effect.sync(() => (this.assets.images.delete(name) ? json(200, []) : missing(name)));
+          return Effect.sync(() => this.assets.removeImage(name));
         case "image.list": {
           const references = filters().reference ?? [];
           const labels = filters().label ?? [];

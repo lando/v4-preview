@@ -1,17 +1,20 @@
+import { publicationCleanupFailure } from "@lando/container-runtime/interrupted-publication";
 import {
   DATABASE_NEXT_STEP_CONTEXT_KEY,
   annotateFailureContext,
+  failureOutcomeFromCause,
   mapFailureCause,
   mergeFailure,
 } from "@lando/sdk/command-result";
+import { StateStoreError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { Cause, DateTime, Effect, Exit, absurd } from "effect";
 
+import type { settleOwnRestore } from "./interrupted-restore.ts";
 import type { SqlPublisher } from "./progress.ts";
 import type {
   DataReplacement,
   DatabaseState,
-  ReplacementOutcome,
   SqlPhysicalRestore,
   SqlRecoveryContext,
 } from "./recovery-target.ts";
@@ -131,7 +134,7 @@ export const restartOnFailure =
     readonly context: Pick<SqlRecoveryContext, "runtime" | "replacement" | "settleReplacement" | "state">;
     readonly restore: SqlPhysicalRestore | undefined;
     /** Finds out what became of the data when a restore ended before it said so. */
-    readonly settle: Effect.Effect<ReplacementOutcome | undefined>;
+    readonly settle: ReturnType<typeof settleOwnRestore>;
     readonly publish: SqlPublisher;
   }) =>
   <A, E>(body: Effect.Effect<A, E>): Effect.Effect<A, unknown> => {
@@ -141,11 +144,24 @@ export const restartOnFailure =
       let failure: Cause.Cause<unknown> = cause;
       let state = yield* context.state;
       let oldCopy: "removed" | "kept" | undefined;
+      let beforeStart: string | undefined;
       const reached = yield* context.replacement;
       // Settle the data before anything is said about it, or opens it. After the swap this only removes
       // the old copy, which a cancel can leave behind.
       if (reached === "attempted" || (reached === "replaced" && state !== "running")) {
-        const outcome = yield* settle;
+        const settled = yield* Effect.exit(settle);
+        if (Exit.isFailure(settled)) {
+          const { error } = failureOutcomeFromCause(settled.cause);
+          if (error instanceof StateStoreError) beforeStart = publicationCleanupFailure(error).beforeStart;
+          if (Cause.hasInterruptsOnly(cause))
+            yield* Effect.logWarning("Could not finish the restore.", settled.cause);
+          else failure = mergeFailure(cause, settled.cause, "cleanup");
+        }
+        let outcome = Exit.isSuccess(settled) ? settled.value : undefined;
+        if (typeof outcome === "object") {
+          beforeStart = outcome.beforeStart;
+          outcome = undefined;
+        }
         // Nothing left to finish means "unchanged" only when Lando never learned that the swap was done.
         if (outcome !== undefined && !(reached === "replaced" && outcome === "unchanged"))
           context.settleReplacement(outcome);
@@ -164,9 +180,14 @@ export const restartOnFailure =
         }
       }
       const replacement = yield* context.replacement;
-      const notice = describeState({ service, state, replacement, restore, oldCopy });
-      if (notice === undefined) return yield* Effect.failCause(failure);
-      if (Cause.hasFails(cause))
+      const description = describeState({ service, state, replacement, restore, oldCopy });
+      if (description === undefined) return yield* Effect.failCause(failure);
+      const notice =
+        beforeStart && description.next
+          ? { ...description, next: `${beforeStart} ${description.next}` }
+          : description;
+      // Failed helper cleanup can elect a typed publication error into a defect.
+      if (Cause.hasFails(cause) || (beforeStart && failureOutcomeFromCause(cause).kind === "typed"))
         return yield* Effect.failCause(
           mapFailureCause(failure, (error, role) => (role === undefined ? withNotice(error, notice) : error)),
         );

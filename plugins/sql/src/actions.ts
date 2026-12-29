@@ -17,6 +17,7 @@ import {
   type VolumeRef,
 } from "@lando/sdk/schema";
 import type {
+  DataMoverError,
   ExecChunk,
   PreparedServiceTransfer,
   ServiceTransferInput,
@@ -66,7 +67,11 @@ export type SqlMover = {
     input: ServiceTransferInput<E, R>,
   ) => Effect.Effect<PreparedSqlTransfer, unknown, Scope.Scope | R>;
   readonly read: (from: DataEndpoint) => Stream.Stream<Uint8Array, unknown, Scope.Scope>;
-  readonly snapshot: (store: VolumeRef, opts?: SnapshotOptions) => Effect.Effect<SnapshotHandle, unknown>;
+  readonly snapshot: (
+    store: VolumeRef,
+    opts?: SnapshotOptions,
+    onCommit?: (handle: SnapshotHandle) => void,
+  ) => Effect.Effect<SnapshotHandle, unknown>;
   readonly restore: (
     handle: SnapshotHandle,
     store: VolumeRef,
@@ -80,7 +85,7 @@ export type SqlMover = {
     reference: string,
     scope: SnapshotFilter,
   ) => Effect.Effect<SnapshotInfo, unknown>;
-  readonly removeSnapshot: (handle: SnapshotHandle) => Effect.Effect<void, unknown>;
+  readonly removeSnapshot: (handle: SnapshotHandle) => Effect.Effect<void, DataMoverError>;
   readonly pruneSnapshots: (policy: PrunePolicy) => Effect.Effect<ReadonlyArray<SnapshotId>, unknown>;
 };
 

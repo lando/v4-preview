@@ -24,4 +24,8 @@ export const isReservedVolumeEntry = (name: string): boolean =>
   name === VOLUME_WITNESS_FILE || RESERVED_PREFIXES.some((prefix) => name.startsWith(prefix));
 
 /** Every reserved root name; entries ending in `-` are prefixes. */
-export const reservedVolumeEntries: ReadonlyArray<string> = [VOLUME_WITNESS_FILE, ...RESERVED_PREFIXES];
+const reservedVolumeEntries: ReadonlyArray<string> = [VOLUME_WITNESS_FILE, ...RESERVED_PREFIXES];
+
+export const reservedPatterns = reservedVolumeEntries.map((entry) =>
+  entry.endsWith("-") ? `${entry}*` : entry,
+);

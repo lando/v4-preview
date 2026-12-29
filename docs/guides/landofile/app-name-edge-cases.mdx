@@ -63,7 +63,7 @@ lando app:config set name shop-feature --local
 
 That saves `name: shop-feature` in `.lando.local.yml` next to `.lando.yml`, creating the file when it's missing. To go back to the committed name, run `lando app:config unset name --local`.
 
-`.lando.local.yml` wins over `.lando.yml` and is meant for one checkout, so the committed Landofile and your teammates' names stay as they are. If Git tracks the file or doesn't ignore it, the command warns you; see [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git). A second checkout of one repo is the usual reason to do this. [Run a git worktree as its own Lando app](../tooling/git-worktrees.mdx) walks through it.
+`.lando.local.yml` wins over `.lando.yml` and is meant for one checkout, so the committed Landofile and your teammates' names stay as they are. If Git tracks the file or doesn't ignore it, the command warns you; see [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git). A second checkout of one repo is the usual reason to do this, and `lando worktree:create` does it for you. [Run a git worktree as its own Lando app](../tooling/git-worktrees.mdx) walks through it.
 
 `name:` also takes a load-time expression. `name: "shop-{{ env.CI_JOB_ID }}"` reads the job id from the host environment, which suits a machine that runs several copies of one repo. See [Run several jobs on one runner](../install/ci-github-actions.mdx#run-several-jobs-on-one-runner).
 

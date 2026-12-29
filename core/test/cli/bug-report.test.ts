@@ -918,6 +918,11 @@ describe("a template's host exposure in a human report", () => {
     "secret-file: services.<redacted>.build.secrets.0",
     "secret-file: secrets.<redacted>.file",
     "bind-mount: configs.<redacted>.file",
+    "env-file: services.<redacted>.env_file",
+    "env-file: serviceDefaults.env_file.0",
+    "build-context: services.<redacted>.build",
+    "build-context: services.<redacted>.build.context",
+    "container-security: services.<redacted>.logging",
   ])("names %s", (location) => {
     expect(report(location)).toContain(`  - ${location}`);
     expect(report(location)).not.toContain("Additional exposure locations omitted.");
@@ -929,6 +934,8 @@ describe("a template's host exposure in a human report", () => {
     "secret-file: secrets.<redacted>.file.deploy-key",
     "secret-file: services.<redacted>.secrets.deploy-key",
     "secret-file: secrets.<redacted>.file: /home/me/deploy-key",
+    "env-file: services.<redacted>.env_file: /home/me/deploy-key",
+    "build-context: services.deploy-key.build",
   ])("leaves out %s, which holds a real name", (location) => {
     expect(report(location)).not.toContain("deploy-key");
     expect(report(location)).toContain("Additional exposure locations omitted.");

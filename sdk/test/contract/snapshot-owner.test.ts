@@ -4,11 +4,22 @@ import {
   AppId,
   SnapshotInfo,
   SnapshotMetadata,
+  VolumeSnapshotInspection,
   appIdentityKey,
   planAppIdentity,
   snapshotHandle,
 } from "@lando/sdk/schema";
 import { DateTime, Schema } from "effect";
+
+test("native snapshot inspection requires a definite result and a known engine", () => {
+  const valid = Schema.is(VolumeSnapshotInspection);
+  const engine = { fingerprint: "recording-store", endpoint: "/run/podman.sock" };
+  expect(valid({ engine, status: "present" })).toBe(true);
+  expect(valid({ engine, status: "absent" })).toBe(true);
+  expect(valid({ engine, status: "unknown" })).toBe(false);
+  expect(valid({ status: "absent" })).toBe(false);
+  expect(valid({ engine: { ...engine, fingerprint: "" }, status: "absent" })).toBe(false);
+});
 
 test("preserves planned ownership when the plan carries an identity", () => {
   // Given

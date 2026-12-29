@@ -1,7 +1,6 @@
-import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
-import { FileNotFoundError } from "@lando/sdk/errors";
+import { readLinkedWorktree } from "@lando/git/linked-worktree";
 import {
   type AppPlanBase,
   type BindMountPlan,
@@ -12,7 +11,7 @@ import {
   serviceAppMount,
 } from "@lando/sdk/schema";
 import type { FileSystem, FileSystemError } from "@lando/sdk/services";
-import { type Cause, type Context, Effect, Schema } from "effect";
+import { type Context, Effect, Schema } from "effect";
 
 /**
  * The repository a listed worktree belongs to: its physical host directory and the container path git
@@ -48,94 +47,27 @@ const containerPath = (base: string, metadata: string): string => {
     : posix.resolve(`/mnt/${drive[1]?.toLowerCase()}`, drive[2] ?? "");
 };
 
-/**
- * A metadata path git resolves on this host. Git for Windows writes forward slashes, absolute with a
- * drive or relative, so any other Windows spelling (backslashes, no drive, UNC, `C:repo`) is refused.
- */
-const metadataPath = (value: string, windowsHost: boolean): string | null => {
-  if (value.length === 0 || /[\r\n\0]/u.test(value)) return null;
-  const refused = windowsHost
-    ? /^\/|\\|^[A-Za-z]:(?!\/)/u.test(value)
-    : !value.startsWith("/") && win32.isAbsolute(value);
-  return refused ? null : value;
-};
-
-/** The real path behind every link. Throws when a component is missing. */
-const nativePhysicalPath = (path: string): string => realpathSync.native(path);
-
 type ListedWorktree =
   | { readonly listed: true; readonly directories: GitDirectories }
   /** Everything matches except that the repository records this worktree somewhere else. */
   | { readonly listed: false; readonly commonDir: string };
 
-type HostPath = typeof posix;
-
 /** Spellings of one path on a disk that ignores case and Unicode normalization, as on macOS. */
 const foldPath = (path: string): string => path.normalize("NFC").toLowerCase();
 
-const isInside = (host: HostPath, folder: string, path: string): boolean => {
-  const relative = host.relative(folder, path);
-  return !host.isAbsolute(relative) && relative.split(host.sep)[0] !== "..";
-};
-
-/**
- * Whether a directory lies inside another repository. A container that has that repository mounted can
- * build or replace anything in it, `HEAD` included, but cannot rename the mounted folder itself.
- */
-const isInsideRepository = Effect.fnUntraced(function* (
-  host: HostPath,
-  directory: string,
-  fileSystem: Context.Service.Shape<typeof FileSystem>,
-): Effect.fn.Return<boolean, FileSystemError> {
-  for (let folder = host.dirname(directory); ; folder = host.dirname(folder)) {
-    if (/\.git$/iu.test(folder)) return true;
-    const head = yield* fileSystem.stat(host.join(folder, "HEAD")).pipe(
-      Effect.catchIf(
-        (error) => error instanceof FileNotFoundError,
-        () => Effect.succeed(undefined),
-      ),
-    );
-    if (head?.isFile === true) return true;
-    if (host.dirname(folder) === folder) return false;
-  }
-});
-
-/**
- * Read an app root's gitfile and prove that its repository lists this app root as a worktree.
- *
- * A container can write the gitfile, so naming a repository there authorizes nothing. The proof is
- * `<common>/worktrees/<id>/gitdir`, which `git worktree add` writes on the repository's side. It counts
- * only when `<common>` is where that directory physically is, and is in no folder the app's containers
- * could have built it in: the app root, or another repository.
- */
+/** The repository that lists this app root as a worktree, when container git can follow the gitfile to it. */
 const readWorktree = Effect.fnUntraced(
   function* (
     path: string,
     target: string,
     fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
-    physicalPath: (path: string) => string,
-  ): Effect.fn.Return<ListedWorktree | null, FileSystemError | Cause.UnknownError> {
-    const windowsHost = windowsDrivePath.test(path);
-    if (fileSystem === undefined || !(windowsHost || path.startsWith("/")) || !target.startsWith("/"))
-      return null;
-    const host = windowsHost ? win32 : posix;
-    const givenRoot = host.dirname(path);
-    if (!(yield* fileSystem.stat(path)).isFile) return null;
-    const content = yield* fileSystem.readText(path);
-    if (!content.startsWith("gitdir:")) return null;
-    const gitPath = metadataPath(content.slice("gitdir:".length).trim(), windowsHost);
-    if (gitPath === null) return null;
-
-    // `physicalPath` reads the host itself, so the service must first allow the path: linting a candidate refuses it.
-    const namedGitDir = host.resolve(givenRoot, gitPath);
-    yield* fileSystem.stat(namedGitDir);
-    const physical = (candidate: string) => Effect.try(() => physicalPath(candidate));
-    const appRoot = yield* physical(givenRoot);
-    const gitDir = yield* physical(namedGitDir);
-    const worktrees = host.dirname(gitDir);
-    const commonDir = host.dirname(worktrees);
-    if (host.basename(worktrees) !== "worktrees" || host.parse(commonDir).root === commonDir) return null;
-    if (isInside(host, appRoot, gitDir)) return null;
+    physicalPath?: (path: string) => string,
+  ): Effect.fn.Return<ListedWorktree | null, FileSystemError> {
+    if (fileSystem === undefined || !target.startsWith("/")) return null;
+    const worktree = yield* readLinkedWorktree(path, fileSystem, physicalPath);
+    if (worktree === null) return null;
+    const { gitDir, commonDir, gitPath, listed } = worktree;
+    const host = windowsDrivePath.test(path) ? win32 : posix;
 
     const containerGitDir = containerPath(target, gitPath);
     const containerCommonDir = posix.resolve(containerGitDir, "../..");
@@ -144,29 +76,7 @@ const readWorktree = Effect.fnUntraced(
     if (foldPath(containerGitDir) !== foldPath(containerWorktree)) return null;
     if (!parseContainerDestination(containerCommonDir).ok) return null;
 
-    const read = (name: string) =>
-      Effect.map(fileSystem.readText(host.join(gitDir, name)), (text) =>
-        metadataPath(text.trim(), windowsHost),
-      );
-    // Git writes a relative commondir, which container git follows itself.
-    const common = yield* read("commondir");
-    if (common === null || host.isAbsolute(common) || host.resolve(gitDir, common) !== commonDir) return null;
-    if (!(yield* fileSystem.stat(host.join(commonDir, "HEAD"))).isFile) return null;
-    if (yield* isInsideRepository(host, commonDir, fileSystem)) return null;
-
-    const recorded = yield* read("gitdir");
-    if (recorded === null) return null;
-    // Compare the text. A container can put a link to this app in a folder another repository records.
-    const recordedPath = host.resolve(gitDir, recorded);
-    const rootGitFiles = [appRoot, givenRoot].map((root) => host.join(root, ".git"));
-    if (!rootGitFiles.some((gitFile) => host.relative(gitFile, recordedPath) === "")) {
-      // Only the disk knows whether a spelling that differs in case or normalization is the same folder.
-      const respelled = rootGitFiles.some((gitFile) => foldPath(gitFile) === foldPath(recordedPath));
-      const recordedRoot = respelled
-        ? yield* physical(host.dirname(recordedPath)).pipe(Effect.catch(() => Effect.succeed(null)))
-        : null;
-      if (recordedRoot !== appRoot) return { listed: false, commonDir };
-    }
+    if (!listed) return { listed: false, commonDir };
     return {
       listed: true,
       directories: {
@@ -183,7 +93,7 @@ export const readGitDirectories = (
   path: string,
   target: string,
   fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
-  physicalPath = nativePhysicalPath,
+  physicalPath?: (path: string) => string,
 ): Effect.Effect<GitDirectories | null> =>
   Effect.map(readWorktree(path, target, fileSystem, physicalPath), (worktree) =>
     worktree?.listed === true ? worktree.directories : null,
@@ -202,7 +112,7 @@ export const unlistedWorktreeWarnings = Effect.fnUntraced(function* (
   }
   const warnings: LandoCommandWarning[] = [];
   for (const [folder, target] of folders) {
-    const worktree = yield* readWorktree(`${folder}/.git`, target, fileSystem, nativePhysicalPath);
+    const worktree = yield* readWorktree(`${folder}/.git`, target, fileSystem);
     if (worktree?.listed !== false) continue;
     warnings.push({
       code: "LANDO_GIT_WORKTREE_UNLISTED",

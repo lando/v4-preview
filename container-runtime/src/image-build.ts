@@ -8,7 +8,7 @@ import type { ArtifactBuildRequest, ProviderArtifactRef, ResolvedBuildSecret } f
 import { Effect } from "effect";
 
 import { type BuildContextEntry, packBuildContext, tarStream, tarText } from "./build-context.ts";
-import { dockerFrontendRelease, syntaxFrontend } from "./dockerfile-frontend.ts";
+import { defaultDockerfile, dockerFrontendRelease, syntaxFrontend } from "./dockerfile-frontend.ts";
 import { refusedVolume, tagBuildBase, volumeDirectories, withBuildBaseName } from "./image-build-base.ts";
 import { type PreparedBuildStep, copyInstructions, prepareDerivedBuild } from "./image-build-ca.ts";
 import { type ContainerBuildOptions, requestContainerBuild } from "./image-build-http.ts";
@@ -158,23 +158,19 @@ const buildArgs = (
 const buildPath = (
   input: ArtifactBuildRequest,
   tag: string | undefined,
-  derived: boolean,
+  /** The authored Dockerfile, or nothing for the one Lando writes to run its own steps. */
+  authored: string | undefined,
   buildKit?: BuildKitQuery,
   secrets?: BuildSecretUpload,
 ): `/${string}` => {
   const params = new URLSearchParams();
   if (tag !== undefined) params.set("t", tag);
+  const derived = authored === undefined;
   if (!derived || tag !== undefined) params.set("labels", JSON.stringify(input.labels));
   const artifact = input.plan.services[input.service]?.artifact;
-  if (!derived && artifact?.kind === "build") {
-    params.set(
-      "dockerfile",
-      artifact.specInline !== undefined ? INLINE_DOCKERFILE_NAME : (artifact.spec ?? "Dockerfile"),
-    );
-    if (artifact.target !== undefined) params.set("target", artifact.target);
-  } else {
-    params.set("dockerfile", "Dockerfile");
-  }
+  params.set("dockerfile", authored ?? "Dockerfile");
+  if (!derived && artifact?.kind === "build" && artifact.target !== undefined)
+    params.set("target", artifact.target);
   const args = buildArgs(input, derived, buildKit?.frontend);
   if (Object.keys(args).length > 0) params.set("buildargs", JSON.stringify(args));
   // Buildah keeps mounted stage containers after FROM-only, failed, or interrupted builds without forcerm.
@@ -298,7 +294,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         ...streamOptions,
         options,
         ...outputOptions,
-        path: buildPath(input, tag, true, buildKit, upload),
+        path: buildPath(input, tag, undefined, buildKit, upload),
         tag,
         ownInstructions: dockerfile
           .split("\n")
@@ -357,6 +353,10 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
               content: tarText(artifact.specInline),
             },
           ];
+    const dockerfileName =
+      artifact.specInline === undefined
+        ? (artifact.spec ?? defaultDockerfile((name) => context.some((entry) => entry.name === name)))
+        : INLINE_DOCKERFILE_NAME;
     const buildAuthored = (baseTag: string | undefined, buildKit?: BuildKitQuery) => {
       const upload = secrets.upload();
       return requestContainerBuild({
@@ -364,7 +364,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         ...streamOptions,
         options,
         ...outputOptions,
-        path: buildPath(input, baseTag, false, buildKit, upload),
+        path: buildPath(input, baseTag, dockerfileName, buildKit, upload),
         ...(baseTag === undefined ? {} : { tag: baseTag }),
         stdin: tarStream([...context, ...(upload?.entries ?? [])]),
         secretValues,
@@ -376,9 +376,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
       // BuildKit runs the first word of this argument instead of what the Dockerfile names.
       const argument = artifact.args?.BUILDKIT_SYNTAX;
       if (argument !== undefined) return argument.trim().split(" ", 1)[0];
-      const name =
-        artifact.specInline === undefined ? (artifact.spec ?? "Dockerfile") : INLINE_DOCKERFILE_NAME;
-      const dockerfile = context.find((entry) => entry.name === posix.normalize(name));
+      const dockerfile = context.find((entry) => entry.name === posix.normalize(dockerfileName));
       if (dockerfile?.kind !== "file") return undefined;
       return syntaxFrontend(new TextDecoder().decode(dockerfile.content));
     };
@@ -440,7 +438,7 @@ export const buildContainerArtifact = Effect.fn("RuntimeProvider.build")(functio
         request,
         ...streamOptions,
         options,
-        path: buildPath(input, undefined, true),
+        path: buildPath(input, undefined, undefined),
         stdin: tarStream([
           { kind: "file", name: "Dockerfile", mode: 0o644, content: tarText(baseDockerfile) },
         ]),

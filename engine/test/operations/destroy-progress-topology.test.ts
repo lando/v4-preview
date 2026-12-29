@@ -7,14 +7,12 @@ import {
   FileSyncSessionRef,
   PortablePath,
   ServiceName,
-  SnapshotInfo,
-  appIdentityKey,
 } from "@lando/sdk/schema";
 import type { FileSyncEngineShape } from "@lando/sdk/services";
 import { type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { startChildTaskId } from "@lando/sdk/task-progress";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Exit, Fiber, Schema, Stream } from "effect";
+import { DateTime, Effect, Exit, Fiber, Stream } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { withProjectEvents } from "../../src/planner/effective-events.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
@@ -25,7 +23,7 @@ import {
   recoveryHarness,
   target as retainedTarget,
 } from "./accelerated-start-recovery-support.ts";
-import { emptySnapshots } from "./data-mover-support.ts";
+import { emptySnapshots, ownedNativeSnapshot } from "./data-mover-support.ts";
 import {
   byTag,
   destroyTreeId,
@@ -620,16 +618,9 @@ describe("destroy progress topology", () => {
 
   test("purges snapshots before provider teardown when requested", async () => {
     const order: string[] = [];
-    const snapshot = Schema.decodeUnknownSync(SnapshotInfo)({
-      id: "owned",
-      owner: { appRoot: plan.root, ownerKey: appIdentityKey("owner", plan.root) },
-      store: { app: plan.id, store: "database" },
-      digest: "sha256:snapshot",
-      sizeBytes: 1,
-      createdAt: "2026-05-15T00:00:00Z",
-      native: { provider: "lando", id: "owned", digest: "sha256:snapshot", sizeBytes: 1, format: "native" },
-    });
+    const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(plan);
     const harness = makeHarness({
+      inspectVolumeSnapshot,
       dataMover: {
         ...emptySnapshots,
         listSnapshots: () => Effect.succeed([snapshot]),

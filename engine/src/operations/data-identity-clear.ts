@@ -7,6 +7,7 @@ import { clearAppDataIdentity } from "../planner/data-identity.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { EngineRecords, type RootRecordEvidence } from "../providers/engine-records.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
+import { discardProvision } from "./worktree-provision.ts";
 
 export type DataIdentityClearEvidence = {
   readonly root: AbsolutePath;
@@ -122,5 +123,6 @@ export const clearAppDataIdentityWhenComplete = Effect.fn("AppDataIdentity.clear
   );
   if (remaining === undefined || remaining.size > 0) return false;
 
-  return yield* clearAppDataIdentity(planAppIdentity({ root: evidence.root }));
+  const cleared = yield* clearAppDataIdentity(planAppIdentity({ root: evidence.root }));
+  return (yield* discardProvision(evidence.root)) || cleared;
 });

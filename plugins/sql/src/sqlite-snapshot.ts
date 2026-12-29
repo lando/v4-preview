@@ -10,6 +10,7 @@ import {
   type ArchiveFormat,
   SNAPSHOT_INFO_VERSION,
   ServiceName,
+  type SnapshotHandle,
   SnapshotInfo,
   snapshotHandle,
 } from "@lando/sdk/schema";
@@ -118,6 +119,7 @@ export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(func
     readonly label?: string;
     readonly recoveryReason?: SqliteRecoveryReason;
     readonly format?: ArchiveFormat;
+    readonly onCommit?: (handle: SnapshotHandle) => void;
   },
 ) {
   const format = options.format ?? "tar.zst";
@@ -203,7 +205,9 @@ export const persistSqliteSnapshot = Effect.fn("Sql.persistSqliteSnapshot")(func
             })
             .pipe(mapFailures(catalogWriteFailure));
           yield* bucket.set(info).pipe(mapFailures(catalogWriteFailure));
-          return snapshotHandle(info);
+          const handle = snapshotHandle(info);
+          options.onCommit?.(handle);
+          return handle;
         }),
       ),
   ).pipe(

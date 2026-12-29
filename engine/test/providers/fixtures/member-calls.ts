@@ -107,6 +107,7 @@ export const memberCalls = {
   snapshotVolume: (p) => p.snapshotVolume({ volume }),
   removeVolumeSnapshot: (p) => required(p.removeVolumeSnapshot)(snapshot),
   listVolumeSnapshots: (p) => required(p.listVolumeSnapshots)(),
+  inspectVolumeSnapshot: (p) => required(p.inspectVolumeSnapshot)(snapshot),
   restoreVolume: (p) => p.restoreVolume({ snapshot, target: volume, expectedTargetGeneration: "generation" }),
   listVolumes: (p) => p.listVolumes({}),
   locateVolume: (p) => p.locateVolume(volume),

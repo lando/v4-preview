@@ -144,6 +144,12 @@ const firstEnv = (env: NodeJS.ProcessEnv, names: ReadonlyArray<string>): string 
   return undefined;
 };
 
+/** Which host variables supply the two proxy URLs before config overrides. */
+export const proxyEnvironmentNames = (env: NodeJS.ProcessEnv) => ({
+  http: ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"].find((name) => env[name]),
+  https: ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].find((name) => env[name]),
+});
+
 const splitNoProxy = (value: string | undefined): ReadonlyArray<string> =>
   value === undefined
     ? []
@@ -206,16 +212,21 @@ export const resolveNetworkTrustPlan = (
   const { outboundProxy, outboundRedirects } = config;
   const ca = config.tls?.ca;
   const useConfigProxy = hasConfiguredProxy(outboundProxy);
+  const names = useConfigProxy ? undefined : proxyEnvironmentNames(env);
   const http = useConfigProxy
     ? outboundProxy?.http === null
       ? undefined
       : outboundProxy?.http
-    : firstEnv(env, ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]);
+    : names?.http === undefined
+      ? undefined
+      : env[names.http];
   const https = useConfigProxy
     ? outboundProxy?.https === null
       ? undefined
       : outboundProxy?.https
-    : firstEnv(env, ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]);
+    : names?.https === undefined
+      ? undefined
+      : env[names.https];
   const noProxy = useConfigProxy
     ? (outboundProxy?.noProxy ?? [])
     : splitNoProxy(firstEnv(env, ["NO_PROXY", "no_proxy"]));

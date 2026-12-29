@@ -104,6 +104,7 @@ import {
   TrustScratch,
 } from "../project-approval/scratch-approval.ts";
 import { rememberExplicitScratchCwd } from "../project-approval/scratch-infrastructure.ts";
+import { RoutedProjectApprovals, makeHostApprovalStore } from "../project-approval/store.ts";
 import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
 import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
@@ -120,6 +121,7 @@ import {
 } from "./config-source.ts";
 import { makeScratchReaper } from "./destroy.ts";
 import { materializeScratchConfig, materializeScratchFork } from "./fork-copy.ts";
+import { reportForkInputError } from "./fork-inputs.ts";
 import { admitScratchForkPolicy } from "./fork-policy.ts";
 import { pinScratchForkRoot } from "./fork-source.ts";
 import { makeScratchGc } from "./gc.ts";
@@ -146,7 +148,6 @@ import {
 import { makeScratchLifecycleLock } from "./lifecycle-lock.ts";
 import {
   addScratchCwdMount,
-  assertForkSecretFiles,
   assertScratchConfigBindSource,
   assertScratchConfigMounts,
   isolateScratchMounts,
@@ -637,6 +638,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     ),
   );
   const planScratch = Effect.fnUntraced(function* (id: string, landofile: LoadScopedLandofile, cwd: string) {
+    const fork = yield* CurrentScratchApproval;
     const named = scratchNamedLandofile(landofile, id);
     const placement = yield* placeScratch(named);
     const plan = yield* withDiscoveryCwd(
@@ -648,7 +650,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       mapFailures((cause) =>
         cause instanceof ScratchAppError
           ? cause
-          : scratchAppError("start", `Unable to plan scratch app ${id}.`, cause),
+          : scratchAppError("start", `Unable to plan scratch app ${id}.`, reportForkInputError(fork, cause)),
       ),
     );
     return { plan, placement };
@@ -1108,9 +1110,24 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       trusted: yield* TrustScratch,
       answered: new Set<string>(),
     } satisfies ScratchApproval;
-    return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork }).pipe(
-      Effect.provideService(CurrentScratchApproval, fork),
+    const answers = (yield* RoutedProjectApprovals).flatMap(({ canonicalRoot, scope, digest }) =>
+      canonicalRoot === fork.source.root ? [{ scope, digests: [digest] as const }] : [],
     );
+    return yield* Effect.gen(function* () {
+      if (answers.length > 0) {
+        yield* makeHostApprovalStore(stateStore).pipe(
+          Effect.flatMap((store) => store.approve(fork.source.root, answers, Effect.void)),
+          mapFailures((cause) =>
+            scratchAppError(
+              "acquire",
+              "Unable to carry the source project's approvals into the fork.",
+              cause,
+            ),
+          ),
+        );
+      }
+      return yield* acquirePinnedFork(input, hostCwd, { selected, inputs, fork });
+    }).pipe(Effect.provideService(CurrentScratchApproval, fork));
   });
 
   const acquirePinnedFork = Effect.fnUntraced(function* (
@@ -1186,11 +1203,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           landofile,
           landofile.context.appRoot,
         );
-        if (isolate === "full")
-          yield* assertForkSecretFiles(forkPlan, fork.source.root).pipe(
-            mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
-          );
-        else yield* verify;
+        if (isolate !== "full") yield* verify;
         const startPlan = yield* applyScratchStartFlags(
           forkPlan,
           input,

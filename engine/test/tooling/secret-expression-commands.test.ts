@@ -14,6 +14,7 @@ import * as Registry from "../../src/plugins/registry.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { compileEventStepProgram } from "../../src/tooling/step-compiler.ts";
 import { resolveToolingTaskShape, runToolingStepProgram } from "../../src/tooling/step-runner.ts";
+import { besidesSecretApprovals } from "../approved-secrets.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
@@ -62,7 +63,10 @@ const lint = async (rest: Readonly<Record<string, unknown>>) => {
   try {
     await Bun.write(join(root, ".lando.yml"), YAML.stringify(appWith(rest), null, 2));
     return await Effect.runPromise(
-      appConfigLint({ cwd: root }).pipe(Effect.provide(Registry.layerWith({ user: false, app: false }))),
+      appConfigLint({ cwd: root }).pipe(
+        Effect.map(besidesSecretApprovals),
+        Effect.provide(Registry.layerWith({ user: false, app: false })),
+      ),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -310,9 +310,31 @@ test.each(["cache", "workspace", "record"] as const)(
     expect(result.failed).toBe(true);
     expect(existsSync(record)).toBe(true);
     expect(readFileSync(binary)).toEqual(original);
+    expect(result.reportPath).toBe(join(roots.userDataRoot, "uninstall", "report.json"));
     if (kind === "workspace") await rm(workspace);
     const retry = await uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true }));
     expect(retry.failed).toBe(false);
     expect(existsSync(roots.userDataRoot)).toBe(false);
   },
 );
+
+test("a config cleanup failure after the installation is gone reports outside the removed data root", async () => {
+  const roots = makeUninstallRoots();
+  installLando(roots);
+  mkdirSync(roots.userConfRoot);
+
+  const result = await uninstall(
+    sandboxUninstallOptions(roots, {
+      yes: true,
+      purge: true,
+      remove: async (path) => {
+        if (path === roots.userConfRoot) throw new Error("cannot remove this fixture");
+        await rm(path, { recursive: true, force: true });
+      },
+    }),
+  );
+
+  expect(result.failed).toBe(true);
+  expect(existsSync(roots.userDataRoot)).toBe(false);
+  expect(result.reportPath).toBe(join(roots.root, "lando-uninstall-report.json"));
+});

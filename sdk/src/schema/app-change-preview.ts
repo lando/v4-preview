@@ -110,6 +110,7 @@ export const PreviewNote = Schema.Struct({
     "unfinished-start",
     "certificate-renewal",
     "secret-file-can-appear",
+    "build-input-can-appear",
   ]).annotate({ description: "Stable code for the note." }),
   message: Schema.String.annotate({ description: "The note in plain words." }),
 }).annotate({ description: "A stable `code` and a `message`." });

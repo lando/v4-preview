@@ -74,6 +74,7 @@ test.skipIf(provider === undefined)(
                   "  web:",
                   "    type: nginx",
                   "    webroot: public",
+                  '    security_opt: ["seccomp:./profile.json"]',
                   "    storage:",
                   "      - store: data",
                   "        target: /data",
@@ -83,13 +84,21 @@ test.skipIf(provider === undefined)(
                 ].join("\n"),
               ),
             );
+            // Podman opens the profile itself, and on Windows it runs in a machine with other paths.
+            yield* Effect.promise(() =>
+              Bun.write(
+                join(scenario.testDir, "profile.json"),
+                '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["mknod","mknodat"],"action":"SCMP_ACT_ERRNO"}]}',
+              ),
+            );
             let destroyed = false;
             yield* Effect.addFinalizer(() =>
               destroyed ? Effect.void : Effect.ignore(lando(["destroy", "--yes"], 120_000)),
             );
 
-            yield* lando(["start"], 300_000);
+            yield* lando(["start", "--trust-project"], 300_000);
             yield* expectServed("from the host");
+            expect(yield* exec("mkfifo /tmp/pipe 2>&1 || true")).toContain("Operation not permitted");
             expect(yield* exec("cat /app/public/index.html")).toContain("from the host");
             yield* exec("printf 'from the container' > /app/public/index.html && echo kept > /data/proof");
             expect(yield* page).toBe("from the container");

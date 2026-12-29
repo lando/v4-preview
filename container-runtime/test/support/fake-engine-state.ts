@@ -5,7 +5,9 @@ const Mount = Schema.Struct({
   Source: Schema.String,
   Target: Schema.String,
   ReadOnly: Schema.optionalKey(Schema.Boolean),
-  VolumeOptions: Schema.optionalKey(Schema.Struct({ Subpath: Schema.String })),
+  VolumeOptions: Schema.optionalKey(
+    Schema.Struct({ Subpath: Schema.optionalKey(Schema.String), NoCopy: Schema.optionalKey(Schema.Boolean) }),
+  ),
 });
 export const ContainerConfig = Schema.Struct({
   Image: Schema.String,

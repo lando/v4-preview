@@ -46,7 +46,7 @@ Each key takes one entry or an ordered array. Lando runs the list top to bottom 
 
 ## Add steps to a Dockerfile build
 
-There is no service-level `artifact:` key. Use `image:` for an existing image, or set `build.context`, `build.dockerfile`, or `build.dockerfile_inline` to build from a Dockerfile. One `build:` block can name a Dockerfile and list steps: the Dockerfile makes the image, `build.artifact` steps layer on top of it, `build.prepare` steps run once before the service starts, and `build.app` steps run in the container made from it with your project mounted:
+There is no service-level `artifact:` key. Use `image:` for an existing image, or set `build.context`, `build.dockerfile`, or `build.dockerfile_inline` to build from a Dockerfile. `build.context` starts at the app root, and `~/` means your home folder. For a folder outside the project, Lando [asks for your approval](../config/project-approval.mdx), because the image can get every file in it. One `build:` block can name a Dockerfile and list steps: the Dockerfile makes the image, `build.artifact` steps layer on top of it, `build.prepare` steps run once before the service starts, and `build.app` steps run in the container made from it with your project mounted:
 
 ```yaml
 services:
@@ -63,6 +63,8 @@ services:
 ```
 
 `context` defaults to the app folder when you set `dockerfile`, `dockerfile_inline`, `args`, or `target` without it. A block with only `artifact`, `prepare`, or `app` builds no Dockerfile: its steps apply to the service's usual image.
+
+Run `lando app:config:lint` to check the build folder before starting. If the folder is missing, isn't a directory, or can't be read, Lando names the service, the full folder path, and the setting to fix. Lando checks again before starting or rebuilding, without stopping a running app. When [a step prepares the build](../landofile/events.mdx#prepare-a-build-with-a-step), lint only warns, and Lando checks once the step has run. The folder also needs a readable `Dockerfile`, or the file that `build.dockerfile` names. A `.dockerignore` in that folder must be readable too.
 
 The Dockerfile, the files in its build context, and every step are build inputs. Change the Dockerfile and the next `lando start` builds a new image, replaces the container, and runs the `build.app` steps again.
 
@@ -406,6 +408,66 @@ expect(kinds).toEqual({ combined: "build", "combined-prepare": "build", scripted
     </Step>
   </Scenario>
 
+  <Scenario id="missing-build-folder" render={false} reason="Lint and activation locate a missing build folder in the Landofile">
+    <Step name="report-build-folder">
+      <Run runtime="library" displayCode="lando app:config:lint --format=json" code={`const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: build-check\nservices:\n  web:\n    type: compose\n    build: ./missing\n"));
+const lint = yield* context.runCli("lando app:config:lint --format=json");
+expect(lint.exitCode).toBe(1);
+const location = { layer: "canonical", file, path: ["services", "web", "build"] };
+const diagnostic = {
+  line: 5,
+  reason: "build.context-missing",
+  source: location,
+  message: expect.stringContaining(join(context.testDir, "missing")),
+};
+expect(JSON.parse(lint.stdout).result.violations).toEqual([expect.objectContaining(diagnostic)]);
+for (const command of ["lando start", "lando rebuild --yes"]) {
+  const run = yield* context.runCli(command + " --format=json");
+  expect(run.exitCode, run.stdout + run.stderr).toBe(1);
+  const final = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
+  expect((final.envelope ?? final).error).toMatchObject({
+    _tag: "LandofileValidationError",
+    issues: [expect.objectContaining(diagnostic)],
+  });
+}
+`} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="step-writes-build-folder" render={false} reason="A step can create the build folder, and a build that still finds none names it">
+    <Step name="write-build-folder">
+      <Run runtime="library" displayCode="lando start --format=json" code={`const landofile = (cmd: string) =>
+  Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: prepared-build\nservices:\n  web:\n    type: compose\n    build: ./generated\nevents:\n  pre-start:\n    - cmd: " + cmd + "\n      service: ':host'\n"));
+const run = Effect.fnUntraced(function* (command: string) {
+  const { exitCode, stdout, stderr } = yield* context.runCli(command + " --format=json");
+  const final = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
+  return { exitCode, output: stdout + stderr, envelope: final.envelope ?? final };
+});
+yield* landofile("'true'");
+const failed = yield* run("lando start --trust-project");
+expect(failed.exitCode, failed.output).toBe(1);
+expect(failed.envelope.error).toMatchObject({
+  message: expect.stringContaining(join(context.testDir, "generated") + ", doesn't exist"),
+  remediation: expect.stringContaining("Create the folder"),
+});
+
+yield* landofile("mkdir -p generated && echo FROM scratch > generated/Dockerfile");
+expect((yield* run("lando app:trust")).exitCode).toBe(0);
+const lint = yield* run("lando app:config:lint");
+expect(lint.exitCode, lint.output).toBe(0);
+expect(lint.envelope.result.violations).toContainEqual(
+  expect.objectContaining({ severity: "warning", reason: "build.context-missing", line: 5 }),
+);
+const preview = yield* run("lando start --dry-run");
+expect(preview.exitCode, preview.output).toBe(0);
+expect(preview.envelope.result.notes).toContainEqual(expect.objectContaining({ code: "build-input-can-appear" }));
+const started = yield* run("lando start");
+expect(started.exitCode, started.output).toBe(0);
+`} />
+    </Step>
+  </Scenario>
+
   <Scenario id="artifact-key-rejected" render={false} reason="The planned artifact is not an authored service key">
     <Step name="reject-artifact-key">
       <UseFixture name="artifact-key-rejected" />
@@ -550,6 +612,7 @@ expect(yield* Effect.promise(() => leaks(config.result.value))).toEqual([]);
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="plan-https-token">
+      <Run command="lando app:trust" />
       <Run command="lando app:cache:refresh" />
       <Verify command="lando app:cache:refresh" expect={{ stdout: { regex: "refreshed: build-steps-https-token" } }} />
     </Step>

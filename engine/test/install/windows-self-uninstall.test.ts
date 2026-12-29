@@ -8,9 +8,9 @@ test.each([
   { installed: "C:\\data\\bin\\lando.exe", root: undefined, directories: [] },
 ])(
   "cross-volume self-uninstall frees $installed without scheduling cleanup outside purge",
-  ({ installed, root, directories }) => {
+  async ({ installed, root, directories }) => {
     const files = new Set<string>([installed]);
-    const staged = stageRunningWindowsExecutable(installed, root, {
+    const staged = await stageRunningWindowsExecutable(installed, () => undefined, root, {
       temporaryDirectory: () => "D:\\temp",
       move: (from, to) => {
         if (win32.parse(from).root !== win32.parse(to).root) {
@@ -34,10 +34,10 @@ test.each([
   },
 );
 
-test("same-volume self-uninstall stages in the temporary directory and starts no directory cleanup", () => {
+test("same-volume self-uninstall stages in the temporary directory and starts no directory cleanup", async () => {
   const installed = "C:\\data\\bin\\lando.exe";
   const files = new Set<string>([installed]);
-  const staged = stageRunningWindowsExecutable(installed, "C:\\data", {
+  const staged = await stageRunningWindowsExecutable(installed, () => undefined, "C:\\data", {
     temporaryDirectory: () => "C:\\temp",
     move: (from, to) => {
       if (!files.delete(from)) throw new Error("Cannot rename");

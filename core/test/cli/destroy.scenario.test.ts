@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { ok } from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 
 import { lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -65,6 +66,7 @@ import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-
 import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
+import { makeDestroySnapshots } from "./destroy-snapshot-fixture.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -198,7 +200,7 @@ const makeDestroyLayer = (
   const plannedApp = options.plannedApp ?? plan;
   const appliedFileSync = options.appliedFileSync;
   const stateStore = makeTestStateStore();
-  const removedSnapshots: string[] = [];
+  const snapshots = makeDestroySnapshots(options.removeSnapshotEffect);
 
   const events: string[] = [];
   const publishedEvents: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
@@ -240,14 +242,7 @@ const makeDestroyLayer = (
             }),
         }
       : {}),
-    removeVolumeSnapshot: (snapshot) =>
-      (options.removeSnapshotEffect ?? Effect.void).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            removedSnapshots.push(snapshot.id);
-          }),
-        ),
-      ),
+    ...snapshots.operations,
     ...(appliedFileSync === undefined
       ? {}
       : { inspectAppliedFileSync: () => Effect.succeed(appliedFileSync) }),
@@ -512,7 +507,8 @@ const makeDestroyLayer = (
     volumes,
     evidenceRoots,
     stateStore: stateStore.service,
-    removedSnapshots,
+    removedSnapshots: snapshots.removedSnapshots,
+    snapshotImages: snapshots.images,
     mutations,
   };
 };
@@ -538,7 +534,7 @@ const runDestroyCli = (
 };
 
 const seedSnapshot = async (
-  _harness: ReturnType<typeof makeDestroyLayer>,
+  harness: ReturnType<typeof makeDestroyLayer>,
   dataRoot: string,
   input: { readonly id: string; readonly sourceRoot?: string; readonly appId?: string },
 ) => {
@@ -589,6 +585,7 @@ const seedSnapshot = async (
       yield* bucket.set(info);
     }).pipe(Effect.provide(DiskStateStore.layer)),
   );
+  if (info.native) harness.snapshotImages.set(info.id, info.native);
   return { info, sidecar };
 };
 
@@ -827,6 +824,7 @@ describe("lando destroy", () => {
       const result = await Effect.runPromise(
         runDestroyCommand({ flags: { root, yes: true } }).pipe(Effect.provide(harness.layer)),
       );
+      ok(!("dryRun" in result));
       expect(result.servicesDestroyed).toEqual(["database", "web", "orphan"]);
       expectRecordedBracket(harness, "applied", {
         outcome: "destroyed",
@@ -1162,6 +1160,7 @@ describe("lando destroy", () => {
       const result = await Effect.runPromise(
         runDestroyCommand({ flags: { purge: true, yes: true } }).pipe(Effect.provide(harness.layer)),
       );
+      ok(!("dryRun" in result));
       expect(result.snapshotsRemoved).toBe(1);
       expect(harness.destroyCalls[0]?.options.volumes).toBe(true);
       expect(harness.removedSnapshots).toEqual([owned.info.id]);
@@ -1186,11 +1185,11 @@ describe("lando destroy", () => {
   test("snapshot purge failure preserves retry handles and prevents provider teardown", async () => {
     await withTempCwd(async (dataRoot) => {
       const failure = new ProviderUnavailableError({
-        providerId: "docker",
+        providerId,
         operation: "removeVolumeSnapshot",
         message: "offline",
         remediation:
-          "Install or start the `docker` provider and confirm it can perform `removeVolumeSnapshot`.",
+          "Install or start the `lando` provider and confirm it can perform `removeVolumeSnapshot`.",
       });
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
@@ -1200,7 +1199,10 @@ describe("lando destroy", () => {
       const result = await Effect.runPromise(
         destroyApp({ purgeSnapshots: true }).pipe(Effect.provide(harness.layer), Effect.result),
       );
-      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "DataTransferError", cause: failure },
+      });
       expect(harness.destroyCalls).toEqual([]);
       expect(harness.events).not.toContain("post-destroy");
       expect(harness.publishedEvents.find((event) => event._tag === "pre-destroy")).toMatchObject({
@@ -1266,6 +1268,7 @@ describe("lando destroy", () => {
           ),
         );
         expect(result).toMatchObject({ outcome: "destroyed", servicesDestroyed: [], snapshotsRemoved: 1 });
+        ok(!("dryRun" in result));
         expectRecordedBracket(harness, "snapshots", { outcome: "destroyed", children: ["snapshots"] });
         expect(harness.destroyCalls).toEqual([]);
         expect(await Bun.file(owned.sidecar).exists()).toBe(false);

@@ -39,6 +39,7 @@ import {
 import { Effect, Layer, Schema, Stream } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { EmptyResultSchema } from "../../src/cli/spec/command-spec.ts";
+import { approvedProjectsLayer } from "../_support/project-approval.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 
 test.each([
@@ -141,6 +142,7 @@ test.each([
       },
     });
     const runtime = Layer.mergeAll(
+      approvedProjectsLayer,
       base.layer,
       paths,
       store,

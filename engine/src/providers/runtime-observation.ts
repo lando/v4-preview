@@ -1,3 +1,4 @@
+import { IdleRuntimeGuard } from "@lando/container-runtime/runtime-provider";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -40,6 +41,7 @@ export const runtimeOnline = (provider: ObservableRuntime) =>
 
 export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardownOwners")(function* (
   providers: readonly RuntimeProviderShape[],
+  authority: "teardown" | "backup" = "teardown",
 ) {
   for (const provider of new Map(providers.map((provider) => [provider.id, provider])).values()) {
     const observed = yield* observeRuntime(provider);
@@ -47,15 +49,25 @@ export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardo
       case "running":
         continue;
       case "unavailable":
-        if (observed.error === undefined || provider.ensureReady === undefined)
+        if (authority === "backup" || observed.error === undefined || provider.ensureReady === undefined)
           return yield* Effect.fail(observed.error ?? unavailableRuntime(provider.id));
         break;
       case "idle":
+        if (
+          authority === "backup" &&
+          (provider.capabilities.volumeSnapshot !== "native" ||
+            !provider.inspectVolumeSnapshot ||
+            !provider.listVolumeSnapshots)
+        )
+          return yield* Effect.fail(unavailableRuntime(provider.id));
         break;
       default:
         return observed satisfies never;
     }
-    yield* provider.ensureReady ?? Effect.void;
+    const ensure = provider.ensureReady ?? Effect.void;
+    yield* authority === "backup"
+      ? ensure.pipe(Effect.provideService(IdleRuntimeGuard, checkIdleOwner(provider)))
+      : ensure;
     const prepared = yield* observeRuntime(provider);
     switch (prepared.kind) {
       case "running":
@@ -76,6 +88,15 @@ export const prepareTeardownOwners = Effect.fn("RuntimeObservation.prepareTeardo
     }
   }
 });
+
+const checkIdleOwner = (provider: ObservableRuntime) =>
+  observeRuntime(provider).pipe(
+    Effect.flatMap((observed) =>
+      observed.kind === "unavailable"
+        ? Effect.fail(unavailableRuntime(provider.id))
+        : Effect.succeed(observed.kind),
+    ),
+  );
 
 const unavailableRuntime = (providerId: string) =>
   new ProviderUnavailableError({

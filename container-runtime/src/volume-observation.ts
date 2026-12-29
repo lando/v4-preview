@@ -1,5 +1,5 @@
-import { type VolumeInfo, VolumeLocator, type VolumeRef } from "@lando/sdk/schema";
-import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { PortablePath, type VolumeInfo, VolumeLocator, type VolumeRef } from "@lando/sdk/schema";
+import type { EphemeralRunSpec, ExecResult, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
 
@@ -14,6 +14,31 @@ import {
   volumeCoordinationKey,
   volumeObservationFailure,
 } from "./native-volume-identity.ts";
+import { VOLUME_WITNESS_MOUNT } from "./volume-witness-helper.ts";
+
+export const volumeWitnessRunners = (
+  run: (
+    spec: Omit<EphemeralRunSpec, "image">,
+    source?: EphemeralRunSpec["mountsFrom"],
+  ) => Effect.Effect<ExecResult, ProviderError>,
+) => ({
+  runWitness: (target: MountedVolumeTarget, command: readonly string[], readOnly: boolean) =>
+    run({ command, captureStdout: true, remove: true }, { containerId: target.containerId, readOnly }),
+  runVolumeWitness: (nativeName: string, command: readonly string[]) =>
+    run({
+      command,
+      captureStdout: true,
+      mounts: [
+        {
+          type: "volume",
+          store: nativeName,
+          target: PortablePath.make(VOLUME_WITNESS_MOUNT),
+          readOnly: true,
+        },
+      ],
+      remove: true,
+    }),
+});
 
 export {
   type MountedVolumeTarget,

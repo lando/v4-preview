@@ -62,6 +62,8 @@ import { adoptDotenvFiles } from "./dotenv.ts";
 import { compileEffectiveEvents } from "./effective-events.ts";
 import { attachResolutionTooling } from "./effective-tooling.ts";
 import { finalizeServices } from "./endpoints.ts";
+import { withEnvFilesReadOnce } from "./env-file-reader.ts";
+import { envFileCacheInput } from "./env-files.ts";
 import { environmentCacheInput } from "./environment-cache-input.ts";
 import {
   type KnownEventSetResolution,
@@ -381,7 +383,7 @@ function* assemblePlan(
               invocationSites: executableSites,
               landofile: landofile.services ?? {},
               composition: {
-                topLevelEnvFileInputs: topLevelEnvFiles.inputs,
+                topLevelEnvFileInputs: topLevelEnvFiles.inputs.map(envFileCacheInput),
                 composeConfigFileInputs,
                 services: resolvedServices.map(resolvedServiceCacheInput),
                 appFeatures: appFeatures.map(appFeatureCacheInput),
@@ -390,7 +392,19 @@ function* assemblePlan(
           }),
         };
   const routeUrlContext = { filePath: landofilePath, enabled: routerEnabled, global: kind === "global" };
-  const authorizeExposure = yield* planExposureGate(input, known);
+  const authorizeExposure = yield* planExposureGate(input, known, [
+    ...topLevelEnvFiles.inputs,
+    ...resolvedServices.flatMap(({ envFileInputs }) => envFileInputs),
+  ]);
+  const admitCreate = (plan: CurrentExecutableAppPlan) =>
+    assertPlanCreateAdmission({
+      purpose,
+      appRoot,
+      capabilityContext,
+      plan,
+      activations: preparedApp.activations,
+      routerEnabled,
+    });
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
       cacheRoot,
@@ -409,14 +423,7 @@ function* assemblePlan(
       // An entry is purpose-free because planning derives the same fields for either purpose: the
       // reading caller's purpose decides which capability refusals this plan must pass.
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
-      yield* assertPlanCreateAdmission({
-        purpose,
-        appRoot,
-        capabilityContext,
-        plan: { ...cached, events: cachedEvents },
-        activations: preparedApp.activations,
-        routerEnabled,
-      });
+      yield* admitCreate({ ...cached, events: cachedEvents });
       const plan = attachCompiledInvocationPlan(
         attachResolutionTooling(withCommittedLiteralDigests(cached, authoredLandofile), toolingResolution),
         invocationAuthority,
@@ -475,6 +482,7 @@ function* assemblePlan(
     fileSystem,
     localCaSource: localCaSource(trust, leafLocation),
     serviceNoProxy: trust.noProxy,
+    worktreeIsolation: known.isolation,
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
@@ -526,6 +534,7 @@ function* assemblePlan(
           gpgForward: gpgAgentIntent.forward,
           capabilities: providerCapabilities,
           folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
+          worktreeIsolation: known.isolation,
         }),
         ...(requiredGlobalServices.length === 0
           ? {}
@@ -541,14 +550,7 @@ function* assemblePlan(
     invocationAuthority,
     compiledEvents,
   );
-  yield* assertPlanCreateAdmission({
-    purpose,
-    appRoot,
-    capabilityContext,
-    plan,
-    activations: preparedApp.activations,
-    routerEnabled,
-  });
+  yield* admitCreate(plan);
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
   yield* validateServiceProbes(plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
@@ -582,6 +584,7 @@ export const planApp = Effect.fn("AppPlanner.assemble")(
       // An app plan reads every input it names; only a lint narrows them (`planResolvedApp`).
       Effect.provideService(PlanningInputs, PlanningInputs.defaultValue()),
       Effect.catchTag("PlanningInputUnavailableError", (error) => Effect.die(error)),
+      withEnvFilesReadOnce,
     ),
 );
 

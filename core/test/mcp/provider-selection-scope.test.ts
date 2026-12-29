@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { makeRuntimeProviderRegistry } from "@lando/engine/providers/registry";
-import { withProviderSelectionScope } from "@lando/engine/providers/selection-cache";
+import { withOperationScope } from "@lando/engine/runtime/operation-scope";
 import { makeTestDownloader } from "@lando/engine/testing/downloader";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeTestManagedFileStore } from "@lando/managed-file/testing";
@@ -123,7 +123,7 @@ test("MCP tool calls under an outer command scope start a fresh provider selecti
 
   // When two MCP tool calls run under an outer command scope with an engine restart between them.
   const outcome = await Effect.runPromise(
-    withProviderSelectionScope(
+    withOperationScope(
       Effect.gen(function* () {
         const executor = yield* McpCommandExecutor;
         const registry = yield* RuntimeProviderRegistry;

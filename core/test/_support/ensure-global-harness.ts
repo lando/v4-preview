@@ -42,6 +42,7 @@ import { DateTime, Effect, Layer, Queue, Schema, Stream } from "effect";
 
 import { testStateStoreLayer } from "./landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "./legacy-service-type.ts";
+import { approvedProjectsLayer } from "./project-approval.ts";
 
 export interface Harness {
   readonly dataRoot: string;
@@ -199,6 +200,7 @@ export const makeHarness = async (
     loadAppFeature: () => Effect.die("not used"),
   });
   const layer = Layer.mergeAll(
+    approvedProjectsLayer,
     PrivateFileAccessService.layer,
     Layer.succeed(
       PathsService,

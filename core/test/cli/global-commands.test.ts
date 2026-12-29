@@ -102,7 +102,7 @@ import { renderGlobalStopResult } from "../../src/cli/commands/meta/global-stop.
 import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
-import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
+import { approvedProjectsLayer, approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 
 interface ApplyCall {
   readonly environments: Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -811,6 +811,7 @@ const makeHarness = async (
     ),
   );
   const resolvedLayer = Layer.mergeAll(
+    approvedProjectsLayer,
     layer,
     EnvironmentValueResolverLayer.layer.pipe(
       Layer.provide(Layer.mergeAll(layer, RedactionService.layer.pipe(Layer.provide(layer)))),
