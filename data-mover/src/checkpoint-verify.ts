@@ -7,10 +7,12 @@ import {
   VolumeOperationError,
 } from "@lando/sdk/errors";
 import {
+  type AbsolutePath,
   type AppCheckpointInfo,
   ProviderId,
   type SnapshotHandle,
   type SnapshotInfo,
+  VolumeSnapshotInspection,
   type VolumeSnapshotRef,
   snapshotHandle,
 } from "@lando/sdk/schema";
@@ -22,7 +24,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
   checkpointEntry,
   liveCheckpointRefs,
@@ -56,7 +58,11 @@ const failure = (checkpoint: AppCheckpointInfo, handle: SnapshotHandle, cause: u
 type PrepareRecordingProvider = (provider: RuntimeProviderShape) => Effect.Effect<void, ProviderError>;
 type Removal =
   | { readonly checkpoint: AppCheckpointInfo; readonly retired: boolean }
-  | { readonly snapshots: readonly SnapshotInfo[]; readonly prepare: PrepareRecordingProvider };
+  | {
+      readonly snapshots: readonly SnapshotInfo[];
+      readonly checkpointRoots: readonly AbsolutePath[];
+      readonly prepare: PrepareRecordingProvider;
+    };
 
 const nativeEvidence = Effect.fnUntraced(function* (
   info: SnapshotInfo,
@@ -70,6 +76,7 @@ const nativeEvidence = Effect.fnUntraced(function* (
   if (provider.inspectVolumeSnapshot) {
     if (prepare) yield* prepare(provider);
     const observed = yield* provider.inspectVolumeSnapshot(native);
+    if (!Schema.is(VolumeSnapshotInspection)(observed)) return;
     if (native.engine && observed.engine.fingerprint !== native.engine.fingerprint) return;
     return observed;
   }
@@ -135,14 +142,18 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
         const observed = yield* nativeEvidence(info, native, prepareOnce).pipe(mapFailures(fail));
         if (!observed) return yield* fail("No matching native snapshot evidence.");
         if (observed.status === "absent") {
-          // An interrupted deletion can leave the sidecar behind, but not a live checkpoint pin.
-          if (
-            native.engine &&
-            (purge || removal.retired) &&
-            (yield* liveCheckpointRefs(access, info)).length === 0
-          )
-            return;
-          return yield* fail("The native snapshot is missing.");
+          if (!native.engine || (!purge && !removal.retired))
+            return yield* fail("The native snapshot is missing.");
+          const live = yield* liveCheckpointRefs(access, info);
+          if (live.length === 0) return;
+          // Only a whole-owner purge retires these manifests before removing the sidecar.
+          if (!purge || !removal.checkpointRoots.includes(info.owner.appRoot))
+            return yield* fail("A live checkpoint still needs the missing snapshot.");
+          for (const id of live) {
+            const retirement = yield* checkpointEntry(access, { owner: info.owner, id }, "retirement");
+            if ((yield* retirement.read) !== null) return yield* fail("Checkpoint retirement is pending.");
+          }
+          return;
         }
         if (stored && !native.engine && observed.engine) {
           const bucket = yield* openSnapshot(access, handle);

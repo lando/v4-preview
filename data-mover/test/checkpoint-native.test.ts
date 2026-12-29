@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
+import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   deleteCheckpoint,
   listCheckpoints,
+  preflightSnapshotRemovals,
   publishCheckpoint,
   recoverCheckpointRemovals,
   verifyCheckpointMember,
 } from "@lando/data-mover/checkpoints";
 import { StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
-import { type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
+import { AbsolutePath, type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
 import { DataMover, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect, Exit } from "effect";
@@ -146,6 +148,36 @@ test.each(["foreign duplicate", "foreign absence", "missing legacy", "missing bo
         expect((await run(readSnapshot(f, member)))?.checkpointRefs).toEqual([checkpoint.id]);
       expect(removed).toEqual([]);
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+    }),
+);
+
+test.each(["another owner", "pending retirement", "unbound image", "incomplete inspection"] as const)(
+  "purge cannot release a missing native member's pins: %s",
+  (scenario) =>
+    withCatalog(async (f) => {
+      const { run, checkpoint, handle, journal, runtime } = await fixture(
+        f,
+        scenario === "unbound image" ? "legacy" : "bound",
+      );
+      await run(publishCheckpoint(checkpoint));
+      if (scenario === "pending retirement")
+        await copyFile(join(f.paths.checkpointsDir, f.owner.ownerKey, `${checkpoint.id}.json`), journal);
+      if (scenario === "incomplete inspection") runtime.engine = { ...recording, endpoint: "" };
+      f.artifacts.clear();
+
+      const other = AbsolutePath.make(join(f.owner.appRoot, "other"));
+      const snapshots = await run(DataMover.use((mover) => mover.listSnapshots({})));
+      const result = await run(
+        preflightSnapshotRemovals({
+          snapshots,
+          checkpointRoots: [scenario === "another owner" ? other : f.owner.appRoot],
+          prepare: () => Effect.void,
+        }).pipe(Effect.result),
+      );
+
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "inspectVolumeSnapshot" } });
+      expect(await run(listCheckpoints(f.owner))).toEqual([checkpoint]);
+      expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([checkpoint.id]);
     }),
 );
 

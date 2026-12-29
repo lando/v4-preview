@@ -107,7 +107,7 @@ test.each([true, false])(
   },
 );
 
-test.each(["missing root", "provider-scoped destroy"] as const)(
+test.each(["missing root", "provider-scoped destroy", "missing pinned image"] as const)(
   "purge validates every recording engine for the root before opening the destroy bracket: %s",
   async (scenario) => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "lando-destroy-native-")));
@@ -120,7 +120,7 @@ test.each(["missing root", "provider-scoped destroy"] as const)(
       const original = { endpoint: "/run/managed", fingerprint: "engine-a" };
       const runtime = { engine: original, running: true, preparations: 0 };
       const removed: string[] = [];
-      const images: VolumeSnapshotArtifact[] = [];
+      let images: VolumeSnapshotArtifact[] = [];
       const registry = makeTestRuntimeProviderRegistry({
         select: (id) =>
           Effect.succeed({
@@ -180,7 +180,7 @@ test.each(["missing root", "provider-scoped destroy"] as const)(
         members: [await member("other", "cache"), await member("lando", "database")],
       } as const;
       const destroy = (purgeSnapshots: boolean) =>
-        scenario === "missing root"
+        scenario !== "provider-scoped destroy"
           ? destroyAppAtRoot(root, { purgeSnapshots, yes: true })
           : withResolvedCwd(
               root,
@@ -189,6 +189,8 @@ test.each(["missing root", "provider-scoped destroy"] as const)(
       await Effect.runPromise(
         Effect.gen(function* () {
           yield* publishCheckpoint(checkpoint);
+          if (scenario === "missing pinned image")
+            images = images.filter(({ ref }) => ref.provider !== "lando");
           runtime.engine = { ...original, fingerprint: "engine-b" };
           runtime.running = false;
           yield* destroy(false);
@@ -212,6 +214,7 @@ test.each(["missing root", "provider-scoped destroy"] as const)(
           expect(runtime.preparations).toBe(2);
           expect(removed.sort()).toEqual(["cache", "database"]);
           expect(yield* listCheckpoints(owner)).toEqual([]);
+          expect(yield* mover.listSnapshots({})).toEqual([]);
         }).pipe(
           Effect.provideService(DataMover, mover),
           Effect.provideService(PathsService, paths),

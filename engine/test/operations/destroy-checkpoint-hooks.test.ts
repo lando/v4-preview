@@ -1,9 +1,21 @@
 import { expect, test } from "bun:test";
+import * as DataMoverService from "@lando/data-mover/service";
 import { hasSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
-import { type AppCheckpointInfo, type AppliedAppPlan, planAppIdentity } from "@lando/sdk/schema";
-import { AppPlanner, EventService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  type AppCheckpointInfo,
+  type AppliedAppPlan,
+  type VolumeSnapshotInspection,
+  planAppIdentity,
+} from "@lando/sdk/schema";
+import {
+  AppPlanner,
+  EventService,
+  LandofileService,
+  RuntimeProviderRegistry,
+  type RuntimeProviderShape,
+} from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { userAppRef } from "../../src/landofile/app-resolution.ts";
 import { createAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -67,28 +79,51 @@ test.each([
     }),
 );
 
-test("a pre-stop checkpoint on a different recording engine blocks purge before any manifest loses protection", () =>
-  withApp(async ({ applied, provider, provide, capture, list, snapshots, runtimes }) => {
-    const existing = await capture();
-    const before = await runtimes();
-    const recording = { endpoint: "/run/test", fingerprint: "original" };
-    const onEngine = (engine: typeof recording) =>
-      Effect.updateService(RuntimeProviderRegistry, (registry) => ({
-        ...registry,
-        select: () =>
-          Effect.succeed({
-            ...provider,
-            snapshotVolume: (spec) =>
-              provider.snapshotVolume(spec).pipe(Effect.map((ref) => ({ ...ref, engine }))),
-            inspectVolumeSnapshot: () => Effect.succeed({ engine, status: "present" as const }),
-          }),
-      }));
-    const step = provide(createAppCheckpoint().pipe(onEngine(recording)));
+const recorded = { engine: { endpoint: "/run/test", fingerprint: "original" }, status: "present" } as const;
+const onEngine = (provider: RuntimeProviderShape, inspection: VolumeSnapshotInspection) =>
+  Effect.updateService(RuntimeProviderRegistry, (registry) => ({
+    ...registry,
+    select: () =>
+      Effect.succeed({
+        ...provider,
+        snapshotVolume: (spec) =>
+          provider.snapshotVolume(spec).pipe(Effect.map((ref) => ({ ...ref, engine: inspection.engine }))),
+        inspectVolumeSnapshot: () => Effect.succeed(inspection),
+        removeVolumeSnapshot: (ref) =>
+          inspection.status === "absent" && ref.engine?.fingerprint === inspection.engine.fingerprint
+            ? Effect.void
+            : provider.removeVolumeSnapshot(ref),
+      }),
+  }));
+
+test("purge retires a pre-stop checkpoint whose images have disappeared on the recording engine", () =>
+  withApp(async ({ applied, provider, provide, list, snapshots }) => {
+    const step = provide(createAppCheckpoint().pipe(onEngine(provider, recorded)));
 
     const result = await Effect.runPromise(
       provide(
         destroyWithCapture(applied, "pre-stop", step).pipe(
-          onEngine({ ...recording, fingerprint: "other" }),
+          Effect.provide(Layer.fresh(DataMoverService.layer)),
+          onEngine(provider, { ...recorded, status: "absent" }),
+        ),
+      ),
+    );
+
+    expect(result).toMatchObject({ outcome: "destroyed", snapshotsRemoved: 2 });
+    expect((await list()).checkpoints).toEqual([]);
+    expect(await snapshots()).toEqual([]);
+  }, "native"));
+
+test("a pre-stop checkpoint on a different recording engine blocks purge before any manifest loses protection", () =>
+  withApp(async ({ applied, provider, provide, capture, list, snapshots, runtimes }) => {
+    const existing = await capture();
+    const before = await runtimes();
+    const step = provide(createAppCheckpoint().pipe(onEngine(provider, recorded)));
+
+    const result = await Effect.runPromise(
+      provide(
+        destroyWithCapture(applied, "pre-stop", step).pipe(
+          onEngine(provider, { ...recorded, engine: { ...recorded.engine, fingerprint: "other" } }),
           Effect.result,
         ),
       ),

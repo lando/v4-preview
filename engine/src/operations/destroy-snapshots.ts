@@ -86,7 +86,7 @@ export const makeSnapshotPurgeSelection = (request: {
   return Effect.gen(function* () {
     const infos = yield* ownedSnapshots(request.roots);
     const leftoverRoots = yield* snapshotLeftoverRoots(request.roots);
-    yield* preflightSnapshotRemovals({ snapshots: infos, prepare });
+    yield* preflightSnapshotRemovals({ snapshots: infos, checkpointRoots: leftoverRoots, prepare });
     const snapshots = infos.map((info) => snapshotRemoval(info, preparedOwners));
     return { infos, snapshots, leftoverRoots };
   });
