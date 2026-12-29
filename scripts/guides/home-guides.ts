@@ -16,6 +16,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * - 1Password: the guide inspects config without accessing the store.
  * - The GitHub Actions scheduler, hashFiles, and action-source modules and
  *   `sqlite-recovery-failure.ts`: no guide scenario exercises them.
+ * - `plugins/sql/src/checkpoint-sqlite*.ts`: the SQLite checkpoint case rejects
+ *   overlapping stores before it locks, captures, or restores a file.
  * - `plugins/provider-lando/src/managed-runtime-dir-check.ts`: the check runs only on a
  *   managed Linux runtime, which no doctor scenario selects.
  * - `engine/src/host/root-privacy-repair.ts`: setup re-invokes the CLI to apply the repair,
@@ -62,6 +64,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/checkpoint-runtime.ts",
       "engine/src/operations/checkpoint-selection.ts",
       "engine/src/operations/checkpoint-stores.ts",
+      "plugins/sql/src/checkpoint-recovery-observation.ts",
+      "plugins/sql/src/checkpoint-server.ts",
+      "plugins/sql/src/checkpoint-target.ts",
+      "plugins/sql/src/checkpoint-version.ts",
+      "plugins/sql/src/snapshot-participant.ts",
     ],
   },
   {
@@ -397,6 +404,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/tooling/sqlite-database.mdx",
     sources: [
       "plugins/sql/src/sqlite-archive.ts",
+      "plugins/sql/src/sqlite-command-lock.ts",
       "plugins/sql/src/sqlite-command-preparation.ts",
       "plugins/sql/src/sqlite-dump.ts",
       "plugins/sql/src/sqlite-execute.ts",
@@ -409,6 +417,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/sqlite-integrity.ts",
       "plugins/sql/src/sqlite-mount.ts",
       "plugins/sql/src/sqlite-mutation-control.ts",
+      "plugins/sql/src/sqlite-mutation-session.ts",
       "plugins/sql/src/sqlite-mutation.ts",
       "plugins/sql/src/sqlite-path.ts",
       "plugins/sql/src/sqlite-retention.ts",
