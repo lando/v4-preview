@@ -1,93 +1,73 @@
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
-import { matchesServiceContainer, observeWithinLimit } from "@lando/container-runtime/quiet-volume";
-import { mapFailures } from "@lando/sdk/command-result";
-import { AppCheckpointConflictError } from "@lando/sdk/errors";
+import { observeWithinLimit } from "@lando/container-runtime/quiet-volume";
+import { annotateFailureContext, mapFailures } from "@lando/sdk/command-result";
+import type { AppCheckpointConflictError } from "@lando/sdk/errors";
 import { type ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
 import { ServiceReadiness, type ServiceRuntimeIdentity, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
+import { userAppRef } from "../landofile/app-resolution.ts";
 import { mergeFailure } from "../lifecycle/failure-compensation.ts";
-import type { CheckpointTarget, LockedCheckpoint } from "./checkpoint-context.ts";
+import type { CheckpointTarget } from "./checkpoint-context.ts";
+import {
+  type CheckpointRuntime,
+  checkpointSelector,
+  exactRuntime,
+  observeCheckpointService,
+  runtimeConflict,
+} from "./checkpoint-observation.ts";
 import { checkpointStopOrder, resumeCheckpointHolders } from "./checkpoint-order.ts";
+import { actionableContainers } from "./owned-containers.ts";
+import { prepareSelectedStopReconciliation } from "./stop-selection.ts";
 
-const runtimeConflict = (message: string, cause?: unknown) =>
-  new AppCheckpointConflictError({
-    reason: "holder-not-quiet",
-    message,
-    remediation: "Inspect the app's service containers and stop any other writers before retrying.",
-    ...(cause === undefined ? {} : { cause }),
-  });
-
-const selector = ({ plan }: CheckpointTarget, service: ServiceName) => ({ app: plan.id, service, plan });
-
-const observeCheckpointService = Effect.fnUntraced(function* (
+const reconcileStopped = Effect.fnUntraced(function* <E>(
   target: CheckpointTarget,
-  service: ServiceName,
-  admitted?: ServiceRuntimeInfo,
+  attempted: Iterable<CheckpointRuntime>,
+  failure: Cause.Cause<E>,
 ) {
   const { plan, provider } = target;
-  const observed = yield* observeWithinLimit(provider.inspect(selector(target, service)), {
-    providerId: provider.id,
-    what: `${service}'s checkpoint runtime`,
-  }).pipe(
-    Effect.catchTag("ServiceNotFoundError", () => Effect.succeed(undefined)),
-    mapFailures((cause) => runtimeConflict(`The runtime for ${service} could not be inspected.`, cause)),
-  );
-  if (
-    admitted !== undefined &&
-    (admitted.status !== (observed?.status ?? "absent") ||
-      admitted.containerId !== observed?.containerId ||
-      admitted.imageIdentity !== observed?.imageIdentity)
-  )
-    return yield* runtimeConflict(`The runtime for ${service} changed after restore validation.`);
-  if (observed === undefined || observed.status === "absent") return undefined;
-  if (
-    observed.containerId === undefined ||
-    observed.imageIdentity === undefined ||
-    !matchesServiceContainer(plan, provider.id, service, observed) ||
-    (observed.status !== "running" && !isIdleRunStatus(observed.status))
-  )
-    return yield* runtimeConflict(`Service ${service} has no proven running or idle container.`);
-  return {
-    service,
-    identity: { containerId: observed.containerId, imageIdentity: observed.imageIdentity },
-    running: observed.status === "running",
-    completed: observed.status === "exited" && observed.exitCode === 0,
-  };
-});
-
-type Runtime = {
-  readonly service: ServiceName;
-  readonly identity: ServiceRuntimeIdentity;
-};
-
-const exactRuntime = Effect.fnUntraced(function* (target: CheckpointTarget, expected: Runtime) {
-  const observed = yield* observeCheckpointService(target, expected.service);
-  if (
-    observed === undefined ||
-    observed.identity.containerId !== expected.identity.containerId ||
-    observed.identity.imageIdentity !== expected.identity.imageIdentity
-  )
-    return yield* runtimeConflict(`The inspected container for ${expected.service} changed.`);
-  return observed;
-});
-
-export const assertQuietCheckpointVolumes = Effect.fnUntraced(function* (
-  locked: LockedCheckpoint,
-  names: ReadonlySet<string>,
-) {
-  yield* locked.verify;
-  for (const { ref } of locked.volumes) {
-    if (!names.has(ref.store)) continue;
-    const holders = yield* observeWithinLimit(locked.provider.volumeHolders(ref), {
-      providerId: locked.provider.id,
-      what: `the holders of ${ref.store}`,
-    });
-    const active = holders.filter(({ idle }) => idle !== true);
-    if (active.length > 0)
-      return yield* runtimeConflict(
-        `Volume ${ref.store} is still held by ${active.map(({ name }) => name).join(", ")}.`,
-      );
+  let combined: Cause.Cause<E | AppCheckpointConflictError> = failure;
+  const stopped = new Map<ServiceName, ServiceRuntimeIdentity>();
+  for (const entry of attempted) {
+    const inspected = yield* Effect.exit(exactRuntime(target, entry));
+    if (Exit.isFailure(inspected)) combined = mergeFailure(combined, inspected.cause, "cleanup");
+    else if (!inspected.value.running) stopped.set(entry.service, entry.identity);
   }
+  const reconcile = Effect.gen(function* () {
+    if (stopped.size === 0) return;
+    const observed = yield* observeWithinLimit(provider.list({ app: plan.id, includeUnplanned: true }), {
+      providerId: provider.id,
+      what: "the app's containers after checkpoint suspension",
+    });
+    const owned = actionableContainers(plan, plan.services, observed);
+    // Keep the exact inspections if listing fails, but never select a replacement from a newer inventory.
+    for (const [service, identity] of stopped) {
+      const [current, other] = owned.filter((container) => container.service === service);
+      if (
+        other !== undefined ||
+        current?.containerId !== identity.containerId ||
+        current.status === "absent" ||
+        current.publications.status === "missing" ||
+        !isIdleRunStatus(current.status) ||
+        (current.imageIdentity !== undefined && current.imageIdentity !== identity.imageIdentity)
+      ) {
+        stopped.delete(service);
+        const conflict = runtimeConflict(`The stopped container for ${service} changed during cleanup.`);
+        combined = mergeFailure(combined, Cause.fail(conflict), "cleanup");
+      }
+    }
+    if (stopped.size === 0) return;
+    const prepared = yield* prepareSelectedStopReconciliation(
+      { plan, provider, app: userAppRef(plan) },
+      new Set(stopped.keys()),
+      owned,
+    );
+    yield* prepared.reconcile;
+  });
+  const result = yield* Effect.exit(reconcile);
+  return {
+    cause: Exit.isFailure(result) ? mergeFailure(combined, result.cause, "cleanup") : combined,
+    stoppedServices: [...stopped.keys()],
+  };
 });
 
 type Suspension = {
@@ -96,26 +76,18 @@ type Suspension = {
     admitted?: ReadonlyMap<ServiceName, ServiceRuntimeInfo>,
   ) => Effect.Effect<void, AppCheckpointConflictError>;
   readonly verifyQuiet: Effect.Effect<void, AppCheckpointConflictError>;
-  readonly affected: () => readonly ServiceName[];
   readonly keepStopped: Effect.Effect<void>;
   readonly allowResume: Effect.Effect<void>;
 };
 
 /** Reconcile only the containers observed and submitted for suspension. */
-export const withCheckpointSuspension = Effect.fnUntraced(function* <
-  A,
-  E,
-  R,
-  Cleanup = never,
-  CleanupServices = never,
->(
+export const withCheckpointSuspension = Effect.fnUntraced(function* <A, E, R>(
   target: CheckpointTarget,
   body: (suspension: Suspension) => Effect.Effect<A, E, R>,
-  reconcileStopped?: (services: readonly ServiceName[]) => Effect.Effect<void, Cleanup, CleanupServices>,
 ) {
   const { provider } = target;
-  const attempted = new Map<ServiceName, Runtime>();
-  const expected = new Map<ServiceName, Runtime | undefined>();
+  const attempted = new Map<ServiceName, CheckpointRuntime>();
+  const expected = new Map<ServiceName, CheckpointRuntime | undefined>();
   let resumeAllowed = true;
   const verifyQuiet = Effect.gen(function* () {
     for (const [service, runtime] of expected) {
@@ -144,7 +116,7 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
         Effect.gen(function* () {
           attempted.set(service, observed);
           yield* stop
-            .call(provider, selector(target, service), observed.identity)
+            .call(provider, checkpointSelector(target, service), observed.identity)
             .pipe(mapFailures((cause) => runtimeConflict(`Could not suspend ${service}.`, cause)));
           if ((yield* exactRuntime(target, observed)).running)
             return yield* runtimeConflict(`Service ${service} still runs after suspension.`);
@@ -169,7 +141,7 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
         switch (node._tag) {
           case "service": {
             if ((yield* exactRuntime(target, entry)).running) return;
-            const resume = provider.resume?.(selector(target, service), entry.identity);
+            const resume = provider.resume?.(checkpointSelector(target, service), entry.identity);
             if (resume === undefined) return yield* runtimeConflict(`Could not resume ${service}.`);
             yield* resume.pipe(
               mapFailures((cause) => runtimeConflict(`Could not resume ${service}.`, cause)),
@@ -209,7 +181,6 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
           body({
             suspend,
             verifyQuiet,
-            affected: () => [...attempted.keys()],
             keepStopped: Effect.sync(() => {
               resumeAllowed = false;
             }),
@@ -219,28 +190,18 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <
           }),
         ),
       );
-      const resumed = yield* Effect.exit(resumeAllowed ? resumeAll(interruptible) : Effect.void);
-      if (resumeAllowed && Exit.isSuccess(resumed)) return yield* result;
-      const failure = Exit.isFailure(resumed)
-        ? Exit.isFailure(result)
-          ? mergeFailure(result.cause, resumed.cause, "cleanup")
-          : resumed.cause
-        : Exit.isFailure(result)
-          ? result.cause
-          : undefined;
-      if (failure === undefined) return yield* result;
-      if (reconcileStopped === undefined) return yield* Effect.failCause(failure);
-      const reconcile = yield* Effect.exit(
-        Effect.gen(function* () {
-          const stopped = yield* Effect.filter([...attempted.values()], (entry) =>
-            exactRuntime(target, entry).pipe(Effect.map(({ running }) => !running)),
-          );
-          if (stopped.length > 0) yield* reconcileStopped(stopped.map(({ service }) => service));
-        }),
-      );
-      return yield* Effect.failCause(
-        Exit.isFailure(reconcile) ? mergeFailure(failure, reconcile.cause, "cleanup") : failure,
-      );
+      if (!resumeAllowed) {
+        if (Exit.isSuccess(result)) return result.value;
+        const { cause, stoppedServices } = yield* reconcileStopped(target, attempted.values(), result.cause);
+        return yield* Effect.failCause(annotateFailureContext(cause, { stoppedServices }));
+      }
+      const resumed = yield* Effect.exit(resumeAll(interruptible));
+      if (Exit.isSuccess(resumed)) return yield* result;
+      const failure = Exit.isFailure(result)
+        ? mergeFailure(result.cause, resumed.cause, "cleanup")
+        : resumed.cause;
+      const { cause } = yield* reconcileStopped(target, attempted.values(), failure);
+      return yield* Effect.failCause(cause);
     }),
   );
 });

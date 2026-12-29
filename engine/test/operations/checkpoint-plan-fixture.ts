@@ -94,15 +94,13 @@ export const checkpointPlan = (root: AbsolutePath, layout: CheckpointLayout) => 
       [peer]: service(peer, storeA),
     },
     stores: [storeA, storeB].map((name) => ({ name, scope: "app", kind: "data" })),
-    routes: [
-      {
-        hostname: "checkpoint-alpha.lndo.site",
-        priority: 65540,
-        scheme: "http",
-        service: alpha,
-        backend: { service: alpha, protocol: "http", port: 80 },
-      },
-    ],
+    routes: [alpha, beta].map((service) => ({
+      hostname: `checkpoint-${service}.lndo.site`,
+      priority: 65540,
+      scheme: "http" as const,
+      service,
+      backend: { service, protocol: "http" as const, port: 80 },
+    })),
     identity: planAppIdentity({ root }),
   });
 };

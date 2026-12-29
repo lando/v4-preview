@@ -10,13 +10,13 @@ import {
 import { DataMover, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
-import { type ResolvedCheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
+import { type CheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
+import { assertQuietCheckpointVolumes } from "./checkpoint-observation.ts";
 import { type RestorePhase, checkpointRestoreFailure, undoCommand } from "./checkpoint-restore-failure.ts";
-import { assertQuietCheckpointVolumes, withCheckpointSuspension } from "./checkpoint-runtime.ts";
+import { withCheckpointSuspension } from "./checkpoint-runtime.ts";
 import { requireApprovedRestore, selectCheckpointRestore } from "./checkpoint-selection.ts";
 import { checkpointHolders, checkpointStores, sqlParticipant } from "./checkpoint-stores.ts";
 import { withRecoveryEvents } from "./recovery-events.ts";
-import { stopSelectedAppServices } from "./stop-selection.ts";
 
 export type RestoreAppCheckpointOptions = {
   readonly reference: string;
@@ -26,7 +26,7 @@ export type RestoreAppCheckpointOptions = {
 
 export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(function* (
   checkpoint: AppCheckpointInfo,
-  target: ResolvedCheckpointTarget,
+  target: CheckpointTarget,
   input: RestoreAppCheckpointOptions,
   approved?: string,
 ) {
@@ -104,7 +104,6 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
       let recovery: AppCheckpointInfo | undefined;
       let phase: RestorePhase = "preparing";
       const restored = new Set<string>();
-      const leftStopped = new Set<ServiceName>();
       const progress = () => ({
         checkpointId: checkpoint.id,
         ...(recovery === undefined ? {} : { recoveryCheckpointId: recovery.id }),
@@ -114,9 +113,9 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
         checkpointRestoreFailure({ checkpointId: checkpoint.id, recovery, phase }, cause);
       const databases: DatabaseCapture[] = [];
       const admittedServers = new Map<ServiceName, ServiceRuntimeInfo>();
-      const restore = withCheckpointSuspension(
+      const restoreWhileSuspended = withCheckpointSuspension(
         locked,
-        ({ suspend, verifyQuiet, affected, keepStopped, allowResume }) =>
+        ({ suspend, verifyQuiet, keepStopped, allowResume }) =>
           Effect.gen(function* () {
             const quiet = assertQuietCheckpointVolumes(locked, volumeNames);
             const prepared =
@@ -139,7 +138,6 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                 Effect.andThen(
                   Effect.sync(() => {
                     phase = "publishing";
-                    for (const name of affected()) leftStopped.add(name);
                   }),
                 ),
               ),
@@ -191,7 +189,6 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
               restored: [...restored],
             } satisfies AppCheckpointRestoreResult;
           }),
-        (services) => stopSelectedAppServices(services, target.resolved, true).pipe(Effect.asVoid),
       );
       const run = Effect.gen(function* () {
         yield* locked.settle.pipe(mapFailures(fail));
@@ -210,7 +207,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
           }
           databases.push({ entry: entry.store, prepare: admission.prepareRecovery });
         }
-        return yield* restore.pipe(mapFailures(fail));
+        return yield* restoreWhileSuspended.pipe(mapFailures(fail));
       });
       return yield* withRecoveryEvents(
         "checkpoint-restore",
@@ -218,12 +215,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
           Effect.gen(function* () {
             const outcome = yield* Effect.exit(interruptible(run));
             if (Exit.isSuccess(outcome)) return outcome.value;
-            return yield* Effect.failCause(
-              annotateFailureContext(outcome.cause, {
-                ...progress(),
-                ...(phase === "publishing" ? { stoppedServices: [...leftStopped] } : {}),
-              }),
-            );
+            return yield* Effect.failCause(annotateFailureContext(outcome.cause, progress()));
           }),
         ),
         (result) => ({

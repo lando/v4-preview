@@ -12,7 +12,7 @@ import {
 import { RuntimeCwd, RuntimeProvider, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
-import { type ResolvedAppTarget, userAppRef, withResolvedCwd } from "../landofile/app-resolution.ts";
+import { userAppRef, withResolvedCwd } from "../landofile/app-resolution.ts";
 import { finishInterruptedRestores } from "../lifecycle/interrupted-restores.ts";
 import {
   ActiveLocatedVolumes,
@@ -41,8 +41,6 @@ export type CheckpointTarget = {
   readonly provider: PreparedRuntimeProvider;
 };
 
-export type ResolvedCheckpointTarget = CheckpointTarget & { readonly resolved: ResolvedAppTarget };
-
 const unsafeSuspension = (plan: AppPlanBase) =>
   new AppCheckpointConflictError({
     reason: "accelerated-file-sync",
@@ -68,7 +66,7 @@ const requireOrdinarySuspensionRuntime = Effect.fnUntraced(function* ({ plan, pr
 
 export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(function* <A, E, R>(
   owner: AppIdentity,
-  body: (target: ResolvedCheckpointTarget) => Effect.Effect<A, E, R>,
+  body: (target: CheckpointTarget) => Effect.Effect<A, E, R>,
 ) {
   const registry = yield* RuntimeProviderRegistry;
   const plan = yield* registry.resolveAppliedPlan(owner.appRoot, undefined, "exact");
@@ -92,7 +90,7 @@ export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(functi
   yield* requireOrdinarySuspensionRuntime({ plan, provider });
   return yield* withResolvedCwd(
     owner.appRoot,
-    Effect.suspend(() => body({ plan, provider, resolved })).pipe(
+    Effect.suspend(() => body({ plan, provider })).pipe(
       Effect.provideService(RuntimeProvider, provider),
       Effect.provideService(RuntimeCwd, owner.appRoot),
     ),

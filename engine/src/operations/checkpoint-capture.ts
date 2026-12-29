@@ -14,7 +14,8 @@ import { DataMover } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
 import { mergeFailure, runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
 import type { LockedCheckpoint } from "./checkpoint-context.ts";
-import { assertQuietCheckpointVolumes, withCheckpointSuspension } from "./checkpoint-runtime.ts";
+import { assertQuietCheckpointVolumes } from "./checkpoint-observation.ts";
+import { withCheckpointSuspension } from "./checkpoint-runtime.ts";
 import {
   type CheckpointStore,
   checkpointHolders,
