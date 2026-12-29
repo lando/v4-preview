@@ -159,14 +159,27 @@ fn selection_error(inv: Invocation) -> support.Response {
     Diagnostic { command, tag, message, remedy, key, detail, source: inv.source.clone() }.emit(inv)
 }
 
-fn unsupported_format(command: str, inv: Invocation) -> support.Response {
+priv fn format_diagnostic(command: str, inv: Invocation) -> Diagnostic {
     let formats = if command == "meta:recipes:list" { "text, json, yaml, table" } else { "text, json, yaml" }
     Diagnostic {
         command: command.clone(), tag: "RendererSelectionError",
         message: "$command does not support result format \"${inv.format}\". Allowed: $formats.",
         remedy: "Use --format=<value> where <value> is one of: $formats.",
         key: "value", detail: inv.format.clone(),
-    }.emit(inv)
+    }
+}
+
+fn unsupported_format(command: str, inv: Invocation) -> support.Response {
+    format_diagnostic(command, inv).emit(inv)
+}
+
+fn bundled_help_format_error(inv: Invocation) -> support.Response {
+    let error = format_diagnostic("cli:help", inv)
+    // Explicit table still fails under the JSON renderer, on stdout.
+    if inv.format == "table" && inv.policy.renderer == "json" {
+        return support.Response { text: error.json(), status: 2 }
+    }
+    error.emit(inv)
 }
 
 fn unknown(token: str, inv: Invocation) -> support.Response {

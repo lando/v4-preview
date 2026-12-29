@@ -30,6 +30,33 @@ def compare(reference, candidate):
                 raise AssertionError(("candidate", args, actual[0]))
     print(len(COMMANDS) * len(forms), "compiled bundled metadata comparisons passed")
 
+    # A direct help flag bypasses the help command's narrower format list.
+    for command in COMMANDS:
+        for fmt in ("table", "ndjson"):
+            for form, code in (("{} --help", 0), ("help {}", 2)):
+                args = f"{form.format(command)} --format={fmt}"
+                expected = execute(reference, args, None, True)
+                if expected[0] != code or execute(candidate, args, None, False) != expected:
+                    raise AssertionError(("help format", args))
+    print("30 direct text results and 30 indirect format errors matched")
+
+    controls = (
+        ("--help db:export --format=table", 0),
+        ("-h db:export --format=ndjson", 0),
+        ("help db:export --format=table --renderer=json", 2),
+        ("help db:export --format=json --format=table", 2),
+        ("help db:export --format=table --format=ndjson", 2),
+        ("help db:export --format=table --format=text", 0),
+        ("help db:export --format=ndjson --help", 2),
+        ("help db:export --format=xml", 2),
+        ("db:export --help --format=bogus --format=table", 2),
+    )
+    for args, code in controls:
+        expected = execute(reference, args, None, True)
+        if expected[0] != code or execute(candidate, args, None, False) != expected:
+            raise AssertionError(("format precedence", args))
+    print(len(controls), "format precedence controls matched")
+
     # Only the reference loads an implementation. Assert the unique status
     # field before comparing the complete remaining bytes in declaration order.
     structured = (
@@ -71,6 +98,12 @@ def compare(reference, candidate):
         "db:export --help --json a,b --json", "db:export -j",
         "--json=file db:export", "--json db:export file", "--json external:dump",
         "help external:dump --renderer plain",
+        "db:export --help --json=file --json --format=table",
+        "help db:export --json a,b --json --format=ndjson",
+        "help db:export --json foo.bar --format=yaml --json",
+        "db:export --help --format=ndjson extra",
+        "db:export --help --format=table --yes",
+        "help db:export --format=table -- extra",
     )
     for args in refused:
         if execute(candidate, args, None, False)[0] != 2:

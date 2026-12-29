@@ -47,6 +47,11 @@ fn metadata_help(args: Vec<str>, inv: Invocation, host: ui.Host, observed: Optio
                 return .Some(unsupported(inv))
             }
         }
+        // The help command enforces its own formats. Direct and leading
+        // --help render text for table and ndjson on a pipe.
+        if inv.command == "help" && (inv.format == "table" || inv.format == "ndjson") {
+            return .Some(bundled_help_format_error(inv))
+        }
         let machine = help && (inv.format == "json" || inv.format == "yaml")
         if !machine && host.stdout_tty || !help && !plain { return .Some(unsupported(inv)) }
         return .Some(compiled_metadata(target, help, inv))

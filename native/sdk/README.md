@@ -187,6 +187,8 @@ Never expose scope selection to an end user or use discovery as authorization.
   order. Check the explicit defaults in `help_projection.blood` when
   refreshing descriptors. The implementation status stays `discovered`.
   The reference loads executable code before reporting `validated`.
+  On a pipe, `ID --help` and `--help ID` render text for table and ndjson.
+  The `help ID` command rejects both with exit 2.
   The shared CLI policy selects format, renderer and color before this
   adapter runs. It accepts up to 16 tokens, including leading or repeated
   help and repeated bare field-list flags. Requests such as `ID -j`,
@@ -246,7 +248,9 @@ python3 -B compare_bundled_cli.py "$lab/source" "$lab/reference/lando" ../dist/l
 This compares exact status and streams for 17 piped text and field forms
 per command and six invalid duplicate controls. Nine structured forms
 per command require a single implementation status difference and exact
-remaining bytes. Twelve native refusals and five diagnostic checks cover
+remaining bytes. The format gate compares 30 direct text results and
+30 indirect errors for table and ndjson plus nine precedence controls.
+Eighteen native refusals and five diagnostic checks cover
 unsupported requests and synthetic private values. It uses the existing pinned
 reference receipt and disposable roots. Only metadata queries reach the
 reference. The check excludes command execution and installed plugins.
