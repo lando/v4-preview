@@ -13,6 +13,9 @@ export type SnapshotEngine = Pick<ProviderDataPlaneOptions, "api" | "providerId"
 };
 export type BoundSnapshotEngine = SnapshotEngine & { readonly identity: EngineIdentity };
 
+export const snapshotEngineRemediation =
+  "Lando can't distinguish a host rename from a different engine. Reconnect the original Podman engine with its original hostname and storage path (graphRoot).";
+
 export const verificationFailure = (
   { providerId, store }: SnapshotEngine,
   operation: SnapshotOperation | SnapshotWrite | "listVolumeSnapshots",
@@ -44,12 +47,20 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
     return yield* Effect.fail(
       verificationFailure(engine, operation, "The snapshot engine could not be identified."),
     );
-  if (recorded && identity.fingerprint !== recorded.fingerprint)
-    return yield* Effect.fail(verificationFailure(engine, operation, "The snapshot engine changed."));
-  if (engine.expectedEngine && identity.fingerprint !== engine.expectedEngine.fingerprint)
-    return yield* Effect.fail(
-      verificationFailure(engine, operation, "This is not the approved snapshot engine."),
+  const mismatch = (message: string) =>
+    Effect.fail(
+      new VolumeOperationError({
+        providerId: engine.providerId,
+        operation,
+        store: engine.store,
+        message,
+        remediation: snapshotEngineRemediation,
+      }),
     );
+  if (recorded && identity.fingerprint !== recorded.fingerprint)
+    return yield* mismatch("The snapshot engine changed.");
+  if (engine.expectedEngine && identity.fingerprint !== engine.expectedEngine.fingerprint)
+    return yield* mismatch("This is not the approved snapshot engine.");
   return { ...engine, identity };
 });
 

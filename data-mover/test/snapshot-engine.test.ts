@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import {
   SNAPSHOT_INFO_VERSION,
   SnapshotInfo,
@@ -84,6 +84,36 @@ test.each(["legacy", "capture"])(
       expect(await run(mover.listSnapshots({}))).toEqual([]);
     }),
 );
+
+test("refused removal keeps the recorded engine and surfaces the provider's recovery instructions", () =>
+  withCatalog(async (f) => {
+    const info = { ...f.info(native.id), native: { ...native, engine }, digest: native.digest };
+    await f.put(info);
+    const refusal = new VolumeOperationError({
+      providerId: native.provider,
+      operation: "removeVolumeSnapshot",
+      message: "Different engine.",
+      remediation: "Check the recording host.",
+    });
+    const provider = f.provider({ id: native.provider, removeVolumeSnapshot: () => Effect.fail(refusal) });
+    const registry = makeTestRuntimeProviderRegistry({
+      base: f.registry,
+      select: () => Effect.succeed(provider),
+    });
+    const mover = f.mover(provider, f.stateStore, registry);
+
+    const result = await run(mover.removeSnapshot(snapshotHandle(info)).pipe(Effect.result));
+
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "DataTransferError",
+        cause: refusal,
+        remediation: expect.stringContaining(refusal.remediation),
+      },
+    });
+    expect(await run(mover.listSnapshots({}))).toEqual([info]);
+  }));
 
 const unavailable = (operation: string) =>
   new ProviderUnavailableError({

@@ -1,6 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { DataTransferError, StateStoreError } from "@lando/sdk/errors";
+import { DataTransferError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import { ProviderId, type SnapshotHandle } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -34,7 +34,10 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
               message: `Provider ${recordingId} could not remove snapshot ${info.id}.`,
               operation: "removeVolumeSnapshot",
               cause,
-              remediation: `Make the recording provider ${recordingId} available and retry; the snapshot remains catalogued.`,
+              remediation:
+                cause instanceof VolumeOperationError
+                  ? `The snapshot remains catalogued. ${cause.remediation}`
+                  : `Make the recording provider ${recordingId} available and retry; the snapshot remains catalogued.`,
             });
           const recording = yield* (
             persistence.providerRegistry?.select(ProviderId.make(recordingId)) ?? selectedProvider

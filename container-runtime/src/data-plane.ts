@@ -33,6 +33,7 @@ import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
+import { snapshotEngineRemediation } from "./snapshot-engine.ts";
 import {
   captureSnapshotImage,
   listNativeSnapshots,
@@ -1401,7 +1402,7 @@ const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFai
       return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
       if (input.cause !== undefined)
-        return "The new contents are installed. Do not repeat the restore. Reconnect the original engine, then run `lando start` to remove the previous copy.";
+        return `The new contents are installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to remove the previous copy.`;
       return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
   }
 };
