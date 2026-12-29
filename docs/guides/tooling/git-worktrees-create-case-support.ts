@@ -1,11 +1,13 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Effect } from "effect";
+import { CommandResultEnvelope } from "@lando/core/schema";
+import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import {
   create,
   git,
+  lando,
   landofile,
   linkedPaths,
   list,
@@ -15,6 +17,46 @@ import {
   succeed,
   write,
 } from "./git-worktrees-case-support.ts";
+
+export const checkoutFilters: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", {
+      files: { ".gitattributes": "*.bin filter=private-driver\n", "private-file.bin": "pointer\n" },
+    });
+    const ready = join(context.testDir, "shop-ready");
+    git(context, shop, "worktree", "add", "--quiet", "-b", "ready", ready);
+    yield* write(join(ready, "private-file.bin"), "prepared\n");
+    git(context, shop, "config", "filter.private-driver.process", "private-command");
+    git(context, shop, "config", "filter.private-driver.required", "true");
+
+    const code = "LANDO_GIT_WORKTREE_FILTERS_SKIPPED";
+    const started = yield* lando(context, shop, ["worktree:create", "feature", "--start"]);
+    expect(started.exitCode, started.stderr).toBe(0);
+    expect(yield* read(join(context.testDir, "shop-feature", "private-file.bin"))).toBe("pointer\n");
+    const warning = { code, context: { reason: "matched" }, remediation: expect.stringContaining("--adopt") };
+    const decode = Schema.decodeUnknownSync(Schema.fromJsonString(CommandResultEnvelope));
+    const warnings = decode(started.stdout).warnings.filter((item) => item.code === code);
+    expect(warnings).toMatchObject([warning]);
+    expect(warnings[0]?.context).toEqual({ reason: "matched" });
+    expect(started.stdout).not.toContain("private-");
+    expect(
+      started.events
+        .filter(
+          (event) => event._tag === "pre-start" || (event._tag === "message.warn" && event.code === code),
+        )
+        .map((event) => event._tag),
+    ).toEqual(["message.warn", "pre-start"]);
+
+    const seed = yield* lando(context, shop, ["worktree:create", "seeded", "--seed-data"]);
+    expect(decode(seed.stdout)).toMatchObject({
+      error: { reason: "source-not-applied" },
+      warnings: [warning],
+    });
+
+    const adopted = yield* create(context, shop, ["ready", "--adopt", "--path", ready]);
+    expect(adopted.events.some((event) => event._tag === "message.warn" && event.code === code)).toBe(false);
+    expect(yield* read(join(ready, "private-file.bin"))).toBe("prepared\n");
+  });
 
 export const createListAndAdopt: GuideCase["run"] = (context) =>
   Effect.gen(function* () {

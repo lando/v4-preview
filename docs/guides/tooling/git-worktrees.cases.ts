@@ -19,6 +19,7 @@ import {
   write,
 } from "./git-worktrees-case-support.ts";
 import {
+  checkoutFilters,
   createListAndAdopt,
   preflightCheckout,
   retryUnseededStart,
@@ -48,6 +49,14 @@ export const cases: readonly GuideCase[] = [
     tags: ["worktree", "git"],
     layer: "scenario",
     run: retryUnseededStart,
+  },
+  {
+    id: "checkout-filters",
+    reason:
+      "A new worktree warns about skipped checkout filters before startup or seeding, but adoption preserves prepared files.",
+    tags: ["worktree", "git"],
+    layer: "scenario",
+    run: checkoutFilters,
   },
   {
     id: "retry-staged-seed-with-ordinary-mounts",

@@ -1,20 +1,20 @@
 import { basename, dirname, join, resolve } from "node:path";
-import { gitAddWorktree, gitLocalIgnored, requireWorktreeDestinationPath } from "@lando/git/worktrees";
+import { gitLocalIgnored, requireWorktreeDestinationPath } from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
 import { AppWorktreeError } from "@lando/sdk/errors";
-import { MessageWarnEvent } from "@lando/sdk/events";
 import {
   AbsolutePath,
   type AppPlanBase,
   type CreateWorktreeOptions,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import { EventService, FileSystem, RuntimeProviderRegistry } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import { FileSystem, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { Effect } from "effect";
 import { resolveDesiredAppTargetReadOnly } from "../landofile/app-resolution.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { worktreeIsolation } from "../planner/worktree-isolation.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { withCheckpointParticipant } from "./checkpoint-stores.ts";
 import { observeHostInventory } from "./host-inventory.ts";
@@ -42,6 +42,7 @@ import {
   worktreeDataConflict,
 } from "./worktree-provision.ts";
 import {
+  checkoutWorktree,
   inWorktreeTarget,
   pinWorktreeTarget,
   readWorktreeRepository,
@@ -64,17 +65,14 @@ const startUnseeded = Effect.fnUntraced(function* (
 
 const warnUnignoredLocal = Effect.fnUntraced(function* (path: AbsolutePath) {
   if (yield* gitLocalIgnored(path)) return;
-  const events = yield* EventService;
-  yield* events
-    .publish(
-      MessageWarnEvent.make({
-        body: ".lando.local.yml is not ignored by Git in the new worktree.",
-        remediation: "Exclude .lando.local.yml before committing or sharing changes from this worktree.",
-        context: { path },
-        timestamp: yield* DateTime.now,
-      }),
-    )
-    .pipe(Effect.ignore);
+  yield* publishCommandWarnings([
+    {
+      code: "LANDO_LOCAL_OVERRIDE_GIT",
+      message: ".lando.local.yml is not ignored by Git in the new worktree.",
+      remediation: "Exclude .lando.local.yml before committing or sharing changes from this worktree.",
+      context: { file: join(path, ".lando.local.yml"), layer: "local", reason: "local-file-not-ignored" },
+    },
+  ]);
 });
 
 export const createAppWorktree = Effect.fn("AppWorktree.create")(function* (input: CreateWorktreeOptions) {
@@ -206,7 +204,7 @@ export const createAppWorktree = Effect.fn("AppWorktree.create")(function* (inpu
           Effect.gen(function* () {
             const { tree, target } =
               retained ??
-              (yield* gitAddWorktree({
+              (yield* checkoutWorktree({
                 root: base.root,
                 path,
                 branch: input.branch ?? input.name,

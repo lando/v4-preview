@@ -220,7 +220,16 @@ events:
     yield* write(join(shop, ".lando.local.yml"), local);
 
     const plain = yield* create(context, shop, ["plain"]);
-    expect(plain.events.some((event) => event._tag === "message.warn")).toBe(true);
+    expect(plain.events.filter((event) => event._tag === "message.warn")).toMatchObject([
+      {
+        code: "LANDO_LOCAL_OVERRIDE_GIT",
+        context: {
+          file: join(plain.worktree.path, ".lando.local.yml"),
+          layer: "local",
+          reason: "local-file-not-ignored",
+        },
+      },
+    ]);
     const withoutCopy = yield* read(join(context.testDir, "shop-plain", ".lando.local.yml"));
     expect(withoutCopy).toMatch(/^name: "?shop-plain"?$/m);
     expect(withoutCopy).not.toContain("LOCAL_ONLY");

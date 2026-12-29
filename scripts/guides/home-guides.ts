@@ -107,6 +107,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/worktree-*.ts",
       "engine/src/planner/worktree-isolation.ts",
       "git/src/worktree-destination.ts",
+      "git/src/worktree-filters.ts",
       "git/src/worktree-incarnation.ts",
       "git/src/worktree-repository.ts",
       "git/src/worktrees.ts",

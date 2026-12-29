@@ -34,10 +34,10 @@ const gitFailure = (path: string, command: string | undefined, cause: unknown) =
     cause,
   });
 
-type GitConfigEntry = readonly [key: string, value: string];
+export type GitConfigEntry = readonly [key: string, value: string];
 
 export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
-  const run = (args: readonly string[], config: readonly GitConfigEntry[] = []) => {
+  const run = (args: readonly string[], config: readonly GitConfigEntry[] = [], stdin?: string) => {
     const request = gitRepositoryRequest(
       root,
       [
@@ -49,7 +49,7 @@ export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
         "core.sparseCheckout=false",
         ...args,
       ],
-      { timeoutMs: 120_000 },
+      { timeoutMs: 120_000, ...(stdin === undefined ? {} : { stdin }) },
     );
     return runner
       .run({
@@ -60,6 +60,10 @@ export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
           "GIT_CONFIG_COUNT",
           "GIT_CONFIG_PARAMETERS",
           "GIT_ATTR_SOURCE",
+          "GIT_LITERAL_PATHSPECS",
+          "GIT_GLOB_PATHSPECS",
+          "GIT_NOGLOB_PATHSPECS",
+          "GIT_ICASE_PATHSPECS",
           "GIT_EXTERNAL_DIFF",
           "GIT_EXEC_PATH",
           "GIT_PROTOCOL_FROM_USER",
@@ -79,8 +83,8 @@ export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
       })
       .pipe(mapFailures((cause) => gitFailure(root, args[0], cause)));
   };
-  const checked = (args: readonly string[], config?: readonly GitConfigEntry[]) =>
-    run(args, config).pipe(
+  const checked = (args: readonly string[], config?: readonly GitConfigEntry[], stdin?: string) =>
+    run(args, config, stdin).pipe(
       Effect.flatMap(({ exitCode, stdout }) =>
         exitCode === 0 ? Effect.succeed(stdout) : Effect.fail(gitFailure(root, args[0], { exitCode })),
       ),

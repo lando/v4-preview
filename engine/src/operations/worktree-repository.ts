@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
 import { gitCommonDir } from "@lando/git/repository";
-import { type GitWorktree, gitWorktrees } from "@lando/git/worktrees";
+import { type GitWorktree, gitAddWorktree, gitWorktrees } from "@lando/git/worktrees";
 import { discoveryCwd, withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
 import { AppWorktreeError } from "@lando/sdk/errors";
-import type { AbsolutePath } from "@lando/sdk/schema";
+import { type AbsolutePath, COMMAND_WARNING_CODES } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeCwd } from "@lando/sdk/services";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -14,6 +14,7 @@ import {
   pinProjectApprovalRoot,
   verifyPinnedRoot,
 } from "../project-approval/authorize.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 
@@ -68,6 +69,27 @@ export const withWorktreeRepository = Effect.fnUntraced(function* <A, E, R>(
 
 export const worktreePath = (repository: WorktreeRepository, path: string) =>
   canonicalMissingAppRoot(resolve(repository.cwd, path));
+
+export const checkoutWorktree = Effect.fnUntraced(function* <E = never>(
+  input: Parameters<typeof gitAddWorktree<E>>[0],
+) {
+  const { checkoutFilters, ...tree } = yield* gitAddWorktree(input);
+  if (checkoutFilters !== undefined) {
+    const code = "LANDO_GIT_WORKTREE_FILTERS_SKIPPED";
+    yield* publishCommandWarnings([
+      {
+        code,
+        message:
+          checkoutFilters === "matched"
+            ? COMMAND_WARNING_CODES[code].summary
+            : "Lando skipped Git checkout filters and could not verify which files need them. Git LFS files may contain pointers instead of their contents.",
+        remediation: COMMAND_WARNING_CODES[code].remediation,
+        context: { reason: checkoutFilters },
+      },
+    ]);
+  }
+  return tree;
+});
 
 const unverifiedWorktree = (path: string, main = false) =>
   new AppWorktreeError({

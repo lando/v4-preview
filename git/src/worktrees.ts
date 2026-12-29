@@ -3,6 +3,7 @@ import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { isLiteralGitRef } from "./ref.ts";
 import { requireWorktreeDestination } from "./worktree-destination.ts";
+import { inspectCheckoutFilters } from "./worktree-filters.ts";
 import { type WorktreeIncarnation, verifyWorktreeIncarnation } from "./worktree-incarnation.ts";
 import {
   type ManagedWorktreeLocalProof,
@@ -115,8 +116,16 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(input: {
   if (actualBranch !== fullBranch || actualHead !== head) return yield* changedWorktree(path);
   // Read attributes and filter definitions in the new worktree's own config context.
   // Unlike a reset, read-tree refuses unrelated files at checkout paths and changes no refs.
-  yield* target.checked(["read-tree", "-m", "-u", actualHead], yield* target.inertFilters);
-  return { path: resolve(path), head: actualHead, branch, main: false } satisfies GitWorktree;
+  const filters = yield* target.inertFilters;
+  yield* target.checked(["read-tree", "-m", "-u", actualHead], filters);
+  const checkoutFilters = yield* inspectCheckoutFilters(target, filters);
+  return {
+    path: resolve(path),
+    head: actualHead,
+    branch,
+    main: false,
+    ...(checkoutFilters === undefined ? {} : { checkoutFilters }),
+  } satisfies GitWorktree;
 });
 
 export const gitLocalIgnored = Effect.fnUntraced(function* (root: string) {

@@ -25,11 +25,15 @@ services:
 
 ## Add the worktree
 
+If your app needs Git LFS or another external checkout filter, [adopt a worktree you prepared with Git](#adopt-a-worktree-you-already-added) instead. Lando skips Git hooks and external filters when it creates a worktree, so an LFS file can contain a pointer instead of the file your app needs.
+
 ```sh
 lando worktree:create feature
 ```
 
 Lando creates the branch `feature` at your current commit, checks it out in a new sibling folder, `../shop-feature`, and writes a `.lando.local.yml` there that names the app `shop-feature`. Nothing starts yet. The main checkout's files, branch, and app stay as they are.
+
+Lando warns when tracked files select a configured checkout filter or it can't verify which files do. The warning doesn't stop `--start` or seeding. With `--format=json`, look for `LANDO_GIT_WORKTREE_FILTERS_SKIPPED` in `warnings`.
 
 List the repository's checkouts to confirm:
 
@@ -84,7 +88,7 @@ Git works at `/app` in the worktree's containers, as it does in the main checkou
 
 ## Adopt a worktree you already added
 
-If the worktree exists, point Lando at it with `--adopt` and `--path`. Lando leaves Git alone and writes `.lando.local.yml` if the worktree doesn't already have one:
+If the worktree exists, point Lando at it with `--adopt` and `--path`. Lando leaves Git alone and writes `.lando.local.yml` if the worktree doesn't already have one. If you need checkout filters, only run Git in a repository you trust. Check that the files in `../shop-hotfix` have their full contents before running the second command:
 
 ```sh
 git worktree add ../shop-hotfix -b hotfix

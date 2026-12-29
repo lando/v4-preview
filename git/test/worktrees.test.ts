@@ -105,6 +105,7 @@ fixture(
     const config = await readFile(join(root, ".git", "config"));
 
     const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    expect(target).toMatchObject({ checkoutFilters: "matched" });
     expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
     const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     const input = { root, target, reviewed, force: false };
