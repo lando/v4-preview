@@ -15,6 +15,11 @@ struct Scenario { stops: Vec<serviceinfo.StopCase> }
 pub fn main() -> u8 needs { std.sys.Stdio } {
     let bytes = std.sys.Stdio.read_all_bytes(131072) ?? return 2
     let document = bytes.to_str() ?? return 2
+    if (try std.json.decode<relaunch.Scenario>(document)) is .Ok(restart) {
+        let report = relaunch.project(restart) ?? return 6
+        std.sys.Stdio.write_out_no_sigpipe(std.json.encode(report)) ?? return 1
+        return 0
+    }
     if (try std.json.decode<Scenario>(document)) is .Ok(scenario) {
         let report = serviceinfo.projectStops(scenario.stops) ?? return 5
         std.sys.Stdio.write_out_no_sigpipe(std.json.encode(report)) ?? return 1

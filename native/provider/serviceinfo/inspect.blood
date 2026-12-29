@@ -194,3 +194,25 @@ fn snapshot(expected: Expected, body: str) -> Snapshot fails { InspectError } {
     }
     Snapshot { deadline, fact }
 }
+
+// A fixture-supplied run marker binds evidence across separate readings.
+// Never return labels, the marker, or the raw document.
+pub fn retainedRun(expected: Expected, body: str, marker: str) -> Run fails { InspectError } {
+    let run = normalize(expected, body, false)?
+    if run.binding != .Matched || marker.trim().is_empty() || marker.len() > 64 ||
+        marker.starts_with("0001-") { fail .Conflict }
+    let doc = std.json.decode<std.json.Value>(body) ?? fail .Malformed
+    if (try doc.get("RestartCount")).is_ok() && run.restartCount == .None { fail .Conflict }
+    let config = doc.get("Config") ?? fail .Conflict
+    let labels = config.get("Labels") ?? fail .Conflict
+    if (try labels.get("dev.lando.parked")).is_ok() { fail .Conflict }
+    let state = doc.get("State") ?? fail .Conflict
+    for flag in ["Paused", "Restarting", "Dead", "RemovalInProgress"] {
+        if (try state.get(flag)) is .Ok(value) && (value.as_bool() ?? fail .Conflict) { fail .Conflict }
+    }
+    let started = state.get("StartedAt") ?? fail .Conflict
+    if (started.as_str() ?? "") != marker { fail .Conflict }
+    let running = state.get("Running") ?? fail .Conflict
+    if (running.as_bool() ?? fail .Conflict) != (run.status == .Running) { fail .Conflict }
+    run
+}

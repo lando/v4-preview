@@ -1,3 +1,4 @@
+import { compareRestart } from "../graph/relaunch/reference.mjs";
 import assert from "node:assert/strict";
 import { Cause, Effect, Exit } from "effect";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -137,3 +138,4 @@ for (const phase of ["before", "after"]) {
 }
 assert.equal(native([node("api", [], { before: 503 })]).results[0].action, "Refused");
 console.log("PASS 12 invalid graphs and 9 refused inspections");
+await compareRestart(node, compare);

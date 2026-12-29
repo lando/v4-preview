@@ -18,7 +18,7 @@ pub fn lower(selected: Vec<str>, dependency: str, condition: str, required: bool
     .Some(Plan { consumer: selected.len() == 2, gate, required })
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Service { Db, Web }
 @derive(Copy, Eq, Show)
 pub enum Cause { Cancelled, LostReply, Replaced, StaleRun, WrongService }
@@ -30,12 +30,13 @@ pub enum Outcome {
     Unconfirmed { service: Service, cause: Cause },
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Step { StartDb, VerifyDb, Health, Exit, StartWeb, VerifyWeb }
 @derive(Copy, Eq, Show)
 pub enum Fault { None, Before(Step), During { step: Step, cause: Cause } }
 
 pub struct Report {
+    pub steps: Vec<Step>
     pub outcome: Outcome
     pub attempted: Vec<str>
     pub confirmed: Vec<str>
@@ -53,11 +54,13 @@ struct Peer {
     attempted: Vec<str> = []
     confirmed: Vec<str> = []
     checks: Vec<str> = []
+    steps: Vec<Step> = []
     fault: Fault
 }
 
-fn before(peer: Peer, step: Step) fails { Cause } {
+fn before(mut peer: Peer, step: Step) fails { Cause } {
     if peer.fault == .Before(step) { fail .Cancelled }
+    peer.steps.push(step)
 }
 
 // Verification and readiness must refer to the same acknowledged run.
@@ -84,27 +87,28 @@ fn start(mut peer: Peer, service: Service) -> Receipt fails { Cause } {
     let name = if service == .Db { "db" } else { "web" }
     let write: Step = if service == .Db { .StartDb } else { .StartWeb }
     let verify: Step = if service == .Db { .VerifyDb } else { .VerifyWeb }
-    before(peer, write)?
+    before(mut peer, write)?
     peer.pending = .Some(service)
     peer.attempted.push(name.clone())
     let receipt = Receipt { realm: peer.realm, service, run: std.sync.next_unique_id() }
     if service == .Db { peer.db = .Some(receipt) } else { peer.web = .Some(receipt) }
     observe(peer, write, receipt)?
-    before(peer, verify)?
+    before(mut peer, verify)?
     observe(peer, verify, receipt)?
     peer.confirmed.push(name)
     peer.pending = .None
     receipt
 }
 
-fn schedule(mut peer: Peer, plan: Plan, exitCode: u8) -> Outcome fails { Cause } {
+fn schedule(mut peer: Peer, plan: Plan, evidence: Option<u8>) -> Outcome fails { Cause } {
     let db = start(mut peer, .Db)?
     if !plan.consumer { return .Settled }
     if plan.gate != .Started {
         let step: Step = if plan.gate == .Healthy { .Health } else { .Exit }
-        before(peer, step)?
+        before(mut peer, step)?
         peer.checks.push(if step == .Health { "health" } else { "exit" })
         observe(peer, step, db)?
+        let exitCode = evidence ?? fail .StaleRun
         if plan.required && exitCode != 0 { return .Blocked { gate: plan.gate, exitCode } }
     }
     let _ = start(mut peer, .Web)?
@@ -113,13 +117,18 @@ fn schedule(mut peer: Peer, plan: Plan, exitCode: u8) -> Outcome fails { Cause }
 
 // Each invocation owns a new synthetic pair. No endpoint or caller-provided adapter.
 pub fn simulate(plan: Plan, exitCode: u8, fault: Fault) -> Report {
+    simulateObserved(plan, .Some(exitCode), fault)
+}
+
+// Missing evidence cannot satisfy a reached gate, even on an optional edge.
+pub fn simulateObserved(plan: Plan, evidence: Option<u8>, fault: Fault) -> Report {
     let peer = Peer { realm: std.sync.next_unique_id(), fault }
-    let outcome: Outcome = match try schedule(mut peer, plan, exitCode) {
+    let outcome: Outcome = match try schedule(mut peer, plan, evidence) {
         .Ok(done) => done,
         .Err(reason) => match peer.pending {
             .None => .Interrupted { cause: reason },
             .Some(service) => .Unconfirmed { service, cause: reason },
         },
     }
-    Report { outcome, attempted: peer.attempted, confirmed: peer.confirmed, checks: peer.checks }
+    Report { outcome, steps: peer.steps, attempted: peer.attempted, confirmed: peer.confirmed, checks: peer.checks }
 }

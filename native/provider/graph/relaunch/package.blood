@@ -1,0 +1,5 @@
+Package {
+    name: "relaunch"
+    caps: []
+    deps: [Dep { name: "serviceinfo" }, Dep { name: "pair" }]
+}

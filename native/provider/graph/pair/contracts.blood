@@ -64,3 +64,13 @@ test "ambiguous start never retries and invalid gate evidence cannot satisfy eve
         }
     }
 }
+
+test "optional failure is distinct from missing evidence and cancellation" {
+    let plan = lower(["db", "web"], "db", "service_completed_successfully", false) ?? fail Failure.Invalid
+    let missing = simulateObserved(plan, .None, .None)
+    assert missing.outcome == Outcome.Interrupted { cause: .StaleRun }
+    assert missing.confirmed.len() == 1 && missing.steps[2] == .Exit
+    let cancelled = simulateObserved(plan, .Some(7), .During { step: .VerifyWeb, cause: .Cancelled })
+    assert cancelled.outcome == Outcome.Unconfirmed { service: .Web, cause: .Cancelled }
+    assert cancelled.confirmed.len() == 1 && cancelled.steps[4] == .VerifyWeb
+}

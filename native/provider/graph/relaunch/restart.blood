@@ -1,0 +1,141 @@
+namespace relaunch
+
+// Independent synthetic start acknowledgement and subsequent inspection.
+// The markers are opaque correlation values, not clocks or credentials.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Receipt {
+    pub previous: str
+    pub next: str
+    pub inspection: str
+    pub acknowledged: bool
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Condition { Started, Completed }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Scenario {
+    pub stops: Vec<serviceinfo.StopCase>
+    pub receipts: Vec<Receipt>
+    pub condition: Condition
+    pub required: bool
+    pub completion: Option<str> = .None
+    pub interrupt: Option<pair.Step> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Invalid { Shape, Graph }
+@derive(Copy, Eq, std.Json)
+pub enum Outcome {
+    StopFailed, StopInterrupted, StopRefused, ExitUnproven, RetentionUnproven,
+    StartUnconfirmed, StartInterrupted, GateUnproven, DependencyBlocked, ScheduleSettled,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub stop: serviceinfo.StopReport
+    pub outcome: Outcome
+    pub steps: Vec<pair.Step> = []
+    pub confirmed: Vec<str> = []
+    pub pending: Option<pair.Service> = .None
+    pub completionCode: Option<u8> = .None
+}
+
+fn selection(input: Scenario) -> pair.Plan fails { Invalid } {
+    let count = input.stops.len()
+    if count == 0 || count > 2 || input.receipts.len() != count ||
+        !input.stops[0].dependencies.is_empty() { fail .Shape }
+    let selected = Vec.new<str>()
+    for node in input.stops { selected.push(node.expected.service.clone()) }
+    if count == 2 {
+        let deps = input.stops[1].dependencies
+        if deps.len() != 1 || deps[0] != "db" { fail .Shape }
+    }
+    if count == 1 && input.condition != .Started { fail .Shape }
+    if input.interrupt == .Some(.Health) ||
+        input.condition == .Started && (input.interrupt == .Some(.Exit) || input.completion != .None) ||
+        count == 1 && (input.interrupt == .Some(.StartWeb) || input.interrupt == .Some(.VerifyWeb)) {
+        fail .Shape
+    }
+    let condition = if input.condition == .Completed { "service_completed_successfully" } else { "service_started" }
+    pair.lower(selected, "db", condition, input.required) ?? fail .Shape
+}
+
+fn retained(node: serviceinfo.StopCase, receipt: Receipt) -> bool {
+    let old = serviceinfo.retainedRun(node.expected, node.before.body, receipt.previous) ?? return false
+    let halted = serviceinfo.retainedRun(node.expected, node.after.body, receipt.previous) ?? return false
+    old.status == .Running && halted.status == .Exited && old.restartCount == halted.restartCount
+}
+
+fn completionCode(input: Scenario) -> Option<u8> {
+    let body = input.completion ?? return .None
+    let run = serviceinfo.retainedRun(input.stops[0].expected, body, input.receipts[0].next) ?? return .None
+    let receipt = input.receipts[0]
+    let fresh = serviceinfo.retainedRun(input.stops[0].expected, receipt.inspection, receipt.next) ?? return .None
+    if fresh.restartCount != run.restartCount { return .None }
+    let code = run.exitCode ?? return .None
+    if run.status != .Exited || code < 0 || code > 255 { return .None }
+    .Some(code.to_u8())
+}
+
+// Translate only the first uncertain step. The scheduler decides which steps
+// are actually reached, including blocked consumers and optional gates.
+fn startFault(input: Scenario, code: Option<u8>) -> pair.Fault {
+    for i in 0..input.stops.len() {
+        let start: pair.Step = if i == 0 { .StartDb } else { .StartWeb }
+        let verify: pair.Step = if i == 0 { .VerifyDb } else { .VerifyWeb }
+        let receipt = input.receipts[i]
+        if input.interrupt == .Some(start) { return .During { step: start, cause: .Cancelled } }
+        if !receipt.acknowledged { return .During { step: start, cause: .LostReply } }
+        if input.interrupt == .Some(verify) { return .During { step: verify, cause: .Cancelled } }
+        let stale = pair.Fault.During { step: verify, cause: .StaleRun }
+        if receipt.previous == receipt.next { return stale }
+        let run = serviceinfo.retainedRun(input.stops[i].expected, receipt.inspection, receipt.next) ?? return stale
+        if run.status != .Running { return stale }
+        if i == 0 && input.condition == .Completed {
+            if input.interrupt == .Some(.Exit) { return .During { step: .Exit, cause: .Cancelled } }
+            if code == .None { return .During { step: .Exit, cause: .StaleRun } }
+        }
+    }
+    .None
+}
+
+pub fn project(input: Scenario) -> Report fails { Invalid } {
+    let plan = selection(input)?
+    let stop = serviceinfo.projectStops(input.stops) ?? fail .Graph
+    for row in stop.results {
+        let failure: Option<Outcome> = match row.action {
+            .Interrupted => .Some(.StopInterrupted),
+            .Refused => .Some(.StopRefused),
+            .Failed | .NotAttempted => .Some(.StopFailed),
+            _ => .None,
+        }
+        if failure is .Some(outcome) { return Report { stop, outcome } }
+    }
+    for row in stop.results {
+        if row.observation != .Exited { return Report { stop, outcome: .ExitUnproven } }
+    }
+    for i in 0..input.stops.len() {
+        if !retained(input.stops[i], input.receipts[i]) {
+            return Report { stop, outcome: .RetentionUnproven }
+        }
+    }
+    let report = Report { stop, outcome: .ScheduleSettled }
+    let code: Option<u8> = if input.condition == .Completed { completionCode(input) } else { .None }
+    let result = pair.simulateObserved(plan, code, startFault(input, code))
+    report.steps = result.steps
+    report.confirmed = result.confirmed
+    if result.outcome is .Unconfirmed { service, .. } { report.pending = .Some(service) }
+    report.outcome = match result.outcome {
+        .Settled => .ScheduleSettled,
+        .Blocked { .. } => .DependencyBlocked,
+        .Unconfirmed { cause: .Cancelled, .. } => .StartInterrupted,
+        .Unconfirmed { .. } => .StartUnconfirmed,
+        .Interrupted { cause: .Cancelled } => .StartInterrupted,
+        .Interrupted { .. } => .GateUnproven,
+    }
+    if !result.checks.is_empty() && input.interrupt != .Some(.Exit) { report.completionCode = code }
+    report
+}
