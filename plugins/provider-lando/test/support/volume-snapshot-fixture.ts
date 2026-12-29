@@ -118,9 +118,11 @@ export const snapshotFixture = Effect.fnUntraced(function* (socketPath: string) 
         if (current.presence === "absent") return;
         expect(current.identity?.ownerRoot).toBe(appRoot);
         const expected = yield* generation;
-        expect(yield* base.volumeHolders(volume)).toEqual([]);
+        // Report leaks only after exact removal has had a chance to reclaim stale helpers.
+        const holdersBeforeRemoval = yield* base.volumeHolders(volume);
         expect((yield* base.removeVolume(volume, expected)).outcome).toBe("removed");
         expect((yield* locate).presence).toBe("absent");
+        expect(holdersBeforeRemoval).toEqual([]);
       }),
     ).pipe(Effect.orDie),
   );
