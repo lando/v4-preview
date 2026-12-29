@@ -1,7 +1,7 @@
 import { VolumeRemovalProof, settleVolumeRecords } from "@lando/container-runtime/volume-removal-engine";
 import type { VolumeIdentity } from "@lando/sdk/schema";
 import { StateStore, VolumeReceipts } from "@lando/sdk/services";
-import { Effect, Layer, Option, Result } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 
 type AbsentVolume = Pick<VolumeIdentity, "coordinationKey" | "nativeName" | "ownerRoot">;
@@ -10,13 +10,13 @@ const settleVolume = Effect.fnUntraced(function* (volume: VolumeIdentity | Absen
   const state = yield* Effect.serviceOption(StateStore);
   if (Option.isSome(state)) {
     const proof = yield* VolumeRemovalProof;
-    const result = yield* Effect.result(settleVolumeRecords(state.value, volume, proof));
-    // The port cannot fail. Return the settlement result to this locked observation only.
+    const settle = settleVolumeRecords(state.value, volume, proof);
+    // The port cannot fail. Return the full exit to this locked observation only.
     if (proof) {
-      proof.result = result;
+      proof.settlement = yield* Effect.exit(settle);
       return;
     }
-    if (Result.isSuccess(result) && result.success) return;
+    if (yield* settle.pipe(Effect.catch(() => Effect.succeed(false)))) return;
   }
   yield* publishCommandWarnings([
     {

@@ -1,3 +1,4 @@
+import { publicationCleanupFailure } from "@lando/container-runtime/interrupted-publication";
 import {
   DATABASE_NEXT_STEP_CONTEXT_KEY,
   annotateFailureContext,
@@ -5,6 +6,7 @@ import {
   mapFailureCause,
   mergeFailure,
 } from "@lando/sdk/command-result";
+import { StateStoreError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { Cause, DateTime, Effect, Exit, absurd } from "effect";
 
@@ -147,7 +149,15 @@ export const restartOnFailure =
       // Settle the data before anything is said about it, or opens it. After the swap this only removes
       // the old copy, which a cancel can leave behind.
       if (reached === "attempted" || (reached === "replaced" && state !== "running")) {
-        let outcome = yield* settle;
+        const settled = yield* Effect.exit(settle);
+        if (Exit.isFailure(settled)) {
+          const { error } = failureOutcomeFromCause(settled.cause);
+          if (error instanceof StateStoreError) beforeStart = publicationCleanupFailure(error).beforeStart;
+          if (Cause.hasInterruptsOnly(cause))
+            yield* Effect.logWarning("Could not finish the restore.", settled.cause);
+          else failure = mergeFailure(cause, settled.cause, "cleanup");
+        }
+        let outcome = Exit.isSuccess(settled) ? settled.value : undefined;
         if (typeof outcome === "object") {
           beforeStart = outcome.beforeStart;
           outcome = undefined;

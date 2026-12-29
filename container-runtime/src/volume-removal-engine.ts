@@ -1,16 +1,16 @@
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailureCause, mapFailures } from "@lando/sdk/command-result";
 import {
   ProviderInternalError,
   ProviderUnavailableError,
   type StateStoreError,
   VolumeOperationError,
 } from "@lando/sdk/errors";
-import type { VolumeIdentity } from "@lando/sdk/schema";
+import type { FailureRole, VolumeIdentity } from "@lando/sdk/schema";
 import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Context, Effect, Option, Result } from "effect";
+import { Context, Effect, Exit, Option } from "effect";
 import { redactorFor } from "./redact.ts";
 import {
   confirmPublicationEngine,
@@ -26,7 +26,7 @@ export { settleVolumeRecords } from "./volume-settlement.ts";
 
 type RemovalTarget = Pick<VolumeIdentity, "coordinationKey" | "nativeName"> &
   Partial<Pick<VolumeIdentity, "generation" | "ownerRoot">>;
-type ReceiptCheck = RemovalProof & { result?: Result.Result<boolean, StateStoreError> };
+type ReceiptCheck = RemovalProof & { settlement?: Exit.Exit<boolean, StateStoreError> };
 const cleanupPending = "volume-cleanup-pending";
 
 export const isVolumeCleanupPending = (error: ProviderError) =>
@@ -109,19 +109,24 @@ export const volumeRemovalEngine = Effect.fnUntraced(function* (providerId: stri
     const verified = proof;
     proof = undefined;
     yield* receipts.pipe(Effect.provideService(VolumeRemovalProof, verified));
-    const pending = (cause?: StateStoreError) =>
+    const pending = (cause?: StateStoreError, role?: FailureRole) =>
       new VolumeOperationError({
         providerId,
         operation: "removeVolume",
         store: nativeName,
         message: `Volume ${nativeName} was ${outcome === "removed" ? "removed" : "already absent"}, but Lando could not finish cleaning up its local recovery records.`,
         details: { reason: cleanupPending, outcome, ...(removed && { removed: [...removed] }) },
-        remediation: `${volumeCleanupAdvice(cause)} Keep the recovery records. Lando retries cleanup before reusing this volume.`,
+        remediation:
+          role !== undefined && cause
+            ? cause.remediation
+            : `${volumeCleanupAdvice(cause)} Keep the recovery records. Lando retries cleanup before reusing this volume.`,
         cause,
       });
-    if (verified.result) {
-      if (Result.isFailure(verified.result)) return yield* pending(verified.result.failure);
-      if (!verified.result.success) return yield* pending();
+    const { settlement } = verified;
+    if (settlement) {
+      if (Exit.isFailure(settlement))
+        return yield* Effect.failCause(mapFailureCause(settlement.cause, pending));
+      if (!settlement.value) return yield* pending();
     }
     // A best-effort port need not report a result. Only a cleared journal releases ownership.
     if (yield* readVolumePublication(state.value, key).pipe(mapFailures(pending))) return yield* pending();

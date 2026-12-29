@@ -1,17 +1,23 @@
 import { makeProviderDataPlane, volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import {
+  makeOwnedResourcesCleanup,
+  makeResourceOwnershipStore,
+} from "@lando/container-runtime/provider-assembly";
 import { switchableEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { identityRedactor } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import type { StateStoreShape } from "@lando/sdk/services";
+import { StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { databaseMigrationUnsettled, recordDatabaseMigration } from "@lando/state-store/database-migration";
+import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore, recordInterruptedPublication } from "@lando/state-store/testing";
 import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Effect } from "effect";
-import { makeHarness } from "./start-progress-topology-support.ts";
+import { type Cause, Effect } from "effect";
+import { volumeReceiptsLayer } from "../../src/lifecycle/volume-removal.ts";
+import { makeHarness, plan } from "./start-progress-topology-support.ts";
 import { dbStore, desired, volume, webStore } from "./storage-reset-app-support.ts";
 
 type Fault =
@@ -24,7 +30,7 @@ type Fault =
   | "other-generation"
   | "unknown-generation";
 
-export const fixture = async (fault: Fault, shared = false) => {
+export const fixture = async (fault: Fault, shared = false, cause?: Cause.Cause<StateStoreError>) => {
   const state = makeTestStateStore();
   const { engine: daemon, info } = switchableEngine();
   const engine = podmanEngineIdentity(await Effect.runPromise(info), "test");
@@ -79,11 +85,15 @@ export const fixture = async (fault: Fault, shared = false) => {
   );
   let blocked = true;
   const namespace = fault === "ordinary" ? "volume-initialization" : fault;
-  const failure = new StateStoreError({
-    reason: "io",
-    operation: fault === "publication-read" ? "open" : "mutate",
-    remediation: "Check disk space.",
-  });
+  const failure = cause
+    ? Effect.failCause(cause)
+    : Effect.fail(
+        new StateStoreError({
+          reason: "io",
+          operation: fault === "publication-read" ? "open" : "mutate",
+          remediation: "Check disk space.",
+        }),
+      );
   const service: StateStoreShape = {
     ...store,
     open: (spec) => {
@@ -93,9 +103,9 @@ export const fixture = async (fault: Fault, shared = false) => {
         spec.namespace === "volume-publication" &&
         !volumes.has(dbStore)
       )
-        return Effect.fail(failure);
+        return failure;
       return blocked && spec.namespace === namespace
-        ? Effect.map(store.open(spec), (bucket) => ({ ...bucket, mutate: () => Effect.fail(failure) }))
+        ? Effect.map(store.open(spec), (bucket) => ({ ...bucket, mutate: () => failure }))
         : store.open(spec);
     },
   };
@@ -130,5 +140,35 @@ export const fixture = async (fault: Fault, shared = false) => {
   const repair = () => {
     blocked = false;
   };
-  return { db, web, stores, volumes, api, service, harness, evidence, repair };
+  const ownedCleanup = async (options = { volumes: !shared, purgeCaches: shared }) => {
+    const ownership = makeResourceOwnershipStore(
+      plan.provider,
+      makePluginStateStore(service, AbsolutePath.make(`${plan.root}/state`), {
+        enforce: async () => undefined,
+        verify: async () => undefined,
+      }),
+    );
+    await Effect.runPromise(ownership.prepare({ ...desired, stores, services: {} }));
+    const cleanup = makeOwnedResourcesCleanup({
+      ctx: { providerId: plan.provider, remediation: "Retry cleanup.", env: {} },
+      endpointNamespace: "test",
+      store: ownership,
+      api: {
+        info,
+        request: (input) =>
+          input.path.startsWith("/networks/")
+            ? Effect.succeed({ status: 404, body: "" })
+            : api.request(input),
+      },
+    })(plan.root, options).pipe(
+      Effect.provideService(StateStore, service),
+      Effect.provide(volumeReceiptsLayer),
+    );
+    const ownsDb = async () =>
+      (await Effect.runPromise(ownership.loadOwned(plan.root)))?.resources.some(
+        (entry) => entry.kind === "volume" && entry.nativeName === dbStore,
+      ) ?? false;
+    return { cleanup, ownsDb };
+  };
+  return { db, web, volumes, harness, evidence, repair, ownedCleanup };
 };

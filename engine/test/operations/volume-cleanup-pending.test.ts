@@ -1,21 +1,13 @@
 import { expect, test } from "bun:test";
 import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
-import {
-  makeOwnedResourcesCleanup,
-  makeResourceOwnershipStore,
-} from "@lando/container-runtime/provider-assembly";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { AbsolutePath } from "@lando/sdk/schema";
-import { StateStore } from "@lando/sdk/services";
-import { makePluginStateStore } from "@lando/state-store/plugin";
 import { Effect, Exit } from "effect";
-import { volumeReceiptsLayer } from "../../src/lifecycle/volume-removal.ts";
 import { tearDownOrphans } from "../../src/operations/orphan-teardown.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { pruneAppStorage } from "../../src/operations/storage-prune.ts";
 import { resetAppStorage } from "../../src/operations/storage-reset-app.ts";
 import { plan } from "./start-progress-topology-support.ts";
-import { dbStore, desired, resetDb, target, webStore } from "./storage-reset-app-support.ts";
+import { dbStore, resetDb, target, webStore } from "./storage-reset-app-support.ts";
 import { fixture } from "./volume-cleanup-support.ts";
 
 test("an ordinary initialization write failure warns without undoing or blocking reset", async () => {
@@ -146,33 +138,7 @@ test.each(["app volume", "shared cache"])(
   async (kind) => {
     const shared = kind === "shared cache";
     const app = await fixture("database-migration", shared);
-    const ownership = makeResourceOwnershipStore(
-      plan.provider,
-      makePluginStateStore(app.service, AbsolutePath.make(`${plan.root}/state`), {
-        enforce: async () => undefined,
-        verify: async () => undefined,
-      }),
-    );
-    await Effect.runPromise(ownership.prepare({ ...desired, stores: app.stores, services: {} }));
-    const cleanup = makeOwnedResourcesCleanup({
-      ctx: { providerId: plan.provider, remediation: "Retry cleanup.", env: {} },
-      endpointNamespace: "test",
-      store: ownership,
-      api: {
-        info: app.api.info,
-        request: (input) =>
-          input.path.startsWith("/networks/")
-            ? Effect.succeed({ status: 404, body: "" })
-            : app.api.request(input),
-      },
-    })(plan.root, { volumes: !shared, purgeCaches: shared }).pipe(
-      Effect.provideService(StateStore, app.service),
-      Effect.provide(volumeReceiptsLayer),
-    );
-    const ownsDb = async () =>
-      (await Effect.runPromise(ownership.loadOwned(plan.root)))?.resources.some(
-        (entry) => entry.kind === "volume" && entry.nativeName === dbStore,
-      ) ?? false;
+    const { cleanup, ownsDb } = await app.ownedCleanup();
     const result = await Effect.runPromise(Effect.result(cleanup));
     expect(app.volumes.has(dbStore)).toBe(false);
     expect(await ownsDb()).toBe(true);

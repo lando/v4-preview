@@ -1,8 +1,10 @@
 import {
   type InterruptedPublicationResult,
   interruptedPublicationRefusalText,
+  publicationCleanupFailure,
 } from "@lando/container-runtime/interrupted-publication";
-import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { SqlRecoveryUnavailableError, type StateStoreError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type { VolumeRef } from "@lando/sdk/schema";
 import { DateTime, Effect, Option, absurd } from "effect";
@@ -14,7 +16,7 @@ export type InterruptedRestoreFinisher = (input: {
   /** Names the store as the plan declares it, not by its native volume name. */
   readonly ref: VolumeRef;
   readonly coordinationKey: string;
-}) => Effect.Effect<InterruptedPublicationResult>;
+}) => Effect.Effect<InterruptedPublicationResult, StateStoreError>;
 
 type InterruptedRestoreInput = {
   readonly finishInterrupted: ReturnType<InterruptedRestoreFinisher>;
@@ -33,7 +35,6 @@ export const finishInterruptedRestore = Effect.fnUntraced(function* (
   input: InterruptedRestoreInput,
 ): Effect.fn.Return<"unchanged" | "changed" | "deferred", SqlRecoveryUnavailableError> {
   const { serviceName, mayDefer } = input;
-  const result = yield* input.finishInterrupted;
   const unavailable = (detail: {
     readonly message?: string;
     readonly reason: string;
@@ -49,6 +50,12 @@ export const finishInterruptedRestore = Effect.fnUntraced(function* (
       remediation: detail.remediation,
       ...(detail.cause === undefined ? {} : { cause: detail.cause }),
     });
+  const result = yield* input.finishInterrupted.pipe(
+    mapFailures((cause, role) => {
+      const { reason, remediation } = publicationCleanupFailure(cause, role);
+      return unavailable({ reason: `Lando could not finish it: ${reason}.`, remediation, cause });
+    }),
+  );
   switch (result.kind) {
     case "none":
     case "retired":
@@ -104,8 +111,8 @@ const SETTLE_TIMEOUT = "30 seconds";
  * disposed of, so a volume with nothing left to finish was never touched. Undefined when unknown.
  */
 export const settleOwnRestore = Effect.fnUntraced(function* (
-  finish: Effect.Effect<InterruptedPublicationResult>,
-): Effect.fn.Return<ReplacementOutcome | { readonly beforeStart: string } | undefined> {
+  finish: ReturnType<InterruptedRestoreFinisher>,
+): Effect.fn.Return<ReplacementOutcome | { readonly beforeStart: string } | undefined, StateStoreError> {
   // Interruptible even though the caller is not, so that the timeout can end it.
   const settled = yield* Effect.interruptible(finish).pipe(Effect.timeoutOption(SETTLE_TIMEOUT));
   if (Option.isNone(settled)) return undefined;

@@ -72,10 +72,10 @@ const settleAbsentInventoryVolume = Effect.fnUntraced(
   },
   (effect) =>
     effect.pipe(
-      Effect.catch((error) =>
-        error._tag === "VolumeOperationError" && error.operation === "removeVolume"
-          ? Effect.fail(error)
-          : Effect.succeed("unverified" as const),
+      Effect.catchTag("StateStoreError", () => Effect.succeed("unverified" as const)),
+      Effect.catchIf(
+        (error) => error._tag !== "VolumeOperationError" || error.operation !== "removeVolume",
+        () => Effect.succeed("unverified" as const),
       ),
     ),
 );

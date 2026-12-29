@@ -1,5 +1,6 @@
 import { causeRemediation } from "@lando/sdk/command-result";
-import { ProviderCapabilityError } from "@lando/sdk/errors";
+import { ProviderCapabilityError, type StateStoreError } from "@lando/sdk/errors";
+import type { FailureRole } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { volumeHoldersAdvice } from "./ephemeral-data-helpers.ts";
 import type { QuietVolumeHolder } from "./quiet-volume.ts";
@@ -96,4 +97,16 @@ export const interruptedPublicationRefusalText = (
     default:
       return refusal satisfies never;
   }
+};
+
+export const publicationCleanupFailure = (
+  cause: StateStoreError,
+  role?: FailureRole,
+  continueWith?: string,
+) => {
+  const advice = interruptedPublicationRefusalText(
+    { kind: "refused", reason: "volume-cleanup-pending", cause },
+    continueWith,
+  );
+  return { ...advice, cause, remediation: role === undefined ? advice.remediation : cause.remediation };
 };

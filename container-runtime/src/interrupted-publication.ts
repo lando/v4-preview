@@ -1,3 +1,4 @@
+import type { StateStoreError } from "@lando/sdk/errors";
 import { type AppPlanBase, PortablePath, type VolumeRef, planAppIdentity } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { ProviderError, RuntimeProviderShape, StateStoreShape } from "@lando/sdk/services";
@@ -26,6 +27,7 @@ import { settleVolumeRecords } from "./volume-settlement.ts";
 export {
   type InterruptedPublicationRefusal,
   interruptedPublicationRefusalText,
+  publicationCleanupFailure,
 } from "./publication-refusal.ts";
 
 /** Names what was cut short; every operation that replaces a volume when nothing recorded which. */
@@ -78,10 +80,11 @@ const refuse = <const R extends Omit<InterruptedPublicationRefusal, "kind">>(ref
 /**
  * Finish or discard a volume publication that was cut short, before anything opens the volume.
  * Call it under the volume's exclusive physical lock. Without a record it does no engine work.
+ * After verified absence, propagate settlement failures intact for the caller's recovery diagnostic.
  */
 export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedPublication")(function* (
   input: FinishInterruptedPublicationInput,
-): Effect.fn.Return<InterruptedPublicationResult> {
+): Effect.fn.Return<InterruptedPublicationResult, StateStoreError> {
   const { stateStore, provider, plan, ownPlans = [], ref, coordinationKey, force = false } = input;
   const read = yield* Effect.result(readVolumePublication(stateStore, coordinationKey));
   if (Result.isFailure(read))
@@ -123,21 +126,17 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
       );
       if (!store) return refuse({ reason: "volume-moved" });
       const ownerRoot = isGlobalCacheStore(store) ? GLOBAL_CACHE_OWNER : planAppIdentity(plan).appRoot;
-      const settled = yield* Effect.result(
-        settleVolumeRecords(
-          stateStore,
-          { ...locator, ownerRoot },
-          {
-            key: coordinationKey,
-            providerId: provider.id,
-            transactionId: record.transactionId,
-            identity: record.engine,
-          },
-        ),
+      const settled = yield* settleVolumeRecords(
+        stateStore,
+        { ...locator, ownerRoot },
+        {
+          key: coordinationKey,
+          providerId: provider.id,
+          transactionId: record.transactionId,
+          identity: record.engine,
+        },
       );
-      if (Result.isFailure(settled))
-        return refuse({ reason: "volume-cleanup-pending", cause: settled.failure });
-      if (!settled.success) return refuse({ reason: "volume-cleanup-pending" });
+      if (!settled) return refuse({ reason: "volume-cleanup-pending" });
     } else yield* clear("retire");
     return { kind: "retired", because: "volume-absent" };
   }

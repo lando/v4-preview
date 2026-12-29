@@ -2,18 +2,56 @@ import { afterEach, expect, test } from "bun:test";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import { nativeEngineProvider, seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { classifyVolumeArchiveCommand } from "@lando/container-runtime/volume-archive";
-import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause, mergeFailure } from "@lando/sdk/command-result";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, planAppIdentity } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { newerStateVersionError } from "@lando/state-store";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { type SqlCommandDeps, executeDbCommand } from "../src/run.ts";
-import { cleanupSqlTestDeps } from "./support/fakes.ts";
+import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 import { makeRetentionTestDeps } from "./support/retention-store.ts";
 
 afterEach(cleanupSqlTestDeps);
+
+test.each(["before restore", "after failure"])("SQL keeps merged settlement errors %s", async (when) => {
+  const harness = makeSqlTestDeps({ password: "lando", initiallyRunning: true, restoreFails: true });
+  const newer = newerStateVersionError({
+    operation: "open",
+    path: "/state/volume-initialization/db.json",
+    storedVersion: 3,
+    supportedVersion: 2,
+  });
+  const close = new StateStoreError({ reason: "io", operation: "close", remediation: "Repair the mount." });
+  const failed = Effect.failCause(mergeFailure(Cause.fail(newer), Cause.fail(close), "cleanup"));
+  const deps: SqlCommandDeps = {
+    ...harness.deps,
+    finishInterrupted: () =>
+      when === "before restore" || harness.restores().length > 0 ? failed : Effect.succeed({ kind: "none" }),
+  };
+  const exit = await Effect.runPromiseExit(
+    executeDbCommand(deps, { action: "restore", snapshotId: "recovery" }),
+  );
+  if (Exit.isSuccess(exit)) throw new TypeError("SQL ignored an unsettled volume");
+  const failure = failureOutcomeFromCause(exit.cause);
+  expect(failure.error).toMatchObject({ remediation: expect.stringContaining(newer.remediation) });
+  if (when === "before restore") {
+    expect(failure.error).toMatchObject({ _tag: "SqlRecoveryUnavailableError", cause: newer });
+    expect(failure.additionalErrors).toMatchObject([
+      { role: "cleanup", error: { cause: close, remediation: close.remediation } },
+    ]);
+    expect(harness.lifecycle()).toEqual(["lock"]);
+  } else {
+    expect(failure.error).toMatchObject({ cause: { _tag: "FakeRestoreError" } });
+    expect(failure.additionalErrors).toEqual([
+      { role: "cleanup", error: newer },
+      { role: "cleanup", error: close },
+    ]);
+    expect(harness.lifecycle()).toEqual(["lock", "suspend", "snapshot", "restore"]);
+  }
+});
 
 const interruptions = [
   ["publish", "replacement"],
