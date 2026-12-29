@@ -118,17 +118,21 @@ export const orphanedSnapshotMethods = (options: {
     removeOrphanedSnapshot: Effect.fn("DataMover.removeOrphanedSnapshot")(function* (
       artifact: VolumeSnapshotArtifact,
     ) {
-      // Re-observe instead of trusting the report: removal deletes by tag, so the image must still be
-      // the one reported, and listing fails rather than starting a runtime that stopped meanwhile.
+      // Recheck eligibility on the reported engine. Only the original listing authorizes deletion.
+      const { id, digest, engine } = artifact.ref;
       const current = (yield* listArtifacts).find(
-        (observed) => observed.ref.id === artifact.ref.id && observed.ref.digest === artifact.ref.digest,
+        ({ ref }) =>
+          ref.id === id &&
+          ref.digest === digest &&
+          (options.provider.id !== "lando" ||
+            (engine !== undefined && ref.engine?.fingerprint === engine.fingerprint)),
       );
       const refs = yield* references;
       if (current === undefined || !(yield* eligible(current, refs))) {
         return yield* Effect.fail(
           new DataTransferError({
             operation: "removeOrphanedSnapshot",
-            message: `Snapshot ${artifact.ref.id} is no longer eligible for orphan removal.`,
+            message: `Snapshot ${id} is no longer eligible for orphan removal.`,
             remediation:
               "Run lando snapshots:gc again to review the current orphan report before retrying cleanup.",
           }),

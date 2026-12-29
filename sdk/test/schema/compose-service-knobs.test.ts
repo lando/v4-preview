@@ -179,6 +179,9 @@ const rejectionCases: ReadonlyArray<readonly [key: string, invalid: unknown]> = 
   ["platform", false],
   ["pull_policy", "sometimes"],
   ["logging", { driver: false }],
+  ["logging", { options: { path: "/tmp/web.log" } }],
+  ["logging", { options: { Path: "/tmp/web.log" } }],
+  ["logging", { options: { "path=/tmp/web.log": "" } }],
   ["gpus", "one"],
   ["deploy", { replicas: 2 }],
 ];
@@ -337,6 +340,12 @@ describe("Compose service runtime knobs", () => {
 
     // When / Then
     expect(decodeStrict(input)).toEqual(input);
+  });
+
+  test("the published schema refuses the logging path option too", () => {
+    const accepts = Schema.is(published);
+    expect(accepts({ logging: { options: { path: "/tmp/web.log" } } })).toBe(false);
+    expect(accepts({ logging: { options: { "path-prefix": "web" } } })).toBe(true);
   });
 
   test.each(rejectionCases)(

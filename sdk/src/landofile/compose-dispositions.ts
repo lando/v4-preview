@@ -26,6 +26,12 @@ const PRESERVED_ENTRY = {
   rationale: "Preserved losslessly in ServicePlan.extensions.compose and capability-checked.",
 } as const satisfies ComposeDispositionEntry;
 
+const PRESERVED_SECURITY_OPT_ENTRY = {
+  disposition: "preserved",
+  rationale:
+    "Preserved in ServicePlan.extensions.compose and capability-checked; planning replaces the path of a seccomp profile with the profile's own text.",
+} as const satisfies ComposeDispositionEntry;
+
 const PRESERVED_INERT_EXTENSION_ENTRY = {
   disposition: "preserved",
   rationale: "Preserved losslessly in ServicePlan.extensions.compose; inert and not capability-gated.",
@@ -49,7 +55,9 @@ const preservedEntry = (path: string): ComposeDispositionEntry =>
       ? PRESERVED_INERT_EXTENSION_ENTRY
       : preservedExactPaths.has(path)
         ? PRESERVED_EXACT_PATH_ENTRY
-        : PRESERVED_ENTRY;
+        : path === "security_opt"
+          ? PRESERVED_SECURITY_OPT_ENTRY
+          : PRESERVED_ENTRY;
 
 // Advice for rejected matrix paths. Every remediation names a step a user can take today.
 interface RejectedAdvice {

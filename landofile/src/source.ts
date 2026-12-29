@@ -141,7 +141,11 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
               bootstrapLevel: "app" as const,
               scope: "landofile",
             }),
-            env: environmentRecorder.view as Readonly<Record<string, string>>,
+            env: environmentRecorder.viewAt({
+              file: filePath,
+              layer: resolvedContext.layer,
+              path: ["template"],
+            }) as Readonly<Record<string, string>>,
           },
         },
       });
@@ -163,7 +167,11 @@ export const prepareLandofileContent = Effect.fn("Landofile.prepareContent")(fun
   const envView =
     context.environmentRecorder === undefined
       ? context.compilationContext?.env
-      : (context.environmentRecorder.view as Readonly<Record<string, string>>);
+      : (context.environmentRecorder.viewAt({
+          file: filePath,
+          layer: context.layer,
+          path: ["template"],
+        }) as Readonly<Record<string, string>>);
   const value = yield* parseLandofileSource({ ...context, sourceFile: filePath }, content, {
     templates: {
       modules: [],

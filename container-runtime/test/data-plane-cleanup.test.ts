@@ -606,6 +606,7 @@ const failedCreatePlane = (
     remediation: "retry",
   });
   const api: DataPlaneApiClient = {
+    info: Effect.succeed({ host: { hostname: "test" }, store: { graphRoot: "/storage" } }),
     request: (request) => {
       requests.push({ method: request.method, path: request.path });
       if (request.method === "DELETE") {

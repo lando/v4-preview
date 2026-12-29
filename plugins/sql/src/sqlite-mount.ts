@@ -1,8 +1,12 @@
+import { serviceProjectUserMapping } from "@lando/container-runtime/project-user-realization";
+import { sqliteContainerPath, sqliteMountAt } from "@lando/data-mover/sqlite-mount";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { type AppPlanBase, isRootContainerUser } from "@lando/sdk/schema";
 
-import { posixCovers, posixJoin } from "./sqlite-path.ts";
 import type { SqlFileTarget } from "./target.ts";
-import type { SqlPlanMount, SqlPlanService } from "./views.ts";
+import type { SqlPlanService } from "./views.ts";
+
+export { sqliteContainerPath };
 
 export type SqliteCoveringMount =
   | { readonly kind: "bind"; readonly source: string; readonly target: string; readonly readOnly: boolean }
@@ -13,24 +17,11 @@ export type SqliteCoveringMount =
       readonly subpath?: string;
     };
 
-const targetDepth = (target: string): number =>
-  target.split("/").filter((segment) => segment.length > 0).length;
-
-export const sqliteContainerPath = (service: SqlPlanService, target: SqlFileTarget): string | undefined => {
-  const appMount = service.mounts.find((mount) => mount.type === "bind" && mount.role === "app");
-  if (appMount === undefined) return undefined;
-  return posixJoin(appMount.target, target.path);
-};
-
 export const coveringSqliteMount = (
   service: SqlPlanService,
   filePath: string,
 ): SqliteCoveringMount | { readonly kind: "tmpfs"; readonly target: string } | undefined => {
-  let match: SqlPlanMount | undefined;
-  for (const mount of service.mounts) {
-    if (!posixCovers(mount.target, filePath)) continue;
-    if (match === undefined || targetDepth(mount.target) >= targetDepth(match.target)) match = mount;
-  }
+  const match = sqliteMountAt(service, filePath);
   if (match === undefined) return undefined;
   if (match.type === "tmpfs") return { kind: "tmpfs", target: match.target };
   if (match.type === "bind") {
@@ -97,10 +88,47 @@ export const requireSqliteCoveringMount = (
   return covering;
 };
 
-/** Accept only ownership returned by the read-only helper inspection. */
+/** Names and bare uids can resolve differently in the helper and service images. */
 export const sqliteHelperUser = (ownership: string): string | undefined => {
   const user = ownership.trim();
   if (!/^\d+:\d+$/u.test(user)) return undefined;
   const [uid, gid] = user.split(":").map(Number);
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? user : undefined;
+};
+
+export const sqliteHelperIdentity = (
+  inspection: string,
+  target: SqlFileTarget,
+  services: AppPlanBase["services"] | undefined,
+  checkpoint: boolean,
+) => {
+  const existed = !inspection.startsWith("missing\n");
+  const owner = sqliteHelperUser(existed ? inspection : inspection.slice("missing\n".length));
+  if (owner === undefined)
+    return new SqlRecoveryUnavailableError({
+      message: `Cannot establish SQLite ownership for ${target.name}.`,
+      service: target.name,
+      reason: "The helper returned invalid numeric uid:gid.",
+      remediation: "Check the database path and permissions, then retry.",
+    });
+  if (existed) return { existed, user: owner };
+
+  const service = Object.values(services ?? {}).find((service) => service.name === target.name);
+  if (service?.projectUser !== undefined) {
+    const { uid, gid } = service.projectUser;
+    const usernsMode =
+      serviceProjectUserMapping(service) === "userns-keep-id" ? `keep-id:uid=${uid},gid=${gid}` : undefined;
+    return { existed, user: `${uid}:${gid}`, usernsMode };
+  }
+  if (!checkpoint) return { existed, user: owner };
+  const writer =
+    service?.processUser.source === "user" ? sqliteHelperUser(service.processUser.user) : undefined;
+  if (writer === undefined)
+    return new SqlRecoveryUnavailableError({
+      message: `Cannot identify the SQLite writer for ${target.path} on ${target.name}.`,
+      service: target.name,
+      reason: "A file created as the directory owner with mode 0600 may be unreadable by the service.",
+      remediation: `Set \`projectUser\` or set \`user\` to the service account's numeric UID:GID for ${target.name} in the Landofile. Run \`lando start\`, then retry the checkpoint restore.`,
+    });
+  return { existed, user: isRootContainerUser(writer) ? owner : writer };
 };

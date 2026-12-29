@@ -219,6 +219,14 @@ test.each<{
     paths: 1,
     planning: "unavailable" as const,
   },
+  {
+    name: "a build folder outside the candidate",
+    files: (outside) => ({
+      ".lando.yml": `name: demo\nservices:\n  web:\n    type: compose\n    build: ${JSON.stringify(outside)}\n`,
+    }),
+    paths: 1,
+    planning: undefined,
+  },
   ...(
     [
       ["an absolute", (outside: string) => `${outside}/host.conf`],
@@ -349,6 +357,35 @@ test("overlapping candidate lints of the same outside load() each keep their own
   expect(forbidden.violations).toContainEqual(
     expect.objectContaining({ reason: "LandofileLoadOutsideRootError", severity: "error" }),
   );
+});
+
+test("a seccomp profile is read from the candidate files, and one outside them is not checked", async () => {
+  const outside = join(destination, "outside.json");
+  const { result } = await lintCandidate({
+    ".lando.yml": `name: demo
+services:
+  shipped:
+    type: compose
+    image: busybox:1.37
+    security_opt: ["seccomp:./web.json"]
+  forgotten:
+    type: compose
+    image: busybox:1.37
+    security_opt: ["seccomp:./missing.json"]
+  elsewhere:
+    type: compose
+    image: busybox:1.37
+    security_opt: [${JSON.stringify(`seccomp:${outside}`)}]
+`,
+    "web.json": '{ "defaultAction": "SCMP_ACT_ERRNO" }',
+  });
+
+  expect(result.violations.filter(({ severity }) => severity === "error").map(({ path }) => path)).toEqual([
+    ["services", "forgotten", "security_opt", 0],
+  ]);
+  expect(pathSkips(result.skipped).map(({ source }) => source?.path)).toEqual([
+    ["services", "elsewhere", "security_opt", 0],
+  ]);
 });
 
 const outsideEnvServices = (count: number, file: (index: number) => string) =>

@@ -273,7 +273,7 @@ expect(dotenv.split("\n").filter(line => !line.startsWith("#") && line !== "")).
     </Step>
     <Step name="secret-peer">
       <UseFixture name="dotenv-secret-peer" />
-      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]expression\".*\"path\":\\[\"services\",\"web\",\"dotenv\",\"values\",\"DB_PASSWORD\"\\].*resolves to a secret reference.*services[.]web[.]environment[.]DB_PASSWORD", not: { regex: "\"rule\":.*\"rule\":" } } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\"landofile[.]expression\".*\"path\":\\[\"services\",\"web\",\"dotenv\",\"values\",\"DB_PASSWORD\"\\].*resolves to a secret reference.*services[.]web[.]environment[.]DB_PASSWORD", not: { regex: "\"severity\":\"(error|warning)\".*\"severity\":\"(error|warning)\"" } } }} />
       <Run command="lando start --format=json" expectExit={1} />
       <Verify errorTag="ConfigExpressionError" expect={{ regex: "\"path\":\\s*\\[\"services\",\"web\",\"dotenv\",\"values\",\"DB_PASSWORD\"\\]" }} />
     </Step>

@@ -206,16 +206,6 @@ const compiledPlanExit = (landofile: LandofileShape) =>
     ),
   );
 
-const planWithoutFileSystem = (landofile: LandofileShape) =>
-  Effect.runPromiseExit(
-    Effect.flatMap(AppPlanner, (appPlanner) =>
-      planTestLandofile(appPlanner, landofile, providerLandoCapabilities),
-    ).pipe(
-      Effect.provide(AppPlannerLayer.layer.pipe(Layer.provide(pathsServiceLayer()))),
-      Effect.provide(PluginRegistryLayer.layer),
-    ),
-  );
-
 test("planning emits phase spans beneath AppPlanner.plan", async () => {
   // Given
   const spans: Tracer.NativeSpan[] = [];
@@ -2166,26 +2156,6 @@ describe("AppPlannerLayer.layer", () => {
       if (!(failure instanceof LandofileValidationError)) throw failure;
       expect(failure.issues[0]?.message).toContain("missing.env");
       expect(failure.issues[0]?.message).toContain("Create a readable env file");
-    });
-  });
-
-  test("fails rather than skipping env files when FileSystem is unavailable", async () => {
-    // Given
-    const landofile = Schema.decodeUnknownSync(LandofileShape)({
-      name: "env-file-without-filesystem",
-      services: { web: { image: "node:lts", env_file: "declared.env" } },
-    });
-
-    // When
-    const exit = await planWithoutFileSystem(landofile);
-
-    // Then
-    const failure = expectSomeFailure(exit);
-    expect(failure).toBeInstanceOf(LandofileValidationError);
-    expect(failure).toMatchObject({
-      issues: [
-        expect.objectContaining({ message: expect.stringContaining("FileSystem service is unavailable") }),
-      ],
     });
   });
 

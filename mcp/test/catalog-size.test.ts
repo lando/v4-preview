@@ -108,7 +108,10 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(25);
+  expect(tools).toHaveLength(28);
+  expect(tools.map((tool) => tool.name)).toContain("app:checkpoint:create");
+  expect(tools.map((tool) => tool.name)).toContain("app:checkpoint:list");
+  expect(tools.map((tool) => tool.name)).toContain("app:worktree:list");
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:list");
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:validate");
   expect(tools.map((tool) => tool.name)).not.toContain("meta:templates:describe");
@@ -119,11 +122,11 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   expect(tools.map((tool) => tool.name)).toContain("github-actions:plan");
   expect(tools.map((tool) => tool.name)).toContain("app:storage:list");
   // Every tool advertises the per-call appPath selector
-  // (about 130 bytes each) and repeats the shared result-envelope output schema (about 2.8 KB each),
+  // (about 130 bytes each) and repeats the shared result-envelope shape without its annotations.
   // start and restart results list the services removed from the Landofile (about 220 bytes each),
   // stop --service lists servicesKeptRunning, the default app:check tool returns the same URL
-  // check rows start does (about 4.2 KB), each envelope's warnings carry structured issues
-  // (about 130 bytes each), the read-only github-actions:list and github-actions:plan tools
+  // check rows start does (about 4.2 KB), each envelope's warnings carry structured issues,
+  // the read-only github-actions:list and github-actions:plan tools
   // add about 9.3 KB together, and app:config:get/view share the app:config result union whose
   // set/unset branches carry affectedPaths (about 844 bytes together). meta:recipes:validate's
   // lint union, whose branches show which fields come with which status, and the readiness and

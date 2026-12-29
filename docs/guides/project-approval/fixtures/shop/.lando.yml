@@ -1,0 +1,6 @@
+name: shop
+services:
+  web:
+    type: compose
+    build: ../shared/base-image
+    env_file: ../shared/creds.env

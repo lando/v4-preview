@@ -45,7 +45,7 @@ export const reviewProjectScript = Effect.fnUntraced(
     return {
       canonicalRoot,
       scope: scriptScope(relativePath),
-      digest: coveredContentDigest("script", [physical, digest]),
+      digests: [coveredContentDigest("script", [physical, digest])] as const,
       items: [scriptApproval(file)] as const,
       verifyUnchanged,
       content,
@@ -70,7 +70,7 @@ export const projectScriptDigests = Effect.fnUntraced(function* (appRoot: string
   const paths = yield* bunShellScriptPaths(appRoot).pipe(Effect.orElseSucceed(() => []));
   const digests = yield* Effect.forEach(paths, ({ absolutePath, relativePath }) =>
     reviewProjectScript(appRoot, absolutePath, relativePath).pipe(
-      Effect.map(({ digest }) => digest),
+      Effect.map(({ digests: [digest] }) => digest),
       Effect.orElseSucceed(() => ""),
       Effect.map((digest) => [scriptScope(relativePath), digest] as const),
     ),

@@ -138,7 +138,7 @@ See [Compose service blocks](../guides/config/compose-service-block.mdx) and [Co
 | `runtime` | rejected | — | Remove runtime. |
 | `scale` | rejected | — | Remove scale. To run a second copy, declare another service. |
 | [`secrets`](#secrets) | normalized | 6 | Normalizes into `ServicePlan.secretFiles` |
-| `security_opt` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
+| `security_opt` | preserved | — | Preserved in ServicePlan.extensions.compose and capability-checked; planning replaces the path of a seccomp profile with the profile's own text. |
 | `shm_size` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |
 | `stdin_open` | rejected | — | Remove stdin_open. Open a shell with lando ssh, or run one interactive command with lando exec --interactive. |
 | `stop_grace_period` | preserved | — | Preserved losslessly in ServicePlan.extensions.compose and capability-checked. |

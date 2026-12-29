@@ -1,3 +1,4 @@
+import { RoutedProjectApprovals } from "@lando/engine/project-approval/store";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import type { ConfigError, LandoRuntimeBootstrapError } from "@lando/sdk/errors";
 import { Effect, Layer, Result } from "effect";
@@ -152,7 +153,11 @@ export const runBuiltInCommand = (
           ),
         )) as Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
 
-      const baseOperation = prepared?.operation ?? spec.run(input);
+      const command = prepared?.operation ?? spec.run(input);
+      const baseOperation =
+        context.heldProjectApprovals === undefined
+          ? command
+          : command.pipe(Effect.provideService(RoutedProjectApprovals, context.heldProjectApprovals.entries));
       const operation =
         hostProxy === undefined ? baseOperation : withHostProxyCall(baseOperation, hostProxy, spec.id);
       const render = prepared?.render ?? ((result: unknown, ctx) => spec.render?.(result, input, ctx));

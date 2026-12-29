@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { sha256Hex } from "@lando/sdk/digest";
 import { CaError } from "@lando/sdk/errors";
 import {
+  AbsolutePath,
   AppId,
   type AppPlan,
   type AppPlanBase,
@@ -31,6 +34,7 @@ import { prepareProvider } from "../../src/providers/prepared.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { EventPublicationObserver, layer as eventLayer } from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { web } from "../operations/start-progress-topology-support.ts";
 import { refusalCases, resolvingProvider, session, unusedResolver } from "./activation-apply-support.ts";
 import { publicUrlRouter, urlReadingPlan } from "./route-url-fixture.ts";
@@ -259,9 +263,12 @@ test("certificate proof accepts a subset and SAN sets with different order and d
 });
 
 test("activation opens and closes a lazy session around admission and provider apply", async () => {
-  const plan = basePlan([
-    { ...service("web"), environment: { TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" } } },
-  ]);
+  const plan = {
+    ...basePlan([
+      { ...service("web"), environment: { TOKEN: { _tag: "SecretRef", reference: "API_TOKEN" } } },
+    ]),
+    root: AbsolutePath.make(realpathSync(tmpdir())),
+  };
   const { certificates } = await Effect.runPromise(prepareServiceCertificates(plan));
   const calls: string[] = [];
   const hostMountPoints = HostMountPoints.of({
@@ -298,6 +305,7 @@ test("activation opens and closes a lazy session around admission and provider a
       reconcile: false,
       beforeApply: Effect.sync(() => void calls.push("before")),
     }).pipe(
+      Effect.provide(approvedProjectsLayer),
       Effect.provideService(EnvironmentValueResolver, resolver),
       Effect.provideService(StateStore, makeTestStateStore().service),
       Effect.provideService(HostMountPoints, hostMountPoints),

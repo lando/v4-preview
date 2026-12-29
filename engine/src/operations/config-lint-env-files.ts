@@ -1,4 +1,4 @@
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { parseEnvFile } from "@lando/landofile/env-file";
 import {
   type LoadUnavailableSite,
@@ -7,28 +7,16 @@ import {
 } from "@lando/landofile/lint";
 import { provenanceOf } from "@lando/landofile/provenance";
 import type { ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
-import type { FileSystem } from "@lando/sdk/services";
-import { Cache, type Context, Effect, Result } from "effect";
-
-export const snapshotLintFileSystem = Effect.fnUntraced(function* (
-  fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
-) {
-  if (fileSystem === undefined) return undefined;
-  const reads = yield* Cache.make({
-    capacity: Number.POSITIVE_INFINITY,
-    lookup: (path: string) => fileSystem.readText(path),
-  });
-  return { ...fileSystem, readText: (path: string) => Cache.get(reads, resolve(path)) };
-});
+import { Effect, Result } from "effect";
+import { bindSource } from "../planner/authored-mount-entry.ts";
+import { EnvFileReader } from "../planner/env-file-reader.ts";
+import { PlanningInputs } from "../planner/input-availability.ts";
 
 export const lintEnvFiles = Effect.fnUntraced(function* (
   compiled: Pick<LoadScopedLandofile, "document" | "pendingSites" | "provenance">,
   file: string,
-  fileSystem: Context.Service.Shape<typeof FileSystem> | undefined,
   authored: LoadScopedLandofile["document"],
   unavailable: readonly LoadUnavailableSite[] = [],
-  /** Recognizes a read the caller's filesystem refused: that file is unchecked, not unreadable. */
-  isRefusal: (failure: unknown) => boolean = () => false,
 ) {
   const landofile = compiled.document;
   const refs = [
@@ -40,6 +28,8 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
   ];
   const findings: ConfigLintViolation[] = [];
   const provenance = provenanceOf(compiled);
+  const read = yield* EnvFileReader;
+  const offered = yield* PlanningInputs;
   for (const ref of refs) {
     if (overlapsUnavailable(ref.path, unavailable)) continue;
     for (const [index, authoredPath] of ref.files.entries()) {
@@ -52,23 +42,26 @@ export const lintEnvFiles = Effect.fnUntraced(function* (
         )
       )
         continue;
-      const source = resolve(dirname(file), authoredPath);
+      const source = bindSource(authoredPath, dirname(file));
       const attributed = attributeEffectiveLintIssue(
         authored,
         { rule: "env-file.read", path, message: "" },
         provenance,
       );
-      const content =
-        fileSystem === undefined ? undefined : yield* fileSystem.readText(source).pipe(Effect.result);
-      if (content !== undefined && Result.isFailure(content) && isRefusal(content.failure)) continue;
-      if (content === undefined || Result.isFailure(content)) {
+      // A file the caller doesn't offer is unchecked, not unreadable.
+      if (!offered.offers(source)) {
+        offered.refused({ path: source, entry: path });
+        continue;
+      }
+      const content = yield* read(source).pipe(Effect.result);
+      if (Result.isFailure(content)) {
         findings.push({
           ...attributed,
-          message: `Unable to read env file ${source}: ${content === undefined ? "FileSystem service is unavailable" : content.failure.message}. Create a readable env file at that path or remove it from env_file.`,
+          message: `Unable to read env file ${source}: ${content.failure.message}. Create a readable env file at that path or remove it from env_file.`,
         });
         continue;
       }
-      const parsed = parseEnvFile(content.success, source);
+      const parsed = parseEnvFile(content.success.text, source);
       if (!parsed.ok) {
         findings.push({
           ...attributed,

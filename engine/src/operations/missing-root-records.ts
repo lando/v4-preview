@@ -11,10 +11,11 @@ import { isOwnerOnlyRecordFile, readDetachedWorkerRecord } from "../subsystems/d
 import { readWorkerRecordStateAt } from "../subsystems/host-proxy/worker-state-file.ts";
 import { TerminableAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker-protocol.ts";
 import type { UnreadableRootRecord } from "./missing-app-root-schema.ts";
+import { provisionBucketSpecForKey } from "./worktree-provision.ts";
 
 /**
  * Durable records keyed by an app root that no applied plan, observed resource, or
- * start journal necessarily names: host worker state and the data-identity record.
+ * start journal necessarily names: host worker state, data identities, and unfinished worktree seeds.
  * Enumeration only reads; a record that cannot be read or cannot be attributed to a
  * root is reported, never treated as absence and never deleted by the sweep.
  */
@@ -223,21 +224,23 @@ const enumerateWorkers = Effect.fnUntraced(function* () {
   return { workers, failures, unattributable };
 });
 
-export const enumerateDataIdentities = Effect.fnUntraced(function* () {
+const enumerateOwnerRecords = Effect.fnUntraced(function* (kind: "data-identity" | "worktree-provision") {
   const store = yield* Effect.serviceOption(StateStore);
   const identities: DataIdentityRootRecord[] = [];
   const failures: UnreadableRootRecord[] = [];
   let unattributable = 0;
   if (Option.isNone(store)) return { identities, failures, unattributable };
-  const probe = yield* store.value.open(appDataIdentityBucketSpecForKey("inventory.json"));
+  const open = (key: string) =>
+    kind === "data-identity"
+      ? store.value.open(appDataIdentityBucketSpecForKey(key))
+      : store.value.open(provisionBucketSpecForKey(key));
+  const probe = yield* open("inventory.json");
   const directory = dirname(probe.path);
   const { entries, failure } = yield* readEntries(directory);
   if (failure !== undefined)
-    failures.push(
-      unreadable(directory, "data-identity", `Data-identity records could not be listed: ${failure}`),
-    );
+    failures.push(unreadable(directory, "data-identity", `Cannot list ${kind} records: ${failure}`));
   for (const key of entries.filter((entry) => /^[a-f0-9]{64}\.json$/u.test(entry))) {
-    const bucket = yield* store.value.open(appDataIdentityBucketSpecForKey(key));
+    const bucket = yield* open(key);
     const record = yield* bucket.get.pipe(Effect.result);
     if (Result.isFailure(record)) {
       failures.push(
@@ -253,11 +256,7 @@ export const enumerateDataIdentities = Effect.fnUntraced(function* () {
     }
     if (appIdentityKey("owner", appRoot) !== key.slice(0, -".json".length)) {
       failures.push(
-        unreadable(
-          bucket.path,
-          "data-identity",
-          "The data-identity record names a root it is not keyed for.",
-        ),
+        unreadable(bucket.path, "data-identity", `The ${kind} record names a root it is not keyed for.`),
       );
       continue;
     }
@@ -267,14 +266,22 @@ export const enumerateDataIdentities = Effect.fnUntraced(function* () {
   return { identities, failures, unattributable };
 });
 
+export const enumerateDataIdentities = () => enumerateOwnerRecords("data-identity");
+
 export const enumerateRootRecords = Effect.fn("MissingRootRecords.enumerate")(function* () {
   const workers = yield* enumerateWorkers();
   const identities = yield* enumerateDataIdentities();
+  // A staged worktree has no data claim or provider record yet.
+  const provisions = yield* enumerateOwnerRecords("worktree-provision");
+  const roots = new Set(identities.identities.map(({ root }) => root));
   return {
     workers: workers.workers,
-    dataIdentities: identities.identities,
-    unreadable: [...workers.failures, ...identities.failures],
-    unattributable: workers.unattributable + identities.unattributable,
+    dataIdentities: [
+      ...identities.identities,
+      ...provisions.identities.filter(({ root }) => !roots.has(root)),
+    ],
+    unreadable: [...workers.failures, ...identities.failures, ...provisions.failures],
+    unattributable: workers.unattributable + identities.unattributable + provisions.unattributable,
   } satisfies RootRecordInventory;
 });
 

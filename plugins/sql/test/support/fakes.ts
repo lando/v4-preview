@@ -169,18 +169,18 @@ export const makeSqlTestDeps = (options: SqlTestOptions): SqlTestHarness => {
   let countAttempts = 0;
   const initializationStore = makeTestStateStore();
   let runtimeRunning = options.initiallyRunning !== false;
+  const type = options.type ?? "mysql:8.0";
+  const databaseFamily = options.connection?.family ?? familyFromServiceType(type) ?? "mysql";
   const storage = options.storage ?? [
-    { store: "sql-app_database_data", target: fixtureDataDestination(options.type ?? "mysql:8.0") },
+    { store: "sql-app_database_data", target: fixtureDataDestination(databaseFamily) },
   ];
   const services: Record<string, SqlPlan["services"][string]> = {
     database: {
       name: "database",
-      type: options.type ?? "mysql:8.0",
+      type,
       connection: options.connection ?? {
-        family: familyFromServiceType(options.type ?? "mysql:8.0") ?? "mysql",
-        port: PortNumber.make(
-          DATABASE_FAMILY_DEFAULT_PORTS[familyFromServiceType(options.type ?? "mysql:8.0") ?? "mysql"],
-        ),
+        family: databaseFamily,
+        port: PortNumber.make(DATABASE_FAMILY_DEFAULT_PORTS[databaseFamily]),
         creds: {
           user: options.type?.startsWith("mssql") ? "sa" : "lando",
           database: "sql-app",

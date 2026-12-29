@@ -46,6 +46,7 @@ export interface RemoteFragmentLayout {
     resolved: string | undefined,
     options: { readonly repair: boolean },
   ) => Promise<SourceSnapshot>;
+  readonly signal: AbortSignal;
 }
 
 const resolvedIdentity = (snapshot: SourceSnapshot, cacheKind: "git" | "npm", fallback?: string): string => {
@@ -118,6 +119,10 @@ export const readPinnedFragment = async (
   layout: RemoteFragmentLayout,
 ): Promise<RemoteFragmentResult | undefined> => {
   const { sourceId, version } = layout;
+  const acquire: RemoteFragmentLayout["acquire"] = async (resolved, options) => {
+    await ctx.beforeRemoteAcquire?.(layout.signal);
+    return layout.acquire(resolved, options);
+  };
   const offline = ctx.networkPolicy !== "online";
   const offlineLabel = ctx.networkPolicy === "--no-network" ? "--no-network" : "Read-only loading";
   const offlineRemediation =
@@ -145,7 +150,7 @@ export const readPinnedFragment = async (
 
   // Online refresh always fetches authoritative bytes with repair.
   if (ctx.mode === "refresh" && !offline) {
-    const snapshot = await layout.acquire(undefined, { repair: true });
+    const snapshot = await acquire(undefined, { repair: true });
     const resolved = resolvedIdentity(snapshot, layout.cacheKind, layout.version);
     if (!RESOLVED_FORMAT[layout.cacheKind].pattern.test(resolved))
       throw includeError({
@@ -173,7 +178,7 @@ export const readPinnedFragment = async (
       ctx.walk.complete = false;
       return undefined;
     }
-    const snapshot = await layout.acquire(undefined, { repair: false });
+    const snapshot = await acquire(undefined, { repair: false });
     const resolved = resolvedIdentity(snapshot, layout.cacheKind, layout.version);
     if (!RESOLVED_FORMAT[layout.cacheKind].pattern.test(resolved))
       throw includeError({
@@ -197,7 +202,7 @@ export const readPinnedFragment = async (
           kind: "offline-miss",
           remediation: offlineRemediation,
         });
-      snapshot = await layout.acquire(locked.resolved, { repair: false });
+      snapshot = await acquire(locked.resolved, { repair: false });
     }
 
     // Physical keys identify the entry; lock.resolved is the include identity

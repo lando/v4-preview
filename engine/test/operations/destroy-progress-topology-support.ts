@@ -75,6 +75,7 @@ export const makeHarness = (
   options: {
     readonly destroyEffect?: Effect.Effect<void, ProviderUnavailableError>;
     readonly dataMover?: typeof DataMover.Service;
+    readonly inspectVolumeSnapshot?: RuntimeProviderShape["inspectVolumeSnapshot"];
     readonly quiesceEffect?: Effect.Effect<void, ProviderUnavailableError>;
     readonly proxyAvailable?: boolean;
     readonly router?: typeof RouterService.Service;
@@ -93,6 +94,7 @@ export const makeHarness = (
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: "lando",
+    ...(options.inspectVolumeSnapshot && { inspectVolumeSnapshot: options.inspectVolumeSnapshot }),
     bringDown: () =>
       (options.destroyEffect ?? Effect.void).pipe(
         Effect.as(

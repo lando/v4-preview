@@ -38,6 +38,7 @@ export const withProviderErrorRedaction = (
     suspend,
     quiesceForFileSync,
     listVolumeSnapshots,
+    inspectVolumeSnapshot,
     adoptDataRoot,
     inspectResourceNames,
     observeVolume,
@@ -152,6 +153,9 @@ export const withProviderErrorRedaction = (
     ...(listVolumeSnapshots === undefined
       ? {}
       : { listVolumeSnapshots: () => effect(listVolumeSnapshots.call(runtime)) }),
+    ...(inspectVolumeSnapshot === undefined
+      ? {}
+      : { inspectVolumeSnapshot: (snapshot) => effect(inspectVolumeSnapshot.call(runtime, snapshot)) }),
     restoreVolume: <E = never>(
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
       options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },

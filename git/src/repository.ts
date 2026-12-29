@@ -19,7 +19,7 @@ export const probeGit =
 /** Linked worktrees share one canonical directory. An unavailable group never substitutes the app root. */
 export const gitCommonDir = Effect.fnUntraced(function* (runner: ProcessRunner["Service"], root: string) {
   const stdout = yield* probeGit(runner, root)(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  const path = stdout?.trim();
+  const path = stdout?.replace(/\n$/u, "");
   return path === undefined || path === ""
     ? undefined
     : yield* Effect.tryPromise({
@@ -87,7 +87,7 @@ export type GlobalConfigEnvironment = {
   readonly SystemRoot?: string;
 };
 
-const gitEnvironment = ({
+export const gitEnvironment = ({
   PATH,
   HOME,
   XDG_CONFIG_HOME,
