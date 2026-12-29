@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AbsolutePath, type AppId, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
 import { type OwnedResourcesCleanupOptions, StateStore, VolumeReceipts } from "@lando/sdk/services";
@@ -20,6 +21,7 @@ import {
 } from "./teardown-volumes.ts";
 import { STORAGE_SCOPE_LABEL, volumeClassFromLabels } from "./volume-classes.ts";
 import { GLOBAL_CACHE_OWNER, ownedVolumeLockTier, volumeOwnershipLabels } from "./volume-ownership.ts";
+import { teardownRemovalEngine } from "./volume-removal-engine.ts";
 
 type Inventory = NonNullable<
   Effect.Success<ReturnType<ReturnType<typeof makeResourceOwnershipStore>["loadOwned"]>>
@@ -33,26 +35,41 @@ const settleAbsentInventoryVolume = Effect.fnUntraced(
   function* (runtime: TeardownVolumeRuntime, root: AbsolutePath, nativeName: string) {
     const state = yield* Effect.serviceOption(StateStore);
     const receipts = yield* Effect.serviceOption(VolumeReceipts);
-    if (Option.isNone(state) || Option.isNone(receipts)) return;
+    if (Option.isNone(state) || (Option.isNone(receipts) && runtime.endpointNamespace === undefined))
+      return "absent" as const;
     const key = yield* volumeCoordinationKey(
       { ...runtime, api: runtime, providerId: runtime.ctx.providerId },
       nativeName,
     );
-    if (key === undefined) return;
-    yield* withPhysicalVolumeLocks(
+    if (key === undefined) return "unverified" as const;
+    const volume = { coordinationKey: key, nativeName, ownerRoot: root };
+    return yield* withPhysicalVolumeLocks(
       state.value,
       [{ key, name: nativeName, mode: "exclusive", resource: `volume ${nativeName}` }],
       Effect.gen(function* () {
-        const response = yield* runtime.request({
-          method: "GET",
-          path: `/volumes/${encodeURIComponent(nativeName)}`,
-        });
-        if (response.status === 404)
-          yield* receipts.value.settleAbsent({ coordinationKey: key, nativeName, ownerRoot: root });
+        const engine = yield* teardownRemovalEngine(runtime, volume);
+        if (Option.isNone(receipts)) return "absent" as const;
+        const response = yield* engine.runtime
+          .request({ method: "GET", path: `/volumes/${encodeURIComponent(nativeName)}` })
+          .pipe(mapFailures((cause) => engine.refusal?.(cause) ?? cause));
+        if (response.status === 200) return "changed" as const;
+        if (response.status !== 404) {
+          if (engine.refusal) return yield* engine.refusal();
+          return "unverified" as const;
+        }
+        yield* engine.settle(receipts.value.settleAbsent(volume));
+        return "absent" as const;
       }),
     );
   },
-  (effect) => Effect.ignore(effect),
+  (effect) =>
+    effect.pipe(
+      Effect.catch((error) =>
+        error._tag === "VolumeOperationError" && error.operation === "removeVolume"
+          ? Effect.fail(error)
+          : Effect.succeed("unverified" as const),
+      ),
+    ),
 );
 
 /**
@@ -177,8 +194,19 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
         // volume outside this app's lock, so only an app volume's leftover receipt is retired.
         if (shared) yield* input.store.retire(root, resource).pipe(Effect.catch(() => Effect.void));
         else {
-          yield* settleAbsentInventoryVolume(volumeRuntime, root, resource.nativeName);
-          yield* input.store.retire(root, resource);
+          const absent = yield* settleAbsentInventoryVolume(volumeRuntime, root, resource.nativeName);
+          switch (absent) {
+            case "absent":
+              yield* input.store.retire(root, resource);
+              break;
+            case "changed":
+              skipped.push(skippedVolume(volume, "volume changed after enumeration"));
+              break;
+            case "unverified":
+              break;
+            default:
+              return absent satisfies never;
+          }
         }
         break;
       case "candidate":

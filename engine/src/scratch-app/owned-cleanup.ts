@@ -1,3 +1,4 @@
+import { volumeRemovalEngine } from "@lando/container-runtime/volume-removal-engine";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ScratchAppError } from "@lando/sdk/errors";
 import {
@@ -10,6 +11,7 @@ import {
 import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Effect, Option } from "effect";
+import { sameVolumeLocation } from "../lifecycle/volume-location.ts";
 import { settleAbsentVolume } from "../lifecycle/volume-removal.ts";
 import { prepareOwnedResourceCleanupFrom } from "../operations/owned-resource-teardown.ts";
 
@@ -96,13 +98,14 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
           },
         ],
         Effect.gen(function* () {
-          const fresh = yield* provider.locateVolume(ref).pipe(Effect.catch(() => Effect.succeed(undefined)));
-          if (fresh === undefined || fresh.presence !== "absent") return;
-          yield* settleAbsentVolume({
-            coordinationKey: locator.coordinationKey,
-            nativeName: locator.nativeName,
-            ownerRoot,
-          });
+          const volume = { ...locator, ownerRoot };
+          const engine = yield* volumeRemovalEngine(provider.id, volume);
+          const read = provider.locateVolume(ref);
+          const fresh = yield* engine.refusal
+            ? read.pipe(engine.observe)
+            : read.pipe(Effect.catch(() => Effect.succeed(undefined)));
+          if (fresh?.presence !== "absent" || !sameVolumeLocation(locator, fresh)) return;
+          yield* engine.settle(settleAbsentVolume(volume));
         }),
       );
     }

@@ -77,7 +77,7 @@ import {
   resolveNativeVolumeIdentity,
   volumeWitnessRunners,
 } from "./volume-observation.ts";
-import { removeExactVolume, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
+import { removeProviderVolume } from "./volume-removal.ts";
 
 export {
   VOLUME_OWNER_LABEL,
@@ -117,7 +117,6 @@ import {
   type StorageScope,
   type VolumeInfo,
   type VolumeRef,
-  type VolumeRemovalOutcome,
   type VolumeRestoreSpec,
   type VolumeSnapshotRef,
 } from "@lando/sdk/schema";
@@ -2191,30 +2190,16 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         onObservationEngine(filter.store),
         onRecoveryEngine,
       )) satisfies RuntimeProviderShape["listVolumes"],
-    removeVolume: ((ref, expectedGeneration) => {
-      const volume = volumeName(ref.store);
-      const removalError = (error: ProviderError): ProviderError => {
-        if (!(error instanceof ProviderUnavailableError)) return error;
-        const http = volumeRemovalHttpFailureOf(error);
-        if (http === undefined) return error;
-        return new VolumeOperationError({
-          providerId: options.redactor.redactString(options.providerId),
-          operation: "removeVolume",
-          store: options.redactor.redactString(ref.store),
-          message: options.redactor.redactString(error.message),
-          remediation: options.redactor.redactString(error.remediation),
-          details: redactDetails({ name: http.name, status: http.status, body: http.body }, options.redactor),
-        });
-      };
-      return removeExactVolume(
+    removeVolume: ((ref, expectedGeneration) =>
+      removeProviderVolume(
         {
-          request: (input) => request(options, "removeVolume", input),
+          request: guardHelperRemoval((input) => request(options, "removeVolume", input)),
           providerId: options.providerId,
           redactor: options.redactor,
           ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
         },
         {
-          name: volume,
+          name: volumeName(ref.store),
           recheck: observeExpectedIdentity({
             ref,
             expectedGeneration,
@@ -2222,23 +2207,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           }),
           reclaimStaleHolders: true,
         },
-      ).pipe(
-        mapFailures(removalError),
-        Effect.map(
-          (outcome): VolumeRemovalOutcome =>
-            outcome.outcome === "in-use"
-              ? {
-                  outcome: "in-use",
-                  holders: outcome.holders.map(({ id, name, helper }) => ({
-                    id: options.redactor.redactString(id),
-                    name: options.redactor.redactString(name),
-                    ...(helper === true ? { helper: true as const } : {}),
-                  })),
-                }
-              : outcome,
-        ),
-      );
-    }) satisfies RuntimeProviderShape["removeVolume"],
+      ).pipe(onRecoveryEngine)) satisfies RuntimeProviderShape["removeVolume"],
     copyToService: ((target, spec) =>
       Effect.tryPromise({
         try: () => stat(spec.sourcePath),

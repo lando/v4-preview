@@ -10,17 +10,20 @@ import {
 import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
+import type { DataPlaneApiClient } from "./data-plane.ts";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
-import { isVolumeInUse, volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
+import { volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
 import type { HelperReclaimOptions } from "./helper-owner.ts";
 import { STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { NativeVolumeSchema, volumeCoordinationKey } from "./native-volume-identity.ts";
 import type { VolumeSelectorClass } from "./podman/volume-prune.ts";
 import { redactDetails, redactorFor } from "./redact.ts";
 import { hasSharedCacheOwnership, sharedCacheCreator } from "./volume-ownership.ts";
-import { removeExactVolume, teardownVolumeFailure, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
+import { removeExactVolume, teardownRemovalError, teardownVolumeFailure } from "./volume-removal.ts";
+import { teardownRemovalEngine } from "./volume-removal-engine.ts";
 
 export interface TeardownVolumeRuntime {
+  readonly api?: Pick<DataPlaneApiClient, "request" | "info">;
   readonly request: (request: EngineHttpRequest) => Effect.Effect<EngineHttpResponse, ProviderError>;
   readonly ctx: ProviderErrorContext;
   readonly endpointNamespace?: string;
@@ -113,33 +116,12 @@ const deleteCandidate = Effect.fnUntraced(function* (
       ...(runtime.helperReclaim === undefined ? {} : { helperReclaim: runtime.helperReclaim }),
     },
     { name, recheck, reclaimStaleHolders: !shared },
-  ).pipe(
-    mapFailures((error) => {
-      if (!(error instanceof ProviderUnavailableError)) return error;
-      const http = volumeRemovalHttpFailureOf(error);
-      if (http === undefined) return error;
-      if (isVolumeInUse(http))
-        return new ProviderUnavailableError({
-          providerId: runtime.ctx.providerId,
-          operation: "bringDown.volume",
-          message: error.message,
-          remediation: error.remediation,
-          details: redactDetails({ name: http.name, status: http.status, body: http.body }, redactor),
-        });
-      return teardownVolumeFailure(
-        runtime.ctx,
-        `Could not remove volume ${http.name} (HTTP ${http.status}).`,
-        { name: http.name, body: http.body },
-      );
-    }),
-  );
+  ).pipe(mapFailures((error) => teardownRemovalError(runtime.ctx, error)));
   switch (outcome.outcome) {
     case "removed":
-      return "removed" as const;
     case "absent":
-      return "absent" as const;
     case "changed":
-      return "changed" as const;
+      return outcome.outcome;
     case "in-use":
       if (shared) return "in use" as const;
       return yield* new ProviderUnavailableError({
@@ -200,16 +182,6 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   if (snapshot.length === 0) return { volumesRemoved, retired, skipped };
   const state = yield* Effect.serviceOption(StateStore);
   const receipts = yield* Effect.serviceOption(VolumeReceipts);
-  const settleGone = (candidate: VolumeDeletionCandidate) =>
-    Option.isSome(receipts)
-      ? receipts.value.settleGone({
-          coordinationKey: candidate.key,
-          nativeName: candidate.name,
-          generation: candidate.generation,
-          ownerRoot: candidate.ownerRoot,
-          origin: "created",
-        })
-      : Effect.void;
   const work = (candidates: ReadonlyArray<VolumeDeletionCandidate>) => {
     if (Option.isNone(state))
       return Effect.fail(
@@ -226,30 +198,30 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
       })),
       Effect.forEach(
         candidates,
-        (candidate) =>
-          deleteCandidate(runtime, candidate).pipe(
-            Effect.tap((outcome) =>
-              Effect.gen(function* () {
-                switch (outcome) {
-                  case "removed":
-                    volumesRemoved[candidate.volumeClass] += 1;
-                    retired.add(candidate.name);
-                    yield* settleGone(candidate);
-                    break;
-                  case "absent":
-                    retired.add(candidate.name);
-                    yield* settleGone(candidate);
-                    break;
-                  case "changed":
-                    skipped.push(skippedVolume(candidate, "volume changed after enumeration"));
-                    break;
-                  case "in use":
-                    skipped.push(skippedVolume(candidate, "in use"));
-                    break;
-                }
-              }),
-            ),
-          ),
+        Effect.fnUntraced(function* (candidate) {
+          const { key: coordinationKey, name: nativeName, generation, ownerRoot } = candidate;
+          const identity = { coordinationKey, nativeName, generation, ownerRoot, origin: "created" as const };
+          const engine = yield* teardownRemovalEngine(runtime, identity);
+          const outcome = yield* engine.run((live) => deleteCandidate(live, candidate));
+          switch (outcome) {
+            case "removed":
+            case "absent":
+              yield* engine.settle(
+                Option.isSome(receipts) ? receipts.value.settleGone(identity) : Effect.void,
+              );
+              if (outcome === "removed") volumesRemoved[candidate.volumeClass] += 1;
+              retired.add(candidate.name);
+              break;
+            case "changed":
+              skipped.push(skippedVolume(candidate, "volume changed after enumeration"));
+              break;
+            case "in use":
+              skipped.push(skippedVolume(candidate, "in use"));
+              break;
+            default:
+              return outcome satisfies never;
+          }
+        }),
         { discard: true },
       ),
     );
