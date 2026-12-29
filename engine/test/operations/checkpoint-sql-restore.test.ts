@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Stream } from "effect";
 import { createAppCheckpoint, restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { beta, storeB } from "./checkpoint-plan-fixture.ts";
@@ -121,6 +121,33 @@ test.each([
       expect(await runtimes()).toEqual(before);
     }, "mariadb"),
 );
+
+test("a failed MariaDB admission query cannot turn into an unchecked older patch during recovery", () =>
+  withApp(async ({ capture, faults, provider, provide, runtimes, snapshots }) => {
+    const checkpoint = await capture();
+    const before = await runtimes();
+    const members = await snapshots();
+    faults.databaseImage = "older-image";
+    faults.databaseVersion = "11.4.5-MariaDB";
+    faults.databaseRecord = "";
+    const query = spyOn(provider, "execStream").mockImplementationOnce(() => Stream.make({ exitCode: 1 }));
+    try {
+      const outcome = await Effect.runPromise(
+        provide(restoreAppCheckpoint({ reference: checkpoint.id })).pipe(Effect.result),
+      );
+      expect(await runtimes()).toEqual(before);
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          reason: "restore-preparation",
+          cause: { cause: { _tag: "SqlRecoveryUnavailableError", service: beta } },
+        },
+      });
+      expect(await snapshots()).toEqual(members);
+    } finally {
+      query.mockRestore();
+    }
+  }, "mariadb"));
 
 test.each([
   ["postgres", "16.7"],

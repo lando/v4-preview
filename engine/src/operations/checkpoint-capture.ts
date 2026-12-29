@@ -8,6 +8,7 @@ import {
   mapFailures,
 } from "@lando/sdk/command-result";
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
+import type { SnapshotParticipant } from "@lando/sdk/plugins";
 import { type AppCheckpointInfo, type SnapshotHandle, planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { DataMover } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
@@ -29,6 +30,16 @@ type Capture = {
 
 type ManualCapture = Capture & { readonly selection: "all-eligible" | "explicit" };
 
+export type DatabaseCapture = {
+  readonly entry: CheckpointStore;
+  readonly prepare: ReturnType<SnapshotParticipant["prepareCapture"]>;
+};
+
+type CapturePreparation = { readonly databases: readonly DatabaseCapture[] } & (
+  | (ManualCapture & { readonly recoveryReason: "manual"; readonly onPublished: (id: string) => void })
+  | (Capture & { readonly recoveryReason: "pre-restore"; readonly selection: "checkpoint" | "filtered" })
+);
+
 const captureError = (message: string, cause?: unknown) =>
   new AppCheckpointConflictError({
     reason: "checkpoint-capture",
@@ -41,29 +52,20 @@ const captureError = (message: string, cause?: unknown) =>
 
 export const prepareCheckpointCapture = Effect.fn("AppCheckpoint.prepareCapture")(function* (
   { plan }: LockedCheckpoint,
-  input:
-    | (ManualCapture & { readonly recoveryReason: "manual"; readonly onPublished: (id: string) => void })
-    | (Capture & { readonly recoveryReason: "pre-restore"; readonly selection: "checkpoint" | "filtered" }),
+  { databases, ...input }: CapturePreparation,
 ) {
   const git = yield* gitHeadInfo(plan.root);
-  const databases = input.stores.filter(({ kind }) => kind !== "volume");
-  const participant = databases.length > 0 ? yield* sqlParticipant() : undefined;
-  const prepared =
-    participant === undefined
-      ? []
-      : yield* Effect.forEach(databases, (entry) =>
-          participant
-            .prepareCapture({ plan, service: entry.service, store: entry.store }, input.recoveryReason)
-            .pipe(
-              mapFailures((cause) =>
-                input.recoveryReason === "manual" && entry.kind === "sqlite"
-                  ? cause
-                  : captureError(`Could not prepare ${entry.store} for ${entry.service}.`, cause),
-              ),
-              Effect.map((capture) => ({ entry, capture })),
-            ),
-        );
-  return { ...input, git, prepared, participant };
+  const prepared = yield* Effect.forEach(databases, ({ entry, prepare }) =>
+    prepare.pipe(
+      mapFailures((cause) =>
+        input.recoveryReason === "manual" && entry.kind === "sqlite"
+          ? cause
+          : captureError(`Could not prepare ${entry.store} for ${entry.service}.`, cause),
+      ),
+      Effect.map((capture) => ({ entry, capture })),
+    ),
+  );
+  return { ...input, git, prepared };
 });
 
 export const captureManualCheckpoint = Effect.fn("AppCheckpoint.manual")(function* (
@@ -72,8 +74,17 @@ export const captureManualCheckpoint = Effect.fn("AppCheckpoint.manual")(functio
 ) {
   yield* locked.settle.pipe(mapFailures((cause) => captureError(cause.message, cause)));
   let publishedId: string | undefined;
+  const databases: DatabaseCapture[] = [];
+  let participant: SnapshotParticipant | undefined;
+  for (const entry of input.stores) {
+    if (entry.kind === "volume") continue;
+    participant ??= yield* sqlParticipant();
+    const { service, store } = entry;
+    databases.push({ entry, prepare: participant.prepareCapture({ plan: locked.plan, service, store }) });
+  }
   const prepared = yield* prepareCheckpointCapture(locked, {
     ...input,
+    databases,
     recoveryReason: "manual",
     onPublished: (id) => {
       publishedId = id;
@@ -109,8 +120,8 @@ export const captureManualCheckpoint = Effect.fn("AppCheckpoint.manual")(functio
     }),
   );
   const sqlite = checkpointSqliteTargets(locked.plan, input.stores);
-  return yield* sqlite.length > 0 && prepared.participant !== undefined
-    ? prepared.participant.withCaptureLocks(sqlite, capture)
+  return yield* sqlite.length > 0 && participant !== undefined
+    ? participant.withCaptureLocks(sqlite, capture)
     : capture;
 });
 

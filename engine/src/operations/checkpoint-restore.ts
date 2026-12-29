@@ -9,7 +9,7 @@ import {
 } from "@lando/sdk/schema";
 import { DataMover } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
-import { captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
+import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
 import { type ResolvedCheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
 import { assertQuietCheckpointVolumes, withCheckpointSuspension } from "./checkpoint-runtime.ts";
 import { selectCheckpointRestore } from "./checkpoint-selection.ts";
@@ -89,13 +89,13 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
           }
           if (participant === undefined)
             return yield* storeError(`No participant can restore ${store.store}.`, "snapshot-participant");
-          return { kind: "participant", storeKind: store.kind, request, participant } as const;
+          return { kind: "participant", store, request, participant } as const;
         }),
       );
       const holderNames = checkpointHolders(stores);
       const volumeNames = new Set(locked.volumes.map(({ ref }) => ref.store));
       const sqlite = admitted.flatMap((entry) =>
-        entry.kind === "participant" && entry.storeKind === "sqlite" ? [entry.request] : [],
+        entry.kind === "participant" && entry.store.kind === "sqlite" ? [entry.request] : [],
       );
       const ordinaryVolumes = new Set(
         stores.flatMap((store) => (store.kind === "sqlite" ? [] : [store.store])),
@@ -128,6 +128,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
               : (causeRemediation(cause) ?? "Fix the reported failure and retry the checkpoint restore."),
           cause,
         });
+      const databases: DatabaseCapture[] = [];
       const restore = withCheckpointSuspension(
         locked,
         ({ suspend, verifyQuiet, affected, keepStopped, allowResume }) =>
@@ -138,6 +139,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
                 ? undefined
                 : yield* prepareCheckpointCapture(locked, {
                     stores,
+                    databases,
                     recoveryReason: "pre-restore",
                     selection: input.services?.length ? "filtered" : "checkpoint",
                   });
@@ -208,8 +210,11 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
       const run = Effect.gen(function* () {
         yield* locked.settle.pipe(mapFailures(fail));
         // Validation can query a live server. Keep its own diagnostic, but never query torn data.
-        for (const entry of admitted)
-          if (entry.kind === "participant") yield* entry.participant.validate(entry.request);
+        for (const entry of admitted) {
+          if (entry.kind !== "participant") continue;
+          const { prepareRecovery } = yield* entry.participant.validate(entry.request);
+          databases.push({ entry: entry.store, prepare: prepareRecovery });
+        }
         return yield* restore.pipe(mapFailures(fail));
       });
       return yield* withRecoveryEvents(

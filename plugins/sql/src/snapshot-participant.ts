@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type {
   SnapshotParticipant,
+  SnapshotParticipantRestore,
   SnapshotParticipantServices,
   SnapshotParticipantTarget,
 } from "@lando/sdk/plugins";
@@ -43,6 +44,7 @@ const withParticipantAccess = <A, E, R>(effect: Effect.Effect<A, E, PrivateFileA
 
 type OnCommit = (handle: SnapshotHandle) => void;
 type PreparedCapture = Effect.Success<ReturnType<SnapshotParticipant["prepareCapture"]>>;
+type RestoreAdmission = Effect.Success<ReturnType<SnapshotParticipant["validate"]>>;
 
 const captureServer = Effect.fn("Sql.checkpointCapture")(function* (
   input: SnapshotParticipantTarget,
@@ -74,6 +76,20 @@ const captureServer = Effect.fn("Sql.checkpointCapture")(function* (
   return committed;
 });
 
+const prepareServerCapture = Effect.fnUntraced(function* (
+  input: SnapshotParticipantTarget,
+  member: SqlCheckpointMember,
+  observed: Effect.Success<ReturnType<typeof observeCheckpointRecoveryVersion>>,
+) {
+  if (observed?.version === undefined && member.plannedService.dataVersion?.series?.image === undefined)
+    return yield* unavailableCheckpointVersion(input.service);
+  return (onCommit: OnCommit) =>
+    captureServer(input, member, onCommit).pipe(
+      Effect.provideService(CheckpointRecoveryObservation, { observed }),
+      mapFailures((cause) => checkpointSqlFailure(input.service, cause)),
+    );
+});
+
 export const snapshotParticipant: SnapshotParticipant = {
   stores: checkpointSqlStores,
   withCaptureLocks: withSqliteCaptureLocks,
@@ -81,28 +97,19 @@ export const snapshotParticipant: SnapshotParticipant = {
   prepareCapture: Effect.fn("Sql.prepareCheckpointCapture")(
     function* (
       input: SnapshotParticipantTarget,
-      reason: "manual" | "pre-restore",
     ): Effect.fn.Return<PreparedCapture, unknown, SnapshotParticipantServices> {
       const member = yield* checkpointMember(input);
-      const failure = (cause: unknown) => checkpointSqlFailure(input.service, cause);
       switch (member.kind) {
         case "sqlite":
           yield* admitSqliteCheckpoint(input, member, "capture");
           return (onCommit: OnCommit) =>
-            captureCheckpointSqlite({ ...input, onCommit }, member).pipe(mapFailures(failure));
+            captureCheckpointSqlite({ ...input, onCommit }, member).pipe(
+              mapFailures((cause) => checkpointSqlFailure(input.service, cause)),
+            );
         case "sql": {
           yield* requireExclusiveRestoreVolume(member.sqlPlan, member.plannedService, member.mount);
-          const observed = yield* observeCheckpointRecoveryVersion(input, member, reason);
-          if (
-            observed?.version === undefined &&
-            member.plannedService.dataVersion?.series?.image === undefined
-          )
-            return yield* unavailableCheckpointVersion(input.service);
-          return (onCommit: OnCommit) =>
-            captureServer(input, member, onCommit).pipe(
-              Effect.provideService(CheckpointRecoveryObservation, { observed }),
-              mapFailures(failure),
-            );
+          const observed = yield* observeCheckpointRecoveryVersion(input, member);
+          return yield* prepareServerCapture(input, member, observed);
         }
         default:
           return absurd(member);
@@ -111,13 +118,18 @@ export const snapshotParticipant: SnapshotParticipant = {
     (effect, { service }) => effect.pipe(mapFailures((cause) => checkpointSqlFailure(service, cause))),
   ),
   validate: Effect.fn("Sql.checkpointValidate")(
-    function* (input) {
+    function* (
+      input: SnapshotParticipantRestore,
+    ): Effect.fn.Return<RestoreAdmission, unknown, SnapshotParticipantServices> {
       const member = yield* checkpointMember(input);
       switch (member.kind) {
-        case "sql":
-          return yield* validateCheckpointServer(input, member);
+        case "sql": {
+          const observed = yield* validateCheckpointServer(input, member);
+          return { prepareRecovery: prepareServerCapture(input, member, observed) };
+        }
         case "sqlite":
-          return yield* validateCheckpointSqlite(input, member);
+          yield* validateCheckpointSqlite(input, member);
+          return { prepareRecovery: snapshotParticipant.prepareCapture(input) };
         default:
           return absurd(member);
       }
