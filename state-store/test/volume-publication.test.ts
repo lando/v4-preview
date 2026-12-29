@@ -282,7 +282,7 @@ describe("volumePublication store", () => {
     }));
 });
 
-test.each([1, 2])("reads a version %i publication without inferring its engine", async (version) => {
+test.each([1, 2])("reads a version %d publication without inferring its engine", async (version) => {
   await isolated(async (store) => {
     await Effect.runPromise(
       underLock(store, coordinationKey, (hold) =>
