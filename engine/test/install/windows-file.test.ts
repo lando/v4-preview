@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
+import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 import { moveWindowsFile, replaceWindowsFile } from "../../src/install/windows-file";
 
 /** Holds a file open without delete sharing, as a virus scanner does. */
@@ -26,8 +27,14 @@ const holdOpen = async (path: string) => {
   };
 };
 
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await removeFixtureRoot(root);
+});
+
 const fixture = async () => {
-  const root = makeProcessTestDir("lando-windows-file-");
+  const root = await mkdtemp(join(tmpdir(), "lando-windows-file-"));
+  roots.push(root);
   const path = (name: string) => join(root, name);
   await Promise.all(["live", "staged"].map((name) => writeFile(path(name), name)));
   return { live: path("live"), staged: path("staged"), backup: path("backup") };

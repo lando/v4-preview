@@ -94,7 +94,7 @@ const swapExecutableFile = async (
 const restoreExecutableFile = async (
   { live, stage, backup }: SwapPaths,
   build: InstallBuild,
-  failedBuild: InstallBuild,
+  failed: OwnedExecutable,
 ) => {
   const stat = lstatSync(backup);
   if (
@@ -105,9 +105,14 @@ const restoreExecutableFile = async (
     throw new Error(`The previous build at ${backup} is not intact.`);
   }
   if (process.platform === "win32") {
-    const failedStage = stagedBuildPath(dirname(stage), failedBuild.sha256);
+    const failedStage = stagedBuildPath(dirname(stage), failed.build.sha256);
     await stageExecutable(stage, await Bun.file(backup).bytes(), backup);
-    await replaceWindowsFile(live, stage, failedStage);
+    await replaceWindowsFile(live, stage, failedStage, () => {
+      const current = lstatSync(live, { throwIfNoEntry: false });
+      if (current === undefined || !sameExecutableFile(current, failed.stat)) {
+        throw new Error(`${live} changed during rollback.`);
+      }
+    });
     try {
       await unlink(failedStage);
     } catch (cause) {
@@ -216,7 +221,7 @@ export const commitExecutable = Effect.fn("Install.commitExecutable")(function* 
                 if (Result.isFailure(current)) throw current.failure;
                 if (current.success?.build.sha256 !== candidate.sha256) return;
                 if (backup !== undefined && live !== undefined) {
-                  await restoreExecutableFile({ live: path, stage, backup }, live.build, candidate);
+                  await restoreExecutableFile({ live: path, stage, backup }, live.build, current.success);
                 } else {
                   await unlink(path);
                 }
