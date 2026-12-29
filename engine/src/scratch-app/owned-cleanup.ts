@@ -11,7 +11,7 @@ import {
 import { type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Effect, Option } from "effect";
-import { sameVolumeLocation } from "../lifecycle/volume-location.ts";
+import { isGlobalCache, sameVolumeLocation } from "../lifecycle/volume-location.ts";
 import { settleAbsentVolume } from "../lifecycle/volume-removal.ts";
 import { prepareOwnedResourceCleanupFrom } from "../operations/owned-resource-teardown.ts";
 
@@ -79,6 +79,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
     const store = yield* Effect.serviceOption(StateStore);
     if (Option.isNone(store)) return skipped;
     for (const plannedStore of plan.stores) {
+      if (isGlobalCache(plannedStore)) continue;
       const ref = {
         app: planDataId(plan),
         store: plannedStore.name,
