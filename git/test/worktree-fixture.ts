@@ -11,7 +11,10 @@ type Fixture = {
   readonly root: string;
   readonly head: string;
   readonly git: (cwd: string, ...args: readonly string[]) => Promise<string>;
-  readonly run: <A, E>(effect: Effect.Effect<A, E, ProcessRunner>) => Promise<A>;
+  readonly run: <A, E>(
+    effect: Effect.Effect<A, E, ProcessRunner>,
+    wrap?: (runner: ProcessRunner["Service"]) => ProcessRunner["Service"],
+  ) => Promise<A>;
 };
 
 export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promise<void>) =>
@@ -51,8 +54,8 @@ export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promis
         GIT_CONFIG_KEY_0: "core.worktree",
         GIT_CONFIG_VALUE_0: parent,
       });
-      const run: Fixture["run"] = (effect) =>
-        Effect.runPromise(effect.pipe(Effect.provideService(ProcessRunner, runner)));
+      const run: Fixture["run"] = (effect, wrap) =>
+        Effect.runPromise(effect.pipe(Effect.provideService(ProcessRunner, wrap?.(runner) ?? runner)));
       await body({ parent, root, head, git, run });
     } finally {
       await rm(parent, { recursive: true, force: true });
