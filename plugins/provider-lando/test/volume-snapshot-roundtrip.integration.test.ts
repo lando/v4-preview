@@ -29,7 +29,7 @@ import {
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Cause, Effect, Exit, Fiber, Schema, type Scope, Stream } from "effect";
-import { snapshotFixture } from "./support/volume-snapshot-fixture.ts";
+import { skipNativeSnapshot, snapshotFixture } from "./support/volume-snapshot-fixture.ts";
 
 // Live proof for the provider data plane (#1448): snapshot, restore, and removal run against the
 // real engine behind the live socket, with every resource uniquely named and removed on exit.
@@ -52,7 +52,7 @@ const imageLabels = Schema.fromJsonString(
 );
 
 const liveFixture = Effect.gen(function* () {
-  const fx = yield* snapshotFixture(live?.socketPath ?? "");
+  const fx = yield* snapshotFixture(live);
   const { provider, store, helper } = fx;
   const helperScript = (script: string) =>
     provider.run({
@@ -131,7 +131,7 @@ const tarEntryNames = (archive: Uint8Array): ReadonlyArray<string> => {
 };
 
 describe("live volume snapshot round trip", () => {
-  test.skipIf(live === undefined)(
+  test.skipIf(skipNativeSnapshot(live))(
     "native snapshot labels, restore, and idempotent removal against the live engine",
     async () => {
       await Effect.runPromise(
@@ -222,7 +222,7 @@ describe("live volume snapshot round trip", () => {
     180_000,
   );
 
-  test.skipIf(live === undefined)(
+  test.skipIf(skipNativeSnapshot(live))(
     "DataMover recovers a forced native restore without replay after interruption at commit",
     async () => {
       await Effect.runPromise(

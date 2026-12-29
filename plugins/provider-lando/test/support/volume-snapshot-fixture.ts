@@ -6,6 +6,7 @@ import { dataHelperImage } from "@lando/container-runtime/data-plane";
 import * as BunDataMover from "@lando/data-mover/service";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import type { LiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { makePodmanApiClient, layer as providerLayer } from "@lando/provider-lando";
@@ -39,7 +40,17 @@ const silentEvents = Layer.succeed(
   }),
 );
 
-export const snapshotFixture = Effect.fnUntraced(function* (socketPath: string) {
+const nativeSnapshotsRequired =
+  process.env.LANDO_GUIDE_E2E === "1" ||
+  (process.env.CI === "true" && process.env.LANDO_PROVIDER_TEST_SUITE === "engine");
+
+export const skipNativeSnapshot = (live: LiveProviderSocket | undefined) =>
+  live === undefined && !nativeSnapshotsRequired;
+
+export const snapshotFixture = Effect.fnUntraced(function* (live: LiveProviderSocket | undefined) {
+  if (live === undefined)
+    throw new TypeError("Native snapshots require an answering LANDO_TEST_PODMAN_SOCKET");
+  const { socketPath } = live;
   const root = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "lando-vol-snapshot-roundtrip-"))),
     (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),

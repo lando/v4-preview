@@ -2,17 +2,17 @@ import { expect, test } from "bun:test";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect } from "effect";
-import { snapshotFixture } from "./support/volume-snapshot-fixture.ts";
+import { skipNativeSnapshot, snapshotFixture } from "./support/volume-snapshot-fixture.ts";
 
 const live = resolveLiveProviderSocket();
 
-test.skipIf(live === undefined)(
+test.skipIf(skipNativeSnapshot(live))(
   "stale native snapshot removal refuses a replacement at the same id and leaves it restorable",
   async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const fx = yield* snapshotFixture(live?.socketPath ?? "");
+          const fx = yield* snapshotFixture(live);
           const { provider, volume } = fx;
           const inspect = provider.inspectVolumeSnapshot;
           if (!inspect) throw new TypeError("Cannot verify native images");
