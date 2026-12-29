@@ -3,17 +3,14 @@ import { dirname } from "node:path";
 import { isSuccessStatus } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { createStandaloneRedactor } from "@lando/redaction";
-import { isErrnoCode } from "@lando/sdk/errors";
-import { Effect, Result, Schema } from "effect";
 import {
   UninstallRelocatedStorageError,
-  assertManagedStorageDirectories,
-} from "./relocated-storage-refusal.ts";
-import {
-  UNINSTALL_CLEANUP_REMEDIATION,
   UninstallResourceCleanupError,
-  boundedCleanupList,
-} from "./uninstall-cleanup-error.ts";
+  isErrnoCode,
+} from "@lando/sdk/errors";
+import { Effect, Result, Schema } from "effect";
+import { assertManagedStorageDirectories } from "./relocated-storage-refusal.ts";
+import { UNINSTALL_CLEANUP_REMEDIATION, boundedCleanupList } from "./uninstall-cleanup-error.ts";
 import {
   type RuntimeExec,
   type UninstallRuntime,
