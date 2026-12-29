@@ -8,9 +8,20 @@ tags: [docs, setup, uninstall]
 
 # Uninstall and purge
 
-Preview the plan first. `lando uninstall --dry-run` prints owned, user-owned, skipped, and manual-remediation targets without changing the system.
+Preview what uninstall would remove:
 
-Without `--yes`, Lando refuses destructive execution and tells you to rerun after review. `--yes` is required before any Lando-owned binary or data target is removed.
+<Guide>
+  <Scenario id="preview" render>
+    <Step name="inspect-uninstall-plan">
+      <Run command="lando uninstall --dry-run --format=json" expectExit={0} />
+      <Verify command="lando uninstall --dry-run --format=json" expect={{ stdout: { regex: "dryRun.:true" } }} />
+    </Step>
+  </Scenario>
+</Guide>
+
+The preview lists what Lando can remove and what it will leave alone. It doesn't reserve the state it inspected. When you confirm with `--yes`, Lando checks what it owns again before removing anything.
+
+Uninstall won't remove anything while another Lando command is running. If it refuses, close any Lando shells, stop commands such as `lando logs --follow`, and check whether your editor is using Lando MCP. Then rerun uninstall. New Lando commands wait briefly and refuse to start if uninstall is still running.
 
 ## Keep data vs purge
 
@@ -66,6 +77,10 @@ On Linux, an interrupted setup can leave a partial `runtime/` directory with no 
 - User cache root (`~/.cache/lando` or `$LANDO_USER_CACHE_ROOT`), including the remote source store that [`lando sources:gc`](../cli/sources-gc.mdx) otherwise trims
 - User config root (`~/.config/lando` or `$LANDO_USER_CONF_ROOT`)
 
+When the config and data roots don't overlap, purge removes the config root last, after removing the installed executable and its record. If cleanup fails or keeps the installation, purge leaves the config in place so the same command still targets the same data root.
+
+On macOS, the config folder is also the default data root. If `config.yml` points to a different data root and the default one holds anything besides Lando settings, purge keeps the config folder, because that can be another installation's data. The preview and purge mark the config step `manual` and name the `config.yml` to delete. After the first purge succeeds, delete that file and run `lando uninstall --purge` again only if you want to remove the other installation. A config folder with only settings is still removed.
+
 Purge stops the runtime service and the file sync process before it removes their files. If one keeps running, purge fails, names the program, and keeps `lando` and your data. End that program, then run `lando uninstall --purge` again.
 
 On Windows, Podman keeps network definitions in the Windows host config outside its managed VM. Removing the VM does not remove those definitions. Current definitions have no Lando ownership label, so the purge plan reports them for manual review. Check `$env:APPDATA\containers\networks` after purge, and leave any entry whose ownership you cannot verify. Lando does not delete those files.
@@ -85,6 +100,8 @@ lando uninstall --yes --purge
 Uninstall decides which `lando` executable to remove from the install record, not from where the file sits. In both modes it removes the executable the record names while that file still matches a build listed there. That includes a directory you chose with `meta:install --dir` or `LANDO_INSTALL_DIR`, so check the `installed binary` row of the dry run if you installed outside the default bin directory.
 
 A recorded file that no longer matches, such as one you replaced yourself, is `user-owned` and stays. So does any copy with no install record, which the plan lists as `skipped`. Delete those yourself.
+
+Purge also keeps unrelated files in the default bin directory, even on a retry after the install record is gone. Uninstall clears older builds and incomplete installs before removing the executable. If earlier cleanup fails, resolve the reported problem and rerun uninstall.
 
 ## Socket proxy helper ownership
 

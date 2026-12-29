@@ -34,9 +34,9 @@ export const makeUninstallRoots = (prefix = "lando-uninstall-") => {
 };
 
 /** An installed `lando` with the install record that proves uninstall owns it. */
-export const installLando = (roots: ReturnType<typeof makeUninstallRoots>) => {
+export const installLando = (roots: ReturnType<typeof makeUninstallRoots>, directory?: string) => {
   const paths = makeLandoPaths(roots);
-  const binary = join(paths.binDir, process.platform === "win32" ? "lando.exe" : "lando");
+  const binary = join(directory ?? paths.binDir, process.platform === "win32" ? "lando.exe" : "lando");
   const record = paths.installRecordFile;
   for (const path of [binary, record]) mkdirSync(dirname(path), { recursive: true });
   const bytes = Buffer.from("Lando executable");

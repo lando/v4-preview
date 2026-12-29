@@ -912,6 +912,7 @@
       "Lando3LandofileDetected",
       "Lando3UnsupportedRecipeError",
       "LandoCommandError",
+      "LandoInUseError",
       "LandoInternalError",
       "LandoRuntimeBootstrapError",
       "LandofileDialectMixError",
