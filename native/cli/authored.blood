@@ -4,6 +4,7 @@ priv struct ViewRequest {
     source: str = "",
     selector: str = "",
     get: bool = false,
+    summary: bool = false,
     validate: bool = false,
 }
 
@@ -20,6 +21,7 @@ priv fn view_request(id: str, args: Vec<str>) -> Option<ViewRequest> {
     while i < args.len() {
         let token = args[i]
         i += 1
+        if token == "--summary" && !req.summary { req.summary = true; continue }
         if !token.starts_with("-") { words.push(token.clone()); continue }
         let end = token.find("=") ?? token.len()
         let key = token[..end]
@@ -315,7 +317,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
     let names = ["base", "dist", "upstream", "canonical", "local", "user"]
     let files = Set.new<str>()
     for entry in entries {
-        if req.source == "resolved" && (entry.name == ".lando" || entry.name.starts_with(".env")) {
+        if (req.source == "resolved" || req.summary) && (entry.name == ".lando" || entry.name.starts_with(".env")) {
             return unsupported(inv)
         }
         if !entry.name.starts_with(".lando") { continue }
@@ -333,6 +335,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         if files.contains("$stem.yml") { layer_count += 1 }
         if files.contains("$stem.ts") { return unsupported(inv) }
     }
+    if req.summary && files.len() != layer_count { return unsupported(inv) }
     for layer in names {
         let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
         let name = "$stem.yml"
@@ -340,10 +343,14 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         let path = std.path.join(root, name)
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
         let .Ok(content) = try bytes.to_str() else { return unsupported(inv) }
+        if req.summary && !literal_layer(content) { return unsupported(inv) }
         let first = doc.nodes.len()
         let item = match try config.parse(mut doc, path, layer, content) {
             .Ok(node) => node,
-            .Err(problem) => return parse_failure(id, inv, content, problem),
+            .Err(problem) => {
+                if req.summary { return unsupported(inv) }
+                return parse_failure(id, inv, content, problem)
+            },
         }
         if doc.nodes.len() > 65536 { return unsupported(inv) }
         let single = layer_count == 1 && layer == "canonical" && !inv.trust_project
@@ -357,6 +364,10 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         model = scalar && single && entries.len() == 1 && req.source != "raw" && literal_layer(content) &&
             (doc.get(item, "runtime").is_some() || doc.get(item, "recipe").is_some() || doc.get(item, "primary").is_some()) &&
             model_path(doc, item, req.source, parts)
+        if req.summary {
+            if !summary_layer(doc, item, req.source) { return unsupported(inv) }
+            model = true
+        }
         let ordinary = safe_layer(doc, first, item, narrow, model)
         let lower: Option<u64> = .None
         if !ordinary {
@@ -379,10 +390,24 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         }
         if req.source != "raw" { merged = config.merge(mut doc, merged, item)? }
     }
+    if req.summary && req.source != "raw" {
+        if !summary_layer(doc, merged, req.source) { return unsupported(inv) }
+        if doc.get(merged, "primary") is .Some(primary) {
+            let .Some(group) = doc.get(merged, "services") else { return unsupported(inv) }
+            if !doc.nodes[group].keys.contains(doc.nodes[primary].text) { return unsupported(inv) }
+        }
+    }
     if req.validate { return validate_view(id, inv, mut doc, merged, layers, root) }
     if req.source == "resolved" {
         let .Some(decoded) = resolved_root(mut doc, merged, model) else { return unsupported(inv) }
         merged = decoded
+    }
+    if req.summary {
+        let files: Vec<str> = []
+        for layer in layers { files.push(layer.name.clone()) }
+        if req.source == "raw" { return support.line("layers\t${std.text.join(files, ", ")}") }
+        let .Some(text) = app_summary(doc, merged, files) else { return unsupported(inv) }
+        return support.line(text)
     }
     view_output(id, inv, req, doc, merged, layers, parts)
 }
@@ -391,6 +416,13 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
     if inv.help || inv.version || inv.has_jq { return unsupported(inv) }
     let .Some(req) = view_request(id, inv.rest) else { return unsupported(inv) }
     if inv.format == "ndjson" || req.validate && (inv.trust_project || inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
+    // Machine output ignores --summary in the reference. Never fall back to
+    // a full document when only a text summary was admitted.
+    if req.summary && (req.get || !req.selector.is_empty() || inv.format != "text" ||
+        inv.trace || inv.policy.renderer == "verbose" || inv.policy.level != "none" ||
+        inv.policy.stdout.styled || inv.trust_project || inv.json_list || !inv.fields.is_empty()) {
+        return unsupported(inv)
+    }
     let .Some(parts) = selector_parts(req.selector) else { return unsupported(inv) }
     // Implicit variant selection addresses raw authored data in the reference.
     if req.source == "resolved" && (inv.trust_project || !parts.is_empty() && parts[0] == "variants") {

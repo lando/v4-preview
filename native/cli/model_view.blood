@@ -34,18 +34,76 @@ fn model_path(doc: config.Document, root: u64, source: str, parts: Vec<str>) -> 
             if node.kind != .String || !doc.nodes[group].keys.contains(node.text) { return false }
             if parts == ["primary"] { found = true }
         } else if key == "services" {
-            if node.kind != .Object || node.keys.is_empty() || node.keys.len() > 16 { return false }
-            let types: Vec<str> = []
-            for entry in app.builtins() { types.push(entry.id.clone()) }
-            for i in 0..node.keys.len() {
-                let name = node.keys[i]
-                let child = node.children[i]
-                if !static_slug(name) || !std.text.is_ascii_alpha(name.byte(0)) || !view_atom(name) ||
-                    name.starts_with("lando") || name == "constructor" || doc.nodes[child].keys != ["type"] ||
-                    !types.contains(lint_field(doc, child, "type")) { return false }
-                if parts == ["services", name.clone(), "type"] { found = true }
-            }
+            if !public_types(doc, node) { return false }
+            if parts.len() == 3 && parts[0] == "services" && parts[2] == "type" && node.keys.contains(parts[1]) { found = true }
         } else { return false }
     }
     found
+}
+
+priv fn public_types(doc: config.Document, node: config.Node) -> bool {
+    if node.kind != .Object || node.keys.is_empty() || node.keys.len() > 16 { return false }
+    let types: Vec<str> = []
+    for entry in app.builtins() { types.push(entry.id.clone()) }
+    for i in 0..node.keys.len() {
+        let name = node.keys[i]
+        let child = node.children[i]
+        if !static_slug(name) || !std.text.is_ascii_alpha(name.byte(0)) || !view_atom(name) ||
+            name.starts_with("lando") || name == "constructor" || doc.nodes[child].keys != ["type"] ||
+            !types.contains(lint_field(doc, child, "type")) { return false }
+    }
+    true
+}
+
+// Check each partial layer and the fold. Only the fold needs an app name.
+// Raw and merged inspection does not establish schema validity.
+fn summary_layer(doc: config.Document, root: u64, source: str) -> bool {
+    if doc.nodes.len() > 512 || doc.nodes[root].kind != .Object { return false }
+    for key in doc.nodes[root].keys {
+        let .Some(id) = doc.get(root, key) else { return false }
+        let node = doc.nodes[id]
+        if key == "name" {
+            if !lint_app_name(lint_field(doc, root, key)) { return false }
+        } else if key == "services" {
+            if !public_types(doc, node) { return false }
+        } else if key == "primary" {
+            if !static_slug(lint_field(doc, root, key)) { return false }
+        } else if key == "recipe" && source != "resolved" {
+            if node.kind == .String {
+                if !app.recipeIds().contains(node.text) { return false }
+            } else if node.keys != ["id"] || !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
+        } else if key == "runtime" && source != "resolved" {
+            if !public_runtime(node) { return false }
+        } else { return false }
+    }
+    true
+}
+
+// Matches servicePreview on the ASCII service names admitted above.
+priv fn service_preview(names: Vec<str>) -> str {
+    if names.is_empty() { return "(none)" }
+    if names[0].len() > 48 { return "${names.len()}" }
+    let text = names[0].clone()
+    let shown = 1u64
+    while shown < names.len() && shown < 3 {
+        let next = names[shown]
+        if text.len() + 2 + next.len() > 48 { break }
+        text.push(", $next")
+        shown += 1
+    }
+    if shown == names.len() { return text }
+    "$text (+${names.len()-shown} more)"
+}
+
+fn app_summary(doc: config.Document, root: u64, files: Vec<str>) -> Option<str> {
+    let name = lint_field(doc, root, "name")
+    if !lint_app_name(name) { return .None }
+    let text = "app\t$name"
+    if doc.get(root, "recipe") is .Some(recipe) && doc.nodes[recipe].kind == .Object {
+        text.push("\nrecipe\t${lint_field(doc, recipe, "id")}")
+    }
+    let services = "(none)"
+    if doc.get(root, "services") is .Some(group) { services = service_preview(doc.nodes[group].keys) }
+    text.push("\nservices\t$services\nlayers\t${std.text.join(files, ", ")}")
+    .Some(text)
 }

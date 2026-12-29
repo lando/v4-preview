@@ -295,3 +295,31 @@ both formats and parse the YAML envelopes as YAML 1.1. Run
 checks from the selector and portable YAML scenarios. They require environment
 or tooling data, and the latter also requires writing a document back.
 These checks do not attempt the write or count either scenario as supported.
+
+## Read-only app summaries
+
+Run `lando app:config --summary` with plain, unstyled text output. Use
+`--source raw` for layer filenames in load order or `--source merged` for
+authored metadata before schema decoding. The default resolved summary
+requires conclusive decoding of the existing literal service subset.
+A summary does not establish runtime readiness.
+
+Raw shows basenames only. Merged and resolved show the app name, service
+names in folded map order, and layer basenames. The preview shows up to
+three names within 48 characters and counts the rest. Merged also shows
+the ID of an ID-only bundled recipe record. As in the reference, a legacy
+recipe string has no ID row. Resolved refuses recipe and runtime records.
+A missing name or dangling primary prevents merged and resolved summaries.
+
+Each recognized YAML layer must pass the public-field and redaction checks,
+including overridden values. The subset allows literal names, primary,
+type-only services from the registry and the limited recipe and runtime
+forms above. Limits are 16 KiB per layer, 512 parser and fold nodes and
+16 services per checked map. Selectors, machine formats, trust overrides,
+verbose or traced output, includes, expressions, tooling and environment
+data remain outside this summary path. Machine formats can carry complete
+documents even with the reference summary flag, so this route refuses them.
+
+Run `python3 native/test-app-summary.py --baseline REFERENCE_BINARY` after
+the frozen build. These supplemental comparisons exercise the overview
+documented in the config-views guide. They add no scenario credit.
