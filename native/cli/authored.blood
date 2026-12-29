@@ -351,17 +351,30 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         // Extend the root key allowlist only for a closed single-scalar view.
         // Keep the existing whole-layer atom and redaction checks in both paths.
         model = single && entries.len() == 1 && !req.validate && !req.get && req.source != "raw" &&
-            inv.format == "json" && !inv.json_list && inv.fields.is_empty() && content.len() <= 16384 &&
+            inv.format == "json" && !inv.json_list && inv.fields.is_empty() && literal_layer(content) &&
             (doc.get(item, "runtime").is_some() || doc.get(item, "recipe").is_some() || doc.get(item, "primary").is_some()) &&
-            !content.contains("&") && !content.contains("*") && !content.contains("!") && !content.contains("<<") &&
             model_path(doc, item, req.source, req.selector)
-        if !safe_layer(doc, first, item, narrow, model) { return unsupported(inv) }
+        let ordinary = safe_layer(doc, first, item, narrow, model)
+        let lower: Option<u64> = .None
+        if !ordinary {
+            if inv.trust_project || req.validate || req.get || inv.format != "json" || inv.json_list ||
+                !inv.fields.is_empty() || layer != "canonical" || entries.len() != layers.len()+1 ||
+                layers.len() > 1 || doc.nodes.len() > 128 || !literal_layer(content) { return unsupported(inv) }
+            if layers.len() == 1 {
+                if layers[0].layer != "base" || !literal_layer(layers[0].content) { return unsupported(inv) }
+                lower = .Some(layers[0].root)
+            }
+        }
         // A changed field could reappear under a different name in another
         // layer. Refuse the entire request before any selection or text output.
         let .Ok(source) = try std.json.Value.parse(config.json(doc, item, false)) else { return unsupported(inv) }
         let .Ok(public) = try redactor.value(source) else { return unsupported(inv) }
         if public != source { return unsupported(inv) }
         layers.push(ViewLayer { layer: layer.clone(), name, path, root: item, content })
+        if !ordinary {
+            let .Some(stage) = literal_stage(mut doc, lower, item, req.selector, req.source) else { return unsupported(inv) }
+            return view_output(id, inv, req, doc, stage, layers, parts)
+        }
         if req.source != "raw" { merged = config.merge(mut doc, merged, item)? }
     }
     if req.validate { return validate_view(id, inv, mut doc, merged, layers, root) }

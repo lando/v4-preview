@@ -243,5 +243,37 @@ expressions, environment inspection or template execution.
 
 Run `python3 native/test-model-views.py SOURCE REFERENCE_BINARY` after the
 root build. Use the bootstrapped pinned source above with Bun on PATH.
-Only `config-views/inspect-invalid` is counted here. The other ten scenarios,
-including the expression used by `compare-stages`, are outside this check.
+This checks `config-views/inspect-invalid`.
+
+## Comparing literal expressions across stages
+
+For example, given a declared service named `web` and
+`primary: "{{ 'web' }}"`, run these read-only commands in the app directory.
+
+```sh
+lando app:config --source raw --path primary --format=json
+lando app:config --source merged --path primary --format=json
+lando app:config --path primary --format=json
+```
+
+Raw reports each layer, omitting `document` where the key is absent. Merged
+retains the authored expression. Resolved returns `web` only after the
+service membership check and successful schema decoding.
+
+This path accepts one selected scalar containing one unescaped single-quoted
+string inside double braces, at most 96 printable ASCII bytes. It supports
+`name`, `primary`, and `services.NAME.type`. A stock `recipe.id` can be
+inspected in raw and merged form only. Services must declare just a type
+(`node:22` or `postgres`) or just an image (`node:22` or `busybox`).
+No variables, calls, interpolated text, settings or sibling expressions
+are evaluated. The app directory contains only `.lando.yml` or a base
+`.lando.base.yml` with declarations and a canonical primary-only layer.
+Each layer is limited to 16 KiB. The path checks a 128-node budget before
+the literal fold and admits at most 16 services.
+
+Run `python3 native/test-literal-views.py SOURCE REFERENCE_BINARY` to compare
+the six `config-views/compare-stages` invocations and the synthetic controls.
+Together the two checks cover two of eleven scenarios. The remaining nine
+cover environment and tooling selectors, portable YAML, config edits, four
+secret and redaction scenarios, and two environment assignment cases.
+No guide scripts or library actions are dispatched by these checks.

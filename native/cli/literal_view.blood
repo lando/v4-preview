@@ -1,0 +1,99 @@
+namespace lando
+
+// One whole expression containing one unescaped string. No variable lookup,
+// interpolation, calls or coercion. Preserve the original spelling for views.
+priv fn literal_scalar(text: str) -> Option<str> {
+    if text.len() < 7 || text.len() > 96 || !text.starts_with("{{") || !text.ends_with("}}") { return .None }
+    for c in text.chars() {
+        if c < 32 || c > 126 { return .None }
+    }
+    let quoted = text[2..text.len()-2].trim()
+    if quoted.len() < 3 || quoted.byte(0) != 39 || quoted.byte(quoted.len()-1) != 39 { return .None }
+    let value = quoted[1..quoted.len()-1].clone()
+    for part in value.split(":") { if !view_atom(part) { return .None } }
+    .Some(value)
+}
+
+fn literal_layer(content: str) -> bool {
+    content.len() <= 16384 && !content.contains("&") && !content.contains("*") &&
+        !content.contains("!") && !content.contains("<<")
+}
+
+// Independently check every sibling, including the base layer. Only the
+// selected scalar can be an expression. No settings or generated services.
+priv fn literal_model(doc: config.Document, root: u64, selector: str, source: str) -> bool {
+    let name = lint_field(doc, root, "name")
+    if !lint_app_name(name) || !view_atom(name) { return false }
+    let matched = selector == "name"
+    for key in doc.nodes[root].keys {
+        if key == "name" { continue }
+        let .Some(id) = doc.get(root, key) else { return false }
+        let node = doc.nodes[id]
+        if key == "recipe" {
+            if source == "resolved" || selector != "recipe.id" || node.keys != ["id"] ||
+                !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
+            matched = true
+        } else if key == "primary" {
+            let .Some(group) = doc.get(root, "services") else { return false }
+            if node.kind != .String || !doc.nodes[group].keys.contains(node.text) { return false }
+            if selector == "primary" { matched = true }
+        } else if key == "services" {
+            if node.kind != .Object || node.keys.is_empty() || node.keys.len() > 16 { return false }
+            for i in 0..node.keys.len() {
+                let service = node.keys[i]
+                if !static_slug(service) || !view_atom(service) || !std.text.is_ascii_alpha(service.byte(0)) ||
+                    service.starts_with("lando") || service == "constructor" { return false }
+                let child = node.children[i]
+                if doc.nodes[child].keys == ["type"] {
+                    let kind = lint_field(doc, child, "type")
+                    if kind != "node:22" && kind != "postgres" { return false }
+                    if selector == "services.$service.type" { matched = true }
+                } else if doc.nodes[child].keys == ["image"] {
+                    let image = lint_field(doc, child, "image")
+                    if image != "node:22" && image != "busybox" { return false }
+                } else { return false }
+            }
+        } else { return false }
+    }
+    matched
+}
+
+// A second layer may supply only the primary choice. This keeps the
+// declaration graph identical and prevents an override hiding private data.
+fn literal_stage(mut doc: config.Document, lower: Option<u64>, item: u64, selector: str, source: str) -> Option<u64> {
+    if doc.nodes.len() > 128 { return .None }
+    let root = item
+    if lower is .Some(base) {
+        if selector != "primary" || doc.nodes[item].keys != ["primary"] ||
+            doc.get(base, "primary").is_some() { return .None }
+        let .Ok(folded) = try config.merge(mut doc, base, item) else { return .None }
+        root = folded
+    }
+    let .Found(target) = config.select_authored(doc, root, selector) else { return .None }
+    if doc.nodes[target].kind != .String { return .None }
+    let authored = doc.nodes[target].text.clone()
+    let .Some(value) = literal_scalar(authored) else { return .None }
+    doc.nodes[target].text = value.clone()
+    if !literal_model(doc, root, selector, source) { return .None }
+    let .Ok(tree) = try std.json.Value.parse(config.json(doc, root, false)) else { return .None }
+    let .Ok(public) = try ui.redactor([]).value(tree) else { return .None }
+    if public != tree { return .None }
+    if source != "resolved" {
+        doc.nodes[target].text = authored
+        return .Some(root)
+    }
+    let report = config.Diagnostics {}
+    let .Some(decoded) = config.inspect(mut doc, root, mut report) else { return .None }
+    if report.inconclusive || report.truncated || !report.issues.is_empty() { return .None }
+    let .Found(field) = config.select_authored(doc, decoded, selector) else { return .None }
+    if doc.nodes[field].kind != .String || doc.nodes[field].text != value { return .None }
+    .Some(decoded)
+}
+
+test "literal scalar rejects executable and indirect forms" {
+    assert literal_scalar("{{ 'api' }}") == .Some("api")
+    assert literal_scalar("{{'node:22'}}") == .Some("node:22")
+    for sample in ["{{ env.API }}", "{{ 'a' + 'b' }}", "x{{ 'api' }}", "{{ 'token' }}", "{{ 'a' }}{{ 'b' }}"] {
+        assert literal_scalar(sample).is_none()
+    }
+}
