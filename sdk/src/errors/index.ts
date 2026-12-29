@@ -1,4 +1,5 @@
 export * from "./app.ts";
+export * from "./app-checkpoint.ts";
 export * from "./build.ts";
 export * from "./bun-self.ts";
 export * from "./cause-message.ts";

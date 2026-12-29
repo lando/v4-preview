@@ -19,6 +19,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./checkpoints": "./src/checkpoints.ts",
     "./host-file": "./src/host-file.ts",
     "./host-tree-copy-guard": "./src/host-tree-copy-guard.ts",
     "./orphaned-snapshots": "./src/orphaned-snapshots.ts",
@@ -26,6 +27,7 @@
     "./snapshot-captures": "./src/snapshot-captures.ts",
     "./snapshot-paths": "./src/snapshot-paths.ts",
     "./snapshot-removal": "./src/snapshot-removal.ts",
+    "./sqlite-mount": "./src/sqlite-mount.ts",
     "./staged-stream": "./src/staged-stream.ts",
     "./testing": "./src/testing.ts"
   },

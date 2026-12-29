@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
+import { appIdentityKey, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { INTERNAL_PERSISTED_STORES } from "../../../scripts/persisted-stores/internal-stores.ts";
 
@@ -126,6 +126,23 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     appIds: ["demo"],
     groups: [],
   },
+  "app-checkpoint": (() => {
+    const ownerKey = appIdentityKey("owner", "/tmp/app");
+    return {
+      id: "00000000-0000-4000-8000-000000000000",
+      owner: { appRoot: "/tmp/app", ownerKey },
+      dataName: "demo",
+      createdAt: ISO_TIMESTAMP,
+      recoveryReason: "manual",
+      members: [
+        {
+          service: "database",
+          store: "database",
+          handle: { id: "snap-1", ownerKey, store: { app: "demo", store: "database" } },
+        },
+      ],
+    };
+  })(),
   "snapshot-sidecar": {
     owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },
     id: "snap-1",

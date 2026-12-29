@@ -55,6 +55,7 @@ export const buildBuiltInCommandIndex = <T extends IndexedRegistration>(
   return { entries: Object.freeze(entries), byToken };
 };
 
+const loadAppCheckpoint = () => import("./command-specs/app-checkpoint");
 const loadAppConfig = () => import("./command-specs/app-config");
 const loadAppExec = () => import("./command-specs/app-exec");
 const loadAppExtensions = () => import("./command-specs/app-extensions");
@@ -80,6 +81,11 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:agent:skills:update": () => loadAppExtensions().then((m) => m.appAgentSkillsUpdateSpec),
   "app:cache:refresh": () => loadAppLifecycle().then((m) => m.appCacheRefreshSpec),
   "app:check": () => loadAppLifecycle().then((m) => m.checkSpec),
+  "app:checkpoint:create": () => loadAppCheckpoint().then((m) => m.checkpointCreateSpec),
+  "app:checkpoint:list": () => loadAppCheckpoint().then((m) => m.checkpointListSpec),
+  "app:checkpoint:prune": () => loadAppCheckpoint().then((m) => m.checkpointPruneSpec),
+  "app:checkpoint:remove": () => loadAppCheckpoint().then((m) => m.checkpointRemoveSpec),
+  "app:checkpoint:restore": () => loadAppCheckpoint().then((m) => m.checkpointRestoreSpec),
   "app:config": () => loadAppConfig().then((m) => m.appConfigSpec),
   "app:config:describe": () => loadAppConfig().then((m) => m.appConfigDescribeSpec),
   "app:config:edit": () => loadAppConfig().then((m) => m.appConfigEditSpec),

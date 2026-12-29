@@ -5,6 +5,8 @@ export const COMMAND_TOPICS = {
   agent: { description: "Project-local agent skill packs for this app." },
   "agent:skills": { description: "Install, update, or remove Lando agent skill files." },
   "app:cache": { description: "App plan, tooling graph, and command index cache." },
+  "app:checkpoint": { description: "Capture, inspect, and restore checkpoints of app data." },
+  checkpoint: { description: "Capture, inspect, and restore checkpoints of app data." },
   "app:config": { description: "Read/write the current app's Landofile." },
   "app:includes": { description: "Manage the app's includes lockfile." },
   "app:storage": { description: "Inspect, reset, and prune this app's data volumes." },

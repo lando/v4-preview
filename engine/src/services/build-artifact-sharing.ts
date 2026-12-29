@@ -1,3 +1,4 @@
+import { retainedBuildContextDigest } from "@lando/container-runtime/artifact-input";
 import { ServiceName, type ServicePlan, clonedServiceParent } from "@lando/sdk/schema";
 import { buildPrepareJobConsumer } from "../planner/build-prepare.ts";
 import { derivedServiceSource } from "../planner/derived-source.ts";
@@ -33,7 +34,7 @@ export const artifactBuildTargets = (selected: PlannedServices, app: PlannedServ
   return Object.fromEntries(targets);
 };
 
-/** Only the artifact crosses from a build target to a worker, companion, or prepare job. */
+/** Only the artifact and its provenance cross to a worker, companion, or prepare job. */
 export const withSharedArtifacts = (
   selected: PlannedServices,
   app: PlannedServices,
@@ -44,16 +45,11 @@ export const withSharedArtifacts = (
       const own = realized.get(name);
       if (own !== undefined) return [name, own];
       const source = buildPrepareJobConsumer(service) ?? sharedBuildSource(service, app);
-      const artifact = source === undefined ? undefined : realized.get(source)?.artifact;
-      if (artifact?.kind !== "ref") return [name, service];
-      return [
-        name,
-        serviceWithArtifact(service, {
-          providerId: service.provider,
-          ref: artifact.ref,
-          ...(artifact.digest === undefined ? {} : { digest: artifact.digest }),
-          ...(artifact.origin === undefined ? {} : { origin: artifact.origin }),
-        }),
-      ];
+      const built = source === undefined ? undefined : realized.get(source);
+      if (built?.artifact?.kind !== "ref") return [name, service];
+      const artifact = { ...built.artifact, providerId: service.provider };
+      const contextDigest =
+        service.artifact?.kind === "build" ? retainedBuildContextDigest(built) : undefined;
+      return [name, serviceWithArtifact(service, artifact, contextDigest)];
     }),
   );

@@ -27,6 +27,11 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:agent:skills:update": "never",
   "app:cache:refresh": "never",
   "app:check": "never",
+  "app:checkpoint:create": "never",
+  "app:checkpoint:list": "never",
+  "app:checkpoint:prune": "never",
+  "app:checkpoint:remove": "never",
+  "app:checkpoint:restore": "never",
   // Writes only this Landofile, whose host code has its own approval. `edit` runs the editor it is given.
   "app:config": { except: ["view", "get", "set", "unset", "validate", "describe"] },
   "app:config:describe": "never",

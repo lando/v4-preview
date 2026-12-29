@@ -1,3 +1,4 @@
+import { forSnapshotRetention } from "@lando/data-mover/snapshot-removal";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
@@ -105,15 +106,20 @@ type PreparedClientRuntime = {
 export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
   rawDeps: SqlCommandDeps,
   rawInput: DbCommandInput,
+  participant?: {
+    readonly target: import("./target.ts").SqlTarget;
+    readonly onCapture?: (handle: import("@lando/sdk/schema").SnapshotHandle) => void;
+  },
 ) {
   yield* validateExportCompression(rawInput);
   if (rawDeps.planSource !== "desired") {
     yield* requireAppliedSqliteTargets(rawDeps, rawInput.service);
   }
   const grantedStdio = yield* resolveDumpStdio(rawInput);
-  const resolved = resolveSqlTarget(rawDeps.plan, rawInput.service);
-  if (resolved._tag === "Failure") return yield* Effect.fail(resolved.failure);
-  const target = resolved.success;
+  const resolved = participant === undefined ? resolveSqlTarget(rawDeps.plan, rawInput.service) : undefined;
+  if (resolved?._tag === "Failure") return yield* Effect.fail(resolved.failure);
+  const target = participant?.target ?? resolved?.success;
+  if (target === undefined) return yield* Effect.die("SQL target did not resolve.");
   if (target.kind === "file") {
     if (rawDeps.planSource === "desired") {
       return yield* Effect.fail(
@@ -357,7 +363,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
     });
     const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
-    const snapshots = yield* rawDeps.listSnapshots(pruneFilter);
+    const snapshots = yield* rawDeps.listSnapshots(pruneFilter).pipe(forSnapshotRetention);
     const recovery = input.recovery === true;
     // Explicit recovery pruning includes upgrade restore points.
     pruneCandidates = [...snapshots]
@@ -465,6 +471,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       family: target.family,
       observeVersion,
       prepareResume,
+      ...(participant?.onCapture === undefined ? {} : { onCapture: participant.onCapture }),
       ...(input.label === undefined ? {} : { label: input.label }),
       ...(input.compression === undefined ? {} : { format: snapshotArchiveFormat[input.compression] }),
       publish: rawDeps.publish,

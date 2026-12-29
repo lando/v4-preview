@@ -36,6 +36,7 @@ import { processRunnerFor } from "../_support/process-runner.ts";
 import { atApp, storageTestApp, withUnusedDbVolumes } from "../_support/storage-reset-cli.ts";
 import { currentTestPlan } from "../_support/value-contracts.ts";
 import { makeMigrationFixture, managedLandofile } from "./fixtures/recipe-migrations.ts";
+import { checkpointId, checkpointLabel, prepareRecoveryRefusals } from "./fixtures/recovery-refusals.ts";
 import { makePoweroffFixture } from "./poweroff-support.ts";
 
 type Runnable = Effect.Effect<unknown, unknown>;
@@ -49,6 +50,7 @@ interface Prepared {
 const scope = Effect.runSync(Scope.make());
 let app: Effect.Success<typeof storageTestApp>;
 let directory: string;
+let recovery: Awaited<ReturnType<typeof prepareRecoveryRefusals>>;
 
 beforeAll(async () => {
   directory = await realpath(await mkdtemp(join(tmpdir(), "lando-unattended-")));
@@ -56,6 +58,7 @@ beforeAll(async () => {
   await Effect.runPromise(Effect.scoped(withUnusedDbVolumes(app)) as Runnable);
   await Effect.runPromise(Effect.scoped(atApp(app, globalStart())) as Runnable);
   await leaveMissingApp();
+  recovery = await prepareRecoveryRefusals(app);
 }, 60_000);
 afterAll(async () => {
   await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -89,6 +92,11 @@ const inApp = (id: string): Prepared => ({
       ) as Runnable,
     ),
 });
+
+const checkpoint = (id: string): Prepared => {
+  const prepared = inApp(id);
+  return { ...prepared, state: async () => [await recovery.checkpointState(), await prepared.state()] };
+};
 
 const poweroff = async (): Promise<Prepared> => {
   const fixture = await makePoweroffFixture({
@@ -231,6 +239,25 @@ const commands: Readonly<
     }
   >
 > = {
+  "app:checkpoint:prune": {
+    argv: ["--keep-latest", "0"],
+    steps: [/\b1 manual checkpoint\b.*\bunshared snapshots\b/u, checkpointId],
+    prepare: () => checkpoint("app:checkpoint:prune"),
+  },
+  "app:checkpoint:remove": {
+    argv: [checkpointLabel],
+    steps: [/^Remove checkpoint [\da-f-]+ and its unshared snapshots\?$/u],
+    prepare: () => checkpoint("app:checkpoint:remove"),
+  },
+  "app:checkpoint:restore": {
+    argv: [checkpointLabel, "--no-snapshot"],
+    steps: [
+      /--no-snapshot/u,
+      /[\da-f-]{36}.*confirmation-fixture/u,
+      /lando-storage-fixture--files--\S+.*\bfiles\b/u,
+    ],
+    prepare: () => checkpoint("app:checkpoint:restore"),
+  },
   "app:config:migrate": { steps: [/^Apply [\w-]+ at /u], prepare: configMigrate },
   "app:destroy": {
     argv: ["--purge", "--purge-caches"],

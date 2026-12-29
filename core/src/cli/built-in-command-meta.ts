@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { APP_RECOVERY_COMMAND_META } from "./app-recovery-command-meta";
 import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
 import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
@@ -333,6 +334,7 @@ const RESTORE_POINT_FLAG = Flags.string({
 });
 
 const RAW_BUILT_IN_COMMAND_META = [
+  ...APP_RECOVERY_COMMAND_META,
   {
     id: "app:agent:skills:install",
     namespace: "app",

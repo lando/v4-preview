@@ -73,10 +73,10 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `app:cache:refresh` | none | `app` | Rebuild app plan, tooling graph, and `<userCacheRoot>/apps/<app-id>-<root-hash>/commands.bin` without starting services; JSON `result.services` reports each planned artifact identity; dispatch and help rebuild the caches automatically (§8.7) |
 | `app:check` | `check` | `app` | Run the app's checks without restarting (§8.2.7); repeatable `--only <id>`, `--format json`; MCP default-allowed (stated exception in §10.14; host-targeting `command` checks require §7.9 approval) |
 | `app:checkpoint:create` | `checkpoint:create` | `app` | Capture a coordinated multi-store app checkpoint over `DataMover` and store participants (§10.11.3, §24.7); `--label`, `--note`, repeatable `--service`/`--store`, `--format json`; MCP default-allowed (stated exception in §10.14) |
-| `app:checkpoint:list` | `checkpoint:list` | `app` | List app checkpoints with member stores and informational git metadata (§10.11.3, §24.7); `--format json`; MCP default-allowed |
-| `app:checkpoint:prune` | `checkpoint:prune` | `app` | Prune old app checkpoints and unreferenced member snapshots (§10.11.3); `--keep-latest`, `--yes`, `--format json` |
+| `app:checkpoint:list` | `checkpoint:list` | `app` | List app checkpoints with notes, selection, member stores, recorded archive size, informational Git metadata and offline restore warnings (§10.11.3, §24.7); `--format json`; MCP default-allowed |
+| `app:checkpoint:prune` | `checkpoint:prune` | `app` | Prune manual checkpoints or, with `--recovery`, pre-restore checkpoints and their unreferenced member snapshots (§10.11.3); required `--keep-latest`, `--yes`, `--format json` |
 | `app:checkpoint:remove` | `checkpoint:remove` | `app` | Remove one app checkpoint and its unreferenced member snapshots (§10.11.3); `<id\|label>`, `--yes`, `--format json` |
-| `app:checkpoint:restore` | `checkpoint:restore` | `app` | Stop affected services, restore an app checkpoint across its member stores without mutating Git, and restart stopped services (§10.11.3, §24.7); `<id\|label>`, repeatable `--service`, `--no-snapshot`, `--yes`, `--format json` |
+| `app:checkpoint:restore` | `checkpoint:restore` | `app` | Stop affected services, restore selected stores without mutating Git, restart stopped services and report the undo command if backed up (§10.11.3, §24.7); `<id\|label>`, repeatable `--service`, `--no-snapshot`, `--yes`, `--format json` |
 | `app:config` | none | `plugins` | Read or write the current Landofile (§8.2.1) |
 | `app:config:explain` | none | `plugins` | Report recipe provenance; `--format json` |
 | `app:config:migrate` | none | `plugins` | Commit recipe migrations; `--yes`, `--dry-run`, `--format json` |

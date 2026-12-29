@@ -8,6 +8,7 @@ type MapSlot =
   | "runtimeProviders"
   | "commands"
   | "configTranslators"
+  | "snapshotParticipants"
   | "renderers"
   | "fileSyncEngines"
   | "templateEngines"
@@ -30,6 +31,7 @@ export interface PluginCapabilityIndex {
   readonly runtimeProviders: SlotMap<"runtimeProviders">;
   readonly commands: SlotMap<"commands">;
   readonly configTranslators: SlotMap<"configTranslators">;
+  readonly snapshotParticipants: SlotMap<"snapshotParticipants">;
   readonly renderers: SlotMap<"renderers">;
   readonly fileSyncEngines: SlotMap<"fileSyncEngines">;
   readonly templateEngines: SlotMap<"templateEngines">;
@@ -85,7 +87,7 @@ const sameIds = (declared: ReadonlyArray<string>, provided: ReadonlyArray<string
 };
 
 const validateDescriptorIds = (
-  module: LandoPluginModule,
+  module: Pick<LandoPluginModule, "name">,
   kind: string,
   declared: ReadonlyArray<string>,
   provided: ReadonlyArray<string>,
@@ -101,8 +103,34 @@ const validateDescriptorIds = (
         remediation: `Align ${module.name}'s manifest ${kind} ids with its descriptor ${kind} ids.`,
       });
 
+export const snapshotParticipantLoaders = (
+  manifest: PluginManifest,
+  loaders: unknown,
+): Result.Result<ReadonlyMap<string, () => Promise<unknown>> | undefined, PluginDescriptorMismatchError> => {
+  const declared = idsOf(manifest.contributes?.snapshotParticipants);
+  const provided = loaders instanceof Map ? keysOf(loaders) : [];
+  const mismatch = validateDescriptorIds(manifest, "snapshotParticipants", declared, provided);
+  if (mismatch !== undefined) return Result.fail(mismatch);
+  if (
+    loaders === undefined ||
+    (loaders instanceof Map && declared.every((id) => typeof loaders.get(id) === "function"))
+  )
+    return Result.succeed(loaders);
+  return Result.fail(
+    new PluginDescriptorMismatchError({
+      pluginName: manifest.name,
+      kind: "snapshotParticipants",
+      declared,
+      provided,
+      message: `Plugin ${manifest.name} has an invalid snapshot participant registration.`,
+      remediation: "Export a snapshotParticipants map with a lazy loader for every declared id.",
+    }),
+  );
+};
+
 const descriptorMismatch = (module: LandoPluginModule): PluginDescriptorMismatchError | undefined => {
   const contributes = module.manifest.contributes;
+  const participants = snapshotParticipantLoaders(module.manifest, module.snapshotParticipants);
   return [
     validateDescriptorIds(
       module,
@@ -117,6 +145,7 @@ const descriptorMismatch = (module: LandoPluginModule): PluginDescriptorMismatch
       idsOf(contributes?.configTranslators),
       keysOf(module.configTranslators),
     ),
+    Result.isFailure(participants) ? participants.failure : undefined,
     validateDescriptorIds(module, "renderers", idsOf(contributes?.renderers), keysOf(module.renderers)),
     validateDescriptorIds(
       module,
@@ -238,6 +267,7 @@ const computePluginCapabilityIndex = (
   const runtimeProviders = mutableMapFor<"runtimeProviders">();
   const commands = mutableMapFor<"commands">();
   const configTranslators = mutableMapFor<"configTranslators">();
+  const snapshotParticipants = mutableMapFor<"snapshotParticipants">();
   const configTranslatorOwners = new Map<string, string>();
   const renderers = mutableMapFor<"renderers">();
   const fileSyncEngines = mutableMapFor<"fileSyncEngines">();
@@ -270,6 +300,7 @@ const computePluginCapabilityIndex = (
     const additions = [
       add(runtimeProviders, module.runtimeProviders ?? [], "providers"),
       add(commands, module.commands ?? [], "commands"),
+      add(snapshotParticipants, module.snapshotParticipants ?? [], "snapshotParticipants"),
       add(renderers, module.renderers ?? [], "renderers"),
       add(fileSyncEngines, module.fileSyncEngines ?? [], "fileSyncEngines"),
       add(templateEngines, module.templateEngines ?? [], "templateEngines"),
@@ -304,6 +335,7 @@ const computePluginCapabilityIndex = (
     runtimeProviders,
     commands,
     configTranslators,
+    snapshotParticipants,
     renderers,
     fileSyncEngines,
     templateEngines,

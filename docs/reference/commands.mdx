@@ -110,6 +110,85 @@ Flags:
 | --- | --- |
 | `--only` | Run only the check with this id (repeatable). |
 
+## `lando app:checkpoint:create`
+
+Capture a coordinated checkpoint of the app's stateful stores.
+
+Aliases: `lando checkpoint:create`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--label` | A short label for this checkpoint. |
+| `--note` | An optional note about this checkpoint. |
+| `--service, -s` | Select a service (repeatable). |
+| `--store` | Select a stateful store (repeatable). |
+
+## `lando app:checkpoint:list`
+
+List saved stores, notes, archive sizes, Git metadata, and offline restore warnings.
+
+Aliases: `lando checkpoint:list`
+
+## `lando app:checkpoint:prune`
+
+Prune manual checkpoints or, with --recovery, automatic pre-restore checkpoints.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Aliases: `lando checkpoint:prune`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--keep-latest` | Number of newest checkpoints to keep. Zero removes all of the selected kind. |
+| `--recovery` | Prune pre-restore checkpoints instead of manual checkpoints. |
+| `--yes, -y` | Skip confirmation of the selected checkpoints. |
+
+## `lando app:checkpoint:remove`
+
+Remove one checkpoint and its unreferenced member snapshots.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando checkpoint:remove`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `reference` | Checkpoint id or unique label. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--yes, -y` | Skip confirmation of the selected checkpoint. |
+
+## `lando app:checkpoint:restore`
+
+Restore app stores from a checkpoint without changing the Git checkout.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando checkpoint:restore`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `reference` | Checkpoint id or unique label. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-snapshot` | Overwrite the selected stores without a recovery checkpoint. |
+| `--service, -s` | Select a service (repeatable). |
+| `--yes, -y` | Skip confirmation of the restore. |
+
 ## `lando app:config`
 
 Read or write the current app's Landofile.

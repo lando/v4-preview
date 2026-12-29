@@ -9,14 +9,14 @@ import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
-import { ownedSnapshots, snapshotLeftoverRoots, snapshotRemoval } from "./destroy-snapshots.ts";
+import { type SnapshotPurge, makeSnapshotPurgeSelection } from "./destroy-snapshots.ts";
 import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
 import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import type { RetirementReceipt } from "./superseded-realizations.ts";
 
 /** Verified teardown evidence, after preparing any idle owners for live preflight. */
-export type TeardownPlan = {
+export type TeardownPlan = SnapshotPurge & {
   readonly evidence: PreDestroyEvent["evidence"] | undefined;
   readonly root: AbsolutePath;
   /** Every spelling of the app folder this teardown was asked for, `root` included. */
@@ -37,9 +37,7 @@ export type TeardownPlan = {
   readonly workers: ReadonlyArray<WorkerRootRecord>;
   /** The root's workers that serve a provider this scoped teardown leaves alone. */
   readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
-  readonly snapshots: ReadonlyArray<ReturnType<typeof snapshotRemoval>>;
-  /** Roots whose uncataloged snapshot archives a purge deletes too. */
-  readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
+  readonly refreshSnapshotPurge?: ReturnType<typeof makeSnapshotPurgeSelection>;
   readonly followUpOrphans: boolean;
   readonly options: DestroyAppOptions;
   readonly retire?: Effect.Effect<RetirementReceipt | undefined, DestroyAppError>;
@@ -94,9 +92,15 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
       return unreachable;
     }
   }
-  const snapshotPurgeRoots = options.purgeSnapshots === true ? (request.snapshotRoots ?? [root]) : [];
-  const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
-  const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
+  const selectPurge =
+    options.purgeSnapshots === true
+      ? makeSnapshotPurgeSelection({
+          roots: request.snapshotRoots ?? [root],
+          preparedOwners: request.preparedOwners,
+        })
+      : undefined;
+  const { infos, snapshots, leftoverRoots } =
+    selectPurge === undefined ? { infos: [], snapshots: [], leftoverRoots: [] } : yield* selectPurge;
   const scopedProvider = yield* TeardownProvider;
   // With nothing else recorded, a worker here is one an earlier teardown could not stop. A scoped
   // teardown always looks, because the root's workers may serve the app on another provider.
@@ -115,7 +119,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     ...inventory.flatMap((hint) =>
       hint.appIds.map((id): AppRef => ({ kind: "user", id, root: hint.appRoot })),
     ),
-    ...snapshots.map((info): AppRef => ({ kind: "user", id: info.store.app, root: info.owner.appRoot })),
+    ...infos.map((info): AppRef => ({ kind: "user", id: info.store.app, root: info.owner.appRoot })),
   ];
   const recorded = uniqueDestroyRefs([...engineRefs, ...workerRefs]);
   const desiredResult =
@@ -238,8 +242,11 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
         : recordedWorkers.filter(
             (worker) => worker.providerId !== undefined && worker.providerId !== scopedProvider,
           ),
-    snapshots: snapshots.map((info) => snapshotRemoval(info, request.preparedOwners)),
+    snapshots,
     leftoverRoots,
+    ...(selectPurge !== undefined && authored?.outcome.status === "ran"
+      ? { refreshSnapshotPurge: selectPurge }
+      : {}),
     followUpOrphans: request.missingRoot === true && applied !== undefined,
     options,
     ...(missingStart === undefined ? {} : { missingStart }),

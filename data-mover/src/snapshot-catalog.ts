@@ -4,6 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type AppCheckpointInfo,
   SNAPSHOT_INFO_VERSION,
   type SnapshotFilter,
   type SnapshotHandle,
@@ -12,7 +13,9 @@ import {
   snapshotHandle,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, StateStoreShape } from "@lando/sdk/services";
-import { type Context, DateTime, Effect, Schema } from "effect";
+import { Context, DateTime, Effect, Schema } from "effect";
+import { liveCheckpointRefs } from "./checkpoint-store.ts";
+import { withRetentionRead } from "./snapshot-lock.ts";
 import {
   type SnapshotAddress,
   containedSnapshotPath,
@@ -43,7 +46,7 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
       onCorrupt: "fail",
       // Migrator receives only older envelopes; the store refuses newer before this runs.
       onVersionMismatch: (raw, version) => {
-        if (version === 1 || version === 2 || version === 3 || version === 4)
+        if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5)
           return Schema.decodeUnknownSync(SnapshotInfo)(raw);
         throw new StateStoreError({
           reason: "version",
@@ -55,6 +58,17 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
       },
     })
     .pipe(mapFailures((cause) => stateFailure("open", cause)));
+});
+
+const committedSnapshotInfo = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  info: SnapshotInfo,
+  manifests: Map<string, AppCheckpointInfo | null>,
+) {
+  if (info.checkpointRefs === undefined) return info;
+  const live = yield* liveCheckpointRefs(persistence, info, manifests);
+  const { checkpointRefs: _, ...snapshot } = info;
+  return live.length === 0 ? snapshot : { ...snapshot, checkpointRefs: live };
 });
 
 export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
@@ -118,6 +132,13 @@ const snapshotMatches = (info: SnapshotInfo, filter: SnapshotFilter): boolean =>
   (filter.createdBefore === undefined ||
     DateTime.toEpochMillis(info.createdAt) < DateTime.toEpochMillis(filter.createdBefore));
 
+const retention = Context.Reference<boolean>("@lando/data-mover/SnapshotRetention", {
+  defaultValue: () => false,
+});
+
+/** Select retention slots from settled publications without changing ordinary catalog reads. */
+export const forSnapshotRetention = Effect.provideService(retention, true);
+
 export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(function* (
   persistence: SnapshotPersistence,
   filter: SnapshotFilter,
@@ -134,7 +155,8 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
           .map((entry) => entry.name)
       : [filter.ownerKey];
   const infos: SnapshotInfo[] = [];
-  for (const ownerKey of owners) {
+  const manifests = new Map<string, AppCheckpointInfo | null>();
+  const readOwner = Effect.fnUntraced(function* (ownerKey: string) {
     const ownerDir = yield* containedSnapshotPath(persistence.paths, [ownerKey]);
     for (const store of yield* readSnapshotDirectory(ownerDir)) {
       if (!store.isDirectory() && !store.isSymbolicLink()) continue;
@@ -155,9 +177,15 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
         ) {
           return yield* Effect.fail(stateFailure("read-sidecar", bucket.path));
         }
-        if (snapshotMatches(info, filter)) infos.push(info);
+        if (snapshotMatches(info, filter))
+          infos.push(yield* committedSnapshotInfo(persistence, info, manifests));
       }
     }
+  });
+  const pruning = yield* retention;
+  for (const ownerKey of owners) {
+    const read = readOwner(ownerKey);
+    yield* pruning ? read.pipe(withRetentionRead(persistence.stateStore, ownerKey)) : read;
   }
   // Directory order varies by filesystem; listings are oldest first, then by id.
   return infos.toSorted(

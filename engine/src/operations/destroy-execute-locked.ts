@@ -38,7 +38,7 @@ import {
   destroyWorkerOwners,
   withdrawDestroyRoutes,
 } from "./destroy-provider.ts";
-import { purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
+import { removeTeardownSnapshots } from "./destroy-snapshots.ts";
 import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
@@ -194,7 +194,12 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     (owner) => owner.id === target?.app.id && owner.root === target.app.root,
   );
   const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
-  const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
+  // Steps can create or retire checkpoints under this same app lock, even from an empty catalog.
+  const purge =
+    teardownEvents === undefined || plan.refreshSnapshotPurge === undefined
+      ? plan
+      : yield* plan.refreshSnapshotPurge;
+  const purgesSnapshots = purge.snapshots.length > 0 || purge.leftoverRoots.length > 0;
   // A failure is raised once the app's post-stop steps have run.
   let buildOutput: Exit.Exit<
     Effect.Success<typeof removeBuildOutput>,
@@ -219,16 +224,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       if (fileSync !== undefined && !targetRetired) {
         yield* fileSync.quiesceRetained.pipe(Effect.tapError(() => tree.failTask("file-sync")));
       }
-      let snapshotsRemoved = 0;
-      let leftoversRemoved = false;
-      if (purgesSnapshots) {
-        yield* tree.startTask("snapshots");
-        yield* Effect.gen(function* () {
-          snapshotsRemoved = yield* removeSnapshots(plan.snapshots);
-          leftoversRemoved = yield* purgeSnapshotLeftovers(plan.leftoverRoots);
-        }).pipe(Effect.tapError(() => tree.failTask("snapshots")));
-        yield* tree.completeTask("snapshots");
-      }
+      const { snapshotsRemoved, leftoversRemoved } = purgesSnapshots
+        ? yield* removeTeardownSnapshots(purge, tree)
+        : { snapshotsRemoved: 0, leftoversRemoved: false };
       const quiesced =
         fileSync === undefined || targetRetired
           ? undefined

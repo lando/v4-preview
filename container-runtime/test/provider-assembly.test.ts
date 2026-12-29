@@ -169,6 +169,7 @@ const paths = PathsService.of({
   providerPidPath: "",
   globalAppRoot: "",
   snapshotsDir: "",
+  checkpointsDir: "",
   ownerSnapshotsDir: () => "",
   managedFileLedger: () => "",
   toolDownloadsDir: () => "",
