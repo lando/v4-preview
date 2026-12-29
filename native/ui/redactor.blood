@@ -129,3 +129,26 @@ test "literal masking must not erase pattern context" {
     assert redactor(["\""]).text("password=\"hidden suffix\"") == "[redacted]"
     assert redactor([]).text("paſſword=exampleA1") == "paſſword=[redacted]"
 }
+
+// Only a proper suffix as long as token length minus one can be an
+// unfinished match. Reuse the prefix table for overlapping matches.
+fn channel_text(r: Redactor, input: str) -> str fails { StreamError } {
+    let covered = 0u64
+    let unfinished = 0u64
+    for item in r.literals {
+        if input.ends_with(item.value) {
+            covered = std.num.max(covered, item.value.len())
+            continue
+        }
+        let start = input.len() - std.num.min(input.len(), item.value.len() - 1)
+        let j = 0u64
+        for i in start..input.len() {
+            while j > 0 && item.value.byte(j) != input.byte(i) { j = item.prefix[j - 1] }
+            if item.value.byte(j) == input.byte(i) { j += 1 }
+        }
+        unfinished = std.num.max(unfinished, j)
+    }
+    // A complete match ending here masks any shorter suffix too.
+    if unfinished > covered { fail .Incomplete }
+    r.text(input)
+}

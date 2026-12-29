@@ -27,10 +27,10 @@ priv fn synthetic() -> Vec<ui.Write> fails { ui.RedactionError, ui.StreamError, 
     lines.push(ui.line(.Stdout, ui.json_envelope(r.success("info", private_result)?)))
     let body = "before faux-A after\npassword=\"hidden words\"; done"
     for i in 0..=body.len() {
-        let stream = ui.stream()
-        stream.append(body[0..i])?
-        stream.append(body[i..body.len()])?
-        let chunk = ui.Chunk { channel: .Stdout, text: stream.finish(r)?, service: .Some("web") }
+        let stream = ui.stream(.Some(body.len()), .Some(r.clone()))?
+        stream.append(body[0..i])
+        stream.append(body[i..body.len()])
+        let chunk = ui.Chunk { channel: .Stdout, text: stream.finish()?, service: .Some("web") }
         lines.push(ui.line(.Stdout, ui.chunk_frame(chunk)))
     }
     lines

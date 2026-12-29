@@ -7,9 +7,27 @@ import tempfile
 
 HEADER = """namespace caller
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    let terminal = ui.committer()
 """
+COMMITTER = HEADER + "    let terminal = ui.committer()\n"
+STREAM = HEADER + """
+    let s = try { ui.stream(.Some(15), .Some(ui.redactor(["synthetic-value"])))? }
+            catch { _ => return 90 }
+    s.append("synthe")
+"""
+STREAM_NEGATIVE = [
+    ("not_copyable", "let copy = s.clone()\n    copy.discard()\n    s.discard()"),
+    ("linear_not_consumed", "s.append(\"more\")"),
+    ("privacy_violation", "let ui.Stream { pending, expected, registry, overflow } = s"),
+    ("use_after_move", "let _ = try s.finish()\n    s.discard()"),
+    ("use_after_move", 's.discard()\n    s.append("more")'),
+    ("live_view", "let other = s\n    s.discard()\n    other.discard()"),
+]
+
 POSITIVE = """
+    s.append("tic-value")
+    let .Ok(result) = try s.finish() else { return 91 }
+    if result != "[redacted]" { return 92 }
+    let terminal = ui.committer()
     let silent = ui.committer()
     let _ = silent.attempt([], 0)
     let zero = silent.commit([ui.line(.Stdout, "unexpected")], 97)
@@ -64,13 +82,15 @@ with tempfile.TemporaryDirectory() as tmp:
         'Package { name: "caller", entry: "caller.main", caps: [.Stdio, .Env], '
         'deps: [Dep { name: "ui", caps: [.Stdio, .Env] }] }')
     source = caller / "main.blood"
-    source.write_text(HEADER + POSITIVE + "}\n")
+    source.write_text(STREAM + POSITIVE + "}\n")
     subprocess.run(["blood", "build", "caller.main", "--release", "--offline", "-o", "positive"],
                    cwd=root, check=True)
     exercise(root / "positive")
-    for reason, body in NEGATIVE.items():
-        source.write_text(HEADER + "    " + body + "\n}\n")
+    rejected = [(COMMITTER, reason, body) for reason, body in NEGATIVE.items()]
+    rejected.extend((STREAM, reason, body + "\n    0") for reason, body in STREAM_NEGATIVE)
+    for header, reason, body in rejected:
+        source.write_text(header + "    " + body + "\n}\n")
         check = subprocess.run(["blood", "check", "--offline"], cwd=root, capture_output=True, text=True)
         if not check.returncode or f"rejected {reason}:" not in check.stderr + check.stdout:
             raise SystemExit(f"Expected {reason}: {check.stdout}{check.stderr}")
-    print("Committer passed 5 delivery and 4 ownership rejection cases")
+    print(f"Passed split redaction, 5 delivery and {len(rejected)} ownership rejection cases")

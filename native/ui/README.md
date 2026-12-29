@@ -99,11 +99,22 @@ its contents for later matches.
   secret fields. Secret arrays retain their shape, booleans, nulls and
   empty strings. Other envelope and frame metadata remains the caller's
   responsibility. Adding raw fields afterward defeats this boundary.
-- Use one `let s = ui.stream()` per complete decoded channel. Call
-  `s.append(chunk)?` for each fragment and `s.finish(r)?` once before
-  constructing a chunk frame. Overflow discards the whole channel. Never
-  restart on overflow or split an ongoing stream into separate windows.
-  This buffers up to 65,536 bytes. It does not provide live output,
+- For each complete decoded UTF-8 channel, bind its independently known byte
+  count and authoritative registry before accepting fragments. The linear
+  stream replaces the old zero-argument constructor and late-bound registry.
+  Use `let s = ui.stream(.Some(bytes), .Some(r.clone()))?`, then
+  `s.append(chunk)` for each fragment. Call `s.finish()?` once before
+  constructing a chunk frame, or `s.discard()` on cancellation or uncertainty.
+  Both consume the owner. An oversized append discards all buffered text and
+  latches overflow until finish. Never restart or divide a channel into windows.
+- Missing length, missing or rejected registry, lengths above 65,536 bytes,
+  wrong byte counts and uncovered trailing prefixes of registered tokens
+  withhold output. A complete registered match covering the suffix is safe
+  to mask. Short prefixes can conservatively refuse benign messages.
+  `.Some(ui.redactor([]))` explicitly asserts no known literals. Never use
+  it for unknown tokens. The host must validate the registry and source.
+  Ownership cannot detect omitted tokens, forged byte counts, independent
+  channels created from copies of input, or prove actual EOF. No live output,
   byte decoding, cross-channel matching or original chunk timing.
 - Reject output on any redaction error. Emit only a fixed safe diagnostic.
   Text falls back to `[redacted]` for excessive input or registry size.

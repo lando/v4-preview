@@ -3,70 +3,126 @@ namespace ui
 pub const STREAM_LIMIT: u64 = 65536
 
 @derive(Copy, Eq, Show)
-pub enum StreamError { Overflow, Finished }
+pub enum StreamError { Overflow, Unknown, Incomplete }
 
-// One logical channel of already decoded UTF-8. Hold all bytes until finish:
-// a later chunk may complete a secret that began in any earlier one.
-pub struct Stream {
+// One bounded, decoded channel. Bind the authoritative byte count and
+// registry before accepting any data. Nothing is emitted by append.
+pub linear struct Stream {
     priv pending: str,
-    priv closed: Option<StreamError>,
+    priv expected: u64,
+    priv registry: Redactor,
+    priv overflow: bool,
 }
 
-pub fn stream() -> Stream { Stream { pending: "", closed: .None } }
+pub fn stream(bytes: Option<u64>, tokens: Option<Redactor>) -> Stream fails { StreamError } {
+    let .Some(expected) = bytes else { fail .Unknown }
+    let .Some(registry) = tokens else { fail .Unknown }
+    if registry.rejected { fail .Unknown }
+    if expected > STREAM_LIMIT { fail .Overflow }
+    Stream { pending: "", expected, registry: registry.clone(), overflow: false }
+}
 
-pub fn Stream.append(mut s: Stream, chunk: str) fails { StreamError } {
-    if s.closed is .Some(reason) { fail reason }
-    if chunk.len() > STREAM_LIMIT - s.pending.len() {
+// Latch failure until finish so no error path can accidentally publish a
+// partial channel or require abandoning an outstanding linear obligation.
+pub fn Stream.append(mut s: Stream, chunk: str) {
+    if s.overflow { return }
+    if chunk.len() > s.expected - s.pending.len() {
         s.pending = ""
-        s.closed = .Some(.Overflow)
-        fail .Overflow
+        s.overflow = true
+        return
     }
     s.pending.push(chunk)
 }
 
-pub fn Stream.finish(mut s: Stream, r: Redactor) -> str fails { StreamError } {
-    if s.closed is .Some(reason) { fail reason }
-    s.closed = .Some(.Finished)
-    let output = r.text(s.pending)
-    s.pending = ""
-    output
+pub fn Stream.finish(move s: Stream) -> str fails { StreamError } {
+    let Stream { pending, expected, registry, overflow } = s
+    if overflow { fail .Overflow }
+    if pending.len() != expected { fail .Incomplete }
+    channel_text(registry, pending)?
 }
 
-test "redact a split token only after the last chunk" {
+pub fn Stream.discard(move s: Stream) {
+    let Stream { pending: _, expected: _, registry: _, overflow: _ } = s
+}
+
+test "split token and an independent discarded channel" {
     let r = redactor(["synthetic-value"])
-    let s = stream()
-    s.append("first\nsynthe")?
-    s.append("")?
-    s.append("tic-va")?
-    s.append("lue\nlast")?
-    assert s.finish(r)? == "first\n[redacted]\nlast"
-    assert (try s.finish(r)) is .Err(.Finished)
-    assert (try s.append("more")) is .Err(.Finished)
+    let s = stream(.Some("first\nsynthetic-value\nlast".len()), .Some(r.clone()))?
+    s.append("first\nsynthe")
+    s.append("")
+    s.append("tic-va")
+    s.append("lue\nlast")
+    assert s.finish()? == "first\n[redacted]\nlast"
+    let other = stream(.Some(32), .Some(r.clone()))?
+    other.append("synthe")
+    other.discard()
 }
 
 test "exactly 64 KiB can finish, including multibyte text" {
-    let s = stream()
+    let s = stream(.Some(STREAM_LIMIT), .Some(redactor([])))?
     let prefix = std.text.repeat("a", 65534)
-    s.append(prefix)?
-    s.append("é")?
-    assert s.finish(redactor([]))? == "${prefix}é"
+    s.append(prefix)
+    s.append("é")
+    assert s.finish()? == "${prefix}é"
 }
 
-test "crossing the byte cap discards even earlier complete lines and never reopens" {
-    let s = stream()
-    s.append(std.text.repeat("a", 65534))?
-    s.append("\n")?
-    assert (try s.append("é")) is .Err(.Overflow)
-    assert s.pending.is_empty()
-    assert (try s.append("")) is .Err(.Overflow)
-    assert (try s.finish(redactor([]))) is .Err(.Overflow)
-    assert (try s.finish(redactor([]))) is .Err(.Overflow)
+test "overflow discards the entire channel and never reopens" {
+    let s = stream(.Some(STREAM_LIMIT), .Some(redactor([])))?
+    s.append(std.text.repeat("a", 65534))
+    s.append("\n")
+    s.append("é")
+    s.append("more")
+    assert (try s.finish()) is .Err(.Overflow)
+    let short = stream(.Some(1), .Some(redactor([])))?
+    short.append("too long")
+    short.append("x")
+    assert (try short.finish()) is .Err(.Overflow)
 }
 
-test "independent channels and a single oversized chunk" {
-    let a = stream()
-    let b = stream()
-    assert (try a.append(std.text.repeat("b", 65537))) is .Err(.Overflow)
-    assert (try a.finish(redactor([]))) is .Err(.Overflow)
-    assert b.finish(redactor([]))? == ""
+test "truncated channels and incomplete registered tokens withhold all output" {
+    let r = redactor(["synthetic-value", "é☃", "ababac"])
+    let short = stream(.Some(20), .Some(r.clone()))?
+    short.append("public")
+    assert (try short.finish()) is .Err(.Incomplete)
+    for fragment in ["before synthe", "é", "ok abababa", "s"] {
+        let s = stream(.Some(fragment.len()), .Some(r.clone()))?
+        s.append(fragment)
+        assert (try s.finish()) is .Err(.Incomplete)
+    }
+}
+
+priv fn admission(bytes: Option<u64>, tokens: Option<Redactor>) fails { StreamError } {
+    let s = stream(bytes, tokens)?
+    s.discard()
+}
+
+test "unknown boundaries and missing or rejected registries refuse before buffering" {
+    assert (try admission(.None, .Some(redactor([])))) is .Err(.Unknown)
+    assert (try admission(.Some(1), .None)) is .Err(.Unknown)
+    let huge = redactor([std.text.repeat("x", STREAM_LIMIT + 1)])
+    assert (try admission(.Some(10), .Some(huge))) is .Err(.Unknown)
+    assert (try admission(.Some(STREAM_LIMIT + 1), .Some(redactor([])))) is .Err(.Overflow)
+    let empty = stream(.Some(0), .Some(redactor([])))?
+    assert empty.finish()? == ""
+}
+
+test "a complete final token covers a shared prefix or repeating suffix" {
+    let r = redactor(["ababa", "foo", "foobar", "é☃", "xyz", "abcxyz123"])
+    for token in ["ababa", "foo", "é☃"] {
+        let s = stream(.Some(token.len()), .Some(r.clone()))?
+        s.append(token)
+        assert s.finish()? == "[redacted]"
+    }
+    let s = stream(.Some(6), .Some(r.clone()))?
+    s.append("abcxyz")
+    assert (try s.finish()) is .Err(.Incomplete)
+}
+
+test "every unfinished canary prefix is withheld even at declared EOF" {
+    let token = "synthetic-value"
+    for cut in 1..token.len() {
+        let s = stream(.Some(cut), .Some(redactor([token.clone()])))?
+        s.append(token[0..cut])
+        assert (try s.finish()) is .Err(.Incomplete)
+    }
 }
