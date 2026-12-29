@@ -8,6 +8,14 @@ const SHA256_HEX = "a".repeat(64);
 const UUID = "00000000-0000-0000-0000-000000000000";
 
 const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
+  "workspace-target": {
+    installationId: UUID,
+    budget: { cpus: 2, memoryBytes: 2_147_483_648 },
+    offers: [],
+    workspaces: [],
+    requests: [],
+    tombstones: [],
+  },
   "template-consents": [
     {
       id: SHA256_HEX,
