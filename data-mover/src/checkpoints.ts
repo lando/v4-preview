@@ -212,10 +212,11 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
   const retirement = yield* checkpointEntry(access, checkpoint, "retirement");
   const current = yield* entry.read;
   const pending = yield* retirement.read;
+  // Another command can finish a frozen retirement while prune waits for confirmation.
+  if (removal?.resume && pending === null && current === null) return;
   if (
     (pending === null && (current === null || removal?.resume)) ||
-    (current !== null && !sameCheckpoint(current, checkpoint)) ||
-    (pending !== null && !sameCheckpoint(pending, checkpoint))
+    [current, pending].some((record) => record !== null && !sameCheckpoint(record, checkpoint))
   )
     return yield* changedCheckpoint(checkpoint);
   yield* preflightSnapshotRemovals({ checkpoint, retired: current === null });

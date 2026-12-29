@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import { copyFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { listCheckpointRetirements } from "@lando/data-mover/checkpoints";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { Effect, Exit } from "effect";
+import { AppCheckpointInfo } from "@lando/sdk/schema";
+import { DataMover } from "@lando/sdk/services";
+import { Effect, Exit, Schema } from "effect";
 import {
   pruneAppCheckpoints,
   removeAppCheckpoint,
@@ -10,33 +13,92 @@ import {
 } from "../../src/operations/app-checkpoint.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 
-test("a prune cannot retire an unconfirmed manifest after its journal disappears", () =>
-  withApp(async ({ capture, list, paths, provide, snapshots }) => {
-    const pending = await capture();
+test("prune skips a retirement finished during confirmation and cleans up the next one exactly once", () =>
+  withApp(async ({ capture, faults, provide, snapshots }) => {
+    const pending = [await capture(), await capture()];
     const selected = await capture();
-    const directory = join(paths.checkpointsDir, pending.owner.ownerKey);
-    const journal = join(directory, `${pending.id}.removing.json`);
-    await copyFile(join(directory, `${pending.id}.json`), journal);
+    faults.remove = true;
+    for (const { id: reference } of pending) {
+      const failure = await Effect.runPromise(provide(removeAppCheckpoint({ reference })).pipe(Effect.flip));
+      expect(failure).toMatchObject({ operation: "removeSnapshot" });
+    }
+    faults.remove = false;
+    // Complete the first retry regardless of the filesystem's directory order.
+    const [first, later] = await Effect.runPromise(provide(listCheckpointRetirements(selected.owner)));
+    if (!first || !later) throw new Error("Expected two pending retirements.");
+    const members = (await snapshots()).map(({ id }) => id).sort();
+    const attempts: string[] = [];
 
-    const outcome = await Effect.runPromiseExit(
-      provide(
-        pruneAppCheckpoints({ keepLatest: 0 }, (question) => {
-          expect(question).toContain(selected.id);
-          expect(question).not.toContain(pending.id);
-          return Effect.promise(() => unlink(journal));
-        }),
-      ),
+    const prune = pruneAppCheckpoints({ keepLatest: 0 }, () =>
+      Effect.gen(function* () {
+        const peer = yield* removeAppCheckpoint({ reference: first.id });
+        expect(peer.removed).toEqual([first.id]);
+      }),
+    ).pipe(
+      Effect.updateService(DataMover, (mover) => ({
+        ...mover,
+        removeSnapshot: (handle) => {
+          attempts.push(handle.id);
+          return mover.removeSnapshot(handle);
+        },
+      })),
     );
-    if (!Exit.isFailure(outcome)) throw new Error("Missing retirement journal was ignored.");
-    expect(failureOutcomeFromCause(outcome.cause)).toMatchObject({
-      error: { reason: "manifest-mismatch", checkpointId: pending.id },
-      failureContext: { removed: [selected.id], cleanupPending: [] },
-    });
-    expect((await list()).checkpoints).toEqual([pending]);
-    expect((await snapshots()).map(({ id }) => id).sort()).toEqual(
-      pending.members.map(({ handle }) => handle.id).sort(),
-    );
+    const result = await Effect.runPromise(provide(prune));
+
+    expect(result.removed).toEqual([selected.id, later.id]);
+    expect(attempts.sort()).toEqual(members);
+    expect(await snapshots()).toEqual([]);
   }));
+
+test("a newly selected prune candidate removed during confirmation still conflicts", () =>
+  withApp(async ({ capture, provide }) => {
+    const selected = await capture();
+    const prune = pruneAppCheckpoints({ keepLatest: 0 }, () =>
+      removeAppCheckpoint({ reference: selected.id }).pipe(Effect.asVoid),
+    );
+    expect(await Effect.runPromise(provide(prune).pipe(Effect.flip))).toMatchObject({
+      reason: "manifest-mismatch",
+      checkpointId: selected.id,
+    });
+  }));
+
+test.each(["missing journal", "changed journal", "changed manifest"] as const)(
+  "prune refuses to resume a visible checkpoint's retirement with a %s",
+  (drift) =>
+    withApp(async ({ capture, list, paths, provide, snapshots }) => {
+      const pending = await capture();
+      const selected = await capture();
+      const directory = join(paths.checkpointsDir, pending.owner.ownerKey);
+      const journal = join(directory, `${pending.id}.removing.json`);
+      const manifest = join(directory, `${pending.id}.json`);
+      await copyFile(manifest, journal);
+      const replacement = { ...pending, note: "changed during confirmation" };
+
+      const outcome = await Effect.runPromiseExit(
+        provide(
+          pruneAppCheckpoints({ keepLatest: 0 }, (question) => {
+            expect(question).toContain(selected.id);
+            expect(question).not.toContain(pending.id);
+            return Effect.promise(() => {
+              if (drift === "missing journal") return unlink(journal);
+              const data = Schema.encodeSync(AppCheckpointInfo)(replacement);
+              const path = drift === "changed journal" ? journal : manifest;
+              return writeFile(path, JSON.stringify({ version: 2, data }));
+            });
+          }),
+        ),
+      );
+      if (!Exit.isFailure(outcome)) throw new Error(`Ignored ${drift}.`);
+      expect(failureOutcomeFromCause(outcome.cause)).toMatchObject({
+        error: { reason: "manifest-mismatch", checkpointId: pending.id },
+        failureContext: { removed: [selected.id], cleanupPending: [] },
+      });
+      expect((await list()).checkpoints).toEqual([drift === "changed manifest" ? replacement : pending]);
+      expect((await snapshots()).map(({ id }) => id).sort()).toEqual(
+        pending.members.map(({ handle }) => handle.id).sort(),
+      );
+    }),
+);
 
 test.each(["capture", "restore"] as const)(
   "an unrelated %s succeeds while a prior checkpoint retirement cannot remove its members",
