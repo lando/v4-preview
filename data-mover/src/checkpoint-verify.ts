@@ -41,7 +41,7 @@ import { withSnapshotLocks } from "./snapshot-lock.ts";
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 
 const remediation = (cause: unknown, fallback: string) =>
-  cause instanceof VolumeOperationError ? cause.remediation : fallback;
+  cause instanceof VolumeOperationError || cause instanceof DataTransferError ? cause.remediation : fallback;
 
 const failure = (checkpoint: AppCheckpointInfo, handle: SnapshotHandle, cause: unknown) =>
   new AppCheckpointRestoreError({

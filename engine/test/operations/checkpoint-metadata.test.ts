@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { unlink } from "node:fs/promises";
-import { snapshotArchivePath } from "@lando/data-mover/snapshot-paths";
-import { NoProviderInstalledError } from "@lando/sdk/errors";
-import { AppId } from "@lando/sdk/schema";
+import { unlink, writeFile } from "node:fs/promises";
+import { snapshotArchivePath, snapshotPaths } from "@lando/data-mover/snapshot-paths";
+import { taggedErrorJson } from "@lando/sdk/command-result";
+import { NoProviderInstalledError, newerStateRemediation } from "@lando/sdk/errors";
+import { AppId, SNAPSHOT_INFO_VERSION } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -22,6 +23,37 @@ test("list reports the captured size and selection without reading the archives 
     expect(checkpoint).toMatchObject({ selection: "all-eligible", archiveBytes });
     for (const snapshot of members)
       await unlink(await Effect.runPromise(snapshotArchivePath(paths, snapshot)));
+    expect((await list()).checkpoints).toEqual([checkpoint]);
+  }));
+
+test("restore leaves a newer snapshot sidecar intact and surfaces its upgrade instructions", () =>
+  withApp(async ({ capture, faults, paths, provide, list }) => {
+    const checkpoint = await capture();
+    const { sidecar } = await Effect.runPromise(snapshotPaths(paths, checkpoint.members[0].handle));
+    const versions = {
+      path: sidecar,
+      storedVersion: SNAPSHOT_INFO_VERSION + 1,
+      supportedVersion: SNAPSHOT_INFO_VERSION,
+    };
+    const newer = JSON.stringify({ version: versions.storedVersion, data: {} });
+    await writeFile(sidecar, newer);
+    faults.denySuspend = true;
+
+    const failure = await Effect.runPromise(
+      provide(restoreAppCheckpoint({ reference: checkpoint.id })).pipe(Effect.flip),
+    );
+
+    expect(taggedErrorJson(failure)).toMatchObject({
+      _tag: "AppCheckpointRestoreError",
+      checkpointId: checkpoint.id,
+      reason: "member-integrity",
+      remediation: newerStateRemediation(versions),
+      cause: {
+        _tag: "DataTransferError",
+        cause: { _tag: "StateStoreError", reason: "newer-version", ...versions },
+      },
+    });
+    expect(await Bun.file(sidecar).text()).toBe(newer);
     expect((await list()).checkpoints).toEqual([checkpoint]);
   }));
 
