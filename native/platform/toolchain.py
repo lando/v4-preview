@@ -1,6 +1,7 @@
 """Build-time tooling for Blood 0.0.26. No Python dependency in the installed CLI."""
 
 import argparse
+from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -227,6 +228,41 @@ def install_modes(binary):
             (notices / name).chmod(0o644)
 
 
+def check_linux_raw(workspace, target, env):
+    """Compile the real raw observation source using the package's C driver."""
+    requested = env.get("BLOOD_CC") or "clang"
+    driver = shutil.which(requested, path=env.get("PATH"))
+    if driver is None:
+        raise SystemExit(f"Linux package C compiler {requested!r} unavailable. Set BLOOD_CC to target Clang.")
+    # Preserve the executable name: a wrapper or symlink can select target flags by argv[0].
+    env["BLOOD_CC"] = os.path.abspath(driver)
+    arch = {"linux-x64": "__x86_64__", "linux-arm64": "__aarch64__"}[target]
+    source = workspace.resolve() / "cli/raw_observation.c"
+    check = f"""#if !defined(__linux__) || !defined({arch}) || !defined(__LP64__)
+#error Unexpected Linux target architecture
+#endif
+#ifndef RAW_LINUX
+#error Linux raw observation needs target openat2 and capability headers and SYS_openat2/SYS_capget
+#endif
+"""
+    # Match Blood 0.0.26's CC_SCRUBBED_ENV. An ambient include path could
+    # otherwise satisfy this probe but be unavailable while Blood compiles.
+    scrubbed = {
+        "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
+        "OBJCPLUS_INCLUDE_PATH", "CCC_OVERRIDE_OPTIONS", "CLANG_CONFIG_PATH",
+        "CLANG_CONFIG_FILE_USER_DIR", "CLANG_CONFIG_FILE_SYSTEM_DIR",
+        "CL", "_CL_", "EXTERNAL_INCLUDE",
+    }
+    probe_env = {key: value for key, value in env.items() if key.upper() not in scrubbed}
+    result = subprocess.run(
+        [env["BLOOD_CC"], f"--target={TRIPLES[target]}", "-O3", "-fsyntax-only",
+         "-include", source, "-x", "c", "-"],
+        input=check, text=True, cwd=workspace, env=probe_env,
+    )
+    if result.returncode:
+        raise SystemExit(f"Linux raw observation preflight failed for {target}. No package was staged.")
+
+
 def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
     current = host()
     root = HERE / ".local" / current
@@ -236,7 +272,8 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
         raise SystemExit(f"Output directory already exists: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
     name = f"lando-{target}" + (".exe" if target.startswith("windows-") else "")
-    with tempfile.TemporaryDirectory(dir=out.parent) as stage:
+    with ExitStack() as cleanup:
+        stage = cleanup.enter_context(tempfile.TemporaryDirectory(dir=out.parent))
         package = Path(stage).resolve() / "package"
         notices = package / "licenses/blood"
         notices.mkdir(parents=True)
@@ -247,12 +284,25 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
         env = compiler_env()
         if pkg_cache is not None:
             env["BLOOD_PKG_CACHE"] = str(pkg_cache)
+        # Check any entry in the integrated workspace so entry spelling cannot bypass the gate.
+        linux_product = target.startswith("linux-") and (
+            entry == "lando.main" or (workspace / "cli/package.blood").is_file()
+        )
         if cc:
-            env["BLOOD_CC"] = str(cc.resolve())
+            env["BLOOD_CC"] = os.path.abspath(cc) if linux_product else str(cc.resolve())
+        database_args = []
+        if linux_product:
+            check_linux_raw(workspace, target, env)
+            # Blood can reuse a C object compiled with different sysroot headers.
+            cache = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="lando-build-"))).resolve()
+            if cache.is_relative_to(workspace.resolve()):
+                raise SystemExit("Set TMPDIR outside the source workspace for Linux packaging.")
+            database_args = ["--db", cache]
+            env.pop("BLOOD_OBJ_CACHE", None)
         if target.startswith("darwin-"):
             env["MACOSX_DEPLOYMENT_TARGET"] = "15.0"
         subprocess.run(
-            [exe, "--frozen", "build", entry, "--offline", "--target", TRIPLES[target],
+            [exe, *database_args, "--frozen", "build", entry, "--offline", "--target", TRIPLES[target],
              "--release", "--opt", "z", "-o", binary],
             cwd=workspace, check=True, env=env,
         )

@@ -310,6 +310,16 @@ Use an ordinary non-root account without permitted capabilities on Linux with
 `openat2` available. The probe creates its own private directory on tmpfs,
 ext4, XFS or Btrfs and uses only synthetic configuration roots. Build with
 target Linux UAPI headers that provide `linux/openat2.h`, `linux/capability.h`
-and the `SYS_openat2` and `SYS_capget` syscall constants. Missing build-time
-prerequisites can select a stub that returns unsupported, which this probe
-detects. Record any execution through an emulation wrapper as emulated.
+and the `SYS_openat2` and `SYS_capget` syscall constants. The platform
+packaging driver syntax-checks the real C source and requires its Linux
+implementation for the requested architecture before staging the integrated
+Linux CLI. Set `BLOOD_CC` for a versioned Clang or a target sysroot wrapper.
+With no override, the driver uses `clang` on PATH. The check uses the same
+driver for the probe and frozen build. Direct Blood developer builds can
+still contain the unsupported stub. Non-Linux packages retain their deliberate
+stub. The compile check leaves runtime kernel, permissions and filesystem
+qualification to the raw probe above. The driver uses a fresh compiler
+database outside the source workspace and ignores `BLOOD_OBJ_CACHE` so a
+cached stub cannot be staged. Offline dependency cache lookup is unchanged.
+Run the raw probe against the staged executable for release qualification.
+Record execution through an emulation wrapper as emulated.

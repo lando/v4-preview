@@ -11,6 +11,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import product
+import toolchain
 from toolchain import unpack_windows
 
 
@@ -66,6 +67,64 @@ class QualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
                 product.fetch_yaml(root, root / "cache")
             run.assert_not_called()
+
+    def test_linux_raw_preflight_uses_target_driver(self):
+        env = {"BLOOD_CC": "cross-clang", "CPATH": "/host-headers"}
+        workspace = Path("source with spaces").resolve()
+        driver = str(workspace / "sdk" / "cross-clang")
+        with patch.object(toolchain.shutil, "which", return_value=driver), \
+                patch.object(toolchain.subprocess, "run", return_value=CompletedProcess([], 0)) as run:
+            toolchain.check_linux_raw(workspace, "linux-arm64", env)
+            args, kwargs = run.call_args
+            self.assertEqual(args[0], [
+                env["BLOOD_CC"], "--target=aarch64-unknown-linux-gnu", "-O3", "-fsyntax-only",
+                "-include", workspace / "cli/raw_observation.c", "-x", "c", "-",
+            ])
+            self.assertEqual(env["BLOOD_CC"], driver)
+            self.assertNotIn("CPATH", kwargs["env"])
+            self.assertIn("defined(__aarch64__)", kwargs["input"])
+            self.assertIn("#ifndef RAW_LINUX", kwargs["input"])
+            run.return_value = CompletedProcess([], 1)
+            with self.assertRaisesRegex(SystemExit, "failed for linux-arm64"):
+                toolchain.check_linux_raw(workspace, "linux-arm64", env)
+
+    def test_linux_product_build_isolates_compiled_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve() / "workspace"
+            workspace.mkdir()
+            locked = str(workspace.parent / "locked packages")
+            old_cache = str(workspace.parent / "old cache")
+            env = {"BLOOD_CACHE_DIR": old_cache, "BLOOD_OBJ_CACHE": old_cache, "BLOOD_PKG_CACHE": locked}
+            caches = []
+
+            def build_binary(argv, *, cwd, env, check):
+                self.assertEqual(argv[1], "--db")
+                cache = Path(argv[2])
+                self.assertEqual(env["BLOOD_CACHE_DIR"], old_cache)
+                self.assertTrue(cache.is_dir())
+                self.assertFalse(cache.is_relative_to(workspace))
+                self.assertFalse(any(cache.iterdir()))
+                self.assertNotIn("BLOOD_OBJ_CACHE", env)
+                self.assertEqual(env.get("BLOOD_PKG_CACHE"), expected_pkg_cache)
+                caches.append(cache)
+                argv[-1].write_bytes(b"synthetic binary")
+
+            with patch.multiple(toolchain, NOTICES={}, check_version=lambda exe: None,
+                                check_linux_raw=lambda *args: None, check_machine=lambda *args: None,
+                                linker_note=lambda binary: "fixture"), \
+                    patch.object(toolchain, "host", return_value="linux-x64"), \
+                    patch.object(toolchain, "compiler_env", side_effect=env.copy), \
+                    patch.object(toolchain.subprocess, "run", side_effect=build_binary) as run, \
+                    redirect_stdout(io.StringIO()):
+                expected_pkg_cache = locked
+                toolchain.build(workspace, "lando.main", "linux-x64", workspace / "installed")
+                self.assertEqual(run.call_count, 1)
+                self.assertFalse(caches[0].exists())
+                del env["BLOOD_PKG_CACHE"]
+                expected_pkg_cache = None
+                toolchain.build(workspace, "lando.main", "linux-x64", workspace / "default-cache")
+                self.assertEqual(run.call_count, 2)
+                self.assertFalse(caches[1].exists())
 
     def test_help_and_completion(self):
         def reply(stdout, status=0, stderr=b""):
