@@ -746,6 +746,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "engine/src/operations/app-config-effective.ts",
       "engine/src/operations/app-config-write.ts",
+      "core/src/cli/commands/config-value-file.ts",
       "engine/src/operations/app-config-write-document.ts",
       "engine/src/operations/app-config-write-findings.ts",
       "engine/src/config-write/app-config-file.ts",
