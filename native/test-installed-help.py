@@ -28,9 +28,10 @@ def require(value, message):
         raise SystemExit(message)
 
 
-def inputs(scope, *, row_aliases=False, page_aliases=False):
-    ident = dict(name="@example/fx", version="1.0.0")
-    command = dict(id="fx:dump", summary="Run fx:dump.")
+def inputs(scope, *, name="@example/fx", command_id="fx:dump",
+           row_aliases=False, page_aliases=False):
+    ident = dict(name=name, version="1.0.0")
+    command = dict(id=command_id, summary=f"Run {command_id}.")
     aliases = ["dump", "fx:export"]
     if row_aliases:
         command["aliases"] = aliases
@@ -39,7 +40,7 @@ def inputs(scope, *, row_aliases=False, page_aliases=False):
     sources = []
     for tier in PINS:
         root = f"/synthetic/{tier}/plugins"
-        path = root + "/@example-fx"
+        path = root + "/" + name.replace("/", "-")
         registry = {ident["name"]: dict(**ident, path=path)} if tier == scope else {}
         packages = [dict(path=path, body=body)] if tier == scope else []
         sources.append(dict(scope=tier, root=root, registry=json.dumps(registry), packages=packages))
@@ -50,6 +51,77 @@ def inputs(scope, *, row_aliases=False, page_aliases=False):
     if page_aliases:
         page["aliases"] = aliases
     return json.dumps(sources), json.dumps(page, separators=(",", ":"))
+
+
+def refresh_fixture():
+    # Only synthetic observations come from this builder. The review decisions
+    # below are separate constants, never copied from a discovery result.
+    user = json.loads(inputs("user")[0])[1]
+    other = json.loads(inputs("user", name="@example/other", command_id="other:list")[0])[1]
+    rival = json.loads(inputs("user", name="@example/other")[0])[1]
+    return f'''
+priv fn refresh(original: Vec<sdk.InstalledSource>, original_pin: sdk.PagePin, wire: str)
+    -> BoundHelp fails {{ sdk.DiscoveryError }} {{
+    let user = std.json.decode<sdk.InstalledSource>(r#"{json.dumps(user)}"#) ?? fail .Conflict
+    let other = std.json.decode<sdk.InstalledSource>(r#"{json.dumps(other)}"#) ?? fail .Conflict
+    let rival = std.json.decode<sdk.InstalledSource>(r#"{json.dumps(rival)}"#) ?? fail .Conflict
+    let user_review = "{PINS['user']}"
+''' + '''
+    let occupied = occupied_commands().split(" ")
+    let pin = original_pin.clone()
+    let initial = bind_help(original, [], pin, wire)?
+    let sources = original.clone()
+    sources[1] = other
+    let added = sdk.discover_installed(1, sources, occupied, [])?
+    if added.commands.len() != 2 || added.commands[0].id != "other:list" ||
+        added.commands[1].id != pin.id || added.commands[1].manifest_digest != pin.manifest { fail .Conflict }
+    if !((try sdk.decode_page(sources, occupied, [], pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+
+    // A separate review admits this page to SDK inspection only. Listing
+    // both commands would expose a second, unreviewed public description.
+    pin.observation = "235483f476b68939b2ba721f60b83a407843527be084633626eb0d4c6ddf47f1"
+    let inspected = sdk.decode_page(sources, occupied, [], pin, wire)?
+    if sdk.page_help(inspected, version(), false)? != initial.text ||
+        !((try bind_help(sources, [], pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+
+    // Changing policy alone invalidates the otherwise identical observation.
+    let disabled: Vec<str> = ["@example/other"]
+    if !((try sdk.decode_page(sources, occupied, disabled, pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+    if !((try bind_help(sources, disabled, original_pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+    pin.observation = "cd48f1be10254dabef65b49502d22da5fc5480868b30f50bb67d09d96af58831"
+    let renewed = bind_help(sources, disabled, pin, wire)?
+    if renewed.text != initial.text || renewed.json != initial.json { fail .Conflict }
+    let reserved = occupied.clone()
+    reserved.push("extra:reserved")
+    let stable = sdk.discover_installed(1, sources, reserved, disabled)?
+    if stable.commands.len() != 1 || stable.commands[0].id != pin.id ||
+        !((try sdk.decode_page(sources, reserved, disabled, pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+
+    // Different packages compete by first claim. Even an exact observation
+    // for the new winner cannot transfer the old page's owner approval.
+    sources[1] = rival
+    let winner = sdk.discover_installed(1, sources, occupied, [])?
+    if winner.commands.len() != 1 || winner.commands[0].id != pin.id ||
+        winner.commands[0].plugin != "@example/other" || winner.commands[0].provenance != "user" { fail .Conflict }
+    if !((try bind_help(sources, [], original_pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+    pin.observation = "ee574ffd8193acde1a9fc906df3c2e8c610201a3477ae4b95646365e9d1fe06a"
+    if winner.digest != pin.observation ||
+        !((try bind_help(sources, [], pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+
+    // Same package, byte-identical manifest. App replaces user in place.
+    sources[1] = user
+    let lower = sources.clone()
+    lower[2].packages = []
+    lower[2].registry = "{}"
+    pin.observation = user_review
+    let prior = bind_help(lower, [], pin, wire)?
+    let shadow = sdk.discover_installed(1, sources, occupied, [])?
+    if prior.id != pin.id || shadow.commands.len() != 1 || shadow.commands[0].provenance != "app" ||
+        shadow.commands[0].manifest_digest != pin.manifest ||
+        !((try bind_help(sources, [], pin, wire)) is .Err(.Unavailable)) { fail .Conflict }
+    renewed
+}
+'''
 
 
 def build(tmp):
@@ -121,10 +193,14 @@ priv fn sample(which: str) -> BoundHelp fails { sdk.DiscoveryError } {
             else { fail .Conflict }
         if sdk.page_inputs(page).aliases != ["dump", "fx:export"] { fail .Conflict }
     }
+    if which == "app-refresh" || which == "app-refresh-stale" {
+        if which == "app-refresh-stale" { pin.observation = "" }
+        return refresh(sources, pin, wire)?
+    }
     return bind_help(sources, disabled, pin, wire)?
 }
 '''
-    entry.write_text(source)
+    entry.write_text(source + refresh_fixture())
     binary = tmp / "probe"
     subprocess.run([ROOT / ".local/blood/blood", "--frozen", "build", "lando.main",
                     "--release", "-o", binary], cwd=tmp, check=True)
@@ -167,6 +243,12 @@ def check(capture, candidate):
                     expected = expected.replace(b'"implementation":"validated"', b'"implementation":"discovered"', 1)
                 require(actual == (0, expected, b""), (tier, variant, actual[0]))
         print("9 exact text comparisons and 3 JSON projections against compiled reference captures")
+        for argv in [["help", "--all"], ["fx:dump", "--help"], ["fx:dump", "--help", "--format=json"]]:
+            expected = run(probe, ["app", *argv], work, env)
+            require(expected[0] == 0 and run(probe, ["app-refresh", *argv], work, env) == expected, argv)
+        require(run(probe, ["app-refresh-stale", "help", "--all"], work, env) == (2, b"", b""),
+                "Invalid starting approval")
+        print("Reviewed refresh matched original listing, text and JSON after reconfiguration controls")
         for reason in ["disabled", "stale", "mutated", "private", "owner", "host", "missing"]:
             for argv in [["help", "--all"], ["fx:dump", "--help"]]:
                 require(run(probe, ["app-" + reason, *argv], work, env) == (2, b"", b""), reason)

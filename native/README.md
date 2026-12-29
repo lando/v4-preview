@@ -352,3 +352,22 @@ observations in a disposable build and exercises the root dispatcher.
 It writes no registries and never starts the reference plugin loader.
 The reported JSON comparisons require the native status `discovered`
 and the reference status `validated` before comparing the remaining bytes.
+
+### Reviewing an installed help change
+
+A host must resolve spelling policy and collect all three scopes again for
+each request. An external reviewer must compare the complete ordered sources,
+occupied spellings (including compiled IDs), disables and winning provenance
+against the prior decision. Even an unrelated addition invalidates the old
+observation. Review the exact owner, manifest, page bytes and public text
+before issuing a separate immutable record for the new observation. Never
+copy a digest from current discovery into an approval. Missing review or a
+changed winner requires refusal. No production review store is connected.
+
+The disposable `test-installed-help.py` host starts with an app page, adds
+a user command and tests fixed decisions for two configurations. With both
+commands visible the SDK can inspect the reviewed page, but the CLI still
+refuses all multirow bindings. With the unrelated package disabled a separate
+decision permits the original listing and help. Changing occupied spellings,
+substituting another owner or moving the same package to a higher scope
+cannot reuse the earlier decision. No plugin code or registry I/O is involved.
