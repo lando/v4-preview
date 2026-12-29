@@ -7,7 +7,13 @@ tags: [docs, tooling, git, database]
 
 # Run a git worktree as its own Lando app
 
-One command adds a `git worktree` and sets it up as its own Lando app, with its own name, URLs, ports, and database. A feature branch, a hotfix, and a coding agent can each run a copy of the same repo at once. You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
+One command adds a `git worktree` so you can run a feature branch alongside your main checkout. By default, Lando gives each app its own name, containers, URLs, ports, and database.
+
+**Run only code you trust in a linked worktree.** Linked worktrees share the main checkout's Git repository, including its configuration and hooks. A container with write access to those files can change what Git does when you later run it in the main checkout.
+
+Use a standalone clone if you need separate Git metadata. Neither a worktree nor a clone is a security sandbox.
+
+You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
 
 The commands below use `shop` as the main checkout. Run them from that folder on your host unless a step says otherwise. This is its `.lando.yml`:
 
@@ -31,7 +37,7 @@ If your app needs Git LFS or another external checkout filter, [adopt a worktree
 lando worktree:create feature
 ```
 
-Lando creates the branch `feature` at your current commit, checks it out in a new sibling folder, `../shop-feature`, and writes a `.lando.local.yml` there that names the app `shop-feature`. Nothing starts yet. The main checkout's files, branch, and app stay as they are.
+Lando creates the branch `feature` at your current commit, checks it out in a new sibling folder, `../shop-feature`, and writes a `.lando.local.yml` there that names the app `shop-feature`. Nothing starts yet. This command leaves the main checkout's working files, current branch, and app unchanged.
 
 Lando warns when tracked files select a configured checkout filter or it can't verify which files do. The warning doesn't stop `--start` or seeding. With `--format=json`, look for `LANDO_GIT_WORKTREE_FILTERS_SKIPPED` in `warnings`.
 
@@ -187,7 +193,7 @@ Count rows in a table you know is there. This sample's database has a `products`
 lando psql -tAc 'SELECT count(*) FROM products;'
 ```
 
-From then on the two databases are separate. A migration in the worktree doesn't touch the main checkout.
+From then on the two databases are separate. A migration in the worktree doesn't change the main app's database.
 
 To try two approaches with the same starting data, take one [app checkpoint](./app-checkpoints.mdx) while the main app is running. From `shop`, use it to start both worktrees:
 
