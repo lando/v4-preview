@@ -1,17 +1,10 @@
-import { type Server, type Socket, createServer } from "node:net";
 import { Schema } from "effect";
 import type { PrivateFileAccessProcess, PrivateFileAccessSpawn } from "../src/private-file-worker.ts";
 
 const WorkerRequest = Schema.Struct({
   id: Schema.String,
-  operation: Schema.Literals(["enforce", "verify"]),
+  operation: Schema.Literals(["enforce", "verify", "enforce-directory", "verify-directory"]),
   path: Schema.String,
-});
-const WorkerFrame = Schema.Struct({
-  token: Schema.String,
-  id: Schema.String,
-  operation: Schema.Literals(["enforce", "verify"]),
-  pathBase64: Schema.String,
 });
 
 export type WorkerRequest = typeof WorkerRequest.Type;
@@ -22,22 +15,19 @@ export type WorkerOutcome =
 export interface RecordingWorkerSpawn {
   readonly spawn: PrivateFileAccessSpawn;
   readonly commands: ReadonlyArray<ReadonlyArray<string>>;
+  readonly envs: ReadonlyArray<Readonly<Record<string, string | undefined>>>;
   readonly requests: ReadonlyArray<WorkerRequest>;
-  readonly frames: ReadonlyArray<Uint8Array>;
-  readonly tokens: ReadonlyArray<string>;
-  readonly connectionCount: () => number;
   readonly firstRequest: Promise<void>;
   readonly spawnCount: () => number;
   readonly killCount: () => number;
 }
 
 /**
- * Emulates the PowerShell worker's loopback protocol for real: listen on
- * 127.0.0.1 port 0, announce the port as the first stdout line, then accept
- * one connection per operation whose single JSON line presents the
- * environment token alongside the request, answer it, and close that
- * connection while the listener stays up. A wrong token closes only that
- * connection, like the script.
+ * Emulates the one-shot PowerShell worker: each spawn carries one
+ * operation in environment variables, answers with one JSON line on
+ * stdout, and exits (0 on success, 1 on refusal). A request whose
+ * environment is missing or malformed exits 1 without answering, like
+ * the script failing closed.
  */
 export const makeRecordingWorkerSpawn = (
   respond: (request: WorkerRequest) => WorkerOutcome | Promise<WorkerOutcome> = () => ({
@@ -46,12 +36,10 @@ export const makeRecordingWorkerSpawn = (
   }),
 ): RecordingWorkerSpawn => {
   const requests: WorkerRequest[] = [];
-  const frames: Uint8Array[] = [];
-  const tokens: string[] = [];
   const commands: Array<ReadonlyArray<string>> = [];
+  const envs: Array<Readonly<Record<string, string | undefined>>> = [];
   let spawns = 0;
   let kills = 0;
-  let connections = 0;
   let resolveFirstRequest: () => void = () => undefined;
   const firstRequest = new Promise<void>((resolve) => {
     resolveFirstRequest = resolve;
@@ -59,6 +47,7 @@ export const makeRecordingWorkerSpawn = (
   const spawn: PrivateFileAccessSpawn = (command, options) => {
     spawns += 1;
     commands.push(command);
+    envs.push(options.env);
     let exitCode: number | null = null;
     let resolveExit: (code: number) => void = () => undefined;
     const exited = new Promise<number>((resolve) => {
@@ -73,77 +62,50 @@ export const makeRecordingWorkerSpawn = (
     const stderr = new ReadableStream<Uint8Array>({
       start: (controller) => controller.close(),
     });
-    let server: Server | undefined;
-    const sockets = new Set<Socket>();
     const finish = (code: number): void => {
       if (exitCode !== null) return;
       exitCode = code;
-      for (const socket of sockets) socket.destroy();
-      server?.close();
-      stdoutController?.close();
+      try {
+        stdoutController?.close();
+      } catch {
+        // Already closed by an earlier finish.
+      }
       resolveExit(code);
     };
-    server = createServer((accepted) => {
-      connections += 1;
-      sockets.add(accepted);
-      accepted.setNoDelay(true);
-      accepted.on("error", () => undefined);
-      accepted.on("close", () => sockets.delete(accepted));
-      let buffer = "";
-      let answered = false;
-      accepted.on("data", (chunk: Buffer) => {
-        buffer += chunk.toString("utf8");
-        let newline = buffer.indexOf("\n");
-        while (newline >= 0 && !answered) {
-          const line = buffer.slice(0, newline).replace(/\r$/u, "");
-          buffer = buffer.slice(newline + 1);
-          newline = buffer.indexOf("\n");
-          answered = true;
-          frames.push(new TextEncoder().encode(`${line}\n`));
-          const frame = Schema.decodeUnknownSync(WorkerFrame, { onExcessProperty: "error" })(
-            JSON.parse(line),
-          );
-          tokens.push(frame.token);
-          if (frame.token !== options.env.LANDO_PRIVATE_FILE_WORKER_TOKEN) {
-            accepted.destroy();
+    const id = options.env.LANDO_PRIVATE_FILE_WORKER_ID;
+    const operation = options.env.LANDO_PRIVATE_FILE_WORKER_OPERATION;
+    const pathBase64 = options.env.LANDO_PRIVATE_FILE_WORKER_PATH_BASE64;
+    if (id === undefined || operation === undefined || pathBase64 === undefined) {
+      queueMicrotask(() => finish(1));
+    } else {
+      const request = Schema.decodeUnknownSync(WorkerRequest, { onExcessProperty: "error" })({
+        id,
+        operation,
+        path: Buffer.from(pathBase64, "base64").toString("utf16le"),
+      });
+      requests.push(request);
+      resolveFirstRequest();
+      Promise.resolve(respond(request)).then(
+        (outcome) => {
+          if (exitCode !== null) return;
+          if (outcome.kind === "exit") {
+            finish(outcome.code);
             return;
           }
-          const request = {
-            id: frame.id,
-            operation: frame.operation,
-            path: Buffer.from(frame.pathBase64, "base64").toString("utf16le"),
-          };
-          requests.push(request);
-          resolveFirstRequest();
-          Promise.resolve(respond(request)).then(
-            (outcome) => {
-              if (exitCode !== null) return;
-              if (outcome.kind === "exit") {
-                finish(outcome.code);
-                return;
-              }
-              const response =
-                outcome.line ??
-                JSON.stringify({
-                  id: request.id,
-                  ok: outcome.ok ?? true,
-                  ...(outcome.error === undefined ? {} : { error: outcome.error }),
-                });
-              accepted.end(`${response}\n`);
-            },
-            () => {
-              if (exitCode === null) accepted.destroy();
-            },
-          );
-        }
-      });
-    });
-    server.on("error", () => finish(1));
-    server.listen(0, "127.0.0.1", () => {
-      const address = server?.address();
-      if (exitCode !== null || address === null || typeof address === "string") return;
-      stdoutController?.enqueue(new TextEncoder().encode(`${address.port}\n`));
-    });
+          const ok = outcome.ok ?? true;
+          const response =
+            outcome.line ??
+            JSON.stringify({
+              id: request.id,
+              ok,
+              ...(outcome.error === undefined ? {} : { error: outcome.error }),
+            });
+          stdoutController?.enqueue(new TextEncoder().encode(`${response}\n`));
+          finish(ok ? 0 : 1);
+        },
+        () => finish(1),
+      );
+    }
     const processHandle: PrivateFileAccessProcess = {
       stdout,
       stderr,
@@ -152,8 +114,8 @@ export const makeRecordingWorkerSpawn = (
         return exitCode;
       },
       kill: () => {
-        kills += 1;
-        finish(0);
+        if (exitCode === null) kills += 1;
+        finish(1);
       },
     };
     return processHandle;
@@ -161,12 +123,10 @@ export const makeRecordingWorkerSpawn = (
   return {
     spawn,
     commands,
+    envs,
     requests,
-    frames,
-    tokens,
     firstRequest,
     spawnCount: () => spawns,
     killCount: () => kills,
-    connectionCount: () => connections,
   };
 };

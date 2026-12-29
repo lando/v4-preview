@@ -1,7 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { writeSync } from "node:fs";
-import { connect } from "node:net";
 import { win32 } from "node:path";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
@@ -178,12 +176,11 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 Write-WorkerDebugStage 'identity-done'
 ${FILE_ACL_OPERATIONS}
 Write-WorkerDebugStage 'operations-defined'
-# Load the security module before announcing the port, so the first
-# operation does not pay module autoload inside its deadline and a load
-# failure is staged here rather than surfacing as a first-request refusal.
-# (The PR #4403 native first-operation failures turned out to be spawn
-# ENAMETOOLONG from the oversized -EncodedCommand, fixed by the compressed
-# bootstrap in the parent; the preload stays as cheap insurance.)
+# Load the security module before the operation, so module autoload does
+# not surface as an operation refusal. (The PR #4403 native
+# first-operation failures turned out to be spawn ENAMETOOLONG from the
+# oversized -EncodedCommand, fixed by the compressed bootstrap in the
+# parent; the preload stays as cheap insurance.)
 try {
   Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
   Write-WorkerDebugStage 'security-module-loaded'
@@ -192,142 +189,62 @@ try {
   try { $moduleErrorType = $_.Exception.GetType().Name } catch { }
   Write-WorkerDebugStage "security-module-failed error-type=$moduleErrorType"
 }
-# The protocol runs over loopback TCP connections, not the standard
-# handles: on Windows x64, PowerShell 5.1 never answered its first request
-# after the parent consumed its own stdin pipe to EOF (PR #4295), through
-# Bun.spawn and child_process alike and with the redirected handles read
-# directly; the script reached ReadLine and the request bytes, written to
-# the protocol pipe before PowerShell started, never arrived. Stdout and
-# stderr wiring demonstrably worked (stage lines arrived), so the worker
-# announces its loopback port on stdout and the parent connects.
-#
-# One connection per operation, one line per connection. Even over the
-# loopback socket, a persistent connection hung in the guide scenario:
-# the token line returned from ReadLine and the request line never did,
-# although both travelled in a single socket write the parent's counters
-# showed flushed (PR #4295 round 17), while native sequential operations
-# on one connection passed. So no connection ever asks StreamReader for a
-# second line: each operation is the first and only line on a fresh
-# connection, a single JSON frame carrying the per-worker token from the
-# environment alongside the operation, so another local process that
-# finds the port cannot drive ACL operations. A frame with the wrong
-# token closes that connection only; the listener stays up for the
-# parent. Frames are ASCII JSON (token, ids, operations, base64 paths),
-# so UTF-8 without a BOM is exact.
-$expectedToken = $env:LANDO_PRIVATE_FILE_WORKER_TOKEN
-if ([String]::IsNullOrEmpty($expectedToken)) { return }
-$parentPid = 0
-[void][int]::TryParse($env:LANDO_PRIVATE_FILE_WORKER_PARENT_PID, [ref]$parentPid)
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-$listener.Start()
-$port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
-$announcer = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
-$announcer.AutoFlush = $true
-$announcer.WriteLine([string]$port)
-$announcer.Flush()
-Write-WorkerDebugStage 'listener-ready'
-while ($true) {
-  # The listener outlives any one connection, so the parent's death no
-  # longer arrives as EOF: poll while accepting and exit when the parent
-  # process is gone, rather than orphaning a listening worker. The
-  # parent also kills this process on orderly close.
-  $accept = $listener.BeginAcceptTcpClient($null, $null)
-  while (-not $accept.AsyncWaitHandle.WaitOne(1000)) {
-    if ($parentPid -gt 0) {
-      try {
-        $parentProcess = [Diagnostics.Process]::GetProcessById($parentPid)
-        $parentExited = $parentProcess.HasExited
-        $parentProcess.Dispose()
-        if ($parentExited) { $listener.Stop(); return }
-      } catch {
-        $listener.Stop()
-        return
-      }
-    }
+# One-shot: this process performs exactly one operation, carried in
+# environment variables, and answers with one JSON line on stdout.
+# PowerShell never reads a request from a stream. Every persistent or
+# per-connection variant hung in the guide scenario on Windows x64
+# (PR #4417 and predecessors): after the parent consumed its own stdin
+# pipe to EOF, PowerShell 5.1 reached ReadLine on a stdin pipe, and
+# later on a loopback TCP socket, and the request line the parent's
+# counters showed flushed never returned, although stdout and stderr
+# wiring worked and native tests without stdin consumption passed.
+# Environment variables need no read at all, keep the path out of argv
+# (process list, command-line length), and the single stdout line is
+# the direction that demonstrably works. The tradeoff is a cold
+# PowerShell start per operation (about 0.5s observed) instead of a
+# persistent worker; correctness first.
+$id = [string]$env:LANDO_PRIVATE_FILE_WORKER_ID
+$workerWriter = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
+$workerWriter.AutoFlush = $true
+try {
+  $operation = [string]$env:LANDO_PRIVATE_FILE_WORKER_OPERATION
+  $pathBase64 = [string]$env:LANDO_PRIVATE_FILE_WORKER_PATH_BASE64
+  if ([String]::IsNullOrWhiteSpace($id) -or [String]::IsNullOrWhiteSpace($pathBase64)) { throw 'Invalid private file request.' }
+  $path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($pathBase64))
+  if ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($path)) -cne $pathBase64 -or $path.Contains([char]0) -or [String]::IsNullOrWhiteSpace($path)) { throw 'Invalid private file path encoding.' }
+  Write-WorkerDebugStage "request operation=$operation id=$id"
+  if ($operation -eq 'enforce-directory' -or ($operation -eq 'enforce' -and (Test-PrivateDirectory $path))) {
+    ${DIRECTORY_ACL_BODY}
+  } elseif ($operation -eq 'enforce') {
+    ${OWNER_ONLY_FILE_ACL_BODY}
+  } elseif ($operation -eq 'verify-directory') {
+    if (-not (Test-PrivateDirectory $path)) { throw 'Expected a private directory.' }
+    ${DIRECTORY_ACL_ASSERTIONS}
+  } elseif ($operation -eq 'verify' -and (Test-PrivateDirectory $path)) {
+    ${VERIFY_DIRECTORY_ACL_BODY}
+  } elseif ($operation -eq 'verify') {
+    ${VERIFY_OWNER_ONLY_FILE_ACL_BODY}
+  } else {
+    throw 'Invalid private file operation.'
   }
-  $client = $listener.EndAcceptTcpClient($accept)
-  Write-WorkerDebugStage 'client-accepted'
+  $workerWriter.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
+  $workerWriter.Flush()
+  Write-WorkerDebugStage "response-written id=$id ok=true"
+  exit 0
+} catch {
+  # TEMPORARY value-file diagnostic (PR #4295): exception type name only,
+  # never the message, which can carry the path. The type name (never the
+  # message) travels with the refusal so the parent can name it in its
+  # error instead of an opaque rejection.
+  $errorType = 'unknown'
+  try { $errorType = $_.Exception.GetType().Name } catch { }
+  Write-WorkerDebugStage "request-error error-type=$errorType"
   try {
-    $client.NoDelay = $true
-    $workerStream = $client.GetStream()
-    # The line is read through a StreamReader, the reader native Windows
-    # tests proved. The raw-chunk reader tried for the guide hang
-    # (PR #4295) enforced successfully and then failed every subsequent
-    # verify on native Windows, in both MemoryStream-pending and
-    # script-scoped-string-pending forms, so it is not coming back; the
-    # one-connection-per-operation framing above is what removes the
-    # second-ReadLine dependency instead.
-    $workerReader = [IO.StreamReader]::new($workerStream, [Text.UTF8Encoding]::new($false), $false, 1024)
-    Write-WorkerDebugStage 'reader-open'
-    $workerWriter = [IO.StreamWriter]::new($workerStream, [Text.UTF8Encoding]::new($false))
-    $workerWriter.AutoFlush = $true
-    Write-WorkerDebugStage 'writer-open'
-    Write-WorkerDebugStage 'streams-open'
-    Write-WorkerDebugStage 'before-readline'
-    $line = $workerReader.ReadLine()
-    if ($null -eq $line) { Write-WorkerDebugStage 'readline-null'; continue }
-    $id = $null
-    try {
-      $request = $line | ConvertFrom-Json
-      $id = [string]$request.id
-      Write-WorkerDebugStage "line-received id=$id"
-      if ([string]$request.token -cne $expectedToken) {
-        Write-WorkerDebugStage 'token-rejected'
-        continue
-      }
-      Write-WorkerDebugStage 'token-accepted'
-      $pathBase64 = [string]$request.pathBase64
-      $path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($pathBase64))
-      if ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($path)) -cne $pathBase64 -or $path.Contains([char]0)) { throw 'Invalid private file path encoding.' }
-      $operation = [string]$request.operation
-      Write-WorkerDebugStage "request operation=$operation id=$id"
-      if ([String]::IsNullOrWhiteSpace($id) -or [String]::IsNullOrWhiteSpace($path)) { throw 'Invalid private file request.' }
-      if ($operation -eq 'enforce-directory' -or ($operation -eq 'enforce' -and (Test-PrivateDirectory $path))) {
-        ${DIRECTORY_ACL_BODY}
-      } elseif ($operation -eq 'enforce') {
-        ${OWNER_ONLY_FILE_ACL_BODY}
-      } elseif ($operation -eq 'verify-directory') {
-        if (-not (Test-PrivateDirectory $path)) { throw 'Expected a private directory.' }
-        ${DIRECTORY_ACL_ASSERTIONS}
-      } elseif ($operation -eq 'verify' -and (Test-PrivateDirectory $path)) {
-        ${VERIFY_DIRECTORY_ACL_BODY}
-      } elseif ($operation -eq 'verify') {
-        ${VERIFY_OWNER_ONLY_FILE_ACL_BODY}
-      } else {
-        throw 'Invalid private file operation.'
-      }
-      $workerWriter.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
-      $workerWriter.Flush()
-      Write-WorkerDebugStage "response-written id=$id ok=true"
-    } catch {
-      # TEMPORARY value-file diagnostic (PR #4295): exception type name only,
-      # never the message, which can carry the path.
-      $errorType = 'unknown'
-      try { $errorType = $_.Exception.GetType().Name } catch { }
-      Write-WorkerDebugStage "request-error error-type=$errorType"
-      try {
-        # The exception type name (never the message, which can carry the
-        # path) travels with the refusal so the parent can name it in its
-        # error instead of an opaque rejection.
-        $workerWriter.WriteLine((@{ id = $id; ok = $false; error = $errorType } | ConvertTo-Json -Compress))
-        $workerWriter.Flush()
-        Write-WorkerDebugStage "response-written id=$id ok=false"
-      } catch { }
-    }
-  } catch {
-    # A connection-level failure (reset while reading, dispose racing the
-    # parent) must not kill the listening worker; the next operation gets
-    # a fresh connection. TEMPORARY stage: type name only.
-    $connectionErrorType = 'unknown'
-    try { $connectionErrorType = $_.Exception.GetType().Name } catch { }
-    Write-WorkerDebugStage "connection-error error-type=$connectionErrorType"
-  } finally {
-    # Shut the send side down before disposing so the response already
-    # flushed is followed by a FIN, never a reset that could discard it
-    # in the parent's receive buffer.
-    try { $client.Client.Shutdown([Net.Sockets.SocketShutdown]::Send) } catch { }
-    try { $client.Dispose() } catch { }
-  }
+    $workerWriter.WriteLine((@{ id = $id; ok = $false; error = $errorType } | ConvertTo-Json -Compress))
+    $workerWriter.Flush()
+    Write-WorkerDebugStage "response-written id=$id ok=false"
+  } catch { }
+  exit 1
 }
 `.trim();
 
@@ -365,15 +282,6 @@ export const privateFileAclExecutable = (input: PrivateFileAclExecutableInput): 
   return win32.join(input.systemRoot, ...POWERSHELL_RELATIVE_PATH);
 };
 
-/** The established loopback connection to one worker process. */
-export interface PrivateFileAccessWorkerConnection {
-  readonly write: (data: string, label?: string) => Promise<void>;
-  readonly reader: {
-    readonly read: () => Promise<{ readonly done: boolean; readonly value: Uint8Array | undefined }>;
-  };
-  readonly destroy: () => void;
-}
-
 export interface PrivateFileAccessWorkerOptions {
   readonly systemRoot: string;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -381,8 +289,6 @@ export interface PrivateFileAccessWorkerOptions {
   readonly timeoutMs?: number;
   readonly coldStartTimeoutMs?: number;
   readonly powershellPath?: string;
-  /** Connects to the worker's announced loopback port; injectable for tests. */
-  readonly connect?: (port: number) => Promise<PrivateFileAccessWorkerConnection>;
 }
 
 type WorkerOperation = "enforce" | "verify" | "enforce-directory" | "verify-directory";
@@ -411,7 +317,7 @@ const decodeResponse = Schema.decodeUnknownSync(WorkerResponse, { onExcessProper
 // EOF is exactly what this protocol avoids depending on, and a temp .ps1
 // would add execution-policy, cleanup, and tamper surface for no gain.
 // The bootstrap fails closed: any decode error stops it before the
-// listener exists, and the parent sees the process exit.
+// operation runs, and the parent sees the process exit.
 const workerScriptPayload = gzipSync(Buffer.from(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT, "utf8"), {
   level: 9,
 }).toString("base64");
@@ -463,196 +369,38 @@ const workerErrorKind = (cause: unknown): string => {
         ? "rejected"
         : message.includes("protocol limit")
           ? "response-limit"
-          : message.includes("invalid port")
-            ? "invalid-port"
-            : message.includes("closed while connecting")
-              ? "closed-connecting"
-              : message.includes("stdout is unavailable")
-                ? "stdout-unavailable"
-                : cause.name === "TimeoutError"
-                  ? "deadline"
-                  : cause.name === "SyntaxError"
-                    ? "parse"
-                    : "other";
+          : message.includes("stdout is unavailable")
+            ? "stdout-unavailable"
+            : cause.name === "TimeoutError"
+              ? "deadline"
+              : cause.name === "SyntaxError"
+                ? "parse"
+                : "other";
   return `kind=${kind} name=${cause.name}`;
 };
 
 export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOptions) => {
+  // Every operation is a cold PowerShell start, so every operation gets
+  // the cold-start deadline; timeoutMs bounds cleanup waits and, when no
+  // cold-start deadline is given, the operation itself.
   const operationTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const coldStartTimeoutMs = options.coldStartTimeoutMs ?? options.timeoutMs ?? DEFAULT_COLD_START_TIMEOUT_MS;
-  let processHandle: PrivateFileAccessProcess | undefined;
-  let workerToken: string | undefined;
-  let workerPort: number | undefined;
-  let stdoutReader: ByteReader | undefined;
-  let activeConnection: PrivateFileAccessWorkerConnection | undefined;
-  let stderrDrained: Promise<void> | undefined;
-  const stdoutLineState = { buffer: "" };
+  let activeChild: PrivateFileAccessProcess | undefined;
   let sequence = 0;
   let queue = Promise.resolve();
   let closed = false;
 
-  const closeProcess = async (): Promise<void> => {
-    const current = processHandle;
-    const currentConnection = activeConnection;
-    processHandle = undefined;
-    workerToken = undefined;
-    workerPort = undefined;
-    stdoutReader = undefined;
-    activeConnection = undefined;
-    stdoutLineState.buffer = "";
-    currentConnection?.destroy();
-    if (current === undefined) return;
-    // TEMPORARY value-file diagnostic (see privateFileDebug).
-    privateFileDebug("worker-close-start", `exited=${current.exitCode === null ? "no" : "yes"}`);
-    if (current.exitCode === null) current.kill();
-    await withAclDeadline(() => Promise.all([current.exited, stderrDrained]), operationTimeoutMs);
-    stderrDrained = undefined;
-    // TEMPORARY value-file diagnostic (see privateFileDebug).
-    privateFileDebug("worker-close-end");
-  };
-
-  const start = (): PrivateFileAccessProcess => {
-    const executable = options.powershellPath ?? win32.join(options.systemRoot, ...POWERSHELL_RELATIVE_PATH);
-    // TEMPORARY value-file diagnostic (see privateFileDebug): distinguishes
-    // the spawn call itself blocking from the child never answering.
-    privateFileDebug("worker-spawn-start");
-    const token = randomBytes(32).toString("hex");
-    const child = options.spawn(
-      [
-        executable,
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-EncodedCommand",
-        encodedCommand,
-      ],
-      {
-        env: {
-          ...(win32.basename(executable).toLowerCase() === "powershell.exe"
-            ? windowsPowerShellWorkerEnv(options.env, options.systemRoot)
-            : options.env),
-          // The script refuses a loopback connection unless its single
-          // request frame presents this token; environment, never argv, so
-          // it stays out of the process list. The parent pid lets the
-          // listening script exit instead of orphaning when this process
-          // dies without closing the worker.
-          LANDO_PRIVATE_FILE_WORKER_TOKEN: token,
-          LANDO_PRIVATE_FILE_WORKER_PARENT_PID: String(process.pid),
-        },
-      },
-    );
-    // TEMPORARY value-file diagnostic (see privateFileDebug).
-    privateFileDebug("worker-spawn-returned");
-    processHandle = child;
-    workerToken = token;
-    stdoutReader = child.stdout.getReader();
-    // TEMPORARY value-file diagnostic (see privateFileDebug): forward the
-    // script's own stderr stage lines so a silent worker localizes to
-    // never-started, blocked-before-ReadLine, ReadLine-never-returned, or
-    // answered-but-unseen. The whitelist keeps paths and PowerShell error
-    // text out of the trace; everything else is drained and discarded as
-    // before.
-    const forwardWorkerStderr =
-      options.env.LANDO_VALUE_FILE_DEBUG === "1" || options.env.LANDO_VALUE_FILE_DEBUG === "worker";
-    stderrDrained = (async () => {
-      const stderr = child.stderr.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const next = await stderr.read();
-        if (next.done) return;
-        if (!forwardWorkerStderr || next.value === undefined) continue;
-        buffer += decoder.decode(next.value, { stream: true });
-        let newline = buffer.indexOf("\n");
-        while (newline >= 0) {
-          const line = buffer.slice(0, newline).replace(/\r$/u, "");
-          buffer = buffer.slice(newline + 1);
-          if (/^worker-script-[a-z-]+( [a-z-]+=[\w.-]+)*$/u.test(line)) {
-            privateFileDebug("worker-stderr", line);
-          }
-          newline = buffer.indexOf("\n");
-        }
-        // Tracing only: never let a chatty worker grow this buffer.
-        if (buffer.length > MAX_RESPONSE_BYTES) buffer = "";
-      }
-    })().then(
-      () => undefined,
-      () => undefined,
-    );
-    return child;
-  };
-
-  // The worker announces its loopback port as the first stdout line and
-  // then accepts one connection per operation. Stdout is drained after
-  // the announcement so a chatty worker can never block on a full pipe.
-  const announcePort = async (child: PrivateFileAccessProcess): Promise<number> => {
-    if (workerPort !== undefined) return workerPort;
-    const stdout = stdoutReader;
-    if (stdout === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
-    const announced = await Promise.race([
-      readLine(stdout, stdoutLineState).then((line) => ({ kind: "port" as const, line })),
-      child.exited.then((exitCode) => ({ kind: "exit" as const, exitCode })),
-    ]);
-    if (announced.kind === "exit")
-      throw new TypeError(`Private file ACL worker exited with ${announced.exitCode}.`);
-    const port = /^\d+$/u.test(announced.line.trim()) ? Number(announced.line.trim()) : Number.NaN;
-    if (!Number.isInteger(port) || port < 1 || port > 65_535)
-      throw new TypeError("Private file ACL worker announced an invalid port.");
-    // TEMPORARY value-file diagnostic (see privateFileDebug).
-    privateFileDebug("worker-port", `port=${port}`);
-    void (async () => {
-      while (true) {
-        const next = await stdout.read();
-        if (next.done) return;
-      }
-    })().catch(() => undefined);
-    workerPort = port;
-    return port;
-  };
-
-  // One connection per operation, carrying one JSON line that presents
-  // the token alongside the request. A persistent connection hung in the
-  // guide scenario on Windows x64: PowerShell's StreamReader returned
-  // the token line and never the request line, although both travelled
-  // in a single socket write the parent's counters showed flushed
-  // (PR #4295 round 17), while native sequential operations on one
-  // connection passed. Making every operation the first and only line
-  // on a fresh connection removes the second-ReadLine dependency
-  // entirely, for the first operation and every later one; loopback
-  // reconnects are cheap next to the ACL work itself.
-  const connectForOperation = async (
-    child: PrivateFileAccessProcess,
-  ): Promise<PrivateFileAccessWorkerConnection> => {
-    const port = await announcePort(child);
-    const established = await (options.connect ?? connectPrivateFileWorkerSocket)(port);
-    if (processHandle !== child) {
-      // Closed or replaced while connecting; never leak the socket.
-      established.destroy();
-      throw new TypeError("Private file ACL worker closed while connecting.");
-    }
-    // TEMPORARY value-file diagnostic (see privateFileDebug).
-    privateFileDebug("worker-connected", `port=${port}`);
-    activeConnection = established;
-    return established;
-  };
-
   const execute = async (operation: WorkerOperation, path: string): Promise<void> => {
     if (closed) throw new TypeError("Private file ACL worker is closed.");
-    const running = processHandle?.exitCode === null ? processHandle : undefined;
     sequence += 1;
     const id = String(sequence);
     let ok: boolean;
     let refusalError: string | undefined;
     // TEMPORARY value-file diagnostic (see privateFileDebug): the heartbeat
     // separates a slow cold start (response eventually lands) from a spawn
-    // or write that never settles, within one scenario timeout window.
+    // that never settles, within one scenario timeout window.
     const requestStartedAt = performance.now();
-    privateFileDebug(
-      "worker-request-start",
-      `operation=${operation} cold=${running === undefined ? "yes" : "no"}`,
-    );
+    privateFileDebug("worker-request-start", `operation=${operation} cold=yes`);
     const heartbeat = setInterval(
       () => {
         privateFileDebug(
@@ -663,40 +411,93 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
       process.env.LANDO_VALUE_FILE_DEBUG === "worker" ? 5_000 : 2_000,
     );
     heartbeat.unref?.();
+    let child: PrivateFileAccessProcess | undefined;
+    let stderrDrained: Promise<void> | undefined;
     try {
-      const pathBase64 = Buffer.from(path, "utf16le").toString("base64");
-      const result = await withAclDeadline(
-        async () => {
-          const child = running ?? start();
-          const token = workerToken;
-          if (token === undefined) throw new TypeError("Private file ACL worker stdout is unavailable.");
-          const requestLine = `${JSON.stringify({ token, id, operation, pathBase64 })}\n`;
-          const established = await connectForOperation(child);
-          try {
-            await established.write(requestLine, "request");
-            // TEMPORARY value-file diagnostic (see privateFileDebug).
-            privateFileDebug("worker-request-written", `operation=${operation}`);
-            return await Promise.race([
-              readLine(established.reader, { buffer: "" }).then((line) => ({
-                kind: "response" as const,
-                line,
-              })),
-              child.exited.then((exitCode) => ({ kind: "exit" as const, exitCode })),
-            ]);
-          } finally {
-            if (activeConnection === established) activeConnection = undefined;
-            established.destroy();
+      const result = await withAclDeadline(async () => {
+        const executable =
+          options.powershellPath ?? win32.join(options.systemRoot, ...POWERSHELL_RELATIVE_PATH);
+        // TEMPORARY value-file diagnostic (see privateFileDebug): distinguishes
+        // the spawn call itself blocking from the child never answering.
+        privateFileDebug("worker-spawn-start");
+        // One-shot per operation: the request rides in environment
+        // variables, never argv (path privacy, command-line length) and
+        // never a stream PowerShell must read. After the parent consumed
+        // its own stdin to EOF, PowerShell 5.1 on Windows x64 never
+        // returned a request line from a stdin pipe or a loopback socket
+        // (PR #4417 and predecessors), while stdout answers arrived; a
+        // cold start per operation (about 0.5s observed) is the price of
+        // a transport with no read side at all.
+        child = options.spawn(
+          [
+            executable,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encodedCommand,
+          ],
+          {
+            env: {
+              ...(win32.basename(executable).toLowerCase() === "powershell.exe"
+                ? windowsPowerShellWorkerEnv(options.env, options.systemRoot)
+                : options.env),
+              LANDO_PRIVATE_FILE_WORKER_ID: id,
+              LANDO_PRIVATE_FILE_WORKER_OPERATION: operation,
+              LANDO_PRIVATE_FILE_WORKER_PATH_BASE64: Buffer.from(path, "utf16le").toString("base64"),
+            },
+          },
+        );
+        // TEMPORARY value-file diagnostic (see privateFileDebug).
+        privateFileDebug("worker-spawn-returned");
+        privateFileDebug("worker-request-written", `operation=${operation}`);
+        activeChild = child;
+        // TEMPORARY value-file diagnostic (see privateFileDebug): forward the
+        // script's own stderr stage lines so a silent worker localizes to
+        // never-started, blocked in the operation, or answered-but-unseen.
+        // The whitelist keeps paths and PowerShell error text out of the
+        // trace; everything else is drained and discarded as before.
+        const forwardWorkerStderr =
+          options.env.LANDO_VALUE_FILE_DEBUG === "1" || options.env.LANDO_VALUE_FILE_DEBUG === "worker";
+        stderrDrained = (async () => {
+          const stderr = child.stderr.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (true) {
+            const next = await stderr.read();
+            if (next.done) return;
+            if (!forwardWorkerStderr || next.value === undefined) continue;
+            buffer += decoder.decode(next.value, { stream: true });
+            let newline = buffer.indexOf("\n");
+            while (newline >= 0) {
+              const line = buffer.slice(0, newline).replace(/\r$/u, "");
+              buffer = buffer.slice(newline + 1);
+              if (/^worker-script-[a-z-]+( [a-z-]+=[\w.-]+)*$/u.test(line)) {
+                privateFileDebug("worker-stderr", line);
+              }
+              newline = buffer.indexOf("\n");
+            }
+            // Tracing only: never let a chatty worker grow this buffer.
+            if (buffer.length > MAX_RESPONSE_BYTES) buffer = "";
           }
-        },
-        running === undefined ? coldStartTimeoutMs : operationTimeoutMs,
-      );
+        })().then(
+          () => undefined,
+          () => undefined,
+        );
+        // The answer is the single stdout line; the process then exits.
+        // Wait for both so the child is always reaped, and so an ok=true
+        // line from a process that then fails is not taken as success.
+        const line = await readLine(child.stdout.getReader(), { buffer: "" });
+        const exitCode = await child.exited;
+        return { line, exitCode };
+      }, coldStartTimeoutMs);
       // TEMPORARY value-file diagnostic (see privateFileDebug).
       privateFileDebug(
-        result.kind === "response" ? "worker-response" : "worker-exit-observed",
+        "worker-response",
         `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)}`,
       );
-      if (result.kind === "exit")
-        throw new TypeError(`Private file ACL worker exited with ${result.exitCode}.`);
       const response = decodeResponse(JSON.parse(result.line));
       // TEMPORARY value-file diagnostic (see privateFileDebug).
       privateFileDebug(
@@ -704,6 +505,8 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
         `operation=${operation} id=${id} responseId=${response.id} ok=${response.ok}`,
       );
       if (response.id !== id) throw new TypeError("Private file ACL worker answered another request.");
+      if (response.ok && result.exitCode !== 0)
+        throw new TypeError(`Private file ACL worker exited with ${result.exitCode}.`);
       ok = response.ok;
       refusalError = response.error;
     } catch (cause) {
@@ -712,12 +515,30 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
         "worker-request-failed",
         `operation=${operation} waitedMs=${Math.round(performance.now() - requestStartedAt)} ${workerErrorKind(cause)}`,
       );
-      await closeProcess();
       throw cause;
     } finally {
       clearInterval(heartbeat);
+      if (child !== undefined) {
+        const spawnedChild = child;
+        if (activeChild === spawnedChild) activeChild = undefined;
+        if (spawnedChild.exitCode === null) {
+          // Deadline, close, or a malformed answer: never leave a
+          // PowerShell process behind, and reap it before returning so
+          // a later operation never overlaps it.
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug("worker-close-start", "exited=no");
+          spawnedChild.kill();
+          await withAclDeadline(
+            () => Promise.all([spawnedChild.exited, stderrDrained]),
+            operationTimeoutMs,
+          ).catch(() => undefined);
+          // TEMPORARY value-file diagnostic (see privateFileDebug).
+          privateFileDebug("worker-close-end");
+        } else {
+          await withAclDeadline(() => stderrDrained, operationTimeoutMs).catch(() => undefined);
+        }
+      }
     }
-    // A refusal is an answer: the process stays usable, and starting another takes longer than a probe allows.
     if (!ok) {
       // TEMPORARY value-file diagnostic (see privateFileDebug).
       privateFileDebug("worker-request-rejected", `operation=${operation} id=${id}`);
@@ -746,115 +567,18 @@ export const makePrivateFileAccessWorker = (options: PrivateFileAccessWorkerOpti
       run(kind === "directory" ? "verify-directory" : "verify", path),
     close: async () => {
       closed = true;
-      await closeProcess();
+      // Interrupt the active operation's process; queued operations see
+      // the closed flag when their turn comes and never spawn.
+      if (activeChild !== undefined && activeChild.exitCode === null) activeChild.kill();
       await queue;
     },
   };
 };
 
 /**
- * Connect to the worker's announced loopback port. The protocol runs over
- * this socket, never the child's standard handles: on Windows x64,
- * PowerShell 5.1 never answered its first request after the parent consumed
- * its own stdin pipe to EOF (PR #4295), through Bun.spawn and
- * child_process alike, with descriptor 0 closed and the standard input
- * handle replaced with NUL; script tracing proved it reached ReadLine on a
- * pipe the request bytes never arrived on, while stdout and stderr wiring
- * worked. A loopback socket the worker listens on itself has no inherited
- * handle to substitute.
- *
- * Keep the socket flowing under this adapter's own data queue rather than
- * handing it to a pull-based web-stream reader: response bytes are
- * buffered as they arrive, the socket is resumed around the write, and
- * the write is traced with the socket's byte counters so CI can
- * distinguish bytes accepted by the parent from bytes the worker
- * actually received (the distinction PR #4295 rounds 13-17 turned on).
- */
-const connectPrivateFileWorkerSocket = (port: number): Promise<PrivateFileAccessWorkerConnection> =>
-  new Promise((resolve, reject) => {
-    const socket = connect({ host: "127.0.0.1", port });
-    socket.setNoDelay(true);
-    const chunks: Uint8Array[] = [];
-    const waiters: Array<
-      (result: { readonly done: boolean; readonly value: Uint8Array | undefined }) => void
-    > = [];
-    let queuedBytes = 0;
-    let ended = false;
-    const wakeReaders = (): void => {
-      while (waiters.length > 0 && (chunks.length > 0 || ended)) {
-        const waiter = waiters.shift();
-        if (waiter === undefined) return;
-        const value = chunks.shift();
-        if (value !== undefined) queuedBytes -= value.byteLength;
-        waiter(value === undefined ? { done: true, value: undefined } : { done: false, value });
-      }
-    };
-    const finishReading = (): void => {
-      ended = true;
-      wakeReaders();
-    };
-    socket.on("data", (chunk: Buffer) => {
-      // Flowing mode must not turn a broken or hostile worker into an
-      // unbounded buffer; protocol responses are far below this cap.
-      if (queuedBytes + chunk.byteLength > MAX_RESPONSE_BYTES * 2) {
-        chunks.length = 0;
-        queuedBytes = 0;
-        finishReading();
-        socket.destroy();
-        return;
-      }
-      chunks.push(chunk);
-      queuedBytes += chunk.byteLength;
-      wakeReaders();
-    });
-    socket.once("end", finishReading);
-    socket.once("close", finishReading);
-    const onError = (cause: Error): void => reject(cause);
-    socket.once("error", onError);
-    socket.once("connect", () => {
-      socket.removeListener("error", onError);
-      // Later socket failures surface through the response reader and the
-      // request deadline; an unhandled error would crash the host process.
-      socket.on("error", finishReading);
-      socket.resume();
-      resolve({
-        write: (data, label = "request") =>
-          new Promise<void>((resolveWrite, rejectWrite) => {
-            const bytes = Buffer.byteLength(data);
-            const before = socket.bytesWritten;
-            socket.resume();
-            socket.write(data, (cause) => {
-              socket.resume();
-              // TEMPORARY value-file diagnostic (see privateFileDebug).
-              privateFileDebug(
-                "worker-socket-write",
-                `label=${label} bytes=${bytes} before=${before} after=${socket.bytesWritten} writable=${socket.writableLength} flowing=${socket.readableFlowing ?? "unknown"} paused=${socket.isPaused() ? "yes" : "no"} error=${cause ? "yes" : "no"}`,
-              );
-              if (cause) rejectWrite(cause);
-              else resolveWrite();
-            });
-          }),
-        reader: {
-          read: () =>
-            new Promise((resolveRead) => {
-              waiters.push(resolveRead);
-              wakeReaders();
-            }),
-        },
-        destroy: () => {
-          chunks.length = 0;
-          queuedBytes = 0;
-          finishReading();
-          socket.destroy();
-        },
-      });
-    });
-  });
-
-/**
- * Spawn the ACL worker through node:child_process with stdin ignored: the
- * protocol connection is the loopback socket above, and only the port
- * announcement (stdout) and diagnostics (stderr) use pipes.
+ * Spawn the one-shot ACL worker through node:child_process with stdin
+ * ignored: the request rides in the environment, the answer is one
+ * stdout line, and diagnostics use stderr.
  */
 export const childProcessPrivateFileAccessSpawn: PrivateFileAccessSpawn = (command, options) => {
   const [executable, ...args] = command;
