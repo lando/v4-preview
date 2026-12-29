@@ -148,3 +148,54 @@ still a valid observation. Disabled owners contribute no package metadata.
 Blood 0.0.26 typed decoding rejects these nested duplicates. Rerun the matrix
 when updating the compiler or changing schemas. These checks establish
 behavior for the tested documents only. They provide no proof of file origin.
+
+## Versioned npm observations
+
+The original discovery functions retain the flattened fixture format.
+The separate `discover_npm_for_completion` function uses the same command
+selection with versioned npm observations. Each registry row requires
+`name`, `version`, `path`, `requestedSelector` and `source: "installed"`.
+For a root of `/fixture/app/plugins`, a supported entry looks like this.
+
+```json
+{
+  "@example/fx": {
+    "name": "@example/fx",
+    "version": "1.0.0",
+    "path": "/fixture/app/plugins/@example/fx/1.0.0",
+    "requestedSelector": "latest",
+    "source": "installed"
+  }
+}
+```
+
+The supported selector is `latest` or the exact canonical numeric version.
+The SDK rejects duplicate fields and entries, bundled substitutions and
+other source shapes. For this profile, the existing narrow manifest
+envelope accepts `index.js` as well as `index.ts` solely as metadata.
+
+Discovery can call `npm_packages(root, registry, disabled)` before acquiring
+package bodies. It returns active scope, package and version components
+in registry order. Construct the directory relative to an independently
+authorized root handle from those components. The serialized registry path
+is checked for equality and is never used to open a file. Preserve original
+registry bytes and pass only the selected active package observations to
+the second function. Retain all three observed scopes and keep unknown
+observations outside this interface.
+
+Both stages limit each registry to 32 KiB and 32 entries, each path to
+640 bytes, and disabled names to 128 entries of at most 96 bytes each.
+The second stage also limits each package to 16 KiB and the observation
+to 256 KiB. Enforce the package and aggregate observation limits while
+reading, before returning acquired bytes to the SDK. The SDK binds the
+npm observation in a separate digest domain.
+Directory custody, freshness and spelling policy belong to the caller.
+This profile supports inert metadata for a bounded subset of npm installs.
+
+
+Run `python3 -B installed/check_npm.py /path/to/pinned/reference/source`
+from `native/sdk` with Bun and Blood 0.0.26 on PATH. The harness calls the
+pinned TypeScript registry planner with a supplied synthetic path and checks
+the serialized rows for both supported selectors in a disposable Blood
+workspace. It checks the writer projection and SDK decoding. Plugin installation
+and activation are outside the harness.

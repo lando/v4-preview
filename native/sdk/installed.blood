@@ -34,6 +34,13 @@ pub struct Installed {
 @std.Json(deny_unknown_fields)
 priv struct Registration { name: str, version: str, path: str }
 
+// The acquisition caller derives a relative directory from these components.
+pub struct NpmPackage { pub scope: str, pub name: str, pub version: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct NpmRegistration { name: str, version: str, path: str, requestedSelector: str, source: str }
+
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 priv struct Declaration {
@@ -76,7 +83,7 @@ priv fn valid_identity(name: str, version: str) -> bool {
     true
 }
 
-priv fn read_descriptor(source: InstalledSource, row: Registration) -> Observed fails { DiscoveryError } {
+priv fn read_descriptor(source: InstalledSource, row: Registration, npm: bool) -> Observed fails { DiscoveryError } {
     for item in source.packages {
         if item.path != row.path { continue }
         let package = std.json.decode<Envelope>(item.body) ?? fail .Unavailable
@@ -85,7 +92,7 @@ priv fn read_descriptor(source: InstalledSource, row: Registration) -> Observed 
             desc.name != row.name || desc.version != row.version { fail .Unavailable }
         if desc.api != 4 { fail .UnsupportedApi }
         let commands = desc.contributes.commands
-        if desc.entry != "index.ts" || commands.is_empty() || commands.len() > 16 { fail .UnsupportedRequest }
+        if (desc.entry != "index.ts" && !(npm && desc.entry == "index.js")) || commands.is_empty() || commands.len() > 16 { fail .UnsupportedRequest }
         let seen: Vec<str> = []
         for cmd in commands {
             if (try check_id(cmd.id)).is_err() || !printable(cmd.summary, 160)
@@ -121,7 +128,7 @@ priv fn registrations(source: InstalledSource, disabled: Vec<str>) -> Vec<Observ
         if names.contains(key) || paths.contains(row.path) { fail .Conflict }
         names.push(move key)
         paths.push(row.path.clone())
-        if !disabled.contains(row.name) { rows.push(read_descriptor(source, row)?) }
+        if !disabled.contains(row.name) { rows.push(read_descriptor(source, row, false)?) }
     }
     if !cursor.at_end() { fail .Unavailable }
     let provided: Vec<str> = []
@@ -130,6 +137,76 @@ priv fn registrations(source: InstalledSource, disabled: Vec<str>) -> Vec<Observ
         provided.push(item.path.clone())
     }
     rows
+}
+
+priv fn npm_registrations(root: str, registry: str) -> Vec<Registration> fails { DiscoveryError } {
+    if !valid_root(root) || registry.len() > 32768 { fail .Unavailable }
+    let cursor = std.json.Cursor.new(registry)
+    let rows: Vec<Registration> = []
+    let names = Set.new<str>()
+    let bundled = builtins()
+    loop {
+        let field = cursor.next_field() ?? fail .Unavailable
+        let .Some(entry) = field else { break }
+        if rows.len() >= 32 { fail .UnsupportedRequest }
+        let key = entry.key_str() ?? fail .Unavailable
+        let fields = entry.value
+        let keys = Set.new<str>()
+        loop {
+            let field = fields.next_field() ?? fail .Unavailable
+            let .Some(item) = field else { break }
+            if !keys.insert(item.key_str() ?? fail .Unavailable) { fail .Conflict }
+        }
+        if !fields.at_end() { fail .Unavailable }
+        let row = entry.value.decode<NpmRegistration>() ?? fail .Unavailable
+        if row.source != "installed" || row.name != key || !valid_identity(row.name, row.version) ||
+            row.path.len() > 640 ||
+            row.path != "$root/${row.name}/${row.version}" { fail .Unavailable }
+        if row.requestedSelector != "latest" && row.requestedSelector != row.version { fail .UnsupportedRequest }
+        for plugin in bundled { if plugin.name == row.name { fail .Conflict } }
+        if !names.insert(key) { fail .Conflict }
+        rows.push(Registration { name: row.name, version: row.version, path: row.path })
+    }
+    if !cursor.at_end() { fail .Unavailable }
+    rows
+}
+
+pub fn npm_packages(root: str, registry: str, disabled: Vec<str>) -> Vec<NpmPackage> fails { DiscoveryError } {
+    check_disabled(disabled)?
+    let packages: Vec<NpmPackage> = []
+    for row in npm_registrations(root, registry)? {
+        if disabled.contains(row.name) { continue }
+        let parts = row.name.split("/")
+        packages.push(NpmPackage { scope: parts[0].clone(), name: parts[1].clone(), version: row.version.clone() })
+    }
+    packages
+}
+
+priv fn npm_descriptors(source: InstalledSource, disabled: Vec<str>) -> Vec<Observed> fails { DiscoveryError } {
+    let rows: Vec<Observed> = []
+    let paths = Set.new<str>()
+    for row in npm_registrations(source.root, source.registry)? {
+        if disabled.contains(row.name) { continue }
+        paths.insert(row.path.clone())
+        rows.push(read_descriptor(source, row, true)?)
+    }
+    let provided = Set.new<str>()
+    for item in source.packages {
+        if !paths.contains(item.path) || !provided.insert(item.path.clone()) { fail .Conflict }
+    }
+    rows
+}
+
+priv fn check_disabled_bounds(disabled: Vec<str>) fails { DiscoveryError } {
+    if disabled.len() > 128 { fail .UnsupportedRequest }
+    for name in disabled { if name.len() > 96 { fail .UnsupportedRequest } }
+}
+
+priv fn check_disabled(disabled: Vec<str>) fails { DiscoveryError } {
+    check_disabled_bounds(disabled)?
+    for plugin in builtins() {
+        if disabled.contains(plugin.name) { fail .UnsupportedRequest }
+    }
 }
 
 priv fn validate_sources(sources: Vec<InstalledSource>) fails { DiscoveryError } {
@@ -170,11 +247,21 @@ pub fn discover_installed(api: u64, sources: Vec<InstalledSource>, occupied: Vec
 // against active spelling policy, tooling and other command owners.
 pub fn discover_for_completion(api: u64, sources: Vec<InstalledSource>, occupied: Vec<str>,
     disabled: Vec<str>) -> Installed fails { DiscoveryError } {
+    select_installed(api, sources, occupied, disabled, false)?
+}
+
+pub fn discover_npm_for_completion(api: u64, sources: Vec<InstalledSource>, occupied: Vec<str>,
+    disabled: Vec<str>) -> Installed fails { DiscoveryError } {
+    select_installed(api, sources, occupied, disabled, true)?
+}
+
+priv fn select_installed(api: u64, sources: Vec<InstalledSource>, occupied: Vec<str>,
+    disabled: Vec<str>, npm: bool) -> Installed fails { DiscoveryError } {
     if api != 1 { fail .UnsupportedApi }
     validate_sources(sources)?
-    if occupied.len() > 4096 || disabled.len() > 128 { fail .UnsupportedRequest }
+    if occupied.len() > 4096 { fail .UnsupportedRequest }
     for id in occupied { if id.len() > 256 { fail .UnsupportedRequest } }
-    for name in disabled { if name.len() > 96 { fail .UnsupportedRequest } }
+    check_disabled_bounds(disabled)?
     let taken = occupied.clone()
     let bundled: Vec<str> = []
     for plugin in builtins() {
@@ -188,7 +275,8 @@ pub fn discover_for_completion(api: u64, sources: Vec<InstalledSource>, occupied
     for scope in ["system", "user", "app"] {
         for source in sources {
             if source.scope != scope { continue }
-            for observation in registrations(source, disabled)? {
+            let observations = if npm { npm_descriptors(source, disabled)? } else { registrations(source, disabled)? }
+            for observation in observations {
                 let name = observation.descriptor.name
                 if bundled.contains(name) { fail .Conflict }
                 let i: u64 = 0
@@ -214,7 +302,8 @@ pub fn discover_for_completion(api: u64, sources: Vec<InstalledSource>, occupied
                 manifest_digest: owner.digest.clone(), aliases, hidden: cmd.hidden })
         }
     }
-    let parts: Vec<str> = ["installed-v1", std.json.encode(sources), protected_ids, std.json.encode(disabled)]
+    let domain = if npm { "npm-installed-v1" } else { "installed-v1" }
+    let parts: Vec<str> = [domain, std.json.encode(sources), protected_ids, std.json.encode(disabled)]
     let key = std.json.encode(parts)
     Installed { digest: std.enc.hex_str(std.crypto.sha256(key)), commands: move commands }
 }

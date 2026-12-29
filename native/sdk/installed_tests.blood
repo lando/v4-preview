@@ -121,3 +121,92 @@ test "completion keeps hidden acceptance and ordered alias claims separate from 
         assert (try discover_for_completion(1, isolated(app), [], [])).is_err()
     }
 }
+
+priv fn npm_fixture(scope: str, pkg: str, id: str, selector: str) -> InstalledSource {
+    let source = synthetic(scope, pkg, id)
+    let name = "@example/$pkg"
+    let path = "${source.root}/$name/1.0.0"
+    source.registry = "{\"${name}\":{\"name\":\"${name}\",\"version\":\"1.0.0\",\"path\":\"${path}\",\"requestedSelector\":\"${selector}\",\"source\":\"installed\"}}"
+    source.packages[0].path = path
+    source
+}
+
+test "npm observations expose validated components and retain raw identity" {
+    let app = npm_fixture("app", "fx", "fx:dump", "latest")
+    let packages = npm_packages(app.root, app.registry, [])?
+    assert packages.len() == 1
+    assert packages[0].scope == "@example" && packages[0].name == "fx" && packages[0].version == "1.0.0"
+    let snapshot = discover_npm_for_completion(1, isolated(app), [], [])?
+    assert snapshot.commands.len() == 1 && snapshot.commands[0].id == "fx:dump"
+    assert snapshot.commands[0].manifest_digest == std.enc.hex_str(std.crypto.sha256(app.packages[0].body))
+    let spaced = app.clone()
+    spaced.registry = " ${app.registry}"
+    assert discover_npm_for_completion(1, isolated(spaced), [], [])?.digest != snapshot.digest
+    let empty: Vec<InstalledSource> = [empty_layer("system"), empty_layer("user"), empty_layer("app")]
+    assert discover_npm_for_completion(1, empty, [], [])?.digest != discover_for_completion(1, empty, [], [])?.digest
+    let exact = npm_fixture("app", "fx", "fx:dump", "1.0.0")
+    assert discover_npm_for_completion(1, isolated(exact), [], [])?.commands.len() == 1
+    let javascript_entry = exact.clone()
+    javascript_entry.packages[0].body = std.text.replace(exact.packages[0].body, "index.ts", "index.js")
+    assert discover_npm_for_completion(1, isolated(javascript_entry), [], [])?.commands.len() == 1
+    let fixture_js = synthetic("app", "fx", "fx:dump")
+    fixture_js.packages[0].body = std.text.replace(fixture_js.packages[0].body, "index.ts", "index.js")
+    assert (try discover_for_completion(1, isolated(fixture_js), [], [])).is_err()
+    assert (try discover_for_completion(1, isolated(app), [], [])).is_err()
+    assert (try discover_npm_for_completion(1, isolated(synthetic("app", "fx", "fx:dump")), [], [])).is_err()
+}
+
+test "npm observations refuse unsupported registry rows before exposing components" {
+    let app = npm_fixture("app", "fx", "fx:dump", "latest")
+    for selector in ["", "^1.0.0", "2.0.0", "next", "file:private-canary", "git+https://private-canary.invalid"] {
+        let rejected = npm_fixture("app", "fx", "fx:dump", selector)
+        assert (try npm_packages(rejected.root, rejected.registry, [])).is_err()
+        assert (try discover_npm_for_completion(1, isolated(rejected), [], [])).is_err()
+    }
+    let row = app.registry[1..app.registry.len()-1].clone()
+    let duplicated = "{$row,$row}"
+    let missing_selector = std.text.replace(app.registry, r#","requestedSelector":"latest""#, "")
+    assert missing_selector != app.registry && (try std.json.Value.parse(missing_selector)).is_ok()
+
+    for registry in [duplicated, std.text.replace(app.registry, "/@example/fx/", "/@example-fx/"),
+        std.text.replace(app.registry, "/@example/fx/", "/@example/../fx/"),
+        missing_selector,
+        std.text.replace(app.registry, r#""requestedSelector":"latest""#, r#""requestedSelector":"latest","git":{}"#),
+        std.text.replace(app.registry, r#","source":"installed""#, ""),
+        std.text.replace(app.registry, r#""source":"installed""#, r#""source":"linked""#),
+        std.text.replace(app.registry, r#""requestedSelector":"latest""#, r#""requestedSelector":"latest","requestedSelector":"1.0.0""#)] {
+        assert (try npm_packages(app.root, registry, [])).is_err()
+    }
+    let invalid = npm_fixture("app", "other", "fx:other", "^1.0.0")
+    let invalid_row = invalid.registry[1..invalid.registry.len()-1].clone()
+    let mixed = app.clone()
+    mixed.registry = "{$row,$invalid_row}"
+    assert (try npm_packages(mixed.root, mixed.registry, ["@example/other"])).is_err()
+    assert (try discover_npm_for_completion(1, isolated(mixed), [], ["@example/other"])).is_err()
+    let wrong_identity = app.clone()
+    wrong_identity.packages[0].body = std.text.replace(app.packages[0].body, "@example/fx", "@example/other")
+    assert (try discover_npm_for_completion(1, isolated(wrong_identity), [], [])).is_err()
+    let duplicate_package_field = app.clone()
+    duplicate_package_field.packages[0].body = std.text.replace(app.packages[0].body,
+        r#""name":"@example/fx""#, r#""name":"@example/fx","name":"@example/fx""#)
+    assert (try discover_npm_for_completion(1, isolated(duplicate_package_field), [], [])).is_err()
+}
+
+test "npm observations preserve scope order and can omit disabled package bytes" {
+    let system = npm_fixture("system", "fx", "fx:old", "latest")
+    let user = npm_fixture("user", "other", "fx:dump", "latest")
+    let app = npm_fixture("app", "fx", "fx:dump", "1.0.0")
+    let layers: Vec<InstalledSource> = [app.clone(), user.clone(), system.clone()]
+    let snapshot = discover_npm_for_completion(1, layers, [], [])?
+    assert snapshot.commands.len() == 1
+    assert snapshot.commands[0].plugin == "@example/fx" && snapshot.commands[0].provenance == "app"
+    assert discover_npm_for_completion(1, layers, ["fx:dump"], [])?.commands.is_empty()
+    assert (try discover_npm_for_completion(1, layers, [], ["@example/fx"])).is_err()
+    app.packages = []
+    system.packages = []
+    let partial: Vec<InstalledSource> = [app.clone(), user.clone(), system.clone()]
+    assert (try discover_npm_for_completion(1, partial, [], [])).is_err()
+    assert npm_packages(app.root, app.registry, ["@example/fx"])?.is_empty()
+    let filtered = discover_npm_for_completion(1, partial, [], ["@example/fx"])?
+    assert filtered.commands.len() == 1 && filtered.commands[0].plugin == "@example/other"
+}
