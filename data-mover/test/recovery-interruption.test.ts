@@ -4,10 +4,10 @@ import { mkdir, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   deleteCheckpoint,
+  listCheckpointRetirements,
   listCheckpoints,
   publishCheckpoint,
   purgeCheckpointManifests,
-  recoverCheckpointRemovals,
   resolveCheckpointRemoval,
 } from "@lando/data-mover/checkpoints";
 import { prepareConfirmedRecovery, recoveryInventory } from "@lando/data-mover/recovery-catalog";
@@ -64,7 +64,7 @@ test("checkpoint recovery after a folder returns cannot consume a GC retirement"
   withCheckpoints((f) =>
     Effect.gen(function* () {
       const { archive, checkpoint, before, purge } = yield* interrupt(f);
-      yield* recoverCheckpointRemovals(f.owner);
+      for (const entry of yield* listCheckpointRetirements(f.owner)) yield* deleteCheckpoint(entry);
       expect(yield* Effect.promise(() => Bun.file(archive).exists())).toBe(true);
       expect(yield* listCheckpoints(f.owner)).toEqual([]);
       expect(yield* resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.result)).toMatchObject({
@@ -165,7 +165,7 @@ test("partial retirement holds both shared manifests and an existing removal but
       const later = yield* manifest(yield* nativeSnapshot);
       yield* publishCheckpoint(later);
       yield* retire(later.id);
-      yield* recoverCheckpointRemovals(f.owner);
+      for (const entry of yield* listCheckpointRetirements(f.owner)) yield* deleteCheckpoint(entry);
       expect(f.removals).toEqual(later.members.map(({ handle }) => handle.id));
       expect(yield* listCheckpoints(f.owner)).toEqual([]);
       for (const entry of [ordinary, shared, checkpoint]) {
