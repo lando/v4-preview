@@ -82,7 +82,7 @@ body {
 }
 ```
 
-If you already have a theme, use its directory instead. Replace `hello-theme` with your theme's `package.json` name in both the mount target below and the gscan command below.
+If you already have a theme, use its directory instead. Replace `hello-theme` with your theme's `package.json` name in the mount target and the gscan command below.
 
 ## Add the Ghost service
 
@@ -118,7 +118,7 @@ services:
 - `storage` keeps `/var/lib/ghost/content` in a named volume, so the database and uploaded files survive when Lando recreates the container.
 - On Linux with rootless Podman, including the default `lando` provider, `projectUser: "1000:1000"` maps the image's `node` user (UID 1000) to your host user. When Ghost starts, the image makes `node` the owner of everything under its content folder and leaves the group unchanged. The mapping keeps your theme files owned by you. See [Who owns your app files](./file-ownership.mdx).
 
-On macOS and Windows, or if you use Docker or rootful Podman, remove the `projectUser` line from `.lando.yml` before starting the app.
+On macOS and Windows, or if you use Docker or rootful Podman, remove the `projectUser` line from `.lando.yml` before starting the app. On Linux, Ghost still changes the owner of your theme files to the image's `node` user. If your user ID isn't 1000, or you use rootless Docker, use the default `lando` provider and keep `projectUser` so you can still edit the files on your host.
 
 Start the app and look up the URL:
 
