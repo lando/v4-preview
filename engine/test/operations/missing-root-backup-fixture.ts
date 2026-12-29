@@ -1,8 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  APP_LABEL,
+  APP_ROOT_LABEL,
+  PROVIDER_LABEL,
+  SNAPSHOT_ID_LABEL,
+  SNAPSHOT_STORE_LABEL,
+  STORE_LABEL,
+  VOLUME_SNAPSHOT_LABEL,
+} from "@lando/container-runtime/labels";
 import { makeDataMoverService } from "@lando/data-mover/service";
+import { snapshotStoreIdentity } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
@@ -12,6 +22,7 @@ import {
   SNAPSHOT_INFO_VERSION,
   ServiceName,
   SnapshotInfo,
+  type VolumeSnapshotArtifact,
   planAppIdentity,
   snapshotHandle,
 } from "@lando/sdk/schema";
@@ -25,6 +36,10 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { makeHarness } from "./destroy-progress-topology-support.ts";
+
+export const recordingEngine = { fingerprint: "recording", endpoint: "unix:///recording" };
+export const nativeRef = ({ id, digest, sizeBytes }: SnapshotInfo, provider = ProviderId.make("lando")) =>
+  ({ provider, engine: recordingEngine, id, digest, sizeBytes, format: "native" }) as const;
 
 export const appliedRoot = (owner: ReturnType<typeof planAppIdentity>, app: AppId) => {
   const providerId = ProviderId.make("lando");
@@ -98,6 +113,32 @@ const backup = async (base: string, harness: ReturnType<typeof makeHarness>) => 
   const directory = dirname(sidecar);
   const archive = join(directory, `${info.id}.tar`);
   await writeFile(archive, "payload");
+  const replaceArchiveWithNativeSnapshots = async (
+    providerId: ProviderId,
+    snapshots: readonly SnapshotInfo[],
+  ) => {
+    await unlink(archive);
+    const store = await Effect.runPromise(snapshotStoreIdentity({ paths }));
+    const images = new Map<string, VolumeSnapshotArtifact>();
+    for (const snapshot of snapshots) {
+      const ref = nativeRef(snapshot, providerId);
+      await writeSnapshot({ ...snapshot, native: ref });
+      images.set(ref.id, {
+        ref,
+        createdAt: snapshot.createdAt,
+        labels: {
+          [APP_LABEL]: snapshot.store.app,
+          [APP_ROOT_LABEL]: snapshot.owner.appRoot,
+          [STORE_LABEL]: snapshot.store.store,
+          [PROVIDER_LABEL]: providerId,
+          [SNAPSHOT_STORE_LABEL]: store,
+          [SNAPSHOT_ID_LABEL]: ref.id,
+          [VOLUME_SNAPSHOT_LABEL]: "TRUE",
+        },
+      });
+    }
+    return images;
+  };
   const access = await Effect.runPromise(
     PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
   );
@@ -133,6 +174,7 @@ const backup = async (base: string, harness: ReturnType<typeof makeHarness>) => 
     mover,
     checkpoint,
     writeSnapshot,
+    replaceArchiveWithNativeSnapshots,
     layer,
     events: harness.events,
   };

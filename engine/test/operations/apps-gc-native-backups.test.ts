@@ -2,38 +2,20 @@ import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import {
-  APP_LABEL,
-  APP_ROOT_LABEL,
-  PROVIDER_LABEL,
-  SNAPSHOT_ID_LABEL,
-  SNAPSHOT_STORE_LABEL,
-  STORE_LABEL,
-  VOLUME_SNAPSHOT_LABEL,
-} from "@lando/container-runtime/labels";
 import { IdleRuntimeGuard } from "@lando/container-runtime/runtime-provider";
-import { snapshotStoreIdentity } from "@lando/data-mover/snapshot-paths";
 import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, ProviderId, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
-import {
-  PathsService,
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-  StateStore,
-} from "@lando/sdk/services";
+import { AbsolutePath, ProviderId, planAppIdentity } from "@lando/sdk/schema";
+import { RuntimeProviderRegistry, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { provisionBucketSpecForKey } from "../../src/operations/worktree-provision.ts";
 import { readAppDataIdentity, recordAppDataIdentity } from "../../src/planner/data-identity.ts";
 import { byTag } from "./destroy-progress-topology-support.ts";
-import { appliedRoot, withBackup } from "./missing-root-backup-fixture.ts";
+import { appliedRoot, nativeRef, recordingEngine, withBackup } from "./missing-root-backup-fixture.ts";
 
 const providerId = ProviderId.make("lando");
-const engine = { fingerprint: "recording", endpoint: "unix:///recording" };
-const nativeRef = ({ id, digest, sizeBytes }: SnapshotInfo) =>
-  ({ provider: providerId, engine, id, digest, sizeBytes, format: "native" }) as const;
 
 const unavailable = (operation: string) =>
   new ProviderUnavailableError({
@@ -58,27 +40,7 @@ test.each(["backup approval", "mixed approval", "mixed purge"] as const)(
   (scenario) =>
     withBackup(async (f) => {
       const snapshots = [f.info, { ...f.info, id: randomUUID(), digest: sha256Hex("another") }];
-      await unlink(f.archive);
-      for (const info of snapshots) await f.writeSnapshot({ ...info, native: nativeRef(info) });
-      const paths = await Effect.runPromise(PathsService.pipe(Effect.provide(f.layer)));
-      const labels = {
-        [APP_LABEL]: f.app,
-        [APP_ROOT_LABEL]: f.root,
-        [STORE_LABEL]: f.info.store.store,
-        [PROVIDER_LABEL]: providerId,
-        [SNAPSHOT_STORE_LABEL]: await Effect.runPromise(snapshotStoreIdentity({ paths })),
-        [VOLUME_SNAPSHOT_LABEL]: "TRUE",
-      };
-      const images = new Map(
-        snapshots.map((info) => [
-          info.id,
-          {
-            ref: nativeRef(info),
-            createdAt: info.createdAt,
-            labels: { ...labels, [SNAPSHOT_ID_LABEL]: info.id },
-          },
-        ]),
-      );
+      const images = await f.replaceArchiveWithNativeSnapshots(providerId, snapshots);
       let running = false;
       let admissions = 0;
       const provider: RuntimeProviderShape = {
@@ -94,10 +56,13 @@ test.each(["backup approval", "mixed approval", "mixed purge"] as const)(
             ? Effect.succeed([...images.values()])
             : Effect.die("An idle engine cannot list snapshot images"),
         inspectVolumeSnapshot: (ref) =>
-          Effect.succeed({ engine, status: images.has(ref.id) ? ("present" as const) : ("absent" as const) }),
+          Effect.succeed({
+            engine: recordingEngine,
+            status: images.has(ref.id) ? ("present" as const) : ("absent" as const),
+          }),
         removeVolumeSnapshot: (ref, options) =>
           Effect.sync(() => {
-            expect(options).toEqual({ startRuntime: false, expectedEngine: engine });
+            expect(options).toEqual({ startRuntime: false, expectedEngine: recordingEngine });
             expect(images.delete(ref.id)).toBe(true);
           }),
       };
