@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { TEST_CERTIFICATES } from "@lando/sdk/test";
@@ -575,6 +575,170 @@ describe("NSS database discovery", () => {
     expect(await names({ HOME: home }, "darwin")).toEqual([]);
     expect(await names({ HOME: home }, "win32")).toEqual([]);
   });
+
+  const GECKO_FORKS = [
+    {
+      name: "Zen",
+      legacy: [".zen"],
+      xdg: ["zen"],
+      flatpakId: "app.zen_browser.zen",
+    },
+    {
+      name: "LibreWolf",
+      legacy: [".librewolf"],
+      xdg: ["librewolf", "librewolf"],
+      flatpakId: "io.gitlab.librewolf-community",
+    },
+    {
+      name: "Floorp",
+      legacy: [".floorp"],
+      xdg: ["floorp"],
+      flatpakId: "one.ablaze.floorp",
+    },
+    {
+      name: "Waterfox",
+      legacy: [".waterfox"],
+      xdg: undefined,
+      flatpakId: "net.waterfox.waterfox",
+    },
+  ] as const;
+
+  const rows = async (env: Record<string, string>, platform = "linux") =>
+    (await discoverNssDatabases(env, platform)).map(({ name, browser, dir }) => ({ name, browser, dir }));
+
+  test.each(GECKO_FORKS)(
+    "$name discovers legacy, applicable XDG, native, Flatpak, and custom XDG_CONFIG_HOME",
+    async (fork) => {
+      const xdgConfig = join(home, "xdg-config");
+      await writeFirefoxRoot(join(home, ...fork.legacy), [{ name: "legacy", path: "l.default" }]);
+      const expected: Array<{ name: string; browser: string; dir: string }> = [
+        {
+          name: `${fork.name} (legacy)`,
+          browser: fork.name,
+          dir: join(home, ...fork.legacy, "l.default"),
+        },
+      ];
+      if (fork.xdg !== undefined) {
+        await writeFirefoxRoot(join(xdgConfig, ...fork.xdg), [{ name: "xdg", path: "x.default" }]);
+        expected.push({
+          name: `${fork.name} (xdg)`,
+          browser: fork.name,
+          dir: join(xdgConfig, ...fork.xdg, "x.default"),
+        });
+      } else {
+        await writeFirefoxRoot(join(xdgConfig, "waterfox"), [{ name: "ignored", path: "i.default" }]);
+      }
+      const flatpak = join(home, ".var", "app", fork.flatpakId);
+      await writeFirefoxRoot(join(flatpak, ...fork.legacy), [{ name: "flatpak", path: "f.default" }]);
+      expected.push({
+        name: `${fork.name} (flatpak, Flatpak)`,
+        browser: fork.name,
+        dir: join(flatpak, ...fork.legacy, "f.default"),
+      });
+      if (fork.xdg !== undefined) {
+        await writeFirefoxRoot(join(flatpak, "config", ...fork.xdg), [
+          { name: "flatpak-xdg", path: "fx.default" },
+        ]);
+        expected.push({
+          name: `${fork.name} (flatpak-xdg, Flatpak)`,
+          browser: fork.name,
+          dir: join(flatpak, "config", ...fork.xdg, "fx.default"),
+        });
+      }
+      expect(await rows({ HOME: home, XDG_CONFIG_HOME: xdgConfig })).toEqual(expected);
+    },
+  );
+
+  test("Zen reads ~/.config when XDG_CONFIG_HOME is unset", async () => {
+    await writeFirefoxRoot(join(home, ".config", "zen"), [
+      { name: "from-fallback", path: "fallback.profile" },
+    ]);
+    expect(await rows({ HOME: home })).toEqual([
+      {
+        name: "Zen (from-fallback)",
+        browser: "Zen",
+        dir: join(home, ".config", "zen", "fallback.profile"),
+      },
+    ]);
+  });
+
+  test("Firefox rows still name the browser Firefox", async () => {
+    await writeFirefoxRoot(firefoxDir(), [{ name: "default-release", path: "abc.default-release" }]);
+    expect(await rows({ HOME: home })).toEqual([
+      {
+        name: "Firefox (default-release)",
+        browser: "Firefox",
+        dir: join(firefoxDir(), "abc.default-release"),
+      },
+    ]);
+  });
+
+  test("missing Gecko roots create nothing", async () => {
+    const beforeHome = [...(await readdir(home))].sort();
+    expect(await rows({ HOME: home })).toEqual([]);
+    expect([...(await readdir(home))].sort()).toEqual(beforeHome);
+
+    await mkdir(join(home, ".zen"), { recursive: true });
+    await mkdir(join(home, ".config", "zen"), { recursive: true });
+    expect(await rows({ HOME: home })).toEqual([]);
+    expect(await readdir(join(home, ".zen"))).toEqual([]);
+    expect(await readdir(join(home, ".config", "zen"))).toEqual([]);
+  });
+
+  test("Gecko forks reject escaping and cross-sandbox symlinks", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "lando-nss-zen-outside-"));
+    try {
+      await writeCert9(outside);
+      await writeFirefoxRoot(join(home, ".zen"), [{ name: "outside", path: outside }]);
+      expect(await rows({ HOME: home })).toEqual([]);
+
+      await rm(join(home, ".zen"), { recursive: true, force: true });
+      const otherFlatpak = join(
+        home,
+        ".var",
+        "app",
+        "org.mozilla.firefox",
+        ".mozilla",
+        "firefox",
+        "ff.default",
+      );
+      await writeCert9(otherFlatpak);
+      await mkdir(join(home, ".zen"), { recursive: true });
+      await linkDir(otherFlatpak, join(home, ".zen", "linked.default"));
+      await writeFile(
+        join(home, ".zen", "profiles.ini"),
+        "[Profile0]\nName=cross\nIsRelative=1\nPath=linked.default\n",
+      );
+      expect(await rows({ HOME: home })).toEqual([]);
+
+      await rm(join(home, ".var"), { recursive: true, force: true });
+      await mkdir(join(home, ".var", "app"), { recursive: true });
+      await linkDir(home, join(home, ".var", "app", "app.zen_browser.zen"));
+      await writeFirefoxRoot(join(home, ".zen"), [{ name: "native", path: "n.default" }]);
+      expect(await rows({ HOME: home })).toEqual([
+        { name: "Zen (native)", browser: "Zen", dir: join(home, ".zen", "n.default") },
+      ]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("Gecko forks collapse duplicate real paths and suffix colliding XDG names", async () => {
+    const xdgConfig = join(home, "xdg-config");
+    await writeFirefoxRoot(join(home, ".zen"), [{ name: "default", path: "abc.default" }]);
+    await mkdir(xdgConfig, { recursive: true });
+    await linkDir(join(home, ".zen"), join(xdgConfig, "zen"));
+    expect(await rows({ HOME: home, XDG_CONFIG_HOME: xdgConfig })).toEqual([
+      { name: "Zen (default)", browser: "Zen", dir: join(home, ".zen", "abc.default") },
+    ]);
+
+    await rm(join(xdgConfig, "zen"), { recursive: true, force: true });
+    await writeFirefoxRoot(join(xdgConfig, "zen"), [{ name: "default", path: "xyz.default" }]);
+    expect(await rows({ HOME: home, XDG_CONFIG_HOME: xdgConfig })).toEqual([
+      { name: "Zen (default)", browser: "Zen", dir: join(home, ".zen", "abc.default") },
+      { name: `Zen (default, ${xdgConfig})`, browser: "Zen", dir: join(xdgConfig, "zen", "xyz.default") },
+    ]);
+  });
 });
 
 const nss = (certutil: FakeCertutil, path: string) =>
@@ -770,6 +934,27 @@ describe("NSS trust", () => {
     const [row] = await inspect(certutil, await onPath("certutil"));
     expect(row?.status).toMatchObject({ state: "unknown", reason: "inspection-failed" });
     expect(row?.status.detail).toContain("SEC_ERROR_BAD_DATABASE");
+  });
+
+  test("Zen install restart text names Zen, not Firefox", async () => {
+    const profile = join(home, ".zen", "z.default");
+    await writeFirefoxRoot(join(home, ".zen"), [{ name: "default", path: "z.default" }]);
+    await writeFile(join(home, "rootCA.pem"), rootA);
+    const certutil = makeFakeCertutil({ [profile]: [] });
+    const trust = nss(certutil, await onPath("certutil"));
+    const after = await Effect.runPromise(
+      trust.install(home, rootA, await Effect.runPromise(trust.inspect(rootA))),
+    );
+    expect(after.map(({ status }) => status)).toEqual([
+      {
+        id: "nss",
+        name: "Zen (default)",
+        location: profile,
+        state: "trusted",
+        detail: "Restart Zen to use it.",
+      },
+    ]);
+    expect(after[0]?.database.browser).toBe("Zen");
   });
 
   test("install and markChanges trust colliding Firefox profiles in both roots independently", async () => {

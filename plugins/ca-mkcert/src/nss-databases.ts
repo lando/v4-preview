@@ -1,11 +1,11 @@
 /**
  * The NSS databases Linux browsers read their certificate trust from. Discovery only reads the
  * filesystem: it never creates a database. Chromium shares one database per user (or per Snap /
- * Flatpak sandbox); Firefox keeps one per profile under `~/.mozilla/firefox`,
- * `${XDG_CONFIG_HOME:-~/.config}/mozilla/firefox`, and its Snap and Flatpak sandboxes (including
- * profiles registered in `Profile Groups/<storeID>.sqlite`). Each database must contain `cert9.db`
- * and stay inside its own home or sandbox boundary; the system-wide `/etc/pki/nssdb` and legacy
- * `cert8.db` (DBM) databases are out of scope.
+ * Flatpak sandbox); Firefox and the Gecko browsers in `GECKO_BROWSERS` keep one per profile under
+ * a legacy home folder, an optional XDG config folder, and their Flatpak sandboxes (Firefox also
+ * has Snap), including profiles registered in `Profile Groups/<storeID>.sqlite`. Each database must
+ * contain `cert9.db` and stay inside its own home or sandbox boundary; the system-wide
+ * `/etc/pki/nssdb` and legacy `cert8.db` (DBM) databases are out of scope.
  */
 import { Database, constants } from "bun:sqlite";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -26,7 +26,10 @@ export interface NssDatabase {
 export interface LinuxUninstallNssTargets {
   /** Single-directory NSS databases (Chromium/Chrome native, Snap, Flatpak, plus legacy `/etc/pki/nssdb`). */
   readonly databases: ReadonlyArray<string>;
-  /** Firefox profile root directories whose immediate subdirectories may hold `cert9.db`. */
+  /**
+   * Gecko-browser profile root directories whose immediate subdirectories may hold `cert9.db`
+   * (including profiles that never wrote `profiles.ini`).
+   */
   readonly firefoxRoots: ReadonlyArray<string>;
 }
 
@@ -66,22 +69,105 @@ const SANDBOXED_CHROMIUM = [
   },
 ] as const;
 
-const SANDBOXED_FIREFOX = [
+interface GeckoBrowser {
+  readonly name: string;
+  /** Profile root under `$HOME`, e.g. `.mozilla/firefox` or `.zen`. */
+  readonly legacy: PathSegments;
+  /** Profile root under `$XDG_CONFIG_HOME`; omitted when the browser has none. */
+  readonly xdg?: PathSegments;
+  /** Flatpak application id; profiles live under `~/.var/app/<id>/`. */
+  readonly flatpakId?: string;
+  /** Snap sandbox under `~/snap/<name>/common` (Firefox only). */
+  readonly snap?: {
+    readonly sandbox: PathSegments;
+    readonly label: string;
+    readonly xdgCollisionLabel: string;
+  };
+}
+
+/** Firefox plus Gecko forks that keep the same per-profile NSS layout. One table for discovery and uninstall. */
+const GECKO_BROWSERS: ReadonlyArray<GeckoBrowser> = [
   {
-    sandbox: ["snap", "firefox", "common"],
+    name: "Firefox",
     legacy: [".mozilla", "firefox"],
-    xdg: [".config", "mozilla", "firefox"],
-    label: "Snap",
-    xdgCollisionLabel: "Snap .config",
+    xdg: ["mozilla", "firefox"],
+    flatpakId: "org.mozilla.firefox",
+    snap: {
+      sandbox: ["snap", "firefox", "common"],
+      label: "Snap",
+      xdgCollisionLabel: "Snap .config",
+    },
   },
   {
-    sandbox: [".var", "app", "org.mozilla.firefox"],
-    legacy: [".mozilla", "firefox"],
-    xdg: ["config", "mozilla", "firefox"],
-    label: "Flatpak",
-    xdgCollisionLabel: "Flatpak config",
+    name: "Zen",
+    legacy: [".zen"],
+    xdg: ["zen"],
+    flatpakId: "app.zen_browser.zen",
   },
-] as const;
+  {
+    name: "LibreWolf",
+    legacy: [".librewolf"],
+    xdg: ["librewolf", "librewolf"],
+    flatpakId: "io.gitlab.librewolf-community",
+  },
+  {
+    name: "Floorp",
+    legacy: [".floorp"],
+    xdg: ["floorp"],
+    flatpakId: "one.ablaze.floorp",
+  },
+  {
+    name: "Waterfox",
+    legacy: [".waterfox"],
+    flatpakId: "net.waterfox.waterfox",
+  },
+];
+
+interface GeckoProfileRoot {
+  readonly browser: string;
+  readonly sandbox?: PathSegments;
+  readonly legacyRoot: string;
+  readonly xdgRoot?: string;
+  readonly packaged?: { readonly label: string; readonly xdgCollisionLabel: string };
+}
+
+const geckoProfileRoots = (
+  home: string,
+  xdgConfig: string,
+  join: PathApi["join"],
+): ReadonlyArray<GeckoProfileRoot> => {
+  const roots: GeckoProfileRoot[] = [];
+  const withXdg = (xdg: PathSegments | undefined, build: (segments: PathSegments) => string) =>
+    xdg === undefined ? {} : { xdgRoot: build(xdg) };
+  for (const browser of GECKO_BROWSERS) {
+    roots.push({
+      browser: browser.name,
+      legacyRoot: join(home, ...browser.legacy),
+      ...withXdg(browser.xdg, (xdg) => join(xdgConfig, ...xdg)),
+    });
+    if (browser.snap !== undefined) {
+      const { sandbox, label, xdgCollisionLabel } = browser.snap;
+      roots.push({
+        browser: browser.name,
+        sandbox,
+        legacyRoot: join(home, ...sandbox, ...browser.legacy),
+        ...withXdg(browser.xdg, (xdg) => join(home, ...sandbox, ".config", ...xdg)),
+        packaged: { label, xdgCollisionLabel },
+      });
+    }
+    if (browser.flatpakId !== undefined) {
+      const sandbox = [".var", "app", browser.flatpakId];
+      roots.push({
+        browser: browser.name,
+        sandbox,
+        legacyRoot: join(home, ...sandbox, ...browser.legacy),
+        ...withXdg(browser.xdg, (xdg) => join(home, ...sandbox, "config", ...xdg)),
+        packaged: { label: "Flatpak", xdgCollisionLabel: "Flatpak config" },
+      });
+    }
+  }
+  return roots;
+};
 
 const isFile = (filePath: string): Promise<boolean> =>
   stat(filePath).then(
@@ -281,6 +367,7 @@ const firefoxXdgLabel = async (home: string, xdgConfig: string): Promise<string>
 };
 
 interface ProbedFirefoxPair {
+  readonly browser: string;
   readonly allowed: (real: string) => boolean;
   readonly legacy: ReadonlyArray<{ name: string; dir: string }>;
   readonly xdg: ReadonlyArray<{ name: string; dir: string }>;
@@ -289,17 +376,21 @@ interface ProbedFirefoxPair {
 }
 
 const probeFirefoxPair = async (input: {
+  readonly browser: string;
   readonly legacyRoot: string;
-  readonly xdgRoot: string;
+  readonly xdgRoot?: string;
   readonly allowed: (real: string) => boolean;
   readonly baseLabel: (name: string) => string;
   readonly xdgCollisionLabel: (name: string) => Promise<string> | string;
 }): Promise<ProbedFirefoxPair> => {
   const [legacy, xdg] = await Promise.all([
     firefoxDatabasesFromRoot(input.legacyRoot, input.allowed),
-    firefoxDatabasesFromRoot(input.xdgRoot, input.allowed),
+    input.xdgRoot === undefined
+      ? Promise.resolve([])
+      : firefoxDatabasesFromRoot(input.xdgRoot, input.allowed),
   ]);
   return {
+    browser: input.browser,
     allowed: input.allowed,
     legacy,
     xdg,
@@ -361,9 +452,10 @@ const scopedSandboxPosix = async (
 };
 
 /**
- * Every Linux NSS database and Firefox profile root that uninstall should inspect for manual
+ * Every Linux NSS database and Gecko profile root that uninstall should inspect for manual
  * cleanup. Covers native, XDG, Snap, and Flatpak browsers plus legacy `/etc/pki/nssdb`. Paths use
- * posix separators, matching uninstall's other Linux candidates.
+ * posix separators, matching uninstall's other Linux candidates. Uninstall prints `certutil -D`
+ * commands for these directories; it does not remove them.
  */
 export const linuxUninstallNssTargets = async (
   home: string,
@@ -373,7 +465,7 @@ export const linuxUninstallNssTargets = async (
   const xdgData = resolveXdgDir(env.XDG_DATA_HOME, posix.join(home, ".local", "share"), posix);
   const xdgConfig = resolveXdgDir(env.XDG_CONFIG_HOME, posix.join(home, ".config"), posix);
 
-  const [nativeDbs, sandboxDbs, nativeFirefox, sandboxFirefox] = await Promise.all([
+  const [nativeDbs, sandboxDbs, geckoDirs] = await Promise.all([
     Promise.all([
       scopedNativePosix(posix.join(home, ".pki", "nssdb"), home, realHome),
       scopedNativePosix(posix.join(xdgData, "pki", "nssdb"), home, realHome),
@@ -385,16 +477,15 @@ export const linuxUninstallNssTargets = async (
         ),
       ),
     ),
-    Promise.all([
-      scopedNativePosix(posix.join(home, ".mozilla", "firefox"), home, realHome),
-      scopedNativePosix(posix.join(xdgConfig, "mozilla", "firefox"), home, realHome),
-    ]),
     Promise.all(
-      SANDBOXED_FIREFOX.flatMap((browser) =>
-        [browser.legacy, browser.xdg].map((rel) =>
-          scopedSandboxPosix(posix.join(home, ...browser.sandbox, ...rel), browser.sandbox, home, realHome),
-        ),
-      ),
+      geckoProfileRoots(home, xdgConfig, posix.join).flatMap((install) => {
+        const dirs = [install.legacyRoot, ...(install.xdgRoot === undefined ? [] : [install.xdgRoot])];
+        return dirs.map((dir) =>
+          install.sandbox === undefined
+            ? scopedNativePosix(dir, home, realHome)
+            : scopedSandboxPosix(dir, install.sandbox, home, realHome),
+        );
+      }),
     ),
   ]);
 
@@ -403,7 +494,7 @@ export const linuxUninstallNssTargets = async (
 
   return {
     databases: [...keep(nativeDbs), ...keep(sandboxDbs), "/etc/pki/nssdb"],
-    firefoxRoots: [...keep(nativeFirefox), ...keep(sandboxFirefox)],
+    firefoxRoots: keep(geckoDirs),
   };
 };
 
@@ -425,7 +516,7 @@ export const discoverNssDatabases = async (
   const xdgConfig = resolveXdgDir(env.XDG_CONFIG_HOME, join(home, ".config"));
   let xdgLabel: string | undefined;
 
-  const [nativeChromium, sandboxedChromium, nativeFirefox, sandboxedFirefox] = await Promise.all([
+  const [nativeChromium, sandboxedChromium, geckoPairs] = await Promise.all([
     firstCert9Dir([join(home, ".pki", "nssdb"), join(xdgData, "pki", "nssdb")], nativeAllowed),
     Promise.all(
       SANDBOXED_CHROMIUM.map(async (browser) => {
@@ -438,26 +529,30 @@ export const discoverNssDatabases = async (
         return found === undefined ? undefined : { browser, ...found };
       }),
     ),
-    probeFirefoxPair({
-      legacyRoot: join(home, ".mozilla", "firefox"),
-      xdgRoot: join(xdgConfig, "mozilla", "firefox"),
-      allowed: nativeAllowed,
-      baseLabel: (name) => `Firefox (${name})`,
-      xdgCollisionLabel: async (name) => {
-        if (xdgLabel === undefined) xdgLabel = await firefoxXdgLabel(home, xdgConfig);
-        return `Firefox (${name}, ${xdgLabel})`;
-      },
-    }),
     Promise.all(
-      SANDBOXED_FIREFOX.map(async (browser) => {
-        const allowed = await resolveSandbox(home, browser.sandbox, realHome);
+      geckoProfileRoots(home, xdgConfig, join).map(async (install) => {
+        const allowed =
+          install.sandbox === undefined
+            ? nativeAllowed
+            : await resolveSandbox(home, install.sandbox, realHome);
         if (allowed === undefined) return undefined;
+        const packaged = install.packaged;
         return probeFirefoxPair({
-          legacyRoot: join(home, ...browser.sandbox, ...browser.legacy),
-          xdgRoot: join(home, ...browser.sandbox, ...browser.xdg),
+          browser: install.browser,
+          legacyRoot: install.legacyRoot,
+          ...(install.xdgRoot === undefined ? {} : { xdgRoot: install.xdgRoot }),
           allowed,
-          baseLabel: (name) => `Firefox (${name}, ${browser.label})`,
-          xdgCollisionLabel: (name) => `Firefox (${name}, ${browser.xdgCollisionLabel})`,
+          baseLabel: (name) =>
+            packaged === undefined
+              ? `${install.browser} (${name})`
+              : `${install.browser} (${name}, ${packaged.label})`,
+          xdgCollisionLabel:
+            packaged === undefined
+              ? async (name) => {
+                  if (xdgLabel === undefined) xdgLabel = await firefoxXdgLabel(home, xdgConfig);
+                  return `${install.browser} (${name}, ${xdgLabel})`;
+                }
+              : (name) => `${install.browser} (${name}, ${packaged.xdgCollisionLabel})`,
         });
       }),
     ),
@@ -482,18 +577,18 @@ export const discoverNssDatabases = async (
     if (found === undefined || !acceptReal(found.realDir)) continue;
     databases.push({ name: found.browser.name, browser: found.browser.browser, dir: found.dir });
   }
-  for (const pair of [nativeFirefox, ...sandboxedFirefox]) {
+  for (const pair of geckoPairs) {
     if (pair === undefined) continue;
     const legacyNames = new Set<string>();
     for (const { name, dir } of pair.legacy) {
       if (!(await accept(dir, pair.allowed))) continue;
       legacyNames.add(name);
-      databases.push({ name: pair.baseLabel(name), browser: "Firefox", dir });
+      databases.push({ name: pair.baseLabel(name), browser: pair.browser, dir });
     }
     for (const { name, dir } of pair.xdg) {
       if (!(await accept(dir, pair.allowed))) continue;
       const rowName = legacyNames.has(name) ? await pair.xdgCollisionLabel(name) : pair.baseLabel(name);
-      databases.push({ name: rowName, browser: "Firefox", dir });
+      databases.push({ name: rowName, browser: pair.browser, dir });
     }
   }
 

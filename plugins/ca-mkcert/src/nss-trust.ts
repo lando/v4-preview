@@ -1,5 +1,6 @@
 /**
- * Linux browser trust: the NSS databases Chrome, Chromium and Firefox read instead of the system
+ * Linux browser trust: the NSS databases Chrome, Chromium, Firefox, and the Gecko browsers that
+ * share Firefox's per-profile layout (Zen, LibreWolf, Floorp, Waterfox) read instead of the system
  * store. Lando inspects each database with NSS's `certutil`, matching the root by fingerprint so a
  * manual import under any nickname counts, and adds the root to databases that lack it under the
  * nickname `mkcert -install` uses, so `mkcert -uninstall` still removes it. A root that is present

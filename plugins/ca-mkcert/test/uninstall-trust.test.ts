@@ -15,6 +15,7 @@ import { TEST_CERTIFICATES } from "@lando/sdk/test";
 import { Effect } from "effect";
 
 import { mkcertCaRoot } from "../src/caroot-location.ts";
+import { discoverNssDatabases } from "../src/nss-databases.ts";
 import {
   LOCAL_CA_MAINTAINER_ID,
   type LocalCaHostAccess,
@@ -353,6 +354,61 @@ describe("local CA uninstall step", () => {
     ]) {
       expect(step.detail).toContain(`\`certutil -D -d sql:${db} -n '${NICKNAME}'\``);
     }
+  });
+
+  test("linux uninstall lists the same Gecko databases as discovery, including profiles without profiles.ini", async () => {
+    await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+    const home = join(dir, "home");
+    const forks = [
+      { name: "Firefox", legacy: [".mozilla", "firefox"] as const, xdg: ["mozilla", "firefox"] as const },
+      { name: "Zen", legacy: [".zen"] as const, xdg: ["zen"] as const },
+      { name: "LibreWolf", legacy: [".librewolf"] as const, xdg: ["librewolf", "librewolf"] as const },
+      { name: "Floorp", legacy: [".floorp"] as const, xdg: ["floorp"] as const },
+      { name: "Waterfox", legacy: [".waterfox"] as const, xdg: undefined },
+    ];
+    const discovered: string[] = [];
+    const unregistered: string[] = [];
+    for (const fork of forks) {
+      const registered = join(home, ...fork.legacy, "r.default");
+      const extra = join(home, ...fork.legacy, "orphan.default");
+      await mkdir(registered, { recursive: true });
+      await mkdir(extra, { recursive: true });
+      await writeFile(join(registered, "cert9.db"), "");
+      await writeFile(join(extra, "cert9.db"), "");
+      await writeFile(
+        join(home, ...fork.legacy, "profiles.ini"),
+        "[Profile0]\nName=registered\nIsRelative=1\nPath=r.default\n",
+      );
+      discovered.push(posix.join(home, ...fork.legacy, "r.default"));
+      unregistered.push(posix.join(home, ...fork.legacy, "orphan.default"));
+      if (fork.xdg !== undefined) {
+        const xdgRegistered = join(home, ".config", ...fork.xdg, "x.default");
+        await mkdir(xdgRegistered, { recursive: true });
+        await writeFile(join(xdgRegistered, "cert9.db"), "");
+        await writeFile(
+          join(home, ".config", ...fork.xdg, "profiles.ini"),
+          "[Profile0]\nName=xdg\nIsRelative=1\nPath=x.default\n",
+        );
+        discovered.push(posix.join(home, ".config", ...fork.xdg, "x.default"));
+      }
+    }
+    const env = { CAROOT: caroot, HOME: home, PATH: "" };
+    const found = await discoverNssDatabases(env, "linux");
+    const normalize = (dir: string) => posix.join(dir, ".");
+    const foundDirs = found.map(({ dir }) => normalize(dir)).sort();
+    expect(foundDirs).toEqual(discovered.map(normalize).sort());
+    for (const extra of unregistered) {
+      expect(foundDirs).not.toContain(normalize(extra));
+    }
+    expect(new Set(found.map(({ browser }) => browser))).toEqual(
+      new Set(["Firefox", "Zen", "LibreWolf", "Floorp", "Waterfox"]),
+    );
+    const step = await plan("linux", { env, ...realHomeAccess(home) });
+    for (const db of [...discovered, ...unregistered]) {
+      expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${db}`)} -n '${NICKNAME}'\``);
+    }
+    expect(step.detail).not.toContain("removed");
+    expect(step.detail).not.toContain("deletes the browser");
   });
 
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
