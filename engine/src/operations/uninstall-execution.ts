@@ -1,15 +1,17 @@
 import { existsSync, readdirSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { rm, rmdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { isPathWithin, normalizeHostPlatform } from "@lando/paths";
 import { createStandaloneRedactor } from "@lando/redaction";
 import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import type { HostChangeReceipt, UninstallStepResult } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
+import type { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
 import { type Context, Effect, type Option } from "effect";
 import { inspectShellenvBlocks } from "../host/shell-profile";
 import { hostChangeStepRunner } from "../host-changes/apply.ts";
 import type { HostChangeReceiptStore } from "../host-changes/receipts.ts";
+import { installWorkspace } from "../install/previous-builds";
 import type { PurgeEngineResult } from "../install/purge-engine-report";
 import {
   UninstallRelocatedStorageError,
@@ -40,7 +42,7 @@ import {
   tryReadText,
   uninstallShellProfiles,
 } from "./uninstall-input";
-import { removeUninstallExecutable, removeUninstallRecord } from "./uninstall-install-files";
+import { retireInstalledFiles } from "./uninstall-install-files";
 import { buildUninstallPlanWithContributions } from "./uninstall-plan";
 import {
   RETAIN_INSTALL_DETAIL,
@@ -53,7 +55,6 @@ import {
   type PurgeProtection,
   type ResolvedProtectedPath,
   UninstallProtectedPathError,
-  assertPurgeTreeResolvable,
   keptDetail,
   overlappingHoles,
   removeExcept,
@@ -88,14 +89,27 @@ const MANAGED_BIN_ENTRY_NAMES = new Set([
   ".mkcert.version",
 ]);
 
-const binDirHoldsPreservedEntry = (binDir: string): boolean => {
+const literalHole = (path: string): ResolvedProtectedPath => ({
+  path,
+  canonical: join(canonicalRoot(dirname(path)), basename(path)),
+  literal: true,
+});
+
+const foreignBinEntries = (
+  binDir: string,
+  pendingPaths: ReadonlySet<string>,
+): readonly ResolvedProtectedPath[] => {
   let names: string[];
   try {
     names = readdirSync(binDir);
-  } catch {
-    return false;
+  } catch (cause) {
+    if (isErrnoCode(cause, "ENOENT")) return [];
+    throw cause;
   }
-  return names.some((name) => !MANAGED_BIN_ENTRY_NAMES.has(name));
+  const canonical = canonicalRoot(binDir);
+  return names
+    .filter((name) => !MANAGED_BIN_ENTRY_NAMES.has(name) && !pendingPaths.has(join(canonical, name)))
+    .map((name) => ({ path: join(binDir, name), canonical: join(canonical, name), literal: true }));
 };
 
 /** What the uninstall entry resolved before execution: receipts, and the plan it already built. */
@@ -104,6 +118,9 @@ interface UninstallExecution {
   readonly receiptStore?: HostChangeReceiptStore;
   readonly runner?: Context.Service.Shape<typeof ProcessRunner>;
   readonly planBuild?: UninstallPlanBuild;
+  readonly lock?: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>>;
+  readonly fallbackLock?: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>>;
+  readonly signal: AbortSignal;
 }
 
 export const undoRedactor = createStandaloneRedactor("secrets");
@@ -193,18 +210,69 @@ export const executeUninstall = async (
   let unresolvedContainment: UninstallProtectedPathError | undefined;
   // A skipped volume sweep cannot verify ownership. Keep the whole storage tree.
   let keptStorage: ResolvedProtectedPath | undefined;
+  const lockHoles = [execution.lock?.sentinel, execution.fallbackLock?.sentinel].flatMap((path) =>
+    path === undefined ? [] : [literalHole(path)],
+  );
+  const binaryStep = steps.find((step) => step.id === "installed-binary");
+  const recordStep = steps.find((step) => step.id === "install-record");
+  const lastStep = steps.at(-1);
+  const finalConfigStep = mode === "purge" && lastStep?.id === "user-conf-root" ? lastStep : undefined;
+  let pendingConfig = finalConfigStep?.status === "owned" ? literalHole(finalConfigStep.target) : undefined;
+  const pendingInstallHoles =
+    recordStep?.status !== "owned"
+      ? []
+      : [
+          literalHole(recordFile),
+          ...(binaryStep === undefined || binaryStep.target === recordFile
+            ? []
+            : [literalHole(binaryStep.target), literalHole(installWorkspace(binaryStep.target))]),
+        ];
+  const retirementHoles = [...lockHoles, ...pendingInstallHoles];
+  const retirementPaths = new Set(retirementHoles.map((hole) => hole.canonical));
+  const foreignBinHoles = (target: string): readonly ResolvedProtectedPath[] => {
+    if (mode !== "purge") return [];
+    const bin = canonicalRoot(paths.binDir);
+    return isPathWithin(target, bin) || isPathWithin(bin, target)
+      ? overlappingHoles(target, foreignBinEntries(paths.binDir, retirementPaths))
+      : [];
+  };
+  let dataRootCleared = false;
+  let purgedThrough: string | undefined;
   const refreshProtection = async (): Promise<PurgeProtection | undefined> => {
     if (protection === undefined) return undefined;
     protectionState = await protection.read();
     return protectionState;
   };
-  const holesFor = (holes: readonly ResolvedProtectedPath[]): readonly ResolvedProtectedPath[] =>
-    keptStorage === undefined ? holes : [...holes, keptStorage];
+  const holesFor = (holes: readonly ResolvedProtectedPath[]): readonly ResolvedProtectedPath[] => [
+    ...holes,
+    ...(keptStorage === undefined ? [] : [keptStorage]),
+    ...(pendingConfig === undefined ? [] : [pendingConfig]),
+    ...retirementHoles,
+  ];
   const removeTree = async (target: string): Promise<readonly string[]> => {
     if (unresolvedContainment !== undefined) throw unresolvedContainment;
     const state = await refreshProtection();
     if (state?._tag === "blocked") throw state.error;
-    if (state?._tag === "open") return removeExcept(target, holesFor(state.holes));
+    const canonical = canonicalRoot(target);
+    const holdsDataRoot = isPathWithin(canonical, canonicalRoot(userDataRoot));
+    const holes = holesFor([...(state?.holes ?? []), ...foreignBinHoles(canonical)]);
+    if (state?._tag === "open" || overlappingHoles(canonical, holes).length > 0) {
+      const retained = await removeExcept(target, holes);
+      const remaining = retained.filter((path) => !retirementHoles.some((hole) => hole.path === path));
+      const fallback = execution.fallbackLock;
+      if (
+        target === paths.roots.userConfRoot &&
+        fallback !== undefined &&
+        remaining.length === 0 &&
+        retained.includes(fallback.sentinel)
+      )
+        fallback.retireDataRoot(canonical);
+      if (holdsDataRoot && (purgedThrough === undefined || isPathWithin(canonical, purgedThrough))) {
+        purgedThrough = canonical;
+      }
+      if (target === userDataRoot) dataRootCleared = remaining.length === 0;
+      return remaining;
+    }
     await (options.remove ?? defaultRemove)(target);
     return [];
   };
@@ -225,6 +293,7 @@ export const executeUninstall = async (
     error: cause.message,
   });
   let blockUserDataRoot = false;
+  let hostProxyCleanupFailed = false;
   // Roots may be one directory (macOS keeps config and data together) or nest
   // through overrides. A step whose target holds the data root must not bypass
   // the data root's guards, so it waits at its place for that root's fate.
@@ -305,7 +374,11 @@ export const executeUninstall = async (
         if (state?._tag === "open") {
           const canonical = await canonicalPurgeTarget(runtimeStorage);
           const kept =
-            canonical === undefined ? [] : overlappingHoles(canonical, state.holes).map((hole) => hole.path);
+            canonical === undefined
+              ? []
+              : overlappingHoles(canonical, holesFor([...state.holes, ...foreignBinHoles(canonical)])).map(
+                  (hole) => hole.path,
+                );
           if (canonical !== undefined && kept.length > 0) {
             keptStorage = { path: runtimeStorage, canonical };
             executed.push({
@@ -343,7 +416,7 @@ export const executeUninstall = async (
         const retained: string[] = [];
         await options.teardownHostProxySessions(
           userDataRoot,
-          protection === undefined
+          mode !== "purge"
             ? undefined
             : async (dir) => {
                 retained.push(...(await removeTree(dir)));
@@ -351,6 +424,7 @@ export const executeUninstall = async (
         );
         executed.push(removalDetail(step, [...new Set(retained)]));
       } catch (cause) {
+        hostProxyCleanupFailed = true;
         if (cause instanceof UninstallProtectedPathError) unresolvedContainment = cause;
         executed.push(
           cause instanceof UninstallProtectedPathError
@@ -371,8 +445,7 @@ export const executeUninstall = async (
       return "continue";
     }
     if (step.id === "shell-entries") {
-      // keep-data leaves every block. Purge still strips readable profiles when
-      // one sibling is unreadable; that sibling stays manual and holds the record.
+      // keep-data leaves every block. Purge still strips readable profiles when one sibling is unreadable.
       if (step.status !== "owned" && !(mode === "purge" && step.status === "manual")) {
         executed.push(skippedStepResult(step));
         return "continue";
@@ -394,7 +467,17 @@ export const executeUninstall = async (
           unresolved ||= manual;
           if (stripped) await writeText(profile, rewritten);
         }
-        executed.push(unresolved ? { ...step, outcome: "manual" } : { ...step, outcome: "completed" });
+        executed.push(
+          unresolved && step.status === "owned"
+            ? {
+                ...step,
+                outcome: "manual",
+                detail: `Review ${step.target} and remove any remaining shellenv blocks for this installation by hand.`,
+              }
+            : unresolved
+              ? { ...step, outcome: "manual" }
+              : { ...step, outcome: "completed" },
+        );
       } catch (cause) {
         const error = causeMessage(cause);
         executed.push({ ...step, outcome: "failed", error });
@@ -436,81 +519,22 @@ export const executeUninstall = async (
       executed.push(skippedStepResult(step));
       return;
     }
-    const installFile = step.id === "installed-binary" || step.id === "install-record";
-    if (!installFile && step.id !== "user-data-root" && isPathWithin(canonicalRoot(step.target), dataRoot)) {
+    if (step.id !== "user-data-root" && isPathWithin(canonicalRoot(step.target), dataRoot)) {
       heldByDataRoot.push({ index: executed.length, step });
       executed.push({ ...step, outcome: "manual" });
       return;
     }
     try {
-      if (protection !== undefined && installFile) {
-        const state = await refreshProtection();
-        if (unresolvedContainment === undefined && state?._tag === "open") {
-          try {
-            for (const target of new Set([...protection.targets.values()].flat())) {
-              await canonicalPurgeTarget(target);
-            }
-            await assertPurgeTreeResolvable(userDataRoot);
-          } catch (cause) {
-            if (!(cause instanceof UninstallProtectedPathError)) throw cause;
-            unresolvedContainment = cause;
-          }
-        }
-        if (unresolvedContainment !== undefined || state?._tag === "blocked") {
-          executed.push({
-            ...step,
-            outcome: "manual",
-            detail: RETAIN_INSTALL_DETAIL,
-          });
-          return;
-        }
-      }
-      if (
-        step.id === "install-record" &&
-        !["installed-binary", "shell-entries"].every((id) =>
-          executed.some((entry) => {
-            if (entry.id !== id) return false;
-            if (entry.outcome === "completed" || entry.outcome === "skipped") return true;
-            // keep-data deliberately leaves the shellenv block. That is resolved
-            // cleanup, not a reason to keep a record pointing at a deleted binary.
-            return mode === "keep-data" && id === "shell-entries" && entry.outcome === "manual";
-          }),
-        )
-      ) {
-        executed.push({
-          ...step,
-          outcome: "manual",
-          detail: "Preserve the install record until executable and shell cleanup is resolved.",
-        });
-        return;
-      }
-      if (step.id === "user-data-root" && blockUserDataRoot) {
-        // Owned contribution failure or ownership loss keeps the data root so the
-        // uninstall report and residual evidence remain for resume. outcome failed
-        // so the overall result writes a report and failed is true.
+      if (step.id === "user-data-root" && (blockUserDataRoot || hostProxyCleanupFailed)) {
+        const cleanup = hostProxyCleanupFailed
+          ? "Host-proxy session cleanup"
+          : "A host-maintainer contribution or host-change undo";
         executed.push({
           ...step,
           outcome: "failed",
           detail:
-            "Preserve the data root because a host-maintainer contribution or a recorded host-change undo failed or lost ownership; inspect the uninstall report and rerun after fixing the failure.",
-          error:
-            "A host-maintainer contribution or host-change undo did not complete; data root preserved for inspection and resume.",
-        });
-        return;
-      }
-      if (
-        step.id === "user-data-root" &&
-        (existsSync(recordFile) || binDirHoldsPreservedEntry(paths.binDir))
-      ) {
-        // Defer while the record is still present, or while bin holds a file this
-        // uninstall did not install. Managed setup tools do not count: with no
-        // record there is nothing later to retire, so purge removes the root now.
-        executed.push({
-          ...step,
-          outcome: "manual",
-          detail: existsSync(recordFile)
-            ? "Preserve the data root until the install record is removed."
-            : "Preserve the data root because its bin directory holds a file Lando did not install.",
+            "Keep the data root for retry. Resolve the cleanup failure shown in the uninstall report, then rerun.",
+          error: `${cleanup} did not complete; data root preserved.`,
         });
         return;
       }
@@ -553,66 +577,16 @@ export const executeUninstall = async (
           exists,
           refreshProtection,
           privateRuntimeResolution,
-          holesFor,
+          holesFor: (holes) => holesFor([...holes, ...foreignBinHoles(canonicalRoot(step.target))]),
         });
         if (runtimeRetained !== undefined) {
           executed.push(removalDetail(step, [...new Set(runtimeRetained)]));
           return;
         }
-      } else if (step.id === "install-record") {
-        await removeUninstallRecord({ recordFile, platform, removeInstallFile });
-      } else if (installFile) {
-        const outcome = await removeUninstallExecutable(step, { recordFile, platform, removeInstallFile });
-        if (outcome.status !== "owned") {
-          executed.push(
-            outcome.status === "skipped"
-              ? { ...step, outcome: "skipped", detail: outcome.detail }
-              : { ...step, outcome: "manual", detail: outcome.detail },
-          );
-          return;
-        }
       } else {
         retained = await removeTree(step.target);
       }
-
-      if (step.id === "install-record" && mode === "purge") {
-        const binaryResolved = executed.some(
-          (entry) =>
-            entry.id === "installed-binary" && (entry.outcome === "completed" || entry.outcome === "skipped"),
-        );
-        // Never remove the data root after install-record when a contribution blocked
-        // it: that path previously bypassed the earlier user-data-root guard and
-        // destroyed residual evidence (report target, markers) needed for resume.
-        if (binaryResolved && !blockUserDataRoot && !binDirHoldsPreservedEntry(paths.binDir)) {
-          const deferred = executed.findIndex((entry) => entry.id === "user-data-root");
-          const deferredStep = steps.find((entry) => entry.id === "user-data-root");
-          try {
-            const retainedRoot = await removeTree(userDataRoot);
-            if (executed[deferred]?.outcome === "manual" && deferredStep?.status === "owned") {
-              executed[deferred] =
-                retainedRoot.length === 0
-                  ? {
-                      ...deferredStep,
-                      outcome: "completed",
-                      detail: "Removed the data root after the install record.",
-                    }
-                  : removalDetail(deferredStep, retainedRoot);
-            }
-          } catch (cause) {
-            if (
-              !(cause instanceof UninstallProtectedPathError) ||
-              deferredStep === undefined ||
-              deferred === -1
-            )
-              throw cause;
-            executed[deferred] = protectedFailure(deferredStep, cause);
-          }
-        }
-      }
-
-      executed.push(
-        retained.length === 0 ? { ...step, outcome: "completed" } : removalDetail(step, retained),
-      );
+      executed.push(removalDetail(step, retained));
     } catch (cause) {
       if (cause instanceof UninstallProtectedPathError) {
         unresolvedContainment = cause;
@@ -638,8 +612,9 @@ export const executeUninstall = async (
 
   const removeDeferredRoots = async (): Promise<void> => {
     for (const { index, step } of heldByDataRoot) {
+      execution.signal.throwIfAborted();
       try {
-        if (existsSync(userDataRoot)) {
+        if (purgedThrough === undefined && existsSync(userDataRoot)) {
           executed[index] = {
             ...step,
             outcome: "manual",
@@ -660,13 +635,102 @@ export const executeUninstall = async (
   };
 
   for (const step of steps) {
+    execution.signal.throwIfAborted();
+    if (step === binaryStep || step === recordStep || step === finalConfigStep) continue;
     const nonFile = await runNonFileStep(step);
     if (nonFile === "break") break;
     if (nonFile === undefined && (await runRemovalStep(step)) === "break") break;
   }
+  execution.signal.throwIfAborted();
   await removeDeferredRoots();
 
-  const failed = executed.some((step) => step.outcome === "failed");
+  if (binaryStep !== undefined && recordStep !== undefined) {
+    const state = await refreshProtection();
+    const installProtected =
+      state?._tag === "blocked" ||
+      (state?._tag === "open" &&
+        pendingInstallHoles.some((hole) => overlappingHoles(hole.canonical, state.holes).length > 0));
+    const retire =
+      !blockUserDataRoot &&
+      unresolvedContainment === undefined &&
+      !installProtected &&
+      !executed.some((step) => step.outcome === "failed");
+    execution.signal.throwIfAborted();
+    executed.push(
+      ...(recordStep.status !== "owned"
+        ? [skippedStepResult(binaryStep), skippedStepResult(recordStep)]
+        : retire
+          ? await retireInstalledFiles({
+              binaryStep,
+              recordStep,
+              platform,
+              removeFile: removeInstallFile,
+              signal: execution.signal,
+              ...(purgedThrough === undefined ? {} : { purgedDataRoot: dataRoot }),
+            })
+          : [binaryStep, recordStep].map(
+              (step): UninstallStepResult =>
+                step.status === "skipped"
+                  ? skippedStepResult(step)
+                  : {
+                      ...step,
+                      outcome: "manual",
+                      detail:
+                        unresolvedContainment === undefined && !installProtected
+                          ? "Preserve the installation until earlier cleanup is resolved."
+                          : RETAIN_INSTALL_DETAIL,
+                    },
+            )),
+    );
+  }
+
+  execution.signal.throwIfAborted();
+  if (purgedThrough !== undefined && protection !== undefined) {
+    const state = await refreshProtection();
+    const index = executed.findIndex((step) => step.id === "user-data-root" && step.outcome === "completed");
+    const step = executed[index];
+    if (step?.outcome === "completed" && state?._tag === "open") {
+      const retained = overlappingHoles(dataRoot, state.holes);
+      if (retained.length > 0)
+        executed[index] = { ...step, detail: keptDetail(retained.map((hole) => hole.path)) };
+    }
+  }
+  if (purgedThrough !== undefined) {
+    for (const parent of new Set(pendingInstallHoles.map((hole) => dirname(hole.path)))) {
+      for (let dir = parent; dir !== dirname(dir) && dir !== userDataRoot; dir = dirname(dir)) {
+        if (!isPathWithin(purgedThrough, canonicalRoot(dir))) break;
+        execution.signal.throwIfAborted();
+        try {
+          await rmdir(dir);
+        } catch {
+          // A foreign entry or a new opener can keep the directory; never recurse here.
+          break;
+        }
+      }
+    }
+    execution.lock?.retireDataRoot(purgedThrough);
+  }
+
+  const installRetained = executed.some(
+    ({ id, outcome }) => outcome === "manual" && (id === "installed-binary" || id === "install-record"),
+  );
+  if (finalConfigStep !== undefined) {
+    if (
+      finalConfigStep.status === "owned" &&
+      (installRetained || executed.some((step) => step.outcome === "failed"))
+    ) {
+      executed.push({
+        ...finalConfigStep,
+        outcome: "manual",
+        detail: "Keep the configuration so rerunning the same uninstall command selects the same data root.",
+      });
+    } else {
+      pendingConfig = undefined;
+      await runRemovalStep(finalConfigStep);
+    }
+  }
+
+  const failed = installRetained || executed.some((step) => step.outcome === "failed");
   const engines = (resourceCleanup?.engines?.() ?? []).map((engine) =>
     machineResult !== undefined &&
     engine.scope === "private-storage" &&
@@ -681,9 +745,10 @@ export const executeUninstall = async (
   // rejecting the whole promise.
   let reportPath: string | undefined;
   if (failed) {
-    const reportTarget = existsSync(userDataRoot)
-      ? uninstallReportPath(userDataRoot)
-      : await fallbackUninstallReportPath(options.reportFallbackDir);
+    const reportTarget =
+      !dataRootCleared && existsSync(userDataRoot)
+        ? uninstallReportPath(userDataRoot)
+        : await fallbackUninstallReportPath(options.reportFallbackDir);
     try {
       reportPath = await writeUninstallReport({
         reportPath: reportTarget,

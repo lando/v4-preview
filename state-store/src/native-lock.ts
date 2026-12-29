@@ -28,7 +28,22 @@ export interface NativeLockHandle {
 }
 
 export class UnsafeSentinelError extends Error {}
-export class NativeLockError extends Error {}
+export class NativeLockError extends Error {
+  constructor(
+    message: string,
+    readonly windowsStatus?: number,
+  ) {
+    super(message);
+  }
+}
+
+export const lockPathMayBeDisappearing = (cause: unknown): boolean =>
+  isErrnoCode(cause, "ENOENT") ||
+  (platform() === "win32" &&
+    (isErrnoCode(cause, "EACCES") ||
+      isErrnoCode(cause, "EPERM") ||
+      (cause instanceof NativeLockError &&
+        (cause.windowsStatus === 3 || cause.windowsStatus === 5 || cause.windowsStatus === 303))));
 
 /** False when the file was unlinked after its path resolved (a POSIX holder releasing), so the caller retries. */
 export const checkSentinel = (stat: ReturnType<typeof lstatSync>): boolean => {
@@ -134,7 +149,9 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
     const name = Buffer.from(`${toNamespacedPath(path)}\0`, "utf16le");
     const handle = symbols.CreateFileW(ptr(name), 0xc0000000, 3, null, 4, 0x00200000, 0n);
     const status = symbols.GetLastError();
-    if (handle === 0xffff_ffff_ffff_ffffn) throw new NativeLockError(`CreateFileW failed (Win32 ${status})`);
+    if (handle === 0xffff_ffff_ffff_ffffn) {
+      throw new NativeLockError(`CreateFileW failed (Win32 ${status})`, status);
+    }
     const close = () => {
       if (symbols.CloseHandle(handle) === 0)
         throw new Error(`CloseHandle failed (Win32 ${symbols.GetLastError()})`);

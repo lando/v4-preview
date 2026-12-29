@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
+import {
+  assertLifecycleUninstallRefused,
+  lifecycleContentionCommand,
+} from "../../../scripts/install-lifecycle-journey-contention.ts";
 import { prepareLifecycleDistribution } from "../../../scripts/install-lifecycle-journey-install.ts";
 import {
   type LifecycleActions,
@@ -24,6 +28,7 @@ const actionsFor = (failAt?: keyof LifecycleActions) => {
     preflight: action("preflight"),
     install: action("install"),
     replace: action("replace"),
+    contention: action("contention"),
     setup: action("setup"),
     start: action("start"),
     functional: action("functional"),
@@ -46,6 +51,7 @@ describe("install lifecycle behavior", () => {
       "preflight",
       "install",
       "replace",
+      "contention",
       "setup",
       "start",
       "functional",
@@ -69,7 +75,7 @@ describe("install lifecycle behavior", () => {
     },
   );
 
-  test.each(["install", "replace", "setup"] as const)(
+  test.each(["install", "replace", "contention", "setup"] as const)(
     "uninstalls partial installation after %s fails",
     async (phase) => {
       // Given installation or setup may have partially changed owned paths.
@@ -79,7 +85,7 @@ describe("install lifecycle behavior", () => {
       // Then no app starts, but uninstall and removal are still attempted.
       expect(result.classification.exitCode).toBe(1);
       expect(fixture.calls).not.toContain("start");
-      if (phase === "replace") expect(fixture.calls).not.toContain("setup");
+      if (phase !== "setup") expect(fixture.calls).not.toContain("setup");
       expect(fixture.calls.slice(-2)).toEqual(["uninstall", "removal"]);
     },
   );
@@ -104,20 +110,44 @@ describe("install lifecycle behavior", () => {
     expect(result.classification.exitCode).toBe(1);
   });
 
-  test("fails removal evidence when an owned path remains", async () => {
-    // Given a leftover executable.
+  test("fails removal evidence when only the empty data root remains", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-leftover-"));
-    const binary = join(root, "lando");
-    await writeFile(binary, "leftover");
     try {
-      // When the uninstall postcondition is inspected.
-      const result = assertLifecycleRemoval([binary], 0);
-      // Then the leftover is a failure, not a successful cleanup.
-      await expect(result).rejects.toThrow(LifecycleJourneyError);
+      const dataRoot = join(root, "data");
+      await mkdir(dataRoot);
+      await expect(assertLifecycleRemoval([join(root, "lando"), dataRoot], 0)).rejects.toThrow(
+        LifecycleJourneyError,
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test("compiled uninstall refuses while config edit waits for its editor", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lifecycle-contention-"));
+    try {
+      const binary = join(root, process.platform === "win32" ? "lando.exe" : "lando");
+      await copyFile(await ensureCompiledCli(), binary);
+      const userConfRoot = join(root, "conf");
+      await mkdir(userConfRoot);
+      const { exitCode, stdout, stderr } = await runLifecycleChild(lifecycleContentionCommand(binary), {
+        HOME: root,
+        USERPROFILE: root,
+        LOCALAPPDATA: root,
+        LANDO_USER_CONF_ROOT: userConfRoot,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
+        LANDO_SHELL_PROFILE: join(root, ".profile"),
+        LANDO_CONFIG__TELEMETRY__ENABLED: "0",
+        PATH: root,
+      });
+      expect(exitCode, stderr || stdout).toBe(0);
+      expect(() => assertLifecycleUninstallRefused(stdout)).not.toThrow();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   test("installs the compiled release payload and records its ownership", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-install-"));

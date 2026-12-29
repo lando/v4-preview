@@ -713,7 +713,10 @@ describe("meta:uninstall", () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
       const binary = join(root, "usr-local-bin", "lando");
+      const { _userConfRoot: config } = sandboxCliExtras(root);
       mkdirSync(userDataRoot, { recursive: true });
+      mkdirSync(config);
+      writeFileSync(join(config, "config.yml"), "{}\n");
       const fixture = seedInstall(userDataRoot, binary);
 
       const result = await Effect.runPromise(
@@ -734,7 +737,11 @@ describe("meta:uninstall", () => {
       });
       expect(formatUninstallResult(result)).toContain(binary);
       expect(existsSync(fixture.record)).toBe(false);
-      expect(result.steps.at(-1)).toMatchObject({ id: "install-record", outcome: "completed" });
+      expect(result.steps.slice(-2)).toMatchObject([
+        { id: "install-record", outcome: "completed" },
+        { id: "user-conf-root", outcome: "completed" },
+      ]);
+      expect(existsSync(config)).toBe(false);
       fixture.assertLegacy();
     } finally {
       rmSync(root, { recursive: true, force: true });

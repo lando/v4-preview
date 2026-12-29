@@ -22,7 +22,7 @@ export const writeUninstallReport = async (input: {
   readonly engines?: ReadonlyArray<PurgeEngineReport>;
 }): Promise<string> => {
   const report: UninstallReport = {
-    status: input.steps.some((step) => step.outcome === "failed") ? "failed" : "completed",
+    status: "failed",
     mode: input.mode,
     updatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
     steps: input.steps,
