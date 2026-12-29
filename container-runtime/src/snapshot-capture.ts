@@ -36,7 +36,10 @@ type CaptureResult = Effect.Effect<SnapshotImageId, ProviderError>;
 export const captureSnapshotImage = Effect.fnUntraced(function* (
   connection: SnapshotEngine,
   spec: VolumeSnapshotSpec,
-  withHelper: (commit: (container: string) => CaptureResult) => CaptureResult,
+  withHelper: (
+    commit: (container: string) => CaptureResult,
+    confirmEngine: Effect.Effect<void, ProviderError>,
+  ) => CaptureResult,
 ) {
   const { providerId, api } = connection;
   const id = spec.snapshotId ?? `${spec.volume.store}-snapshot-${randomUUID()}`;
@@ -44,6 +47,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
   if (!id || !api.request) return yield* Effect.fail(failure());
   const request = api.request;
   const engine = yield* bindSnapshotEngine(connection, "snapshotVolume");
+  const confirmEngine = confirmSnapshotEngine(engine, "snapshotVolume");
   const labels = {
     // Volume ownership labels prove a live volume's owner; they must never appear on an image.
     ...Object.fromEntries(
@@ -63,7 +67,7 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
 
   let rollback: Effect.Effect<void, ProviderError> | undefined;
   const commit = Effect.fnUntraced(function* (container: string) {
-    yield* confirmSnapshotEngine(engine, "snapshotVolume");
+    yield* confirmEngine;
     // A lost reply can hide a successful commit. Only this attempt's observed labels
     // can authorize cleanup until we have the engine's immutable receipt.
     rollback = Effect.gen(function* () {
@@ -86,19 +90,19 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
     const { Id: digest } = yield* Schema.decodeUnknownEffect(CommitReceipt)(response.body).pipe(
       mapFailures(() => failure("The container engine did not return a valid snapshot image ID.")),
     );
-    yield* confirmSnapshotEngine(engine, "snapshotVolume");
+    yield* confirmEngine;
     rollback = deleteSnapshotImage(engine, { id, digest }, "snapshotVolume.rollback");
     return digest;
   });
 
   return yield* Effect.gen(function* () {
-    const receipt = yield* withHelper(commit);
+    const receipt = yield* withHelper(commit, confirmEngine);
     const image = yield* readSnapshotImage(engine, id, "snapshotVolume");
     if (!image || !sameImageId(receipt, image.digest) || !matchesAttempt(image.labels))
       return yield* Effect.fail(
         failure("The saved snapshot does not match the committed image or its labels."),
       );
-    yield* confirmSnapshotEngine(engine, "snapshotVolume");
+    yield* confirmEngine;
     return {
       provider: providerId,
       ...(providerId === "lando" ? { engine: engine.identity } : {}),

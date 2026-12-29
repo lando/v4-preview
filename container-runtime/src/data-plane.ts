@@ -127,6 +127,7 @@ import type {
 } from "@lando/sdk/services";
 import {
   Cause,
+  Context,
   DateTime,
   Deferred,
   Duration,
@@ -680,17 +681,30 @@ const ensureEphemeralVolumes = (options: ProviderDataPlaneOptions, spec: Ephemer
   }).pipe(Effect.asVoid);
 };
 
+// A snapshot helper can spend seconds in the sweep, owner lookup or attach handshake.
+// Its finalizer and create compensation must use the same live check as its start.
+const SnapshotHelperEngine = Context.Reference<Effect.Effect<void, ProviderError>>(
+  "@lando/container-runtime/SnapshotHelperEngine",
+  { defaultValue: () => Effect.void },
+);
+const confirmHelperEngine = Effect.flatten(SnapshotHelperEngine);
 const staleSweepStarted = new WeakSet<ProviderDataPlaneOptions>();
 
 const ensureStaleHelperSweep = (options: ProviderDataPlaneOptions): Effect.Effect<void> =>
   Effect.suspend(() => {
     if (staleSweepStarted.has(options)) return Effect.void;
     staleSweepStarted.add(options);
-    return sweepStaleDataHelpers(options.api.request, {
-      providerId: options.providerId,
-      redactor: options.redactor,
-      ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
-    });
+    const send = options.api.request;
+    if (!send) return Effect.void;
+    return sweepStaleDataHelpers(
+      (input) =>
+        input.method === "DELETE" ? confirmHelperEngine.pipe(Effect.andThen(() => send(input))) : send(input),
+      {
+        providerId: options.providerId,
+        redactor: options.redactor,
+        ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
+      },
+    );
   });
 
 type WitnessMountSource = NonNullable<EphemeralRunSpec["mountsFrom"]>;
@@ -776,6 +790,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
   // Stamp the creating process before the POST so cleanup can prove when it exits, and mark
   // the name live first so a concurrent sweep in this process never takes a helper mid-create.
   const owner = yield* helperOwnerIdentityFor(options.helperReclaim);
+  yield* confirmHelperEngine;
   registerActiveHelper(name);
   const labels = ephemeralDataHelperLabels({
     providerId: options.providerId,
@@ -914,7 +929,7 @@ interface EphemeralRelease {
   readonly remove: boolean;
   readonly exit: Exit.Exit<unknown, unknown>;
   readonly operation: string;
-  readonly observed?: { readonly exitCode?: number; readonly stderr: string };
+  readonly observed?: { readonly exitCode?: number; readonly stderr: string; readonly published: boolean };
 }
 
 /** Fixed bound so a hung engine DELETE cannot hold scope close open. */
@@ -925,6 +940,7 @@ const boundedEphemeralRemoval = (
   name: string,
   operation: string,
   cleanupRemediation: string,
+  published = false,
 ) =>
   // Finalizers and masked acquire are uninterruptible. The removal stays
   // interruptible so this deadline can stop it; the caller stays masked so
@@ -932,24 +948,35 @@ const boundedEphemeralRemoval = (
   // The timeout runs the removal in its own fiber, so an interrupt already
   // pending on the caller does not cancel it before the DELETE is sent.
   Effect.interruptible(
-    removeRuntimeContainer(
-      {
-        request: (input) =>
-          request(options, `${operation}.remove`, input).pipe(
-            // Removal only uses the status. Do not promote an engine response body to diagnostics.
-            Effect.map((response) => ({ ...response, body: "" })),
-          ),
-      },
-      name,
-      {
-        providerId: options.providerId,
-        operation: `${operation}.remove`,
-        remediation: cleanupRemediation,
-        // The retained redactor was built from the host environment, so no env snapshot is needed here.
-        env: {},
-        redactor: options.redactor,
-      },
-    ),
+    Effect.gen(function* () {
+      // After onCommit the disposal check owns the installed-state diagnostic.
+      // Leave an unverified helper to the sweep rather than failing its stream finalizer.
+      const authorized = published
+        ? yield* Effect.isSuccess(confirmHelperEngine)
+        : yield* confirmHelperEngine.pipe(Effect.as(true));
+      if (!authorized) {
+        yield* Effect.logWarning("Left the snapshot helper for its original engine to reclaim.");
+        return false;
+      }
+      return yield* removeRuntimeContainer(
+        {
+          request: (input) =>
+            request(options, `${operation}.remove`, input).pipe(
+              // Removal only uses the status. Do not promote an engine response body to diagnostics.
+              Effect.map((response) => ({ ...response, body: "" })),
+            ),
+        },
+        name,
+        {
+          providerId: options.providerId,
+          operation: `${operation}.remove`,
+          remediation: cleanupRemediation,
+          // The retained redactor was built from the host environment, so no env snapshot is needed here.
+          env: {},
+          redactor: options.redactor,
+        },
+      );
+    }),
   ).pipe(
     Effect.timeoutOrElse({
       duration: EPHEMERAL_CLEANUP_DEADLINE,
@@ -995,6 +1022,7 @@ const releaseEphemeralContainer = (release: EphemeralRelease) => {
     name,
     operation,
     leftoverHelperRemediation(options.redactor, Exit.isSuccess(exit)),
+    observed?.published,
   ).pipe(
     Effect.asVoid,
     Effect.catchCause((cause) => {
@@ -1094,6 +1122,7 @@ const runBytes = (
     (name) =>
       Effect.gen(function* () {
         const stdinFiber = yield* Effect.forkScoped(attachEphemeralStdin(options, name, spec));
+        yield* confirmHelperEngine;
         const start = yield* request(options, "run.start", {
           method: "POST",
           path: `/containers/${encodeURIComponent(name)}/start`,
@@ -1111,6 +1140,7 @@ const runBytes = (
           }),
         ).pipe(Effect.map((payload) => decodeDockerRunLogs(payload, captureStdout ? "stdout" : "stderr")));
         const exitCode = yield* inspectEphemeralExitCode(options, name, spec);
+        yield* confirmHelperEngine;
         return {
           exitCode,
           stdout: logs.stdout,
@@ -1126,10 +1156,12 @@ const runByteStream = (
   options: ProviderDataPlaneOptions,
   spec: EphemeralRunSpec,
   serviceCreate?: ServiceRunCreate,
+  onPublished?: () => void,
 ): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> => {
   const diagnostic = makeCompletionDiagnosticContext();
   // The stream fiber records the command outcome; the finalizer reads it after that fiber finishes.
-  const observed: { exitCode?: number; readonly stderr: string } = {
+  const observed: { exitCode?: number; readonly stderr: string; published: boolean } = {
+    published: false,
     get stderr() {
       return diagnostic.text();
     },
@@ -1165,6 +1197,7 @@ const runByteStream = (
           const attached = yield* Deferred.make<void, ProviderError>();
           const chunks = yield* Queue.bounded<ExecChunk, ProviderError | Cause.Done>(16);
           yield* Effect.addFinalizer(() => Queue.shutdown(chunks));
+          yield* confirmHelperEngine;
           yield* stream(options, "run.attach", {
             method: "POST",
             path: `/containers/${encodeURIComponent(name)}/attach?stream=true&stdin=${spec.stdinStream === undefined ? "false" : "true"}&stdout=true&stderr=true`,
@@ -1205,6 +1238,7 @@ const runByteStream = (
               Effect.forkScoped,
             );
           yield* Deferred.await(attached);
+          yield* confirmHelperEngine;
           const started = yield* request(options, "run.start", {
             method: "POST",
             path: `/containers/${encodeURIComponent(name)}/start`,
@@ -1215,7 +1249,12 @@ const runByteStream = (
             Effect.gen(function* () {
               yield* waitForEphemeralContainer(options, name, spec);
               const exitCode = yield* inspectEphemeralExitCode(options, name, spec);
+              yield* confirmHelperEngine;
               observed.exitCode = exitCode;
+              if (exitCode === 0 && onPublished) {
+                observed.published = true;
+                onPublished();
+              }
               return { exitCode } satisfies ExecChunk;
             }),
           );
@@ -1286,6 +1325,7 @@ const withSnapshotHelper = <A>(
     ),
     (name) =>
       Effect.gen(function* () {
+        yield* confirmHelperEngine;
         const start = yield* request(options, "snapshotVolume", {
           method: "POST",
           path: `/containers/${encodeURIComponent(name)}/start`,
@@ -1447,7 +1487,7 @@ const collectHelperOutcome = (
 ): Effect.Effect<{ readonly exitCode: number | undefined; readonly stderr: string }, ProviderError> =>
   Effect.scoped(
     Stream.runFold(
-      runByteStream(options, spec),
+      runByteStream(options, spec, undefined, onZeroExit),
       () => ({ exitCode: undefined as number | undefined, stderr: "" }),
       (state, chunk) => {
         if ("kind" in chunk) {
@@ -1456,7 +1496,6 @@ const collectHelperOutcome = (
           onStderr?.(stderr);
           return { exitCode: state.exitCode, stderr };
         }
-        if (chunk.exitCode === 0) onZeroExit?.();
         return { exitCode: chunk.exitCode, stderr: state.stderr };
       },
     ),
@@ -1724,6 +1763,8 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   // Each data-plane owns its sweep even when callers reuse the same options object.
   const options = { ...input };
   const snapshotEngine = (store: string) => ({ ...options, store });
+  const onHelperEngine = (confirm: Effect.Effect<void, ProviderError>) =>
+    Effect.provideService(SnapshotHelperEngine, confirm.pipe(redactFailures(options.redactor)));
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
       providerId: options.providerId,
@@ -1736,12 +1777,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       remediation:
         "Use a provider with native snapshot support and a native snapshot reference, or use DataMover host archives.",
     });
-  const witnessObservation = (confirmEngine: Effect.Effect<void, ProviderError>) => ({
+  const observation = {
     ...options,
     ...volumeWitnessRunners((spec, source) =>
-      confirmEngine.pipe(
+      confirmHelperEngine.pipe(
         Effect.andThen(() => ensureHelperImage(options, "witness.image", volumeWitnessImage)),
-        Effect.andThen(confirmEngine),
+        Effect.andThen(confirmHelperEngine),
         Effect.andThen(() =>
           Effect.scoped(runBytes(options, { ...spec, image: volumeWitnessImage.ref }, source)),
         ),
@@ -1752,13 +1793,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         })),
       ),
     ),
-  });
-  const observation = witnessObservation(Effect.void);
+  };
   const observeExpectedIdentity = (input: {
     readonly ref: VolumeRef;
     readonly expectedGeneration: string;
     readonly operation: "restoreVolume" | "removeVolume";
-    readonly observation: typeof observation;
   }): Effect.Effect<"absent" | "matches" | "differs", ProviderError> =>
     request(options, input.operation, {
       method: "GET",
@@ -1789,7 +1828,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         if (current === "absent") return Effect.succeed("absent" as const);
         return current.Name === volumeName(input.ref.store)
           ? resolveNativeVolumeIdentity(
-              input.observation,
+              observation,
               {
                 Name: current.Name,
                 ...(current.Driver === undefined ? {} : { Driver: current.Driver }),
@@ -1808,12 +1847,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           : Effect.succeed("differs" as const);
       }),
     );
-  const verifyRestoreTarget = (spec: VolumeRestoreSpec, confirmEngine: Effect.Effect<void, ProviderError>) =>
+  const verifyRestoreTarget = (spec: VolumeRestoreSpec) =>
     observeExpectedIdentity({
       ref: spec.target,
       expectedGeneration: spec.expectedTargetGeneration,
       operation: "restoreVolume",
-      observation: witnessObservation(confirmEngine),
     }).pipe(
       Effect.flatMap((state) => {
         switch (state) {
@@ -1997,13 +2035,14 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       if (options.capabilities.volumeSnapshot !== "native") {
         return Effect.fail(unsupportedSnapshot("snapshotVolume"));
       }
-      return Effect.gen(function* () {
-        yield* ensureHelperImage(options, "snapshotVolume", dataHelperImage);
-        const use = yield* observeVolumeUse(options, "snapshotVolume", store);
-        return yield* captureSnapshotImage(snapshotEngine(store), spec, (commit) =>
-          withSnapshotHelper(options, store, use, commit),
-        ).pipe(redactFailures(options.redactor));
-      });
+      return captureSnapshotImage(snapshotEngine(store), spec, (commit, confirmEngine) =>
+        Effect.gen(function* () {
+          yield* ensureHelperImage(options, "snapshotVolume", dataHelperImage);
+          yield* confirmEngine;
+          const use = yield* observeVolumeUse(options, "snapshotVolume", store);
+          return yield* withSnapshotHelper(options, store, use, commit);
+        }).pipe(onHelperEngine(confirmEngine)),
+      ).pipe(redactFailures(options.redactor));
     }) satisfies RuntimeProviderShape["snapshotVolume"],
     listVolumeSnapshots: () => listNativeSnapshots(options).pipe(redactFailures(options.redactor)),
     removeVolumeSnapshot: Effect.fn("ProviderDataPlane.removeVolumeSnapshot")(function* (
@@ -2056,20 +2095,16 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               ),
             );
           }
-          yield* verifyRestoreTarget(spec, staged.confirmEngine);
+          yield* verifyRestoreTarget(spec);
           yield* callOptions?.beforeCommit ?? Effect.void;
           yield* commitStagedArchive(options, staged);
         });
-      return Effect.gen(function* () {
-        const snapshot = yield* restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
-          redactFailures(options.redactor),
-        );
-        const confirmEngine = snapshot.confirmEngine.pipe(redactFailures(options.redactor));
-        yield* verifyRestoreTarget(spec, confirmEngine);
+      const restore = Effect.fnUntraced(function* (image: string) {
+        yield* verifyRestoreTarget(spec);
         if (spec.overwrite === false) {
-          yield* confirmEngine;
+          yield* confirmHelperEngine;
           const result = yield* runBytes(options, {
-            image: snapshot.image,
+            image,
             command: ["sh", "-c", "test -d /snapshot"],
             mounts: [mount],
             remove: true,
@@ -2091,10 +2126,20 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         yield* ensureHelperImage(options, "restoreVolume", dataHelperImage);
         yield* withStagedArchive(
           options,
-          { operation: "restoreVolume", mount, store, confirmEngine, onCommit: callOptions?.onCommit },
-          (staged) => stagedRestore(staged, snapshot.image),
+          {
+            operation: "restoreVolume",
+            mount,
+            store,
+            confirmEngine: confirmHelperEngine,
+            onCommit: callOptions?.onCommit,
+          },
+          (staged) => stagedRestore(staged, image),
         );
       });
+      return restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
+        redactFailures(options.redactor),
+        Effect.flatMap(({ image, confirmEngine }) => restore(image).pipe(onHelperEngine(confirmEngine))),
+      );
     }) satisfies RuntimeProviderShape["restoreVolume"],
     listVolumes: ((filter, callOptions?) =>
       request(options, "listVolumes", { method: "GET", path: "/volumes" }).pipe(
@@ -2185,7 +2230,6 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             ref,
             expectedGeneration,
             operation: "removeVolume",
-            observation,
           }),
           reclaimStaleHolders: true,
         },
