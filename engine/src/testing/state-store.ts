@@ -1,5 +1,6 @@
 export * from "@lando/state-store/testing";
 export { recordCreatedVolume } from "../lifecycle/volume-initialization.ts";
+export { advanceProvision } from "../operations/worktree-provision.ts";
 
 import { type LandoRoots, type RuntimeProviderShape, VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";

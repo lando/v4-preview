@@ -64,9 +64,17 @@ export const prepareRecoveryRefusals = async (
       ),
     );
 
+  const landofile = "name: linked-refusal\nservices:\n  web:\n    type: compose\n    image: alpine\n";
+  return { checkpointState, ...(await prepareLinkedWorktree(source, directory, landofile)) };
+};
+
+export const prepareLinkedWorktree = async (
+  source: Effect.Success<typeof storageTestApp>,
+  directory: string,
+  landofile: string,
+) => {
   const root = join(directory, "main");
   const linked = join(directory, "linked");
-  const landofile = "name: linked-refusal\nservices:\n  web:\n    type: compose\n    image: alpine\n";
   await mkdir(root);
   await runFixtureGit(root, ["init", "--quiet", "--initial-branch=main"]);
   await Bun.write(join(root, ".lando.yml"), landofile);
@@ -90,5 +98,5 @@ export const prepareRecoveryRefusals = async (
     ),
   });
 
-  return { checkpointState, worktree, worktreeState };
+  return { linked, worktree, worktreeState };
 };

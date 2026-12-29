@@ -72,7 +72,7 @@ export const worktreeDestroySpec = {
           volumes: booleanFlag(flags, "volumes"),
           purge: booleanFlag(flags, "purge"),
         },
-        confirmSelectedAppMutation(input, destroyId),
+        booleanFlag(flags, "yes") ? undefined : confirmSelectedAppMutation(input, destroyId),
       ),
     );
   }),

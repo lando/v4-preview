@@ -98,10 +98,14 @@ const preflightDestroy = Effect.fnUntraced(function* (
   return removal;
 });
 
-const destroyExactWorktree = Effect.fnUntraced(function* (root: AbsolutePath, input: DestroyWorktreeOptions) {
+const destroyExactWorktree = Effect.fnUntraced(function* (
+  root: AbsolutePath,
+  input: DestroyWorktreeOptions,
+  yes: boolean,
+) {
   const registry = yield* RuntimeProviderRegistry;
   const volumes = input.volumes === true || input.purge === true;
-  const options = { volumes, purgeSnapshots: input.purge === true, yes: true };
+  const options = { volumes, purgeSnapshots: input.purge === true, yes };
   const discovered = yield* findAppRoot();
   const teardown =
     discovered === root
@@ -165,6 +169,8 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
       : []),
   ];
   yield* confirm?.(`At ${target.path}: ${consequences.join("; ")}.`) ?? Effect.void;
+  // Only --yes and library calls authorize skipping backup steps. The checkout question doesn't.
+  const yes = confirm === undefined;
 
   return yield* withWorktreeRepository(repository, (current) =>
     withAppMutationLock(
@@ -178,7 +184,7 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
         return yield* withRecoveryEvents(
           "worktree-destroy",
           Effect.gen(function* () {
-            yield* inWorktree(root, destroyExactWorktree(root, input));
+            yield* inWorktree(root, destroyExactWorktree(root, input, yes));
             if (removal !== undefined) yield* gitRemoveWorktree(removal);
             return {
               path: target.path,
