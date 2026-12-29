@@ -89,6 +89,8 @@ Two flags narrow or speed up a restore:
 
 `--no-snapshot` doesn't skip database version checks. After you confirm, Lando checks the database and volume your Landofile selects. If you changed PostgreSQL 16 to 17, Lando refuses a PostgreSQL 16 checkpoint even if 16 is still running. Select the compatible image and original store before retrying. Lando checks local images without pulling them.
 
+If the database builds a custom image from a `Dockerfile` or image build steps, Lando also checks that the build settings, `Dockerfile`, and files included in the build context still match the build you last started, without pulling or rebuilding. Editing the `Dockerfile`, an included file, or the build steps stops the restore before Lando stops any service or takes a backup; changes to files excluded by `.dockerignore` don't. Apply the intended build with `lando start` or restore the original build inputs before retrying.
+
 Before stopping any services, Lando also checks that each selected running server can reopen the saved data. For example, it refuses to restore MariaDB 11.4.6 data into a running 11.4.5 server. When the version series is unknown, the selected image and the container must match the checkpoint's exact image, and a running server must report the same version.
 
 If the server is incompatible with the saved data, choose a compatible checkpoint or move the data with a [logical dump](./db-import-export.mdx).
