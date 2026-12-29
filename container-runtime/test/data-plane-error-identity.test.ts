@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   type DataPlaneApiClient,
+  type ProviderDataPlaneOptions,
   dataHelperImage,
   makeProviderDataPlane,
 } from "@lando/container-runtime/data-plane";
@@ -294,60 +295,50 @@ for (const mode of modes) {
   );
 }
 
-test("helper acquisition preserves typed identity before any container is created", async () => {
-  const original = new ProviderUnavailableError(fields);
-  let requests = 0;
+const helperAcquisitionFailure = async (
+  options: Pick<ProviderDataPlaneOptions, "redactor" | "pullHelperImage">,
+) => {
   const engine = new FakeEngine();
-  engine.observers.set("container.create", () => {
-    requests++;
-  });
   const provider = makeProviderDataPlane({
     providerId: "test",
     capabilities: { volumeSnapshot: "native" },
-    redactor: await redactionForTest(),
-    pullHelperImage: () => Effect.fail(original),
     api: engine.api,
+    ...options,
   });
   const exit = await Effect.runPromiseExit(
     Effect.scoped(provider.snapshotVolume({ volume: { app: AppId.make("fixture"), store: "data" } })),
   );
-  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
-  await assertIdentity(failureOutcomeFromCause(exit.cause).error, original);
-  expect(requests).toBe(0);
+  if (!Exit.isFailure(exit)) throw new Error("Expected helper failure");
+  // FakeEngine supplies identity via api.info, without a request to the container API.
+  expect(engine.requests).toEqual([]);
+  return failureOutcomeFromCause(exit.cause).error;
+};
+
+test("helper acquisition preserves typed identity before any container is created", async () => {
+  const original = new ProviderUnavailableError(fields);
+  const error = await helperAcquisitionFailure({
+    redactor: await redactionForTest(),
+    pullHelperImage: () => Effect.fail(original),
+  });
+  await assertIdentity(error, original);
 });
 
 test("helper digest proof failure omits untrusted observed image metadata", async () => {
-  const provider = makeProviderDataPlane({
-    providerId: "test",
-    capabilities: { volumeSnapshot: "native" },
+  const error = await helperAcquisitionFailure({
     redactor: identityRedactor,
     pullHelperImage: () =>
       Effect.succeed({ ref: "unregistered-private-ref", digest: "unregistered-private-digest" }),
-    api: {},
   });
-  const exit = await Effect.runPromiseExit(
-    Effect.scoped(provider.snapshotVolume({ volume: { app: AppId.make("fixture"), store: "data" } })),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
-  const error = failureOutcomeFromCause(exit.cause).error;
   expect(error).toBeInstanceOf(ProviderInternalError);
   expect(JSON.stringify(error)).not.toContain("unregistered-private");
 });
 
 test("helper digest proof failure reports a well-formed mismatching digest", async () => {
   const actualDigest = `sha256:${"0".repeat(64)}`;
-  const provider = makeProviderDataPlane({
-    providerId: "test",
-    capabilities: { volumeSnapshot: "native" },
+  const error = await helperAcquisitionFailure({
     redactor: identityRedactor,
     pullHelperImage: () => Effect.succeed({ ref: dataHelperImage.ref, digest: actualDigest }),
-    api: {},
   });
-  const exit = await Effect.runPromiseExit(
-    Effect.scoped(provider.snapshotVolume({ volume: { app: AppId.make("fixture"), store: "data" } })),
-  );
-  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
-  const error = failureOutcomeFromCause(exit.cause).error;
   expect(error).toBeInstanceOf(ProviderInternalError);
   expect(error).toMatchObject({
     details: { expectedDigest: dataHelperImage.digest, actualDigest },
@@ -462,20 +453,12 @@ test.each(["missing", "digest"] as const)(
     const service = makeRedactionService();
     const redactor = await Effect.runPromise(service.forProfile("secrets"));
     await Effect.runPromise(service.registerValues(["lando", "test", "diagnostics"]));
-    const provider = makeProviderDataPlane({
-      providerId: "test",
-      capabilities: { volumeSnapshot: "native" },
+    const error = await helperAcquisitionFailure({
       redactor,
       ...(mode === "missing"
         ? {}
         : { pullHelperImage: () => Effect.succeed({ ref: "untrusted", digest: "untrusted" }) }),
-      api: {},
     });
-    const exit = await Effect.runPromiseExit(
-      Effect.scoped(provider.snapshotVolume({ volume: { app: AppId.make("fixture"), store: "data" } })),
-    );
-    if (!Exit.isFailure(exit)) throw new Error("Expected helper failure");
-    const error = failureOutcomeFromCause(exit.cause).error;
     expect(error).toBeInstanceOf(mode === "missing" ? ProviderUnavailableError : ProviderInternalError);
     const diagnostic = taggedErrorJson(error);
     for (const token of ["lando", "test"]) expect(JSON.stringify(diagnostic)).not.toContain(token);

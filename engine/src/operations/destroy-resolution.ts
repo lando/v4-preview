@@ -20,6 +20,7 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
   body: (resolved: {
     readonly resolution: TeardownResolution;
     readonly candidates: readonly AbsolutePath[];
+    readonly preparedOwners: ReadonlySet<string>;
   }) => Effect.Effect<A, E, R>,
 ) {
   const requested = AbsolutePath.make(resolvePath(root));
@@ -59,7 +60,7 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
   return yield* withAppMutationLock(
     { kind: "user", id: canonical, root: canonical },
     Effect.gen(function* () {
-      yield* prepareDestroyOwners(root, { ...options, roots: candidates });
+      const preparedOwners = yield* prepareDestroyOwners(root, { ...options, roots: candidates });
       const registry = yield* RuntimeProviderRegistry;
       const providerId = yield* TeardownProvider;
       const resolveAt = Effect.fnUntraced(function* (recorded: AbsolutePath) {
@@ -83,7 +84,7 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
         requestedResolution.kind === "absent" && canonical !== requested
           ? yield* resolveAt(canonical)
           : requestedResolution;
-      return yield* body({ resolution, candidates });
+      return yield* body({ resolution, candidates, preparedOwners });
     }),
   );
 });

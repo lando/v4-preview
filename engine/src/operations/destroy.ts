@@ -123,7 +123,7 @@ export const destroyAppForTarget = Effect.fn("AppOperation.destroyForTarget")(fu
     target.app,
     Effect.gen(function* () {
       yield* validateResolvedAppTarget(target);
-      yield* prepareDestroyOwners(target.root, { ...options, target });
+      const preparedOwners = yield* prepareDestroyOwners(target.root, { ...options, target });
       const registry = yield* RuntimeProviderRegistry;
       const placement = yield* resolveAppPlacement(target.app, target.plan.provider, yield* TeardownProvider);
       const app = {
@@ -139,7 +139,10 @@ export const destroyAppForTarget = Effect.fn("AppOperation.destroyForTarget")(fu
               .pipe(Effect.map((evidence) => (evidence.kind === "absent" ? [] : (evidence.ownership ?? [])))),
           }
         : yield* teardownResolutionAt(target.root, true, () => Effect.succeed(target), app);
-      const result = yield* runTeardown(resolution, options ?? {}, { desired: Effect.succeed(target) });
+      const result = yield* runTeardown(resolution, options ?? {}, {
+        desired: Effect.succeed(target),
+        preparedOwners,
+      });
       yield* afterSuccess ?? Effect.void;
       return result;
     }),
@@ -168,7 +171,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
     return yield* withAppMutationLock(
       { kind: "user", id: root, root },
       Effect.gen(function* () {
-        yield* prepareDestroyOwners(root, options);
+        const preparedOwners = yield* prepareDestroyOwners(root, options);
         const resolution = yield* resolveTeardownResolution;
         // An explicit provider only tears down what that provider holds; it never falls back to the desired plan.
         const scopedProvider = yield* TeardownProvider;
@@ -183,6 +186,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
           )
             return yield* runTeardown(resolution, options, {
               desired: Effect.succeed(undefined),
+              preparedOwners,
               leftoversOnly: true,
             });
           yield* retireAppRecords(appIdentityKey("owner", resolution.root), {
@@ -207,6 +211,7 @@ export const destroyApp = Effect.fn("AppOperation.destroy")(
         }
         return yield* runTeardown(resolution, options, {
           desired: resolveDesiredAppTarget("available", "existing"),
+          preparedOwners,
         });
       }),
     );
@@ -226,9 +231,10 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
     DestroyAppError | FileIoError | FileNotFoundError | FilePermissionError,
     DestroyAppServices | FileSystem
   > {
-    return yield* withMissingDestroyRoot(root, options, ({ resolution, candidates }) =>
+    return yield* withMissingDestroyRoot(root, options, ({ resolution, candidates, preparedOwners }) =>
       runTeardown(resolution, options, {
         desired: Effect.succeed(undefined),
+        preparedOwners,
         snapshotRoots: candidates,
         missingRoot: true,
       }),

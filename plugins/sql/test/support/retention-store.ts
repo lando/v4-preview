@@ -133,5 +133,5 @@ export const makeRetentionTestDeps = async (
       ),
     );
   };
-  return { harness, deps, snapshot, mover, removed, captured, warnings };
+  return { harness, deps, snapshot, mover, stateStore, removed, captured, warnings };
 };

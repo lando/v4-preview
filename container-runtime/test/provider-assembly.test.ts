@@ -38,6 +38,7 @@ import {
   providerHostInputs,
   rememberAppliedPlan,
 } from "../src/provider-assembly.ts";
+import { FakeEngine } from "./support/fake-engine.ts";
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
@@ -331,15 +332,10 @@ describe("provider assembly", () => {
   test("hands the provider's helper acquisition hook to the data plane", async () => {
     // Given: a provider that supplies an API and a pinned-helper acquisition hook.
     const pulled: string[] = [];
-    const requests: string[] = [];
+    const engine = new FakeEngine();
     const state = makeProviderPlanState({
       ...stateOptions,
-      api: {
-        request: (request) => {
-          requests.push(request.path);
-          return Effect.succeed({ status: 201, body: "{}" });
-        },
-      },
+      api: engine.api,
       pullHelperImage: (ref) =>
         Effect.sync(() => {
           pulled.push(ref);
@@ -358,8 +354,11 @@ describe("provider assembly", () => {
 
     // Then: the hook is asked for the digest ref, and its unverified answer blocks the helper.
     expect(pulled).toEqual([dataHelperImage.ref]);
-    expect(result._tag).toBe("Failure");
-    expect(requests.some((path) => path.startsWith("/containers/create"))).toBe(false);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ProviderInternalError", operation: "snapshotVolume" },
+    });
+    expect(engine.requests).toEqual([]);
   });
 
   test("a partial bring-down never runs afterContainers and keeps applied state for both dispositions", async () => {

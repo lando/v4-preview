@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import { AppIdentity } from "./app-plan.ts";
+import { EngineIdentity } from "./engine-identity.ts";
 import { StorageScope } from "./mounts.ts";
 import { AbsolutePath, AppId, CommandSpec, PortablePath, ServiceName } from "./primitives.ts";
 import { VolumeIdentity } from "./volume-identity.ts";
@@ -148,6 +149,9 @@ export type VolumeFilter = typeof VolumeFilter.Type;
  */
 export const VolumeSnapshotRef = Schema.Struct({
   provider: Schema.String,
+  engine: Schema.optionalKey(EngineIdentity).annotate({
+    description: "Recording engine of a managed native snapshot. Older references may be unbound.",
+  }),
   id: Schema.String,
   digest: Schema.String.annotate({
     description: "SHA-256 digest or provider-observed immutable artifact identity.",
@@ -158,6 +162,14 @@ export const VolumeSnapshotRef = Schema.Struct({
   }),
 });
 export type VolumeSnapshotRef = typeof VolumeSnapshotRef.Type;
+
+export const VolumeSnapshotInspection = Schema.Struct({
+  engine: EngineIdentity.annotate({ description: "Engine observed throughout snapshot inspection." }),
+  status: Schema.Literals(["present", "absent"]).annotate({
+    description: "Verified state of the exact reference. Inconclusive inspection fails.",
+  }),
+});
+export type VolumeSnapshotInspection = typeof VolumeSnapshotInspection.Type;
 
 /** Provider-observed snapshot image, independent of the host snapshot index. */
 export const VolumeSnapshotArtifact = Schema.Struct({
@@ -376,11 +388,11 @@ export const SnapshotHandle = Schema.Struct({
 export type SnapshotHandle = typeof SnapshotHandle.Type;
 
 /**
- * StateStore version of the DataMover snapshot sidecar. Version 4 adds offline-volume
- * metadata. Version 3 added data-series evidence; version 2 added SQLite metadata;
- * earlier versions decode unchanged.
+ * StateStore version of the DataMover snapshot sidecar. Version 5 adds the native
+ * recording engine. Earlier versions added offline-volume metadata (4), data-series
+ * evidence (3) and SQLite metadata (2). All decode unchanged.
  */
-export const SNAPSHOT_INFO_VERSION = 4;
+export const SNAPSHOT_INFO_VERSION = 5;
 
 /**
  * Persisted snapshot sidecar record.
