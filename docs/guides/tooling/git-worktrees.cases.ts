@@ -18,7 +18,11 @@ import {
   teardownReceipts,
   write,
 } from "./git-worktrees-case-support.ts";
-import { createListAndAdopt } from "./git-worktrees-create-case-support.ts";
+import {
+  createListAndAdopt,
+  preflightCheckout,
+  retryUnseededStart,
+} from "./git-worktrees-create-case-support.ts";
 import {
   rejectMovedRef,
   retryStagedSeed,
@@ -30,6 +34,21 @@ import { runtimeWorktrees } from "./git-worktrees-runtime-case-support.ts";
 import { checkpointExperiments, seededWorktrees } from "./git-worktrees-seeded-case-support.ts";
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "preflight-checkout",
+    reason: "A missing Landofile or committed local override must not leave a new branch or checkout behind.",
+    tags: ["worktree", "git", "landofile"],
+    layer: "scenario",
+    run: preflightCheckout,
+  },
+  {
+    id: "retry-unseeded-start",
+    reason:
+      "After target approval, a failed unseeded start needs explicit adoption and keeps the original override.",
+    tags: ["worktree", "git"],
+    layer: "scenario",
+    run: retryUnseededStart,
+  },
   {
     id: "retry-staged-seed-with-ordinary-mounts",
     reason: "A staged seed can disable target file sync without changing the original checkout or request.",

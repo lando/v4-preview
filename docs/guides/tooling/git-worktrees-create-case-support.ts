@@ -71,6 +71,7 @@ export const createListAndAdopt: GuideCase["run"] = (context) =>
     yield* write(join(occupied, "keep.txt"), "mine\n");
     expect(yield* refuse(context, shop, ["worktree:create", "occupied", "--path", occupied])).toMatchObject({
       _tag: "AppWorktreeError",
+      reason: "invalid-destination",
     });
     expect(yield* read(join(occupied, "keep.txt"))).toBe("mine\n");
     expect(
@@ -91,6 +92,12 @@ export const createListAndAdopt: GuideCase["run"] = (context) =>
 
     // Adoption configures a worktree Git already has and changes nothing else in it.
     git(context, shop, "worktree", "add", "--quiet", "../shop-hotfix", "-b", "hotfix");
+    for (const flags of [[], ["--seed-data"]])
+      expect(yield* refuse(context, shop, ["worktree:create", "hotfix", ...flags])).toMatchObject({
+        _tag: "AppWorktreeError",
+        reason: "adoption-required",
+      });
+    expect(existsSync(join(context.testDir, "shop-hotfix", ".lando.local.yml"))).toBe(false);
     const adopted = yield* create(context, shop, ["hotfix", "--adopt", "--path", "../shop-hotfix"]);
     expect(adopted.worktree).toMatchObject({ main: false, branch: "hotfix", name: "shop-hotfix" });
     expect(git(context, join(context.testDir, "shop-hotfix"), "status", "--porcelain")).toBe("");
@@ -123,4 +130,75 @@ export const createListAndAdopt: GuideCase["run"] = (context) =>
     yield* write(join(handmade, ".lando.local.yml"), "name: mine\n");
     yield* refuse(context, shop, ["worktree:create", "handmade", "--adopt", "--path", handmade]);
     expect(yield* read(join(handmade, ".lando.local.yml"))).toBe("name: mine\n");
+  });
+
+export const preflightCheckout: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop");
+    git(context, shop, "switch", "-c", "settings");
+    git(context, shop, "rm", ".lando.yml");
+    git(context, shop, "commit", "-m", "No app");
+    git(context, shop, "branch", "no-app");
+    yield* write(join(shop, ".lando.yml", "example"), landofile);
+    git(context, shop, "add", ".lando.yml");
+    git(context, shop, "commit", "-m", "Directory instead of a Landofile");
+    git(context, shop, "branch", "directory");
+    git(context, shop, "rm", "-r", ".lando.yml");
+    git(context, shop, "restore", "--source=main", "--staged", "--worktree", ".lando.yml");
+    yield* write(join(shop, ".lando.local.ts"), "throw new Error('must not run');\n");
+    git(context, shop, "add", ".lando.local.ts");
+    git(context, shop, "commit", "-m", "Local TypeScript");
+    git(context, shop, "branch", "typed");
+    git(context, shop, "rm", ".lando.local.ts");
+    yield* write(join(shop, ".lando.local.yml"), "name: mine\n");
+    git(context, shop, "add", "-f", ".lando.local.yml");
+    git(context, shop, "commit", "-m", "Local YAML");
+    git(context, shop, "switch", "main");
+
+    for (const ref of ["no-app", "directory"]) {
+      expect(yield* refuse(context, shop, ["worktree:create", "missing", "--from-ref", ref])).toMatchObject({
+        _tag: "AppWorktreeError",
+        reason: "missing-landofile",
+      });
+    }
+    expect(yield* refuse(context, shop, ["worktree:create", "preview", "--branch", "typed"])).toMatchObject({
+      _tag: "LandofileFormConflictError",
+    });
+    expect(
+      yield* refuse(context, shop, ["worktree:create", "seed", "--from-ref", "settings", "--seed-data"]),
+    ).toMatchObject({ _tag: "AppWorktreeError", reason: "local-file-conflict" });
+    expect(linkedPaths(context, shop)).toEqual(["shop"]);
+    expect(git(context, shop, "branch", "--list", "missing", "seed")).toBe("");
+    expect((yield* create(context, shop, ["missing", "--from-ref", "main"])).worktree.branch).toBe("missing");
+  });
+
+export const retryUnseededStart: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", {
+      files: { ".lando.dist.ts": "export default {};\n" },
+    });
+    const target = join(context.testDir, "custom");
+    const start = ["--path", target, "--start"];
+    const branch = ["--branch", "topic", "--from-ref", "main"];
+    const request = ["worktree:create", "feature", ...branch, ...start, "--copy-local"];
+    yield* write(
+      join(shop, ".lando.local.yml"),
+      "services:\n  web:\n    environment:\n      COPY: original\n",
+    );
+    yield* succeed(context, shop, ["app:trust"]);
+    expect(yield* refuse(context, shop, request)).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      appRoot: target,
+    });
+    const local = join(target, ".lando.local.yml");
+    const original = yield* read(local);
+    yield* succeed(context, target, ["app:trust"]);
+    yield* write(join(shop, ".lando.local.yml"), "{}\n");
+    const retry = yield* refuse(context, shop, request);
+    expect(retry).toMatchObject({ _tag: "AppWorktreeError", reason: "adoption-required", path: target });
+    expect(retry?.remediation).toContain("--adopt --path");
+    expect((yield* list(context, shop)).get("custom")?.status).toBe("uninitialized");
+    const { worktree } = yield* create(context, shop, ["feature", "--adopt", ...start]);
+    expect(worktree).toMatchObject({ branch: "topic", name: "shop-feature", status: "active" });
+    expect(yield* read(local)).toBe(original);
   });

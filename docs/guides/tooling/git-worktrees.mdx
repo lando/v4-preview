@@ -53,7 +53,9 @@ These flags change what `worktree:create` sets up:
 | `--copy-local` | The main checkout's `.lando.local.yml` settings carried into the worktree. |
 | `--seed-data`, `--from-checkpoint <id>` | The main checkout's data. See [Seed the worktree's database](#seed-the-worktrees-database). |
 
-A name that's already a worktree, a folder with files in it, or a path Lando can't use fails with `AppWorktreeError` before Git or your files change.
+Lando checks the commit it will check out before adding a branch or folder. If the branch already exists and you omit `--from-ref`, that's the branch's tip, not necessarily your current commit. Choose a commit with a Landofile at the root and without a tracked `.lando.local.yml` or `.lando.local.ts`. An uncommitted Landofile in `shop` won't travel with the branch.
+
+If the destination is already a linked worktree, Lando won't adopt it automatically. [Check the folder and adopt it explicitly](#adopt-a-worktree-you-already-added). Other nonempty folders and paths inside `.git` fail with `AppWorktreeError`.
 
 ### What Lando writes in the worktree
 
@@ -76,7 +78,7 @@ If Git doesn't ignore `.lando.local.yml`, the command still succeeds and warns y
 .lando.local.yml
 ```
 
-Lando never replaces a `.lando.local.ts`. If the folder already has one, the command stops with `LandofileFormConflictError`. Move those settings into `.lando.local.yml` or delete the file, then run the command again.
+Lando never replaces a `.lando.local.ts`. If the selected commit or a worktree you're adopting has one, the command stops with `LandofileFormConflictError`. Choose another commit or move the file aside before adoption.
 
 Git works at `/app` in the worktree's containers, as it does in the main checkout. If Lando syncs your files with Mutagen, the default on Windows, add `includes: [.git]` to the app mount first, as [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) shows. That section also covers the few differences, such as pruning worktrees from the host.
 
@@ -138,6 +140,14 @@ lando exec web -- printenv DB_NAME
 ```
 
 That prints `shop-feature` here and `shop` in the main checkout. Build connection settings from `{{ services.database.creds.* }}` and nothing in your code has to know which checkout it's in.
+
+### Retry a failed start
+
+If you requested a seed, [check its progress before retrying](#retry-an-interrupted-create).
+
+If `lando worktree:create feature --start` wrote `.lando.local.yml` but couldn't start the app, the checkout and its settings are still there. Fix the reported problem in `../shop-feature`. For example, if the worktree needs approval, review the code and run `lando app:trust` there only if you trust it. Then run `lando start` in that folder and check `lando info`.
+
+To keep a `--profile` selection, retry from `shop` instead. Run `lando worktree:create feature --adopt --path ../shop-feature --start` with the same `--profile` flags. Omit `--branch`, `--from-ref`, and `--copy-local` to keep the branch and settings.
 
 ## Seed the worktree's database
 

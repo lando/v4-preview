@@ -40,13 +40,20 @@ export const gitWorktrees = Effect.fnUntraced(function* (root: string) {
   );
 });
 
-export const gitAddWorktree = Effect.fnUntraced(function* (input: {
+type CheckoutEntry = "file" | "directory";
+export type WorktreePreflight<E> = {
+  readonly paths: readonly string[];
+  readonly check: (tracked: ReadonlyMap<string, CheckoutEntry>) => E | undefined;
+};
+
+export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(input: {
   readonly root: string;
   readonly path: string;
   readonly branch: string;
   readonly fromRef?: string;
+  readonly preflight?: WorktreePreflight<E>;
 }) {
-  const { root, path, branch, fromRef } = input;
+  const { root, path, branch, fromRef, preflight } = input;
   const repository = yield* worktreeRepository(root);
   const { git, runner, commonDir } = repository;
   const invalidBranch = worktreeProblem(path, {
@@ -59,11 +66,10 @@ export const gitAddWorktree = Effect.fnUntraced(function* (input: {
   if (checkedBranch.exitCode !== 0 || removeNewline(checkedBranch.stdout) !== branch)
     return yield* invalidBranch;
 
-  const head = yield* resolveWorktreeRef(git, path, fromRef ?? "HEAD");
-
   const fullBranch = `refs/heads/${branch}`;
   const exists = yield* git.run(["show-ref", "--verify", "--quiet", "--", fullBranch]);
   if (exists.exitCode !== 0 && exists.exitCode !== 1) return yield* invalidBranch;
+  const head = yield* resolveWorktreeRef(git, path, fromRef ?? (exists.exitCode === 0 ? fullBranch : "HEAD"));
   let args: readonly string[] = ["-b", branch, "--no-track", "--", path, head];
   if (exists.exitCode === 0) {
     const resolved = yield* git.run([
@@ -88,6 +94,17 @@ export const gitAddWorktree = Effect.fnUntraced(function* (input: {
     }
     args = ["--", path, branch];
   }
+  if (preflight !== undefined) {
+    const files = yield* git.checked(["ls-tree", "--full-tree", "-z", head, "--", ...preflight.paths]);
+    const tracked = new Map<string, CheckoutEntry>();
+    for (const entry of files.split("\0")) {
+      if (entry === "") continue;
+      const tab = entry.indexOf("\t");
+      tracked.set(entry.slice(tab + 1), entry.slice(0, tab).includes(" blob ") ? "file" : "directory");
+    }
+    const problem = preflight.check(tracked);
+    if (problem !== undefined) return yield* Effect.fail(problem);
+  }
   yield* requireWorktreeDestination(path, repository);
   yield* git.checked(["worktree", "add", "--quiet", "--no-checkout", ...args]);
   const target = worktreeGit(runner, path);
@@ -95,12 +112,7 @@ export const gitAddWorktree = Effect.fnUntraced(function* (input: {
     return yield* changedWorktree(path);
   const actualHead = removeNewline(yield* target.checked(["rev-parse", "--verify", "HEAD^{commit}"]));
   const actualBranch = removeNewline(yield* target.checked(["symbolic-ref", "HEAD"]));
-  if (
-    !isObjectId(actualHead) ||
-    actualBranch !== fullBranch ||
-    ((exists.exitCode === 1 || fromRef !== undefined) && actualHead !== head)
-  )
-    return yield* changedWorktree(path);
+  if (actualBranch !== fullBranch || actualHead !== head) return yield* changedWorktree(path);
   // Read attributes and filter definitions in the new worktree's own config context.
   // Unlike a reset, read-tree refuses unrelated files at checkout paths and changes no refs.
   yield* target.checked(["read-tree", "-m", "-u", actualHead], yield* target.inertFilters);

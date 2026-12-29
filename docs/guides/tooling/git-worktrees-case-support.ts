@@ -28,6 +28,8 @@ const Envelope = Schema.Struct({
     Schema.Struct({
       _tag: Schema.String,
       reason: Schema.optionalKey(Schema.String),
+      path: Schema.optionalKey(Schema.String),
+      remediation: Schema.optionalKey(Schema.String),
       appRoot: Schema.optionalKey(Schema.String),
       cause: Schema.optionalKey(Schema.Unknown),
     }),

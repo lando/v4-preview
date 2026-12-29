@@ -20,6 +20,11 @@ import { withCheckpointParticipant } from "./checkpoint-stores.ts";
 import { observeHostInventory } from "./host-inventory.ts";
 import { withRecoveryEvents } from "./recovery-events.ts";
 import { startApp } from "./start.ts";
+import {
+  adoptionRequired,
+  missingWorktreeLandofile,
+  worktreeCheckoutPreflight,
+} from "./worktree-checkout.ts";
 import { resolveWorktreeCheckpoint } from "./worktree-checkpoint.ts";
 import {
   copyWorktreeLocal,
@@ -177,21 +182,14 @@ export const createAppWorktree = Effect.fn("AppWorktree.create")(function* (inpu
         const checkTarget = Effect.fnUntraced(function* (tree: typeof current.checkout) {
           const target = yield* pinWorktreeTarget(source, root);
           yield* verifyLinkedWorktree(current, tree);
+          if (existing !== undefined && pending === null && input.adopt !== true)
+            return yield* adoptionRequired(path, seeding);
           if (abandoned !== null) yield* advanceProvision(abandoned, { operation: "abandon" });
-          if ((yield* findAppRoot(path)) !== root)
-            return yield* new AppWorktreeError({
-              reason: "missing-landofile",
-              path,
-              message: "The selected checkout does not contain a Lando app at its root.",
-              remediation: "Choose a ref or linked checkout whose root contains the app's Landofile.",
-            });
+          if ((yield* findAppRoot(path)) !== root) return yield* missingWorktreeLandofile(path);
           return { tree, target };
         });
         const localIntent = { seeding, copyLocal: input.copyLocal === true };
-        const retained =
-          existing !== undefined && (pending !== null || input.adopt === true)
-            ? yield* checkTarget(existing)
-            : undefined;
+        const retained = existing === undefined ? undefined : yield* checkTarget(existing);
         if (retained !== undefined && pending === null)
           yield* preflightWorktreeLocal(root, { ...local, ...identity }, localIntent);
         const checkpoint =
@@ -212,6 +210,7 @@ export const createAppWorktree = Effect.fn("AppWorktree.create")(function* (inpu
                 root: base.root,
                 path,
                 branch: input.branch ?? input.name,
+                preflight: worktreeCheckoutPreflight(path),
                 ...(input.fromRef === undefined ? {} : { fromRef: input.fromRef }),
               }).pipe(Effect.flatMap(checkTarget)));
             if (pending === null) {
