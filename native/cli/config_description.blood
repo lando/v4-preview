@@ -1,84 +1,50 @@
 namespace lando
 
-// Installation schema metadata only. No defaults here are effective settings.
-// See engine/src/config-write/key-schema.ts and sdk/src/schema/proxy.ts.
-@derive(Copy)
-priv enum SettingKind { Text, Boolean, Port, PortList }
-
-priv struct SettingDescription {
-    kind: SettingKind,
-    description: str,
-    preset: Option<bool> = .None,
-}
-
-priv fn setting_description(key: str) -> Option<SettingDescription> {
-    match key {
-        "router.httpPort" | "router.httpsPort" => {
-            let protocol = if key == "router.httpPort" { "HTTP" } else { "HTTPS" }
-            .Some(SettingDescription { kind: .Port, description: "Preferred host $protocol port for the shared router." })
-        },
-        "router.httpFallbacks" | "router.httpsFallbacks" => {
-            let protocol = if key == "router.httpFallbacks" { "HTTP" } else { "HTTPS" }
-            .Some(SettingDescription {
-                kind: .PortList, description: "Ordered fallback host $protocol ports when the preferred port is unavailable.",
-            })
-        },
-        "router.enabled" => .Some(SettingDescription {
-            kind: .Boolean, description: "Whether the shared host router is enabled.",
-        }),
-        "router.portHelper" => .Some(SettingDescription {
-            kind: .Boolean, preset: .Some(true),
-            description: "Allow Lando to install and activate the host port helper for HTTP and HTTPS.",
-        }),
-        "telemetry.enabled" => .Some(SettingDescription {
-            kind: .Boolean, preset: .Some(true), description: "Allow the CLI to send usage telemetry. Set false to opt out.",
-        }),
-        "landofileLoad.allowOutsideRoot" => .Some(SettingDescription {
-            kind: .Boolean, preset: .Some(false),
-            description: "Allow Landofile load/import paths outside the app root (default false).",
-        }),
-        "router.bindAddress" => .Some(SettingDescription { kind: .Text, description: "Host address the shared router binds to." }),
-        "userDataRoot" => .Some(SettingDescription { kind: .Text, description: "Root for durable user data." }),
-        "userCacheRoot" => .Some(SettingDescription { kind: .Text, description: "Root for disposable user caches." }),
-        "systemPluginRoot" => .Some(SettingDescription { kind: .Text, description: "Root for system-installed plugins." }),
-        "userConfRoot" => .Some(SettingDescription { kind: .Text, description: "Root containing user config files." }),
-        "logLevel" => .Some(SettingDescription {
-            kind: .Text, description: "Diagnostic log level: none, error, warn, info, debug, or trace. Config validation reports other values, and logging falls back to the default level.",
-        }),
-        _ => .None,
-    }
-}
-
-priv fn port_schema(mut out: std.json.Writer, description: str) {
-    out.field_str("description", description)
-    out.field_str("type", "integer")
-    out.field("minimum", 1u64)
-    out.field("maximum", 65535u64)
-}
-
-priv fn setting_fields(mut out: std.json.Writer, setting: SettingDescription) {
-    out.field_str("description", setting.description)
-    if setting.preset is .Some(value) { out.field("default", value) }
-}
-
-priv fn setting_schema(mut out: std.json.Writer, setting: SettingDescription) {
-    out.begin_object()
-    out.field_str(r#"$schema"#, "https://json-schema.org/draft/2020-12/schema")
-    if setting.kind is .Port {
-        port_schema(mut out, setting.description)
-    } else {
-        if setting.kind is .PortList {
-            out.field_str("type", "array")
-            out.key("items")
-            out.begin_object()
-            port_schema(mut out, "TCP or UDP port number from 1 through 65535.")
-            out.end_object()
-        } else {
-            out.field_str("type", if setting.kind is .Text { "string" } else { "boolean" })
+// Only the compiled installation schema enters this decoder. An invocation
+// selects an exact public path. It cannot supply a schema or a display label.
+priv fn setting_description(path: str) -> Option<str> {
+    for row in installation_schema().lines() {
+        let .Ok(tab) = try row.find("\t") else { return .None }
+        if row[..tab] != path { continue }
+        let fragments = installation_fragments().lines()
+        let body = ""
+        let index = false
+        for part in row[tab+1..].clone().split("\t") {
+            if index {
+                let .Ok(n) = try std.json.decode<u64>(part) else { return .None }
+                if n >= fragments.len() { return .None }
+                body.push(fragments[n])
+            } else { body.push(part) }
+            index = !index
         }
-        setting_fields(mut out, setting)
+        return .Some(body)
     }
-    out.end_object()
+    .None
+}
+
+@derive(std.Json)
+priv struct ConfigChild { key: str, summary: str }
+
+@derive(std.Json)
+priv struct ConfigDescription {
+    key: str, summary: str, description: str = "",
+    default: Option<std.json.Value> = .None, keys: Vec<ConfigChild> = []
+}
+
+priv fn describe_text(row: ConfigDescription) -> support.Response {
+    let text = "`${row.key}` takes ${row.summary}."
+    if !row.description.is_empty() { text.push("\n${row.description}") }
+    if row.default is .Some(value) { text.push("\nDefault: ${std.json.encode(value)}") }
+    if !row.keys.is_empty() {
+        let width = 3u64
+        for child in row.keys { width = std.num.max(width, child.key.len()) }
+        text.push("\nKEY${std.text.repeat(" ", width-3)}  TAKES")
+        for child in row.keys {
+            let spaces = std.text.repeat(" ", width-child.key.len()+2)
+            text.push("\n${child.key}$spaces${child.summary}")
+        }
+    }
+    support.line(text)
 }
 
 fn describe_installation(args: Vec<str>, inv: Invocation) -> support.Response {
@@ -89,34 +55,17 @@ fn describe_installation(args: Vec<str>, inv: Invocation) -> support.Response {
     if !flags.is_empty() && flags != ["--format=$format"] && flags != ["--format", format.clone()] &&
         flags != ["-j"] { return unsupported(inv) }
     let key = inv.rest[1]
-    let .Some(setting) = setting_description(key) else { return unsupported(inv) }
-    let summary = match setting.kind {
-        .Text => "text",
-        .Boolean => "`true` or `false`",
-        .Port => "an integer from 1 to 65535",
-        .PortList => "a list of integers from 1 to 65535",
-    }
+    let .Some(raw) = setting_description(key) else { return unsupported(inv) }
     if format == "text" || format == "table" {
         if inv.policy.stdout.styled { return unsupported(inv) }
-        let text = "`$key` takes $summary.\n${setting.description}"
-        if setting.preset is .Some(value) {
-            text.push("\nDefault: ")
-            text.push(std.json.encode(value))
-        }
-        return support.line(text)
+        let .Ok(row) = try std.json.decode<ConfigDescription>(raw) else { return unsupported(inv) }
+        return describe_text(row)
     }
     if format != "json" && format != "yaml" { return unsupported(inv) }
-    let out = std.json.Writer.new()
-    out.begin_object()
-    out.field_str("subcommand", "describe")
-    out.field_str("key", key)
-    out.field_str("summary", summary)
-    setting_fields(mut out, setting)
-    out.key("schema")
-    setting_schema(mut out, setting)
-    out.field_str("format", format)
-    out.end_object()
-    let .Ok(value) = try std.json.Value.parse(out.finish()) else { return unsupported(inv) }
+    // Preserve schema field order inside the CLI result. Only generated
+    // objects and the two literal formats above enter the wrapper.
+    let payload = "{\"subcommand\":\"describe\",${raw[1..raw.len()-1]},\"format\":\"${format}\"}"
+    let .Ok(value) = try std.json.Value.parse(payload) else { return unsupported(inv) }
     let .Ok(envelope) = try ui.redactor([]).success("meta:config", value) else { return unsupported(inv) }
     if format == "json" { return support.line(ui.json_envelope(envelope)) }
     let document: Option<str> = try ui.yaml_envelope(envelope)

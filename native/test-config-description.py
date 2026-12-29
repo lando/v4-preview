@@ -118,7 +118,7 @@ def guides(stage, source):
     print("5 guide scenarios, 1 exact (2 invocations, 1 assertion), 4 refused (9 invocations, 6 reference assertions)")
 
 
-def descriptions(stage):
+def descriptions(stage, exhaustive):
     with tempfile.TemporaryDirectory(prefix="schema workspace ") as tmp:
         root = Path(tmp)
         env = environment(tmp)
@@ -133,10 +133,33 @@ def descriptions(stage):
             assert expected[0] == 0 and not expected[2] and expected == actual, args
             assert tmp.encode() not in actual[1], args
             count += 1
+            return expected[1]
 
-        for key in KEYS:
-            for flags in ([], ["--format=json"], ["--format=yaml"], ["--format=table"]):
-                compare(["config", "describe", key, *flags], env)
+        # Discover names from the reference CLI independently of the Blood
+        # catalog. The keyless form is used only by this oracle.
+        keys = [*KEYS, "router"]
+        if exhaustive:
+            code, out, err = invoke(stage, "reference", root, cwd, env, ["config", "describe", "-j"])
+            assert code == 0 and not err
+            keys = []
+
+            def children(data):
+                for child in json.loads(data)["result"].get("keys", []):
+                    key = child["key"]
+                    assert re.fullmatch(r"[A-Za-z][A-Za-z0-9.-]{0,127}", key)
+                    assert key not in keys and len(keys) < 93
+                    keys.append(key)
+
+            children(out)
+        for key in keys:
+            args = ["config", "describe", key]
+            data = compare(args + ["--format=json"], env)
+            if exhaustive:
+                children(data)
+            for flags in ([], ["--format=yaml"], ["--format=table"]):
+                compare(args + flags, env)
+        if exhaustive:
+            assert len(keys) == 93 and set(KEYS) <= set(keys)
         for flags in (["-j"], ["--format", "json"], ["--format", "text"], ["--format", "yaml"]):
             compare(["meta:config", "describe", "router.httpsPort", *flags], env)
         conf = root / "conf"
@@ -146,8 +169,8 @@ def descriptions(stage):
                             ("userDataRoot: " + CANARY, {HTTPS: "80"})]:
             (conf / "config.yml").write_text(text)
             compare(["config", "describe", "router.httpPort", "--format=json"], env | extra)
-        assert count == 64
-        print(f"{count} exact public schema comparisons over {len(KEYS)} keys")
+        assert count == 4 * len(keys) + 8
+        print(f"{count} exact public schema comparisons over {len(keys)} keys")
 
         args = ["config", "describe", "telemetry.enabled", "-j"]
         bare = {key: value for key, value in env.items() if not key.startswith("LANDO_")}
@@ -156,7 +179,7 @@ def descriptions(stage):
         print("Description with no LANDO_* variables matched isolated schema oracle")
 
         refusals = [
-            "describe " + CANARY, "describe router", "describe", "describe unknown.key",
+            "describe " + CANARY, "describe router.", "describe", "describe unknown.key",
             "describe router.httpPort extra", "describe router.httpPort --trust-project",
             "describe router.httpPort --json=key", "describe router.httpPort --jq .",
             "describe router.httpPort --source raw", "describe router.httpPort --format=json",
@@ -193,11 +216,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("reference", type=Path)
+    parser.add_argument("--exhaustive", action="store_true", help="walk every reference schema path")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         stage = Path(folder)
         shutil.copy(ROOT / "dist/lando", stage / "native")
         shutil.copy(options.reference, stage / "reference")
-        descriptions(stage)
+        descriptions(stage, options.exhaustive)
         guides(stage, options.source)
         empty_roots(stage)
