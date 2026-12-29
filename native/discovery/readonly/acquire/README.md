@@ -73,3 +73,22 @@ types and cannot attest an overlay's backing store. Run only in disposable
 local trees. Windows and macOS are unsupported. Production dispatch and
 independent host review remain outstanding. No official case passes solely
 from this test because every case also requires successful refresh.
+
+## Actual CLI trial
+
+Run `python3 -B cli_trial.py` from this directory with Blood 0.0.26 and
+the pinned dependencies available locally. It stages the committed CLI
+in a disposable tree and binds the reader at its early completion branch.
+Only that build uses the trial binding. The shared environment parser
+receives the complete startup frame from the existing C adapter. The trial
+requires a verified explicit telemetry opt-out and retains every name for
+policy validation. The regular compiler still uses its existing policy.
+The staged discovery package consumes the pure support parser with zero
+grants. The CLI binds the existing read-only C helpers with its current
+capability set.
+
+The test invokes that CLI with synthetic roots and an independently seeded
+canonical static-3 record. It checks cache hits, built-in fallback, stale
+source, corrupt and missing records, and refusal under uncertain startup
+settings. Filesystem snapshots bracket each call. The temporary binary is
+a local integration trial. Shipping routing and refresh remain separate.
