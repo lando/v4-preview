@@ -1,0 +1,158 @@
+[
+  {"id": "shell-completion", "name": "print-the-script", "source": "docs/guides/cli/shell-completion.mdx", "line": 87, "steps": [
+    {"kind": "Run", "props": {"command": "lando completion fish", "expectExit": 0}},
+    {"kind": "Verify", "props": {"command": "lando completion fish", "expect": {"stdout": {"regex": "^# lando completion 1 fish\\n"}}}},
+    {"kind": "Verify", "props": {"command": "lando completion bash", "expect": {"stdout": {"regex": "^# lando completion 1 bash\\n[\\s\\S]*complete .*-F __lando_complete lando"}}}},
+    {"kind": "Verify", "props": {"command": "lando completion zsh", "expect": {"stdout": {"regex": "^#compdef lando\\n"}}}},
+    {"kind": "Verify", "props": {"command": "lando completion powershell", "expect": {"stdout": {"regex": "^# lando completion 1 powershell\\n[\\s\\S]*Register-ArgumentCompleter -Native -CommandName lando"}}}},
+    {"kind": "Verify", "props": {"command": "lando completion pwsh", "expect": {"stdout": {"regex": "^# lando completion 1 powershell\\n"}}}},
+    {"kind": "Verify", "props": {"command": "lando meta:completion fish", "expect": {"stdout": {"regex": "^# lando completion 1 fish\\n"}}}},
+    {"kind": "Run", "props": {"command": "lando completion tcsh --format=json", "expectExit": 2}},
+    {"kind": "Verify", "props": {"errorTag": "CommandInputValidationError"}},
+    {"kind": "Verify", "props": {"command": "lando completion tcsh --format=json", "expectExit": 2, "expect": {"stdout": {"regex": "\"remediation\":\"shell takes one of: bash, zsh, fish, powershell, pwsh\\.\""}}}}
+  ]},
+  {"id": "shell-completion", "name": "shellenv-registers-completion", "source": "docs/guides/cli/shell-completion.mdx", "line": 107, "steps": [
+    {"kind": "Verify", "props": {"command": "lando shellenv --shell=posix --format=json", "expect": {"stdout": {"regex": "command lando meta:completion bash[\\s\\S]*command lando meta:completion zsh"}}}},
+    {"kind": "Verify", "props": {"command": "lando shellenv --shell=posix --format=json", "expect": {"stdout": {"regex": "case \\$- in \\*i\\*\\)"}}}},
+    {"kind": "Verify", "props": {"command": "lando shellenv --shell=fish --format=json", "expect": {"stdout": {"regex": "if status is-interactive[\\s\\S]*command lando meta:completion fish"}}}},
+    {"kind": "Verify", "props": {"command": "lando shellenv --shell=powershell --format=json", "expect": {"stdout": {"regex": "Register-ArgumentCompleter -Native -CommandName lando[\\s\\S]*meta:completion powershell"}}}},
+    {"kind": "Verify", "props": {"command": "lando shellenv --shell=csh --format=json", "expect": {"stdout": {"regex": "setenv LANDO_USER_DATA_ROOT", "not": {"regex": "meta:completion"}}}}}
+  ]},
+  {"id": "global-config", "name": "installation-config", "source": "docs/guides/config/global-config.mdx", "line": 13, "steps": [
+    {"kind": "Run", "props": {"command": "lando config --format=json"}},
+    {"kind": "Verify", "props": {"command": "lando config --format=json", "expect": {"stdout": {"regex": "\"config\":\\s*\\{"}}}},
+    {"kind": "Verify", "props": {"command": "lando config --format=json", "expect": {"stdout": {"regex": "\"format\":\\s*\"json\""}}}}
+  ]},
+  {"id": "global-config", "name": "find-roots", "source": "docs/guides/config/global-config.mdx", "line": 259, "steps": [
+    {"kind": "Run", "props": {"command": "lando config get userCacheRoot --format=json"}},
+    {"kind": "Verify", "props": {"command": "lando config get userCacheRoot --format=json", "expect": {"stdout": {"regex": "\"key\":\\s*\"userCacheRoot\""}}}},
+    {"kind": "Verify", "props": {"command": "lando config get userDataRoot --format=json", "expect": {"stdout": {"regex": "\"key\":\\s*\"userDataRoot\""}}}}
+  ]},
+  {"id": "global-config", "name": "describe-key", "source": "docs/guides/config/global-config.mdx", "line": 364, "steps": [
+    {"kind": "Run", "props": {"command": "lando config describe router.httpPort --format=json"}},
+    {"kind": "Verify", "props": {"command": "lando config describe router.httpPort --format=json", "expect": {"stdout": {"regex": "\"summary\":\\s*\"an integer from 1 to 65535\""}}}}
+  ]},
+  {"id": "global-config", "name": "raw-file-view", "source": "docs/guides/config/global-config.mdx", "line": 658, "steps": [
+    {"kind": "Run", "props": {"command": "lando config --source raw --format=json"}},
+    {"kind": "Verify", "props": {"command": "lando config --source raw --format=json", "expect": {"stdout": {"regex": "\"raw\":\\s*\\{"}}}}
+  ]},
+  {"id": "global-config", "name": "attribute-router-port-clash", "source": "docs/guides/config/global-config.mdx", "line": 1105, "steps": [
+    {"kind": "Verify", "props": {"command": "lando config validate --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "router\\.httpsPort cannot be 80[\\s\\S]*\"variable\":\"LANDO_ROUTER_HTTPS_PORT\""}}, "env": {"LANDO_ROUTER_HTTPS_PORT": "80"}}}
+  ]},
+  {"id": "networks", "name": "undeclared-network-fails-lint", "source": "docs/guides/config/networks.mdx", "line": 246, "steps": [
+    {"kind": "UseFixture", "props": {"name": "networks-undeclared"}},
+    {"kind": "Run", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"valid\":\\s*false"}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\\s*\"landofile\\.network\""}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"networks\",\\s*\"backend\"\\s*\\]"}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "Declare backend under top-level networks:"}}}},
+    {"kind": "Cleanup", "props": {}}
+  ]},
+  {"id": "networks", "name": "misdeclared-networks-fail-lint", "source": "docs/guides/config/networks.mdx", "line": 262, "steps": [
+    {"kind": "UseFixture", "props": {"name": "networks-misdeclared"}},
+    {"kind": "Run", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "Lando owns the default app network\\."}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "App-owned networks cannot declare a physical name\\."}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "External networks cannot declare a driver\\."}}}},
+    {"kind": "Cleanup", "props": {}}
+  ]},
+  {"id": "networks", "name": "pinned-address-fails-lint", "source": "docs/guides/config/networks.mdx", "line": 277, "steps": [
+    {"kind": "UseFixture", "props": {"name": "networks-pinned-address"}},
+    {"kind": "Run", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"valid\":\\s*false"}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\\s*\"landofile\\.compose-rejection\""}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"networks\",\\s*\"backend\",\\s*\"ipv4_address\"\\s*\\]"}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "Lando doesn.t pin network addresses or interface settings\\. Remove networks\\.\\*\\.ipv4_address and reach the service by its name or an alias\\."}}}},
+    {"kind": "Cleanup", "props": {}}
+  ]},
+  {"id": "networks", "name": "service-name-alias-fails-lint", "source": "docs/guides/config/networks.mdx", "line": 292, "steps": [
+    {"kind": "UseFixture", "props": {"name": "networks-service-name-alias"}},
+    {"kind": "Run", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"valid\":\\s*false"}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\\s*\"landofile\\.compose-rejection\""}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"path\":\\s*\\[\\s*\"services\",\\s*\"web\",\\s*\"networks\",\\s*\"backend\",\\s*\"use_service_name_alias\"\\s*\\]"}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "Remove networks\\.\\*\\.use_service_name_alias\\. Lando registers the service name on the app network only; add a name on another network with aliases\\."}}}},
+    {"kind": "Cleanup", "props": {}}
+  ]},
+  {"id": "config-lint", "name": "environment-bare-entry", "source": "docs/guides/landofile/config-lint.mdx", "line": 599, "steps": [
+    {"kind": "UseFixture", "props": {"name": "environment-bare-entry"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]bare-entry\".*\"path\":\\[\"services\",\"web\",\"environment\",0\\].*\"suggestion\":.*FOO=[{][{] env[.]FOO [}][}]", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "environment-empty-name", "source": "docs/guides/landofile/config-lint.mdx", "line": 605, "steps": [
+    {"kind": "UseFixture", "props": {"name": "environment-empty-name"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]empty-name\".*\"path\":\\[\"services\",\"web\",\"environment\",0\\].*\"suggestion\":.*KEY=value", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "environment-reserved-name", "source": "docs/guides/landofile/config-lint.mdx", "line": 611, "steps": [
+    {"kind": "UseFixture", "props": {"name": "environment-reserved-name"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]reserved-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"__proto__\"\\].*\"suggestion\":.*KEY: value", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "environment-equals-in-name", "source": "docs/guides/landofile/config-lint.mdx", "line": 617, "steps": [
+    {"kind": "UseFixture", "props": {"name": "environment-equals-in-name"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"services\",\"web\",\"environment\",\"EXAMPLE=\"\\].*\"suggestion\":.*Rename the key without =", "not": {"regex": "value-canary"}}}}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"reason\":\"environment[.]equals-in-name\".*\"path\":\\[\"tooling\",\"check\",\"env\",\"TOOL=\"\\]"}}}}
+  ]},
+  {"id": "config-lint", "name": "environment-null-value", "source": "docs/guides/landofile/config-lint.mdx", "line": 632, "steps": [
+    {"kind": "UseFixture", "props": {"name": "environment-null-value"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"environment[.]null-value\".*\"path\":\\[\"services\",\"web\",\"environment\",\"FOO\"\\].*\"suggestion\":.*FOO: \\\\\"\\\\\".*[{][{] env[.]FOO [}][}]", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "key-renamed-working-directory", "source": "docs/guides/landofile/config-lint.mdx", "line": 638, "steps": [
+    {"kind": "UseFixture", "props": {"name": "key-renamed-working-directory"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"key[.]renamed\".*\"path\":\\[\"services\",\"web\",\"workingDirectory\"\\].*\"suggestion\":.*working_dir", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "canonical-working-dir", "source": "docs/guides/landofile/config-lint.mdx", "line": 651, "steps": [
+    {"kind": "UseFixture", "props": {"name": "canonical-working-dir"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expect": {"stdout": {"regex": "\"valid\":true.*\"violations\":\\[\\]"}}}}
+  ]},
+  {"id": "config-lint", "name": "key-renamed-dockerfile-inline", "source": "docs/guides/landofile/config-lint.mdx", "line": 657, "steps": [
+    {"kind": "UseFixture", "props": {"name": "key-renamed-dockerfile-inline"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"key[.]renamed\".*\"path\":\\[\"services\",\"web\",\"build\",\"dockerfileInline\"\\].*\"suggestion\":.*dockerfile_inline", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "build-unsupported-key", "source": "docs/guides/landofile/config-lint.mdx", "line": 663, "steps": [
+    {"kind": "UseFixture", "props": {"name": "build-unsupported-key"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]unsupported-key\".*\"path\":\\[\"services\",\"web\",\"build\",\"typoBuildKey\"\\]", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "build-dockerfile-conflict", "source": "docs/guides/landofile/config-lint.mdx", "line": 669, "steps": [
+    {"kind": "UseFixture", "props": {"name": "build-dockerfile-conflict"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]dockerfile-conflict\".*\"path\":\\[\"services\",\"web\",\"build\"\\].*\"suggestion\":.*dockerfile .*dockerfile_inline", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-lint", "name": "build-empty", "source": "docs/guides/landofile/config-lint.mdx", "line": 675, "steps": [
+    {"kind": "UseFixture", "props": {"name": "build-empty"}},
+    {"kind": "Verify", "props": {"command": "lando app:config:lint --format=json", "expectExit": 1, "expect": {"stdout": {"regex": "\"rule\":\"landofile[.]validation\",\"reason\":\"build[.]empty\".*\"path\":\\[\"services\",\"web\",\"build\"\\].*\"suggestion\":.*build", "not": {"regex": "\"rule\":.*\"rule\":"}}}}}
+  ]},
+  {"id": "config-views", "name": "inspect-invalid", "source": "docs/guides/landofile/config-views.mdx", "line": 50, "steps": [
+    {"kind": "UseFixture", "props": {"name": "invalid"}},
+    {"kind": "Run", "props": {"command": "lando app:config --source merged --path runtime --format=json"}},
+    {"kind": "Verify", "props": {"command": "lando app:config --source merged --path runtime --format=json", "expect": {"stdout": {"regex": "\"value\":\\s*\"wrong\""}}}}
+  ]},
+  {"id": "scripting-with-json", "name": "list-version-json-keys", "source": "docs/guides/scripting-with-json.mdx", "line": 305, "steps": [
+    {"kind": "Run", "props": {"command": "lando version --json"}},
+    {"kind": "Verify", "props": {"command": "lando version --json", "expect": {"stdout": {"regex": "^\\s*\\["}}}}
+  ]},
+  {"id": "scripting-with-json", "name": "reject-unadvertised-formats", "source": "docs/guides/scripting-with-json.mdx", "line": 351, "steps": [
+    {"kind": "Run", "props": {"command": "lando version --format=table", "expectExit": 2}},
+    {"kind": "Verify", "props": {"errorTag": "RendererSelectionError"}},
+    {"kind": "Run", "props": {"command": "lando version --format=ndjson", "expectExit": 2}},
+    {"kind": "Verify", "props": {"command": "lando version --format=ndjson", "expectExit": 2, "expect": {"stdout": {"regex": "RendererSelectionError"}}}}
+  ]},
+  {"id": "scripting-with-json", "name": "reject-json-jq-conflicts", "source": "docs/guides/scripting-with-json.mdx", "line": 460, "steps": [
+    {"kind": "Run", "props": {"command": "lando version --json=not-a-real-key", "expectExit": 1}},
+    {"kind": "Verify", "props": {"errorTag": "JsonProjectionError"}},
+    {"kind": "Run", "props": {"command": "lando version --json --jq .", "expectExit": 2}},
+    {"kind": "Verify", "props": {"errorTag": "JsonJqConflictError"}},
+    {"kind": "Run", "props": {"command": "lando version --format=ndjson --jq .", "expectExit": 2}},
+    {"kind": "Verify", "props": {"command": "lando version --format=ndjson --jq .", "expectExit": 2, "expect": {"stdout": {"regex": "^\\{\"_tag\":\"result\",\"envelope\":\\{[^\\n]*\"_tag\":\"JsonProjectionError\"[^\\n]*\\}\\}\\n$"}}}}
+  ]},
+  {"id": "scripting-with-json", "name": "read-flag-placement-from-help", "source": "docs/guides/scripting-with-json.mdx", "line": 475, "steps": [
+    {"kind": "Verify", "props": {"command": "lando help exec --format=json", "expect": {"stdout": {"regex": "\"landoFlags\":\\{[^}]*\"afterName\":\"command-tail\""}}}},
+    {"kind": "Verify", "props": {"command": "lando help bun --format=json", "expect": {"stdout": {"regex": "\"landoFlags\":\\{[^}]*\"afterName\":\"none\""}}}},
+    {"kind": "Verify", "props": {"command": "lando help logs --format=json", "expect": {"stdout": {"regex": "\"landoFlags\":\\{[^}]*\"commandOwned\":\\[\"--tail\"\\]"}}}},
+    {"kind": "Verify", "props": {"command": "lando help exec --format=json", "expect": {"stdout": {"regex": "\"advertisedFormats\":\\[\"text\",\"json\",\"yaml\",\"ndjson\"\\]"}}}},
+    {"kind": "Verify", "props": {"command": "lando help -hh --format=json", "expect": {"stdout": {"regex": "\"command\":\"cli:help\",\"ok\":true"}}}}
+  ]},
+  {"id": "scripting-with-json", "name": "help-refuses-table-and-ndjson", "source": "docs/guides/scripting-with-json.mdx", "line": 489, "steps": [
+    {"kind": "Run", "props": {"command": "lando help --format=ndjson", "expectExit": 2}},
+    {"kind": "Verify", "props": {"command": "lando help --format=ndjson", "expectExit": 2, "expect": {"stdout": {"regex": "\"_tag\":\"result\",\"envelope\""}}}},
+    {"kind": "Run", "props": {"command": "lando help --format=table", "expectExit": 2}},
+    {"kind": "Verify", "props": {"errorTag": "RendererSelectionError"}}
+  ]}
+]
