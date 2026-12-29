@@ -1438,6 +1438,9 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:restart": "covered by restart-result.test.ts",
   "app:start": "covered by start-result.test.ts",
   "app:storage:reset": "uses renderStorageResetResult extending start-result",
+  "app:worktree:create": "DiagnosticReport UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
+  "app:worktree:destroy": "masked destroy UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
+  "app:worktree:list": "DiagnosticReport UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
   "apps:create":
     "renderTemplateDescription and renderCreateResult (covered by create/template render suites)",
   "apps:init": "covered by init-output / init-review suites",
