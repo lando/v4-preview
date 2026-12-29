@@ -1,0 +1,9 @@
+body {
+  font-family: sans-serif;
+}
+.kg-width-wide {
+  max-width: 1040px;
+}
+.kg-width-full {
+  max-width: 100%;
+}

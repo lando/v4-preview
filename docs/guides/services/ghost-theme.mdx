@@ -1,0 +1,201 @@
+---
+id: ghost-theme
+provider: test
+timeout: 90000
+tags: [docs, ghost, theme, compose, node, service]
+---
+
+# Develop a Ghost theme
+
+Run Ghost from the official `ghost:6-alpine` image as a `type: compose` service, and mount your theme directory into Ghost's themes folder so edits show up on reload. Ghost 6 stores a development site in SQLite, so the app needs no database service.
+
+You need Lando 4 with a ready provider (run [`lando setup`](../setup/provider-auto-setup.mdx) once) and network access to pull the image. The default provider is `lando` (managed Podman). You don't need Node or npm on your host.
+
+Run every command on this page from the theme directory on your host.
+
+## Start from a theme directory
+
+The theme directory is the app root. A Ghost theme needs a `package.json` whose `name` matches the directory Ghost loads it from, the `ghost-theme` keyword, and `default.hbs`, `index.hbs`, and `post.hbs`. This small theme is enough to start:
+
+```json fixture="ghost-theme/package.json"
+{
+  "name": "hello-theme",
+  "description": "A small Ghost theme",
+  "version": "1.0.0",
+  "keywords": ["ghost-theme"],
+  "author": {
+    "name": "Example Author",
+    "email": "author@example.com"
+  },
+  "engines": {
+    "ghost": ">=5.0.0"
+  }
+}
+```
+
+```handlebars fixture="ghost-theme/default.hbs"
+<!DOCTYPE html>
+<html lang="{{@site.locale}}">
+<head>
+  <meta charset="utf-8">
+  <title>{{meta_title}}</title>
+  <link rel="stylesheet" href="{{asset "css/screen.css"}}">
+  {{ghost_head}}
+</head>
+<body class="{{body_class}}">
+  <header class="site-header"><a href="{{@site.url}}">{{@site.title}}</a></header>
+  {{{body}}}
+  {{ghost_foot}}
+</body>
+</html>
+```
+
+```handlebars fixture="ghost-theme/index.hbs"
+{{!< default}}
+<main class="post-feed">
+  {{#foreach posts}}
+    <article class="{{post_class}}"><h2><a href="{{url}}">{{title}}</a></h2></article>
+  {{/foreach}}
+  {{pagination}}
+</main>
+```
+
+```handlebars fixture="ghost-theme/post.hbs"
+{{!< default}}
+{{#post}}
+<article class="{{post_class}}">
+  <h1>{{title}}</h1>
+  {{content}}
+</article>
+{{/post}}
+```
+
+```css fixture="ghost-theme/assets/css/screen.css"
+body {
+  font-family: sans-serif;
+}
+.kg-width-wide {
+  max-width: 1040px;
+}
+.kg-width-full {
+  max-width: 100%;
+}
+```
+
+If you already have a theme, use its directory instead. The mount target below ends in the theme's `package.json` name, so change `hello-theme` there to match.
+
+## Add the Ghost service
+
+Save this as `.lando.yml` in the theme directory:
+
+```yaml fixture="ghost-theme/.lando.yml"
+lando: "^4"
+name: ghost-theme
+services:
+  ghost:
+    type: compose
+    image: ghost:6-alpine
+    endpoints:
+      - http:2368
+    environment:
+      NODE_ENV: development
+      url: "{{ service.url }}"
+      database__connection__filename: /var/lib/ghost/content/data/ghost-dev.db
+    mounts:
+      - type: bind
+        source: .
+        target: /var/lib/ghost/content/themes/hello-theme
+    projectUser: "1000:1000"
+```
+
+- `endpoints: [http:2368]` tells Lando that Ghost serves HTTP on port 2368. Lando gives the service its default URL, `ghost.<app name>.lndo.site`. See [Add a Compose service](./compose-passthrough.mdx).
+- `NODE_ENV: development` makes Ghost reload templates when a file changes, so you don't restart after an edit.
+- `url` is the address Ghost writes into links and redirects. `{{ service.url }}` is the service's own routed URL.
+- `database__connection__filename` puts the SQLite database in `/var/lib/ghost/content/data`, which Lando keeps in a named volume. Without it, Ghost keeps the development database inside the image, and a recreated container starts with an empty site.
+- The bind mount puts the theme directory at `/var/lib/ghost/content/themes/hello-theme`.
+- `projectUser: "1000:1000"` maps the image's `node` user (UID 1000) to your host user. The Ghost image changes the owner of everything under its content folder to `node` when it starts, and without this setting that includes your theme files on Linux with the default provider. See [Who owns your app files](./file-ownership.mdx).
+
+Start the app and look up the URL:
+
+```sh
+lando start
+lando info
+```
+
+`lando info` lists `https://ghost.ghost-theme.lndo.site` for `ghost`. Your URL uses your app's name and may include a [fallback port](../subsystems/proxy-traefik.mdx#fallback-ports) such as `:8443`.
+
+## Activate the theme
+
+Ghost starts with its default theme, so the site doesn't show `hello-theme` yet.
+
+1. Open the `ghost` URL with `/ghost/` added, and create the owner account.
+2. In Ghost Admin, open **Settings**, then **Design**, and activate `hello-theme`.
+3. Open the site URL again. The page shows the `site-header` from `default.hbs` and the `post-feed` from `index.hbs`.
+
+## Edit the theme
+
+Change a template on your host and reload the site. With `NODE_ENV: development`, Ghost picks up the change without a restart. For example, change the header class in `default.hbs`, reload, and view the page source to find the new class.
+
+## Check the theme with gscan
+
+[gscan](https://gscan.ghost.org/) checks a theme for compatibility errors. Run it inside the `ghost` service, from the mounted theme directory:
+
+```sh
+lando exec ghost -- sh -c "cd /var/lib/ghost/content/themes/hello-theme && npx --yes gscan ."
+```
+
+gscan exits 0 when it finds no errors. Warnings and recommendations don't fail the check. `npx` downloads gscan the first time it runs.
+
+## Tear down
+
+`lando destroy --keep-data --yes` removes the app's containers and networks and skips the confirmation question. Your theme files and the Ghost content volume stay.
+
+```sh
+lando destroy --keep-data --yes
+```
+
+Without `--keep-data`, Lando also deletes the content volume, which holds the SQLite database, so the next start begins with a new site and no owner account.
+
+## Next
+
+- [Add a Compose service](./compose-passthrough.mdx)
+- [Who owns your app files](./file-ownership.mdx)
+- [Add Node.js](./node.mdx)
+
+<Guide>
+  <Scenario id="ghost-theme-development" layer="e2e" timeout={600000} render={false} reason="Live Ghost app serving a mounted theme, activation, a template edit, and gscan">
+    <Step name="start">
+      <UseFixture name="ghost-theme" />
+      <Run command="lando start" />
+      <Run command="lando info" />
+      <Verify command={`lando info --jq '[.result.services[] | select(.service == "ghost") | .routes[] | select(.protocol == "https") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://ghost[.]ghost-theme[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
+      <Fetch url="{{route:ghost}}/" expect={{ status: 200 }} />
+      <Fetch url="{{route:ghost}}/ghost/" expect={{ status: 200 }} />
+    </Step>
+    <Hidden reason="The image's node user must map to the host user so the theme checkout stays editable">
+      <Step name="ownership">
+        <Verify command="lando exec ghost -- stat -c %u:%g /var/lib/ghost/content/themes/hello-theme/default.hbs" expect={{ stdout: { regex: "^\\d+:\\d+\\s*$" } }} />
+        <Verify command={`lando exec ghost -- sh -c "touch /var/lib/ghost/content/themes/hello-theme/.write-check && rm /var/lib/ghost/content/themes/hello-theme/.write-check"`} />
+      </Step>
+    </Hidden>
+    <Hidden reason="Activating a theme and creating the owner happen in Ghost Admin, so the test does the same through the Admin API">
+      <Step name="activate">
+        <Run command="lando exec ghost -- cp activate-theme.mjs.txt /tmp/activate-theme.mjs" />
+        <Verify command="lando exec ghost -- node /tmp/activate-theme.mjs hello-theme" expect={{ stdout: { regex: "activate 200" } }} />
+        <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header[\\s\\S]*post-feed|post-feed[\\s\\S]*site-header" } }} />
+      </Step>
+    </Hidden>
+    <Step name="edit">
+      <Run command="lando exec ghost -- sed -i s/site-header/site-header-edited/ /var/lib/ghost/content/themes/hello-theme/default.hbs" />
+      <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header-edited" } }} />
+    </Step>
+    <Step name="gscan">
+      <Verify command={`lando exec ghost -- sh -c 'cd /var/lib/ghost/content/themes/hello-theme && npx --yes gscan .'`} expect={{ stdout: { regex: "Checking theme compatibility" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy --keep-data --yes" />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+</Guide>

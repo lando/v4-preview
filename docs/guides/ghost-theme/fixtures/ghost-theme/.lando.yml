@@ -1,0 +1,17 @@
+lando: "^4"
+name: ghost-theme
+services:
+  ghost:
+    type: compose
+    image: ghost:6-alpine
+    endpoints:
+      - http:2368
+    environment:
+      NODE_ENV: development
+      url: "{{ service.url }}"
+      database__connection__filename: /var/lib/ghost/content/data/ghost-dev.db
+    mounts:
+      - type: bind
+        source: .
+        target: /var/lib/ghost/content/themes/hello-theme
+    projectUser: "1000:1000"

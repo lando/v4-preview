@@ -1182,6 +1182,10 @@
       "digest": "48ba233142c110c21d155b435db71d62a3bc55c6132ade9ff75e9115544f3b60"
     },
     {
+      "fixture": "docs/guides/ghost-theme/fixtures/ghost-theme",
+      "digest": "c3657e0dc4a4d3f591ba44b1bd9a595f150a480fab994e93fec2676dd851659d"
+    },
+    {
       "fixture": "docs/guides/git-worktrees/fixtures/shop-feature-named",
       "digest": "f790a3452fd1d0aa50917b6931e93cb23e5d1b85b14506c5ee116b65be321623"
     },
