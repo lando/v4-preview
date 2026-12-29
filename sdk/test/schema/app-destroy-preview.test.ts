@@ -17,7 +17,7 @@ test.each([
   [{ state: "unknown" }, "0", 0, false],
   [{ state: "unknown" }, 0, "unavailable", false],
 ] as const)(
-  "the SDK and published destroy schema distinguish unobserved from empty: %j, snapshots %s, checkpoints %s",
+  "the SDK and published destroy schema distinguish unobserved from empty: %j, snapshots %p, checkpoints %p",
   (runtime, snapshots, checkpoints, valid) => {
     const preview = {
       dryRun: true,
