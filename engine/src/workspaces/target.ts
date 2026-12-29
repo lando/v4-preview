@@ -195,7 +195,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
               // Quiescence can satisfy a stop that need not dispatch, but cannot resolve an outstanding token.
               if (
                 intent.method === "stop" &&
-                (workspace?.state === "stopped" ||
+                (found.workspace?.state === "stopped" ||
                   visit?.outcome === "expiry-settled" ||
                   found._tag === "Resume") &&
                 result.journal.pending === undefined
