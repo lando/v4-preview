@@ -14,19 +14,31 @@ const catalogLockFailure = <E>(cause: E | StateStoreError) => {
   if (cause.reason !== "lock" || cause.lockFailure !== "timeout" || cause.resource !== catalogResource)
     return stateFailure("lock", cause);
 
-  // The store's message includes untrusted command and app labels from the holder record.
-  const { ownerPid, heldMs } = cause;
+  // Diagnostics project nested causes too. Keep the lock details, not the holder's command or app labels.
+  const { ownerPid, heldMs, timeoutMs, remediation } = cause;
   const target = formatLockWaitPhrase({
     resource: catalogResource,
     subject: "resource",
     holder: ownerPid === undefined || heldMs === undefined ? undefined : { pid: ownerPid, heldMs },
   });
+  const message = `${timeoutMs === 0 ? "Did not wait" : "Timed out waiting"} for ${target}.`;
   return new DataTransferError({
     operation: "lock",
     reason: "timeout",
-    message: `${cause.timeoutMs === 0 ? "Did not wait" : "Timed out waiting"} for ${target}.`,
-    remediation: cause.remediation,
-    cause,
+    message,
+    remediation,
+    cause: new StateStoreError({
+      operation: cause.operation,
+      path: cause.path,
+      reason: cause.reason,
+      lockFailure: cause.lockFailure,
+      resource: catalogResource,
+      ownerPid,
+      heldMs,
+      timeoutMs,
+      message,
+      remediation,
+    }),
   });
 };
 

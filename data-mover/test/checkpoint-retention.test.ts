@@ -5,6 +5,7 @@ import {
   verifyCheckpointMember,
   withCheckpointCapture,
 } from "@lando/data-mover/checkpoints";
+import { taggedErrorJson } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import { DataMover, type StateBucket, type StateBucketSpec, StateStore } from "@lando/sdk/services";
 import { LockHolder } from "@lando/state-store/lock";
@@ -34,7 +35,7 @@ test("a prune blocked by checkpoint capture reports the holder and wait option w
           Effect.forkChild,
           Effect.flatMap(Fiber.join),
           withCheckpointCapture(f.owner),
-          Effect.provideService(LockHolder, { command: "untrusted-label" }),
+          Effect.provideService(LockHolder, { command: "untrusted-command", app: "untrusted-app" }),
         );
       expect(error.cause).toBeInstanceOf(StateStoreError);
       expect(error).toMatchObject({
@@ -45,7 +46,16 @@ test("a prune blocked by checkpoint capture reports the holder and wait option w
       });
       expect(error.remediation).toContain("LANDO_LOCK_TIMEOUT_MS");
       expect(error.message).toContain(String(process.pid));
-      expect(`${error.message} ${error.remediation}`).not.toContain("untrusted-label");
+      const diagnostic = taggedErrorJson(error);
+      expect(diagnostic.cause).toMatchObject({
+        _tag: "StateStoreError",
+        operation: "withLock",
+        resource: "checkpoint snapshots",
+        heldMs: expect.any(Number),
+        message: expect.stringContaining(String(process.pid)),
+        remediation: expect.stringContaining("LANDO_LOCK_TIMEOUT_MS"),
+      });
+      expect(JSON.stringify(diagnostic)).not.toContain("untrusted-");
       expect(f.artifacts.has(snapshot.id)).toBe(true);
     }),
   ));
