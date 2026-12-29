@@ -67,7 +67,7 @@ export const withIndex = async (run: (fixture: Fixture) => Promise<void>) => {
       writeFile(join(root, ".lando/scripts/collide+pair.bun.sh"), script("First")),
       writeFile(join(root, ".lando/scripts/collide=pair.bun.sh"), script("Second")),
     ]);
-    await invoke(root, env, ["app:cache:refresh"]);
+    await invoke(root, env, ["app:cache:refresh", "--trust-project"]);
     await run({ ...fixture, env });
   } finally {
     await fixture.cleanup();

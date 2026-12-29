@@ -304,6 +304,7 @@ export const finalizeLandofile = Effect.fn("Landofile.finalize")(function* (
           serviceValues === undefined
             ? environmentSites
             : [...environmentSites, ...pendingSites.filter(({ template }) => readsServices(template))],
+        environmentLoadReads: scope.environmentRecorder?.loadReads ?? [],
         serviceValues,
       } satisfies LandofileProvenance,
     });

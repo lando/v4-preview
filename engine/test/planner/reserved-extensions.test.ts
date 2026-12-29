@@ -67,6 +67,27 @@ test.each([
   });
 });
 
+test("Compose settings go on the service, where they are checked, not under providers", async () => {
+  const result = await planResult({
+    type: "compose",
+    image: "nginx:alpine",
+    providers: { compose: { privileged: true } },
+  });
+
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileValidationError",
+      issues: [
+        expect.objectContaining({
+          path: ["services", "web", "providers", "compose"],
+          suggestion: "Set them on the service itself.",
+        }),
+      ],
+    },
+  });
+});
+
 test("authored providers still carry a provider namespace into the plan", async () => {
   // Given a Compose service with provider-specific configuration for its provider.
   const services = await withAppRoot((appRoot) =>

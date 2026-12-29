@@ -11,6 +11,7 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 let root = "";
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "lando-service-field-ownership-"));
+  await writeFile(join(root, "Dockerfile"), "FROM alpine:3\n");
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });

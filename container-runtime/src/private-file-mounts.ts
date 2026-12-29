@@ -13,10 +13,12 @@ import {
   planAppIdentity,
 } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
-import { Effect, Option, Result } from "effect";
+import { Effect, Option, Predicate, Result } from "effect";
 import { serviceContainerName } from "./container-name.ts";
 import { ContainerPlanError } from "./container-plan-error.ts";
+import type { EngineDialect } from "./dialect.ts";
 import type { ProviderErrorContext } from "./engine-api.ts";
+import { inlineSeccompProfile } from "./podman/seccomp.ts";
 import { pruneContainerPrivateCopies, publishPrivateCopy } from "./private-copy-store.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 
@@ -34,6 +36,18 @@ export const preparedBindSource = (mount: BindMountPlan): string => {
     });
   }
   return mount.source;
+};
+
+/** Keyed by the service's Compose settings, which later copies of the service keep. */
+const preparedProfiles = new WeakMap<object, ReadonlyMap<string, string>>();
+
+/** The private copy Podman reads a seccomp profile from; its API takes a path and no profile text. */
+export const preparedSeccompProfile = (service: Pick<ServicePlan, "extensions">, profile: string): string => {
+  const { compose } = service.extensions;
+  const source = Predicate.isObject(compose) ? preparedProfiles.get(compose)?.get(profile) : undefined;
+  if (source === undefined)
+    throw new ContainerPlanError("Seccomp profiles require provider preparation before rendering.", {});
+  return source;
 };
 
 /** The private copy a provider binds for an inline mount; never the content itself. */
@@ -72,11 +86,12 @@ export const fileModeMountIdentity = (
 };
 
 /** What a mount needs published, or undefined when the provider binds it as planned. */
-type PrivateCopyRequest =
+type MountCopyRequest =
   | { readonly kind: "file-mode"; readonly mount: BindMountPlan; readonly mode: number }
   | { readonly kind: "inline"; readonly mount: InlineMountPlan };
+type PrivateCopyRequest = MountCopyRequest | { readonly kind: "seccomp"; readonly profile: string };
 
-const privateCopyRequest = (mount: MountPlan): PrivateCopyRequest | undefined => {
+const mountCopyRequest = (mount: MountPlan): MountCopyRequest | undefined => {
   switch (mount.type) {
     case "bind":
       return mount.fileMode === undefined ? undefined : { kind: "file-mode", mount, mode: mount.fileMode };
@@ -90,8 +105,14 @@ const privateCopyRequest = (mount: MountPlan): PrivateCopyRequest | undefined =>
   }
 };
 
-const realizePrivateCopy = async (
-  request: PrivateCopyRequest,
+const seccompProfiles = (service: ServicePlan, engine: EngineDialect | undefined): readonly string[] => {
+  const { compose } = service.extensions;
+  if (engine !== "libpod" || !Predicate.isObject(compose) || !Array.isArray(compose.security_opt)) return [];
+  return compose.security_opt.flatMap((option) => inlineSeccompProfile(option) ?? []);
+};
+
+const realizeMountCopy = async (
+  request: MountCopyRequest,
   directory: string,
 ): Promise<{ readonly mount: BindMountPlan | InlineMountPlan; readonly key: string }> => {
   switch (request.kind) {
@@ -125,22 +146,28 @@ const prepareFailure = (
   request: PrivateCopyRequest,
   cause: unknown,
 ): ServiceStartError => {
-  const { mount } = request;
   const base = { providerId: ctx.providerId, operation: "bringUp.mounts", service: service.name, cause };
   switch (request.kind) {
     case "file-mode":
       return new ServiceStartError({
         ...base,
-        message: `Cannot prepare file-mode bind for service ${service.name}, target ${mount.target}, source ${request.mount.source}.`,
-        details: { service: service.name, target: mount.target, source: request.mount.source },
+        message: `Cannot prepare file-mode bind for service ${service.name}, target ${request.mount.target}, source ${request.mount.source}.`,
+        details: { service: service.name, target: request.mount.target, source: request.mount.source },
         remediation:
           "Ensure the source is a readable file and the Lando user-data directory is writable, then retry.",
       });
     case "inline":
       return new ServiceStartError({
         ...base,
-        message: `Cannot prepare inline file for service ${service.name}, target ${mount.target}.`,
-        details: { service: service.name, target: mount.target },
+        message: `Cannot prepare inline file for service ${service.name}, target ${request.mount.target}.`,
+        details: { service: service.name, target: request.mount.target },
+        remediation: "Ensure the Lando user-data directory is writable, then retry.",
+      });
+    case "seccomp":
+      return new ServiceStartError({
+        ...base,
+        message: `Cannot prepare the seccomp profile of service ${service.name}.`,
+        details: { service: service.name },
         remediation: "Ensure the Lando user-data directory is writable, then retry.",
       });
     default:
@@ -192,60 +219,82 @@ const requirePrivateMountsRoot = Effect.fnUntraced(function* (
   return root;
 });
 
-const firstPrivateCopy = (services: Iterable<ServicePlan>) => {
+const firstPrivateCopy = (services: Iterable<ServicePlan>, engine: EngineDialect | undefined) => {
   for (const service of services) {
     for (const mount of service.mounts) {
-      const request = privateCopyRequest(mount);
+      const request = mountCopyRequest(mount);
       if (request !== undefined) return { service, request };
     }
+    const [profile] = seccompProfiles(service, engine);
+    if (profile !== undefined) return { service, request: { kind: "seccomp" as const, profile } };
   }
   return undefined;
 };
 
+/** Every user the engine may run as has to read a profile, and the directory above it is private. */
+const SECCOMP_PROFILE_MODE = 0o444;
+
 /** Publish one service's private copies into `directory` and bind the service to them. */
-const publishServiceMounts = Effect.fnUntraced(function* (
+const publishServiceCopies = Effect.fnUntraced(function* (
   ctx: ProviderErrorContext,
   service: ServicePlan,
   directory: string,
+  engine: EngineDialect | undefined,
 ) {
   const keys = new Set<string>();
+  const publish = <A extends { readonly key: string }>(request: PrivateCopyRequest, copy: () => Promise<A>) =>
+    Effect.tryPromise({ try: copy, catch: (cause) => prepareFailure(ctx, service, request, cause) }).pipe(
+      Effect.uninterruptible,
+      Effect.tap(({ key }) => Effect.sync(() => keys.add(key))),
+    );
   const mounts: MountPlan[] = [];
   for (const mount of service.mounts) {
-    const request = privateCopyRequest(mount);
-    if (request === undefined) {
-      mounts.push(mount);
-      continue;
-    }
-    const realized = yield* Effect.tryPromise({
-      try: () => realizePrivateCopy(request, directory),
-      catch: (cause) => prepareFailure(ctx, service, request, cause),
-    }).pipe(Effect.uninterruptible);
-    keys.add(realized.key);
-    mounts.push(realized.mount);
+    const request = mountCopyRequest(mount);
+    mounts.push(
+      request === undefined
+        ? mount
+        : (yield* publish(request, () => realizeMountCopy(request, directory))).mount,
+    );
   }
-  return { service: { ...service, mounts }, keys };
+  const profiles = seccompProfiles(service, engine);
+  if (profiles.length === 0) return { service: { ...service, mounts }, keys };
+  const sources = new Map<string, string>();
+  for (const profile of profiles) {
+    const { source } = yield* publish({ kind: "seccomp", profile }, () =>
+      publishPrivateCopy(directory, {
+        contents: new TextEncoder().encode(profile),
+        mode: SECCOMP_PROFILE_MODE,
+      }),
+    );
+    sources.set(profile, source);
+  }
+  const compose = { ...Object(service.extensions.compose) };
+  preparedProfiles.set(compose, sources);
+  return { service: { ...service, mounts, extensions: { ...service.extensions, compose } }, keys };
 });
 
 /**
- * Publish each service's private copies. `pruneUnused` drops the copies this plan no longer uses; run
+ * Publish each service's private copies. `engine` is given when they are for creating containers, which
+ * takes copies of settings as well as of mounts. `pruneUnused` drops the copies this plan no longer uses; run
  * it only after the plan's containers are created or confirmed current. It never fails.
  */
 export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivateFileMounts")(function* (
   plan: AppPlanBase,
   ctx: ProviderErrorContext,
   userDataRoot?: string,
+  engine?: EngineDialect,
 ) {
   const configuredRoot = yield* configuredUserDataRoot(ctx, userDataRoot);
   const ownerKey = planAppIdentity(plan).ownerKey;
   const containerDirectory = (root: string, service: ServicePlan) =>
     privateMountsContainerDir(root, ownerKey, ctx.providerId, serviceContainerName(plan, service.name));
-  const first = firstPrivateCopy(Object.values(plan.services));
+  const first = firstPrivateCopy(Object.values(plan.services), engine);
   const services: Record<string, ServicePlan> = {};
   const usedKeys = new Map<string, ReadonlySet<string>>();
   if (first !== undefined) {
     const root = yield* requirePrivateMountsRoot(ctx, first.service, first.request, configuredRoot);
     for (const [name, service] of Object.entries(plan.services)) {
-      const published = yield* publishServiceMounts(ctx, service, containerDirectory(root, service));
+      const published = yield* publishServiceCopies(ctx, service, containerDirectory(root, service), engine);
       services[name] = published.service;
       usedKeys.set(service.name, published.keys);
     }
@@ -274,10 +323,16 @@ export const preparePrivateFileMounts = Effect.fn("RuntimeProvider.preparePrivat
  */
 export const prepareEphemeralPrivateFileMounts = Effect.fn(
   "RuntimeProvider.prepareEphemeralPrivateFileMounts",
-)(function* (plan: AppPlanBase, serviceName: ServiceName, ctx: ProviderErrorContext, userDataRoot?: string) {
+)(function* (
+  plan: AppPlanBase,
+  serviceName: ServiceName,
+  ctx: ProviderErrorContext,
+  userDataRoot?: string,
+  engine?: EngineDialect,
+) {
   const service = plan.services[serviceName];
   if (service === undefined) return plan;
-  const first = firstPrivateCopy([service]);
+  const first = firstPrivateCopy([service], engine);
   if (first === undefined) return plan;
   const root = yield* requirePrivateMountsRoot(
     ctx,
@@ -296,6 +351,6 @@ export const prepareEphemeralPrivateFileMounts = Effect.fn(
     ),
     removeDirectoryBestEffort,
   );
-  const published = yield* publishServiceMounts(ctx, service, directory);
+  const published = yield* publishServiceCopies(ctx, service, directory, engine);
   return { ...plan, services: { ...plan.services, [serviceName]: published.service } };
 });

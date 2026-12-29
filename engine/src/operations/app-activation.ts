@@ -41,13 +41,14 @@ import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { assessDataVersions } from "./data-version-admission.ts";
 import { type DataUpgrade, awaitsImage, withContracts } from "./data-version-types.ts";
-import { hasActiveStep } from "./event-step-availability.ts";
+import { EVENTS_BEFORE_FIRST_BUILD, hasActiveStep, stepsCanPrepareBuild } from "./event-step-availability.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
+import { findBuildInputIssues, requireBuildInputs } from "./preflight-build-inputs.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
 import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
 import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
@@ -133,15 +134,12 @@ export interface AdmittedServices extends AdmittedBase {
 export type AdmittedStartServices = AdmittedServices & { readonly storageReset?: undefined };
 export type AdmittedStorageResetServices = AdmittedServices & { readonly storageReset: AdmittedStorageReset };
 
-/** Events that a start runs after it replaces file sync or retires a renamed app, and before its apply. */
-const EVENTS_BEFORE_APPLY = ["pre-init", "post-init", "pre-start"] as const;
-
 /**
  * Whether an event step, or the build of a service that starts earlier, can still write the file of a
  * secret. The start then leaves files to its check after `pre-start`.
  */
 const startCanWriteFiles = (plan: AppPlan, waves: AdmittedBase["waves"]) =>
-  waves.length > 1 || EVENTS_BEFORE_APPLY.some((event) => hasActiveStep(plan, event));
+  waves.length > 1 || EVENTS_BEFORE_FIRST_BUILD.some((event) => hasActiveStep(plan, event));
 
 const makeBeforeStop = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlan;
@@ -267,6 +265,9 @@ function activate<A, E, R, TE, TR>(
             default:
               return request satisfies never;
           }
+          // A step can still write them. The build itself then says what it can't read.
+          if (!stepsCanPrepareBuild(plan, request.operation))
+            yield* requireBuildInputs(yield* findBuildInputIssues(selectedPlan, target), target);
           const waves = yield* activationWaves(selectedPlan);
           yield* requireSelectableRouter(plan);
           const routeError = routeUrlRouterError(plan, yield* RouterService);

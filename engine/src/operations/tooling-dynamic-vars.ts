@@ -18,6 +18,7 @@ export const makeDynamicToolingVarResolver = (input: {
   readonly options: Omit<CompileToolingInput, "admitted">;
   readonly admitted: AdmittedToolingInput;
   readonly authorizeHost?: () => Effect.Effect<void, HostApprovalRequiredError>;
+  readonly authorizeContainer?: Effect.Effect<void, HostApprovalRequiredError>;
 }) => {
   let provider: RuntimeProvider["Service"] | undefined;
   return Effect.fnUntraced(function* (variable: Parameters<DynamicToolingVarResolver<never, never>>[0]) {
@@ -89,6 +90,7 @@ export const makeDynamicToolingVarResolver = (input: {
           ? "in the primary service"
           : `in service ${invocation.service}`;
     const needsProvider = invocation.service !== ":host";
+    if (needsProvider && input.authorizeContainer !== undefined) yield* input.authorizeContainer;
     if (needsProvider && provider === undefined)
       provider = yield* (yield* RuntimeProviderRegistry).select(input.plan);
     const chunks: Uint8Array[] = [];

@@ -27,6 +27,7 @@ import { resolveConnectionClientTask } from "../planner/connection-client-task.t
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { ApprovalsSettled } from "../project-approval/authorize.ts";
+import { requireStepEnvironment } from "../project-approval/plan-exposure.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import { checkToolingService } from "../tooling/service-target.ts";
@@ -458,7 +459,8 @@ export const makeEventStepRunners = (
         : withStreamedTail(
             options.redactor,
             Option.isSome(options.environmentResolver)
-              ? effect.pipe(
+              ? requireStepEnvironment(options.plan, options.event, leaf).pipe(
+                  Effect.andThen(effect),
                   Effect.provideService(EnvironmentValueResolver, options.environmentResolver.value),
                 )
               : Effect.fail(

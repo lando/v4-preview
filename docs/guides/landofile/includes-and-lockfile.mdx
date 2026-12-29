@@ -101,6 +101,8 @@ variable is a load failure, not an implicit false value.
 `recipe.<option>` and `env.NAME`. The expression must return a boolean; use
 `boolean()` to convert environment text. `when: false` skips the entry before
 Lando reads or fetches its fragment, creates a cache entry, or stages a lock pin.
+Lando [asks for your approval](../config/project-approval.mdx#approve-environment-access)
+before a project reads a variable from your environment, here or anywhere else.
 The same rule applies to `landofile`, `compose`, and `tooling` entries. Disabled
 tooling entries also skip their other expressions, including `vars`.
 

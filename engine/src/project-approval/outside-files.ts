@@ -15,7 +15,7 @@ import { type HostApprovalRequest, ToolingCompileError, isErrnoCode } from "@lan
 import { HostEnvironment } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { markInvocationRefusal } from "../tooling/event-errors.ts";
-import { physicalBind } from "./exposure-facts.ts";
+import { physicalBind } from "./host-files.ts";
 
 /** As many links as Linux follows in one path. */
 const MAX_LINKS = 40;

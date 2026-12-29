@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeRuntimeProviderRegistry } from "@lando/engine/providers/registry";
-import { withProviderSelectionScope } from "@lando/engine/providers/selection-cache";
+import { withOperationScope } from "@lando/engine/runtime/operation-scope";
 import { makeTestDownloader } from "@lando/engine/testing/downloader";
 import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { PluginLoadError } from "@lando/sdk/errors";
@@ -176,7 +176,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
-        const firstScope = yield* withProviderSelectionScope(
+        const firstScope = yield* withOperationScope(
           Effect.gen(function* () {
             const first = yield* registry.select(providerId);
             yield* registry.select(plan);
@@ -191,7 +191,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
           }),
         );
         graphRoot = "/var/lib/containers/storage-v2";
-        const secondScope = yield* withProviderSelectionScope(
+        const secondScope = yield* withOperationScope(
           Effect.gen(function* () {
             const next = yield* registry.select(providerId);
             yield* registry.select(plan);

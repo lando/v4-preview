@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import { resolveAppIdentity } from "./app-identity.ts";
 import { declaredCapabilitiesFrom } from "./capability-source.ts";
 import { readAppDataIdentity } from "./data-identity.ts";
+import { withEnvFilesReadOnce } from "./env-file-reader.ts";
 import { eventHostChoiceIssues } from "./event-host-choices.ts";
 import {
   type ResolvedLandofile,
@@ -17,6 +18,7 @@ import {
 import { effectiveInvocationSites } from "./invocation-authority.ts";
 import { type ServiceCredsScope, loadedScopeContext } from "./landofile-scopes.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
+import type { EffectiveTooling } from "./tooling-composition.ts";
 import { toolingIssueSource } from "./tooling-provenance.ts";
 
 /** Tooling and events to approve, and where a declaration was authored when the origins do not say. */
@@ -71,7 +73,13 @@ interface ResolvedHostCode {
   /** Event steps that Lando refuses to run, so nobody can approve them. */
   readonly refused: readonly PlannerIssue[];
   /** The whole project as planning reads it, unless its content stops that. */
-  readonly planned?: { readonly landofile: LoadScopedLandofile; readonly services: ServiceCredsScope };
+  readonly planned?: {
+    readonly landofile: LoadScopedLandofile;
+    readonly services: ServiceCredsScope;
+    readonly tasks: EffectiveTooling;
+    /** The paths whose expressions are still there. */
+    readonly unfilled: readonly ValidationIssuePath[];
+  };
   readonly unresolved?: { readonly paths: readonly ValidationIssuePath[]; readonly reason: string };
 }
 
@@ -103,6 +111,7 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
       return Effect.succeed(capabilities === undefined ? undefined : { provider, capabilities });
     },
   }).pipe(
+    withEnvFilesReadOnce,
     Effect.map(Result.succeed),
     // An error that names no place in the project, such as a broken plugin, is not about its content.
     Effect.catch((error) =>
@@ -122,6 +131,8 @@ export const resolveHostCode = Effect.fnUntraced(function* (landofile: LoadScope
   const planned = {
     landofile: { ...landofile, document: resolution.landofile, provenance: resolution.provenance },
     services: resolution.serviceCredsScope,
+    tasks: resolution.toolingResolution.tasks,
+    unfilled: resolution.compiled.pendingSites.map(({ path }) => path),
   };
   if (outcome._tag === "Resolved") return { document, refused, planned } satisfies ResolvedHostCode;
   const known = new Set(resolution.services.map(({ name }) => name));

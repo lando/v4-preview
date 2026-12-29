@@ -59,3 +59,4 @@ export {
 export { ToolingCommandUnavailableError } from "./tooling-command-unavailable.ts";
 export * from "./tooling-step.ts";
 export * from "./tunnel.ts";
+export * from "./uninstall.ts";

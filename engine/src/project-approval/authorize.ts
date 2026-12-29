@@ -140,10 +140,13 @@ export const projectRootChanged = (
 type Items = Arr.NonEmptyReadonlyArray<PendingApproval>;
 type Grants = Arr.NonEmptyReadonlyArray<ApprovalGrant>;
 
-/** One thing a project does on this computer. `scope` names it, and `digest` is all an approval of it covers. */
+/**
+ * One thing a project does on this computer. `scope` names it, and the `digests` are all an approval of it
+ * covers. Each one counts for itself later, so giving up a part asks nothing.
+ */
 export interface ApprovalGrant {
   readonly scope: string;
-  readonly digest: string;
+  readonly digests: Arr.NonEmptyReadonlyArray<string>;
   readonly items: Items;
   readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
   /** What the text of `items` shows too, though each has an approval of its own. */
@@ -216,9 +219,8 @@ export const ApprovalsSettled = Context.Reference<boolean>("@lando/engine/Approv
   defaultValue: () => false,
 });
 
-const grantKey = ({ scope, digest }: ApprovalGrant) => `${scope} ${digest}`;
+const grantKey = ({ scope, digests }: ApprovalGrant) => `${scope} ${digests.join(" ")}`;
 const reachedBy = (grant: ApprovalGrant): Grants => [grant, ...(grant.covers ?? []).flatMap(reachedBy)];
-const itemsOf = (grants: Grants): Items => Arr.flatMap(grants, ({ items }) => items);
 const orAll = (some: readonly ApprovalGrant[], all: Grants): Grants =>
   Arr.isReadonlyArrayNonEmpty(some) ? some : all;
 
@@ -251,6 +253,14 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   );
   const store = yield* makeHostApprovalStore(stateStore).pipe(stored);
   const missing = yield* store.missing(canonicalRoot, wanted).pipe(stored);
+  const changed =
+    missing.length === 0 ? new Set() : yield* store.changed(canonicalRoot, missing).pipe(stored);
+  const itemsOf = (some: Grants) =>
+    Arr.flatMap(some, (grant) =>
+      reachedBy(grant).some((reached) => changed.has(reached))
+        ? Arr.map(grant.items, (item): PendingApproval => ({ ...item, changed: true }))
+        : grant.items,
+    );
   const items = () => report(itemsOf(orAll(missing, wanted)));
   const pin = rootPin ?? (yield* ProjectApprovalRootPin);
   const verify = Effect.forEach(
@@ -280,15 +290,16 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
   const prompt = yield* ProjectApprovalPrompt;
   const mayPrompt = prompt?.allowed;
   const trusted = prompt?.trustedScripts;
-  const changed =
+  const replaced =
     trusted !== undefined &&
     missing.some(
-      ({ scope, digest, items: [{ kind }] }) => kind === "script" && trusted.get(scope) !== digest,
+      ({ scope, digests, items: [{ kind }] }) =>
+        kind === "script" && !digests.includes(trusted.get(scope) ?? ""),
     );
   const approved =
     decide !== "check" &&
     prompt?.dryRun !== "preview" &&
-    !changed &&
+    !replaced &&
     (scratch?.trusted === true ||
       (yield* decide?.(
         scratch === undefined
@@ -308,11 +319,11 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
       rememberDeclined(refusal.items);
       return yield* refusal;
     }
-    if (scratch !== undefined) return yield* scratchRefusal(scratch, refused);
+    if (scratch !== undefined) return yield* scratchRefusal(scratch, refused, prompt?.dryRun === "preview");
     return yield* new HostApprovalRequiredError({
       ...refused,
       message:
-        decide === "check" || changed
+        decide === "check" || replaced
           ? "The listed items are not approved, or they changed after Lando asked about them."
           : "This project needs your approval to use your computer.",
       remediation:
@@ -377,5 +388,8 @@ export const requireApprovals: RequireApprovals = Effect.fnUntraced(function* (r
   const require = yield* ProjectApprovals;
   if (require !== undefined) return yield* require(request, mode);
   const report = yield* reportApprovals;
-  return yield* missingProjectApproval(canonicalRoot, report(itemsOf(Arr.flatMap(grants, reachedBy))));
+  return yield* missingProjectApproval(
+    canonicalRoot,
+    report(Arr.flatMap(Arr.flatMap(grants, reachedBy), ({ items }) => items)),
+  );
 });
