@@ -3,7 +3,7 @@ import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-re
 import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { AppId, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
-import { makeProviderDataPlane, volumeWitnessImage } from "../src/data-plane.ts";
+import { dataHelperImage, makeProviderDataPlane, volumeWitnessImage } from "../src/data-plane.ts";
 import { transportFailure } from "../src/engine-errors.ts";
 import { snapshotEngineRemediation } from "../src/snapshot-engine.ts";
 import { inspectPodmanSnapshot } from "../src/snapshot-images.ts";
@@ -121,8 +121,10 @@ test.each(["unknown", "changed"])("managed listing rejects %s engine identity", 
 test.each(["probe", "stage", "publish"])(
   "restore stops if the recording engine changes before %s",
   async (when) => {
-    const { engine, plane, change } = managed("a");
+    const pulled: string[] = [];
+    const { engine, plane, change } = managed("a", echoHelperPull(pulled));
     const snapshot = await Effect.runPromise(Effect.scoped(plane.snapshotVolume(capture)));
+    pulled.length = 0;
     if (when !== "publish") engine.observers.set("volume.inspect", () => change("b"));
     let published = false;
     const result = await Effect.runPromise(
@@ -140,6 +142,7 @@ test.each(["probe", "stage", "publish"])(
     );
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
     expect(published).toBe(false);
+    expect(pulled).toEqual(when === "publish" ? [dataHelperImage.ref] : []);
     expect(engine.containers.history.some(({ imageId }) => imageId === snapshot.digest)).toBe(
       when === "publish",
     );

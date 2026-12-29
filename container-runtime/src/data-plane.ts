@@ -2117,8 +2117,8 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         });
       const restore = Effect.fnUntraced(function* (image: string) {
         yield* verifyRestoreTarget(spec);
+        yield* confirmHelperEngine;
         if (spec.overwrite === false) {
-          yield* confirmHelperEngine;
           const result = yield* runBytes(options, {
             image,
             command: ["sh", "-c", "test -d /snapshot"],
