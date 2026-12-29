@@ -6,6 +6,7 @@ import type { OpenAppOptions } from "./open";
 const isDomainName = Schema.is(DomainName);
 const isRouteHostname = Schema.is(RouteHostname);
 const QUERY_OR_FRAGMENT = /[?#]/u;
+const VALID_PERCENT = /%([0-9A-Fa-f]{2})/gu;
 
 const hasControlChar = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
@@ -35,18 +36,20 @@ const suffixOf = (path: string): string => {
   return split === -1 ? "" : path.slice(split);
 };
 
-const decodeSegment = (segment: string): string | undefined => {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return undefined;
-  }
+/** Decode well-formed `%HH` sequences and leave malformed escapes in place. */
+const decodeValidPercentSequences = (value: string): string =>
+  value.replace(VALID_PERCENT, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+
+const matrixNameOf = (segment: string): string => {
+  const semicolon = segment.indexOf(";");
+  return semicolon === -1 ? segment : segment.slice(0, semicolon);
 };
 
+const isDotName = (name: string): boolean => name === "." || name === "..";
+
 const isDotSegment = (segment: string): boolean => {
-  if (segment === "." || segment === "..") return true;
-  const decoded = decodeSegment(segment);
-  return decoded === "." || decoded === "..";
+  const name = matrixNameOf(segment);
+  return isDotName(name) || isDotName(decodeValidPercentSequences(name));
 };
 
 export const validateOpenPath = (path: string): CommandInputValidationError | undefined => {
@@ -63,8 +66,8 @@ export const validateOpenPath = (path: string): CommandInputValidationError | un
   for (const segment of pathname.split("/")) {
     if (segment === "") continue;
     if (isDotSegment(segment)) return invalidOpenPathError();
-    const decoded = decodeSegment(segment);
-    if (decoded !== undefined && (hasControlChar(decoded) || decoded.includes("\\"))) {
+    const decoded = decodeValidPercentSequences(segment);
+    if (hasControlChar(decoded) || decoded.includes("\\")) {
       return invalidOpenPathError();
     }
   }

@@ -375,8 +375,8 @@ lando open --service mail --path '/#/inbox'
 ```
 
 `--path` must start with `/`. It cannot change the host, escape the route prefix
-with `.` or `..`, or include a backslash. `--print`, `--qr`, and `--format json`
-put the joined address in the same `url` they already return.
+with `.` or `..`, or include a backslash. `--print` and `--qr` print the joined
+address. `--format json` puts it in the existing `url` field.
 
 A wildcard matches a hostname by three rules:
 

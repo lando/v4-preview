@@ -654,18 +654,21 @@ describe("openForPlan", () => {
     expect(rec.commands).toEqual([]);
   });
 
-  test.each(["/foo/../bar", "//evil.example", "/\\host"])("rejects %s before launching", async (path) => {
-    const rec = record();
-    const exit = await run(httpsPlan(), { path, platform: "linux", env: { DISPLAY: ":0" } }, rec);
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      const err = Result.getOrThrow(Cause.findError(exit.cause));
-      expect(err).toMatchObject({ _tag: "CommandInputValidationError", field: "path" });
-      expect(JSON.stringify(err)).not.toContain(path);
-    }
-    expect(rec.commands).toEqual([]);
-    expect(rec.events).toEqual([]);
-  });
+  test.each(["/foo/../bar", "//evil.example", "/\\host", "/..;x/admin", "/%2e%2e;x/admin"])(
+    "rejects %s before launching",
+    async (path) => {
+      const rec = record();
+      const exit = await run(httpsPlan(), { path, platform: "linux", env: { DISPLAY: ":0" } }, rec);
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        const err = Result.getOrThrow(Cause.findError(exit.cause));
+        expect(err).toMatchObject({ _tag: "CommandInputValidationError", field: "path" });
+        expect(JSON.stringify(err)).not.toContain(path);
+      }
+      expect(rec.commands).toEqual([]);
+      expect(rec.events).toEqual([]);
+    },
+  );
 
   test("opening with --path publishes redacted base URLs and launches the joined URL", async () => {
     const rec = record();

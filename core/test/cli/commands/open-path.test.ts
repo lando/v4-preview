@@ -27,6 +27,13 @@ const rejectedPaths = [
   ["percent-encoded parent", "/%2e%2e"],
   ["mixed percent parent", "/%2e%2E"],
   ["nested percent parent", `/foo/%2e%2e/${CANARY}`],
+  ["semicolon parent", `/..;x/${CANARY}`],
+  ["semicolon parent empty param", "/..;/admin"],
+  ["encoded semicolon parent", `/%2e%2e;x/${CANARY}`],
+  ["semicolon dot", "/.;x"],
+  ["trailing semicolon parent", "/..;"],
+  ["uppercase encoded semicolon parent", "/%2E;x"],
+  ["backslash with malformed percent", "/%5c%zz"],
   ["encoded NUL", "/%00"],
   ["control character", "/foo\nbar"],
   ["NUL in path", "/foo\0bar"],
@@ -43,6 +50,7 @@ const validJoins = [
   ["hash inbox", "https://mail.test", "/#/inbox", "https://mail.test/#/inbox"],
   ["encoded space", "https://web.test", "/foo%20bar", "https://web.test/foo%20bar"],
   ["colon after slash", "https://web.test", "/foo:bar", "https://web.test/foo:bar"],
+  ["matrix param", "https://web.test/docs", "/item;x=1", "https://web.test/docs/item;x=1"],
   ["root path", "https://web.test/docs", "/", "https://web.test/docs/"],
   ["nondefault port", "https://web.test:8443/docs", "/user/login", "https://web.test:8443/docs/user/login"],
   ["direct port", "http://localhost:49152", "/user/login", "http://localhost:49152/user/login"],
@@ -60,12 +68,25 @@ describe("joinOpenUrlPath", () => {
 });
 
 describe("validateOpenPath", () => {
-  test.each(["/", "/user/login", "/user/login/", "/?a=1", "/#/inbox", "/foo%20bar", "/foo:bar", "/:"])(
-    "accepts %j",
-    (path) => {
-      expect(validateOpenPath(path)).toBeUndefined();
-    },
-  );
+  test.each([
+    "/",
+    "/user/login",
+    "/user/login/",
+    "/?a=1",
+    "/#/inbox",
+    "/foo%20bar",
+    "/foo:bar",
+    "/:",
+    "/item;x=1",
+    "/item;x=1?a=1",
+    "/#/..;x",
+    "/?a=..;x",
+    "/%2f",
+    "/%zz",
+    "/foo;bar",
+  ])("accepts %j", (path) => {
+    expect(validateOpenPath(path)).toBeUndefined();
+  });
 
   test.each([...rejectedPaths])("rejects %s without echoing the value", (_label, path) => {
     const error = validateOpenPath(path);
