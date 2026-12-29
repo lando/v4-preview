@@ -14,16 +14,34 @@ const base = {
 const command = { kind: "command", command: ["PRIVATE"], intervalSeconds: 2, timeoutSeconds: 1, retries: 3 };
 const disabled = { kind: "none", intervalSeconds: 2, timeoutSeconds: 1, retries: 3 };
 const capital = text => text[0].toUpperCase() + text.slice(1);
-function invoke(policy, run) {
+const expected = { containerId: "a".repeat(64), app: "demo", root: "/PRIVATE", service: "web", provider: "docker" };
+function documentFor(State, RestartCount) {
+  return {
+    Id: expected.containerId, State, RestartCount,
+    Config: {
+      Env: ["KEY=PRIVATE"],
+      Labels: {
+        "dev.lando.app": expected.app, "dev.lando.app-root": expected.root,
+        "dev.lando.service": expected.service, "dev.lando.provider": expected.provider,
+        "dev.lando.parked": "true", other: "PRIVATE",
+      },
+    },
+    Mounts: [{ Source: "/PRIVATE" }],
+  };
+}
+const invoke = (policy, run) => submit({ policy, run });
+const raw = (body, identity = expected, policy = base, completionIntent = false) =>
+  submit({ policy, expected: identity, body, completionIntent });
+function submit(input) {
   const child = Bun.spawnSync([process.argv[2]], {
-    stdin: Buffer.from(JSON.stringify({ policy, run })), env: {}, timeout: 5000,
+    stdin: Buffer.from(JSON.stringify(input)), env: {}, timeout: 5000,
   });
   assert.equal(child.stderr.length, 0);
   assert(!child.stdout.includes("PRIVATE"));
   return child;
 }
 
-let count = 0;
+let count = 0, rawCount = 0;
 function compare(state, options = {}, completionIntent = false, restarts) {
   const policy = { ...base, ...options };
   const service = makeServicePlanFixture({
@@ -54,6 +72,12 @@ function compare(state, options = {}, completionIntent = false, restarts) {
     status: data.status, health: data.health.state, readiness: data.readiness.state,
     source: data.readiness.source, fields,
   });
+  if (state !== null) {
+    const result = raw(JSON.stringify(documentFor(state, restarts)), expected, policy, completionIntent);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(JSON.parse(result.stdout.toString()), JSON.parse(child.stdout.toString()));
+    rawCount++;
+  }
   count++;
 }
 
@@ -86,6 +110,14 @@ for (const restarts of [-1, 0.5, "2", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_I
 for (const ExitCode of [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]) {
   compare({ Status: "exited", ExitCode }, {}, true);
 }
+compare(undefined);
+for (const Status of ["configured", "initialized", "stopped", " RUNNING ", "", "  ", "unknown"]) {
+  compare({ Status, Running: true, Health: { Status: " Healthy " }, ExitCode: 0 }, {}, true);
+}
+compare({ Running: true, Paused: true, Restarting: true });
+compare({ Running: true, Restarting: true });
+for (const ExitCode of [0.5, "0", null]) compare({ Status: "exited", ExitCode, OOMKilled: true }, {}, true);
+console.log("PASS", rawCount, "raw inspect comparisons");
 console.log("PASS", count, "service observation and CLI field comparisons");
 
 // The typed input is downstream of normalization. Invalid normalized evidence must fail closed.
@@ -126,3 +158,65 @@ for (const observation of [{ ...run, health: "Healthy" }, { ...exited, exitCode:
   });
 }
 console.log("PASS", refused, "refusals and 2 unverified identity controls");
+
+const active = () => documentFor({ Running: true, Health: { Status: "healthy" } }, 12);
+let rejected = 0, unknown = 0;
+function reject(body, identity) {
+  const child = raw(body, identity);
+  assert.equal(child.exitCode, 4);
+  assert.equal(child.stdout.length, 0);
+  rejected++;
+}
+function suppress(doc) {
+  const child = raw(JSON.stringify(doc));
+  assert.equal(child.exitCode, 0);
+  assert.deepEqual(JSON.parse(child.stdout.toString()), {
+    status: "unknown", health: "unknown", readiness: "not-configured", source: "none",
+    fields: [{ label: "health", value: "not observed" }, { label: "readiness", value: "not configured" }],
+  });
+  unknown++;
+}
+for (const key of ["dev.lando.app", "dev.lando.app-root", "dev.lando.service", "dev.lando.provider"]) {
+  const doc = active();
+  delete doc.Config.Labels[key];
+  suppress(doc);
+  doc.Config.Labels[key] = "PRIVATE";
+  reject(JSON.stringify(doc));
+  delete doc.Id;
+  reject(JSON.stringify(doc));
+}
+for (const key of ["Id", "Config"]) {
+  const doc = active();
+  delete doc[key];
+  suppress(doc);
+}
+suppress({ ...active(), Config: { Labels: null } });
+const body = JSON.stringify(active());
+for (const key of Object.keys(expected)) reject(body, { ...expected, [key]: "" });
+for (const containerId of ["b".repeat(64), "A".repeat(64), "a".repeat(63)]) reject(body, { ...expected, containerId });
+for (const ExitCode of [Number.MIN_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER + 1]) {
+  reject(JSON.stringify(documentFor({ Status: "exited", ExitCode })));
+}
+reject(body.replace('"Id":', '"\\u0049d":"PRIVATE","Id":'));
+reject(body.replace('"dev.lando.app":', '"dev.lando.app":"PRIVATE","dev.lando.app":'));
+reject(body.padEnd(32769));
+assert.equal(raw(body.padEnd(32768)).exitCode, 0);
+reject("{");
+reject(JSON.stringify({ ...active(), State: { Running: "true" } }));
+for (const key of ["dev.lando.role", "com.lando.app", "dev.lando.owner", "dev.lando.data-root",
+  "dev.lando.scratch", "dev.lando.scratch-id"]) {
+  const doc = active();
+  doc.Config.Labels[key] = "PRIVATE";
+  reject(JSON.stringify(doc));
+}
+reject(JSON.stringify({ ...active(), ID: "b".repeat(64) }));
+reject(body.replace('"dev.lando.app":', '"dev.lando.\\u0061pp":"PRIVATE","dev.lando.app":'));
+for (const root of ["relative", "/a/..", "/a\\.\\b"]) reject(body, { ...expected, root });
+const scoped = active();
+scoped.Config.Labels["dev.lando.owner"] = "PRIVATE-owner";
+scoped.Config.Labels["dev.lando.data-root"] = "PRIVATE-root";
+const scope = { ...expected, owner: "PRIVATE-owner", dataRoot: "PRIVATE-root" };
+assert.equal(JSON.parse(raw(JSON.stringify(scoped), scope).stdout.toString()).status, "running");
+assert.equal(JSON.parse(raw(body, scope).stdout.toString()).status, "unknown");
+reject(JSON.stringify(scoped), { ...scope, owner: "other" });
+console.log("PASS", rejected, "raw refusals and", unknown, "incomplete identity controls");

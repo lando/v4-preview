@@ -41,3 +41,22 @@ test "refuse contradictory runtime details and invalid policy" {
     policy.target = .Host
     assert (try project(policy, run)).is_err()
 }
+
+test "raw observations preserve unknown and suppress unverified facts before projection" {
+    let id = std.text.repeat("a", 64)
+    let expected = Expected { containerId: id.clone(), app: "demo", root: "/demo", service: "web", provider: "docker" }
+    let doc = r#"{"Id":"@id","Config":{"Labels":{"dev.lando.app":"demo","dev.lando.app-root":"/demo","dev.lando.service":"web","dev.lando.provider":"docker"}},"State":{"Status":"stopping","Running":true,"ExitCode":0},"RestartCount":4}"#.replace("@id", id)
+    let run = normalize(expected, doc, true)?
+    assert run.binding == .Matched && run.status == .Unknown && run.exitCode == .None
+    assert run.restartCount == .Some(4)
+    let unbound = normalize(expected, doc.replace("Id", "missing"), true)?
+    assert unbound.binding == .Unverified && unbound.status == .Unknown && unbound.restartCount == .None
+    assert (try normalize(expected, doc.replace("web", "other"), true)).is_err()
+}
+
+test "duplicate keys and excessive nesting are refused before typed decoding" {
+    let expected = Expected { containerId: std.text.repeat("a", 64), app: "demo", root: "/demo", service: "web", provider: "docker" }
+    assert (try normalize(expected, r#"{"Config":{"Labels":{"a":"ok","\u0061":"ok"}}}"#, false)).is_err()
+    let deep = std.text.join([r#"{"ignored":"#, std.text.repeat("[", 17), std.text.repeat("]", 17), "}"], "")
+    assert (try normalize(expected, deep, false)).is_err()
+}

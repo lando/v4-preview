@@ -1,0 +1,152 @@
+namespace serviceinfo
+
+// Supplied by the caller independently of this one synthetic inspect response.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Expected {
+    pub containerId: str
+    pub app: str
+    pub root: str
+    pub service: str
+    pub provider: str
+    pub owner: Option<str> = .None
+    pub dataRoot: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum InspectError { InvalidExpected, TooLarge, Malformed, Conflict, UnsafeExit }
+
+// Mirror lib/inspect.blood without linking its transport or importing list state.
+@derive(std.Json)
+priv struct Verdict { Status: str = "" }
+@derive(std.Json)
+priv struct State {
+    Status: str = ""
+    Running: bool = false
+    Paused: bool = false
+    Restarting: bool = false
+    Health: Option<Verdict> = .None
+    ExitCode: std.json.Value = std.json.Value.Null
+}
+@derive(std.Json)
+priv struct Config { Labels: Option<Map<str, str>> = .None }
+@derive(std.Json)
+priv struct Document {
+    ID: Option<str> = .None
+    Id: Option<str> = .None
+    Config: Option<Config> = .None
+    State: State = State {}
+    RestartCount: std.json.Value = std.json.Value.Null
+}
+
+priv fn bind(expected: Expected, doc: Document) -> Binding fails { InspectError } {
+    if doc.ID != .None { fail .Conflict }
+    let binding = Binding.Matched
+    if doc.Id is .Some(id) {
+        if id != expected.containerId { fail .Conflict }
+    } else { binding = .Unverified }
+    let .Some(config) = doc.Config else { return .Unverified }
+    let .Some(labels) = config.Labels else { return .Unverified }
+    for key in ["dev.lando.role", "dev.lando.scratch", "dev.lando.scratch-id"] {
+        if labels.get_view(key) is .Some(_) { fail .Conflict }
+    }
+    if (labels.get("com.lando.app") ?? expected.app.clone()) != expected.app { fail .Conflict }
+    let scopes = [expected.owner.clone(), expected.dataRoot.clone()]
+    let names = ["dev.lando.owner", "dev.lando.data-root"]
+    for i in 0..names.len() {
+        let key = names[i]
+        if (try labels.get(key)) is .Ok(text) {
+            if scopes[i] != .Some(text) { fail .Conflict }
+        } else if scopes[i] != .None { binding = .Unverified }
+    }
+    let keys = ["dev.lando.app", "dev.lando.app-root", "dev.lando.service", "dev.lando.provider"]
+    let values = [expected.app.clone(), expected.root.clone(), expected.service.clone(), expected.provider.clone()]
+    for i in 0..keys.len() {
+        let value = labels.get(keys[i]) ?? {
+            binding = .Unverified
+            continue
+        }
+        if value != values[i] { fail .Conflict }
+    }
+    binding
+}
+
+priv fn engineStatus(state: State) -> Status {
+    if state.Status.is_empty() {
+        if state.Paused { return .Paused }
+        if state.Restarting { return .Restarting }
+        if state.Running { return .Running }
+        return .Unknown
+    }
+    match std.text.ascii_lower_str(state.Status.trim()) {
+        "running" => .Running, "paused" => .Paused, "restarting" => .Restarting,
+        "created" | "configured" | "initialized" => .Created,
+        "stopped" | "exited" => .Exited, "dead" => .Dead, "removing" => .Removing,
+        _ => .Unknown,
+    }
+}
+
+priv fn integer(value: std.json.Value) -> Option<i64> fails { InspectError } {
+    let n = value.as_f64() ?? return .None
+    if n < -9007199254740991.0 || n > 9007199254740991.0 { fail .UnsafeExit }
+    if n.to_i64().to_f64() != n { return .None }
+    .Some(n.to_i64())
+}
+
+// Same decoded-key guard as native/app/strict.blood, scoped here so this
+// standalone package needs no app executable or capabilities.
+priv fn uniqueFields(source: std.json.Cursor, depth: u64) -> bool fails { std.json.Bad } {
+    if depth > 16 { return false }
+    let cursor = source
+    match cursor.kind()? {
+        .Object => {
+            let keys = Map.new<str, bool>()
+            while cursor.next_field()? is .Some(field) {
+                let key = field.key_str()?
+                if keys.get_view(key) is .Some(_) { return false }
+                keys.insert(key, true)
+                if !uniqueFields(field.value, depth + 1)? { return false }
+            }
+        },
+        .Array => {
+            while cursor.next_elem()? is .Some(item) {
+                if !uniqueFields(item, depth + 1)? { return false }
+            }
+        },
+        _ => {},
+    }
+    true
+}
+
+pub fn normalize(expected: Expected, body: str, completionIntent: bool) -> Run fails { InspectError } {
+    if body.len() > 32768 { fail .TooLarge }
+    if expected.containerId.len() != 64 || expected.app.trim().is_empty() || expected.root.trim().is_empty() ||
+        expected.service.trim().is_empty() || expected.provider.trim().is_empty() { fail .InvalidExpected }
+    if !expected.root.starts_with("/") || expected.owner is .Some(owner) && owner.trim().is_empty() ||
+        expected.dataRoot is .Some(root) && root.trim().is_empty() { fail .InvalidExpected }
+    for segment in expected.root.replace("\\", "/").split("/") {
+        if segment == "." || segment == ".." { fail .InvalidExpected }
+    }
+    for c in expected.containerId.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { fail .InvalidExpected }
+    }
+    let cursor = std.json.Cursor.new(std.bytes.of_str(body).view_of())
+    if !(uniqueFields(cursor, 0) ?? false) { fail .Malformed }
+    let doc = std.json.decode<Document>(body) ?? fail .Malformed
+    let binding = bind(expected, doc)?
+    let run = Run { binding, status: .Unknown, completionIntent }
+    if binding == .Unverified { return run }
+    let state = doc.State
+    run.status = engineStatus(state)
+    if run.status == .Running && state.Health is .Some(check) {
+        run.health = match std.text.ascii_lower_str(check.Status.trim()) {
+            "healthy" => .Some(.Healthy), "starting" => .Some(.Starting),
+            "unhealthy" => .Some(.Unhealthy), _ => .None,
+        }
+    }
+    if run.status == .Exited { run.exitCode = integer(state.ExitCode)? }
+    // The upstream restart reader omits invalid counts, including unsafe ones.
+    let count = integer(doc.RestartCount) ?? .None
+    if count is .Some(n) && n >= 0 { run.restartCount = .Some(n.to_u64()) }
+    run
+}
