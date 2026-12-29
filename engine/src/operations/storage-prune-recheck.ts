@@ -37,13 +37,16 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider }).pipe(engine.observe);
   switch (proof.kind) {
     case "absent":
-      yield* settleGoneVolume({
-        coordinationKey: candidate.identity.coordinationKey,
-        nativeName: candidate.identity.nativeName,
-        generation: candidate.identity.generation,
-        ownerRoot: candidate.identity.ownerRoot,
-        origin: "created",
-      }).pipe(engine.settle);
+      yield* engine.settle(
+        "absent",
+        settleGoneVolume({
+          coordinationKey: candidate.identity.coordinationKey,
+          nativeName: candidate.identity.nativeName,
+          generation: candidate.identity.generation,
+          ownerRoot: candidate.identity.ownerRoot,
+          origin: "created",
+        }),
+      );
       return keep({ ...reported, reason: "gone" });
     case "unproven":
       return keep({ ...reported, reason: "unproven", detail: proof.detail });

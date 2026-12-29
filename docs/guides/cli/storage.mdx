@@ -761,9 +761,12 @@ If the reset reports a confirmed or possible deletion or a new volume, fix the r
 
 ## Check storage after an interrupted restore
 
-If `lando storage:prune` or `lando storage:reset` can't verify that a volume is gone from the engine where a restore was interrupted, Lando keeps the recovery record. **Don't repeat the restore.** It may already have replaced the data.
+**Don't repeat the restore.** It may already have replaced the data. If `lando storage:prune` or `lando storage:reset` stops with a recovery error, check what Lando could verify:
 
-The prune or reset may have stopped services or deleted volumes before it failed. Reconnect to the original Podman engine with its original hostname and storage path (`graphRoot`). The same socket can now reach a different engine.
+- **Lando couldn't verify the engine.** Reconnect to the original Podman engine with its original hostname and storage path (`graphRoot`). The same socket can now reach a different engine.
+- **The volume is gone, but local cleanup failed.** If the error details give `volume-cleanup-pending` as the reason, check the `outcome`. `removed` means this command deleted the volume. `absent` means it was already gone. Keep the recovery records. Make sure you're in the original app directory and check free space and write access to your Lando data directory. Lando retries cleanup before it reuses the volume name.
 
-From the app directory, run `lando storage:list` to see which volumes remain and `lando info` to check which services are stopped. Don't treat `unknown` as `absent`. Review **Unused volumes** before pruning again. If a reset may have deleted a volume, run `lando start` instead of repeating the reset.
+The command may have stopped services or deleted other volumes before it failed. From the app directory, run `lando storage:list` to see which volumes remain and `lando info` to check which services are stopped. Don't treat `unknown` as `absent`.
+
+After fixing the problem, run `lando start` instead of repeating a reset. For a failed prune, review **Unused volumes** and rerun `lando storage:prune` if you still want to delete the remaining candidates. Prune won't list volumes it already deleted.
 </Guide>

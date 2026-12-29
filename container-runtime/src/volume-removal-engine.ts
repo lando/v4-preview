@@ -1,11 +1,16 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
-import type { EngineIdentity, VolumeIdentity } from "@lando/sdk/schema";
+import {
+  ProviderInternalError,
+  ProviderUnavailableError,
+  type StateStoreError,
+  VolumeOperationError,
+} from "@lando/sdk/errors";
+import type { VolumeIdentity } from "@lando/sdk/schema";
 import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Context, Effect, Option } from "effect";
+import { Context, Effect, Option, Result } from "effect";
 import { redactorFor } from "./redact.ts";
 import {
   confirmPublicationEngine,
@@ -15,18 +20,25 @@ import {
   withPublicationEngine,
 } from "./snapshot-engine.ts";
 import type { TeardownVolumeRuntime } from "./teardown-volumes.ts";
+import { type RemovalProof, volumeCleanupAdvice } from "./volume-settlement.ts";
+
+export { settleVolumeRecords } from "./volume-settlement.ts";
 
 type RemovalTarget = Pick<VolumeIdentity, "coordinationKey" | "nativeName"> &
   Partial<Pick<VolumeIdentity, "generation" | "ownerRoot">>;
-type RemovalProof = {
-  readonly key: string;
-  readonly transactionId: string;
-  readonly identity: EngineIdentity;
-};
+type ReceiptCheck = RemovalProof & { result?: Result.Result<boolean, StateStoreError> };
+const cleanupPending = "volume-cleanup-pending";
+
+export const isVolumeCleanupPending = (error: ProviderError) =>
+  error instanceof VolumeOperationError &&
+  typeof error.details === "object" &&
+  error.details !== null &&
+  "reason" in error.details &&
+  error.details.reason === cleanupPending;
 
 // A receipt may cross the provider port, but its proof belongs to just one locked
 // observation. Never borrow a previous locate's client to confirm a subsequent delete.
-export const VolumeRemovalProof = Context.Reference<RemovalProof | undefined>(
+export const VolumeRemovalProof = Context.Reference<ReceiptCheck | undefined>(
   "@lando/container-runtime/VolumeRemovalProof",
   { defaultValue: () => undefined },
 );
@@ -66,9 +78,13 @@ export const volumeRemovalEngine = Effect.fnUntraced(function* (providerId: stri
       (volume.generation && record.generation && record.generation !== volume.generation))
   )
     return yield* refusal();
-  if (record?.engine)
-    yield* requireExclusiveVolumeLock(key, "volume-publication.retire").pipe(mapFailures(refusal));
-  let proof: RemovalProof | undefined;
+  if (record?.engine) {
+    const hold = yield* requireExclusiveVolumeLock(key, "volume-publication.retire").pipe(
+      mapFailures(refusal),
+    );
+    if (hold.nativeName !== nativeName) return yield* refusal();
+  }
+  let proof: ReceiptCheck | undefined;
   const observe = Effect.fnUntraced(function* <A, R>(action: Effect.Effect<A, ProviderError, R>) {
     if (!record?.engine) return yield* action;
     proof = undefined;
@@ -80,20 +96,38 @@ export const volumeRemovalEngine = Effect.fnUntraced(function* (providerId: stri
           : error,
       ),
     );
-    proof = { key, transactionId: record.transactionId, identity: record.engine };
+    proof = { key, providerId, transactionId: record.transactionId, identity: record.engine };
     return result;
   });
-  const settle = Effect.fnUntraced(function* (receipts: Effect.Effect<void>) {
+  const settle = Effect.fnUntraced(function* (
+    outcome: "removed" | "absent",
+    receipts: Effect.Effect<void>,
+    removed?: readonly string[],
+  ) {
     if (!record?.engine) return yield* receipts;
     if (!proof) return yield* refusal();
     const verified = proof;
     proof = undefined;
     yield* receipts.pipe(Effect.provideService(VolumeRemovalProof, verified));
-    // The SDK receipt port is best effort. A refused retirement must not authorize
-    // reuse of this name or disposal of the provider's last ownership record.
-    if (yield* read) return yield* refusal();
+    const pending = (cause?: StateStoreError) =>
+      new VolumeOperationError({
+        providerId,
+        operation: "removeVolume",
+        store: nativeName,
+        message: `Volume ${nativeName} was ${outcome === "removed" ? "removed" : "already absent"}, but Lando could not finish cleaning up its local recovery records.`,
+        details: { reason: cleanupPending, outcome, ...(removed && { removed: [...removed] }) },
+        remediation: `${volumeCleanupAdvice(cause)} Keep the recovery records. Lando retries cleanup before reusing this volume.`,
+        cause,
+      });
+    if (verified.result) {
+      if (Result.isFailure(verified.result)) return yield* pending(verified.result.failure);
+      if (!verified.result.success) return yield* pending();
+    }
+    // A best-effort port need not report a result. Only a cleared journal releases ownership.
+    if (yield* readVolumePublication(state.value, key).pipe(mapFailures(pending))) return yield* pending();
   });
-  return { observe, settle, refusal: record?.engine ? refusal : undefined };
+  const bound = record?.engine ? record : undefined;
+  return { observe, settle, refusal: bound ? refusal : undefined, bound };
 });
 
 type TeardownCall<A> = (runtime: TeardownVolumeRuntime) => Effect.Effect<A, ProviderError>;
@@ -104,7 +138,7 @@ export const teardownRemovalEngine = Effect.fnUntraced(function* (
   volume: RemovalTarget,
 ) {
   const { providerId } = runtime.ctx;
-  const { observe, settle, refusal } = yield* volumeRemovalEngine(providerId, volume);
+  const { observe, settle, refusal, bound } = yield* volumeRemovalEngine(providerId, volume);
   if (!refusal) return { runtime, settle, refusal, run: <A>(call: TeardownCall<A>) => call(runtime) };
   const { api } = runtime;
   if (!api?.request || Option.isNone(yield* Effect.serviceOption(VolumeReceipts))) return yield* refusal();
@@ -125,5 +159,5 @@ export const teardownRemovalEngine = Effect.fnUntraced(function* (
   const run = <A>(call: TeardownCall<A>) =>
     Effect.suspend(() => call({ ...runtime, request })).pipe(onEngine, observe);
   const inspect: TeardownVolumeRuntime["request"] = (input) => run((live) => live.request(input));
-  return { runtime: { ...runtime, request: inspect }, run, settle, refusal };
+  return { runtime: { ...runtime, request: inspect }, run, settle, refusal, bound };
 });

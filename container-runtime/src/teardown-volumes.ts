@@ -21,7 +21,7 @@ import type { VolumeSelectorClass } from "./podman/volume-prune.ts";
 import { redactDetails, redactorFor } from "./redact.ts";
 import { hasSharedCacheOwnership, sharedCacheCreator } from "./volume-ownership.ts";
 import { removeExactVolume, teardownRemovalError, teardownVolumeFailure } from "./volume-removal.ts";
-import { teardownRemovalEngine } from "./volume-removal-engine.ts";
+import { isVolumeCleanupPending, teardownRemovalEngine } from "./volume-removal-engine.ts";
 
 export interface TeardownVolumeRuntime {
   readonly api?: Pick<DataPlaneApiClient, "request" | "info">;
@@ -178,11 +178,12 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   snapshot: ReadonlyArray<VolumeDeletionCandidate>,
 ) {
   const volumesRemoved = { ...noVolumesRemoved };
+  const removed: string[] = [];
   const retired = new Set<string>();
   const skipped: SkippedVolume[] = [];
   if (snapshot.length === 0) return { volumesRemoved, retired, skipped };
   const state = yield* Effect.serviceOption(StateStore);
-  const receipts = yield* Effect.serviceOption(VolumeReceipts);
+  const receipts = Option.getOrUndefined(yield* Effect.serviceOption(VolumeReceipts));
   const work = (candidates: ReadonlyArray<VolumeDeletionCandidate>) => {
     if (Option.isNone(state))
       return Effect.fail(
@@ -207,10 +208,11 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
           switch (outcome) {
             case "removed":
             case "absent":
-              yield* engine.settle(
-                Option.isSome(receipts) ? receipts.value.settleGone(identity) : Effect.void,
-              );
-              if (outcome === "removed") volumesRemoved[candidate.volumeClass] += 1;
+              if (outcome === "removed") {
+                volumesRemoved[candidate.volumeClass] += 1;
+                removed.push(nativeName);
+              }
+              yield* engine.settle(outcome, receipts?.settleGone(identity) ?? Effect.void, removed);
               retired.add(candidate.name);
               break;
             case "changed":
@@ -245,20 +247,19 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   for (const candidate of snapshot
     .filter((volume) => volume.shared)
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    const skip = (error: ProviderError | StateStoreError) => {
+      const busy = error._tag === "StateStoreError" && error.lockFailure === "timeout";
+      if (error._tag === "VolumeOperationError" && isNewerVersionStoreError(error.cause)) {
+        // Human destroy summaries print only the reason and supply the final period.
+        const kept = skippedVolume(candidate, error.remediation.replace(/\.$/u, ""));
+        skipped.push({ ...kept, errorTag: error._tag, remediation: error.remediation });
+      } else
+        skipped.push(skippedVolume(candidate, busy ? "in use" : "shared cache could not be safely removed"));
+      return Effect.void;
+    };
     yield* work([candidate]).pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          if (error._tag === "VolumeOperationError" && isNewerVersionStoreError(error.cause)) {
-            // Human destroy summaries print only the reason and supply the final period.
-            const kept = skippedVolume(candidate, error.remediation.replace(/\.$/u, ""));
-            skipped.push({ ...kept, errorTag: error._tag, remediation: error.remediation });
-            return;
-          }
-          const busy = error._tag === "StateStoreError" && error.lockFailure === "timeout";
-          const reason = busy ? "in use" : "shared cache could not be safely removed";
-          skipped.push(skippedVolume(candidate, reason));
-        }),
-      ),
+      Effect.catchTag("StateStoreError", skip),
+      Effect.catchIf((error) => !isVolumeCleanupPending(error), skip),
     );
   }
   return { volumesRemoved, retired, skipped };

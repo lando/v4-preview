@@ -55,6 +55,7 @@ export const removeExactVolumes = Effect.fnUntraced(function* <
         remediation: "Retry with the normal Lando runtime bootstrap.",
       }),
     );
+  const removed: string[] = [];
   yield* withPhysicalVolumeLocks(
     state.value,
     volumes.map(({ identity }) => ({
@@ -69,9 +70,10 @@ export const removeExactVolumes = Effect.fnUntraced(function* <
         const { identity, ref } = volume;
         const engine = yield* volumeRemovalEngine(provider.id, identity);
         const outcome = yield* provider.removeVolume(ref, identity.generation).pipe(engine.observe);
-        if (outcome.outcome === "removed" || outcome.outcome === "absent")
-          yield* settleGoneVolume(identity).pipe(engine.settle);
         yield* each(volume, outcome);
+        if (outcome.outcome === "removed") removed.push(identity.nativeName);
+        if (outcome.outcome === "removed" || outcome.outcome === "absent")
+          yield* engine.settle(outcome.outcome, settleGoneVolume(identity), removed);
       }),
       { discard: true },
     ),
@@ -139,8 +141,11 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
       );
     return binding;
   });
-  const observeHeld = Effect.fnUntraced(function* (binding: (typeof active)[number]) {
-    const engine = yield* volumeRemovalEngine(provider.id, binding.locator);
+  const observeHeld = Effect.fnUntraced(function* (
+    binding: (typeof active)[number],
+    guard?: Effect.Success<ReturnType<typeof volumeRemovalEngine>>,
+  ) {
+    const engine = guard ?? (yield* volumeRemovalEngine(provider.id, binding.locator));
     const locator = yield* provider.locateVolume(binding.ref).pipe(engine.observe);
     if (!sameVolumeLocation(binding.locator, locator))
       return yield* removalFailure(
@@ -171,6 +176,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
     if ("absent" in observed) {
       const identity = binding.locator.identity;
       yield* observed.absent.settle(
+        "absent",
         identity?.generation === volume.generation ? settleGoneVolume(identity) : Effect.void,
       );
       bindings = rebindVolume(bindings, binding, volume.ref, observed.absent.locator);
@@ -188,7 +194,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         ref,
         "is no longer absent as it was proven; nothing was deleted.",
       );
-    yield* engine.settle(settleAbsentVolume({ ...observed, ownerRoot }));
+    yield* engine.settle("absent", settleAbsentVolume({ ...observed, ownerRoot }));
     bindings = rebindVolume(bindings, binding, ref, observed);
   }
   for (const volume of proven) {
@@ -198,7 +204,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
     yield* input.beforeRemove(volume.ref);
     const observed = yield* proveGeneration(volume.binding, volume.generation);
     if ("absent" in observed) {
-      yield* settleGoneVolume(volume.identity).pipe(observed.absent.settle);
+      yield* observed.absent.settle("absent", settleGoneVolume(volume.identity));
       bindings = rebindVolume(bindings, volume.binding, volume.ref, observed.absent.locator);
       continue;
     }
@@ -231,7 +237,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
       }),
     );
     if (outcome === "absent") {
-      yield* settleGoneVolume(observed.identity).pipe(engine.settle);
+      yield* engine.settle(outcome, settleGoneVolume(observed.identity));
       bindings = rebindVolume(bindings, volume.binding, volume.ref, {
         coordinationKey: volume.binding.locator.coordinationKey,
         nativeName: volume.binding.locator.nativeName,
@@ -239,7 +245,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
       });
       continue;
     }
-    const { locator: after } = yield* observeHeld(volume.binding);
+    const { locator: after } = yield* observeHeld(volume.binding, engine);
     if (after.presence !== "absent")
       return yield* removalFailure(
         provider.id,
@@ -247,7 +253,7 @@ export const withHeldVolumesRemoved = Effect.fn("Lifecycle.withHeldVolumesRemove
         "is still present after its delete returned.",
         "Inspect the volume; another process may have recreated it.",
       );
-    yield* settleGoneVolume(observed.identity).pipe(engine.settle);
+    yield* engine.settle(outcome, settleGoneVolume(observed.identity));
     bindings = rebindVolume(bindings, volume.binding, volume.ref, after);
   }
   for (const { locator } of bindings)

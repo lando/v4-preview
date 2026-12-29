@@ -105,7 +105,7 @@ export const cleanupScratchOwnedState = Effect.fn("ScratchApp.cleanupOwnedState"
             ? read.pipe(engine.observe)
             : read.pipe(Effect.catch(() => Effect.succeed(undefined)));
           if (fresh?.presence !== "absent" || !sameVolumeLocation(locator, fresh)) return;
-          yield* engine.settle(settleAbsentVolume(volume));
+          yield* engine.settle("absent", settleAbsentVolume(volume));
         }),
       );
     }

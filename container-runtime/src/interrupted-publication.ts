@@ -1,4 +1,4 @@
-import { type AppPlanBase, PortablePath, type VolumeRef } from "@lando/sdk/schema";
+import { type AppPlanBase, PortablePath, type VolumeRef, planAppIdentity } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { ProviderError, RuntimeProviderShape, StateStoreShape } from "@lando/sdk/services";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
@@ -20,6 +20,8 @@ import {
   parseVolumeArchiveReconcileVerdict,
   volumeArchiveReconcileCommand,
 } from "./volume-archive.ts";
+import { GLOBAL_CACHE_OWNER, isGlobalCacheStore } from "./volume-ownership.ts";
+import { settleVolumeRecords } from "./volume-settlement.ts";
 
 export {
   type InterruptedPublicationRefusal,
@@ -103,7 +105,7 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
     if (step === "helper-unavailable" || step === "helper-failed") return refuse({ reason: step, cause });
     return refuse({ reason: "observation-failed", step, cause });
   };
-  // A record that cannot be cleared costs one more helper run later; the volume itself is settled.
+  // A reconciled volume or a replacement generation has no pending deletion to settle.
   const clear = (operation: "reconcile" | "retire") =>
     volumePublication(stateStore, coordinationKey).pipe(
       Effect.flatMap((publication) => publication[operation](held.success, engine && { engine })),
@@ -115,7 +117,28 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   const locator = observed.success;
   if (locator.coordinationKey !== coordinationKey) return refuse({ reason: "volume-moved" });
   if (locator.presence === "absent") {
-    yield* clear("retire");
+    if (record?.engine) {
+      const store = plan.stores.find(
+        ({ name, scope }) => name === ref.store && (ref.scope === undefined || scope === ref.scope),
+      );
+      if (!store) return refuse({ reason: "volume-moved" });
+      const ownerRoot = isGlobalCacheStore(store) ? GLOBAL_CACHE_OWNER : planAppIdentity(plan).appRoot;
+      const settled = yield* Effect.result(
+        settleVolumeRecords(
+          stateStore,
+          { ...locator, ownerRoot },
+          {
+            key: coordinationKey,
+            providerId: provider.id,
+            transactionId: record.transactionId,
+            identity: record.engine,
+          },
+        ),
+      );
+      if (Result.isFailure(settled))
+        return refuse({ reason: "volume-cleanup-pending", cause: settled.failure });
+      if (!settled.success) return refuse({ reason: "volume-cleanup-pending" });
+    } else yield* clear("retire");
     return { kind: "retired", because: "volume-absent" };
   }
   if (locator.presence !== "present") return refuse({ reason: "observation-failed", step: "volume" });

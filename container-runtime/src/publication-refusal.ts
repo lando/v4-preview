@@ -4,6 +4,7 @@ import type { ProviderError } from "@lando/sdk/services";
 import { volumeHoldersAdvice } from "./ephemeral-data-helpers.ts";
 import type { QuietVolumeHolder } from "./quiet-volume.ts";
 import { publicationOutageAdvice, snapshotRecoveryAdvice } from "./snapshot-engine.ts";
+import { volumeCleanupAdvice } from "./volume-settlement.ts";
 
 /** Why an interrupted publication could not be finished. The record stays in every case. */
 export type InterruptedPublicationRefusal = { readonly kind: "refused" } & (
@@ -21,6 +22,7 @@ export type InterruptedPublicationRefusal = { readonly kind: "refused" } & (
       readonly cause?: unknown;
     }
   | { readonly reason: "volume-moved" }
+  | { readonly reason: "volume-cleanup-pending"; readonly cause?: unknown }
   | { readonly reason: "engine-unverified"; readonly cause?: ProviderError }
   | { readonly reason: "engine-unavailable"; readonly cause: unknown }
   | { readonly reason: "lock-not-held" }
@@ -40,6 +42,14 @@ export const interruptedPublicationRefusalText = (
     return advice === undefined || continueWith === undefined ? advice : `${advice} Then ${next}.`;
   };
   switch (refusal.reason) {
+    case "volume-cleanup-pending": {
+      const beforeStart = volumeCleanupAdvice(refusal.cause);
+      return {
+        reason: "the volume is absent, but Lando could not clean up its local recovery records",
+        beforeStart,
+        remediation: `${beforeStart} Then ${continueWith ?? "run `lando start` to finish cleanup"}.`,
+      };
+    }
     case "engine-unavailable":
     case "engine-unverified": {
       const unavailable = refusal.reason === "engine-unavailable";
