@@ -2,13 +2,10 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveManagedRuntimeTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { isPathWithin, normalizeHostPlatform } from "@lando/paths";
+import { UninstallRelocatedStorageError } from "@lando/sdk/errors";
 import type { HostChangeReceipt } from "@lando/sdk/schema";
 import { Effect, Option, Result } from "effect";
-import {
-  UninstallRelocatedStorageError,
-  inspectUninstallStorage,
-  relocatedStorageRefusalDetail,
-} from "../install/relocated-storage-refusal";
+import { inspectUninstallStorage, relocatedStorageRefusalDetail } from "../install/relocated-storage-refusal";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance";
 import { classifyManagedProviderMachine } from "../runtime/managed-provider-machine";
 import { inspectGitGlobalIgnore } from "../services/git-global-ignore.ts";

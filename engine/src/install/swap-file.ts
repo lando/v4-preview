@@ -19,7 +19,7 @@ import {
 } from "./owned-executable";
 import { backupBuildPath, pruneInstallWorkspace, stagedBuildPath } from "./previous-builds";
 import { type InstallBuild, type InstallRecord, restoreInstallRecord, writeInstallRecord } from "./record";
-import { moveWindowsFile, replaceWindowsFile } from "./windows-file";
+import { isWindowsFileInUse, moveWindowsFile, replaceWindowsFile } from "./windows-file";
 
 const stageExecutable = async (stage: string, bytes: Uint8Array, live?: string) => {
   const access = live === undefined ? undefined : await readFileAccess(live);
@@ -39,7 +39,7 @@ const hardlinkUnsupported = (cause: unknown) =>
 
 const publishExecutable = async (stage: string, live: string) => {
   if (process.platform === "win32") {
-    moveWindowsFile(stage, live);
+    await moveWindowsFile(stage, live);
     return;
   }
   try {
@@ -62,11 +62,11 @@ const swapExecutableFile = async (
   previous: InstallBuild,
   beforeSwap: () => void,
 ) => {
-  beforeSwap();
   if (process.platform === "win32") {
-    replaceWindowsFile(live, stage, backup);
+    await replaceWindowsFile(live, stage, backup, beforeSwap);
     return;
   }
+  beforeSwap();
   try {
     await link(live, backup);
   } catch (cause) {
@@ -94,7 +94,7 @@ const swapExecutableFile = async (
 const restoreExecutableFile = async (
   { live, stage, backup }: SwapPaths,
   build: InstallBuild,
-  failedBuild: InstallBuild,
+  failed: OwnedExecutable,
 ) => {
   const stat = lstatSync(backup);
   if (
@@ -105,9 +105,14 @@ const restoreExecutableFile = async (
     throw new Error(`The previous build at ${backup} is not intact.`);
   }
   if (process.platform === "win32") {
-    const failedStage = stagedBuildPath(dirname(stage), failedBuild.sha256);
+    const failedStage = stagedBuildPath(dirname(stage), failed.build.sha256);
     await stageExecutable(stage, await Bun.file(backup).bytes(), backup);
-    replaceWindowsFile(live, stage, failedStage);
+    await replaceWindowsFile(live, stage, failedStage, () => {
+      const current = lstatSync(live, { throwIfNoEntry: false });
+      if (current === undefined || !sameExecutableFile(current, failed.stat)) {
+        throw new Error(`${live} changed during rollback.`);
+      }
+    });
     try {
       await unlink(failedStage);
     } catch (cause) {
@@ -124,7 +129,9 @@ export const replacementError = (path: string, message: string, cause?: unknown)
   new UpdatePermissionError({
     path,
     message,
-    remediation: `Check ownership and write permissions for ${dirname(path)}, then retry. Lando does not elevate privileges to replace the executable.`,
+    remediation: isWindowsFileInUse(cause)
+      ? "Wait for a virus scan to finish, or close the program using the file, then retry."
+      : `Check ownership and write permissions for ${dirname(path)}, then retry. Lando does not elevate privileges to replace the executable.`,
     cause,
   });
 
@@ -214,7 +221,7 @@ export const commitExecutable = Effect.fn("Install.commitExecutable")(function* 
                 if (Result.isFailure(current)) throw current.failure;
                 if (current.success?.build.sha256 !== candidate.sha256) return;
                 if (backup !== undefined && live !== undefined) {
-                  await restoreExecutableFile({ live: path, stage, backup }, live.build, candidate);
+                  await restoreExecutableFile({ live: path, stage, backup }, live.build, current.success);
                 } else {
                   await unlink(path);
                 }

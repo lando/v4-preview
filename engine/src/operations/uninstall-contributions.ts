@@ -1,4 +1,4 @@
-import { causeMessage } from "@lando/sdk/errors";
+import { UninstallContributionConflictError, causeMessage } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import type {
   HostChangeReceipt,
@@ -8,7 +8,7 @@ import type {
   UninstallStepResult,
 } from "@lando/sdk/schema";
 import type { HostChangeStepRunner, PrivilegeService } from "@lando/sdk/services";
-import { Effect, type Exit, Schema } from "effect";
+import { Effect, type Exit } from "effect";
 
 import type { HostChangeReceiptStore } from "../host-changes/receipts.ts";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance";
@@ -38,17 +38,6 @@ const BUILT_IN_UNINSTALL_STEP_IDS = [
 ] as const;
 
 const builtInIdSet: ReadonlySet<string> = new Set(BUILT_IN_UNINSTALL_STEP_IDS);
-
-export class UninstallContributionConflictError extends Schema.TaggedError<UninstallContributionConflictError>()(
-  "UninstallContributionConflictError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    maintainerId: Schema.String,
-    stepId: Schema.String,
-    reason: Schema.Literals(["duplicate", "reserved"]),
-  },
-) {}
 
 export interface ContributionBinding {
   readonly maintainerId: string;
