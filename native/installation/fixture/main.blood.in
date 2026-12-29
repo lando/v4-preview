@@ -1,0 +1,80 @@
+namespace probe
+
+// Test-only host. The Python harness owns the disposable roots, creates the
+// exact settings documents and passes only approved display paths and tags.
+priv fn root(path: str, id: u64) -> installation.PublicRoot {
+    installation.PublicRoot { path: path.clone(), identity: id }
+}
+
+priv fn observe(args: Vec<str>) -> Option<installation.Observation> {
+    if args.len() != 7 { return .None }
+    for i in 3..7 {
+        if args[i].len() > 1024 || ui.redactor([]).text(args[i]) != args[i] { return .None }
+        for part in args[i].split("/") {
+            if ui.secret_field(part) { return .None }
+        }
+    }
+    let roots = installation.ApprovedRoots {
+        snapshot: 9, data: root(args[3], 1), conf: root(args[4], 2),
+        cache: root(args[5], 3), plugins: root(args[6], 4),
+    }
+    let file: installation.FileState = match args[1] {
+        "absent" => .Absent,
+        "empty" => .EmptyMapping,
+        "policy" => .Validated(installation.PublicSettings { telemetry: .Some(true), outside: .Some(true) }),
+        "mixed" => .Validated(installation.PublicSettings { outside: .Some(true), https: .Some(8443) }),
+        "ports" => .Validated(installation.PublicSettings { http: .Some(8080), https: .Some(8443) }),
+        "unknown" => .Unknown,
+        "other" => .Unsupported,
+        _ => return .None,
+    }
+    let overrides: installation.Overrides = match args[2] {
+        "none" => .CompleteOptOut(.None),
+        "http" => .CompleteOptOut(.Http(8081)),
+        "https" => .CompleteOptOut(.Https(8444)),
+        "http-clash" => .CompleteOptOut(.Http(443)),
+        "https-clash" => .CompleteOptOut(.Https(80)),
+        "unknown" => .Unknown,
+        _ => .Unsupported,
+    }
+    .Some(installation.Observation {
+        roots: .Some(move roots), override_snapshot: 9, overrides: move overrides,
+        file: .Some(installation.SettingsEvidence { snapshot: 9, conf_identity: 2, state: move file }),
+    })
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let .Some(observation) = observe(args) else { return 2 }
+    let request: installation.Request = match args[0] {
+        "config" => .Config,
+        "raw" => .EmptyRaw,
+        "validate" => .Validate,
+        "userDataRoot" => .Get(.Data),
+        "userConfRoot" => .Get(.Conf),
+        "userCacheRoot" => .Get(.Cache),
+        "systemPluginRoot" => .Get(.Plugins),
+        _ => return 2,
+    }
+    let status = 0u8
+    let doc = match installation.project(observation, request) {
+        .Unknown => return 3,
+        .Unsupported => return 2,
+        .Result(data) => {
+            let .Ok(envelope) = try ui.redactor([]).success("meta:config", data) else { return 2 }
+            envelope.clone()
+        },
+        .ConfigError(error) => {
+            status = 1
+            ui.Envelope {
+                command: "meta:config",
+                outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
+                    tag: "ConfigError", message: error.message.clone(), remediation: error.remediation.clone(),
+                    issues: .Some([error.issue.clone()]), path: .Some(error.path.clone()),
+                } }),
+            }
+        },
+    }
+    let text = ui.json_envelope(doc)
+    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { status } else { 4 }
+}

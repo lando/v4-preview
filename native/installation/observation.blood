@@ -1,0 +1,173 @@
+namespace installation
+
+// Labels for one trusted host capture, never proof of ownership by themselves.
+// No Json/Show decoding, path discovery or environment access in this package.
+pub struct PublicRoot {
+    pub identity: u64,
+    pub path: str,
+}
+
+pub struct ApprovedRoots {
+    pub snapshot: u64,
+    pub data: PublicRoot,
+    pub conf: PublicRoot,
+    pub cache: PublicRoot,
+    pub plugins: PublicRoot,
+}
+
+// The ENTIRE file must have this shape. Dropping unknown fields or empty
+// nested mappings to construct it would invalidate the evidence.
+@derive(Copy)
+pub struct PublicSettings {
+    pub telemetry: Option<bool> = .None,
+    pub outside: Option<bool> = .None,
+    pub http: Option<u64> = .None,
+    pub https: Option<u64> = .None,
+}
+
+@derive(Copy)
+pub enum FileState { Unknown, Absent, EmptyMapping, Validated(PublicSettings), Unsupported }
+
+@derive(Copy)
+pub struct SettingsEvidence {
+    pub snapshot: u64,
+    pub conf_identity: u64,
+    pub state: FileState,
+}
+
+@derive(Copy)
+pub enum PortOverride { None, Http(u64), Https(u64) }
+
+// CompleteOptOut means exactly the four approved root overrides, an explicit
+// telemetry opt-out and at most one canonical router environment override.
+@derive(Copy)
+pub enum Overrides { Unknown, Unsupported, CompleteOptOut(PortOverride) }
+
+pub struct Observation {
+    pub roots: Option<ApprovedRoots> = .None,
+    pub file: Option<SettingsEvidence> = .None,
+    pub override_snapshot: u64 = 0,
+    pub overrides: Overrides = .Unknown,
+}
+
+@derive(Copy, Eq)
+pub enum Source { Default, File, Environment }
+@derive(Copy, Eq)
+pub enum FileKind { Absent, EmptyMapping, Validated }
+
+@derive(Copy)
+pub struct Port {
+    pub value: u64,
+    pub source: Source,
+}
+
+pub struct Effective {
+    pub roots: ApprovedRoots,
+    pub file: FileKind,
+    pub http: Port,
+    pub https: Port,
+    pub outside: bool,
+    pub outside_source: Source,
+    pub telemetry: bool,
+    pub telemetry_source: Source,
+}
+
+@derive(Copy, Eq)
+pub enum Listener { Http, Https }
+pub enum Resolution { Unknown, Unsupported, Ready(Effective), Collision(Effective, Listener) }
+
+// Host disclosure approval is a prerequisite. These additional lexical
+// checks reject ambiguous paths and controls without consulting the host.
+priv fn bounded(path: str) -> bool {
+    if path.len() < 2 || path.len() > 1024 || !path.starts_with("/") { return false }
+    for i in 1..path.len() {
+        let c = path.byte(i)
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+        if c != 32 && c != 45 && c != 46 && c != 47 && c != 95 { return false }
+    }
+    let relative = path[1..].clone()
+    for part in relative.split("/") {
+        if part.is_empty() || part.len() > 96 || part == "." || part == ".." || part != part.trim() { return false }
+        // Apply the authored view's name checks before any rendering,
+        // including the config.yml path on failed validation.
+        let name = std.text.ascii_lower_str(part).replace(" ", "-")
+        for word in name.replace("-", ".").replace("_", ".").split(".") {
+            if word == "pwd" || word == "pin" || word == "otp" { return false }
+        }
+        for marker in ["secret", "pass", "token", "auth", "credential", "cookie", "private",
+                       "key", "header", "env", "include", "script", "ssh", "bearer",
+                       "ghp_", "github_pat", "akia", "sk-", "eyj"] {
+            if name.contains(marker) { return false }
+        }
+    }
+    true
+}
+
+priv fn distinct(roots: ApprovedRoots) -> bool {
+    if !bounded(roots.data.path) || !bounded(roots.conf.path) || !bounded(roots.cache.path) ||
+        !bounded(roots.plugins.path) { return false }
+    let ids = Set.new<u64>()
+    let paths: Vec<str> = []
+    for root in [roots.data.clone(), roots.conf.clone(), roots.cache.clone(), roots.plugins.clone()] {
+        if root.identity == 0 || !ids.insert(root.identity) { return false }
+        for prior in paths {
+            if root.path == prior || root.path.starts_with("$prior/") || prior.starts_with("${root.path}/") { return false }
+        }
+        paths.push(root.path.clone())
+    }
+    true
+}
+
+priv fn configured(value: Option<u64>, fallback: u64) -> Port {
+    if value is .Some(number) { return Port { value: number, source: .File } }
+    Port { value: fallback, source: .Default }
+}
+
+priv fn valid_port(value: u64) -> bool { value > 0 && value <= 65535 }
+
+pub fn resolve(input: Observation) -> Resolution {
+    let .Some(roots) = input.roots else { return .Unknown }
+    let .Some(file) = input.file else { return .Unknown }
+    if roots.snapshot == 0 || file.snapshot != roots.snapshot || input.override_snapshot != roots.snapshot ||
+        file.conf_identity != roots.conf.identity { return .Unknown }
+    if !distinct(roots) { return .Unsupported }
+    if input.overrides is .Unknown { return .Unknown }
+    let .CompleteOptOut(port) = input.overrides else { return .Unsupported }
+    let settings = PublicSettings {}
+    let kind = match file.state {
+        .Unknown => return .Unknown,
+        .Unsupported => return .Unsupported,
+        .Absent => FileKind.Absent,
+        .EmptyMapping => FileKind.EmptyMapping,
+        .Validated(data) => {
+            if data.telemetry.is_none() && data.outside.is_none() && data.http.is_none() && data.https.is_none() {
+                return .Unsupported
+            }
+            settings = data
+            FileKind.Validated
+        },
+    }
+    let http = configured(settings.http, 80)
+    let https = configured(settings.https, 443)
+    // Even an overridden file must be independently valid.
+    if !valid_port(http.value) || !valid_port(https.value) || http.value == 443 ||
+        https.value == 80 || http.value == https.value { return .Unsupported }
+    match port {
+        .Http(value) => http = Port { value, source: .Environment },
+        .Https(value) => https = Port { value, source: .Environment },
+        .None => {},
+    }
+    if !valid_port(http.value) || !valid_port(https.value) { return .Unsupported }
+    let effective = Effective {
+        roots: roots.clone(), file: kind, http, https,
+        outside: settings.outside ?? false,
+        outside_source: if settings.outside.is_some() { .File } else { .Default },
+        telemetry: false, telemetry_source: .Environment,
+    }
+    // SDK routerPortPairIssues gives the fixed internal listeners priority
+    // over the generic equal-ports diagnostic.
+    if http.value == 443 { return .Collision(move effective, .Http) }
+    if https.value == 80 { return .Collision(move effective, .Https) }
+    if http.value == https.value { return .Unsupported }
+    .Ready(move effective)
+}

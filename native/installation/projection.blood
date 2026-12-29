@@ -1,0 +1,118 @@
+namespace installation
+
+@derive(Copy)
+pub enum RootKey { Data, Conf, Cache, Plugins }
+@derive(Copy)
+pub enum Request { Config, Get(RootKey), EmptyRaw, Validate }
+
+pub struct Conflict {
+    pub message: str,
+    pub remediation: str,
+    pub issue: std.json.Value,
+    pub path: str,
+}
+
+pub enum Projection { Unknown, Unsupported, Result(std.json.Value), ConfigError(Conflict) }
+
+priv fn write_root(mut out: std.json.Writer, roots: ApprovedRoots, key: RootKey, get: bool) {
+    let (label, path) = match key {
+        .Data => ("userDataRoot", roots.data.path.clone()),
+        .Conf => ("userConfRoot", roots.conf.path.clone()),
+        .Cache => ("userCacheRoot", roots.cache.path.clone()),
+        .Plugins => ("systemPluginRoot", roots.plugins.path.clone()),
+    }
+    if get {
+        out.field_str("key", label)
+        out.field_str("value", path)
+    } else { out.field_str(label, path) }
+}
+
+priv fn write_config(mut out: std.json.Writer, model: Effective) {
+    out.begin_object()
+    let keys: Vec<RootKey> = [.Data, .Conf, .Cache, .Plugins]
+    for key in keys { write_root(mut out, model.roots, key, false) }
+    out.key("telemetry")
+    out.begin_object()
+    out.field("enabled", model.telemetry)
+    out.end_object()
+    out.key("landofileLoad")
+    out.begin_object()
+    out.field("allowOutsideRoot", model.outside)
+    out.end_object()
+    if model.http.source != .Default || model.https.source != .Default {
+        out.key("router")
+        out.begin_object()
+        if model.http.source != .Default { out.field("httpPort", model.http.value) }
+        if model.https.source != .Default { out.field("httpsPort", model.https.value) }
+        out.field_str("defaultDomain", "lndo.site")
+        out.field("portHelper", true)
+        out.end_object()
+    }
+    out.end_object()
+}
+
+priv fn conflict(model: Effective, listener: Listener) -> Projection {
+    let https = listener == .Https
+    let name = if https { "LANDO_ROUTER_HTTPS_PORT" } else { "LANDO_ROUTER_HTTP_PORT" }
+    let port = if https { "80" } else { "443" }
+    let key = if https { "httpsPort" } else { "httpPort" }
+    let other = if https { "plain HTTP (router.httpPort)" } else { "HTTPS (router.httpsPort)" }
+    let suggestion = "Choose a port other than $port for router.$key. Unset $name or set it to a valid value."
+    let path: Vec<str> = ["router", key.clone()]
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field("path", path)
+    out.field_str("message", "router.$key cannot be $port: inside app networks the router always serves $other there.")
+    out.field_str("suggestion", suggestion)
+    out.key("source")
+    out.begin_object()
+    out.field_str("layer", "env")
+    out.field_str("variable", name)
+    out.field("path", path)
+    out.end_object()
+    out.end_object()
+    let .Ok(issue) = try std.json.Value.parse(out.finish()) else { return .Unsupported }
+    .ConfigError(Conflict {
+        message: "Invalid global configuration (environment override $name): 1 validation issue.",
+        remediation: "$suggestion Unset or fix the environment override for router.$key.",
+        issue: move issue, path: "${model.roots.conf.path}/config.yml",
+    })
+}
+
+// No overload accepts an already constructed Effective or a raw settings map.
+pub fn project(input: Observation, request: Request) -> Projection {
+    let model = match resolve(input) {
+        .Unknown => return .Unknown,
+        .Unsupported => return .Unsupported,
+        .Collision(data, listener) => {
+            if request is .Validate { return conflict(data, listener) }
+            return .Unsupported
+        },
+        .Ready(data) => data.clone(),
+    }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    match request {
+        .Config => {
+            out.field_str("format", "json")
+            out.key("config")
+            write_config(mut out, model)
+        },
+        .Get(key) => {
+            out.field_str("subcommand", "get")
+            write_root(mut out, model.roots, key, true)
+            out.field_str("format", "json")
+        },
+        .EmptyRaw => {
+            if model.file == .Validated { return .Unsupported }
+            out.field_str("format", "json")
+            out.key("raw")
+            out.begin_object()
+            out.end_object()
+        },
+        .Validate => return .Unsupported,
+    }
+    out.end_object()
+    let .Ok(value) = try std.json.Value.parse(out.finish()) else { return .Unsupported }
+    .Result(move value)
+}

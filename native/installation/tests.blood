@@ -1,0 +1,123 @@
+namespace installation
+
+priv fn capture() -> Observation {
+    Observation {
+        roots: .Some(ApprovedRoots {
+            snapshot: 12,
+            data: PublicRoot { identity: 1, path: "/volume/data" },
+            conf: PublicRoot { identity: 2, path: "/settings" },
+            cache: PublicRoot { identity: 3, path: "/storage/cache" },
+            plugins: PublicRoot { identity: 4, path: "/public plugins" },
+        }),
+        file: .Some(SettingsEvidence { snapshot: 12, conf_identity: 2, state: .Absent }),
+        override_snapshot: 12, overrides: .CompleteOptOut(.None),
+    }
+}
+
+test "evidence is independent and must describe the same capture" {
+    let input = capture()
+    assert project(input, .EmptyRaw) is .Result(_)
+    assert project(Observation { roots: .None, ..input.clone() }, .Config) is .Unknown
+    assert project(Observation { file: .None, ..input.clone() }, .EmptyRaw) is .Unknown
+    assert project(Observation { overrides: .Unknown, ..input.clone() }, .Get(.Conf)) is .Unknown
+    assert project(Observation { overrides: .Unsupported, ..input.clone() }, .Config) is .Unsupported
+    input.override_snapshot = 22
+    assert resolve(input) is .Unknown
+    input.override_snapshot = 12
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 1, state: .EmptyMapping })
+    assert project(input, .EmptyRaw) is .Unknown
+    input.file = .Some(SettingsEvidence { snapshot: 11, conf_identity: 2, state: .Absent })
+    assert project(input, .EmptyRaw) is .Unknown
+}
+
+test "roots cannot alias or smuggle an ambiguous display path" {
+    let input = capture()
+    let .Some(roots) = input.roots.clone() else { assert false; return }
+    let copy = roots.clone()
+    copy.cache.identity = copy.data.identity
+    assert !distinct(copy)
+    copy.cache.identity = 3
+    for path in ["", "/", "../path", "/a/../b", "/a//b", "/settings", "/settings/a", "/a\nb", "/a/ b", "/a/"] {
+        copy.cache.path = path.clone()
+        assert !distinct(copy)
+    }
+}
+
+test "only an attributed listener collision can produce a validate response" {
+    let input = capture()
+    assert project(input, .Validate) is .Unsupported
+    input.overrides = .CompleteOptOut(.Https(80))
+    assert project(input, .Validate) is .ConfigError(_)
+    assert project(input, .Config) is .Unsupported
+    input.overrides = .CompleteOptOut(.Http(443))
+    assert project(input, .Validate) is .ConfigError(_)
+    for value in [0u64, 65536u64, 9999999999u64] {
+        input.overrides = .CompleteOptOut(.Http(value))
+        assert resolve(input) is .Unsupported
+    }
+}
+
+test "file validity precedes override resolution and preserves provenance" {
+    let input = capture()
+    input.overrides = .CompleteOptOut(.Http(8081))
+    for value in [0u64, 443u64, 8443u64, 65536u64] {
+        input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2,
+            state: .Validated(PublicSettings { http: .Some(value), https: .Some(8443) }) })
+        assert resolve(input) is .Unsupported
+    }
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2,
+        state: .Validated(PublicSettings { telemetry: .Some(true), http: .Some(8080), https: .Some(8443) }) })
+    let .Ready(data) = resolve(input) else { assert false; return }
+    assert data.http.value == 8081 && data.http.source == .Environment
+    assert data.https.value == 8443 && data.https.source == .File
+    assert !data.telemetry && data.telemetry_source == .Environment
+    assert !data.outside && data.outside_source == .Default
+    assert project(input, .EmptyRaw) is .Unsupported
+    input.overrides = .CompleteOptOut(.Http(8443))
+    assert resolve(input) is .Unsupported
+}
+
+test "absence, a verified empty mapping and missing evidence are different" {
+    let input = capture()
+    let .Ready(absent) = resolve(input) else { assert false; return }
+    assert absent.file == .Absent && absent.http.source == .Default && absent.https.source == .Default
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2, state: .EmptyMapping })
+    let .Ready(empty) = resolve(input) else { assert false; return }
+    assert empty.file == .EmptyMapping
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2, state: .Validated(PublicSettings {}) })
+    assert project(input, .EmptyRaw) is .Unsupported
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2, state: .Unknown })
+    assert project(input, .EmptyRaw) is .Unknown
+}
+
+test "sensitive path components cannot reach reads or attributed errors" {
+    let input = capture()
+    let .Some(roots) = input.roots.clone() else { assert false; return }
+    let copy = roots.clone()
+    for path in ["/.ssh/site", "/storage/api key", "/user/pwd", "/private/example", "/Token", "/a/one OTP"] {
+        copy.conf.path = path.clone()
+        input.roots = .Some(copy.clone())
+        input.overrides = .CompleteOptOut(.None)
+        assert project(input, .Get(.Conf)) is .Unsupported
+        input.overrides = .CompleteOptOut(.Https(80))
+        assert project(input, .Validate) is .Unsupported
+    }
+}
+
+test "zero identifiers and unsupported file evidence do not establish absence" {
+    let input = capture()
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2, state: .Unsupported })
+    assert project(input, .EmptyRaw) is .Unsupported
+    let .Some(roots) = input.roots.clone() else { assert false; return }
+    let copy = roots.clone()
+    copy.data.identity = 0
+    input.file = .Some(SettingsEvidence { snapshot: 12, conf_identity: 2, state: .Absent })
+    input.roots = .Some(copy.clone())
+    assert project(input, .Config) is .Unsupported
+    copy.data.identity = 1
+    copy.snapshot = 0
+    input.roots = .Some(move copy)
+    input.file = .Some(SettingsEvidence { snapshot: 0, conf_identity: 2, state: .Absent })
+    input.override_snapshot = 0
+    assert project(input, .EmptyRaw) is .Unknown
+}
