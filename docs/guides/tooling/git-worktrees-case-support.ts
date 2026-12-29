@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { AppWorktreeInfo, AppWorktreeListResult } from "@lando/core/schema";
 import { Effect, Schema } from "effect";
@@ -50,10 +50,29 @@ const gitEnv = (context: Context) => ({
 });
 
 export const git = (context: Context, cwd: string, ...args: readonly string[]) => {
-  const run = Bun.spawnSync(["git", ...args], { cwd, env: { PATH: process.env.PATH, ...gitEnv(context) } });
+  const run = Bun.spawnSync(["git", ...args], {
+    cwd,
+    env: {
+      ...process.env,
+      HOME: context.testDir,
+      XDG_CONFIG_HOME: context.testDir,
+      ...(process.platform === "win32" ? { USERPROFILE: context.testDir } : {}),
+      ...gitEnv(context),
+    },
+  });
   expect(run.exitCode, run.stderr.toString()).toBe(0);
   return run.stdout.toString().trim();
 };
+
+const normalizeHostPath = (path: string): string =>
+  process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
+
+const expectSameDirectory = Effect.fnUntraced(function* (actual: string, expected: string) {
+  const [resolvedActual, resolvedExpected] = yield* Effect.promise(() =>
+    Promise.all([realpath(actual), realpath(expected)]),
+  );
+  expect(normalizeHostPath(resolvedActual)).toBe(normalizeHostPath(resolvedExpected));
+});
 
 export const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
 export const read = (path: string) => Effect.promise(() => Bun.file(path).text());
@@ -70,7 +89,12 @@ export const repository = Effect.fnUntraced(function* (
 ) {
   const root = join(context.testDir, name);
   yield* Effect.promise(() => mkdir(root, { recursive: true }));
-  yield* write(gitEnv(context).GIT_CONFIG_GLOBAL, "");
+  const excludes = join(context.testDir, "gitignore");
+  yield* write(excludes, "");
+  yield* write(
+    gitEnv(context).GIT_CONFIG_GLOBAL,
+    `[core]\n\texcludesFile = ${excludes.replaceAll("\\", "/")}\n`,
+  );
   git(context, root, "init", "--quiet", "--initial-branch=main");
   yield* write(join(root, ".lando.yml"), options.landofile ?? landofile);
   if (options.ignoreLocal !== false) yield* write(join(root, ".gitignore"), ".lando.local.yml\n");
@@ -115,7 +139,7 @@ export const list = (context: Context, cwd: string) =>
 
 export const linkedPaths = (context: Context, root: string) =>
   git(context, root, "worktree", "list", "--porcelain")
-    .split("\n")
+    .split(/\r?\n/u)
     .filter((line) => line.startsWith("worktree "))
     .map((line) => basename(line));
 
@@ -251,7 +275,7 @@ events:
     expect(existsSync(join(target, "hook-cwd"))).toBe(false);
     yield* succeed(context, target, ["app:trust"]);
     yield* create(context, shop, args);
-    expect((yield* read(join(target, "hook-cwd"))).trim()).toBe(target);
+    yield* expectSameDirectory((yield* read(join(target, "hook-cwd"))).trim(), target);
     expect(existsSync(join(shop, "hook-cwd"))).toBe(false);
 
     const destroy = ["worktree:destroy", target, "--yes"];
@@ -267,6 +291,6 @@ events:
     const nested = join(shop, "nested");
     yield* write(join(nested, ".lando.yml"), landofile);
     yield* succeed(context, nested, destroy);
-    expect((yield* read(join(target, "teardown-cwd"))).trim()).toBe(target);
+    yield* expectSameDirectory((yield* read(join(target, "teardown-cwd"))).trim(), target);
     expect((yield* list(context, shop)).get("shop-copied")?.status).toBe("stopped");
   });

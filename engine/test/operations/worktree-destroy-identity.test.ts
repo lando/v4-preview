@@ -32,7 +32,7 @@ test.each([
     const git = (cwd: string, ...args: readonly string[]) => {
       const result = Bun.spawnSync(["git", ...args], {
         cwd,
-        env: { PATH: process.env.PATH, HOME: parent, GIT_CONFIG_NOSYSTEM: "1" },
+        env: { ...process.env, HOME: parent, GIT_CONFIG_GLOBAL: "", GIT_CONFIG_NOSYSTEM: "1" },
       });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return result.stdout.toString().trim();

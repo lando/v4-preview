@@ -22,7 +22,14 @@ import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeHarness } from "./destroy-progress-topology-support.ts";
 
 const git = (cwd: string, ...args: string[]) => {
-  const result = Bun.spawnSync(["git", ...args], { cwd });
+  const result = Bun.spawnSync(["git", ...args], {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: "",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+  });
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 };
 

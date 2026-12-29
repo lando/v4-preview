@@ -18,7 +18,7 @@ const commitLandofile = (cwd: string) => {
   const git = (...args: string[]) => {
     const result = Bun.spawnSync(["git", ...args], {
       cwd,
-      env: { PATH: process.env.PATH, HOME: dirname(cwd), GIT_CONFIG_NOSYSTEM: "1" },
+      env: { ...process.env, HOME: dirname(cwd), GIT_CONFIG_GLOBAL: "", GIT_CONFIG_NOSYSTEM: "1" },
     });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
   };
