@@ -121,7 +121,7 @@ export const liveCheckpointRefs = Effect.fnUntraced(function* (
   cache?: Map<string, AppCheckpointInfo | null>,
 ) {
   const live: string[] = [];
-  for (const id of new Set(info.checkpointRefs)) {
+  for (const id of new Set(info.checkpointRefs ?? [])) {
     const key = `${info.owner.ownerKey}:${id}`;
     let entry = cache?.get(key);
     if (entry === undefined) {

@@ -1,5 +1,4 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import type { ArtifactBuildError } from "@lando/sdk/errors";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { ProviderId } from "@lando/sdk/schema";
 import {
@@ -38,11 +37,7 @@ export const cachedArtifact = (service: ServicePlan, complete: ArtifactBuildResu
   };
 };
 
-export const buildStepFor = (
-  provider: BuildKeyProvider,
-  service: ServicePlan,
-  plan: AppPlanBase,
-): Effect.Effect<ArtifactBuildStep, ArtifactBuildError> =>
+export const buildStepFor = (provider: BuildKeyProvider, service: ServicePlan, plan: AppPlanBase) =>
   artifactBuildIdentity(provider, service, buildAppFor(plan)).pipe(
     Effect.map((identity) => ({ phase: "artifact" as const, service, ...identity })),
   );

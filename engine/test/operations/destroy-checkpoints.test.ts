@@ -27,7 +27,13 @@ import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { byTag, makeHarness } from "./destroy-progress-topology-support.ts";
 
 const catalog = async (base: string, providerRegistry?: typeof RuntimeProviderRegistry.Service) => {
-  const paths = makeLandoPaths({ userDataRoot: join(base, "state") });
+  const paths = makeLandoPaths({
+    env: {},
+    userDataRoot: join(base, "state"),
+    userCacheRoot: join(base, "cache"),
+    userConfRoot: join(base, "conf"),
+    systemPluginRoot: join(base, "sys"),
+  });
   const access = await Effect.runPromise(
     PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
   );

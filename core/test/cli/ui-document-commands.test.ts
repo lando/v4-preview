@@ -1418,6 +1418,16 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:agent:skills:remove": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
   "app:agent:skills:update": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
   "app:check": "covered by check/start-result UI suite",
+  "app:checkpoint:create":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:list":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:prune":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:remove":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:restore":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
   "app:config:edit": "shared renderConfigWriteResult (covered by app:config:set)",
   "app:config:unset": "shared renderConfigWriteResult (covered by app:config:set)",
   "app:config:validate": "shared renderConfigWriteResult (covered by app:config:set)",
