@@ -13,11 +13,12 @@ export const INCLUDE_REMEDIATION =
  * Include messages interpolate authored sources, fragment keys, and namespaces,
  * and reach the plain terminal renderer unchanged. A repo-authored control byte
  * could otherwise rewrite or spoof terminal output, so strip them once here
- * rather than at every interpolation site.
+ * rather than at every interpolation site. Host Git reports several lines, so a
+ * line break becomes a space instead of running two sentences together.
  */
 const withoutControlBytes = (value: string): string =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control bytes is the point
-  value.replace(/[\u0000-\u001f\u007f]/gu, "");
+  value.replace(/\s*[\r\n]\s*/gu, " ").replace(/[\u0000-\u001f\u007f]/gu, "");
 
 export const includeError = (input: {
   readonly message: string;

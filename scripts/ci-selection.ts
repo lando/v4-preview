@@ -108,6 +108,7 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
     id === "native-lock" ||
     id === "windows-private-file-access" ||
     id === "staged-create-portable" ||
+    id === "git-portable" ||
     jobs.some(({ job }) => job.startsWith("build-")),
 );
 
@@ -192,6 +193,7 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/mcp/stdio-session.ts",
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
   "core/test/scripts/fixtures/installer.ts",
+  "git/test/support.ts",
   "managed-file/test/batch-crash-child.ts",
   "managed-file/test/batch-fixture.ts",
   "managed-file/test/staged-create-child.ts",
@@ -220,6 +222,8 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  // Null devices, empty environment values, and path spelling differ per system.
+  /^git\/src\/(?:git-(?:file-states|host|trust)|repository(?:-request)?)\.ts$/u.test(path) ||
   path === "state-store/src/path-resolution.ts" ||
   // Windows access lists: only the Windows runners exercise them.
   /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
