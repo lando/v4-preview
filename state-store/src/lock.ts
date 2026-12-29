@@ -56,7 +56,7 @@ const acquire = Effect.fnUntraced(function* (
           ? "a symbolic link or part of a symbolic link loop"
           : undefined;
     return new StateStoreError({
-      reason: defect === undefined ? "lock" : "path",
+      ...(defect === undefined ? { reason: "lock", lockFailure: "invalid" } : { reason: "path" }),
       operation,
       path,
       cause,

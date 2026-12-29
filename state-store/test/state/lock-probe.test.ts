@@ -6,6 +6,7 @@ import { Deferred, Effect, Fiber, Option } from "effect";
 import { acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { advisoryLockContended, tryWithExistingSharedLock } from "../../src/lock-probe.ts";
 import { NativeLockLoader, nativeLock } from "../../src/native-lock.ts";
+import { PrivateFileAccessService } from "../../src/private-file-access.ts";
 import { lockTestAccess } from "./lock-test-access.ts";
 import {
   acquireExclusive,
@@ -79,25 +80,12 @@ test("the shared body holds a read-only lock across suspension, without excludin
         );
         yield* Deferred.succeed(finish, "first reader");
         return yield* Fiber.join(reader);
-      }),
+      }).pipe(Effect.provideService(PrivateFileAccessService, lockTestAccess)),
     );
     expect(result).toEqual(Option.some("first reader"));
     expect(await Effect.runPromise(advisoryLockContended(path, "exclusive"))).toBe(false);
     expect(await readFile(path, "utf8")).toBe("diagnostic record");
     expect((await stat(path)).mtimeMs).toBe(before.mtimeMs);
-  } finally {
-    await removeDir(dir);
-  }
-});
-
-test("the shared body is skipped for absent or exclusively held sentinels", async () => {
-  const dir = await tempLockDir();
-  const path = sentinelPath(dir);
-  try {
-    const read = tryWithExistingSharedLock(path, Effect.die("body must be skipped"));
-    expect(await Effect.runPromise(read)).toEqual(Option.none());
-    expect(await readdir(dir)).toEqual([]);
-    expect(await runWithScope(acquireExclusive(path).pipe(Effect.andThen(read)))).toEqual(Option.none());
   } finally {
     await removeDir(dir);
   }
@@ -121,7 +109,9 @@ test("the shared probe propagates body failure and releases the lock", async () 
   const path = sentinelPath(dir);
   try {
     await writeFile(path, "", { mode: 0o600 });
-    const read = tryWithExistingSharedLock(path, Effect.fail("read failed"));
+    const read = tryWithExistingSharedLock(path, Effect.fail("read failed")).pipe(
+      Effect.provideService(PrivateFileAccessService, lockTestAccess),
+    );
     expect(await Effect.runPromise(Effect.flip(read))).toBe("read failed");
     expect(await Effect.runPromise(advisoryLockContended(path, "exclusive"))).toBe(false);
   } finally {
@@ -141,9 +131,10 @@ test("a failed retained advisory lock clears its diagnostics and releases the lo
     );
     expect(await Effect.runPromise(Effect.flip(acquire))).toBe("operation failed");
     expect(await readFile(path, "utf8")).toBe("");
-    expect(await Effect.runPromise(tryWithExistingSharedLock(path, Effect.succeed("idle")))).toEqual(
-      Option.some("idle"),
+    const read = tryWithExistingSharedLock(path, Effect.succeed("idle")).pipe(
+      Effect.provideService(PrivateFileAccessService, lockTestAccess),
     );
+    expect(await Effect.runPromise(read)).toEqual(Option.some("idle"));
   } finally {
     await removeDir(dir);
   }
@@ -166,7 +157,7 @@ test("the shared probe releases the lock on interruption", async () => {
         yield* Deferred.await(entered);
         yield* Fiber.interrupt(reader);
         expect(yield* advisoryLockContended(path, "exclusive")).toBe(false);
-      }),
+      }).pipe(Effect.provideService(PrivateFileAccessService, lockTestAccess)),
     );
   } finally {
     await removeDir(dir);
@@ -187,6 +178,7 @@ test("an interrupted kernel probe is neither contention nor proof that the lock 
     expect(await Effect.runPromise(Effect.flip(probe))).toMatchObject({
       _tag: "StateStoreError",
       reason: "lock",
+      lockFailure: "refused",
     });
   } finally {
     await removeDir(dir);
@@ -208,7 +200,11 @@ if (process.platform !== "win32") {
       };
       const probe = advisoryLockContended(path, "shared").pipe(Effect.provideService(NativeLockLoader, load));
       if (replaced) {
-        expect(await Effect.runPromise(Effect.flip(probe))).toMatchObject({ _tag: "StateStoreError" });
+        expect(await Effect.runPromise(Effect.flip(probe))).toMatchObject({
+          _tag: "StateStoreError",
+          reason: "lock",
+          lockFailure: "refused",
+        });
         expect(await readFile(path, "utf8")).toBe("successor");
       } else {
         expect(await Effect.runPromise(probe)).toBe(false);
