@@ -303,8 +303,14 @@ def smoke(binary, stamp):
             raise SystemExit(f"Expected unsupported metadata or action refusal: {args}")
     for args in [["help", "db:reset"], ["db:reset", "--help"]]:
         code, out, err = invoke(binary, args, {"LANDO_RENDERER": "json"})
-        if code != 2 or err or json.loads(out)["error"]["_tag"] != "NativeUnsupportedError":
-            raise SystemExit(f"Expected structured help refusal: {args}")
+        if code != 0 or err:
+            raise SystemExit(f"Expected structured help success: {args}")
+        page = json.loads(out)
+        target = page["result"]["target"]
+        if (page["command"] != "cli:help" or page["ok"] is not True or
+                target["canonicalId"] != "db:reset" or target["plugin"] != "@lando/sql" or
+                target["provenance"] != "bundled" or target["implementation"] != "discovered"):
+            raise SystemExit(f"Expected discovered bundled db:reset help: {args}")
     fold(binary)
     redaction(binary)
     broken_pipe(binary)
