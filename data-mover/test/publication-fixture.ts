@@ -18,7 +18,10 @@ import { tarArchive } from "./tar-fixture.ts";
 export const generation = "00000000-0000-4000-8000-000000000001";
 const endpoint = "/managed.sock";
 export const original = engineIdentityFor(["podman", "original", "/storage"], endpoint);
-const archive = tarArchive([{ name: "payload", data: "new contents" }]);
+export const source = { _tag: "volume", ...store } as const;
+export const target = { ...source, store: "other" };
+export const archive = tarArchive([{ name: "payload", data: "contents" }]);
+const replacementArchive = tarArchive([{ name: "payload", data: "new contents" }]);
 type Catalog = Parameters<Parameters<typeof withCatalog>[0]>[0];
 
 /** Every client has the same socket, cached identity, volume labels and generation. Only /info can change. */
@@ -62,7 +65,7 @@ export const client = (f: Catalog) => {
     listVolumes: plane.listVolumes,
     locateVolume: plane.locateVolume,
     importVolume: plane.importVolume,
-    exportVolume: () => Stream.make(archive),
+    exportVolume: () => Stream.make(replacementArchive),
     snapshotVolume: plane.snapshotVolume,
     restoreVolume: plane.restoreVolume,
     removeVolumeSnapshot: plane.removeVolumeSnapshot,
