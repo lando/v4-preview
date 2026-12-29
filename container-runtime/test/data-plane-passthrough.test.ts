@@ -6,7 +6,11 @@ import { AbsolutePath, AppId, PortablePath, ProviderId, ServiceName } from "@lan
 import type { ProviderError } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, Effect, Exit, type Scope, Stream } from "effect";
-import { type ProviderDataPlane, makeProviderDataPlane } from "../src/data-plane.ts";
+import {
+  type ProviderDataPlane,
+  type ProviderDataPlaneOptions,
+  makeProviderDataPlane,
+} from "../src/data-plane.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine, type Operation } from "./support/fake-engine.ts";
 
@@ -35,6 +39,16 @@ const original = new ProviderUnavailableError({
   details: { private: secret },
 });
 const redactor = createStandaloneRedactor("secrets", { authoritativeTokens: [secret] });
+
+const planeFor = (engine: FakeEngine, options: Pick<ProviderDataPlaneOptions, "pullHelperImage"> = {}) =>
+  makeProviderDataPlane({
+    providerId: "test",
+    redactor,
+    capabilities: { volumeSnapshot: "native" },
+    api: engine.api,
+    ...options,
+  });
+
 const members: ReadonlyArray<{
   readonly name: string;
   readonly operation: Operation;
@@ -100,13 +114,7 @@ test.each(members)(
   "$name keeps $operation transport identity and remediation",
   async ({ invoke, operation }) => {
     const engine = new FakeEngine().fail(operation, original);
-    const plane = makeProviderDataPlane({
-      providerId: "test",
-      redactor,
-      capabilities: { volumeSnapshot: "native" },
-      pullHelperImage: echoHelperPull(),
-      api: engine.api,
-    });
+    const plane = planeFor(engine, { pullHelperImage: echoHelperPull() });
     const exit = await Effect.runPromiseExit(Effect.scoped(invoke(plane)));
     if (!Exit.isFailure(exit)) throw new Error("Expected transport failure");
     const error = failureOutcomeFromCause(exit.cause).error;
@@ -123,13 +131,7 @@ test.each(members.filter(({ name }) => !["copyFromService", "exportArtifact"].in
   "$name classifies a locally detected $operation HTTP failure",
   async ({ name, invoke, operation }) => {
     const engine = new FakeEngine().fail(operation, { status: 503, body: secret });
-    const plane = makeProviderDataPlane({
-      providerId: "test",
-      redactor,
-      capabilities: { volumeSnapshot: "native" },
-      pullHelperImage: echoHelperPull(),
-      api: engine.api,
-    });
+    const plane = planeFor(engine, { pullHelperImage: echoHelperPull() });
     const exit = await Effect.runPromiseExit(Effect.scoped(invoke(plane)));
     if (!Exit.isFailure(exit)) throw new Error("Expected HTTP failure");
     const error = failureOutcomeFromCause(exit.cause).error;
@@ -164,12 +166,7 @@ test("copyFromService preserves a mid-stream transport cause with all reasons", 
       ),
     ),
   );
-  const plane = makeProviderDataPlane({
-    providerId: "test",
-    redactor,
-    capabilities: { volumeSnapshot: "native" },
-    api: engine.api,
-  });
+  const plane = planeFor(engine);
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
       Stream.runDrain(plane.copyFromService(target, { sourcePath: PortablePath.make("/payload") })),
@@ -196,12 +193,7 @@ test("removeVolume keeps multiple transport reasons", async () => {
       Cause.combine(Cause.fail(original), annotateFailureRole(Cause.fail(secondary), "cleanup")),
     ),
   );
-  const plane = makeProviderDataPlane({
-    providerId: "test",
-    redactor,
-    capabilities: { volumeSnapshot: "native" },
-    api: engine.api,
-  });
+  const plane = planeFor(engine);
   const exit = await Effect.runPromiseExit(plane.removeVolume(volume, "generation"));
   if (!Exit.isFailure(exit)) throw new Error("Expected multiple failures");
   const outcome = failureOutcomeFromCause(exit.cause);
@@ -218,14 +210,7 @@ test.each(["listVolumes", "snapshotVolume"] as const)(
       status: 201,
       body: `invalid-json-${secret}`,
     });
-    const api = engine.api;
-    const plane = makeProviderDataPlane({
-      providerId: "test",
-      redactor,
-      capabilities: { volumeSnapshot: "native" },
-      pullHelperImage: echoHelperPull(),
-      api,
-    });
+    const plane = planeFor(engine, { pullHelperImage: echoHelperPull() });
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
         member === "listVolumes"
@@ -247,12 +232,7 @@ test.each([new Uint8Array(1), new Uint8Array(512).fill(120)])(
   async (payload) => {
     const engine = new FakeEngine();
     engine.feeds.set("archive.get", Stream.make(payload));
-    const plane = makeProviderDataPlane({
-      providerId: "test",
-      redactor,
-      capabilities: { volumeSnapshot: "native" },
-      api: engine.api,
-    });
+    const plane = planeFor(engine);
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
         Stream.runDrain(plane.copyFromService(target, { sourcePath: PortablePath.make("/payload") })),
