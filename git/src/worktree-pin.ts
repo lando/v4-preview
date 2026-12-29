@@ -222,3 +222,8 @@ const readCommit = Effect.fnUntraced(function* (git: Git, revision: string) {
 
 export const resolveCommit = (git: Git, revision: string) =>
   readCommit(git, revision).pipe(Effect.map(({ commit }) => commit));
+
+export const requireCommit = Effect.fnUntraced(function* (git: Git, revision: string, message: string) {
+  const { commit, result } = yield* readCommit(git, revision);
+  return commit ?? (yield* gitExitError(result, message, "commit-missing"));
+});

@@ -1,4 +1,4 @@
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, open } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 import { displaySource } from "@lando/redaction/source-url";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
@@ -113,7 +113,7 @@ export const optionalStat = (path: string | Buffer) =>
     throw cause;
   });
 
-export const stagePath = (host: InertGitHost, kind: "session") =>
+export const stagePath = (host: InertGitHost, kind: "session" | "bundle") =>
   gitStages.reserve(host[securedStagingDirectory], `git-${kind}`).pipe(
     mapFailures((error) => {
       const code = errnoCode(error.cause);
@@ -281,4 +281,32 @@ export const gitBytes = Effect.fnUntraced(function* (
   if (result.exitCode !== 0 || result.stderr !== "")
     return yield* gitExitError(result, "Git could not verify all the requested data.", reason);
   return Buffer.concat(chunks, result.bytes);
+});
+
+export const writeGitPayload = Effect.fnUntraced(function* (
+  source: ReturnType<Git["stream"]>,
+  destination: { readonly path: string; readonly maxBytes: number },
+  reason: GitRepositoryError["reason"],
+) {
+  const file = yield* Effect.acquireRelease(
+    gitFs(() => open(destination.path, "wx", 0o600), "Could not open a private Git payload file."),
+    (handle) => Effect.promise(() => handle.close()),
+  );
+  const hash = new Bun.CryptoHasher("sha256");
+  const result = yield* drain(source, destination.maxBytes, (chunk) =>
+    Effect.uninterruptible(
+      gitFs(async () => {
+        let at = 0;
+        while (at < chunk.length) {
+          const { bytesWritten } = await file.write(chunk, at, chunk.length - at);
+          if (bytesWritten === 0) throw repositoryError("git-failed", "Could not write the Git payload.");
+          at += bytesWritten;
+        }
+        hash.update(chunk);
+      }, "Could not write the Git payload."),
+    ),
+  );
+  if (result.exitCode !== 0)
+    return yield* gitExitError(result, "Git did not produce a complete payload.", reason);
+  return { path: destination.path, bytes: result.bytes, sha256: hash.digest("hex") };
 });
