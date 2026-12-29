@@ -1,0 +1,6 @@
+Package {
+    toolchain: "0.0.26"
+    name: "lcac"
+    entry: "lcac.main"
+    caps: [.Stdio, .Fs, .Env]
+}

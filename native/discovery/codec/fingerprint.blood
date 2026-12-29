@@ -1,0 +1,32 @@
+namespace lcac
+
+// canonicalCacheJson orders object keys by code unit. All keys here are
+// fixed ASCII. Preserve array order and omit the absent wrapper property.
+@derive(std.Json)
+priv struct Inputs {
+    acceptsArguments: bool = true, args: Vec<str> = [], flags: Vec<str> = [], revision: str
+}
+
+@derive(std.Json)
+priv struct Target { kind: str = "service", name: str }
+
+@derive(std.Json)
+priv struct Runs { kind: str = "commands", program: str, steps: u64 = 1, targets: Vec<Target> }
+
+@derive(std.Json)
+priv struct Canonical {
+    _tag: str = "Ready", id: str, input: Inputs, runs: Runs, service: str,
+    sourceKind: str = "tooling", summary: str, visibility: str = "public",
+    @std.Json(omit_empty) wrapper: Option<bool> = .None
+}
+
+fn entries_hash(entries: Vec<Entry>) -> str {
+    let rows: Vec<Canonical> = []
+    for e in entries {
+        rows.push(Canonical { id: e.id.clone(), input: Inputs { revision: e.revision.clone() },
+            runs: Runs { program: e.program.clone(), targets: [Target { name: e.service.clone() }] },
+            service: e.service.clone(), summary: e.summary.clone(),
+            wrapper: if e.wrapper { .Some(true) } else { .None } })
+    }
+    std.enc.hex_str(std.crypto.sha256(std.json.encode(rows)))
+}
