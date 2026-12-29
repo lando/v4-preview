@@ -21,8 +21,15 @@ if grep -q 'NEEDED.*libcurl' "$stage/elf"; then
     echo "Unexpected transport dependency" >&2
     exit 1
 fi
+mkdir -p "$stage/native/provider/selection" "$stage/core/src/runtime" "$stage/doctororacle" "$stage/selection"
+cp ../selection/reference.mjs "$stage/native/provider/selection/"
+cp ../selection/*.blood "$stage/selection/"
+cp ../selection/caller.blood.in "$stage/doctororacle/main.blood"
+cp ../../../core/src/runtime/invocation-context.ts "$stage/core/src/runtime/"
+cp ../../../core/src/cli/commands/doctor-{selection,render-metadata,contract}.ts "$stage/core/src/cli/commands/"
 cp ../../../bun.lock "$stage/source.lock"
-for package in sdk paths state-store redaction container-runtime engine; do
+packages=(sdk paths state-store redaction container-runtime engine renderer landofile)
+for package in "${packages[@]}"; do
     mkdir -p "$stage/$package"
     cp -R "../../../$package/src" "../../../$package/package.json" "$stage/$package/"
 done
@@ -39,9 +46,14 @@ bun -e '
 '
 bun install --ignore-scripts --frozen-lockfile --offline
 mkdir -p node_modules/@lando
-for package in sdk paths state-store redaction container-runtime; do
+for package in "${packages[@]}"; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
+echo 'Workspace { toolchain: "0.0.26", members: ["selection", "doctororacle"] }' >workspace.blood
+echo 'Package { name: "doctororacle", entry: "doctororacle.main", caps: [.Stdio], deps: [Dep { name: "selection" }] }' >doctororacle/package.blood
+blood --frozen build doctororacle.main --release --offline -o "$stage/doctor"
+bun build --compile --external @typescript/typescript6 native/provider/selection/reference.mjs --outfile "$stage/doctor-reference"
+env -i "$stage/doctor-reference" "$stage/doctor"
 # Only the unused SDK import-boundary helper needs TypeScript.
 bun build --compile --external @typescript/typescript6 native/app/trial/reference.mjs --outfile "$stage/lowering"
 bun build --compile --external @typescript/typescript6 native/provider/graph/reference.ts --outfile "$stage/scheduler"

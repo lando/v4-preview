@@ -65,3 +65,28 @@ The standalone `disposable` package has no I/O capabilities. Its typed input is 
 `Control` injects failures by one-based attempted service and cancellation after a specified count of synthetic writes, including zero. Simulated health and completion observations count as writes. There is no asynchronous watcher. Failed starts stop the remaining serial plan. Scheduling does not model optional edges, concurrent branches or mixed conditions on one dependency.
 
 `./test.sh` compiles the separate `schedule.main` driver and checks its exact traces offline. `./reference.sh` compares those traces with the TypeScript start and stop schedulers for failure, retry, blocked stop and successful stop. For a failed completion gate TypeScript reports changed work and a blocked consumer. The synthetic service discards its staged state and reports zero committed changes. The comparison covers attempted service order only. See [acceptance plan](ACCEPTANCE.md) for the future isolated engine requirements.
+
+## Doctor provider selection
+
+The capability-free `selection` package implements the provider selection part of
+`lando doctor`. Pass a completed invocation snapshot to `selection.resolve`.
+Map the parsed provider flag and decoded global `defaultProvider` directly.
+The ordinary `core/src/cli/command-specs/meta-doctor.ts` path omits the Landofile
+option, so pass `.Absent` there. Only supply it when the caller actually sets
+`landofileProviderId`. Pass just the `LANDO_PROVIDER` field for each environment.
+An explicit doctor environment takes precedence over captured global sources,
+including disabled environment reads, then invocation data. Mark an unchecked
+field `.Unknown`. Resolution fails with the missing source if the complete record
+would require that field, even when a higher priority choice is known.
+
+Use `selection.report` for the upstream `DoctorSelection` object. Use
+`selection.rows` for the ordered selection fragments before redaction and
+terminal escaping. Summary requires the registered provider ID. Preserve the
+host's redaction and output policy before displaying any input. A selection
+does not establish registration, engine availability, authorization or status.
+
+Run `bash graph/reference.sh` with the pinned tools and populated offline Bun
+cache to compare the compiled reader, schema and renderer against the native
+package. The stdio caller is test-only. The root CLI still needs authoritative
+configuration and invocation capture, registry and diagnostic probes, and
+complete report assembly before routing doctor here.

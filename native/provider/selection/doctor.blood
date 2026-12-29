@@ -1,0 +1,113 @@
+namespace selection
+
+// Only the provider field of each source. Absent means checked and unset.
+pub enum Input { Unknown, Absent, Value(str) }
+pub enum Environment { Invocation, Disabled, Captured(Input) }
+pub struct Doctor {
+    pub flag: Input
+    pub landofile: Input
+    pub config: Input
+    pub invocation: Input
+    pub environment: Environment
+    pub overrideEnv: Option<Input> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Source { Flag, Landofile, Env, Config, Default }
+pub struct Record {
+    pub providerId: str
+    pub source: Source
+    pub inputs: Map<str, str>
+}
+
+fn read(input: Input, source: Source) -> Option<str> fails { Source } {
+    if input is .Unknown { fail source }
+    if input is .Value(text) {
+        // ConfigService has already decoded defaultProvider. Never re-trim it.
+        if source == .Config { return .Some(text.clone()) }
+        let start = text.len()
+        let end = 0u64
+        let i = 0u64
+        while i < text.len() {
+            let ch = std.text.decode_char(text, i)
+            let c = ch.c
+            if !(c >= 9 && c <= 13 || c == 32 || c == 0xa0 || c == 0x1680 ||
+                c >= 0x2000 && c <= 0x200a || c == 0x2028 || c == 0x2029 ||
+                c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff) {
+                if start == text.len() { start = i }
+                end = i + ch.len
+            }
+            i += ch.len
+        }
+        if end > start { return .Some(text[start..end].clone()) }
+    }
+    .None
+}
+
+fn environment(input: Doctor) -> Input {
+    if input.overrideEnv is .Some(value) { return value.clone() }
+    if input.environment is .Captured(value) { return value.clone() }
+    if input.environment is .Disabled { return .Absent }
+    input.invocation.clone()
+}
+
+fn add(mut record: Record, source: Source, input: Input) fails { Source } {
+    if read(input, source)? is .Some(id) {
+        if record.source == .Default {
+            record.providerId = id.clone()
+            record.source = source
+        }
+        record.inputs.insert(name(source), id.clone())
+    }
+}
+
+// A complete doctor record includes losing inputs, even when a flag won.
+pub fn resolve(input: Doctor) -> Record fails { Source } {
+    let record = Record { providerId: "lando", source: .Default, inputs: Map.new<str, str>() }
+    add(mut record, .Flag, input.flag)?
+    add(mut record, .Landofile, input.landofile)?
+    add(mut record, .Env, environment(input))?
+    add(mut record, .Config, input.config)?
+    record.inputs.insert("capabilityDefault", "lando")
+    record
+}
+
+pub fn name(source: Source) -> str {
+    match source {
+        .Flag => "flag"
+        .Landofile => "landofile"
+        .Env => "env"
+        .Config => "config"
+        .Default => "default"
+    }
+}
+
+@derive(std.Json)
+pub struct Report { pub providerId: str, pub source: str, pub inputs: Map<str, str> }
+
+pub fn report(record: Record) -> Report {
+    Report { providerId: record.providerId.clone(), source: name(record.source), inputs: record.inputs.clone() }
+}
+
+pub enum Mode { Plain, Summary(str), All }
+
+fn append(mut lines: Vec<str>, record: Record, mode: Mode, key: str, suffix: str, label: str) {
+    if record.inputs.get_view(key) is .Some(id) {
+        if mode is .Summary(selected) && (key == "capabilityDefault" || id == selected) { return }
+        let title = if mode is .Plain { "selectionInput$suffix" } else { label.clone() }
+        lines.push("$title: $id")
+    }
+}
+
+// Raw selection fragments, before redaction and terminal escaping.
+// Summary compares the resolved registry ID, which may differ from the request.
+pub fn rows(record: Record, mode: Mode) -> Vec<str> {
+    let lines: Vec<str> = []
+    if mode is .Plain { lines.push("selectionSource: ${name(record.source)}") }
+    append(mut lines, record, mode, "flag", "Flag", "--provider")
+    append(mut lines, record, mode, "landofile", "Landofile", "Landofile")
+    append(mut lines, record, mode, "env", "Env", "LANDO_PROVIDER")
+    append(mut lines, record, mode, "config", "Config", "defaultProvider")
+    append(mut lines, record, mode, "capabilityDefault", "Default", "default")
+    lines
+}

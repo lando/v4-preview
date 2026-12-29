@@ -1,0 +1,45 @@
+namespace doctororacle
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Case {
+    flag: Option<str> = .None
+    landofile: Option<str> = .None
+    config: Option<str> = .None
+    invocation: Option<str> = .None
+    captured: Option<str> = .None
+    overrideEnv: Option<str> = .None
+    registered: Option<str> = .None
+    emptyCapture: bool = false
+    emptyOverride: bool = false
+    disabled: bool = false
+}
+
+fn value(v: Option<str>) -> selection.Input {
+    if v is .Some(s) { return .Value(s.clone()) }
+    .Absent
+}
+
+@derive(std.Json)
+struct Output { selection: selection.Report, plain: Vec<str>, summary: Vec<str>, all: Vec<str> }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(65536) ?? return 2
+    let input = std.json.decode<Case>(bytes.to_str() ?? return 2) ?? return 2
+    let environment: selection.Environment = if input.disabled { .Disabled }
+        else if input.emptyCapture { .Captured(.Absent) }
+        else if input.captured.is_some() { .Captured(value(input.captured)) } else { .Invocation }
+    let record = selection.resolve(selection.Doctor {
+        flag: value(input.flag), landofile: value(input.landofile), config: value(input.config),
+        invocation: value(input.invocation), environment,
+        overrideEnv: if input.emptyOverride { .Some(.Absent) }
+            else if input.overrideEnv.is_some() { .Some(value(input.overrideEnv)) } else { .None }
+    }) ?? return 3
+    let out = Output {
+        selection: selection.report(record),
+        plain: selection.rows(record, .Plain), summary: selection.rows(record, .Summary(input.registered.clone() ?? record.providerId.clone())),
+        all: selection.rows(record, .All)
+    }
+    std.sys.Stdio.write_out_no_sigpipe(std.json.encode(out)) ?? return 1
+    0
+}

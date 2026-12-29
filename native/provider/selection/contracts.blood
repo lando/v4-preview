@@ -1,0 +1,37 @@
+namespace selection
+
+test "an unobserved losing input prevents a complete doctor report" {
+    let input = Doctor {
+        flag: .Value("docker"), landofile: .Absent, config: .Unknown,
+        invocation: .Unknown, environment: .Invocation
+    }
+    assert (try resolve(input)) is .Err(.Env)
+    input.environment = .Disabled
+    assert (try resolve(input)) is .Err(.Config)
+    input.config = .Absent
+    assert resolve(input)?.source == .Flag
+}
+
+test "explicit empty environment wins over captured and invocation values" {
+    let input = Doctor {
+        flag: .Absent, landofile: .Absent, config: .Absent,
+        invocation: .Value("docker"), environment: .Captured(.Value("podman")),
+        overrideEnv: .Some(.Absent)
+    }
+    assert resolve(input)?.source == .Default
+    input.overrideEnv = .Some(.Unknown)
+    assert (try resolve(input)) is .Err(.Env)
+    input.overrideEnv = .None
+    assert resolve(input)?.providerId == "podman"
+}
+
+test "same identifier remains attributable and the default is never a disagreement" {
+    let record = resolve(Doctor {
+        flag: .Absent, landofile: .Value("  lando "), config: .Value("lando"),
+        invocation: .Unknown, environment: .Captured(.Absent)
+    })?
+    assert record.source == .Landofile
+    assert rows(record, .Summary("lando")).len() == 0
+    assert rows(record, .Summary("docker")).len() == 2
+    assert rows(record, .All).len() == 3
+}
