@@ -1,9 +1,9 @@
 import { redactProviderError } from "@lando/redaction/provider-error";
-import { mapFailures } from "@lando/sdk/command-result";
-import { VolumeOperationError } from "@lando/sdk/errors";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import type { EngineIdentity, VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
-import { Context, Effect, Result } from "effect";
+import { Context, Effect, Stream } from "effect";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { podmanEngineIdentity } from "./engine-identity.ts";
 
@@ -38,26 +38,58 @@ export const snapshotRestoreEngine = Effect.map(CurrentSnapshotObservation, (obs
     : undefined,
 );
 
-/** One recovery call. The actual data-plane client must supply its own live check. */
-interface PublicationEngineCheck {
+interface PublicationBinding {
+  readonly providerId: string;
   readonly identity: EngineIdentity;
-  confirm?: Effect.Effect<void, ProviderError>;
-  failure?: ProviderError;
+  readonly key?: string;
 }
+
+type PublicationProof = Effect.Effect<void, VolumeOperationError>;
+interface Verification {
+  confirm?: PublicationProof;
+  failure?: VolumeOperationError;
+}
+
+type PublicationEngineCheck = { readonly binding: PublicationBinding } & (
+  | { readonly kind: "transaction" }
+  | ({ readonly kind: "call" } & Verification)
+  | { readonly kind: "observe" | "import"; readonly confirm: PublicationProof }
+);
 
 const CurrentPublicationEngine = Context.Reference<PublicationEngineCheck | undefined>(
   "@lando/container-runtime/CurrentPublicationEngine",
   { defaultValue: () => undefined },
 );
 
-export const confirmPublicationEngine = Effect.flatMap(
-  CurrentPublicationEngine,
-  (check) => check?.confirm ?? Effect.void,
+export const confirmPublicationEngine = Effect.flatMap(CurrentPublicationEngine, (check) =>
+  check && check.kind !== "transaction" ? (check.confirm ?? Effect.void) : Effect.void,
+);
+
+/** Carry the predecessor through admission, staging and publication, not a client's proof. */
+export const publicationSuccessor = (binding: PublicationBinding & { readonly key: string }) =>
+  Effect.provideService(CurrentPublicationEngine, { kind: "transaction", binding });
+
+export const currentPublicationSuccessor = Effect.map(CurrentPublicationEngine, (check) =>
+  check?.binding.key === undefined ? undefined : check.binding,
+);
+
+export const importingPublication = Effect.map(CurrentPublicationEngine, (check) =>
+  check?.kind === "import" ? check.binding : undefined,
 );
 
 export const snapshotEngineRemediation =
   "Lando can't distinguish a host rename from a different engine. Reconnect the original Podman engine with its original hostname and storage path (graphRoot).";
 export const snapshotRecoveryAdvice = `Do not repeat the restore. ${snapshotEngineRemediation}`;
+
+export const publicationOutageAdvice = (cause: unknown) => {
+  // A runtime repair may suggest a retry that is unsafe once publication has begun.
+  const repair =
+    causeRemediation(cause)?.replace(
+      /(?:, then (?:retry(?: the command)?|try again)| and try again)\./gu,
+      ".",
+    ) ?? "Run `lando doctor` to check the container runtime.";
+  return `Do not repeat the restore. ${repair} Check that Lando is connected to the original engine.`;
+};
 
 export const verificationFailure = (
   { providerId, store }: SnapshotEngine,
@@ -110,59 +142,97 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
 export const confirmSnapshotEngine = (engine: BoundSnapshotEngine, operation: EngineOperation) =>
   bindSnapshotEngine(engine, operation, engine.identity).pipe(Effect.asVoid);
 
+const verificationError = (providerId: string, cause: ProviderError) =>
+  new VolumeOperationError({
+    providerId,
+    operation: "verifyPublicationEngine",
+    message: "The container runtime could not report the restore engine's identity.",
+    remediation: `${publicationOutageAdvice(cause)} Then run \`lando start\` to finish it.`,
+    cause,
+  });
+
 /** Bind one provider call, including its finalizers. A wrapper may select a new client on every call. */
-export const withPublicationEngine = (providerId: string, identity: EngineIdentity | undefined) =>
-  Effect.fnUntraced(function* <A, R>(action: Effect.Effect<A, ProviderError, R>) {
-    if (!identity) return yield* action;
-    const check: PublicationEngineCheck = { identity };
-    const result = yield* Effect.result(action.pipe(Effect.provideService(CurrentPublicationEngine, check)));
-    // A verified action can itself fail with ProviderUnavailableError (e.g. a registry refusal).
-    // Only a failure to reach or confirm the client is evidence about the engine.
-    const verificationError = (cause: ProviderError) =>
-      cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine"
-        ? cause
-        : new VolumeOperationError({
-            providerId,
-            operation: "verifyPublicationEngine",
-            message: "The container runtime could not report the restore engine's identity.",
-            remediation: cause.remediation,
-            cause,
-          });
-    if (check.confirm) {
-      yield* check.confirm.pipe(mapFailures(verificationError));
-      return yield* Effect.fromResult(result);
-    }
-    if (Result.isSuccess(result))
+export const withPublicationEngine = (binding: PublicationBinding | undefined) =>
+  Effect.fnUntraced(function* <A, E, R>(action: Effect.Effect<A, E, R>) {
+    if (!binding) return yield* action;
+    const { providerId } = binding;
+    const check: PublicationEngineCheck = { kind: "call", binding };
+    const result = yield* action.pipe(
+      Effect.provideService(CurrentPublicationEngine, check),
+      // A registry refusal after selection is not an engine outage.
+      mapFailures((cause) =>
+        !check.confirm &&
+        (cause instanceof ProviderUnavailableError || cause instanceof ProviderInternalError)
+          ? verificationError(providerId, cause)
+          : cause,
+      ),
+      // Recovery must also fence a failed observation. An import failure already carries the
+      // caller's error or the failed phase; never replace either with a cleanup probe.
+      Effect.tapError(() => (binding.key === undefined && check.confirm ? check.confirm : Effect.void)),
+    );
+    if (!check.confirm)
       return yield* new VolumeOperationError({
         providerId,
         operation: "verifyPublicationEngine",
         message: "The provider did not verify the engine that began the restore.",
         remediation: snapshotRecoveryAdvice,
       });
-    if (result.failure._tag === "ProviderUnavailableError" || result.failure._tag === "ProviderInternalError")
-      return yield* verificationError(result.failure);
-    return yield* Effect.fail(result.failure);
+    yield* check.confirm;
+    return result;
   });
 
+type PublicationClient = SnapshotEngine & Pick<ProviderDataPlaneOptions, "redactor">;
+
 /** Only the client doing the work can supply the live proof, never a cached provider identity. */
-export const onPublicationEngine = (client: SnapshotEngine & Pick<ProviderDataPlaneOptions, "redactor">) =>
-  Effect.fnUntraced(function* <A, R>(action: Effect.Effect<A, ProviderError, R>) {
-    const check = yield* CurrentPublicationEngine;
-    if (!check) return yield* action;
-    const probe = confirmSnapshotEngine(
-      { ...client, identity: check.identity },
-      "verifyPublicationEngine",
-    ).pipe(
-      mapFailures((cause) => redactProviderError(cause, client.redactor)),
-      // Best-effort stale-helper cleanup may absorb the failure. Never lose that broken proof.
-      Effect.tapError((cause) =>
-        Effect.sync(() => {
-          check.failure ??= cause;
-        }),
+const publicationClient = Effect.fnUntraced(function* (
+  client: PublicationClient,
+  kind: "import" | "observe",
+) {
+  const check = yield* CurrentPublicationEngine;
+  if (!check) return;
+  const { binding } = check;
+  const operation = binding.key === undefined ? "verifyPublicationEngine" : "restoreVolume";
+  if (client.providerId !== binding.providerId)
+    return yield* verificationFailure(client, operation, "The publication provider changed.");
+  // A best-effort cleanup can absorb a failed probe. Never let a later success repair that proof.
+  const proof: Verification =
+    check.kind === "call" && (binding.key === undefined || kind === "import") ? check : {};
+  const probe = confirmSnapshotEngine({ ...client, identity: binding.identity }, operation).pipe(
+    mapFailures((cause) => {
+      const error = redactProviderError(cause, client.redactor);
+      return error._tag === "VolumeOperationError" && error.operation === operation
+        ? error
+        : verificationError(binding.providerId, error);
+    }),
+    Effect.tapError((cause) =>
+      Effect.sync(() => {
+        proof.failure ??= cause;
+      }),
+    ),
+  );
+  const confirm = Effect.suspend(() => (proof.failure ? Effect.fail(proof.failure) : probe));
+  proof.confirm = confirm;
+  yield* confirm;
+  return { kind, binding, confirm };
+});
+
+export const onPublicationEngine = (client: PublicationClient, role: "observe" | "import" = "observe") =>
+  Effect.fnUntraced(function* <A, E, R>(action: Effect.Effect<A, E, R>) {
+    const local = yield* publicationClient(client, role);
+    if (!local) return yield* action;
+    // Locators and loaders inside an import must not replace the extractor's proof at beforeCommit.
+    const result = yield* action.pipe(Effect.provideService(CurrentPublicationEngine, local));
+    if (local.binding.key !== undefined && role === "observe") yield* local.confirm;
+    return result;
+  });
+
+export const onPublicationStream =
+  (client: PublicationClient) =>
+  <A, E, R>(stream: Stream.Stream<A, E, R>) =>
+    Stream.unwrap(
+      publicationClient(client, "observe").pipe(
+        Effect.map((local) =>
+          local ? stream.pipe(Stream.provideService(CurrentPublicationEngine, local)) : stream,
+        ),
       ),
     );
-    const confirm = Effect.suspend(() => (check.failure ? Effect.fail(check.failure) : probe));
-    check.confirm = confirm;
-    yield* confirm;
-    return yield* action;
-  });

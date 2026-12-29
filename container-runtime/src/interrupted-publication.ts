@@ -91,7 +91,7 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   if (Result.isFailure(held)) return refuse({ reason: "lock-not-held" });
   const engine = record?.engine;
   if (record?.engine && record.providerId !== provider.id) return refuse({ reason: "engine-unverified" });
-  const guarded = withPublicationEngine(provider.id, engine);
+  const guarded = withPublicationEngine(engine && { providerId: provider.id, identity: engine });
   const failed = (
     cause: ProviderError,
     step: "volume" | "holders" | "container" | "helper-unavailable" | "helper-failed",

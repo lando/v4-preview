@@ -19,6 +19,10 @@ export interface ArchiveFailureInput {
 }
 
 export const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFailureInput): string => {
+  const verification =
+    input.cause instanceof VolumeOperationError && input.cause.operation === "verifyPublicationEngine"
+      ? input.cause.remediation
+      : undefined;
   switch (phase) {
     case "extract":
       if (outOfSpace(stderr)) return freeSpaceRemediation;
@@ -26,10 +30,12 @@ export const phaseRemediation = (phase: ArchivePhase, stderr: string, input: Arc
         ? "The disk may be full. Free disk space, then retry. If it isn't full, run `lando doctor`."
         : runtimeRemediation;
     case "publish":
+      if (verification) return `The new contents may already be installed. ${verification}`;
       if (input.exitCode === 0)
         return `The new contents may already be installed. ${snapshotRecoveryAdvice} Then run \`lando start\` to finish the swap.`;
       return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
+      if (verification) return `The new contents are installed. ${verification}`;
       if (input.cause instanceof VolumeOperationError && input.cause.operation === "restoreVolume")
         return `The new contents are installed. ${snapshotRecoveryAdvice} Then run \`lando start\` to remove the previous copy.`;
       return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";

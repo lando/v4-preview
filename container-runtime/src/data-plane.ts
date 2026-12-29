@@ -15,6 +15,7 @@ import {
   volumeUsers,
 } from "./ephemeral-data-helpers.ts";
 import { ensureEphemeral2xx, runtimeRemediation } from "./ephemeral-http-failure.ts";
+import { confirmHelperEngine, helperEngineGuards } from "./helper-engine.ts";
 import {
   type PinnedHelperImage,
   dataHelperImage,
@@ -33,13 +34,12 @@ import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
-import { confirmPublicationEngine, onPublicationEngine, snapshotRestoreEngine } from "./snapshot-engine.ts";
+import { onPublicationEngine, onPublicationStream } from "./snapshot-engine.ts";
 import {
   captureSnapshotImage,
   listNativeSnapshots,
   removeSnapshotImage,
   restoreSnapshotImage,
-  snapshotObservationGuard,
 } from "./snapshot-images.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
 import { makeAttachDecoder } from "./streams.ts";
@@ -134,7 +134,6 @@ import type {
 } from "@lando/sdk/services";
 import {
   Cause,
-  Context,
   DateTime,
   Deferred,
   Duration,
@@ -674,11 +673,14 @@ const ensureEphemeralVolumes = (options: ProviderDataPlaneOptions, spec: Ephemer
       );
     }
     const labels = (options.volumeCreationLabels ?? makeVolumeCreationLabels)(plan, store);
-    return request(options, "run.volume", {
-      method: "POST",
-      path: "/volumes/create",
-      body: { Name: store.name, Labels: labels },
-    }).pipe(
+    return confirmHelperEngine.pipe(
+      Effect.andThen(() =>
+        request(options, "run.volume", {
+          method: "POST",
+          path: "/volumes/create",
+          body: { Name: store.name, Labels: labels },
+        }),
+      ),
       Effect.flatMap((response) =>
         response.status === 200 || response.status === 201 || response.status === 409
           ? Effect.void
@@ -688,13 +690,6 @@ const ensureEphemeralVolumes = (options: ProviderDataPlaneOptions, spec: Ephemer
   }).pipe(Effect.asVoid);
 };
 
-// A snapshot helper can spend seconds in the sweep, owner lookup or attach handshake.
-// Its finalizer and create compensation must use the same live check as its start.
-const SnapshotHelperEngine = Context.Reference<Effect.Effect<void, ProviderError>>(
-  "@lando/container-runtime/SnapshotHelperEngine",
-  { defaultValue: () => confirmPublicationEngine },
-);
-const confirmHelperEngine = Effect.flatten(SnapshotHelperEngine);
 const staleSweepStarted = new WeakSet<ProviderDataPlaneOptions>();
 
 const guardHelperRemoval =
@@ -1665,6 +1660,7 @@ const fillStaging = Effect.fnUntraced(function* <E, R>(
         store,
       }),
     );
+  yield* staged.confirmEngine;
   yield* fill({
     type: "volume",
     store: mount.store,
@@ -1745,28 +1741,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   // Each data-plane owns its sweep even when callers reuse the same options object.
   const options = { ...input };
   const snapshotEngine = (store: string) => ({ ...options, store });
-  const onHelperEngine = (confirm: Effect.Effect<void, ProviderError>) =>
-    Effect.provideService(SnapshotHelperEngine, confirm.pipe(redactFailures(options.redactor)));
+  const { onHelperEngine, onObservationEngine } = helperEngineGuards(options);
   const onRecoveryEngine = onPublicationEngine(options);
-  // A publication callback can resolve a different client than the one staging
-  // the snapshot. Even a label-only observation can supply the journal generation.
-  const onObservationEngine =
-    (store: string | undefined) =>
-    <A>(observe: Effect.Effect<A, ProviderError>) =>
-      Effect.gen(function* () {
-        if (store === undefined) return yield* observe;
-        const guard = yield* snapshotObservationGuard(snapshotEngine(store)).pipe(
-          redactFailures(options.redactor),
-        );
-        if (!guard) return yield* observe;
-        const confirm = (yield* snapshotRestoreEngine)
-          ? guard.pipe(redactFailures(options.redactor))
-          : Effect.void;
-        yield* confirm;
-        const result = yield* observe.pipe(onHelperEngine(guard));
-        yield* confirm;
-        return result;
-      });
+  const onRecoveryStream = onPublicationStream(options);
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
       providerId: options.providerId,
@@ -1930,7 +1907,8 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         onRecoveryEngine,
       );
     }) satisfies RuntimeProviderShape["volumeHolders"],
-    observeVolume: (target: MountedVolumeTarget) => observeMountedVolume(observation, target),
+    observeVolume: (target: MountedVolumeTarget) =>
+      observeMountedVolume(observation, target).pipe(onRecoveryEngine),
     adoptVolume: (target: VolumeAdoptionTarget) => adoptMountedVolume(observation, target),
     run: (spec: EphemeralRunSpec): Effect.Effect<ExecResult, ProviderError, Scope.Scope> =>
       ensureEphemeralVolumes(options, spec).pipe(
@@ -1947,7 +1925,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     runStream: (spec: EphemeralRunSpec): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> =>
       Stream.unwrap(
         ensureEphemeralVolumes(options, spec).pipe(Effect.map(() => runByteStream(options, spec))),
-      ),
+      ).pipe(onRecoveryStream),
     /** The caller has created the service's volumes; `spec` names the image, argv, and env for diagnostics. */
     runServiceStream: (
       spec: EphemeralRunSpec,
@@ -2004,7 +1982,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             );
           }),
         ),
-      )) satisfies RuntimeProviderShape["exportVolume"],
+      ).pipe(onRecoveryStream)) satisfies RuntimeProviderShape["exportVolume"],
     importVolume: (<E, R>(
       spec: VolumeImportSpec<E, R>,
     ): Effect.Effect<void, ProviderError | E, Scope.Scope | R> =>
@@ -2025,7 +2003,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               operation,
               mount: archiveMount(volumeName(spec.target.store)),
               store: spec.target.store,
-              confirmEngine: Effect.void,
+              confirmEngine: confirmHelperEngine,
               onCommit: spec.onCommit,
             },
             (staged) =>
@@ -2038,7 +2016,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               }),
           );
         }),
-      )) satisfies RuntimeProviderShape["importVolume"],
+      ).pipe(onPublicationEngine(options, "import"))) satisfies RuntimeProviderShape["importVolume"],
     snapshotVolume: ((spec): ReturnType<RuntimeProviderShape["snapshotVolume"]> => {
       const store = spec.volume.store;
       if (options.capabilities.volumeSnapshot !== "native") {
@@ -2211,6 +2189,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           );
         }),
         onObservationEngine(filter.store),
+        onRecoveryEngine,
       )) satisfies RuntimeProviderShape["listVolumes"],
     removeVolume: ((ref, expectedGeneration) => {
       const volume = volumeName(ref.store);

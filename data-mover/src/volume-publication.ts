@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { interruptedPublicationRefusalText } from "@lando/container-runtime/interrupted-publication";
-import { snapshotRestoreEngine } from "@lando/container-runtime/snapshot-images";
+import {
+  confirmPublicationEngine,
+  currentPublicationSuccessor,
+  importingPublication,
+  publicationSuccessor,
+  snapshotRestoreEngine,
+  withPublicationEngine,
+} from "@lando/container-runtime/snapshot-images";
 import { mapFailures } from "@lando/sdk/command-result";
-import { DataTransferError } from "@lando/sdk/errors";
+import { DataTransferError, VolumeOperationError } from "@lando/sdk/errors";
 import type { VolumeRef, VolumeRestoreSpec } from "@lando/sdk/schema";
 import { ProviderId } from "@lando/sdk/schema";
 import type {
@@ -13,7 +20,11 @@ import type {
 } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
-import { type VolumePublicationOperation, volumePublication } from "@lando/state-store/volume-publication";
+import {
+  type VolumePublicationOperation,
+  readVolumePublication,
+  volumePublication,
+} from "@lando/state-store/volume-publication";
 import { DateTime, Effect, type Scope } from "effect";
 import { providerFailure } from "./provider-failure.ts";
 
@@ -39,6 +50,43 @@ const recordFailure = (cause: unknown) =>
     cause,
   });
 
+const unverified = (error?: VolumeOperationError) => {
+  const outage = error?.operation === "verifyPublicationEngine" ? error.cause : undefined;
+  const { reason, remediation } = interruptedPublicationRefusalText(
+    outage === undefined
+      ? { kind: "refused", reason: "engine-unverified" }
+      : { kind: "refused", reason: "engine-unavailable", cause: outage },
+  );
+  return new DataTransferError({
+    message: `This volume still needs recovery because ${reason}.`,
+    operation: "record-publication",
+    remediation,
+    ...(error === undefined ? {} : { cause: outage ?? error }),
+  });
+};
+
+/** The extractor reconciles prior transactions before staging. Bind it under the lock and gate. */
+export const withImportEngine = Effect.fnUntraced(function* <A, E, R>(
+  stateStore: StateStoreShape,
+  { provider, target, key }: Pick<Publication, "provider" | "target"> & { readonly key: string },
+  body: Effect.Effect<A, E, R>,
+): Effect.fn.Return<A, E | DataTransferError, R> {
+  const record = yield* readVolumePublication(stateStore, key).pipe(mapFailures(recordFailure));
+  if (!record?.engine) return yield* body;
+  if (record.providerId !== provider.id || record.coordinationKey !== key) return yield* unverified();
+
+  const locator = yield* provider.locateVolume(target, { metadataOnly: true }).pipe(
+    withPublicationEngine({ providerId: provider.id, identity: record.engine }),
+    mapFailures((cause) =>
+      cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine"
+        ? unverified(cause)
+        : providerFailure("locateVolume", cause),
+    ),
+  );
+  if (locator.coordinationKey !== key) return yield* unverified();
+  return yield* body.pipe(publicationSuccessor({ key, providerId: provider.id, identity: record.engine }));
+});
+
 /**
  * Run one provider publication between its host record's `begin` and `settle`. The record is
  * written last before the provider changes live data. It is cleared only when the provider
@@ -53,8 +101,10 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
     ) => Effect.Effect<void, CE | DataTransferError, CR>,
     onCommit: () => void,
   ) => Effect.Effect<A, E, R>,
-): Effect.fn.Return<A, E, R> {
-  let settle: Effect.Effect<void> = Effect.void;
+): Effect.fn.Return<A, E | DataTransferError | VolumeOperationError, R> {
+  const successor = input.operation === "restore-native" ? undefined : yield* currentPublicationSuccessor;
+  if (successor && successor.providerId !== input.provider.id) return yield* unverified();
+  let settle: Effect.Effect<void> | undefined = successor ? undefined : Effect.void;
   const beforeCommit = Effect.fnUntraced(function* <CE, CR>(
     check: Effect.Effect<void, CE, CR>,
   ): Effect.fn.Return<void, CE | DataTransferError, CR> {
@@ -63,19 +113,18 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
       .locateVolume(input.target)
       .pipe(mapFailures((cause) => providerFailure("locateVolume", cause)));
     yield* check;
-    const engine = input.operation === "restore-native" ? yield* snapshotRestoreEngine : undefined;
+    if (successor) {
+      if (successor.key !== located.coordinationKey || (yield* importingPublication) !== successor)
+        return yield* unverified();
+      yield* confirmPublicationEngine.pipe(mapFailures(unverified));
+    }
+    const engine = input.operation === "restore-native" ? yield* snapshotRestoreEngine : successor?.identity;
     const transactionId = randomUUID();
     const startedAt = yield* DateTime.now;
-    const begun = yield* Effect.gen(function* () {
+    settle = yield* Effect.gen(function* () {
       const hold = yield* requireExclusiveVolumeLock(located.coordinationKey);
       const publication = yield* volumePublication(input.stateStore, located.coordinationKey);
-      settle = publication.settle(hold, transactionId).pipe(
-        Effect.asVoid,
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not clear the volume publication record; recovery will.", cause),
-        ),
-      );
-      return yield* publication.begin(hold, {
+      const begun = yield* publication.begin(hold, {
         nativeName: located.nativeName,
         ...(located.identity === undefined
           ? {}
@@ -87,27 +136,35 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
         ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
         startedAt,
       });
+      if (!begun) return;
+      return publication.settle(hold, transactionId).pipe(
+        Effect.asVoid,
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not clear the volume publication record; recovery will.", cause),
+        ),
+      );
     }).pipe(mapFailures(recordFailure));
-    if (!begun) {
-      const { remediation } = interruptedPublicationRefusalText({
-        kind: "refused",
-        reason: "engine-unverified",
-      });
-      return yield* new DataTransferError({
-        message: "Lando could not verify the engine of an unfinished restore on this volume.",
-        operation: "record-publication",
-        remediation,
-      });
-    }
+    if (!settle) return yield* unverified();
     yield* input.onCommitting ?? Effect.void;
   });
   let committed = false;
   const onCommit = () => {
-    if (committed) return;
+    if (committed || !settle) return;
     committed = true;
     input.onCommit?.();
   };
-  const result = yield* publish(beforeCommit, onCommit);
+  const action = publish(beforeCommit, onCommit);
+  const result = successor
+    ? yield* action.pipe(
+        withPublicationEngine(successor),
+        mapFailures((cause) =>
+          cause instanceof VolumeOperationError && cause.operation === "verifyPublicationEngine"
+            ? unverified(cause)
+            : cause,
+        ),
+      )
+    : yield* action;
+  if (!settle) return yield* unverified();
   onCommit();
   yield* settle;
   return result;

@@ -3,7 +3,7 @@ import { ProviderCapabilityError } from "@lando/sdk/errors";
 import type { ProviderError } from "@lando/sdk/services";
 import { volumeHoldersAdvice } from "./ephemeral-data-helpers.ts";
 import type { QuietVolumeHolder } from "./quiet-volume.ts";
-import { snapshotRecoveryAdvice } from "./snapshot-engine.ts";
+import { publicationOutageAdvice, snapshotRecoveryAdvice } from "./snapshot-engine.ts";
 
 /** Why an interrupted publication could not be finished. The record stays in every case. */
 export type InterruptedPublicationRefusal = { readonly kind: "refused" } & (
@@ -43,15 +43,7 @@ export const interruptedPublicationRefusalText = (
     case "engine-unavailable":
     case "engine-unverified": {
       const unavailable = refusal.reason === "engine-unavailable";
-      // Runtime repair advice may end with a retry that is unsafe once publication has begun.
-      const repair =
-        causeRemediation(refusal.cause)?.replace(
-          /(?:, then (?:retry(?: the command)?|try again)| and try again)\./gu,
-          ".",
-        ) ?? "Run `lando doctor` to check the container runtime.";
-      const beforeStart = unavailable
-        ? `Do not repeat the restore. ${repair} Check that Lando is connected to the original engine.`
-        : snapshotRecoveryAdvice;
+      const beforeStart = unavailable ? publicationOutageAdvice(refusal.cause) : snapshotRecoveryAdvice;
       return {
         reason: unavailable
           ? "the container runtime could not report the restore engine's identity"

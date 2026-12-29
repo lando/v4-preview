@@ -75,7 +75,6 @@ import {
   PrivateFileAccessError,
   PrivateFileAccessService,
 } from "@lando/state-store/private-file-access";
-import { withPhysicalVolumeLock, withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import {
   Cause,
   Clock,
@@ -151,7 +150,7 @@ import {
 } from "./transfer-events.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
 import { publishImport, publishNativeSnapshot } from "./volume-publication.ts";
-import { withVolumeTransaction, withVolumeTransactions } from "./volume-transaction.ts";
+import { volumeLockRequestFor, withVolumeTransactionLock, withVolumeTransfer } from "./volume-transaction.ts";
 
 type DataMoverTransferError =
   | ArchiveFormatError
@@ -532,75 +531,16 @@ const archiveTap = () => {
   };
 };
 
-type VolumeEndpointRef = { readonly app: AppId; readonly store: string };
-
-const volumeLockRequestFor = (
-  provider: Context.Service.Shape<typeof RuntimeProvider>,
-  ref: VolumeEndpointRef,
-  options?: Parameters<RuntimeProviderShape["locateVolume"]>[1],
-): Effect.Effect<{ readonly key: string; readonly name: string }, DataTransferError> =>
-  provider.locateVolume(ref, options).pipe(
-    mapFailures((cause) => providerFailure("locateVolume", cause)),
-    Effect.map((locator) => ({ key: locator.coordinationKey, name: locator.nativeName })),
-  );
-
 const volumeLockFailure = <E>(cause: E | StateStoreError) =>
   cause instanceof StateStoreError ? stateFailure("volume-lock", cause) : cause;
 
 const mapLockFailure = <A, E, R>(effect: Effect.Effect<A, E | StateStoreError, R>) =>
   effect.pipe(mapFailures(volumeLockFailure<E>));
 
-/**
- * Physical-volume lock first, then the transaction gate; every volume path uses this order.
- * A caller that already holds the lock (SQL recovery) re-enters it and then waits only on the
- * gate, while a non-holder waits on the lock without holding a gate, so no wait cycle exists.
- */
-const withVolumeTransactionLock = <A, E, R>(
-  stateStore: Context.Service.Shape<typeof StateStore>,
-  request: { readonly key: string; readonly name: string },
-  body: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | StateStoreError, R> =>
-  withPhysicalVolumeLock(
-    stateStore,
-    { key: request.key, name: request.name, mode: "exclusive" },
-    withVolumeTransaction(request.key, body),
-  );
-
-const withVolumeTransactionLocks = <A, E, R>(
-  stateStore: Context.Service.Shape<typeof StateStore>,
-  requests: ReadonlyArray<{ readonly key: string; readonly name: string }>,
-  body: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | StateStoreError, R> =>
-  withPhysicalVolumeLocks(
-    stateStore,
-    requests.map((request) => ({ key: request.key, name: request.name, mode: "exclusive" as const })),
-    withVolumeTransactions(
-      requests.map((request) => request.key),
-      body,
-    ),
-  );
-
-/**
- * Hold every involved volume's physical lock, acquired in sorted order, for the whole
- * operation. Nested DataMover work re-enters instead of deadlocking.
- */
-const withEndpointVolumeLocks = Effect.fnUntraced(function* <A, E, R>(input: {
-  readonly provider: Context.Service.Shape<typeof RuntimeProvider>;
-  readonly endpoints: ReadonlyArray<DataEndpoint>;
-  readonly stateStore: Context.Service.Shape<typeof StateStore>;
-  readonly body: Effect.Effect<A, E, R>;
-}): Effect.fn.Return<A, E | DataTransferError | StateStoreError, R> {
-  const refs = input.endpoints.flatMap((endpoint) =>
-    endpoint._tag === "volume" ? [{ app: endpoint.app, store: endpoint.store }] : [],
-  );
-  const requests = yield* Effect.forEach(refs, (ref) => volumeLockRequestFor(input.provider, ref));
-  return yield* withVolumeTransactionLocks(input.stateStore, requests, input.body);
-});
-
 /** Hold a volume's physical lock while a caller-owned stream is consumed. */
 const streamUnderVolumeLock = <A, E, R>(input: {
   readonly provider: Context.Service.Shape<typeof RuntimeProvider>;
-  readonly ref: VolumeEndpointRef;
+  readonly ref: VolumeRef;
   readonly stateStore: Context.Service.Shape<typeof StateStore>;
   readonly stream: Stream.Stream<A, E | DataTransferError, R>;
 }): Stream.Stream<A, E | DataTransferError, R | Scope.Scope> =>
@@ -1042,12 +982,15 @@ export const makeDataMoverService = (
       const lockedRun = [spec.from, spec.to].some((endpoint) => endpoint._tag === "volume")
         ? Effect.flatMap(selectedProvider, (provider) =>
             mapLockFailure(
-              withEndpointVolumeLocks({
-                provider,
-                endpoints: [spec.from, spec.to],
-                stateStore: persistence.stateStore,
-                body: run,
-              }),
+              withVolumeTransfer(
+                persistence.stateStore,
+                {
+                  provider,
+                  ...(spec.from._tag === "volume" ? { source: spec.from } : {}),
+                  ...(spec.to._tag === "volume" ? { target: spec.to } : {}),
+                },
+                run,
+              ),
             ),
           )
         : run;
@@ -1441,11 +1384,10 @@ export const makeDataMoverService = (
           }),
         );
       });
-      const volumeLock = yield* volumeLockRequestFor(provider, target);
       yield* mapLockFailure(
-        withVolumeTransactionLock(
+        withVolumeTransfer(
           persistence.stateStore,
-          volumeLock,
+          { provider, target },
           Effect.gen(function* () {
             yield* requireGeneration;
             yield* publishImport<CallerFailure | DataTransferError, R | CommitR>(
@@ -1534,15 +1476,6 @@ export const makeDataMoverService = (
             ),
           ),
         );
-      const onTargetEngine = snapshotObservation(info.native);
-      const target = yield* observeTarget().pipe(onTargetEngine);
-      yield* requireSnapshotTargetOwner(info, target);
-      const volumeLock = yield* volumeLockRequestFor(
-        provider,
-        store,
-        info.native ? { metadataOnly: true } : undefined,
-      );
-
       if (info.native === undefined) {
         const archiveFormat = info.format ?? "tar";
         const archivePath = yield* snapshotArchivePath(persistence.paths, info);
@@ -1553,18 +1486,18 @@ export const makeDataMoverService = (
             "typed volume archives are unavailable",
           );
         }
-        yield* requireCopyRestoreTarget({
-          persistence,
-          info,
-          target,
-          store,
-          mode: opts?.mode,
-        });
         yield* mapLockFailure(
-          withVolumeTransactionLock(
+          withVolumeTransfer(
             persistence.stateStore,
-            volumeLock,
+            { provider, target: store },
             Effect.gen(function* () {
+              yield* requireCopyRestoreTarget({
+                persistence,
+                info,
+                target: yield* observeTarget(),
+                store,
+                mode: opts?.mode,
+              });
               const tap = archiveTap();
               const archived = tap.stream(byteStreamFromHost(archivePath));
               yield* publishImport<
@@ -1631,6 +1564,10 @@ export const makeDataMoverService = (
       }
 
       const nativeSnapshot = info.native;
+      const onTargetEngine = snapshotObservation(nativeSnapshot);
+      const target = yield* observeTarget().pipe(onTargetEngine);
+      yield* requireSnapshotTargetOwner(info, target);
+      const volumeLock = yield* volumeLockRequestFor(provider, store, { metadataOnly: true });
       const targetGeneration = physicalVolumeGeneration(target);
       if (targetGeneration === undefined) {
         return yield* Effect.fail(
