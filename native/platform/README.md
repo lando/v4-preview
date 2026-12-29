@@ -276,3 +276,24 @@ To additionally link Linux ARM64, put `qemu-aarch64` on PATH, set
 to the test driver. The wrapper must forward argv to Clang with
 `--target=aarch64-unknown-linux-gnu`, the sysroot, matching GCC runtime
 and a cross linker. The build driver accepts this wrapper via `BLOOD_CC`.
+
+### Local packaged terminal report
+
+From a clean, trusted checkout with the pinned native compiler and an
+already populated YAML package cache, run from the repository root:
+
+```sh
+python3 -I -B native/platform/ci/terminal.py "$(git rev-parse HEAD)" "$BLOOD_PKG_CACHE"
+```
+
+Use only a reviewed local source commit. The script executes that commit's
+configure and help tests. It builds offline and prints the report on the last
+line. The report binds the source and harness revisions to per-file sizes and
+hashes plus per-case stdout hashes. It records the build target. Record the
+runner architecture and linker alongside it before comparing reports.
+It reuses the root PTY matrix, checks wrapping, explicit color and redirected
+stdout, and requires successful exit and empty stderr. This is a structural
+check. Keep the version-matched reference comparison for byte parity.
+The local compiler path supports Linux and Apple Silicon macOS. Intel Mac
+requires the cross-built package handoff. Windows needs a separate ConPTY
+fixture. Help has no cancellation protocol.
