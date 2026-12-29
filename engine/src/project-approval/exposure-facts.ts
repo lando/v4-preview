@@ -1,8 +1,13 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute, posix, relative, resolve } from "node:path";
-import type { ApprovalText, PendingApproval } from "@lando/landofile/approval-text";
+import type { PendingApproval } from "@lando/landofile/approval-text";
 import { type InvocationProgram, compileShownSites, sitesUnder } from "@lando/landofile/compiled-sites";
-import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
+import {
+  type ProjectHostItem,
+  grantedCapabilities,
+  inventoryProjectHostAccess,
+  mayLoosen,
+} from "@lando/landofile/project-host-inventory";
 import { emptyProvenance, provenanceOf } from "@lando/landofile/provenance";
 import { isPathWithin } from "@lando/paths";
 import { HostApprovalRequiredError, LandofileValidationError } from "@lando/sdk/errors";
@@ -25,7 +30,7 @@ import {
   effectiveReadiness,
   parseShortVolume,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 import { compileBuildSecrets } from "../planner/authored-build-secrets.ts";
 import { bindSource } from "../planner/authored-mount-entry.ts";
 import { canonicalBind, compileAuthoredMounts } from "../planner/authored-mounts.ts";
@@ -56,12 +61,22 @@ import type { ScratchApproval } from "./scratch-approval.ts";
 import { verifiedScratchInfrastructure } from "./scratch-infrastructure.ts";
 import { coveredContentDigest } from "./store.ts";
 
-export interface Exposure extends PendingApproval {
-  readonly scope: string;
-  /** All an approval covers, so everything here that can widen the access has to be in it. */
+/** Something that an approval covers. */
+interface CoveredPart {
   readonly content: unknown;
   /** Host paths in `content` that may be links. Where they lead is covered too. */
   readonly hostPaths?: readonly string[];
+}
+
+type CoveredParts = Arr.NonEmptyReadonlyArray<CoveredPart>;
+
+export interface Exposure extends PendingApproval {
+  readonly scope: string;
+  /**
+   * All an approval covers, so everything that can widen the access has to be in one of these. Each part is
+   * approved for itself, so that nobody is asked again when a project only takes one away.
+   */
+  readonly parts: CoveredParts;
   readonly unresolved?: true;
   readonly verifyUnchanged?: Effect.Effect<void, HostApprovalRequiredError>;
 }
@@ -181,6 +196,9 @@ const bindExposure = Effect.fnUntraced(function* (
   const source = yield* physical;
   if (roots.some((candidate) => isPathWithin(candidate, source))) return undefined;
   const outside = outsidePath(root, mount.source, source);
+  const access = (kind: "read" | "write") => ({
+    content: [kind, mount.target, source, mount.excludes ?? []],
+  });
   const isSocket = yield* Effect.promise(() =>
     stat(source).then(
       (found) => found.isSocket(),
@@ -193,7 +211,7 @@ const bindExposure = Effect.fnUntraced(function* (
     describe: (text) => mountDetail(text, service, mount, outside, isSocket),
     outside: [outside],
     scope: `bind:${service}:${mount.target}`,
-    content: [mount.target, source, mount.readOnly, mount.excludes ?? []],
+    parts: mount.readOnly ? [access("read")] : [access("read"), access("write")],
     verifyUnchanged: verifyLeadsTo(physical, source, root, () => report([item])),
   } satisfies DeclaredExposure;
 });
@@ -279,16 +297,18 @@ export const collectSecretFileExposures = Effect.fnUntraced(function* (
       describe: (text) => secretFileDetail(text, source.path, grants, outside),
       outside: [outside],
       scope: `secret-file:${name}`,
-      content: [
-        reviewed,
-        ...grants.map(([service, { uid, gid, mode, ...grant }]) => [
-          service,
-          "target" in grant ? ["file", grant.target] : ["build", grant.id],
-          uid,
-          gid,
-          mode,
-        ]),
-      ],
+      parts: Arr.isReadonlyArrayNonEmpty(grants)
+        ? Arr.map(grants, ([service, { uid, gid, mode, ...grant }]) => ({
+            content: [
+              reviewed,
+              service,
+              "target" in grant ? ["file", grant.target] : ["build", grant.id],
+              uid,
+              gid,
+              mode,
+            ],
+          }))
+        : [{ content: [reviewed] }],
       verifyUnchanged: verifyLeadsTo(physical, reviewed, root, () => report([item])),
     });
   }
@@ -301,12 +321,39 @@ const atPath = (document: unknown, path: ValidationIssuePath): unknown =>
     document,
   );
 
-const devicePaths = (path: ValidationIssuePath, value: unknown): readonly string[] =>
-  path.at(-1) !== "devices" || !Array.isArray(value)
-    ? []
-    : value
-        .map((device) => (typeof device === "string" ? device.split(":")[0] : device?.source))
-        .filter((source): source is string => typeof source === "string" && isAbsolute(source));
+const devicePaths = (device: unknown): readonly string[] => {
+  const source =
+    typeof device === "string" ? device.split(":")[0] : isPlainRecord(device) ? device.source : undefined;
+  return typeof source === "string" && isAbsolute(source) ? [source] : [];
+};
+
+const optionName = (option: unknown) =>
+  Array.isArray(option) ? option[0] : String(option).split(/[:=]/u, 1)[0];
+
+/** What an approval of a container setting covers: its value, and the one that limits it. */
+const securityParts = (path: ValidationIssuePath, [value, limit]: readonly unknown[]): CoveredParts => {
+  const entries = (): readonly CoveredPart[] => {
+    if (!Array.isArray(value)) return [];
+    switch (path[2]) {
+      case "cap_add":
+        return grantedCapabilities(value, limit).map((content) => ({ content }));
+      case "security_opt":
+        // The last of two `seccomp` options is the one that counts, so their order does too.
+        return [...Map.groupBy(value.filter(mayLoosen), optionName).values()].map((content) => ({ content }));
+      default:
+        return value.map((content) => ({ content, hostPaths: devicePaths(content) }));
+    }
+  };
+  const parts = entries();
+  return Arr.isReadonlyArrayNonEmpty(parts) ? parts : [{ content: value }];
+};
+
+/** Whether an approval of `reviewed` covers all of `parts`. */
+const coversParts = (reviewed: readonly CoveredPart[], parts: readonly CoveredPart[]) => {
+  const digest = ({ content }: CoveredPart) => coveredContentDigest("compose-value", content);
+  const approved = new Set(reviewed.map(digest));
+  return parts.every((part) => approved.has(digest(part)));
+};
 
 type ReviewedSetting = Pick<ProjectHostItem, "path" | "related">;
 
@@ -398,10 +445,10 @@ export const effectiveComposeSecurity = (
         path,
         file,
         scope: `container-security:${JSON.stringify(path)}`,
-        content: settings.map(({ value }) =>
-          path[2] === "security_opt" ? coveredPlannedOptions(value) : value,
+        parts: securityParts(
+          path,
+          settings.map(({ value }) => (path[2] === "security_opt" ? coveredPlannedOptions(value) : value)),
         ),
-        hostPaths: devicePaths(path, atPath(document, path)),
         describe: (text) =>
           containerSecurityDetail(
             text,
@@ -508,7 +555,7 @@ const effectiveHostReadiness = (
   plan: AppPlanBase,
   file: string,
   written: (path: ValidationIssuePath) => InvocationProgram = () => [],
-) =>
+): readonly Exposure[] =>
   Object.entries(plan.services).flatMap(([name, service]) => {
     const probe = effectiveReadiness(service);
     if (
@@ -520,12 +567,12 @@ const effectiveHostReadiness = (
     const path = ["services", name, service.readiness === undefined ? "healthcheck" : "readiness", "command"];
     return [
       {
-        kind: "readiness-command" as const,
+        kind: "readiness-command",
         file,
         path,
         scope: `readiness-command:${JSON.stringify(path)}`,
-        content: [probe.command],
-        describe: (text: ApprovalText) => readinessDetail(text, name, probe.command, path, written(path)),
+        parts: [{ content: probe.command }],
+        describe: (text) => readinessDetail(text, name, probe.command, path, written(path)),
       },
     ];
   });
@@ -533,9 +580,11 @@ const effectiveHostReadiness = (
 /** The settings of a plan whose Landofile is not at hand, under the approvals that cover them. */
 export const recordedConfigurationExposures = (plan: AppPlanBase, file: string): readonly Exposure[] => {
   const settings = effectiveComposeSecurity(plan, file);
-  const own = settings.filter(({ path: [section, name, ...setting], content }) => {
+  const own = settings.filter(({ path: [section, name, ...setting], parts }) => {
     const path = [section, copiedService({ plan }, String(name)), ...setting];
-    return !settings.some((source) => Bun.deepEquals([source.path, source.content], [path, content], true));
+    return !settings.some(
+      (source) => Bun.deepEquals(source.path, path, true) && coversParts(source.parts, parts),
+    );
   });
   return [...own, ...effectiveHostReadiness(plan, file)];
 };
@@ -583,24 +632,27 @@ export const collectConfigurationExposures = Effect.fnUntraced(function* (
         const projectSocket =
           agent && (path[0] === "sshAgent" ? document.sshAgent : document.gpgAgent)?.socket;
         // A plan that a provider recorded has the values themselves, so they are all that is covered.
-        const content =
-          kind === "container-security"
-            ? yield* coveredSecurity(item)
-            : agent === undefined
-              ? [atPath(document, path)]
-              : [...exposedValues(document, item), agent];
+        const values = kind === "container-security" ? yield* coveredSecurity(item) : undefined;
         authored.push({
           kind,
           file: declaringFile,
           path: source.path,
           describe: configurationDetail(kind, item, inventory),
           scope: `${kind}:${JSON.stringify(path)}`,
-          ...(status === "unresolved" || content === undefined ? { unresolved: true as const } : {}),
-          content,
-          hostPaths: [
-            ...devicePaths(path, atPath(document, path)),
-            ...(projectSocket === undefined ? [] : [projectSocket]),
-          ],
+          ...(status === "unresolved" || (kind === "container-security" && values === undefined)
+            ? { unresolved: true as const }
+            : {}),
+          parts:
+            values !== undefined
+              ? securityParts(path, values)
+              : agent === undefined
+                ? [{ content: atPath(document, path) }]
+                : [
+                    {
+                      content: [...exposedValues(document, item), agent],
+                      hostPaths: projectSocket === undefined ? [] : [projectSocket],
+                    },
+                  ],
         });
         break;
       }
@@ -612,7 +664,7 @@ export const collectConfigurationExposures = Effect.fnUntraced(function* (
           path: source.path,
           describe: (text) => [`Run the agent sandbox ${text.quoted(String(path[2]))}`],
           scope: `${kind}:${JSON.stringify(path)}`,
-          content: undefined,
+          parts: [{ content: undefined }],
           unresolved: true,
         });
         break;
@@ -658,11 +710,7 @@ export const collectConfigurationExposures = Effect.fnUntraced(function* (
       if (service === undefined) return false;
       const scope = `container-security:${JSON.stringify([section, service, ...setting])}`;
       const covered = authored.find((item) => item.scope === scope);
-      return (
-        covered !== undefined &&
-        coveredContentDigest("compose-value", covered.content) ===
-          coveredContentDigest("compose-value", exposure.content)
-      );
+      return covered !== undefined && coversParts(covered.parts, exposure.parts);
     });
   });
   const hostReadiness = effectiveHostReadiness(input.plan, file, written).flatMap((exposure) => {
@@ -673,7 +721,9 @@ export const collectConfigurationExposures = Effect.fnUntraced(function* (
         Bun.deepEquals(item.path, exposure.path, true),
     );
     if (!authoredHostProbe) return [{ ...exposure, unresolved: true as const }];
-    return Bun.deepEquals(exposure.content, [atPath(document, exposure.path)], true) ? [] : [exposure];
+    return Bun.deepEquals(exposure.parts, [{ content: atPath(document, exposure.path) }], true)
+      ? []
+      : [exposure];
   });
   return [...requiresApproval, ...materialized, ...hostReadiness];
 });
@@ -728,7 +778,16 @@ const landofileBinds = (
 };
 
 const sameExposure = (left: Exposure) => (right: Exposure) =>
-  left.scope === right.scope && Bun.deepEquals(left.content, right.content, true);
+  left.scope === right.scope && Bun.deepEquals(left.parts, right.parts, true);
+
+/**
+ * Whether a project picked what a mount reaches. A service type can mount a file that the project names:
+ * planning keeps it inside, but a container that can write the project could put a link there later.
+ */
+export const pickedByProject = (roots: readonly string[], mount: BindMountPlan) =>
+  mount.origin === "authored" ||
+  mount.includes !== undefined ||
+  (mount.role !== "app" && roots.some((root) => isPathWithin(root, mount.source)));
 
 /** What `mount` reaches outside every project root, for the service that a review of it names. */
 const mountExposures = Effect.fnUntraced(function* (
@@ -739,7 +798,7 @@ const mountExposures = Effect.fnUntraced(function* (
   mount: BindMountPlan,
   path?: ValidationIssuePath,
 ) {
-  if (mount.origin !== "authored" && mount.role !== "app") return [];
+  if (!pickedByProject(roots, mount)) return [];
   // A mount the Landofile doesn't write, such as one a type adds, has no place of its own to report.
   const undeclared = { file, layer: "canonical" as const };
   const at = (nested: ValidationIssuePath) => {
@@ -749,7 +808,9 @@ const mountExposures = Effect.fnUntraced(function* (
   };
   const report = yield* reportApprovals;
   const own =
-    mount.origin === "authored" ? yield* bindExposure(roots, service, mount, at([]), report) : undefined;
+    mount.origin === "authored" || mount.role !== "app"
+      ? yield* bindExposure(roots, service, mount, at([]), report)
+      : undefined;
   const authored =
     "landofile" in input
       ? input.landofile.document.services?.[ServiceName.make(service)]?.appMount
@@ -849,31 +910,37 @@ export const collectBindExposures = Effect.fnUntraced(function* (
   return bindings;
 });
 
-export const exposureGrant = (exposure: Exposure): Effect.Effect<ApprovalGrant> =>
+/** Where each host path leads that is a link, with the path. */
+const followLinks = (paths: readonly string[] = []) =>
   Effect.map(
-    Effect.forEach(exposure.hostPaths ?? [], (path) =>
-      Effect.promise(() => physicalBind(path).catch(() => path)),
+    Effect.forEach(paths, (path) =>
+      Effect.promise(async () => [path, await physicalBind(path).catch(() => path)] as const),
     ),
-    (targets) => {
-      const { scope, content, hostPaths = [], verifyUnchanged } = exposure;
-      const item = exposureItem(exposure);
-      const links = hostPaths.flatMap((path, index) => {
-        const target = targets[index] ?? path;
-        return target === path ? [] : [[path, target] as const];
-      });
-      return {
-        scope,
-        digest: coveredContentDigest("exposure", [content, links]),
-        items: [
-          {
-            ...item,
-            describe: (text) => [
-              ...item.describe(text),
-              ...links.map(([path, target]) => `  ${text.quoted(path)} leads to ${text.quoted(target)}.`),
-            ],
-          },
-        ],
-        ...(verifyUnchanged === undefined ? {} : { verifyUnchanged }),
-      };
-    },
+    (followed) => followed.filter(([path, target]) => target !== path),
   );
+
+export const exposureGrant = Effect.fnUntraced(function* (
+  exposure: Exposure,
+): Effect.fn.Return<ApprovalGrant> {
+  const { scope, verifyUnchanged } = exposure;
+  const item = exposureItem(exposure);
+  const parts = yield* Effect.forEach(exposure.parts, ({ content, hostPaths }) =>
+    Effect.map(followLinks(hostPaths), (links) => ({ content, links })),
+  );
+  return {
+    scope,
+    digests: Arr.map(parts, ({ content, links }) => coveredContentDigest("exposure", [content, links])),
+    items: [
+      {
+        ...item,
+        describe: (text) => [
+          ...item.describe(text),
+          ...parts.flatMap(({ links }) =>
+            links.map(([path, target]) => `  ${text.quoted(path)} leads to ${text.quoted(target)}.`),
+          ),
+        ],
+      },
+    ],
+    ...(verifyUnchanged === undefined ? {} : { verifyUnchanged }),
+  };
+});

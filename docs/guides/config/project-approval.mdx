@@ -80,11 +80,11 @@ A link inside the project that leads outside it counts as outside, even though i
 
 Your approval of an env file covers the file, not its values, so changing a value doesn't ask again. Lando checks a build folder again right before each build.
 
-When a service sets both `cap_add` and `cap_drop`, the question shows both, and dropping less later asks again. A seccomp profile in `security_opt` is part of the approval too: see [Tighten a service's security settings](./compose-service-block.mdx#tighten-a-services-security-settings). [Change how much console output a service keeps](./compose-service-block.mdx#change-how-much-console-output-a-service-keeps) lists the `logging` drivers and options that ask.
+When a service sets `cap_add: [ALL]`, the question shows its `cap_drop` too, and dropping less later asks again. A seccomp profile in `security_opt` is part of the approval too: see [Tighten a service's security settings](./compose-service-block.mdx#tighten-a-services-security-settings). [Change how much console output a service keeps](./compose-service-block.mdx#change-how-much-console-output-a-service-keeps) lists the `logging` drivers and options that ask.
 
 ## What never asks
 
-Settings that only take power away from a service need no approval: `cap_drop` on its own, `security_opt: ["no-new-privileges:true"]`, and `read_only`.
+Settings that only take power away from a service need no approval: `cap_drop`, `security_opt: ["no-new-privileges:true"]`, and `read_only`. You can drop everything and give back what the service needs, such as `cap_drop: [ALL]` with `cap_add: [CHOWN, SETUID, SETGID]`: `cap_add` asks only about powers that a container doesn't have by default in both Docker and Podman.
 
 Neither do settings that stay inside the app: files and folders in the project, named volumes, networks, ports, routes, resource limits, labels, `sysctls`, and `group_add`. A file you name yourself on the command line, such as `lando db:import ../dump.sql`, needs none either.
 
@@ -100,6 +100,10 @@ Two settings fail `lando app:config:lint` and `lando start`, and no approval all
 ## When Lando asks again
 
 `lando start` puts everything that is new or changed in one question, before it starts anything. A TypeScript layer or a Git include that needs your credentials is a separate, earlier question, because Lando can't read the rest of the project without it. If you answer no, the command stops and asks nothing else.
+
+The question marks a setting that you approved before with another value: `This changed since you approved it.` In JSON, that item has `"changed": true`. Lando can't tell this for an entry of `env_file`, or for a step of an event unless a task or script that it runs changed.
+
+Taking something away doesn't ask again. You can remove a device or a power from a list, make a mount read-only, or stop giving a secret to a service, and the next start goes on.
 
 Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions.
 

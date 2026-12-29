@@ -35,14 +35,17 @@ const project = (context: ScenarioContext) => {
         ),
       };
     }),
-    /** The settings `lando start` asks about, or none when it starts. */
+    /** The settings `lando start` asks about, with those it marks as changed, or none when it starts. */
     start: (flags = "") =>
       Effect.map(run(`start${flags}`), ({ exitCode, stdout }) => {
         const { error } = JSON.parse(stdout.trim().split("\n").at(-1) ?? "").envelope;
         return {
           exitCode,
           error: error?._tag,
-          asks: error?.items?.map(({ path }: { path: readonly string[] }) => path.join(".")),
+          asks: error?.items?.map(
+            ({ path, changed }: { path: readonly string[]; changed?: true }) =>
+              `${path.join(".")}${changed ? " changed" : ""}`,
+          ),
         };
       }),
     trust: Effect.map(run("app:trust"), ({ exitCode, stdout }) => ({ exitCode, ...JSON.parse(stdout) })),
@@ -70,7 +73,7 @@ export const cases: readonly GuideCase[] = [
         yield* landofile(
           app(
             "hardened",
-            "    cap_drop: [ALL]\n    read_only: true\n    security_opt: ['no-new-privileges:true']\n    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }\n    group_add: ['1001']\n",
+            "    cap_drop: [ALL]\n    cap_add: [CHOWN, SETUID, SETGID]\n    read_only: true\n    security_opt: ['no-new-privileges:true']\n    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }\n    group_add: ['1001']\n",
           ),
         );
         expect(yield* lint).toEqual({ valid: true, findings: [] });
@@ -93,8 +96,37 @@ export const cases: readonly GuideCase[] = [
           },
         ]);
         expect(yield* start()).toEqual(started);
+        for (const less of [
+          "    cap_add: [ALL]\n    cap_drop: [SYS_ADMIN, SYS_PTRACE]\n",
+          "    cap_add: [NET_ADMIN]\n",
+        ]) {
+          yield* landofile(app("hardened", less));
+          expect(yield* start()).toEqual(started);
+        }
         yield* landofile(app("hardened", "    cap_add: [ALL]\n"));
-        expect(yield* start()).toEqual(asks("services.web.cap_add"));
+        expect(yield* start()).toEqual(asks("services.web.cap_add changed"));
+      }),
+  },
+  {
+    id: "asking-for-less-needs-no-approval",
+    reason:
+      "Giving up a power or the right to change a mount must not ask again, and the question must mark what changed.",
+    tags: ["approval", "compose"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const { landofile, start, trust } = project(context);
+        const web = (powers: string, mount: string) =>
+          landofile(app("reduced", `    cap_add: [${powers}]\n    mounts: ["../shared:/shared${mount}"]\n`));
+        yield* write(context, "shared/notes.txt", "notes\n");
+        yield* web("NET_ADMIN, SYS_PTRACE", "");
+        yield* trust;
+        expect(yield* start()).toEqual(started);
+        yield* web("SYS_PTRACE", ":ro");
+        expect(yield* start()).toEqual(started);
+        yield* web("SYS_PTRACE, SYS_ADMIN", ":ro");
+        expect(yield* start()).toEqual(asks("services.web.cap_add changed"));
       }),
   },
   {
@@ -130,7 +162,18 @@ export const cases: readonly GuideCase[] = [
         yield* write(context, "project/profile.json", JSON.stringify(JSON.parse(PROFILE), null, 2));
         expect(yield* start()).toEqual(started);
         yield* write(context, "project/profile.json", PROFILE.replace('["read"]', '["read","write"]'));
-        expect(yield* start()).toEqual(asks("services.web.security_opt"));
+        expect(yield* start()).toEqual(asks("services.web.security_opt changed"));
+
+        // The engine uses the last profile, so swapping two that were approved gives the service another one.
+        const both = (options: string) => landofile(app("seccomp", `    security_opt: [${options}]\n`));
+        yield* both("'seccomp:unconfined', 'seccomp:./profile.json'");
+        yield* trust;
+        expect(yield* start()).toEqual(started);
+        yield* both("'seccomp:./profile.json', 'seccomp:unconfined'");
+        expect(yield* start()).toEqual(asks("services.web.security_opt changed"));
+        yield* landofile(
+          app("seccomp", "    security_opt: ['no-new-privileges:true', 'seccomp:./profile.json']\n"),
+        );
 
         yield* write(context, "project/profile.json", "[]");
         const { valid, findings } = yield* lint;
@@ -170,7 +213,7 @@ export const cases: readonly GuideCase[] = [
         expect(yield* makePipe).toBe(false);
 
         yield* write(context, "project/profile.json", '{"defaultAction":"SCMP_ACT_ALLOW"}');
-        expect(yield* start()).toEqual(asks("services.web.security_opt"));
+        expect(yield* start()).toEqual(asks("services.web.security_opt changed"));
         expect(yield* start(" --trust-project")).toEqual(started);
         expect(yield* makePipe).toBe(true);
       }),

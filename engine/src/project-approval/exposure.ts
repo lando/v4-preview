@@ -25,6 +25,7 @@ import {
   configurationDetail,
   exposureGrant,
   exposureItem,
+  pickedByProject,
   projectInventory,
   recordedConfigurationExposures,
 } from "./exposure-facts.ts";
@@ -202,9 +203,8 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
   const settings = recordedConfigurationExposures(plan, file);
   const readsHost = Object.values(plan.services).some(
     ({ mounts, secretFiles = [], buildSecrets = [] }) =>
-      mounts.some(
-        (mount) => mount.type === "bind" && (mount.origin === "authored" || mount.includes !== undefined),
-      ) || [...secretFiles, ...buildSecrets].some(({ source }) => source.kind === "file"),
+      mounts.some((mount) => mount.type === "bind" && pickedByProject([plan.root], mount)) ||
+      [...secretFiles, ...buildSecrets].some(({ source }) => source.kind === "file"),
   );
   if (settings.length === 0 && !readsHost) return;
   const root = yield* Effect.tryPromise({

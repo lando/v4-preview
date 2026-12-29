@@ -400,7 +400,7 @@ test("unattended container security reviews deny without prompting or recording 
       Effect.gen(function* () {
         for (const [key, value] of [
           ["privileged", true],
-          ["cap_add", ["NET_BIND_SERVICE"]],
+          ["cap_add", ["NET_ADMIN"]],
           ["devices", ["/dev/inert-fixture:/dev/inert-fixture"]],
         ] as const) {
           const service = makeServicePlanFixture({ extensions: { compose: { [key]: value } } });
