@@ -396,6 +396,15 @@ function* assemblePlan(
     ...topLevelEnvFiles.inputs,
     ...resolvedServices.flatMap(({ envFileInputs }) => envFileInputs),
   ]);
+  const admitCreate = (plan: CurrentExecutableAppPlan) =>
+    assertPlanCreateAdmission({
+      purpose,
+      appRoot,
+      capabilityContext,
+      plan,
+      activations: preparedApp.activations,
+      routerEnabled,
+    });
   if (planCache !== undefined) {
     const cached = yield* readCachedAppPlan({
       cacheRoot,
@@ -414,14 +423,7 @@ function* assemblePlan(
       // An entry is purpose-free because planning derives the same fields for either purpose: the
       // reading caller's purpose decides which capability refusals this plan must pass.
       const cachedEvents = compileEffectiveEvents({ ...eventContext, services: cached.services });
-      yield* assertPlanCreateAdmission({
-        purpose,
-        appRoot,
-        capabilityContext,
-        plan: { ...cached, events: cachedEvents },
-        activations: preparedApp.activations,
-        routerEnabled,
-      });
+      yield* admitCreate({ ...cached, events: cachedEvents });
       const plan = attachCompiledInvocationPlan(
         attachResolutionTooling(withCommittedLiteralDigests(cached, authoredLandofile), toolingResolution),
         invocationAuthority,
@@ -548,14 +550,7 @@ function* assemblePlan(
     invocationAuthority,
     compiledEvents,
   );
-  yield* assertPlanCreateAdmission({
-    purpose,
-    appRoot,
-    capabilityContext,
-    plan,
-    activations: preparedApp.activations,
-    routerEnabled,
-  });
+  yield* admitCreate(plan);
   yield* verifyComposedExtraArgs(plannedServiceDrafts, plan.services, landofilePath);
   yield* validateServiceProbes(plan);
   yield* validateRouteUrls({ ...routeUrlContext, plan });
