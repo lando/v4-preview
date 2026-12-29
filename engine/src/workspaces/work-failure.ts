@@ -4,10 +4,16 @@ import {
   mergeFailure,
   primaryFailureReason,
 } from "@lando/sdk/command-result";
-import { StateStoreError, WorkspaceRemoveRefusedError, WorkspaceUncertainError } from "@lando/sdk/errors";
+import {
+  StateStoreError,
+  WorkspaceExportError,
+  WorkspaceUncertainError,
+  WorkspaceUseEndedError,
+} from "@lando/sdk/errors";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import { Cause, Context, Effect, Exit, Option } from "effect";
 import type {
+  WorkspaceActivationError,
   WorkspaceCapabilityError,
   WorkspaceLifecycleCapability,
   WorkspaceObservation,
@@ -16,7 +22,7 @@ import { remediationForReceipt, uncertainRemediation } from "./guidance.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import type { TargetBucket } from "./journal.ts";
 import { failWithOwnerReceipt, primaryWorkspaceFailure } from "./owner-failure.ts";
-import { failureError, receipt, recordable, uncertain } from "./receipts.ts";
+import { failureError, receipt, recordable, unavailable } from "./receipts.ts";
 import { finish, quiesced } from "./settlement.ts";
 import type { TargetJournal, TargetWorkspace } from "./state.ts";
 
@@ -25,7 +31,7 @@ export type FinalObservation = {
   readonly failure: Cause.Cause<WorkspaceCapabilityError> | undefined;
 };
 
-export const commitWorkReceipt = <E = never>(
+export const commitWorkReceipt = <E extends WorkspaceActivationError = never>(
   write: Effect.Effect<WorkspaceReceipt, StateStoreError>,
   known: {
     readonly pending: WorkspaceReceipt;
@@ -77,36 +83,82 @@ const withObservationFailure = <E>(
     ? cause
     : mergeFailure(cause, observationFailure, "peer");
 
-const reportWorkCause = <E>(cause: Cause.Cause<E>, value: WorkspaceReceipt) => {
+export const workspaceDiagnostic = (error: WorkspaceActivationError | undefined) => {
+  switch (error?._tag) {
+    case "WorkspaceAdmissionError":
+    case "WorkspaceExportError":
+    case "WorkspaceMachineError":
+    case "WorkspaceNotFoundError":
+    case "WorkspaceNotStartedError":
+    case "WorkspaceRemoveRefusedError":
+    case "WorkspaceRequestError":
+    case "WorkspaceSourceError":
+    case "WorkspaceUnavailableError":
+    case "WorkspaceUncertainError":
+    case "WorkspaceUseEndedError":
+      return error;
+  }
+};
+
+export const presentWorkspaceFailure = (
+  error: NonNullable<ReturnType<typeof workspaceDiagnostic>>,
+  value: WorkspaceReceipt,
+) => {
+  const props = { message: error.message, context: { receipt: value } };
+  switch (error._tag) {
+    case "WorkspaceUncertainError":
+      return new WorkspaceUncertainError({
+        ...props,
+        reason: error.reason,
+        remediation: uncertainRemediation(value),
+      });
+    case "WorkspaceUnavailableError":
+      return unavailable(value, error.message);
+    case "WorkspaceExportError":
+    case "WorkspaceUseEndedError": {
+      const remediation = remediationForReceipt(value, error.remediation);
+      return error._tag === "WorkspaceExportError"
+        ? new WorkspaceExportError({ ...props, remediation, reason: error.reason })
+        : new WorkspaceUseEndedError({ ...props, remediation, reason: error.reason });
+    }
+    default: {
+      const failure = recordable(error);
+      return failure === undefined || failure.tag === "owner"
+        ? undefined
+        : failureError(failure, value, value.delivery === "settled" ? undefined : error.message);
+    }
+  }
+};
+
+const reportWorkCause = <E extends WorkspaceActivationError>(
+  cause: Cause.Cause<E>,
+  value: WorkspaceReceipt,
+) => {
   const reason = primaryFailureReason(cause);
-  const primary = primaryWorkspaceFailure(cause);
-  if (reason === undefined || value.delivery !== "unfinished") return failWithOwnerReceipt(cause, value);
-  const context = { receipt: value };
-  const updated =
-    primary instanceof WorkspaceUncertainError
-      ? new WorkspaceUncertainError({
-          reason: primary.reason,
-          message: primary.message,
-          remediation: uncertainRemediation(value),
-          context,
-        })
-      : primary instanceof WorkspaceRemoveRefusedError && value.method === "remove"
-        ? new WorkspaceRemoveRefusedError({
-            reason: primary.reason,
-            message: primary.message,
-            remediation: remediationForReceipt(value, primary.remediation),
-            context,
-          })
-        : undefined;
-  if (updated === undefined) return failWithOwnerReceipt(cause, value);
+  const primary = workspaceDiagnostic(primaryWorkspaceFailure(cause));
+  if (reason === undefined || value.delivery !== "unfinished" || primary === undefined)
+    return failWithOwnerReceipt(cause, value);
   const primaryRole = Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation);
+  // Preserve mixed or unconfirmed diagnostics unless replacing a supplied receipt or updating recovery guidance.
+  if (
+    primary.context?.receipt === undefined &&
+    primary._tag !== "WorkspaceUncertainError" &&
+    !(primary._tag === "WorkspaceRemoveRefusedError" && value.method === "remove") &&
+    (value.workspace === undefined ||
+      primaryRole !== undefined ||
+      Cause.hasDies(cause) ||
+      Cause.hasInterrupts(cause))
+  )
+    return failWithOwnerReceipt(cause, value);
+  const updated = presentWorkspaceFailure(primary, value);
+  if (updated === undefined) return failWithOwnerReceipt(cause, value);
   return failWithOwnerReceipt(
     mapFailureCause(cause, (error, role) => (error === primary && role === primaryRole ? updated : error)),
     value,
   );
 };
 
-export const failWorkCause = <E>(
+export const failWorkCause = <E extends WorkspaceActivationError>(
   cause: Cause.Cause<E>,
   value: WorkspaceReceipt,
   observationFailure?: Cause.Cause<WorkspaceCapabilityError>,
@@ -133,58 +185,23 @@ export const finishQuiescedStop = Effect.fnUntraced(function* (
   );
   const pending = receipt(context.intent, { journal, warnings, access: "inspect" });
   if (Exit.isFailure(observed)) {
-    if (
-      hasStateStoreFailure(observed.cause) ||
-      Cause.hasDies(observed.cause) ||
-      Cause.hasInterrupts(observed.cause)
-    )
-      return yield* failWorkCause(observed.cause, pending);
-    return undefined;
+    const { cause } = observed;
+    if (hasStateStoreFailure(cause) || Cause.hasDies(cause) || Cause.hasInterrupts(cause))
+      return yield* failWorkCause(cause, pending);
+    // An ordinary owner failure still permits the journaled stop; a workspace refusal does not.
+    if (workspaceDiagnostic(primaryWorkspaceFailure(cause)) === undefined) return undefined;
+    const write = finish(context.bucket, workspace, {
+      warnings,
+      checkpoint: { observation: { runtime: "unknown" } },
+    });
+    const value = yield* commitWorkReceipt(write, { pending, cause });
+    return yield* failWorkCause(cause, value);
   }
   if (!Option.getOrUndefined(observed.value)) return undefined;
   return yield* commitWorkReceipt(finish(context.bucket, workspace, { warnings, alreadyQuiesced: true }), {
     pending,
   });
 });
-
-export const reportsObservationFailure = (cause: Cause.Cause<WorkspaceCapabilityError>) => {
-  const primary = primaryWorkspaceFailure(cause);
-  return (
-    primary === undefined ||
-    recordable(primary)?.tag === "owner" ||
-    Cause.hasDies(cause) ||
-    Cause.hasInterrupts(cause)
-  );
-};
-
-const reportStepFailure = (
-  cause: Cause.Cause<WorkspaceCapabilityError>,
-  observationFailure: FinalObservation["failure"],
-  value: WorkspaceReceipt,
-) => {
-  const primary = primaryStepFailure(cause);
-  const failure = primary && recordable(primary);
-  const reported = withObservationFailure(cause, observationFailure);
-  if (
-    (primary instanceof WorkspaceRemoveRefusedError &&
-      value.method === "remove" &&
-      value.delivery === "unfinished") ||
-    primary === undefined ||
-    primary._tag === "StateStoreError" ||
-    failure?.tag === "owner" ||
-    Cause.hasDies(reported) ||
-    Cause.hasInterrupts(reported)
-  ) {
-    return reportWorkCause(reported, value);
-  }
-  const controllerError = failure === undefined ? uncertain(value) : failureError(failure, value);
-  return failWithOwnerReceipt(
-    mapFailureCause(reported, (error, role) =>
-      error === primary && role === undefined ? controllerError : error,
-    ),
-    value,
-  );
-};
 
 export const finishFailedStep = Effect.fnUntraced(function* (
   cause: Cause.Cause<WorkspaceCapabilityError>,
@@ -208,5 +225,14 @@ export const finishFailedStep = Effect.fnUntraced(function* (
     }),
     { pending: context.pending, observationFailure: observation.failure, cause },
   );
-  return yield* reportStepFailure(cause, observation.failure, value);
+  const reported = withObservationFailure(cause, observation.failure);
+  if (value.delivery !== "settled" || failure === undefined || failure.tag === "owner")
+    return yield* reportWorkCause(reported, value);
+  const controllerError = failureError(failure, value);
+  return yield* failWithOwnerReceipt(
+    mapFailureCause(reported, (error, role) =>
+      error === primary && role === undefined ? controllerError : error,
+    ),
+    value,
+  );
 });

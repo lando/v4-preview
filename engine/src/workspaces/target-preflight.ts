@@ -4,17 +4,10 @@ import {
   mergeFailure,
   primaryFailureReason,
 } from "@lando/sdk/command-result";
-import { WorkspaceExportError, WorkspaceUncertainError, WorkspaceUseEndedError } from "@lando/sdk/errors";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import { Cause, Context, Effect, Predicate } from "effect";
 import { type AdmissionInput, type Lookup, lookup, precheck } from "./admission.ts";
-import type {
-  StepCommand,
-  WorkspaceCapabilityError,
-  WorkspaceLifecycleCapability,
-  WorkspaceTargetError,
-} from "./capabilities.ts";
-import { remediationForReceipt, uncertainRemediation } from "./guidance.ts";
+import type { StepCommand, WorkspaceLifecycleCapability, WorkspaceTargetError } from "./capabilities.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import { type TargetBucket, journalInvariant } from "./journal.ts";
 import {
@@ -29,52 +22,25 @@ import {
   receipt,
   recordable,
   recoveryActions,
-  unavailable,
   uncertain,
 } from "./receipts.ts";
 import { quiesced } from "./settlement.ts";
 import { maintainStop } from "./stop-maintenance.ts";
 import type { TargetLocks } from "./target-locks.ts";
 import { getState, recordRefusal, respond, unavailabilityReceipt } from "./target-response.ts";
-import { hasStateStoreFailure, primaryPreflightFailure } from "./work-failure.ts";
-
-const presentPreflightFailure = (error: WorkspaceCapabilityError, value: WorkspaceReceipt) => {
-  switch (error._tag) {
-    case "WorkspaceUnavailableError":
-      return unavailable(value, error.message);
-    case "WorkspaceUncertainError":
-      return new WorkspaceUncertainError({
-        reason: error.reason,
-        message: error.message,
-        remediation: uncertainRemediation(value),
-        context: { receipt: value },
-      });
-    case "WorkspaceExportError":
-    case "WorkspaceUseEndedError": {
-      const props = {
-        message: error.message,
-        remediation: remediationForReceipt(value, error.remediation),
-        context: { receipt: value },
-      };
-      return error._tag === "WorkspaceExportError"
-        ? new WorkspaceExportError({ ...props, reason: error.reason })
-        : new WorkspaceUseEndedError({ ...props, reason: error.reason });
-    }
-    default: {
-      const failure = recordable(error);
-      return failure === undefined || failure.tag === "owner"
-        ? undefined
-        : failureError(failure, value, value.delivery === "settled" ? undefined : error.message);
-    }
-  }
-};
+import {
+  hasStateStoreFailure,
+  presentWorkspaceFailure,
+  primaryPreflightFailure,
+  workspaceDiagnostic,
+} from "./work-failure.ts";
 
 const reportPreflightCause = (cause: Cause.Cause<WorkspaceTargetError>, value: WorkspaceReceipt) => {
   const reason = primaryFailureReason(cause);
-  const error = primaryWorkspaceFailure(cause);
-  if (reason === undefined || error === undefined || error instanceof ReplayedOwnerFailure)
-    return failWithOwnerReceipt(cause, value);
-  const updated = presentPreflightFailure(error, value);
+  const primary = primaryWorkspaceFailure(cause);
+  const error = primary instanceof ReplayedOwnerFailure ? undefined : workspaceDiagnostic(primary);
+  if (reason === undefined || error === undefined) return failWithOwnerReceipt(cause, value);
+  const updated = presentWorkspaceFailure(error, value);
   if (updated === undefined) return failWithOwnerReceipt(cause, value);
   const primaryRole = Context.getOrUndefined(Cause.reasonAnnotations(reason), FailureRoleAnnotation);
   return failWithOwnerReceipt(

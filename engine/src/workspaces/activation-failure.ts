@@ -4,7 +4,7 @@ import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import { Cause, Effect, Exit, type Scope } from "effect";
 import type { CompletedStep, WorkspaceActivationError } from "./capabilities.ts";
 import type { TargetBucket } from "./journal.ts";
-import { failureError, recordable, uncertain } from "./receipts.ts";
+import { failureError, recordable } from "./receipts.ts";
 import { finish, stopped } from "./settlement.ts";
 import type { TargetWorkspace } from "./state.ts";
 import {
@@ -89,11 +89,9 @@ export const finishFailedActivation = Effect.fnUntraced(function* (
     { pending: context.pending, observationFailure: observation.failure, cause },
   );
   const controllerError =
-    classified === "indeterminate"
-      ? uncertain(value)
-      : classified !== undefined && classified !== "unlisted" && classified.tag !== "owner"
-        ? failureError(classified, value)
-        : undefined;
+    canSettle && classified !== "unlisted" && classified.tag !== "owner"
+      ? failureError(classified, value)
+      : undefined;
   const reported =
     controllerError === undefined
       ? cause

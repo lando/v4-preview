@@ -27,7 +27,6 @@ import {
   finishFailedStep,
   hasStateStoreFailure,
   primaryStepFailure,
-  reportsObservationFailure,
 } from "./work-failure.ts";
 
 export type WorkContext = {
@@ -243,8 +242,7 @@ export const perform = (context: WorkContext, initial: Cursor) =>
         ...(failure !== undefined ? { failure } : complete ? {} : { checkpoint: { observation } }),
       });
       const value = yield* commitWorkReceipt(write, { pending, observationFailure });
-      if (observationFailure !== undefined && reportsObservationFailure(observationFailure))
-        return yield* failWorkCause(observationFailure, value);
+      if (observationFailure !== undefined) return yield* failWorkCause(observationFailure, value);
       if (failure !== undefined) return yield* failureError(failure, value);
       return complete ? value : yield* uncertain(value);
     }),
