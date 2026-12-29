@@ -2,9 +2,60 @@ import { expect, test } from "bun:test";
 import { classifyVolumeArchiveCommand } from "@lando/container-runtime/volume-archive";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { DataTransferError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Exit } from "effect";
-import { store, withCatalog } from "./catalog-fixture.ts";
-import { client, generation, interrupted } from "./publication-fixture.ts";
+import { run, runScoped, store, withCatalog } from "./catalog-fixture.ts";
+import { archive, client, generation, interrupted, source, target } from "./publication-fixture.ts";
+
+test.each(["publish", "dispose"])(
+  "a source-bound copy needs its importer through disposal: outage after %s",
+  (phase) =>
+    withCatalog(async (f) => {
+      const { provider, engine, read, record } = await interrupted(f);
+      const exporter = client(f);
+      exporter.engine.containers.behavior = { stdout: archive };
+      const { coordinationKey } = await run(provider.locateVolume(target));
+      const down = new ProviderUnavailableError({
+        providerId: "lando",
+        operation: "info",
+        message: "Runtime disconnected",
+        remediation: "Run `lando doctor`.",
+      });
+      let afterCleanup: number | undefined;
+      engine.observers.set("container.delete", () => {
+        const cmd = engine.containers.history.at(-1)?.config.Cmd ?? [];
+        if (classifyVolumeArchiveCommand(cmd).kind !== phase) return;
+        afterCleanup = engine.requests.length;
+        engine.fail("engine.info", down);
+      });
+      const mover = f.mover({ ...provider, exportVolume: exporter.plane.exportVolume });
+      const result = await runScoped(
+        mover.transfer({ from: source, to: target, overwrite: true }).pipe(Effect.result),
+      );
+      const pending = await run(readVolumePublication(f.stateStore, coordinationKey));
+      const helpers = engine.containers.history.map(
+        ({ config }) => classifyVolumeArchiveCommand(config.Cmd ?? []).kind,
+      );
+      expect(afterCleanup).toBeDefined();
+      expect(await read()).toEqual(record);
+      if (phase === "publish") {
+        expect(helpers).toEqual(["extract", "publish"]);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { cause: { details: { phase: "dispose" } } },
+        });
+        expect(pending).toMatchObject({ operation: "import" });
+        expect(pending?.engine).toBeUndefined();
+      } else {
+        expect(helpers).toEqual(["extract", "publish", "dispose"]);
+        expect(result._tag).toBe("Success");
+        expect(pending).toBeNull();
+        expect(
+          engine.requests.slice(afterCleanup).filter(({ operation }) => operation === "engine.info"),
+        ).toEqual([]);
+      }
+    }),
+);
 
 test.each([
   "initial observation",

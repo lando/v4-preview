@@ -224,7 +224,15 @@ const publicationClient = Effect.fnUntraced(function* (
   const confirm = Effect.suspend(() => (proof.failure ? Effect.failCause(proof.failure) : probe));
   proof.confirm = confirm;
   yield* confirm;
-  return { kind, binding, confirm, confirmedByCaller: proof === check };
+  const confirmOnReturn = () => {
+    if (proof === check) return Effect.void;
+    // A source-only binding has no target successor to verify after disposal.
+    // Keep any failed helper proof without probing a completed import again.
+    if (kind === "import" && check.kind === "transaction" && binding.key === undefined)
+      return proof.failure ?? Effect.void;
+    return confirm;
+  };
+  return { kind, binding, confirm, confirmOnReturn };
 });
 
 export const onPublicationEngine = (client: PublicationClient, role: "observe" | "import" = "observe") =>
@@ -233,7 +241,7 @@ export const onPublicationEngine = (client: PublicationClient, role: "observe" |
     if (!local) return yield* action;
     // Locators and loaders inside an import must not replace the extractor's proof at beforeCommit.
     const result = yield* action.pipe(Effect.provideService(CurrentPublicationEngine, local));
-    if (!local.confirmedByCaller) yield* local.confirm;
+    yield* local.confirmOnReturn();
     return result;
   });
 
