@@ -35,7 +35,7 @@ import { revokeProjectHostApproval } from "../../src/project-approval/typescript
 const first = {
   canonicalRoot: "/example",
   scope: "typescript",
-  digest: coveredContentDigest("typescript", "first"),
+  digests: [coveredContentDigest("typescript", "first")] as const,
   items: [
     { kind: "typescript", file: "/example/.lando.ts", path: [], describe: () => ["Run it"] },
   ] satisfies [PendingApproval],
@@ -50,10 +50,10 @@ const require = (
   { canonicalRoot, ...grant }: Approval,
   decide?: DecideProjectApproval,
 ) => requireProjectApprovals(state, { canonicalRoot, grants: [grant] }, decide);
-const has = (state: StateStoreShape, { canonicalRoot, scope, digest }: typeof first) =>
+const has = (state: StateStoreShape, { canonicalRoot, scope, digests }: typeof first) =>
   Effect.gen(function* () {
     const store = yield* makeHostApprovalStore(state);
-    return (yield* store.missing(canonicalRoot, [{ scope, digest }])).length === 0;
+    return (yield* store.missing(canonicalRoot, [{ scope, digests }])).length === 0;
   });
 const drifted = (message: string) =>
   Effect.fail(
@@ -142,7 +142,7 @@ test("a stored grant still needs matching content and snapshot verification", as
   await Effect.runPromise(
     Effect.gen(function* () {
       const state = makeTestStateStore().service;
-      const changed = { ...first, digest: coveredContentDigest("typescript", "changed") };
+      const changed = { ...first, digests: [coveredContentDigest("typescript", "changed")] as const };
       const rejected = yield* Effect.flip(
         require(state, { ...first, verifyUnchanged: drifted("stale") }, yes),
       );
@@ -280,7 +280,7 @@ test("one question covers everything that is missing, and names a covered approv
   const state = makeTestStateStore().service;
   const grant = (scope: string) => ({
     scope,
-    digest: coveredContentDigest(scope, scope),
+    digests: [coveredContentDigest(scope, scope)] as const,
     items: [
       { kind: "event-command", file: "/example/.lando.yml", path: [scope], describe: () => [scope] },
     ] satisfies [PendingApproval],
@@ -305,10 +305,55 @@ test("one question covers everything that is missing, and names a covered approv
       yield* ask([grant("task"), grant("mount")]);
       yield* ask([step]);
       // A step whose task changed is shown again, because its text shows the task.
-      yield* ask([{ ...step, covers: [{ ...grant("task"), digest: coveredContentDigest("task", "new") }] }]);
+      yield* ask([
+        { ...step, covers: [{ ...grant("task"), digests: [coveredContentDigest("task", "new")] as const }] },
+      ]);
     }),
   );
   expect(asked).toEqual([["mount", "step"], ["step"]]);
+});
+
+test("the question says what changed since a yes, and not where that yes can be for something else", async () => {
+  const state = makeTestStateStore().service;
+  const grant = (scope: string, first: string, ...others: string[]): ApprovalGrant => ({
+    scope,
+    digests: [
+      coveredContentDigest(scope, first),
+      ...others.map((content) => coveredContentDigest(scope, content)),
+    ],
+    items: [
+      { kind: "event-command", file: "/example/.lando.yml", path: [scope], describe: () => [scope] },
+    ] satisfies [PendingApproval],
+  });
+  const asked: (readonly [string, boolean])[] = [];
+  const ask = (grants: Parameters<typeof requireProjectApprovals>[1]["grants"]) =>
+    requireProjectApprovals(state, { canonicalRoot: "/example", grants }, ({ items }) =>
+      Effect.sync(() => {
+        asked.push(...items.map(({ path, changed = false }) => [String(path[0]), changed] as const));
+        return true;
+      }),
+    );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* ask([grant("devices", "one"), grant("event:post-start", "a"), grant("env-file:web", "a")]);
+      asked.length = 0;
+      yield* ask([
+        grant("devices", "one", "two"),
+        grant("event:post-start", "b"),
+        grant("env-file:web", "b"),
+        grant("privileged", "true"),
+        { ...grant("event:pre-start", "a"), covers: [grant("devices", "three")] },
+      ]);
+    }),
+  );
+  expect(asked).toEqual([
+    ["devices", true],
+    ["event:post-start", false],
+    ["env-file:web", false],
+    ["privileged", false],
+    // Its text shows what changed.
+    ["event:pre-start", true],
+  ]);
 });
 
 test.each(["check", "settled"] as const)("a %s run asks and approves nothing", async (mode) => {

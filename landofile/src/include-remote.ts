@@ -38,6 +38,7 @@ export const fetchGit = async (
     version: parsed.ref,
     cacheKind: "git",
     fragmentRelPath: parsed.path,
+    signal,
     openCached: (commit) => runSource(cache.openGit(commit), signal),
     acquire: async (resolved, options) => {
       const session = await requiredSourceSession(ctx, signal);
@@ -83,6 +84,7 @@ export const fetchGit = async (
           identity: parsed.sourceId.slice(0, -(parsed.path.length + 1)),
           acquisitionSource: parsed.cloneUrl,
           authorizeHostAccess,
+          beforeRemoteAcquire: ctx.beforeRemoteAcquire,
           resolved: fragment.resolved ?? "",
           snapshotRoot: fragment.snapshotRoot,
           key: fragment.key,
@@ -102,6 +104,7 @@ export const fetchNpm = async (
     version: parsed.requestedVersion,
     cacheKind: "npm",
     fragmentRelPath: parsed.path,
+    signal,
     openCached: (version) => runSource(cache.lookupNpm({ name: parsed.packageName, version }), signal),
     acquire: async (resolved, options) => {
       const session = await requiredSourceSession(ctx, signal);
@@ -134,6 +137,7 @@ export const fetchNpm = async (
           kind: "npm",
           identity: `npm:${parsed.packageName}`,
           acquisitionSource: parsed.packageName,
+          beforeRemoteAcquire: ctx.beforeRemoteAcquire,
           resolved: fragment.resolved ?? "",
           snapshotRoot: fragment.snapshotRoot,
           key: fragment.key,

@@ -57,7 +57,7 @@ export const makeWorld = (
     readonly secretStore?: SecretStoreShape;
     readonly provider?: Partial<RuntimeProviderShape>;
     readonly canPreview?: false;
-    readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService>;
+    readonly layer?: Layer.Layer<CertificateAuthorityResolver | PathsService> | Layer.Layer<never>;
     readonly router?: Layer.Layer<RouterService>;
     readonly records?: Pick<
       NonNullable<Parameters<typeof makeHarness>[0]>,

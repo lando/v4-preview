@@ -85,6 +85,7 @@ import {
   PreProviderApplyEvent,
   PreProviderExecEvent,
 } from "./provider.ts";
+import { recoveryEventMembers } from "./recovery.ts";
 import { PaintBannerEvent } from "./renderer.ts";
 import { CodeSnippetEvent, DiffRenderEvent, MarkdownBlockEvent } from "./rich-render.ts";
 import { ScratchLifecycleEvent } from "./scratch.ts";
@@ -188,6 +189,7 @@ type LandoEventMembers = readonly [
   typeof PostDataTransferEvent,
   typeof PreVolumeSnapshotEvent,
   typeof PostVolumeSnapshotEvent,
+  ...typeof recoveryEventMembers,
   typeof PrePullEvent,
   typeof PostPullEvent,
   typeof PrePushEvent,
@@ -304,6 +306,7 @@ export const LandoEvent: Schema.Union<LandoEventMembers> = Schema.Union([
   PostDataTransferEvent,
   PreVolumeSnapshotEvent,
   PostVolumeSnapshotEvent,
+  ...recoveryEventMembers,
   PrePullEvent,
   PostPullEvent,
   PrePushEvent,

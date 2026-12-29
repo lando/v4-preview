@@ -50,7 +50,7 @@ const typeScriptGrant = (
   review: Effect.Success<ReturnType<typeof prepareTypeScriptApprovalContent>>,
 ): ApprovalGrant => ({
   scope: `typescript:${relative(appRoot, filePath)}`,
-  digest: review.digest,
+  digests: [review.digest],
   items: [typeScriptApproval(filePath)],
   verifyUnchanged: review.verifyUnchanged.pipe(mapFailures(loadFailure(appRoot, filePath))),
 });

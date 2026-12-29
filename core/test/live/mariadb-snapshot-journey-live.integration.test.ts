@@ -104,7 +104,7 @@ for (const provider of providers) {
               "",
             ].join("\n"),
           );
-          const started = await fixture.lando(["start", "--format=json"]);
+          const started = await fixture.lando(["start", "--trust-project", "--format=json"]);
           expect(started.exitCode, started.artifact).toBe(0);
           expect(lastEnvelope(started.stdout).ok, started.artifact).toBe(true);
 

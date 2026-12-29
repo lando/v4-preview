@@ -69,7 +69,10 @@ export const WORKSPACE_EDGE_TABLE: Readonly<Record<string, WorkspaceEdgePolicy>>
     devDependencies: [],
   },
   "@lando/scaffold": { dependencies: ["@lando/sdk"], devDependencies: [] },
-  "@lando/git": { dependencies: ["@lando/sdk", "@lando/redaction"], devDependencies: [] },
+  "@lando/git": {
+    dependencies: ["@lando/sdk", "@lando/redaction", "@lando/state-store"],
+    devDependencies: [],
+  },
   "@lando/source-acquisition": {
     dependencies: ["@lando/git", "@lando/sdk", "@lando/paths", "@lando/redaction", "@lando/state-store"],
     devDependencies: [],

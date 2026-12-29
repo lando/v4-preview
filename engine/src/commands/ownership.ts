@@ -54,7 +54,7 @@ export type CommandOwner =
 
 /**
  * How a command holds a token: its id, a declared alias, a built-in's flag spelling (such as `-v`),
- * a reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`), a fixed alias (`start`
+ * a reserved built-in name (`run`, `scratch`, `scratch:*`, `global:*`, `init`, `create`), a fixed alias (`start`
  * for `app:start`), a `custom` binding, or a task's own name. No alias policy touches a flag spelling,
  * a reserved name, or a fixed alias.
  */

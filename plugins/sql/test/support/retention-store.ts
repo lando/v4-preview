@@ -45,7 +45,7 @@ export const makeRetentionTestDeps = async (
   const removed: string[] = [];
   const captured: string[] = [];
   const warnings: unknown[] = [];
-  const moverForRoot = (sourceRoot: string) =>
+  const moverForRoot = (sourceRoot: string, storage = stateStore) =>
     makeDataMoverService(
       Effect.succeed(
         RuntimeProvider.of({
@@ -81,7 +81,7 @@ export const makeRetentionTestDeps = async (
         }),
       ),
       { redactText: (text) => text, publish: () => Effect.void },
-      { paths, stateStore, privateFileAccess },
+      { paths, stateStore: storage, privateFileAccess },
     );
   const mover = moverForRoot(harness.root);
   const deps = {
@@ -133,5 +133,5 @@ export const makeRetentionTestDeps = async (
       ),
     );
   };
-  return { harness, deps, snapshot, mover, removed, captured, warnings };
+  return { harness, deps, snapshot, mover, moverForRoot, stateStore, removed, captured, warnings };
 };

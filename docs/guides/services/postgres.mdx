@@ -28,7 +28,7 @@ services:
 
 `creds.password` is the superuser password, so Postgres takes no `creds.rootPassword`.
 
-For a private password, use `password: '${secret:DB_PASSWORD}'` and set its [secret store](../config/secret-stores.mdx) value before starting the app. The server, the `psql` task, and `lando db:*` all receive that same resolved value.
+For a private password, use `password: '${secret:DB_PASSWORD}'` and set its [secret store](../config/secret-stores.mdx) value before starting the app. Lando asks for your [approval to read that secret](../config/project-approval.mdx#approve-secret-references) at the first start. The server, the `psql` task, and `lando db:*` all receive that same resolved value.
 
 Start it. Lando puts the database on the app network:
 

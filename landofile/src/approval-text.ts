@@ -3,6 +3,7 @@ import { expressionScopeRoots, parseLandofileValueEither } from "@lando/sdk/expr
 import { projectTextLines, quoteProjectText } from "@lando/sdk/renderer";
 import { REDACTED, type Redactor, createRedactor, isSecretFieldName } from "@lando/sdk/secrets";
 import { Array as Arr, Result } from "effect";
+import type { EnvironmentRead } from "./environment-dependencies.ts";
 
 /**
  * The only ways to put a project's text in an item. Each one hides what the reader of the item must not
@@ -125,6 +126,31 @@ export const typeScriptApproval = (file: string): PendingApproval => ({
   describe: () => [
     "Run this TypeScript Landofile whenever Lando reads the app",
     "  A change to it, or to a file it imports, asks again.",
+  ],
+});
+
+export const environmentApproval = ({ name, source: { file, path } }: EnvironmentRead): PendingApproval => ({
+  kind: "environment",
+  file,
+  path,
+  describe: (text) => [
+    name === "*"
+      ? "Read any variable from your environment"
+      : `Read ${text.quoted(name)} from your environment`,
+  ],
+});
+
+export const secretReferenceApproval = (
+  reference: string,
+  { file, path }: Pick<HostApprovalRequest, "file" | "path">,
+): PendingApproval => ({
+  kind: "secret-reference",
+  file,
+  path,
+  describe: (text) => [
+    reference.includes("://")
+      ? `Read ${text.quoted(reference)} from your secret store`
+      : `Read the secret ${text.quoted(reference)}`,
   ],
 });
 

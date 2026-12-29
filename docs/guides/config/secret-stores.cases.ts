@@ -44,13 +44,13 @@ export const cases: readonly GuideCase[] = [
         yield* write(missingLandofile(600));
         yield* Effect.addFinalizer(() => cli("lando destroy --yes --volumes").pipe(Effect.orDie));
 
-        const neverStarted = yield* context.runCli("lando start --format=json");
+        const neverStarted = yield* context.runCli("lando start --trust-project --format=json");
         expect(envelopeOf(neverStarted.stdout).error).toMatchObject(ALL_MISSING);
 
         yield* runWith(context, {
           LANDO_SECRET_FIRST_KEY: "first-missing-canary",
           LANDO_SECRET_SECOND_KEY: "second-missing-canary",
-        })("lando start --format=json");
+        })("lando start --trust-project --format=json");
         const started = yield* observe;
 
         yield* cli("lando restart --format=json");

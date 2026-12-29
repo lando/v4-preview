@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
-import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
+import { UninstallProtectedPathError, causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import type { AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Cause, Effect, Schema } from "effect";
@@ -207,12 +207,8 @@ export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(function* 
       Effect.catchCause((cause) => {
         const error = Cause.squash(cause);
         // Uninstall stops every later removal when it sees this refusal.
-        const refused =
-          typeof error === "object" &&
-          error !== null &&
-          "_tag" in error &&
-          error._tag === "UninstallProtectedPathError";
-        if (refused || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
+        if (error instanceof UninstallProtectedPathError || Cause.hasInterrupts(cause))
+          return Effect.failCause(cause);
         return Effect.sync(() => {
           failures.push({ path: runDir, detail: causeMessage(error) });
         });

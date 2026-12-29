@@ -14,6 +14,7 @@ import {
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { privateRuntimeDirName } from "@lando/container-runtime/podman/managed-invocation";
+import { UninstallRuntimeDirError } from "@lando/sdk/errors";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
@@ -25,7 +26,6 @@ import {
 import { installWorkspace } from "../../src/install/previous-builds";
 import {
   type RemoveRuntimeDirDeps,
-  UninstallRuntimeDirError,
   buildUninstallPlan,
   chmodTreeUserWritable,
   defaultRemoveRuntimeDir,

@@ -3,7 +3,7 @@ import { fixedAliasOwner, reservedToolingNameOwner } from "./reserved-tokens.ts"
 
 /**
  * Why no `commandAliases` setting moves a token: `reserved-alias` for a reserved built-in name (`run`,
- * `scratch`, `scratch:*`, `init`, `create`), `fixed-alias` for the short name of an `app:` built-in
+ * `scratch`, `scratch:*`, `global:*`, `init`, `create`), `fixed-alias` for the short name of an `app:` built-in
  * (`start` for `app:start`).
  */
 export type UnmovableAliasRule = "reserved-alias" | "fixed-alias";

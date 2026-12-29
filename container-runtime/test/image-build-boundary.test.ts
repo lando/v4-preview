@@ -213,6 +213,37 @@ test("verifies an untagged base by ID and the final build by tag", async () => {
   }
 });
 
+test("asks for a lowercase dockerfile by name, because Podman does not look for one", async () => {
+  const context = await mkdtemp(join(tmpdir(), "lando-build-lowercase-"));
+  try {
+    await writeFile(join(context, "dockerfile"), "FROM alpine\n");
+    const builds: (string | null)[] = [];
+    const api = {
+      request: ({ path }: { readonly path: string }) => {
+        const url = new URL(path, "http://engine");
+        if (url.pathname === "/build") builds.push(url.searchParams.get("dockerfile"));
+        return Effect.succeed({ status: 200, body: '{"aux":{"ID":"sha256:built"}}\n' });
+      },
+    };
+    await Effect.runPromise(
+      buildContainerArtifact(
+        {
+          labels: { "dev.lando.test": "boundary" },
+          app: appId,
+          service: serviceName,
+          plan: plan(service({ artifact: { kind: "build", context: AbsolutePath.make(context) } })),
+          buildKey: "lowercase",
+          ref: "lando-build-docker-web-lowercase",
+        },
+        { providerId, api, hostEnv: {} },
+      ),
+    );
+    expect(builds).toEqual(["dockerfile"]);
+  } finally {
+    await rm(context, { recursive: true, force: true });
+  }
+});
+
 test("redacts build arguments from surfaced stream errors", async () => {
   const secret = "top secret/+?";
   const context = await mkdtemp(join(tmpdir(), "lando-build-secret-boundary-"));

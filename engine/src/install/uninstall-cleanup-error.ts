@@ -1,16 +1,4 @@
-import { Schema } from "effect";
-
-export class UninstallResourceCleanupError extends Schema.TaggedError<UninstallResourceCleanupError>()(
-  "UninstallResourceCleanupError",
-  {
-    message: Schema.String,
-    removed: Schema.Array(Schema.String),
-    retained: Schema.Array(Schema.String),
-    failed: Schema.Array(Schema.String),
-    remediation: Schema.String,
-    cause: Schema.optional(Schema.Unknown),
-  },
-) {}
+import { UninstallResourceCleanupError } from "@lando/sdk/errors";
 
 export const UNINSTALL_CLEANUP_REMEDIATION =
   "Lando kept the managed runtime and its state; resolve the listed failures, then rerun the same command.";

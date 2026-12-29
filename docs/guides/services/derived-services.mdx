@@ -62,6 +62,8 @@ lando info
 
 Now `web` is running and `worker` is stopped. `from` gives the worker the same prerequisites as `web`, but neither service needs the other running. A plain `lando start` starts both.
 
+Starting one service never counts as the first start of another. In a worktree [seeded from a checkpoint](../tooling/git-worktrees.mdx#seed-the-worktrees-database), a `lando start -s worker` that doesn't bring up the database leaves it as seeded. Lando still checks the database's image against the checkpoint when the database first starts.
+
 When you're done, `lando destroy --volumes` removes this example's containers and volumes, including its `node_modules` volume.
 
 ## Use your own worker command

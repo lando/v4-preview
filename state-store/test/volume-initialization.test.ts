@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AbsolutePath, type VolumeIdentity, VolumeInitializationRecord } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  ServiceName,
+  type VolumeIdentity,
+  VolumeInitializationRecord,
+} from "@lando/sdk/schema";
 import { StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import * as StateStoreLayer from "../src/service.ts";
@@ -14,6 +19,7 @@ import {
   volumeNeedsRootInitialization,
   volumeRootSettleDeferred,
 } from "../src/volume-initialization.ts";
+import { requireExclusiveVolumeLock, withPhysicalVolumeLock } from "../src/volume-lock.ts";
 
 const identity: VolumeIdentity = {
   coordinationKey: "socket/data",
@@ -260,29 +266,81 @@ test("skipRoot settles pending, in-progress, and failed volumes without allowing
     expect((await Effect.runPromise(inProgressState.read))?.root).toBe("initialized");
   }));
 
-test("v1 receipt without root migrates as already initialized and refuses root re-ownership", () =>
+test.each([1, 2])("v%d receipts migrate as initialized without a pending checkpoint image", (version) =>
   isolated(async (store) => {
-    const v1Bucket = await Effect.runPromise(
+    const priorBucket = await Effect.runPromise(
       store.open({
         root: "userData",
         namespace: "volume-initialization",
         key: `${physicalVolumeLockKey(identity.coordinationKey)}.json`,
         schema: Schema.NullOr(VolumeInitializationRecord),
-        version: 1,
+        version,
         lock: "advisory",
         onCorrupt: "fail",
       }),
     );
-    await Effect.runPromise(v1Bucket.set({ identity, state: { _tag: "fresh" } }));
+    const record = {
+      identity,
+      state: { _tag: "seeded", operationId: "ordinary seed" },
+      ...(version === 2 ? { root: "initialized" as const } : {}),
+    } satisfies VolumeInitializationRecord;
+    await Effect.runPromise(priorBucket.set(record));
 
     const migrated = await Effect.runPromise(readVolumeInitialization(store, identity.coordinationKey));
-    expect(migrated).toEqual({ identity, state: { _tag: "fresh" } });
+    expect(migrated).toEqual(record);
     expect(volumeNeedsRootInitialization(migrated, identity)).toBe(false);
     const state = await Effect.runPromise(volumeInitialization(store, identity));
     expect(await Effect.runPromise(state.beginRoot)).toBe(false);
     expect(planVolumeRootInitializationWrite(migrated, identity, { operation: "begin-root" })).toEqual({
       _tag: "Keep",
       result: false,
+    });
+  }),
+);
+
+test("a checkpoint image settles only for the exact locked generation, database service and image", () =>
+  isolated(async (store) => {
+    const image = { service: ServiceName.make("database"), imageId: `sha256:${"a".repeat(64)}` };
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const receipt = yield* volumeInitialization(store, identity);
+        expect(yield* receipt.recordCreation).toBe(true);
+        expect(yield* receipt.begin("checkpoint", image)).toBe(true);
+        expect(yield* receipt.finish({ operationId: "checkpoint", outcome: "seeded" })).toBe(true);
+      }),
+    );
+    const reopened = await Effect.runPromise(volumeInitialization(store, identity));
+    expect((await Effect.runPromise(reopened.read))?.state).toEqual({
+      _tag: "seeded",
+      operationId: "checkpoint",
+      checkpointImage: image,
+    });
+
+    await Effect.runPromise(
+      withPhysicalVolumeLock(
+        store,
+        { key: identity.coordinationKey, name: identity.nativeName, mode: "exclusive", resource: "database" },
+        Effect.gen(function* () {
+          const hold = yield* requireExclusiveVolumeLock(identity.coordinationKey);
+          const stale = yield* volumeInitialization(store, { ...identity, generation: "old" });
+          expect(yield* stale.settleCheckpointImage(hold, image)).toBe(false);
+          expect(
+            yield* reopened.settleCheckpointImage(hold, { ...image, imageId: `sha256:${"b".repeat(64)}` }),
+          ).toBe(false);
+          expect(
+            yield* reopened.settleCheckpointImage(hold, {
+              ...image,
+              service: ServiceName.make("maintenance"),
+            }),
+          ).toBe(false);
+          expect(yield* reopened.settleCheckpointImage(hold, image)).toBe(true);
+        }),
+      ),
+    );
+
+    expect((await Effect.runPromise(reopened.read))?.state).toEqual({
+      _tag: "seeded",
+      operationId: "checkpoint",
     });
   }));
 

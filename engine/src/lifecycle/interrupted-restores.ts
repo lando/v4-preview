@@ -5,6 +5,7 @@ import {
   finishInterruptedPublication,
   interruptedPublicationRefusalText,
   publicationAction,
+  publicationCleanupFailure,
 } from "@lando/container-runtime/interrupted-publication";
 import type { QuietVolumeHolder } from "@lando/container-runtime/quiet-volume";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
@@ -163,7 +164,7 @@ const settleInterruptedRestore = Effect.fnUntraced(function* (
     ref,
     coordinationKey,
     force: record === undefined,
-  });
+  }).pipe(mapFailures((cause, role) => unfinished(publicationCleanupFailure(cause, role, scope.startAgain))));
   let result = yield* finish;
   if (result.kind === "refused" && result.reason === "held" && result.holders.every(isOwn)) {
     const holders = result.holders.filter(isOwn);

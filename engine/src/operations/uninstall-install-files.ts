@@ -101,8 +101,11 @@ const stageExecutable = async (
   const running = lstatSync(process.execPath, { throwIfNoEntry: false });
   if (running !== undefined && sameExecutableFile(running, stat)) {
     const { stageRunningWindowsExecutable } = await import("../install/windows-self-uninstall");
-    verifyUninstallExecutable(owned);
-    return stageRunningWindowsExecutable(realpathSync(owned.path), purgedDataRoot);
+    return stageRunningWindowsExecutable(
+      realpathSync(owned.path),
+      () => verifyUninstallExecutable(owned),
+      purgedDataRoot,
+    );
   }
 
   // Keep a verified name for the executable only until deleting the record commits.

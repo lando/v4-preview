@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { StateStoreError, VolumeOperationError, newerStateRemediation } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, type VolumeIdentity } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { VolumeReceipts } from "@lando/sdk/services";
+import { VolumeReceipts, physicalVolumeLockKey } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Effect } from "effect";
+import { VOLUME_PUBLICATION_VERSION } from "@lando/state-store/volume-publication";
+import { Effect, Schema } from "effect";
 import type { EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { volumeInUseRemediation } from "../src/ephemeral-data-helpers.ts";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
@@ -34,12 +36,13 @@ const candidate = (overrides: Partial<VolumeDeletionCandidate> = {}): VolumeDele
 
 const runRecheck = (input: {
   readonly target: VolumeDeletionCandidate;
+  readonly state?: ReturnType<typeof makeTestStateStore>;
   readonly inspectStatus: 200 | 404;
   readonly inspectGeneration?: string;
   readonly deleteStatus?: number;
 }) =>
   Effect.gen(function* () {
-    const state = makeTestStateStore();
+    const state = input.state ?? makeTestStateStore();
     const settled: VolumeIdentity[] = [];
     const receipts = VolumeReceipts.of({
       settleGone: (identity) =>
@@ -74,6 +77,47 @@ const runRecheck = (input: {
     ).pipe(Effect.provide(state.layer), Effect.provideService(VolumeReceipts, receipts));
     return { result, settled, requests };
   });
+
+const newerPublication = async () => {
+  const state = makeTestStateStore();
+  const version = VOLUME_PUBLICATION_VERSION + 1;
+  const bucket = await Effect.runPromise(
+    state.service.open({
+      root: "userData",
+      namespace: "volume-publication",
+      key: `${physicalVolumeLockKey(key)}.json`,
+      schema: Schema.Unknown,
+      version,
+    }),
+  );
+  await Effect.runPromise(bucket.set({}));
+  const remediation = newerStateRemediation({
+    path: bucket.path,
+    storedVersion: version,
+    supportedVersion: VOLUME_PUBLICATION_VERSION,
+  });
+  return { state, remediation };
+};
+
+test("a newer publication blocks volume removal with the original store failure and upgrade advice", async () => {
+  const { state, remediation } = await newerPublication();
+  const failure = await Effect.runPromise(
+    Effect.flip(runRecheck({ state, target: candidate(), inspectStatus: 404 })),
+  );
+  expect(failure).toBeInstanceOf(VolumeOperationError);
+  expect(failure.cause).toBeInstanceOf(StateStoreError);
+  expect(failure.cause).toMatchObject({ reason: "newer-version", remediation });
+  expect(failure.remediation).toBe(remediation);
+});
+
+test("a skipped shared cache reports upgrade advice for its newer publication", async () => {
+  const { state, remediation } = await newerPublication();
+  const target = candidate({ shared: true, volumeClass: "cache" });
+  const { result, settled } = await Effect.runPromise(runRecheck({ state, target, inspectStatus: 200 }));
+  expect(result.skipped).toMatchObject([{ resource: name, errorTag: "VolumeOperationError", remediation }]);
+  expect(result.skipped[0]?.reason).toContain(remediation.replace(/\.$/u, ""));
+  expect(settled).toEqual([]);
+});
 
 test("a volume absent at the recheck retires its creation receipt without a skip", async () => {
   const { result, settled, requests } = await Effect.runPromise(

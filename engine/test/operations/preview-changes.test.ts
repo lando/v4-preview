@@ -42,6 +42,7 @@ import { startApp } from "../../src/operations/start.ts";
 import { appDataIdentityLocation } from "../../src/planner/data-identity-location.ts";
 import { CertificateAuthorityResolver } from "../../src/plugins/certificate-authority-resolver.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { leafBind } from "../lifecycle/service-certificates-support.ts";
 import {
   acceleratedPlan,
@@ -337,7 +338,9 @@ describe("secrets", () => {
 
   test("are listed by name with the services that need them, and a missing one is not a failure", async () => {
     unlinkSync(secretPath);
-    const previewed = Result.getOrThrow(await makeWorld(planned).preview({ operation: "start" }));
+    const previewed = Result.getOrThrow(
+      await makeWorld(planned, { layer: approvedProjectsLayer }).preview({ operation: "start" }),
+    );
     expect(
       previewed.secrets.map(({ message, remediation, ...secret }) => ({
         ...secret,
@@ -390,6 +393,7 @@ describe("secrets", () => {
       applied: appWith([delivered]),
       seeds: seeded([delivered], { held: "earlier" }),
       secretStore: vault,
+      layer: approvedProjectsLayer,
     });
     const previewed = Result.getOrThrow(await world.preview({ operation: "restart" }));
     expect<unknown>(previewed.services).toEqual([
@@ -405,6 +409,7 @@ describe("secrets", () => {
     const pulled = service("web", { pullPolicy: "always", environment: missing });
     const world = (now: ServicePlan) =>
       makeWorld(appWith([now]), {
+        layer: approvedProjectsLayer,
         applied: appWith([pulled]),
         seeds: seeded([pulled]),
         provider: { capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true } },
@@ -425,7 +430,11 @@ describe("secrets", () => {
   });
 
   test("a start that keeps its containers needs none", async () => {
-    const world = makeWorld(planned, { applied: planned, seeds: seeded(Object.values(planned.services)) });
+    const world = makeWorld(planned, {
+      applied: planned,
+      seeds: seeded(Object.values(planned.services)),
+      layer: approvedProjectsLayer,
+    });
     const previewed = Result.getOrThrow(await world.preview({ operation: "start" }));
     expect(previewed.services.map(({ action }) => action)).toEqual(["keep", "keep"]);
     expect(previewed.secrets).toEqual([]);
@@ -533,7 +542,8 @@ test("a build secret counts for a rebuild, and not for a start that builds nothi
     ],
   });
   const planned = appWith([built]);
-  const world = () => makeWorld(planned, { applied: planned, seeds: seeded([built]) });
+  const world = () =>
+    makeWorld(planned, { applied: planned, seeds: seeded([built]), layer: approvedProjectsLayer });
   const named = async (operation: PreviewAppOptions["operation"]) =>
     Result.getOrThrow(await world().preview({ operation })).secrets.map(({ name, needed }) => [name, needed]);
   expect(await named("rebuild")).toEqual([["GONE", "yes"]]);
@@ -894,7 +904,11 @@ describe("the stored data of a database is left to the real command", () => {
     },
     {
       label: "whose image Lando builds first",
-      planned: withArtifact(after, { kind: "build", context: AbsolutePath.make(plan.root) }),
+      planned: withArtifact(after, {
+        kind: "build",
+        context: AbsolutePath.make(plan.root),
+        specInline: "FROM scratch",
+      }),
       applied: withArtifact(after, { kind: "ref", ref: "lando-build-db", origin: "build" }),
       provider: databaseImages(),
       named: "db",

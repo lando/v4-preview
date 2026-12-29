@@ -688,6 +688,51 @@ test("a config that sets no name is named after its scratch id, not Lando's fold
   );
 });
 
+test("a config asks before it reads the environment", async () => {
+  await withStartupFixture(
+    { inspect: running },
+    async (f) => {
+      const asked: unknown[] = [];
+      const acquire = (approve: boolean) =>
+        Effect.runPromiseExit(
+          Effect.gen(function* () {
+            const mover = Context.get(yield* Layer.build(configMover(f)), DataMover);
+            const { acquireConfig } = yield* scratchRuntime.pipe(Effect.provideService(DataMover, mover));
+            const web = { ...configWire.services.web, environment: { REGION: "{{ env.SCRATCH_REGION }}" } };
+            yield* acquireConfig(
+              { name: "prepared", config: { ...configWire, services: { web } }, sourceRoot: f.sourceRoot },
+              { ...noMountAuthority, sourceRoots: [AbsolutePath.make(f.root)] },
+            );
+          }).pipe(
+            Effect.provideService(HostExecutionDefaults, {
+              cwd: f.sourceRoot,
+              env: { SCRATCH_REGION: "north" },
+              platform: "linux",
+            }),
+            Effect.scoped,
+            Effect.provide(invocation),
+            Effect.provide(
+              projectApprovalLayer(undefined, ({ items }) => {
+                asked.push(...items);
+                return Effect.succeed(approve);
+              }),
+            ),
+            Effect.provide(f.dependencies),
+          ),
+        );
+      expect(failureOf(await acquire(false))).toMatchObject({
+        _tag: "ScratchAppError",
+        cause: { _tag: "HostApprovalRequiredError" },
+      });
+      expect(f.applied).toEqual([]);
+      expect((await acquire(true))._tag).toBe("Success");
+      const item = { kind: "environment", path: ["services", "web", "environment", "REGION"] };
+      expect(asked).toMatchObject([item, item]);
+    },
+    { planner },
+  );
+});
+
 test.each([
   "source only",
   "mount roots only",

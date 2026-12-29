@@ -6,6 +6,8 @@ enabled: true
 entry: ./src/index.ts
 
 contributes:
+  snapshotParticipants:
+    - id: sql
   commands:
     - id: db:import
       summary: Import a database dump into a service.

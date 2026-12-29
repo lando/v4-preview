@@ -6,6 +6,15 @@ import {
   type HostChangeFailedError,
   type LandoInUseError,
   type PrivilegeError,
+  UninstallContributionConflictError,
+  type UninstallForgetEngineNeedsPurgeError,
+  type UninstallForgetEngineUnknownError,
+  type UninstallRelocatedStorageError,
+  type UninstallUnattributableRecordsError,
+  type UninstallUndoNeedsPurgeError,
+  type UninstallUndoUnavailableError,
+  type UninstallUndoUnknownError,
+  type UninstallUnverifiedEnginesError,
   causeMessage,
 } from "@lando/sdk/errors";
 import {
@@ -31,24 +40,14 @@ import {
   makeHostChangeReceiptStore,
 } from "../host-changes/receipts.ts";
 import { PurgeEngineReport } from "../install/purge-engine-report";
-import {
-  type UninstallRelocatedStorageError,
-  refuseRelocatedManagedStorage,
-} from "../install/relocated-storage-refusal";
+import { refuseRelocatedManagedStorage } from "../install/relocated-storage-refusal";
 import { type HostMaintainersTeardown, HostMaintenanceRegistry } from "../runtime/host-maintenance";
 import type { ManagedProviderMachineClassification } from "../runtime/managed-provider-machine";
 import { CORE_VERSION } from "../version.ts";
-import {
-  type ElevateCapability,
-  UninstallContributionConflictError,
-  conflictResultStep,
-} from "./uninstall-contributions";
+import { type ElevateCapability, conflictResultStep } from "./uninstall-contributions";
 import { executeUninstall, undoRedactor } from "./uninstall-execution";
 import { defaultTeardownHostProxySessions } from "./uninstall-execution-defaults";
 import {
-  type UninstallUndoNeedsPurgeError,
-  type UninstallUndoUnavailableError,
-  type UninstallUndoUnknownError,
   type UnreadableReceipts,
   stepNeedsPrivilege,
   validateUndoSelection,
@@ -56,13 +55,7 @@ import {
 import { canonicalRoot, uninstallFallbackPaths, uninstallPaths } from "./uninstall-input";
 import { buildUninstallPlanWithContributions } from "./uninstall-plan";
 import { type UninstallPlanBuild, presentUninstallPlan } from "./uninstall-plan-protection";
-import {
-  type UninstallForgetEngineNeedsPurgeError,
-  type UninstallForgetEngineUnknownError,
-  type UninstallUnattributableRecordsError,
-  type UninstallUnverifiedEnginesError,
-  validateForgetEngines,
-} from "./uninstall-purge-claims.ts";
+import { validateForgetEngines } from "./uninstall-purge-claims.ts";
 
 export { plural } from "../install/uninstall-cleanup-error";
 export { contributedStepId } from "./uninstall-contributions";
@@ -74,7 +67,6 @@ export {
   managedPodmanUnshareRmInvocation,
 } from "./uninstall-runtime-dir";
 export {
-  UninstallRuntimeDirError,
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
   uninstallRuntimeDirRemediation,

@@ -59,7 +59,7 @@ Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-intera
 
 ## Approve what a recipe uses on your computer
 
-A recipe can mount a folder from outside the scratch app, read a secret file, or change container security settings. Lando lists each of these and asks before it starts the scratch app. When it can't ask, such as in a script, the start fails with `ScratchAppError`, caused by a `HostApprovalRequiredError` that shows the same list.
+A recipe can need the same approval as a project, for example to mount a folder from outside the scratch app, read an env file from there, or give its container extra powers. [Approve what a project can do on your computer](../config/project-approval.mdx) has the full list. Lando lists each item and asks before it starts the scratch app. When it can't ask, such as in a script, the start fails with `ScratchAppError`, caused by a `HostApprovalRequiredError` that shows the same list.
 
 Review the list, then pass `--trust-project`. For example, if `network-tools/` holds a recipe that gives its container the `NET_ADMIN` capability, run:
 
