@@ -164,9 +164,12 @@ export const TEST_SELECTIONS = [
   {
     id: "native-lock",
     paths: [
+      "engine/test/workspaces/transients.test.ts",
+      "state-store/test/state/lock-probe.test.ts",
       "state-store/test/state/native-lock.test.ts",
       "state-store/test/state/native-lock-errors.test.ts",
       "state-store/test/state/native-lock-reliability.test.ts",
+      "state-store/test/state/stage-claims.test.ts",
     ],
     unit: "exclude",
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],

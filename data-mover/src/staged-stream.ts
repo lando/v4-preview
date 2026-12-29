@@ -1,4 +1,4 @@
-import { type FileHandle, chmod, mkdir } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 
 import { DataTransferError, type FileIoError, errnoCode, safeFileIoError } from "@lando/sdk/errors";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/verified-stream";
 import { type PrivateFileAccess, PrivateFileAccessError } from "@lando/state-store/private-file-access";
 import { applyFileAccess, readFileAccess } from "@lando/state-store/replaced-access";
+import { prepareStageDirectory } from "@lando/state-store/stage-claims";
 import { Effect, type Scope, type Stream } from "effect";
 import { claimStagePath } from "./stage-claims.ts";
 
@@ -76,29 +77,21 @@ const privacyFailure = (location: "directory" | "file", path: string, cause: unk
   );
 };
 
-/** Creates a staging directory, or tightens an existing one, so only this user can reach it. */
-export const securePrivateStagingDirectory = Effect.fnUntraced(function* (
-  access: PrivateFileAccess,
-  path: string,
-) {
-  yield* Effect.tryPromise({
-    try: async () => {
-      await mkdir(path, { recursive: true, mode: 0o700 });
-      await chmod(path, 0o700);
-    },
-    catch: (cause) => stagingFailure("directory", safeFileIoError("stage", path, cause)),
-  });
-  yield* Effect.tryPromise({
-    try: () => makePrivate(access, path),
+const prepareTransferDirectory = (access: PrivateFileAccess, path: string) =>
+  Effect.tryPromise({
+    try: () => prepareStageDirectory(access, path),
     catch: (cause) => privacyFailure("directory", path, cause),
   });
-});
+
+/** Creates a staging directory, or tightens an existing one, so only this user can reach it. */
+export const securePrivateStagingDirectory = (access: PrivateFileAccess, path: string) =>
+  Effect.asVoid(prepareTransferDirectory(access, path));
 
 export const stageVerifiedStream = Effect.fnUntraced(function* <E, R>(
   input: StageStreamInput<E, R>,
 ): Effect.fn.Return<StagedStream, E | VerifiedStreamError | DataTransferError, Scope.Scope | R> {
-  yield* securePrivateStagingDirectory(input.privateFileAccess, input.transferStagingDir);
-  const path = yield* claimStagePath(input.transferStagingDir, input.prefix);
+  const directory = yield* prepareTransferDirectory(input.privateFileAccess, input.transferStagingDir);
+  const path = yield* claimStagePath(directory, input.prefix);
   let refusedFile: DataTransferError | undefined;
   const verified = yield* persistVerifiedStream({
     body: input.body,
