@@ -19,9 +19,38 @@ import {
   write,
 } from "./git-worktrees-case-support.ts";
 
+const retryTargetApproval: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "typed", {
+      files: { ".lando.ts": "export default { services: { database: { type: 'postgres' } } };\n" },
+    });
+    git(context, shop, "rm", ".lando.yml");
+    git(context, shop, "commit", "-m", "Use the TypeScript Landofile");
+    yield* succeed(context, shop, ["app:trust"]);
+    yield* succeed(context, shop, ["start"]);
+    const target = join(context.testDir, "other");
+    const request = ["app:worktree:create", "seeded", "--path", target, "--seed-data", "--start"];
+    expect(yield* refuse(context, shop, request)).toMatchObject({
+      reason: "seed-failed",
+      cause: { _tag: "HostApprovalRequiredError", appRoot: target },
+    });
+    const override = join(target, ".lando.local.yml");
+    const before = yield* read(override);
+    const staged = (yield* list(context, shop)).get("other");
+    yield* succeed(context, target, ["app:trust"]);
+    // The scenario provider admits the retry but cannot prepare physical volumes.
+    expect(yield* refuse(context, shop, request)).toMatchObject({
+      reason: "seed-failed",
+      cause: { operation: "prepare-worktree-seed" },
+    });
+    expect(staged).toMatchObject({ status: "uninitialized", provisioning: { phase: "staged" } });
+    expect(yield* read(override)).toBe(before);
+  });
+
 export const retryStagedSeed: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
-    const shop = yield* repository(context, "shop");
+    yield* retryTargetApproval(context);
+    const shop = yield* repository(context, "shop", { files: { ".lando.dist.ts": "export default {};\n" } });
     const root = join(context.testDir, "shop-feature");
     const local = join(root, ".lando.local.yml");
     const request = ["worktree:create", "feature", "--copy-local", "--seed-data"];
@@ -29,10 +58,25 @@ export const retryStagedSeed: GuideCase["run"] = (context) =>
       join(shop, ".lando.local.yml"),
       "services:\n  web:\n    environment:\n      LOCAL_ONLY: original\n",
     );
-    const missing = { _tag: "AppWorktreeError", reason: "source-not-applied" };
-    expect(yield* refuse(context, shop, request)).toMatchObject(missing);
+    yield* succeed(context, shop, ["app:trust"]);
+    expect(yield* refuse(context, shop, request)).toMatchObject({
+      _tag: "AppWorktreeError",
+      reason: "seed-failed",
+      cause: { _tag: "HostApprovalRequiredError", appRoot: root },
+    });
     const original = yield* read(local);
     expect(original).toContain("LOCAL_ONLY: original");
+    expect(yield* refuse(context, shop, [...request, "--start"])).toMatchObject({
+      reason: "provision-changed",
+    });
+    yield* write(join(shop, ".lando.user.yml"), "services:\n  database:\n    type: mysql\n");
+    expect(yield* refuse(context, shop, request)).toMatchObject({ reason: "provision-changed" });
+    yield* write(join(shop, ".lando.user.yml"), "{}\n");
+    yield* write(join(shop, ".lando.local.yml"), "{}\n");
+    yield* succeed(context, root, ["app:trust"]);
+    const missing = { _tag: "AppWorktreeError", reason: "source-not-applied" };
+    expect(yield* refuse(context, shop, request)).toMatchObject(missing);
+    expect(yield* read(local)).toBe(original);
     expect((yield* list(context, shop)).get("shop-feature")).toMatchObject({
       status: "uninitialized",
       provisioning: { phase: "staged" },

@@ -22,7 +22,7 @@ import {
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { errorFields, plan, registryLayer, target } from "./fixtures/error-registry.ts";
 
-const blocked = (phase: "writing" | "seeded") => ({
+const blocked = (phase: "staged" | "writing" | "seeded") => ({
   _tag: "Failure",
   failure: {
     _tag: "ProviderUnavailableError",
@@ -57,7 +57,9 @@ test("a running service left by interrupted logical seeding admits neither exec 
       const registry = yield* RuntimeProviderRegistry;
       const provider = yield* registry.select(plan);
       const execute = Stream.runDrain(provider.execStream({ ...target, plan }, command));
-      yield* advanceProvision(seed, { operation: "stage" });
+      yield* advanceProvision({ ...seed, target: null }, { operation: "stage" });
+      expect(yield* Effect.result(execute)).toMatchObject(blocked("staged"));
+      yield* advanceProvision(seed, { operation: "bind" });
       yield* advanceProvision(seed, { operation: "begin" });
       yield* withSeedLaunch({ plan, fresh: new Set(["db"]), proof: { stores: ["db"], digest } }, execute);
       expect(yield* Effect.result(execute)).toMatchObject(blocked("writing"));

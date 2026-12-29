@@ -27,14 +27,22 @@ const intentFields = {
 };
 const beforeSeed = Schema.Literals(["staged", "writing"]);
 export const WorktreeProvision = Schema.Union([
+  Schema.Struct({
+    ...intentFields,
+    phase: Schema.Literal("staged"),
+    target: Schema.Null,
+    proof: Schema.optionalKey(Schema.Never),
+  }),
   Schema.Struct({ ...intentFields, phase: beforeSeed, proof: Schema.optionalKey(Schema.Never) }),
   Schema.Struct({ ...intentFields, phase: Schema.Literal("seeded"), proof: SeedProof }),
 ]);
 export type WorktreeProvision = typeof WorktreeProvision.Type;
-export type ProvisionIntent = Omit<WorktreeProvision, "phase" | "proof">;
+type StagedIntent = Omit<WorktreeProvision, "phase" | "proof">;
+export type ProvisionIntent = Omit<Exclude<WorktreeProvision, { target: null }>, "phase" | "proof">;
 
 export const provisionTransitions = defineTransitions<WorktreeProvision["phase"] | "absent" | "foreign">()({
   stage: { from: ["absent"], to: "staged" },
+  bind: { from: ["staged"] },
   abandon: { from: ["staged"], to: "absent" },
   begin: { from: ["staged"], to: "writing" },
   seeded: { from: ["writing"], to: "seeded" },
@@ -88,7 +96,7 @@ export const worktreeDataConflict = Effect.fnUntraced(function* (root: AbsoluteP
   };
 });
 
-export const sameProvision = (record: WorktreeProvision, intent: ProvisionIntent) =>
+export const sameProvision = (record: WorktreeProvision, intent: StagedIntent) =>
   record.appRoot === intent.appRoot &&
   record.name === intent.name &&
   record.request === intent.request &&
@@ -96,26 +104,30 @@ export const sameProvision = (record: WorktreeProvision, intent: ProvisionIntent
   record.target === intent.target;
 
 type Step =
-  | { readonly operation: "stage" | "abandon" | "begin" | "complete" }
-  | { readonly operation: "seeded"; readonly proof: SeedProof };
+  | [intent: StagedIntent, step: { readonly operation: "stage" | "abandon" }]
+  | [intent: ProvisionIntent, step: { readonly operation: "bind" | "begin" | "complete" }]
+  | [intent: ProvisionIntent, step: { readonly operation: "seeded"; readonly proof: SeedProof }];
 
-export const advanceProvision = Effect.fnUntraced(function* (intent: ProvisionIntent, step: Step) {
+export const advanceProvision = Effect.fnUntraced(function* (...[intent, step]: Step) {
+  const expected = step.operation === "bind" ? { ...intent, target: null } : intent;
+  const { target, ...identity } = intent;
   const bucket = yield* open(intent.appRoot);
   yield* bucket.transition({
     transitions: provisionTransitions,
     operation: step.operation,
     state: (record) =>
-      record === null ? "absent" : sameProvision(record, intent) ? record.phase : "foreign",
+      record === null ? "absent" : sameProvision(record, expected) ? record.phase : "foreign",
     next: (to) => {
+      if (target === null) return to === "staged" ? { ...identity, target, phase: to } : null;
       switch (to) {
         case "absent":
         case "foreign":
           return null;
         case "staged":
         case "writing":
-          return { ...intent, phase: to };
+          return { ...identity, target, phase: to };
         case "seeded":
-          return step.operation === "seeded" ? { ...intent, phase: to, proof: step.proof } : null;
+          return step.operation === "seeded" ? { ...identity, target, phase: to, proof: step.proof } : null;
         default:
           return to satisfies never;
       }

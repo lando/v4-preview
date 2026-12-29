@@ -93,14 +93,17 @@ export type WorktreeSeed = WorktreeTarget & {
   readonly pending: WorktreeProvision | null;
 };
 
-/** Record the selected data bindings before live provider checks can fail. */
+/** The target Landofile can require approval before its data bindings are knowable. */
 export const planSeedTarget = Effect.fnUntraced(function* (seed: WorktreeSeed) {
   const { targetRoot, profiles, name, source, request, pending } = seed;
+  const staged = { appRoot: targetRoot, name, request, source, target: pending?.target ?? null };
+  if (pending === null) yield* advanceProvision(staged, { operation: "stage" });
+  else if (!sameProvision(pending, staged)) return yield* provisionChanged(targetRoot);
   const selection = yield* selectWorktreeStart(targetRoot, profiles ?? []);
   if (selection.selected.name !== name) return yield* isolatedNameOverridden(targetRoot);
-  const intent = { appRoot: targetRoot, name, request, source, target: seedBinding(selection.selected) };
-  if (pending === null) yield* advanceProvision(intent, { operation: "stage" });
-  else if (!sameProvision(pending, intent)) return yield* provisionChanged(targetRoot);
+  const intent = { ...staged, target: seedBinding(selection.selected) };
+  if (staged.target === null) yield* advanceProvision(intent, { operation: "bind" });
+  else if (staged.target !== intent.target) return yield* provisionChanged(targetRoot);
   const launch = yield* planWorktreeStart(selection);
   if (launch === undefined)
     return yield* seedRefused(
