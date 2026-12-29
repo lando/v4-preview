@@ -3,7 +3,7 @@ import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import type { EngineIdentity, VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
-import { Context, Effect, Stream } from "effect";
+import { Cause, Context, Effect, Stream } from "effect";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { podmanEngineIdentity } from "./engine-identity.ts";
 
@@ -47,7 +47,7 @@ interface PublicationBinding {
 type PublicationProof = Effect.Effect<void, VolumeOperationError>;
 interface Verification {
   confirm?: PublicationProof;
-  failure?: VolumeOperationError;
+  failure?: Cause.Cause<VolumeOperationError>;
 }
 
 type PublicationEngineCheck = { readonly binding: PublicationBinding } & (
@@ -204,13 +204,13 @@ const publicationClient = Effect.fnUntraced(function* (
         ? error
         : verificationError(binding.providerId, error);
     }),
-    Effect.tapError((cause) =>
+    Effect.tapCauseIf(Cause.hasFails, (cause) =>
       Effect.sync(() => {
         proof.failure ??= cause;
       }),
     ),
   );
-  const confirm = Effect.suspend(() => (proof.failure ? Effect.fail(proof.failure) : probe));
+  const confirm = Effect.suspend(() => (proof.failure ? Effect.failCause(proof.failure) : probe));
   proof.confirm = confirm;
   yield* confirm;
   return { kind, binding, confirm };
