@@ -137,7 +137,7 @@ export const doctor = Effect.fn("Doctor.collect")(
     }
     const platform = options.platform ?? paths.platform;
     const app = yield* probe("plugin-app-identity", resolveDoctorAppIdentity(), undefined);
-    const select = Effect.suspend(() => registry.select({ provider: resolution.providerId } as never));
+    const select = Effect.suspend(() => registry.select(resolution.providerId));
     // First, because the plugin checks and status probe give up too soon to tell silence from slowness.
     const silent = yield* findSilentEngine(select.pipe(Effect.flatMap(({ getStatus }) => getStatus)));
     const resources = makeDoctorResourceInspector({

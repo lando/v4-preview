@@ -10,6 +10,7 @@ import {
   appRemoteSetup,
   appRemoteTest,
 } from "../../src/operations/remote.ts";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { layerDefault } from "../../src/services/landofile-live.ts";
 import { makeExistingPlanHarness, supervisedStopDocument } from "./existing-plan-purpose-support.ts";
@@ -38,6 +39,7 @@ variants:
 `,
   });
   const secret = "resolved-remote-private-canary";
+  const asked = new Set<string>();
   const transfers: { direction: string; endpoint: string | undefined; env: string }[] = [];
   const remote = RemoteSource.of({
     id: "test",
@@ -130,9 +132,15 @@ variants:
         }),
         Effect.provideService(RemoteSource, remote),
         Effect.provideService(Dataset, dataset),
+        Effect.provideService(ProjectApprovals, ({ grants }) =>
+          Effect.sync(() => {
+            for (const { scope } of grants) asked.add(scope);
+          }),
+        ),
         Effect.provide(h.layer),
       ),
     );
+    expect([...asked].sort()).toEqual(["environment:ENABLED", "environment:REMOTE_TOKEN"]);
   } finally {
     await h.cleanup();
   }

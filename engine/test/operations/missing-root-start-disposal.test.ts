@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { NoProviderInstalledError } from "@lando/sdk/errors";
-import { AbsolutePath, SnapshotInfo, type VolumeInfo, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, type VolumeInfo } from "@lando/sdk/schema";
 import {
   DataMover,
   FileSystem,
@@ -15,7 +15,7 @@ import {
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import * as DiskStateStore from "@lando/state-store/service";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 import {
   acceleratedStartInventory,
   sweepCompletedAcceleratedStarts,
@@ -29,7 +29,7 @@ import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { acceleratedPlan, app, recoveryHarness } from "./accelerated-start-recovery-support.ts";
-import { emptySnapshots } from "./data-mover-support.ts";
+import { emptySnapshots, ownedNativeSnapshot } from "./data-mover-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
 test.each([
@@ -159,6 +159,8 @@ test.each([
 test("snapshot-only destroy prepares its idle owner before removing native snapshots", async () => {
   let preparations = 0;
   let removed = false;
+  let present = false;
+  const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(app, () => present && preparations === 1);
   const harness = makeHarness({
     resolveAppliedPlan: () => Effect.succeed(undefined),
     providerOverrides: {
@@ -168,21 +170,13 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
       ensureReady: Effect.sync(() => {
         preparations++;
       }),
+      inspectVolumeSnapshot,
     },
-  });
-  const snapshot = Schema.decodeUnknownSync(SnapshotInfo)({
-    id: "owned",
-    owner: { appRoot: app.root, ownerKey: appIdentityKey("owner", app.root) },
-    store: { app: app.id, store: "database" },
-    digest: "sha256:snapshot",
-    sizeBytes: 1,
-    createdAt: "2026-05-15T00:00:00Z",
-    native: { provider: "lando", id: "owned", digest: "sha256:snapshot", sizeBytes: 1, format: "native" },
   });
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem;
-      return yield* destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
+      const purge = destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
         Effect.provideService(FileSystem, {
           ...fs,
           exists: (path) => (path === app.root ? Effect.succeed(false) : fs.exists(path)),
@@ -197,6 +191,13 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
             }),
         }),
       );
+      expect(yield* purge.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "DataTransferError" },
+      });
+      expect(removed).toBe(false);
+      present = true;
+      return yield* purge;
     }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
   );
   expect(result.snapshotsRemoved).toBe(1);

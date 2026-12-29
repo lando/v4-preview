@@ -14,6 +14,7 @@ import type { MountAuthoringContext } from "./authored-mount-entry.ts";
 import { validateAuthoredMounts } from "./authored-mounts.ts";
 import { validateSecretFiles } from "./authored-secret-files.ts";
 import { validateServicePullPolicy } from "./pull-policy.ts";
+import { validateAuthoredProviderExtensions } from "./reserved-extensions.ts";
 import { declaredServiceFeatures } from "./service-feature-input.ts";
 import type { ResolvedServiceSeed } from "./service-seeds.ts";
 import { authoredStorageScopes, rejectGlobalScope } from "./storage.ts";
@@ -72,6 +73,12 @@ export const validateServiceSeed = Effect.fnUntraced(function* (
   if (Result.isFailure(logs)) errors.push(logs.failure);
   const mount = validateAuthoredAppMount(seed.service, appRoot, seed.name);
   if (mount !== undefined) errors.push(mount);
+  const extension = validateAuthoredProviderExtensions({
+    file: landofilePath,
+    serviceName: seed.name,
+    providers: seed.service.providers,
+  });
+  if (extension !== undefined) errors.push(extension);
   const pullPolicy = validateServicePullPolicy(seed.service, seed.name, landofilePath);
   if (pullPolicy !== undefined) errors.push(pullPolicy);
   const hostProxy = declaredServiceFeatures(seed.resolution, false).featureRefs.some(

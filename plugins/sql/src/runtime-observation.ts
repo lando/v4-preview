@@ -102,34 +102,47 @@ export const resumeSqlRuntime = <R>(input: {
       Effect.andThen(verifyRuntimeState(input.deps, input.service, input.identity, true)),
     );
 
-export const observeDatabaseVersion = (input: {
-  readonly deps: SqlRuntimeObservationDeps;
+type VersionQuery = {
+  readonly deps: Pick<SqlRuntimeObservationDeps, "exec" | "inspect">;
   readonly service: string;
   readonly family: SqlFamily;
   readonly creds: SqlCreds;
   readonly env: import("@lando/sdk/schema").Environment;
   readonly runtime: ObservedSqlRuntime;
-}) => {
+};
+
+const invalidVersion = (service: string) =>
+  recoveryUnavailable(
+    service,
+    "The database family/version query failed or returned malformed or inconsistent output.",
+    "Verify the configured database family and credentials, then create a logical export before recovery.",
+  );
+
+export const queryRunningDatabaseVersion = Effect.fnUntraced(function* (input: VersionQuery) {
   const query = versionCommand(input.family, input.creds);
-  const observe = Effect.gen(function* () {
-    const result = yield* checkedSqlExecution(input.deps.exec(input.service, query, input.env), {
-      service: input.service,
-      command: query,
-      env: input.env,
-      deadline: "30 seconds",
-    });
-    yield* verifyRuntimeState(input.deps, input.service, input.runtime, true);
-    const version = parseObservedVersion(input.family, result.stdout);
-    return version === undefined
-      ? yield* Effect.fail(
-          recoveryUnavailable(
-            input.service,
-            "The database family/version query failed or returned malformed or inconsistent output.",
-            "Verify the configured database family and credentials, then create a logical export before recovery.",
-          ),
-        )
-      : version;
+  const result = yield* checkedSqlExecution(input.deps.exec(input.service, query, input.env), {
+    service: input.service,
+    command: query,
+    env: input.env,
+    deadline: "30 seconds",
   });
+  yield* verifyRuntimeState(input.deps, input.service, input.runtime, true);
+  if (result.stdout.trim() === "") return undefined;
+  const version = parseObservedVersion(input.family, result.stdout);
+  return version === undefined ? yield* invalidVersion(input.service) : version;
+});
+
+export const requireRunningDatabaseVersion = (input: VersionQuery) =>
+  queryRunningDatabaseVersion(input).pipe(
+    Effect.flatMap((version) =>
+      version === undefined ? Effect.fail(invalidVersion(input.service)) : Effect.succeed(version),
+    ),
+  );
+
+export const observeDatabaseVersion = (
+  input: VersionQuery & { readonly deps: SqlRuntimeObservationDeps },
+) => {
+  const observe = requireRunningDatabaseVersion(input);
   if (input.runtime.running) return observe;
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {

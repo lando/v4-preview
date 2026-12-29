@@ -560,7 +560,7 @@ const secretServices = [
     "a build secret",
     {
       ...web,
-      artifact: { kind: "build" as const, context: changedPlan.root },
+      artifact: { kind: "build" as const, context: changedPlan.root, specInline: "FROM scratch" },
       buildSecrets: [{ ...secretEntry, id: "token" }],
     },
   ],

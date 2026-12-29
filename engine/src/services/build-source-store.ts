@@ -1,3 +1,4 @@
+import { buildStepsFor } from "@lando/container-runtime/artifact-input";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ArtifactBuildError } from "@lando/sdk/errors";
 import type { ServicePlan } from "@lando/sdk/schema";
@@ -8,7 +9,6 @@ import {
 } from "@lando/sdk/services";
 import type { SourceStore } from "@lando/source-acquisition";
 import { Context, Effect, type Option, Predicate, Schema } from "effect";
-import { buildStepsFor } from "./build-key.ts";
 
 export class BuildSourceStore extends Context.Service<BuildSourceStore, Pick<SourceStore, "session">>()(
   "@lando/engine/BuildSourceStore",

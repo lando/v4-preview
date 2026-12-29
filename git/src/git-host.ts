@@ -179,25 +179,15 @@ export const makeHostGitTransport = (
       const patterns = names.flatMap((name) => [name, `${name}^{}`]);
       const args = ["ls-remote", "--", input.url, ...patterns];
       const output = await withGitTrust(input.url, options, async (projection) => {
-        if (input.credentialHelper !== true) {
-          if (input.authorizeHostAccess === undefined || gitProtocols(input.url) !== "ssh")
-            return run(args, projection);
-          const temp = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
-          try {
-            const local = ["--git-dir", join(temp, ".git")];
-            await run([...local, "init", "-q", "--template="]);
-            await verifySshRepository(input, run, local);
-            return await run([...local, ...args], projection);
-          } finally {
-            await rm(temp, { recursive: true, force: true });
-          }
-        }
         const temp = await mkdtemp(join(tmpdir(), "lando-git-auth-"));
         try {
-          // Scope config discovery to this operation, not the caller's current project.
-          const gitdir = join(temp, ".git");
-          await run(["--git-dir", gitdir, "init", "-q", "--template="]);
-          return await credentialNetwork(input, run, ["--git-dir", gitdir], args, projection);
+          // Ignore the caller's repository config without changing how relative paths resolve.
+          const local = ["--git-dir", join(temp, ".git")];
+          await run([...local, "init", "-q", "--template="]);
+          if (input.credentialHelper === true)
+            return await credentialNetwork(input, run, local, args, projection);
+          await verifySshRepository(input, run, local);
+          return await run([...local, ...args], projection);
         } finally {
           await rm(temp, { recursive: true, force: true });
         }

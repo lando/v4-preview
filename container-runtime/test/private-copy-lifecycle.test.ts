@@ -22,6 +22,7 @@ import {
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Exit, Scope } from "effect";
 import { serviceContainerName } from "../src/container-name.ts";
+import { dockerLifecycleDialect } from "../src/dialect.ts";
 import type { EngineHttpRequest, EngineHttpResponse, PodmanApiClient } from "../src/engine-api.ts";
 import { prepareEphemeralServiceRun } from "../src/podman/bring-up.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
@@ -30,7 +31,21 @@ import { bringUp } from "./support/service-creation.ts";
 const providerId = ProviderId.make("podman");
 const ctx = { providerId: "podman", remediation: "Run `lando setup` and retry.", env: {} } as const;
 
-const makeFakeApi = (options: { readonly failCreate?: boolean; readonly onStart?: () => void } = {}) => {
+interface CreateBody {
+  readonly Labels?: Record<string, string>;
+  readonly HostConfig?: {
+    readonly Mounts?: readonly { readonly Source?: string; readonly Target: string }[];
+    readonly SecurityOpt?: readonly string[];
+  };
+}
+
+const makeFakeApi = (
+  options: {
+    readonly failCreate?: boolean;
+    readonly onCreate?: (body: CreateBody | undefined) => void;
+    readonly onStart?: () => void;
+  } = {},
+) => {
   const containers = new Map<
     string,
     {
@@ -78,14 +93,8 @@ const makeFakeApi = (options: { readonly failCreate?: boolean; readonly onStart?
         if (request.method === "POST" && request.path.startsWith("/containers/create")) {
           if (options.failCreate) return { status: 500, body: JSON.stringify({ message: "create failed" }) };
           const createdName = new URL(`http://localhost${request.path}`).searchParams.get("name") ?? "";
-          const body = request.body as
-            | {
-                readonly Labels?: Record<string, string>;
-                readonly HostConfig?: {
-                  readonly Mounts?: readonly { readonly Source?: string; readonly Target: string }[];
-                };
-              }
-            | undefined;
+          const body = request.body as CreateBody | undefined;
+          options.onCreate?.(body);
           const mounts = (body?.HostConfig?.Mounts ?? []).map(({ Source, Target }) => ({
             Type: "bind",
             Source,
@@ -123,6 +132,8 @@ const makeFakeApi = (options: { readonly failCreate?: boolean; readonly onStart?
   };
   return api;
 };
+
+const PROFILE = '{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}';
 
 const serviceWith = (name: string, mounts: ServicePlan["mounts"]): ServicePlan =>
   makeServicePlanFixture({
@@ -371,6 +382,83 @@ describe("private copy bringUp and ephemeral lifecycle", () => {
     expect(await readdir(webDir)).toHaveLength(1);
     await Effect.runPromise(bringUp(without, { api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot }));
     expect(await readdir(webDir)).toEqual([]);
+  });
+
+  test("Podman reads a seccomp profile from a private copy, which goes when the service drops it", async () => {
+    await using f = await fixture();
+    const created: unknown[] = [];
+    const api = makeFakeApi({ onCreate: (body) => created.push(body?.HostConfig?.SecurityOpt) });
+    const apply = (web: ServicePlan) =>
+      Effect.runPromise(
+        bringUp(planFor("demo", f.appRoot, [web]), { api, ctx, userDataRoot: f.userDataRoot }),
+      );
+    const web = serviceWith("web", []);
+    const profiled = {
+      ...web,
+      extensions: { compose: { security_opt: ["label=disable", `seccomp=${PROFILE}`] } },
+    };
+    const plan = planFor("demo", f.appRoot, [profiled]);
+    const webDir = privateMountsContainerDir(
+      f.userDataRoot,
+      planAppIdentity(plan).ownerKey,
+      "podman",
+      serviceContainerName(plan, "web"),
+    );
+
+    await apply(profiled);
+    const [copy = ""] = await readdir(webDir);
+    expect(created).toEqual([["label=disable", `seccomp=${join(webDir, copy)}`]]);
+    expect(await Bun.file(join(webDir, copy)).text()).toBe(PROFILE);
+
+    await apply(web);
+    expect(created.slice(1)).toEqual([undefined]);
+    expect(await readdir(webDir)).toEqual([]);
+  });
+
+  test("Docker takes a seccomp profile as text, so nothing is copied", async () => {
+    await using f = await fixture();
+    const created: unknown[] = [];
+    const api = makeFakeApi({ onCreate: (body) => created.push(body?.HostConfig?.SecurityOpt) });
+    const web = {
+      ...serviceWith("web", []),
+      extensions: { compose: { security_opt: [`seccomp=${PROFILE}`] } },
+    };
+    await Effect.runPromise(
+      bringUp(planFor("demo", f.appRoot, [web]), {
+        api,
+        ctx,
+        dialect: dockerLifecycleDialect,
+        userDataRoot: f.userDataRoot,
+      }),
+    );
+    expect(created).toEqual([[`seccomp=${PROFILE}`]]);
+    expect(existsSync(privateMountsDir(f.userDataRoot))).toBe(false);
+  });
+
+  test("a one-off run of a service gets its own copy of the seccomp profile", async () => {
+    await using f = await fixture();
+    const plan = planFor("demo", f.appRoot, [
+      { ...serviceWith("web", []), extensions: { compose: { security_opt: [`seccomp=${PROFILE}`] } } },
+    ]);
+    const providerDir = privateMountsProviderDir(f.userDataRoot, planAppIdentity(plan).ownerKey, "podman");
+    const { hostConfig, profile } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const run = yield* prepareEphemeralServiceRun(
+          plan,
+          { service: ServiceName.make("web") },
+          { command: ["echo", "hi"] },
+          { ...fixtureHelperOptions, api: makeFakeApi(), ctx, userDataRoot: f.userDataRoot },
+        );
+        const [directory = ""] = yield* Effect.promise(() => readdir(providerDir));
+        const [copy = ""] = yield* Effect.promise(() => readdir(join(providerDir, directory)));
+        return {
+          hostConfig: run.create.request("step").hostConfig,
+          profile: join(providerDir, directory, copy),
+        };
+      }).pipe(Effect.scoped),
+    );
+    expect(hostConfig).toMatchObject({ SecurityOpt: [`seccomp=${profile}`] });
+    expect(await readdir(providerDir)).toEqual([]);
   });
 
   test("an app without private copies creates no private-mounts directory", async () => {

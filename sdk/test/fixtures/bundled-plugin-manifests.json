@@ -590,6 +590,11 @@
             "id": "db:seed",
             "summary": "Seed a fresh database from a dump, snapshot, or running app."
           }
+        ],
+        "snapshotParticipants": [
+          {
+            "id": "sql"
+          }
         ]
       },
       "description": "Bundled database import, export, snapshot, restore, and reset commands.",

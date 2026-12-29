@@ -49,6 +49,7 @@ export const errorFields = {
 };
 
 interface RegistryOptions {
+  readonly stateStore?: StateStore["Service"];
   readonly contribution?: Partial<RuntimeProviderContribution>;
   readonly redaction?: RedactionServiceShape;
   readonly config?: Readonly<Record<string, unknown>>;
@@ -111,7 +112,7 @@ export const registryLayer = (provider: RuntimeProviderShape, options: RegistryO
       PathsService,
       makeLandoPaths({ userDataRoot: `/tmp/error-boundary-${crypto.randomUUID()}` }),
     ),
-    Layer.succeed(StateStore, makeTestStateStore().service),
+    Layer.succeed(StateStore, options.stateStore ?? makeTestStateStore().service),
     Layer.succeed(AppPlanSanitizer, { sanitizeForPersistence: (value) => appliedPlanRecord(value) }),
     Layer.succeed(
       HttpClient.HttpClient,

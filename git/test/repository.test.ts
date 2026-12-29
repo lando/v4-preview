@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { gitCommonDir, gitWorkTreeAt, readGlobalExcludesConfig } from "../src/repository.ts";
 import { hostGitRunner } from "./support.ts";
@@ -66,7 +66,7 @@ test.skipIf(Bun.which("git") === null)(
       const extra = join(includes, "settings");
       await mkdir(join(xdg, "git"), { recursive: true });
       await mkdir(includes, { recursive: true });
-      await writeFile(join(xdg, "git", "config"), `[include]\npath = ${extra}\n`);
+      await writeFile(join(xdg, "git", "config"), `[include]\npath = ${extra.replaceAll("\\", "/")}\n`);
       await writeFile(extra, "[core]\nexcludesFile = ~/custom\n");
       const runner = hostGitRunner({
         ...process.env,
@@ -84,10 +84,12 @@ test.skipIf(Bun.which("git") === null)(
         }),
       );
 
-      expect(discovery).toMatchObject({ status: "configured", origin: extra, file: join(home, "custom") });
       if (discovery.status !== "configured") throw new Error("Expected configured global excludes");
-      expect(discovery.origins).toContain(extra);
-      expect(discovery.origins.some((origin) => origin.endsWith(join("xdg", "git", "config")))).toBe(true);
+      expect(resolve(discovery.origin)).toBe(extra);
+      expect(resolve(discovery.file)).toBe(join(home, "custom"));
+      expect(discovery.origins.map((origin) => resolve(origin))).toEqual(
+        expect.arrayContaining([extra, join(xdg, "git", "config")]),
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

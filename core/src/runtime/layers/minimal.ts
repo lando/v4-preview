@@ -11,6 +11,7 @@ import {
   ProjectApprovalRootPin,
   projectApprovalLayer,
 } from "@lando/engine/project-approval/authorize";
+import { projectEnvironmentApprovalLayer } from "@lando/engine/project-approval/environment";
 import { projectGitApprovalLayer } from "@lando/engine/project-approval/git";
 import { itemsForDecision } from "@lando/engine/project-approval/masking";
 import { TrustScratch } from "@lando/engine/project-approval/scratch-approval";
@@ -130,6 +131,7 @@ const makeMinimalBootstrapCoreLayer = (inputs: BootstrapLayerInputs) => {
     Layer.succeed(TrustScratch, inputs.trustScratch === true),
     projectTypeScriptApprovalLayer(decide),
     projectGitApprovalLayer(explicitRoot, decide),
+    projectEnvironmentApprovalLayer(explicitRoot, decide),
     projectApprovalLayer(explicitRoot, decide),
   ).pipe(Layer.provideMerge(minimalRuntimeLayer));
   return reviewedRuntimeLayer.pipe(

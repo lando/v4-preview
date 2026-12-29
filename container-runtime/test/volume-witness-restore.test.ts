@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppId } from "@lando/sdk/schema";
@@ -11,10 +11,12 @@ import {
   volumeArchiveDisposeCommand,
   volumeArchivePublishCommand,
   volumeSnapshotCaptureCommand,
-  volumeSnapshotExtractCommand,
 } from "../src/volume-archive.ts";
 import { VOLUME_WITNESS_FILE } from "../src/volume-witness-helper.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
+
+const tag = "localhost/lando-volume-snapshot:snap";
+const image = { Id: `sha256:${"a".repeat(64)}`, Size: 4096, RepoTags: [tag] };
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
@@ -68,10 +70,7 @@ test("native restore stages and publishes without touching the target witness", 
       Name: "actual",
       Labels: { "dev.lando.volume-instance": generation },
     });
-    engine.assets.images.set("localhost/lando-volume-snapshot:snap", {
-      Id: "sha256:native-snapshot",
-      Size: 4096,
-    });
+    engine.assets.images.set(tag, image);
     engine.observers.set("container.create", (input) => {
       commands.push(
         Schema.decodeUnknownSync(Schema.Struct({ Cmd: Schema.Array(Schema.String) }))(input.body).Cmd,
@@ -95,7 +94,7 @@ test("native restore stages and publishes without touching the target witness", 
           snapshot: {
             provider: "fixture",
             id: "snap",
-            digest: "sha256:native-snapshot",
+            digest: image.Id,
             sizeBytes: 4096,
             format: "native",
           },
@@ -124,7 +123,7 @@ test("native restore stages and publishes without touching the target witness", 
     expect(await readFile(join(target, VOLUME_WITNESS_FILE), "utf8")).toBe("target-generation");
     expect(await readFile(join(target, "payload"), "utf8")).toBe("backup");
     expect(await Bun.file(join(target, "stale")).exists()).toBe(false);
-    expect(await Bun.file(join(target, volumeSnapshotExtractCommand(call.id)[2] ?? "")).exists()).toBe(false);
+    expect((await readdir(target)).sort()).toEqual([VOLUME_WITNESS_FILE, "payload"]);
     expect(pulled).toContain(dataHelperImage.ref);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -139,10 +138,7 @@ test("native restore refuses to publish with an unverified data helper", async (
     Name: "actual",
     Labels: { "dev.lando.volume-instance": generation },
   });
-  engine.assets.images.set("localhost/lando-volume-snapshot:snap", {
-    Id: "sha256:native-snapshot",
-    Size: 4096,
-  });
+  engine.assets.images.set(tag, image);
   engine.observers.set("container.create", (input) => {
     commands.push(
       Schema.decodeUnknownSync(Schema.Struct({ Cmd: Schema.Array(Schema.String) }))(input.body).Cmd,
@@ -169,7 +165,7 @@ test("native restore refuses to publish with an unverified data helper", async (
         snapshot: {
           provider: "fixture",
           id: "snap",
-          digest: "sha256:native-snapshot",
+          digest: image.Id,
           sizeBytes: 4096,
           format: "native",
         },

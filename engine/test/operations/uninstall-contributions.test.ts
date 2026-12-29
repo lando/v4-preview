@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { UninstallContributionConflictError } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
 import { HostChangeId, type HostUninstallStep, UninstallStepResult } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Layer, Result, Schema } from "effect";
 import { uninstall } from "../../src/operations/uninstall.ts";
 import {
-  UninstallContributionConflictError,
   contributedStepId,
   contributionBlocksUserDataRoot,
   planHostUninstallContributions,

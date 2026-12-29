@@ -61,7 +61,7 @@ const app = (
   if (options.input !== undefined) writeFileSync(inputFile, options.input);
   const built = makeServicePlanFixture({
     ...web,
-    artifact: { kind: "build", context: AbsolutePath.make(context) },
+    artifact: { kind: "build", context: AbsolutePath.make(context), specInline: "FROM scratch" },
   });
   const services = options.services?.(built) ?? [built];
   const base = makeAppPlanFixture({

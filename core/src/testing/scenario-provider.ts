@@ -122,12 +122,20 @@ export const makeScenarioProvider = (
       ...testProvider.capabilities,
       artifactBuild: true,
       ...(faults.includes("provider.no-log-files") ? { serviceLogSources: false } : {}),
+      ...(faults.includes("provider.slow-app-mounts")
+        ? { bindMountPerformance: "slow", fileSyncTargets: "prepared-volume" }
+        : {}),
       ...(projectUserMapping === undefined
         ? {}
         : { projectUserMapping, bindOwnership: "root-is-host-user" as const }),
       composeKnobs: {
         supported: [
           ...(testProvider.capabilities.composeKnobs?.supported ?? []),
+          "cap_drop",
+          "group_add",
+          "read_only",
+          "security_opt",
+          "sysctls",
           "deploy.resources",
           "gpus",
           "stop_signal",

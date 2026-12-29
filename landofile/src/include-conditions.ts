@@ -113,8 +113,10 @@ export const materializeConditions = Effect.fnUntraced(function* (
       );
       continue;
     }
-    if (scope.environmentRecorder !== undefined)
-      recordExpressionEnvironment(scope.environmentRecorder, parsed.success);
+    const environment = scope.environmentRecorder;
+    if (environment !== undefined)
+      for (const name of recordExpressionEnvironment(environment, parsed.success))
+        environment.loadReads.push({ name, source });
     const references = parsed.success.segments.flatMap((segment) =>
       segment.kind === "SecretRefSegment" ? [segment.name] : [],
     );

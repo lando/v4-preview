@@ -19,6 +19,7 @@ import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProviderRegi
 import { Effect } from "effect";
 import { restartApp } from "../../src/operations/restart.ts";
 import { serviceWithArtifact } from "../../src/services/build-artifact-runner.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { byTag, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const declared: ServicePlan = makeServicePlanFixture({
@@ -191,6 +192,7 @@ const runRestart = (
         resolveAppliedPlan: () => Effect.succeed(applied),
       }),
     ),
+    Effect.provide(approvedProjectsLayer),
     Effect.provide(harness.layer),
   );
   return { operation, mutations, secretReads, requests, inspections, harness };

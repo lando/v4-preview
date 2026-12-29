@@ -13,22 +13,18 @@
  * uninstall: it runs without any recorded undo, says so in a manual step naming the file and the
  * error, refuses `--undo` with that reason, and `--purge` still removes the file with the data root.
  */
+import {
+  UninstallUndoNeedsPurgeError,
+  UninstallUndoUnavailableError,
+  UninstallUndoUnknownError,
+} from "@lando/sdk/errors";
 import type { HostChangeReceipt, HostChangeStep, HostUninstallStep } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 
 import type { UninstallMode, UninstallPlanStep } from "./uninstall.ts";
 
 /** `--undo all` selects every recorded change that has undo steps. */
 const UNDO_ALL = "all";
-
-export class UninstallUndoUnavailableError extends Schema.TaggedError<UninstallUndoUnavailableError>()(
-  "UninstallUndoUnavailableError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    file: Schema.String,
-  },
-) {}
 
 /** The receipts file and why it could not be read, already redacted. */
 export interface UnreadableReceipts {
@@ -47,25 +43,6 @@ export const unreadableReceiptsStep = ({ file, reason }: UnreadableReceipts): Un
   status: "manual",
   detail: `Lando could not read ${file}, its record of the host changes setup made (${reason}), so this uninstall lists and undoes none of them. Undo any you no longer want with your system's own tools; \`--purge\` still removes the file with the data root.`,
 });
-
-export class UninstallUndoNeedsPurgeError extends Schema.TaggedError<UninstallUndoNeedsPurgeError>()(
-  "UninstallUndoNeedsPurgeError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    undo: Schema.Array(Schema.String),
-  },
-) {}
-
-export class UninstallUndoUnknownError extends Schema.TaggedError<UninstallUndoUnknownError>()(
-  "UninstallUndoUnknownError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    unknown: Schema.Array(Schema.String),
-    known: Schema.Array(Schema.String),
-  },
-) {}
 
 const undoable = (receipt: HostChangeReceipt) => receipt.undo._tag === "steps";
 

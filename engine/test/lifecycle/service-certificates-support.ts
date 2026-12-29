@@ -29,6 +29,8 @@ import { CertificateAuthorityResolver } from "../../src/plugins/certificate-auth
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const SERVICE_NAMES = ["web", "web.app.internal", "localhost", "127.0.0.1"];
 const provider = ProviderId.make("podman");
+// It exists, because an apply checks where the files of a project lead.
+const APP_ROOT = import.meta.dir;
 
 export const service = (name: string): ServicePlan =>
   makeServicePlanFixture({
@@ -42,7 +44,7 @@ export const basePlan = (services: ReadonlyArray<ServicePlan>): AppPlan =>
     id: AppId.make("certs-apply"),
     name: "certs-apply",
     slug: "certs-apply",
-    root: AbsolutePath.make("/host/certs-apply"),
+    root: AbsolutePath.make(APP_ROOT),
     provider,
     services: Object.fromEntries(services.map((entry) => [entry.name, entry])),
     primaryService: undefined,
@@ -77,7 +79,7 @@ export const planWithCertificate = (
     },
     {
       ...service("custom"),
-      mounts: [leafBind("/host/certs-apply/custom.crt", "/etc/lando/certs/leaf/custom.crt")],
+      mounts: [leafBind(join(APP_ROOT, "custom.crt"), "/etc/lando/certs/leaf/custom.crt")],
       extensions: { "@lando/core/certs": "custom" },
     },
   ]);

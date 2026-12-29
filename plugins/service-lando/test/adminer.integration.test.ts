@@ -88,7 +88,7 @@ services:
 `;
     await Bun.write(join(app, ".lando.yml"), landofile);
     try {
-      await cli("start");
+      await cli("start", "--trust-project");
       const info = await cli("info", "--format=json");
       expect(info).toMatch(/"password":"\[redacted\]"/u);
       expect(info).toMatch(/"projectUser":\{"name":"adminer","uid":100,"gid":101\}/u);

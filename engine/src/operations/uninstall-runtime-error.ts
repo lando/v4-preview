@@ -1,18 +1,8 @@
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Schema } from "effect";
+import { UninstallRuntimeDirError } from "@lando/sdk/errors";
 
 export const UNINSTALL_RUNTIME_DIR_LEFTOVER_MESSAGE = "Failed to remove runtime directory leftover";
-
-export class UninstallRuntimeDirError extends Schema.TaggedError<UninstallRuntimeDirError>()(
-  "UninstallRuntimeDirError",
-  {
-    message: Schema.String,
-    path: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    cause: Schema.optionalKey(Schema.Unknown),
-  },
-) {}
 
 export const uninstallRuntimeDirRemediation = (
   path: string,

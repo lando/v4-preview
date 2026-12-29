@@ -1418,6 +1418,16 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:agent:skills:remove": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
   "app:agent:skills:update": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
   "app:check": "covered by check/start-result UI suite",
+  "app:checkpoint:create":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:list":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:prune":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:remove":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:restore":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
   "app:config:edit": "shared renderConfigWriteResult (covered by app:config:set)",
   "app:config:unset": "shared renderConfigWriteResult (covered by app:config:set)",
   "app:config:validate": "shared renderConfigWriteResult (covered by app:config:set)",
@@ -1428,6 +1438,9 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:restart": "covered by restart-result.test.ts",
   "app:start": "covered by start-result.test.ts",
   "app:storage:reset": "uses renderStorageResetResult extending start-result",
+  "app:worktree:create": "DiagnosticReport UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
+  "app:worktree:destroy": "masked destroy UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
+  "app:worktree:list": "DiagnosticReport UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
   "apps:create":
     "renderTemplateDescription and renderCreateResult (covered by create/template render suites)",
   "apps:init": "covered by init-output / init-review suites",

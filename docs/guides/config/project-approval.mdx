@@ -1,0 +1,201 @@
+---
+id: project-approval
+provider: test
+timeout: 90000
+tags: [docs, config, approval]
+---
+
+# Approve what a project can do on your computer
+
+Lando asks before a project reaches past its own folder and containers: before it runs a command on your computer, reads from your environment or a secret store, reads a file outside the project, or gives a container more power over your machine. To review everything a project needs and approve it at once, run this from the app directory:
+
+```sh
+lando app:trust
+```
+
+Without that, `lando start` asks in a terminal before it starts anything. Where it can't ask, such as in a script or with `--format=json`, it fails with `HostApprovalRequiredError` and changes nothing.
+
+## Review and approve a project
+
+Say your project `shop` sits beside a folder `shared` that several projects use. The `web` service builds its image from that folder and loads variables from a file in it:
+
+```yaml fixture="shop/.lando.yml"
+name: shop
+services:
+  web:
+    type: compose
+    build: ../shared/base-image
+    env_file: ../shared/creds.env
+```
+
+Run the commands below on your host, from `shop`. To see what the project would ask for without approving anything, lint it:
+
+```sh
+lando app:config:lint --format=json
+```
+
+Each `landofile.host-access` finding is one thing Lando asks about. This project has two, with the reasons `env-file` and `build-context`. They don't make the Landofile invalid, and they stay in the report after you approve.
+
+Read what each one does, then approve them:
+
+```sh
+lando app:trust
+```
+
+The command prints what it approved, with your own paths:
+
+```text
+Approved for /home/you/work/shop:
+
+  Let service web read /home/you/work/shared/creds.env
+    Its values become environment variables in the container.
+    from .lando.yml, services.web.env_file
+
+  Build the image of service web from /home/you/work/shared/base-image
+    The image can get every file in that folder.
+    from .lando.yml, services.web.build
+```
+
+`lando start` now runs without a question. Each item says what the project gets to do, shows the exact file, folder, command, or setting, and names where in the Landofile it comes from. With `--format=json` the list is `result.items`: each item has a `kind`, `file`, `path`, the lines of its text as `detail`, and `outside` when it leads to a file or folder outside the project. A refused command carries the same list in `error.items`.
+
+## What Lando asks about
+
+| In your Landofile | The question |
+| --- | --- |
+| A mount, config file, or [secret file](./secret-files.mdx) from outside the project | Let a service read, or read and change, that file or folder. |
+| `env_file` outside the project, on a service or in `serviceDefaults` | Let the service read the file. Its values become environment variables. |
+| `build: ../folder` or `build.context` outside the project | Build the image from that folder. The image can get every file in it. |
+| `privileged`, `cap_add`, `devices`, `gpus`, `deploy.resources.reservations.devices` | Give the service more control of this computer or its hardware. |
+| `security_opt`, unless every entry is `no-new-privileges` | Change the limits that keep the service apart from this computer. |
+| `logging` that sends output somewhere else | Let the container engine send the service's output to another place. |
+| `sshAgent.mode: host` or `gpgAgent.forward: true` | Let the app's services [sign in with your SSH keys](../subsystems/ssh-host-agent.mdx) or [sign with your GPG keys](../subsystems/gpg-agent.mdx). |
+| A readiness command with [`target: host`](../services/wait-for-your-app.mdx) | Run that command on your computer while the service starts. |
+| Host tooling, event steps that run on your computer, and project scripts | Run those commands. [Run tasks at app lifecycle events](../landofile/events.mdx) shows the question and its rules, and [Run host scripts with Bun Shell](../tooling/bun-shell-scripts.mdx) covers scripts. |
+| A [TypeScript Landofile layer](../landofile/your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) | Run that file and its imports on your computer. |
+| A [Git include](../landofile/includes-and-lockfile.mdx#pin-a-remote-include) that needs your credentials | Sign in to fetch it. |
+| A variable set in your host environment | Let the project read that variable, including when a container task uses it or a secret takes its value from it. |
+| A [`${secret:...}` reference](./secret-stores.mdx) | Read that secret, from 1Password or from a `LANDO_SECRET_` variable. |
+
+A link inside the project that leads outside it counts as outside, even though it looks like an ordinary folder. The question, `lando app:trust`, and `lando app:config:lint` all name the real path. If the link later points somewhere else, a command that is already running refuses to use it, and the next one asks again.
+
+`env_file`, `build.context`, and mount paths start at the app root, and `~/` means your home folder. In an included Compose file, they start at that file's folder.
+
+Your approval of an env file covers the file, not its values, so changing a value doesn't ask again. Lando checks a build folder again right before each build.
+
+When a service sets `cap_add: [ALL]`, the question shows its `cap_drop` too, and dropping less later asks again. A seccomp profile in `security_opt` is part of the approval too: see [Tighten a service's security settings](./compose-service-block.mdx#tighten-a-services-security-settings). [Change how much console output a service keeps](./compose-service-block.mdx#change-how-much-console-output-a-service-keeps) lists the `logging` drivers and options that ask.
+
+## What never asks
+
+Settings that only take power away from a service need no approval: `cap_drop`, `security_opt: ["no-new-privileges:true"]`, and `read_only`. You can drop everything and give back what the service needs, such as `cap_drop: [ALL]` with `cap_add: [CHOWN, SETUID, SETGID]`: `cap_add` asks only about powers that a container doesn't have by default in both Docker and Podman.
+
+Neither do settings that stay inside the app: files and folders in the project, named volumes, networks, ports, routes, resource limits, labels, `sysctls`, and `group_add`. A file you name yourself on the command line, such as `lando db:import ../dump.sql`, needs none either.
+
+An unset environment variable doesn't ask. Neither do common settings such as `USER`, `HOME`, `LANG`, and `CI`, or values read from the project's own `.env` or other in-project files. Lando covers host-only tasks and steps with the approval to run them on your computer, not with separate variable approvals.
+
+## Approve environment access
+
+Lando names each variable and one place where the project reads it, not what it contains. Changing the value doesn't ask again. If the project reads the entire environment or computes a variable name, Lando asks for access to any variable instead, and that approval covers every variable the project names later.
+
+A task or event step in a running container asks only when it can use a value from your environment or a secret store. Then one question covers every variable the project reads, even if the command you ran needs only one of them, so later commands don't ask.
+
+Approving a [TypeScript Landofile layer](../landofile/your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) covers what its code reads. If that layer sets a secret's `environment` source or `outboundProxy.inherit`, Lando still asks about the variable, as it does for YAML.
+
+`lando app:config:lint` lists the variables under `landofile.host-access` with reason `environment`, including after you've approved them. A remote include can need approval earlier, before Lando fetches it.
+
+## Approve secret references
+
+The project picks which secret it gets, so Lando asks once for each `${secret:...}` reference that the project uses:
+
+```text
+Read the secret DB_PASSWORD
+Read op://Work/Deploy/token from your secret store
+```
+
+Lando names the reference and one place where the project uses it, never the value. It doesn't check first whether the secret exists, so a missing secret still fails after you approve. A new value doesn't ask again. A new reference does.
+
+A top-level `secrets` entry asks only when a service uses it. As with variables, one question covers every reference in the project, and the approval of a host-only task or step covers its own. Lint lists references with reason `secret-reference`.
+
+## What Lando refuses
+
+Two settings fail `lando app:config:lint` and `lando start`, and no approval allows them:
+
+- `logging.options.path`. The container engine would write the service's output to any file you can write. Read the output with `lando logs`, or have the service write a file in the project.
+- Compose settings under a service's `providers.compose`. Set them on the service itself, where Lando reviews them.
+
+## When Lando asks again
+
+`lando start` puts everything that is new or changed in one question, before it starts anything. Lando asks earlier for a TypeScript layer, an include that uses a variable from your environment, or a Git include that needs your credentials. If you answer no, the command stops and asks nothing else.
+
+The question marks a setting that you approved before with another value: `This changed since you approved it.` In JSON, that item has `"changed": true`. Lando can't tell this for an entry of `env_file`, or for a step of an event unless a task or script that it runs changed.
+
+Taking something away doesn't ask again. You can remove a device or a power from a list, make a mount read-only, or stop giving a secret to a service, and the next start goes on.
+
+Your answer adds to what you approved before, so going back to an earlier version of your Landofile doesn't ask again. `lando app:trust` replaces it: only what the project needs now stays approved, plus access to your Git credentials. Use it to review the whole project at once, or to drop approvals for old versions.
+
+If the project has an error that hides what a setting allows, such as a seccomp profile that doesn't exist, `lando app:trust` approves nothing. It names the reason and points you to `lando app:config:lint`.
+
+## Approve in a script
+
+Run `lando app:trust` once before the script, or pass `--trust-project` to a command you've reviewed:
+
+```sh
+lando start --trust-project
+```
+
+The flag approves only what that command asks for, and saves it like a yes to the question. It works before or after the command's name, so `lando --trust-project deploy` and `lando deploy --trust-project` both approve a host task named `deploy`. If the task takes the flag as its own argument, for example after `--`, Lando approves nothing.
+
+You can't combine `--trust-project` with `lando start --dry-run`. For a [scratch app](../scratch/scratch-from-recipe.mdx#approve-what-a-recipe-uses-on-your-computer), the flag approves only the one it starts and saves nothing. A [fork](../scratch/fork-existing-app.mdx) also uses what you approved for its app.
+
+## List and revoke approvals
+
+```sh
+lando app:trust list
+```
+
+This lists the project folders that have saved approvals, from any directory. It reads the saved paths without checking those folders, so a project that changed can still need a new approval.
+
+To remove a project's approvals, run this in the project:
+
+```sh
+lando app:trust revoke
+```
+
+`lando app:trust --revoke` does the same. Other kinds of approval use the same verbs, for example `lando plugin:trust list` and `lando templates:trust revoke <receipt-id>`.
+
+<Guide>
+  <Scenario id="approve-a-project" render>
+    <Step name="see-what-needs-approval">
+      <UseFixture name="shared" />
+      <UseFixture name="shop" />
+      <Run command="lando app:config:lint --format=json" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | [.rule, .reason, (.path | join("."))] | join(" ")]'`} expect={{ stdout: "[\"landofile.host-access env-file services.web.env_file.0\",\"landofile.host-access build-context services.web.build.context\"]\n" }} />
+    </Step>
+    <Hidden reason="Without approval and nobody to ask, start refuses and lists both items">
+      <Step name="start-is-refused">
+        <Run command="lando start --format=json" expectExit={1} />
+        <Verify errorTag="HostApprovalRequiredError" expect={{ regex: "\"kind\":\\s*\"env-file\"[\\s\\S]*\"kind\":\\s*\"build-context\"" }} />
+      </Step>
+    </Hidden>
+    <Step name="approve">
+      <Run command="lando app:trust" />
+      <Verify command={`lando app:trust --jq '[.result.action, (.result.items | map(.kind) | join(" "))]'`} expect={{ stdout: "[\"approved\",\"env-file build-context\"]\n" }} />
+    </Step>
+    <Step name="start">
+      <Run command="lando start" />
+      <Verify event="post-start" />
+    </Step>
+    <Hidden reason="The list of approved projects and revoking both work as the page says">
+      <Step name="list-and-revoke">
+        <Verify command="lando app:trust list --format=json" expect={{ stdout: { regex: "\"action\":\\s*\"list\"[\\s\\S]*shop\"" } }} />
+        <Verify command="lando app:trust revoke --format=json" expect={{ stdout: { regex: "revoked" } }} />
+        <Verify command="lando start --dry-run --format=json" expectExit={1} expect={{ stdout: { regex: "HostApprovalRequiredError" } }} />
+        <Verify command="lando start --dry-run --trust-project --format=json" expectExit={2} expect={{ stdout: { regex: "cannot be combined with --dry-run" } }} />
+        <Verify command="lando start --trust-project --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+        <Verify command="lando start --format=json" expect={{ stdout: { regex: "\"command\":\"app:start\"[\\s\\S]*\"ok\":true" } }} />
+      </Step>
+    </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+</Guide>
