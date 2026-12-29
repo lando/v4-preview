@@ -20,7 +20,8 @@ test.each(["upgrade", "export", "import", "archive restore", "startup failure"])
       });
       const otherKey =
         operation === "import" ? (await run(provider.locateVolume(target))).coordinationKey : undefined;
-      if (otherKey)
+      if (otherKey) {
+        engine.assets.volumes.set(target.store, { Name: target.store });
         await run(
           recordInterruptedPublication(f.stateStore, {
             key: otherKey,
@@ -28,6 +29,7 @@ test.each(["upgrade", "export", "import", "archive restore", "startup failure"])
             engine: original,
           }),
         );
+      }
       const handle =
         operation === "archive restore"
           ? await runScoped(f.mover(provider).snapshot(store, { volumeSnapshot: "copy", format: "tar" }))

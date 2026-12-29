@@ -1,11 +1,12 @@
 import { redactProviderError } from "@lando/redaction/provider-error";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
-import type { EngineIdentity, VolumeSnapshotRef } from "@lando/sdk/schema";
+import type { EngineIdentity, VolumeLocator, VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
 import { Cause, Context, Effect, Stream } from "effect";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { podmanEngineIdentity } from "./engine-identity.ts";
+import type { PublicationVolume } from "./publication-volume.ts";
 
 export type SnapshotOperation = "inspectVolumeSnapshot" | "removeVolumeSnapshot" | "restoreVolume";
 export type SnapshotWrite = "snapshotVolume" | "snapshotVolume.rollback";
@@ -42,6 +43,7 @@ interface PublicationBinding {
   readonly providerId: string;
   readonly identity: EngineIdentity;
   readonly key?: string;
+  readonly volumes?: readonly PublicationVolume[];
 }
 
 type PublicationProof = Effect.Effect<void, VolumeOperationError>;
@@ -53,7 +55,11 @@ interface Verification {
 type PublicationEngineCheck = { readonly binding: PublicationBinding } & (
   | { readonly kind: "transaction" }
   | ({ readonly kind: "call" } & Verification)
-  | { readonly kind: "observe" | "import"; readonly confirm: PublicationProof }
+  | {
+      readonly kind: "observe" | "import";
+      readonly confirm: PublicationProof;
+      readonly confirmTarget: ((locator: VolumeLocator) => Effect.Effect<void, ProviderError>) | undefined;
+    }
 );
 
 const CurrentPublicationEngine = Context.Reference<PublicationEngineCheck | undefined>(
@@ -73,8 +79,10 @@ export const currentPublicationSuccessor = Effect.map(CurrentPublicationEngine, 
   check?.binding.key === undefined ? undefined : check.binding,
 );
 
+export const publicationVolumes = Effect.map(CurrentPublicationEngine, (check) => check?.binding.volumes);
+
 export const importingPublication = Effect.map(CurrentPublicationEngine, (check) =>
-  check?.kind === "import" ? check.binding : undefined,
+  check?.kind === "import" ? check : undefined,
 );
 
 export const snapshotEngineRemediation =
@@ -232,7 +240,12 @@ const publicationClient = Effect.fnUntraced(function* (
       return proof.failure ? Effect.failCause(proof.failure) : Effect.void;
     return confirm;
   };
-  return { kind, binding, confirm, confirmOnReturn };
+  const target = kind === "import" ? binding.volumes?.find(({ key }) => key === binding.key) : undefined;
+  const confirmTarget =
+    target &&
+    ((locator: VolumeLocator) =>
+      target.confirm(client, confirm).pipe(Effect.andThen(target.requirePresent(locator))));
+  return { kind, binding, confirm, confirmTarget, confirmOnReturn };
 });
 
 export const onPublicationEngine = (client: PublicationClient, role: "observe" | "import" = "observe") =>

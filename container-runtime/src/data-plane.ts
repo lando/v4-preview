@@ -28,7 +28,7 @@ import {
   registerActiveHelper,
   releaseActiveHelper,
 } from "./helper-owner.ts";
-import { ensureEphemeralVolumes } from "./helper-volumes.ts";
+import { confirmHelperMounts, ensureEphemeralVolumes } from "./helper-volumes.ts";
 import type { PulledImage } from "./image-pull.ts";
 import { APP_LABEL, STORAGE_SCOPE_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
@@ -732,7 +732,7 @@ const createEphemeralContainer = Effect.fn("DataPlane.createEphemeralContainer")
   // Stamp the creating process before the POST so cleanup can prove when it exits, and mark
   // the name live first so a concurrent sweep in this process never takes a helper mid-create.
   const owner = yield* helperOwnerIdentityFor(options.helperReclaim);
-  yield* confirmHelperEngine;
+  yield* confirmHelperMounts(options, spec.mounts);
   registerActiveHelper(name);
   const labels = ephemeralDataHelperLabels({
     providerId: options.providerId,

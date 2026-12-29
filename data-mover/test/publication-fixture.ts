@@ -80,7 +80,7 @@ export const client = (f: Catalog) => {
         remove: true,
       })
       .pipe(Stream.runDrain);
-  return { engine, connection, mutations, plane, provider, load };
+  return { engine, connection, mutations, plane, provider, plan, load };
 };
 
 export const interrupted = async (f: Catalog, bound = true) => {

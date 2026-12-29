@@ -218,6 +218,7 @@ test("a bound export can feed an unbound destination without superseding its sou
 test.each(["matching", "conflicting"])("volume copy checks both %s predecessors before staging", (kind) =>
   withCatalog(async (f) => {
     const { provider, plane, engine, read, record } = await interrupted(f);
+    engine.assets.volumes.set(target.store, { Name: target.store });
     const { coordinationKey: key } = await run(provider.locateVolume(target));
     await run(
       recordInterruptedPublication(f.stateStore, {

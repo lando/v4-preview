@@ -4,8 +4,8 @@ import {
   interruptedPublicationRefusalText,
 } from "@lando/container-runtime/interrupted-publication";
 import {
-  confirmPublicationEngine,
   currentPublicationSuccessor,
+  guardPublicationVolume,
   importingPublication,
   publicationSuccessor,
   snapshotRestoreEngine,
@@ -77,6 +77,12 @@ const unverified = (error?: VolumeOperationError) =>
     ? unavailable(error.cause)
     : engineRefusal({ kind: "refused", reason: "engine-unverified", ...(error && { cause: error }) });
 
+const observationFailure = (cause: ProviderError) =>
+  cause._tag === "VolumeOperationError" &&
+  (cause.operation === "verifyPublicationEngine" || cause.operation === "restoreVolume")
+    ? unverified(cause)
+    : providerFailure("locateVolume", cause);
+
 export interface TransferVolume {
   readonly ref: VolumeRef;
   readonly role: "source" | "target";
@@ -117,19 +123,17 @@ export const withTransferEngine = Effect.fnUntraced(function* <A, E, R>(
   // operation startup runs too late for this first live probe.
   if (provider.ensureReady && bound.some(({ presence }) => presence === undefined))
     yield* provider.ensureReady.pipe(mapFailures(unavailable));
-  for (const { ref, key, name } of bound) {
-    const locator = yield* provider.locateVolume(ref, { metadataOnly: true }).pipe(
-      withPublicationEngine(binding),
-      mapFailures((cause) =>
-        cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine"
-          ? unverified(cause)
-          : providerFailure("locateVolume", cause),
-      ),
-    );
-    if (locator.coordinationKey !== key || locator.nativeName !== name) return yield* unverified();
+  const volumes = [];
+  for (const request of bound) {
+    const locator = yield* provider
+      .locateVolume(request.ref, { metadataOnly: true })
+      .pipe(withPublicationEngine(binding), mapFailures(observationFailure));
+    const volume = guardPublicationVolume(provider.id, request);
+    yield* volume.requirePresent(locator).pipe(mapFailures(observationFailure));
+    volumes.push(volume);
   }
   return yield* body.pipe(
-    publicationSuccessor(targetKey === undefined ? binding : { ...binding, key: targetKey }),
+    publicationSuccessor({ ...binding, volumes, ...(targetKey === undefined ? {} : { key: targetKey }) }),
   );
 });
 
@@ -160,9 +164,9 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
       .pipe(mapFailures((cause) => providerFailure("locateVolume", cause)));
     yield* check;
     if (successor) {
-      if (successor.key !== located.coordinationKey || (yield* importingPublication) !== successor)
-        return yield* unverified();
-      yield* confirmPublicationEngine.pipe(mapFailures(unverified));
+      const publisher = yield* importingPublication;
+      if (publisher?.binding !== successor || !publisher.confirmTarget) return yield* unverified();
+      yield* publisher.confirmTarget(located).pipe(mapFailures(observationFailure));
     }
     const engine = input.operation === "restore-native" ? yield* snapshotRestoreEngine : successor?.identity;
     const transactionId = randomUUID();

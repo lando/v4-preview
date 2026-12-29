@@ -13,9 +13,9 @@ import {
 } from "./snapshot-engine.ts";
 import { deleteSnapshotImage, inspectSnapshotImage, requestImageId } from "./snapshot-image-store.ts";
 
+export { guardPublicationVolume } from "./publication-volume.ts";
 export { captureSnapshotImage } from "./snapshot-capture.ts";
 export {
-  confirmPublicationEngine,
   currentPublicationSuccessor,
   importingPublication,
   publicationSuccessor,
