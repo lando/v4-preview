@@ -105,7 +105,7 @@ export interface VolumeRootInitOptions {
   readonly services?: ReadonlyArray<ServicePlan>;
   /** The whole app when `plan` is a selection of it; defaults to `plan`. */
   readonly fullPlan?: AppPlanBase;
-  /** Keep image copy-up out of private data and whole-volume mount parents out of the live root. */
+  /** Keep whole-volume seed targets empty until import, including nested mount parents. */
   readonly seed?: SeedRoots;
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
@@ -412,10 +412,8 @@ const runHelperBatch = Effect.fnUntraced(function* (
     },
   ];
   for (const item of batch.items) {
-    // A settle leaves copy-up to the service. Seed preparation leaves payload creation to the seed.
-    const noCopy =
-      "settleOnly" in item.helperTarget ||
-      (options.seed !== undefined && item.store.kind === "data" && item.store.scope !== "global");
+    // A settle leaves copy-up to the service. Only a whole-volume seed supplies its own tree.
+    const noCopy = "settleOnly" in item.helperTarget || options.seed?.wholeVolumes.has(item.store.name);
     if (requiresLongMountSyntax(item.target)) {
       mounts.push({
         Type: "volume",
