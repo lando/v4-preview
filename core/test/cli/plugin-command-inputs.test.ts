@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
+import { Effect } from "effect";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../../src/cli/generated/bundled-command-descriptors.ts";
 import { commandModule, createPluginInputsFixture } from "./fixtures/plugin-inputs-fixture.ts";
 
@@ -35,6 +37,28 @@ describe("recording what a plugin command accepts", () => {
       flags: { level: { type: "number", description: "Level.", parse: true } },
       args: { file: { type: "string", required: true, stdio: "stdout" } },
       streamingMode: "live",
+    });
+  });
+
+  test("during an uninstall the command refuses, but its help still works", async () => {
+    await f.install("user", "@example/fx", [{ id: "fx:dump" }], dump);
+    const root = f.env.LANDO_USER_DATA_ROOT;
+    if (root === undefined) throw new Error("fixture has no data root");
+    const [help, run] = await Effect.runPromise(
+      Effect.scoped(
+        Effect.andThen(
+          holdExclusiveLandoUse(root),
+          Effect.promise(async () => [
+            await f.invoke(["fx:dump", "--help"]),
+            await f.invoke(["fx:dump", "out.txt", "--format=json"]),
+          ]),
+        ),
+      ),
+    );
+    expect(help?.code).toBe(0);
+    expect(run?.code).not.toBe(0);
+    expect(JSON.parse(run?.stdout ?? "")).toMatchObject({
+      envelope: { error: { _tag: "LandoInUseError", reason: "uninstall-running" } },
     });
   });
 

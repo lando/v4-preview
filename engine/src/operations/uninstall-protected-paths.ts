@@ -1,15 +1,10 @@
 import { lstat, readdir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isPathWithin } from "@lando/paths";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { UninstallProtectedPathError, isErrnoCode } from "@lando/sdk/errors";
 import type { HostUninstallInput } from "@lando/sdk/plugins";
-import { Effect, Exit, Schema } from "effect";
+import { Effect, Exit } from "effect";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance.ts";
-
-export class UninstallProtectedPathError extends Schema.TaggedError<UninstallProtectedPathError>()(
-  "UninstallProtectedPathError",
-  { message: Schema.String, remediation: Schema.String },
-) {}
 
 const unresolved = (message: string, remediation: string) =>
   new UninstallProtectedPathError({
@@ -29,6 +24,8 @@ const resolvePath = async (path: string): Promise<string | undefined> => {
 export interface ResolvedProtectedPath {
   readonly path: string;
   readonly canonical: string;
+  /** An entry kept by name, even when it is a dangling symlink. */
+  readonly literal?: true;
 }
 
 export type PurgeProtection =
@@ -58,6 +55,8 @@ export const removeExcept = async (
     throw unresolved(`Could not resolve "${target}".`, `Make "${target}" accessible, then rerun uninstall.`);
   });
   if (stats === undefined) return [];
+  const exact = holes.find((hole) => hole.literal === true && hole.path === target);
+  if (exact !== undefined) return [exact.path];
   if (stats.isSymbolicLink()) {
     const canonical = await resolvePath(target);
     if (canonical === undefined) {
@@ -75,7 +74,10 @@ export const removeExcept = async (
   if (covering !== undefined) return [covering.path];
   // A symlink child can point at a hole outside this directory. `rm -rf` would unlink that
   // alias without resolving it, and the next protection read would then treat the hole as absent.
-  if (!stats.isDirectory() || holes.length === 0) {
+  if (
+    !stats.isDirectory() ||
+    holes.every((hole) => hole.literal === true && !isPathWithin(canonical, hole.canonical))
+  ) {
     await rm(target, { recursive: true, force: true });
     return [];
   }
@@ -87,25 +89,15 @@ export const removeExcept = async (
   return [...new Set(retained)];
 };
 
-/** Prove a purge tree can be resolved. Does not delete. An unresolvable child must fail before the CLI is retired. */
-export const assertPurgeTreeResolvable = async (target: string): Promise<void> => {
-  const stats = await lstat(target).catch((cause: unknown) => {
-    if (isErrnoCode(cause, "ENOENT")) return undefined;
-    throw unresolved(`Could not resolve "${target}".`, `Make "${target}" accessible, then rerun uninstall.`);
-  });
-  if (stats === undefined) return;
-  await resolvePath(target);
-  if (!stats.isDirectory() || stats.isSymbolicLink()) return;
-  for (const name of await readdir(target)) {
-    await assertPurgeTreeResolvable(join(target, name));
-  }
-};
-
 export const makePurgePathGuard = (
   registry: HostMaintenanceRegistryShape | undefined,
   input: HostUninstallInput,
-  gitProtection?: { readonly path: string; readonly kind: "file" | "unknown" },
+  options: {
+    readonly gitProtection: { readonly path: string; readonly kind: "file" | "unknown" } | undefined;
+    readonly preservedPaths: readonly string[];
+  },
 ) => {
+  const { gitProtection, preservedPaths } = options;
   const sources = (registry?.maintainers ?? []).flatMap((maintainer) => {
     const read = maintainer.uninstall?.protectedPaths;
     return read === undefined
@@ -121,11 +113,15 @@ export const makePurgePathGuard = (
           },
         ];
   });
-  if (sources.length === 0 && gitProtection === undefined) return undefined;
+  if (sources.length === 0 && gitProtection === undefined && preservedPaths.length === 0) return undefined;
 
   return async (): Promise<PurgeProtection> => {
     try {
       const holes: ResolvedProtectedPath[] = [];
+      for (const path of new Set(preservedPaths)) {
+        const canonical = await resolvePath(path);
+        if (canonical !== undefined) holes.push({ path, canonical });
+      }
       if (gitProtection !== undefined) {
         const canonical = await resolvePath(gitProtection.path);
         if (canonical !== undefined) {

@@ -33,6 +33,7 @@ import { Effect, Redacted, Result } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const source = join(plan.root, "relaunch-token.txt");
@@ -179,7 +180,7 @@ const run = async (
         },
         { plan: planned, root: planned.root, app: { kind: "user", id: planned.id, root: planned.root } },
       ),
-    ).pipe(Effect.provide(harness.layer)),
+    ).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(harness.layer)),
   );
   return { outcome, actions, delivered, reads, previews };
 };
@@ -282,7 +283,7 @@ test.each(scopes)(
   async (_label, services) => {
     const service = makeServicePlanFixture({
       ...buildOnly,
-      artifact: { kind: "build", context: AbsolutePath.make(plan.root) },
+      artifact: { kind: "build", context: AbsolutePath.make(plan.root), specInline: "FROM scratch" },
     });
     const { outcome, actions } = await run("restart", appWith([service, other]), {
       services,
@@ -514,7 +515,7 @@ describe("a start", () => {
     unlinkSync(source);
     const planned = makeServicePlanFixture({
       ...withEnvironment,
-      artifact: { kind: "build", context: AbsolutePath.make(plan.root) },
+      artifact: { kind: "build", context: AbsolutePath.make(plan.root), specInline: "FROM scratch" },
       buildSecrets: buildOnly.buildSecrets ?? [],
     });
     const { outcome, actions } = await run("start", appWith([planned]), { containers: [] });
@@ -553,7 +554,7 @@ describe("a start", () => {
   test("of a running service whose image result was lost needs no environment secret", async () => {
     const service = makeServicePlanFixture({
       ...environmentOnly,
-      artifact: { kind: "build", context: AbsolutePath.make(plan.root) },
+      artifact: { kind: "build", context: AbsolutePath.make(plan.root), specInline: "FROM scratch" },
     });
     const { outcome, reads } = await run("start", appWith([service]), {
       containers: (previewed) => [{ service, image: imageOf(previewed) }],

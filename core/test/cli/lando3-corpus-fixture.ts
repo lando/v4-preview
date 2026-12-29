@@ -83,6 +83,16 @@ export const loadCorpusTranslator = async () => {
   return loader();
 };
 
+const DockerfileBuild = Schema.Struct({
+  build: Schema.Struct({ context: Schema.String, dockerfile: Schema.optionalKey(Schema.String) }),
+});
+
+/** The Dockerfiles a converted Landofile names. The corpus keeps an app's Landofiles alone. */
+const namedDockerfiles = (landofile: string) =>
+  Object.values(Object(Bun.YAML.parse(landofile)).services ?? {})
+    .filter(Schema.is(DockerfileBuild))
+    .map(({ build }) => join(build.context, build.dockerfile ?? "Dockerfile"));
+
 /** `lando app:config:lint` for the apps of one test run. */
 export const makeLinter = () => {
   const runtime = ManagedRuntime.make(
@@ -127,6 +137,8 @@ export const makeCorpusHarness = async () => {
         if (Result.isFailure(emitted))
           return { stage: "encode", tag: emitted.failure._tag, reason: emitted.failure.message };
         await Bun.write(join(root, convertedFileName(output.targetLayer)), emitted.success);
+        for (const file of namedDockerfiles(emitted.success))
+          await Bun.write(join(root, file), "FROM scratch\n");
       }
       const lint = await linter.lint(root);
       if (Result.isFailure(lint))

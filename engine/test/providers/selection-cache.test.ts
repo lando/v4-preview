@@ -33,7 +33,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { TestClock } from "effect/testing";
 import { makeRuntimeProviderRegistry } from "../../src/providers/registry.ts";
-import { PROVIDER_REUSE_WINDOW, withProviderSelectionScope } from "../../src/providers/selection-cache.ts";
+import { PROVIDER_REUSE_WINDOW } from "../../src/providers/selection-cache.ts";
+import { withOperationScope } from "../../src/runtime/operation-scope.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 
@@ -144,11 +145,11 @@ test("reuses one provider construction per command scope and re-queries on a new
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const registry = yield* RuntimeProviderRegistry;
-      const firstRun = yield* withProviderSelectionScope(
+      const firstRun = yield* withOperationScope(
         Effect.gen(function* () {
           const a = yield* registry.select(providerId);
           const b = yield* registry.select(plan);
-          const c = yield* withProviderSelectionScope(registry.select(providerId));
+          const c = yield* withOperationScope(registry.select(providerId));
           return {
             a: a.engineIdentity,
             b: b.engineIdentity,
@@ -158,7 +159,7 @@ test("reuses one provider construction per command scope and re-queries on a new
         }),
       );
       generation = "gen-2";
-      const secondRun = yield* withProviderSelectionScope(
+      const secondRun = yield* withOperationScope(
         Effect.gen(function* () {
           const d = yield* registry.select(providerId);
           const e = yield* registry.select(plan);
@@ -207,7 +208,7 @@ test("never caches selection failures or offline providers without engineIdentit
 
   // When a single command scope selects across all three transitions and once more after coming online.
   const outcome = await Effect.runPromise(
-    withProviderSelectionScope(
+    withOperationScope(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         const failed = yield* Effect.result(registry.select(providerId));
@@ -248,7 +249,7 @@ test("rebuilds the provider after setup and for another host environment", async
 
   // When setup and a fiber-local HostEnvironment override run inside one command scope.
   const outcome = await Effect.runPromise(
-    withProviderSelectionScope(
+    withOperationScope(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         const initial = yield* registry.select(providerId);
@@ -291,7 +292,7 @@ test("never reuses a provider that manages its own runtime", async () => {
 
   // When one command scope selects it twice.
   await Effect.runPromise(
-    withProviderSelectionScope(
+    withOperationScope(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         yield* registry.select(providerId);
@@ -317,7 +318,7 @@ test("sees an engine replaced while a command waits", async () => {
 
   // When a command selects, waits at a prompt while the engine is replaced, and selects again.
   const outcome = await Effect.runPromise(
-    withProviderSelectionScope(
+    withOperationScope(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         const confirmed = yield* registry.select(providerId);
@@ -355,7 +356,7 @@ test("rebuilds the provider for a caller with its own process runner", async () 
 
   // When one command scope selects with and without that runner.
   await Effect.runPromise(
-    withProviderSelectionScope(
+    withOperationScope(
       Effect.gen(function* () {
         const registry = yield* RuntimeProviderRegistry;
         yield* registry.select(providerId);

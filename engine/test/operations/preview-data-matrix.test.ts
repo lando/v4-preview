@@ -160,7 +160,7 @@ const makeCase = async (axes: Case) => {
     appAt(family, versions.target, {
       artifact:
         source === "dockerfile"
-          ? { kind: "build", context }
+          ? { kind: "build", context, specInline: "FROM scratch" }
           : { kind: "ref", ref: refOf(family, source, versions.target) },
       ...(policy === "missing" ? {} : { pullPolicy: policy }),
     }),

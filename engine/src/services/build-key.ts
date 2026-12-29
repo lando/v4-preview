@@ -1,12 +1,13 @@
 import { relative } from "node:path";
 import { buildContextContentDigest } from "@lando/container-runtime/image-build";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import { ProviderInternalError } from "@lando/sdk/errors";
+import { ArtifactBuildError, causeMessage } from "@lando/sdk/errors";
 import type { AppPlanBase, Environment, ServicePlan } from "@lando/sdk/schema";
 import { type RuntimeProviderShape, ServiceBuildAcquisition } from "@lando/sdk/services";
 import { Effect, Predicate, Schema } from "effect";
 
 import { compareFingerprintText } from "../cache/canonical.ts";
+import { inspectBuildInputs } from "../planner/build-inputs.ts";
 import { planProjectIdentity, scratchProjectRoot } from "../scratch-app/identity.ts";
 import { CORE_VERSION } from "../version.ts";
 
@@ -81,18 +82,30 @@ const stableArtifactBuildInput = (service: ServicePlan, provider: Pick<RuntimePr
   if (artifact?.kind !== "build") {
     return Effect.succeed(artifactBuildInput(artifact, undefined));
   }
+  const unreadable = Effect.fnUntraced(function* (cause: unknown) {
+    const issue = yield* inspectBuildInputs({ ...artifact, name: service.name }).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    return yield* new ArtifactBuildError({
+      providerId: provider.id,
+      service: service.name,
+      operation: "buildKeyForService",
+      message:
+        issue?.message ??
+        `Unable to read the build folder for service ${service.name}, ${artifact.context}: ${causeMessage(cause)}.`,
+      cause,
+      remediation:
+        issue?.suggestion ??
+        "Make every file in the folder readable for your user, or list the ones you don't need in its .dockerignore.",
+    });
+  });
   return Effect.tryPromise({
     try: () => buildContextContentDigest(artifact.context),
-    catch: (cause) =>
-      new ProviderInternalError({
-        providerId: provider.id,
-        operation: "buildKeyForService",
-        message: "Unable to hash the artifact build context.",
-        cause,
-        remediation:
-          "Re-run the command after checking provider logs; if it persists, report the internal provider error.",
-      }),
-  }).pipe(Effect.map((contentDigest) => artifactBuildInput(artifact, contentDigest)));
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.catch(unreadable),
+    Effect.map((contentDigest) => artifactBuildInput(artifact, contentDigest)),
+  );
 };
 
 const mountBuildInput = (mount: ServicePlan["mounts"][number]): unknown => ({
@@ -269,7 +282,7 @@ const stableBuildInput = (
   provider: BuildKeyProvider,
   service: ServicePlan,
   app: BuildApp | undefined,
-): Effect.Effect<StableBuildInput, ProviderInternalError> =>
+): Effect.Effect<StableBuildInput, ArtifactBuildError> =>
   stableArtifactBuildInput(service, provider).pipe(
     Effect.map((artifact) => ({
       landoVersion: CORE_VERSION,
@@ -289,5 +302,5 @@ export const buildKeyForService = (
   provider: BuildKeyProvider,
   service: ServicePlan,
   app?: BuildApp,
-): Effect.Effect<string, ProviderInternalError> =>
+): Effect.Effect<string, ArtifactBuildError> =>
   stableBuildInput(provider, service, app).pipe(Effect.map(stableHash));

@@ -1,7 +1,9 @@
 import { ComposeServiceKnobKey, ServiceConfig, type ServicePlan } from "@lando/sdk/schema";
 import { Result, Schema, SchemaIssue, Struct } from "effect";
+import type { ProcessStage } from "../command-supervision.ts";
 import type { EngineDialect } from "../dialect.ts";
 import { extraHostEntries, realizeHostAliases } from "../host-aliases.ts";
+import { preparedSeccompProfile } from "../private-file-mounts.ts";
 import { ServiceLoweringError } from "../service-lowering-error.ts";
 
 import { withoutInertExtensions } from "./compose-knobs-identity.ts";
@@ -21,6 +23,7 @@ import {
   ulimitEntries,
   wholeSeconds,
 } from "./compose-knobs-values.ts";
+import { inlineSeccompProfile, namesDefaultSeccompProfile, podmanSeccompOption } from "./seccomp.ts";
 
 /**
  * Provider-edge revalidation schema. `ServicePlan.extensions` is typed
@@ -67,12 +70,22 @@ interface KnobFragment {
   readonly deviceRequests?: ReadonlyArray<DeviceRequest>;
 }
 
-interface KnobRealizer {
-  readonly dialects: ReadonlyArray<EngineDialect>;
-  readonly realize: (knobs: PodmanComposeKnobValues, service: ServicePlan) => KnobResult<KnobFragment>;
+interface KnobTarget {
+  readonly dialect: EngineDialect;
+  /** Only a `prepared` service has private copies to name. */
+  readonly stage: ProcessStage;
 }
 
-type KnobReader = (knobs: PodmanComposeKnobValues, service: ServicePlan) => KnobResult<unknown>;
+type KnobReader<A = unknown> = (
+  knobs: PodmanComposeKnobValues,
+  service: ServicePlan,
+  target: KnobTarget,
+) => KnobResult<A>;
+
+interface KnobRealizer {
+  readonly dialects: ReadonlyArray<EngineDialect>;
+  readonly realize: KnobReader<KnobFragment>;
+}
 
 const hostConfigKnob = (
   dialects: ReadonlyArray<EngineDialect>,
@@ -80,8 +93,8 @@ const hostConfigKnob = (
   read: KnobReader,
 ): KnobRealizer => ({
   dialects,
-  realize: (knobs, service) =>
-    Result.map(read(knobs, service), (value) =>
+  realize: (knobs, service, target) =>
+    Result.map(read(knobs, service, target), (value) =>
       value === undefined ? {} : { hostConfig: { [field]: value } },
     ),
 });
@@ -92,8 +105,8 @@ const topLevelKnob = (
   read: KnobReader,
 ): KnobRealizer => ({
   dialects,
-  realize: (knobs, service) =>
-    Result.map(read(knobs, service), (value) =>
+  realize: (knobs, service, target) =>
+    Result.map(read(knobs, service, target), (value) =>
       value === undefined ? {} : { topLevel: { [field]: value } },
     ),
 });
@@ -166,8 +179,21 @@ const PODMAN_COMPOSE_KNOB_REGISTRY = {
   stop_grace_period: topLevelKnob(["libpod", "docker"], "StopTimeout", ({ stop_grace_period }) =>
     wholeSeconds("stop_grace_period", stop_grace_period),
   ),
-  security_opt: hostConfigKnob(["libpod", "docker"], "SecurityOpt", ({ security_opt }) =>
-    Result.succeed(security_opt),
+  security_opt: hostConfigKnob(
+    ["libpod", "docker"],
+    "SecurityOpt",
+    ({ security_opt }, service, { dialect, stage }) =>
+      Result.succeed(
+        dialect === "docker"
+          ? security_opt
+          : security_opt?.flatMap((option) => {
+              if (namesDefaultSeccompProfile(option)) return [];
+              const profile = stage === "prepared" ? inlineSeccompProfile(option) : undefined;
+              return profile === undefined
+                ? option
+                : podmanSeccompOption(preparedSeccompProfile(service, profile));
+            }),
+      ),
   ),
   group_add: hostConfigKnob(["libpod", "docker"], "GroupAdd", ({ group_add }) =>
     Result.succeed(groupEntries(group_add)),
@@ -298,7 +324,7 @@ export const readComposeStopKnobs = (service: Pick<ServicePlan, "extensions">): 
 /** `omit` names knobs another create field replaces; they are not realized. */
 export const realizePodmanComposeKnobs = (
   service: ServicePlan,
-  dialect: EngineDialect,
+  target: KnobTarget,
   omit: ReadonlyArray<keyof PodmanComposeKnobValues> = [],
 ): Result.Result<PodmanComposeKnobRealization, ServiceLoweringError> =>
   Result.gen(function* () {
@@ -306,8 +332,8 @@ export const realizePodmanComposeKnobs = (
     const omitted: ReadonlySet<string> = new Set(omit);
     const fragments = yield* Result.all(
       PODMAN_KNOB_KEYS.filter(
-        (key) => !omitted.has(key) && PODMAN_COMPOSE_KNOB_REGISTRY[key].dialects.includes(dialect),
-      ).map((key) => PODMAN_COMPOSE_KNOB_REGISTRY[key].realize(knobs, service)),
+        (key) => !omitted.has(key) && PODMAN_COMPOSE_KNOB_REGISTRY[key].dialects.includes(target.dialect),
+      ).map((key) => PODMAN_COMPOSE_KNOB_REGISTRY[key].realize(knobs, service, target)),
     );
     const hostConfig: Record<string, unknown> = {};
     const topLevel: Record<string, unknown> = {};

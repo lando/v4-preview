@@ -18,6 +18,7 @@ import {
 } from "@lando/sdk/services";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { ScratchRegistry } from "../../src/scratch-app/registry.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { failureOf } from "../subsystems/healthcheck/support.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
 
@@ -505,7 +506,11 @@ test("a scratch start names every missing secret before it builds or applies", a
     async (fixture) => {
       const failure = failureOf(
         await Effect.runPromiseExit(
-          acquire().pipe(Effect.scoped, Effect.provide(fixture.layer.pipe(Layer.provide(builder)))),
+          acquire().pipe(
+            Effect.scoped,
+            Effect.provide(approvedProjectsLayer),
+            Effect.provide(fixture.layer.pipe(Layer.provide(builder))),
+          ),
         ),
       );
       if (!(failure instanceof ScratchAppError)) throw new TypeError("Expected a scratch failure");

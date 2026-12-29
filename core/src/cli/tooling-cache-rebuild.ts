@@ -12,6 +12,7 @@ import { HostEnvironment } from "@lando/sdk/services";
 import { Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
+import { withUserDataInUse } from "./command-in-use";
 import { refreshAppCache } from "./commands/app-cache-refresh";
 import { emitDiagnosticLine } from "./compiled-runtime";
 import { readConfigCliGlobals } from "./config-cli-globals";
@@ -132,7 +133,10 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
   );
   // Typed failures become data so routing can defer to plugin/help fallbacks and then report
   // the rebuild's own error; interruption and defects still propagate.
-  const failed = yield* withSlowRebuildNotice(receipt, options.rebuildNotice !== false, rebuild).pipe(
+  const failed = yield* withUserDataInUse(
+    withSlowRebuildNotice(receipt, options.rebuildNotice !== false, rebuild),
+    { ...invocation, env },
+  ).pipe(
     Effect.as(undefined),
     Effect.catch((error) =>
       Effect.succeed<RebuildFailedReceipt>({

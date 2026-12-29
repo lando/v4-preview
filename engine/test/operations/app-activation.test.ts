@@ -7,6 +7,7 @@ import { DateTime, Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
 import { restartApp } from "../../src/operations/restart.ts";
 import { makeUnavailableRouter } from "../../src/subsystems/proxy/api.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { acceleratedPlan, app, session } from "./accelerated-start-recovery-support.ts";
 import { recordingFileSync, secretRestartHarness } from "./app-activation-support.ts";
@@ -257,7 +258,7 @@ test("an in-place selected restart resolves no secret", async () => {
         root: desired.root,
         app: { kind: "user", id: desired.id, root: desired.root },
       },
-    ).pipe(Effect.provide(harness.layer)),
+    ).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(harness.layer)),
   );
 
   expect(result.servicesStarted.map((service) => service.name)).toEqual([web.name]);

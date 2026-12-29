@@ -87,7 +87,7 @@ services:
         target: composer/auth.json
 ```
 
-Export `LANDO_SECRET_COMPOSER_TOKEN` on your host, then run `lando start`. The `composer install` step and every `lando composer` command authenticate, and the token is never part of the service's environment. Check it with `lando composer config http-basic.repo.example.com`, which prints the user name and `[redacted]` for the password.
+Export `LANDO_SECRET_COMPOSER_TOKEN` on your host, then run `lando start`. Lando asks for your [approval to read that secret](../config/project-approval.mdx#approve-secret-references) first. The `composer install` step and every `lando composer` command authenticate, and the token is never part of the service's environment. Check it with `lando composer config http-basic.repo.example.com`, which prints the user name and `[redacted]` for the password.
 
 Composer can't write to this home directory, so `composer global require` and `composer config --global` fail in this service. Install global tools with `composer.packages`, described next.
 

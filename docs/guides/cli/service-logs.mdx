@@ -262,7 +262,7 @@ Known secrets and credential patterns are redacted before Lando picks and cuts l
       <Run command="lando start --format=json" />
       <Run command={`lando app:config:set services.job '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, environment: {SALUTE: "\${secret:ADDED_JOB}"}, command: [sh, -c, "echo added-job-output; printenv SALUTE; exit 7"]}' --type yaml`} />
       <Run command={`lando app:config:set services.web '{type: compose, image: "docker.io/library/busybox:1.37", appMount: false, command: [sleep, "600"], depends_on: {job: {condition: service_completed_successfully}}}' --type yaml`} />
-      <Verify command="lando start --format=json" env={{ LANDO_SECRET_ADDED_JOB: "cedar-violin-6614" }} expectExit={1} expect={{ stdout: { regex: "(?=.*\"_tag\":\"ServiceStartError\")(?=.*lando logs -s job)" } }} />
+      <Verify command="lando start --trust-project --format=json" env={{ LANDO_SECRET_ADDED_JOB: "cedar-violin-6614" }} expectExit={1} expect={{ stdout: { regex: "(?=.*\"_tag\":\"ServiceStartError\")(?=.*lando logs -s job)" } }} />
     </Step>
     <Step name="find-added-job">
       <Verify command="lando list" expect={{ stdout: { regex: "added-service-fails\\s+active\\s+\\S+\\s+base,job\\s" } }} />

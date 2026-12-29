@@ -6,10 +6,11 @@ import {
   LandofileLockMismatchError,
   causeMessage,
 } from "@lando/sdk/errors";
-import type { IncludeEntry } from "@lando/sdk/schema";
+import type { IncludeEntry, ParsedPendingSite } from "@lando/sdk/schema";
 import { Effect, Exit } from "effect";
-import { gitCredentialsApproval, writeApproval } from "./approval-text.ts";
+import { environmentApproval, gitCredentialsApproval, writeApproval } from "./approval-text.ts";
 import { mountedEntry } from "./candidate-root.ts";
+import { expressionEnvironmentNames, projectEnvironmentReads } from "./environment-dependencies.ts";
 import type { FragmentResult, ResolveContext } from "./include-context.ts";
 import { parseFragment } from "./include-fragment.ts";
 import { hasIncludeCycle } from "./include-graph.ts";
@@ -19,8 +20,9 @@ import { stageFragmentLock } from "./include-lockfile.ts";
 import { fetchGit, fetchNpm } from "./include-remote.ts";
 import { fetchRemoteRelative } from "./include-remote-relative.ts";
 import { classify, normalizeInclude } from "./include-source.ts";
-import { AuthorizeProjectGitHostAccess } from "./ports.ts";
+import { AuthorizeProjectEnvironment, AuthorizeProjectGitHostAccess } from "./ports.ts";
 import type { AuthoredOrigin } from "./provenance.ts";
+import { pathHasPrefix } from "./validation-path.ts";
 
 export const acquireIncludeRequest = Effect.fnUntraced(
   function* (
@@ -41,8 +43,52 @@ export const acquireIncludeRequest = Effect.fnUntraced(
       });
     }
     if (ctx.lockAvailable === false && (kind === "git" || kind === "npm")) return;
-    const authorize = kind === "git" ? yield* AuthorizeProjectGitHostAccess : undefined;
+    const environment = ctx.loadScope?.environmentRecorder;
     const approvalContext = yield* Effect.context<never>();
+    let remoteContext = ctx;
+    if (environment !== undefined && !request.origin.file.endsWith(".ts")) {
+      const atEntry = (source: ParsedPendingSite["source"]): source is AuthoredOrigin =>
+        "file" in source &&
+        source.file === request.origin.file &&
+        source.layer === request.origin.layer &&
+        pathHasPrefix(source.path, request.origin.path);
+      const selectors = environment.sites.flatMap(({ source, template }) =>
+        atEntry(source) ? expressionEnvironmentNames(template).map((name) => ({ name, source })) : [],
+      );
+      const reads = projectEnvironmentReads(ctx.loadScope?.env ?? {}, [
+        ...environment.loadReads.filter(
+          ({ source }) =>
+            (source.file === request.origin.file && source.path[0] === "template") || atEntry(source),
+        ),
+        ...selectors,
+      ]);
+      environment.loadReads.push(...selectors);
+      const [first, ...rest] = reads;
+      const remote = kind === "git" || kind === "npm" || (kind === "local" && ctx.remoteOrigin !== undefined);
+      if (first !== undefined && ctx.networkPolicy === "online" && remote) {
+        const authorize = yield* AuthorizeProjectEnvironment;
+        const approval =
+          authorize === undefined
+            ? Effect.fail(
+                new HostApprovalRequiredError({
+                  appRoot: ctx.appRoot,
+                  items: [
+                    writeApproval(environmentApproval(first)),
+                    ...rest.map((read) => writeApproval(environmentApproval(read))),
+                  ],
+                  message: "Lando cannot verify project approval for the variables this include reads.",
+                  remediation: "Use a runtime with project host approval configured.",
+                }),
+              )
+            : authorize({ appRoot: ctx.appRoot, reads });
+        remoteContext = {
+          ...ctx,
+          beforeRemoteAcquire: (signal) =>
+            Effect.runPromise(approval.pipe(Effect.provide(approvalContext)), { signal }),
+        };
+      }
+    }
+    const authorize = kind === "git" ? yield* AuthorizeProjectGitHostAccess : undefined;
     const acquisitionFailure = (cause: unknown) =>
       cause instanceof LandofileIncludeError ||
       cause instanceof LandofileLockMismatchError ||
@@ -74,11 +120,11 @@ export const acquireIncludeRequest = Effect.fnUntraced(
           case "local":
             return ctx.remoteOrigin === undefined
               ? fetchLocal(entry, ctx)
-              : fetchRemoteRelative(entry, ctx, signal);
+              : fetchRemoteRelative(entry, remoteContext, signal);
           case "user":
             return fetchUser(entry, ctx);
           case "git":
-            return fetchGit(entry, ctx, signal, (credentials) =>
+            return fetchGit(entry, remoteContext, signal, (credentials) =>
               Effect.runPromise(
                 authorize === undefined
                   ? Effect.fail(
@@ -96,7 +142,7 @@ export const acquireIncludeRequest = Effect.fnUntraced(
               ),
             );
           case "npm":
-            return fetchNpm(entry, ctx, signal);
+            return fetchNpm(entry, remoteContext, signal);
           default: {
             const exhaustive: never = kind;
             return exhaustive;

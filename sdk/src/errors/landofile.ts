@@ -322,6 +322,10 @@ export const HostApprovalRequest = Schema.Struct({
     "git-credentials",
     "bind-mount",
     "secret-file",
+    "env-file",
+    "environment",
+    "secret-reference",
+    "build-context",
     "container-security",
     "readiness-command",
     "agent-forwarding",
@@ -333,6 +337,10 @@ export const HostApprovalRequest = Schema.Struct({
   }),
   outside: Schema.optionalKey(Schema.NonEmptyArray(ApprovedPath)).annotate({
     description: "The paths outside the project that the item reaches, or may reach.",
+  }),
+  changed: Schema.optionalKey(Schema.Literal(true)).annotate({
+    description:
+      "Set when you approved something else for the same setting, task, or file before. Left out where Lando can't tell, as for one step or env file of a list.",
   }),
 });
 export type HostApprovalRequest = typeof HostApprovalRequest.Type;
@@ -349,6 +357,7 @@ const HostApprovalFailure = Schema.Struct({
   ...HostApprovalPlace,
   detail: Schema.optionalKey(Schema.Never),
   outside: Schema.optionalKey(Schema.Never),
+  changed: Schema.optionalKey(Schema.Never),
 });
 
 export const HostApprovalItem = Schema.Union([HostApprovalRequest, HostApprovalFailure]);

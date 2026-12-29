@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { projectApprovalLayer } from "@lando/engine/project-approval/authorize";
+import { ProjectApprovals, projectApprovalLayer } from "@lando/engine/project-approval/authorize";
 import { readApprovedProjectScript } from "@lando/engine/project-approval/scripts";
 import { projectTypeScriptApprovalLayer } from "@lando/engine/project-approval/typescript";
 import { layer as processRunnerLayer } from "@lando/engine/services/process-runner";
@@ -14,6 +14,9 @@ const fixtureDecision = (root: string) => {
   const canonical = realpathSync(root);
   return ({ appRoot }: { readonly appRoot: string }) => Effect.succeed(appRoot === canonical);
 };
+
+/** The user has approved everything a project asks for. */
+export const approvedProjectsLayer = Layer.succeed(ProjectApprovals, () => Effect.void);
 
 const fixtureStateStore = () => Layer.succeed(StateStore, makeTestStateStore().service);
 

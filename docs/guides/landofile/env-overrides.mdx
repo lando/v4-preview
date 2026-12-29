@@ -62,6 +62,10 @@ services:
 
 Lando fails with the resolved path and a fix when a declared file is missing, instead of starting services with a half-loaded environment.
 
+A path starts at the app root, and `~/` means your home folder. In an included Compose file, a path starts at that file's folder. Before a service gets values from a file outside the project, such as `../shared/creds.env`, Lando [asks for your approval](../config/project-approval.mdx). The approval covers the file, not its values, so changing a value doesn't ask again.
+
+The file can also be a named pipe, which is how 1Password and other password managers offer one. If nothing has written it after a few seconds, Lando tells you which file it is waiting for, so you can unlock the password manager. After a minute Lando treats it like a missing file: `lando start` fails, and `lando stop` and `lando destroy` go on without it.
+
 `env_file` only reads. Lando loads the file into each container's process environment and never changes it. To go the other way and have Lando write values into your app's `.env` for the framework to load, use a service's `dotenv:` key. See [Write service settings to a dotenv file](../services/dotenv-files.mdx).
 
 ## Quote env file values
@@ -89,6 +93,8 @@ services:
 
 Replace `NAME` in both places with your host variable's name, and set that variable in the shell where you run Lando.
 
+Lando may ask for [approval to read the host variable](../config/project-approval.mdx#approve-environment-access). It doesn't ask about variables loaded from a file inside the project.
+
 Check the files from your app directory:
 
 ```sh
@@ -110,6 +116,22 @@ Lint warns when decoding changes a double-quoted value or when an unquoted or do
     </Step>
     <Step name="cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="named-pipe-is-read-once" platforms={["linux", "darwin"]} render={false} reason="A command takes the one answer of a named pipe for every service and every plan it makes">
+    <Step name="serve-one-reader">
+      <Run runtime="library" displayCode="lando start --format=json" code={`const { join } = yield* Effect.promise(() => import("node:path"));
+const pipe = join(context.testDir, "secrets.env");
+const service = "{ type: compose, image: alpine, env_file: ./secrets.env }";
+yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), "name: env-pipe\nservices:\n  web: " + service + "\n  worker: " + service + "\n"));
+expect(Bun.spawnSync(["mkfifo", pipe]).exitCode).toBe(0);
+for (const command of ["lando start", "lando restart", "lando rebuild --yes"]) {
+  const writer = Bun.spawn(["sh", "-c", 'echo "APP_STAGE=once" > "$0"', pipe]);
+  const run = yield* context.runCli(command + " --format=json").pipe(Effect.ensuring(Effect.sync(() => writer.kill())));
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+}
+`} />
     </Step>
   </Scenario>
 </Guide>

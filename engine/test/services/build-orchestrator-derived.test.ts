@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture, makeTestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Layer, Queue, Redacted } from "effect";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { openArtifactBuildResults } from "../../src/services/build-artifact-results.ts";
 import { withAppServices } from "../../src/services/build-orchestrator.ts";
 import { withRefreshedImages } from "../../src/services/operation-images.ts";
@@ -206,7 +207,10 @@ test.each([
       const built = await Effect.runPromise(
         Effect.flatMap(BuildOrchestrator, (builds) =>
           builds.build(f.selected(workerSidecar, sidecar, worker, web), { refresh: true }),
-        ).pipe(Effect.provide(f.layer.pipe(Layer.provide(resolver)))),
+        ).pipe(
+          Effect.provideService(ProjectApprovals, () => Effect.void),
+          Effect.provide(f.layer.pipe(Layer.provide(resolver))),
+        ),
       );
 
       expect(f.requests.map(({ service }) => service)).toEqual([web.name]);

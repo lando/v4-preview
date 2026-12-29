@@ -53,6 +53,13 @@ describe("an approval item for people", () => {
     ]);
   });
 
+  test("says that it changed since you approved it", () => {
+    expect(hostApprovalItemLines({ ...item, changed: true }, "/work/app").slice(-2)).toEqual([
+      "    This changed since you approved it.",
+      "    from .lando.yml, events.pre-start[0].cmd",
+    ]);
+  });
+
   test("keeps the whole path of a file outside the project, and of a failed check", () => {
     const failure = { kind: "approval-store", file: "/work/app-2/.lando.yml", path: [] } as const;
     expect(hostApprovalItemLines(failure, "/work/app")).toEqual(["    from /work/app-2/.lando.yml"]);

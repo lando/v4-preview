@@ -2,10 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { UninstallRelocatedStorageError, UninstallResourceCleanupError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { inspectPrivateEngine, resetLinuxRuntime } from "../../src/install/private-engine.ts";
-import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
-import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import type { UninstallRuntime, UninstallRuntimeSeams } from "../../src/install/uninstall-runtime.ts";
 
 const makeFixture = () => {

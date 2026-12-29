@@ -95,6 +95,16 @@
         & (Get-Command lando.exe -CommandType Application | Select-Object -First 1) @setupArgs
         if ($LASTEXITCODE -ne 0) { throw "Lando was installed, but setup failed (exit $LASTEXITCODE). Run lando setup to retry." }
     } finally {
-        Remove-Item -LiteralPath $tmp -Recurse -Force
+        # Windows can keep a program open for a moment after it exits, for example to scan it.
+        # A leftover download must not fail the install or hide why it failed.
+        $removed = $false
+        for ($attempt = 0; -not $removed -and $attempt -lt 20; $attempt++) {
+            if ($attempt -gt 0) { Start-Sleep -Milliseconds 250 }
+            try {
+                Remove-Item -LiteralPath $tmp -Recurse -Force
+                $removed = $true
+            } catch { }
+        }
+        if (-not $removed) { Write-Warning "Could not delete the temporary download. You can delete it yourself: $tmp" }
     }
 }

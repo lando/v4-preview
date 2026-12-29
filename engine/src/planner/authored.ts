@@ -41,7 +41,6 @@ import {
 import { appendExtraArgs } from "./extra-args.ts";
 import { serviceHomeIntent } from "./home.ts";
 import { servicePullPolicy } from "./pull-policy.ts";
-import { validateAuthoredProviderExtensions } from "./reserved-extensions.ts";
 import { withPhpConfigIdentity } from "./service-config-files.ts";
 import { type PlannedServiceDraft, type ResolvedService, servicePlanError } from "./service-types.ts";
 import { plannedContainerDestination } from "./storage.ts";
@@ -183,12 +182,6 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     resolvedArtifactTag,
     configSourceInputs,
   } of input.resolvedServices) {
-    const extensionError = validateAuthoredProviderExtensions({
-      appRoot,
-      serviceName: name,
-      providers: service.providers,
-    });
-    if (extensionError !== undefined) return yield* extensionError;
     const mounts = compileAuthoredMounts(
       { ...input.mountContext, serviceName: name },
       resolution.normalizedConfig,
