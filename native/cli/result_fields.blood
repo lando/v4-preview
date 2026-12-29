@@ -1,0 +1,92 @@
+namespace lando
+
+// sdk/src/command-result/project-result.ts, restricted to public, encoded
+// object results. Only the schema can authorize an absent top-level key.
+// Validate even the descendants of an explicitly selected whole object.
+priv fn select_object(value: std.json.Value, fields: Vec<str>, optional: Vec<str>) -> Option<std.json.Value> {
+    if !(value is .Object) { return .None }
+    let out = std.json.object()
+    let seen: Vec<str> = []
+    for path in fields {
+        let end = path.find(".") ?? path.len()
+        let name = path[..end].clone()
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        let prefix = "$name."
+        let children: Vec<str> = []
+        for field in fields {
+            if field.starts_with(prefix) { children.push(field[prefix.len()..field.len()].clone()) }
+        }
+        let .Ok(child) = try value.get(name) else {
+            if children.is_empty() && optional.contains(name) { continue }
+            return .None
+        }
+        if !children.is_empty() {
+            let .Some(part) = select_object(child, children, []) else { return .None }
+            if !fields.contains(name) { child = part }
+        }
+        out.push(name, child)
+    }
+    .Some(out.finish())
+}
+
+// Only call with a closed public schema and an already safe result. Unknown
+// selectors must never be copied into a duplicate or format diagnostic.
+fn public_object_result(command: str, keys: Vec<str>, encoded: str, inv: Invocation) -> support.Response {
+    if inv.fields.len() > 64 { return unsupported(inv) }
+    let duplicate = false
+    let seen: Vec<str> = []
+    for field in inv.fields {
+        if field.len() > 64 || !keys.contains(field.split(".")[0]) { return unsupported(inv) }
+        if seen.contains(field) { duplicate = true }
+        seen.push(field.clone())
+    }
+    if inv.fields.is_empty() {
+        if inv.format == "table" || inv.format == "ndjson" { return unsupported_format(command, inv) }
+        if inv.json_list { return support.line(std.json.encode(keys)) }
+        if inv.format == "json" { return support.line(support.envelope(command, true, encoded)) }
+    }
+    let .Ok(value) = try std.json.Value.parse(encoded) else { return unsupported(inv) }
+    if !inv.fields.is_empty() {
+        let .Some(selected) = select_object(value, inv.fields, keys) else { return unsupported(inv) }
+        if inv.format != "json" && inv.format != "yaml" {
+            let error = command_projection_error(command, inv, [], "format_conflict")
+            if inv.format == "ndjson" { error.text = "{\"_tag\":\"result\",\"envelope\":${error.text}}" }
+            return error
+        }
+        if duplicate { return command_projection_error(command, inv, keys, "duplicate_key") }
+        value = selected
+    }
+    let doc = ui.Envelope { command: command.clone(), outcome: .Success(value) }
+    if inv.format == "json" { return support.line(ui.json_envelope(doc)) }
+    if inv.format == "yaml" {
+        let yaml: Option<str> = try ui.yaml_envelope(doc)
+        if yaml is .Some(text) { return support.line(text) }
+    }
+    unsupported(inv)
+}
+
+test "public object selectors preserve sibling order and omit absent optional fields" {
+    let data = r#"{"a":{"b":{"c":1,"d":2},"e":3},"f":false}"#
+    let inv = Invocation { format: "json", fields: ["missing", "a.b.d", "f", "a.e", "a.b.c"] }
+    let answer = public_object_result("public", ["a", "f", "missing"], data, inv)
+    assert answer.status == 0
+    assert answer.text == support.envelope("public", true, r#"{"a":{"b":{"d":2,"c":1},"e":3},"f":false}"#)
+}
+
+test "a whole object and a duplicate cannot hide an unapproved descendant" {
+    let inv = Invocation { format: "ndjson", fields: ["a", "a", "a.synthetic_marker"] }
+    let answer = public_object_result("public", ["a"], r#"{"a":{"b":true}}"#, inv)
+    assert answer.status == 2 && answer.text.contains("NativeUnsupportedError")
+    assert !answer.text.contains("synthetic_marker")
+}
+
+test "even declared selectors are bounded by diagnostic byte length" {
+    let key = std.text.repeat("x", 64)
+    let longer = "${key}x"
+    let keys: Vec<str> = [key.clone(), longer.clone()]
+    let inv = Invocation { format: "json", fields: [key.clone()] }
+    assert public_object_result("public", keys, "{}", inv).status == 0
+    inv.fields = [longer.clone()]
+    assert public_object_result("public", keys, "{}", inv).status == 2
+}

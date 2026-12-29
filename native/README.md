@@ -173,9 +173,20 @@ bootstrapped reference checkout for `python3 recipe_catalog.py CHECKOUT` and
 PyYAML 6 for `python3 template_catalog.py` (review stdout against
 `template_metadata.json`). Normal builds consume only the checked-in data.
 
+For a bundled description, use `templates:describe hugo --json` to list
+schema fields, `-j` for the full JSON envelope or `--format=yaml` for YAML.
+For example, `templates:describe hugo --json=template.title,source.kind`
+preserves the requested order. Optional top-level fields absent from the
+description are omitted. Select whole arrays or objects, or use dotted
+object paths. Array indexing, unknown paths, more than 64 selectors or
+selectors longer than 64 bytes return a generic refusal. This keeps unknown
+input out of diagnostics. The helper expects an entirely public result.
+Run `python3 -B test-template-fields.py dist/lando REFERENCE_BINARY` on Linux
+with Python 3.11+ for compiled comparisons and synthetic refusal checks.
+
 On a terminal, the default renderer shows bundled template descriptions in
 a panel sized to stdout. Pipes retain plain text even with forced color.
-The reference can style forced-color pipes. JSON bypasses panel layout.
+The reference can style forced-color pipes. JSON and YAML bypass panel layout.
 When color resolves to never (including ordinary `NO_COLOR` and `TERM=dumb`
 sessions), panels and error footers omit all ANSI styling. The reference
 retains dim and reset sequences in these modes. On Linux with Python 3.11+

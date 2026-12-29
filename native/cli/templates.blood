@@ -106,15 +106,17 @@ priv fn template_text(meta: TemplateIdentity, view: ui.TemplatePanel) -> str {
 }
 
 fn describe_template(inv: Invocation, host: ui.Host) -> support.Response needs { std.sys.Tty } {
-    if inv.rest.len() != 1 || inv.has_jq || inv.json_list || !inv.fields.is_empty() ||
-        inv.help || inv.version || (inv.format != "text" && inv.format != "json") { return unsupported(inv) }
+    if inv.rest.len() != 1 || inv.has_jq || inv.help || inv.version { return unsupported(inv) }
     let data = template_data(inv.rest[0])
     if data.is_empty() { return unsupported(inv) }
     match try std.json.decode<TemplateInfo>(data) {
         .Err(_) => support.failure("Invalid bundled template metadata.", 1),
         .Ok(item) => {
-            if inv.format == "json" {
-                return support.line(support.envelope("meta:templates:describe", true, template_json(item)))
+            if inv.format != "text" || inv.json_list || !inv.fields.is_empty() {
+                // Schema union order from sdk/src/schema/create-result.ts.
+                let keys: Vec<str> = ["status", "template", "target", "addTo", "extends", "questions", "values",
+                    "steps", "approval", "checks", "requires", "landoCompatibility", "source", "files"]
+                return public_object_result("meta:templates:describe", keys, template_json(item), inv)
             }
             let view = template_view(item)
             if !host.stdout_tty || inv.policy.renderer != "lando" {
