@@ -37,7 +37,7 @@ test "terminal streams are independent and yes is orthogonal" {
 test "broken pipes stop terminal delivery" {
     provide { std.sys.Stdio.BrokenPipe } {
         let c = committer()
-        assert c.commit([line(.Stdout, "x")], 0) == 141
+        assert c.attempt([line(.Stdout, "x")], 0) == 141
         assert c.commit([], 0) == 141
     }
 }

@@ -105,8 +105,8 @@ pub fn interruption(stderr_tty: bool) -> Vec<Write> {
     if stderr_tty { [line(.Stderr, "")] } else { [] }
 }
 
-// Consume each run's terminal document at most once, including after partial I/O.
-pub struct Committer { priv status: Option<u8> }
+// One linear owner per invocation. Only the first delivery may perform I/O.
+pub linear struct Committer { priv status: Option<u8> }
 
 pub fn committer() -> Committer { Committer { status: .None } }
 
@@ -126,7 +126,8 @@ priv fn deliver(writes: Vec<Write>) needs { std.sys.Stdio } fails { std.sys.IoEr
     }
 }
 
-pub fn Committer.commit(mut c: Committer, writes: Vec<Write>, status: u8) -> u8 needs { std.sys.Stdio } {
+// Fallback paths borrow the same owner. A partial write still settles it.
+pub fn Committer.attempt(mut c: Committer, writes: Vec<Write>, status: u8) -> u8 needs { std.sys.Stdio } {
     if c.status is .Some(previous) { return previous }
     let code = try {
         deliver(writes)?
@@ -136,5 +137,12 @@ pub fn Committer.commit(mut c: Committer, writes: Vec<Write>, status: u8) -> u8 
         std.sys.IoError { .. } => 1u8,
     }
     c.status = .Some(code)
+    code
+}
+
+// Every normal path must consume the owner, including silent results.
+pub fn Committer.commit(move c: Committer, writes: Vec<Write>, status: u8) -> u8 needs { std.sys.Stdio } {
+    let code = c.attempt(writes, status)
+    let Committer { status: _ } = c
     code
 }

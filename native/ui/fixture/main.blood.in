@@ -53,11 +53,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         else { return 2 }
     }
     let h = ui.host()
-    let terminal = ui.committer()
     let p = try { ui.resolve(flags, h, ui.Settings {})? } catch {
         ui.SelectionError { _tag, message, value, source, remediation } => {
             let err = ui.SelectionError { _tag, message, value, source, remediation }
-            return terminal.commit([ui.line(.Stderr, std.json.encode(err))], 2)
+            return ui.committer().commit([ui.line(.Stderr, std.json.encode(err))], 2)
         },
     }
     let writes: Vec<ui.Write> = []
@@ -114,7 +113,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         },
         _ => return 2,
     }
-    let first = terminal.commit(writes, status)
+    let terminal = ui.committer()
+    let first = terminal.attempt(writes, status)
     let second = terminal.commit([ui.line(.Stdout, "duplicate")], 99)
     if first != second { return 99 }
     first

@@ -16,6 +16,7 @@ cd "$stage"
 echo 'Workspace { toolchain: "0.0.26", members: ["ui", "probe"] }' > workspace.blood
 echo 'Package { name: "probe", entry: "probe.main", deps: [Dep { name: "ui", caps: [.Env, .Stdio] }] }' > probe/package.blood
 blood check --offline
+python3 "$root/fixture/ownership.py"
 blood test --offline --release
 blood build probe.minimal.main --offline --release --opt z -o "$stage/minimal"
 blood build probe.main --offline --release --opt z -o "$stage/ui-probe"

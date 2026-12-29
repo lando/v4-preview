@@ -39,7 +39,14 @@ The CLI dispatcher is a separate integration step.
    return `terminal.commit([ui.line(.Stdout, text)], status)`. Use
    `.Stderr` for diagnostics and `ui.Write.Bytes` for binary payloads.
    A failed write stops the document. Broken pipes return 141 and other I/O
-   errors return 1. Later commits retain the first status.
+   errors return 1. The linear owner cannot be cloned or dropped. Its final
+   `commit` consumes it, including for silent results (`commit([], status)`).
+   If completion and fallback paths compete, use `terminal.attempt(writes, status)`
+   before the final commit. The first attempt fixes the status and suppresses
+   every subsequent write, including after partial failure. Callers that used
+   repeated `commit` must change all but the last call to `attempt`.
+   Hosts must still create only one owner for a run. These synchronous writes
+   cannot abandon a blocked descriptor on cancellation.
 
 ## Machine output
 
