@@ -58,3 +58,23 @@ test "help does not accept a command invocation or result selector" {
     assert (try command_metadata(snapshot, ["db:reset", "--json", "path"])).is_err()
     assert (try command_metadata(snapshot, ["unlisted", "--help"])).is_err()
 }
+
+test "bundled help accepts split plain controls without consuming a result or passthrough" {
+    let snapshot = register_metadata(1, .CompiledOnly, [])?
+    let page = command_metadata(snapshot, ["db:export", "--help"])?
+    assert command_metadata(snapshot, ["--format", "text", "db:export", "--renderer", "plain",
+        "-h", "--color", "never"])? == page
+    assert command_metadata(snapshot, ["help", "--color", "never", "db:export"])? == page
+    assert command_metadata(snapshot, ["--json", "db:export"])? ==
+        command_metadata(snapshot, ["db:export", "--json"])?
+    let rejected: Vec<Vec<str>> = [
+        ["db:export", "--help", "--format"], ["db:export", "--renderer", "json", "-h"],
+        ["db:export", "--help", "--", "--color", "never"], ["db:export", "--help", "--yes"],
+        ["--json", "db:export", "file"], ["--json=file", "db:export"], ["-j", "db:export"],
+        ["db:export", "--json", "--format", "text"], ["--json", "external:dump"],
+        ["db:export", "-h", "--color", "never", "--format", "text", "--renderer", "plain", "--yes"],
+    ]
+    for args in rejected {
+        assert (try command_metadata(snapshot, args)).is_err()
+    }
+}

@@ -176,8 +176,11 @@ Never expose scope selection to an end user or use discovery as authorization.
   projected arguments, flags, output keys and streaming indicator. The
   projection is for help only and excludes executable parsers.
   `command_metadata(snapshot, argv)` renders plain `ID --help`, `ID -h`,
-  `help ID` or the field list for `ID --json`. A result invocation such
-  as `ID -j` is refused.
+  `help ID` or the field list for `ID --json` and `--json ID`. Plain help
+  also accepts `--renderer plain`, `--format text` and `--color never`
+  before, between or after its words, up to eight tokens total. The CLI
+  handles the equivalent attached controls. Field lists require exactly
+  two tokens. Result requests such as `ID -j` and `ID --json=key` are refused.
 * `global_list(snapshot, argv)` projects the four default services and the
   Traefik diagnostics dependency. Summaries and dependencies are hand
   transcribed from the service descriptors. The ownership set must match
@@ -186,7 +189,9 @@ Never expose scope selection to an end user or use discovery as authorization.
   field listing. No policy reads, provider probes or service actions occur.
 
 Write successful text with one final newline. Handle `DiscoveryError` at the
-host boundary without echoing arbitrary input. No production route is wired.
+host boundary without echoing arbitrary input. The CLI calls this SDK for
+plain, non-TTY bundled help and field discovery. The compiled metadata
+route grants no execution rights and loads no independently installed code.
 There is no standalone plugin list/describe/inspect verb in the reference.
 The test-only `__internal:sdk` adapter exposes inventory and namespace
 queries. A fixture dispatcher selects the command ID and passes unchanged
@@ -221,3 +226,14 @@ commands against compiled JSON help, then compares 78 identical argument
 lists including 15 `help ID` queries for exact status and streams. It also
 checks seven refusals. The binary delta measures the fixture adapter and
 test routes only. The integrated build and help acceptance gate are separate.
+
+After a normal root build, compare the actual shipping CLI on Linux x86-64.
+
+```sh
+python3 -B compare_bundled_cli.py "$lab/source" "$lab/reference/lando" ../dist/lando
+```
+
+This compares status and both streams for nine argument lists per bundled
+command and checks twelve native refusals. It uses the existing pinned
+reference receipt and disposable roots. Only metadata queries reach the
+reference. The check excludes command execution and installed plugins.

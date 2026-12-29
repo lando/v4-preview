@@ -60,12 +60,42 @@ priv fn help_text(detail: CommandDetails) -> str fails { DiscoveryError } {
     text
 }
 
-// Exact metadata requests only. In particular -j and --json=fields would
-// request the command result and must never enter this read-only path.
-pub fn command_metadata(snapshot: Metadata, args: Vec<str>) -> str fails { DiscoveryError } {
-    if args.len() != 2 || args[0].len() > 256 || args[1].len() > 256 { fail .UnsupportedRequest }
-    if args[0] == "help" { return help_text(describe_command(snapshot, args[1])?)? }
-    if args[1] == "--help" || args[1] == "-h" { return help_text(describe_command(snapshot, args[0])?)? }
-    if args[1] == "--json" { return std.json.encode(describe_command(snapshot, args[0])?.input.result_keys) }
+// The CLI already checks the effective renderer, format and terminal.
+// Consume only explicit plain help controls. Preserve all other tokens.
+priv fn help_target(args: Vec<str>) -> str fails { DiscoveryError } {
+    let words: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let token = args[i]
+        i += 1
+        if token == "--" { fail .UnsupportedRequest }
+        let expected = match token {
+            "--format" => "text",
+            "--renderer" => "plain",
+            "--color" => "never",
+            _ => "",
+        }
+        if !expected.is_empty() {
+            if i == args.len() || args[i] != expected { fail .UnsupportedRequest }
+            i += 1
+        } else {
+            if words.len() == 2 { fail .UnsupportedRequest }
+            words.push(token.clone())
+        }
+    }
+    if words.len() != 2 { fail .UnsupportedRequest }
+    if words[0] == "help" { return words[1].clone() }
+    if words[1] == "--help" || words[1] == "-h" { return words[0].clone() }
     fail .UnsupportedRequest
+}
+
+// Only bare --json lists fields. Never consume result selectors as metadata.
+pub fn command_metadata(snapshot: Metadata, args: Vec<str>) -> str fails { DiscoveryError } {
+    if args.len() < 2 || args.len() > 8 { fail .UnsupportedRequest }
+    for token in args { if token.len() > 256 { fail .UnsupportedRequest } }
+    if args.len() == 2 && (args[0] == "--json" || args[1] == "--json") {
+        let id = if args[0] == "--json" { args[1].clone() } else { args[0].clone() }
+        return std.json.encode(describe_command(snapshot, id)?.input.result_keys)
+    }
+    help_text(describe_command(snapshot, help_target(args)?)?)?
 }
