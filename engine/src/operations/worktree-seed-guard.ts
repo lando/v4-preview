@@ -14,6 +14,7 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
+import { storeErrorRemediation } from "@lando/state-store";
 import { readVolumeInitialization } from "@lando/state-store/volume-initialization";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import { Context, Effect, Schema, Stream } from "effect";
@@ -59,7 +60,8 @@ export const seedProof = Effect.fnUntraced(function* (
   source: ProofSource,
 ) {
   const store = yield* StateStore;
-  const refuse = (cause?: unknown) => blocked(plan, provisionAdvice[source.phase], cause);
+  const refuse = (cause?: unknown) =>
+    blocked(plan, storeErrorRemediation(cause, provisionAdvice[source.phase]), cause);
   const claims = [];
   const generations = [];
   const stores = names.toSorted();
@@ -234,8 +236,17 @@ export const guardWorktreeCommands = (
   const check = (plan = selected, target?: ExecTarget) =>
     admitWriter(plan, target === undefined ? undefined : { provider, registry, target }).pipe(
       Effect.provideService(StateStore, store),
-      Effect.catchTag("StateStoreError", () =>
-        Effect.fail(blocked(plan, "Restore access to the worktree seed record before running commands.")),
+      Effect.catchTag("StateStoreError", (cause) =>
+        Effect.fail(
+          blocked(
+            plan,
+            storeErrorRemediation(
+              cause,
+              "Restore access to the worktree seed record before running commands.",
+            ),
+            cause,
+          ),
+        ),
       ),
     );
   return {

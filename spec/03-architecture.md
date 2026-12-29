@@ -164,6 +164,7 @@ Events are typed, schema-validated, and drawn from a closed registry. Plugin sub
 | Tunnel | `pre-tunnel-start`, `post-tunnel-start`, `tunnel-ready`, `pre-tunnel-stop`, `post-tunnel-stop`, `tunnel-status` |
 | Data | `pre-data-transfer`, `data-transfer-progress`, `post-data-transfer`, `pre-volume-snapshot`, `post-volume-snapshot` |
 | Checkpoints | `pre-checkpoint-create`, `post-checkpoint-create`, `pre-checkpoint-restore`, `post-checkpoint-restore` |
+| Worktrees | `pre-worktree-create`, `post-worktree-create`, `pre-worktree-destroy`, `post-worktree-destroy` |
 | Managed file | `pre-managed-file-write`, `post-managed-file-write`, `managed-file-conflict-detected`, `managed-file-skipped` |
 | Build | `pre-build`, `post-build`, `build-step-skip` (current SDK; proposed additional lifecycle events are identified in §6.13.1) |
 | Tooling | `pre-<tool>`, `post-<tool>`, `tooling-step-start`, `tooling-step-complete`, `tooling-step-skip`, `tooling-step-fail` |

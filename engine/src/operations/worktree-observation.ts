@@ -10,7 +10,8 @@ import {
   planDataId,
 } from "@lando/sdk/schema";
 import type { StateStore } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { storeErrorRemediation } from "@lando/state-store";
+import { Effect, Result } from "effect";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { matchesAppPlanIdentity } from "../providers/app-plan-identity.ts";
 import { collectObservedConnections, observeService } from "./connection-collector.ts";
@@ -68,18 +69,28 @@ export const describeWorktree = Effect.fnUntraced(function* (
       }
     }
   }
-  const pending = yield* readProvision(root).pipe(Effect.catch(() => Effect.succeed(undefined)));
-  const provisioning =
-    pending === null
+  const pending = yield* Effect.result(readProvision(root));
+  const provisioning = Result.isFailure(pending)
+    ? {
+        phase: "unknown" as const,
+        remediation: storeErrorRemediation(
+          pending.failure,
+          "Repair the unreadable worktree seed record before retrying.",
+        ),
+      }
+    : pending.success === null
       ? undefined
-      : pending?.appRoot === root
-        ? { phase: pending.phase, remediation: provisionAdvice[pending.phase] }
+      : pending.success.appRoot === root
+        ? { phase: pending.success.phase, remediation: provisionAdvice[pending.success.phase] }
         : {
             phase: "unknown" as const,
             remediation: "Repair the unreadable worktree seed record before retrying.",
           };
   const name =
-    plan?.name ?? runtime[0]?.app ?? fallbackName ?? (pending?.appRoot === root ? pending.name : undefined);
+    plan?.name ??
+    runtime[0]?.app ??
+    fallbackName ??
+    (Result.isSuccess(pending) && pending.success?.appRoot === root ? pending.success.name : undefined);
   return {
     path: tree.path,
     head: tree.head,

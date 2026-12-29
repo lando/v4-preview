@@ -18,6 +18,7 @@ import {
   type RuntimeProviderRegistry,
   type StateStore,
 } from "@lando/sdk/services";
+import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -28,7 +29,11 @@ import { readProvision } from "./worktree-provision.ts";
 const unreadableAdvice =
   "Check `lando worktree:list`. Restore access to the worktree seed record or recover it from a backup before removing data.";
 
-type TeardownSeedCheck = Effect.Effect<"absent" | "unfinished" | "unreadable", StateStoreError, StateStore>;
+type TeardownSeedCheck = Effect.Effect<
+  "absent" | "unfinished" | "unreadable" | { readonly kind: "unreadable"; readonly remediation: string },
+  StateStoreError,
+  StateStore
+>;
 
 /** Only hook sourcing during a retaining operation can tolerate an unreadable record. */
 export const readTeardownSeed = Effect.fnUntraced(function* (root: AbsolutePath) {
@@ -153,7 +158,12 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
   operation: "stop" | "destroy" = "stop",
   provision: TeardownSeedCheck = readTeardownSeed(target.root).pipe(
-    Effect.catch(() => Effect.succeed("unreadable" as const)),
+    Effect.catch((error) =>
+      Effect.succeed({
+        kind: "unreadable" as const,
+        remediation: storeErrorRemediation(error, unreadableAdvice),
+      }),
+    ),
   ),
 ): Effect.fn.Return<
   PreparedLandofileEventPlan,
@@ -174,17 +184,18 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
       return run;
     const seed = yield* provision;
     if (seed === "absent") return run;
+    const unreadable = seed === "unreadable" || typeof seed === "object";
     source = {
       kind: "skip",
       level: "warn",
-      reason:
-        seed === "unreadable"
-          ? "Lando cannot verify the worktree seed record and hooks could write to incomplete data"
-          : "the worktree seed is unfinished and hooks could write to incomplete data",
-      remediation:
-        seed === "unreadable"
-          ? unreadableAdvice
-          : "Check `lando worktree:list` and preserve any data you need before removing volumes.",
+      reason: unreadable
+        ? "Lando cannot verify the worktree seed record and hooks could write to incomplete data"
+        : "the worktree seed is unfinished and hooks could write to incomplete data",
+      remediation: unreadable
+        ? typeof seed === "object"
+          ? seed.remediation
+          : unreadableAdvice
+        : "Check `lando worktree:list` and preserve any data you need before removing volumes.",
     };
   }
   const redaction = yield* Effect.serviceOption(RedactionService);

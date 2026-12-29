@@ -15,6 +15,7 @@ import { type VolumeLockRequest, requireExclusiveVolumeLock } from "@lando/state
 import { Context, Effect, Schema } from "effect";
 import { checkpointEntry, sameCheckpoint, sameSnapshotHandle } from "./checkpoint-store.ts";
 import { type SnapshotPersistence, findSnapshotInfo } from "./snapshot-catalog.ts";
+import { stateFailure } from "./snapshot-paths.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
 
 type CheckpointSeedGrant = {
@@ -97,7 +98,7 @@ export const requireCheckpointSeedTarget = Effect.fnUntraced(function* (
 
   const initialization = yield* sharedVolumeInitialization(persistence.stateStore, identity).pipe(
     Effect.flatMap((state) => state.read),
-    mapFailures(reject),
+    mapFailures((cause) => stateFailure("volume-initialization-read", cause)),
   );
   if (initialization?.state._tag !== "in-progress" || initialization.state.operationId !== operationId)
     return yield* Effect.fail(reject());
@@ -139,7 +140,7 @@ export const requireSnapshotSeedTarget = Effect.fn("DataMover.requireSnapshotSee
   }
   const initialization = yield* sharedVolumeInitialization(stateStore, identity).pipe(
     Effect.flatMap((state) => state.read),
-    mapFailures(reject),
+    mapFailures((cause) => stateFailure("volume-initialization-read", cause)),
   );
   if (initialization?.state._tag !== "in-progress") return yield* Effect.fail(reject());
 });

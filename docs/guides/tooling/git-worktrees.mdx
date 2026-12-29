@@ -67,7 +67,7 @@ Lando checks the commit it will check out before adding a branch or folder. If t
 
 If the destination is already a linked worktree, Lando won't adopt it automatically. [Check the folder and adopt it explicitly](#adopt-a-worktree-you-already-added). Other nonempty folders and paths inside `.git` fail with `AppWorktreeError`.
 
-### What Lando writes in the worktree
+### Inspect the generated worktree settings
 
 The worktree's `.lando.local.yml` holds the app name and an `x-lando-worktree` block. Lando manages both, so leave them alone. The block records the hostnames and host ports the main checkout claims, and the worktree steps around them:
 
@@ -179,11 +179,11 @@ Lando copies other data volumes directly. It stops the main checkout's services 
 
 If a restore or import stopped partway through on one of those volumes, Lando finishes it or discards the incomplete copy before seeding. If a running service in the source app blocks that recovery, Lando leaves it running and refuses to copy. Run `lando start` in the source app to finish recovery, then [repeat the original command](#retry-an-interrupted-create).
 
-The order is what keeps the copy clean:
+Lando runs these steps in order to keep the copy clean:
 
-1. Lando creates the worktree's volumes and fills the copied ones while the worktree has no containers at all.
-2. If a SQL database is seeded from live data, Lando starts only the worktree's database services, waits for them, and loads the dump.
-3. With `--start`, the rest of the app starts as `lando start` would. Your services, their [readiness checks](../services/wait-for-your-app.mdx), and their start events first run against data that is already complete. Without `--start`, Lando stops the databases again and leaves the seeded app stopped.
+- Creates the worktree's volumes and fills the copied ones while the worktree has no containers at all.
+- Starts only the worktree's database services when seeding a SQL database from live data, waits for them, and loads the dump.
+- Starts the rest of the app with `--start` just as `lando start` would, so your services, their [readiness checks](../services/wait-for-your-app.mdx), and their start events first run against data that is already complete. Without `--start`, Lando stops the databases again and leaves the seeded app stopped.
 
 Lando refuses to seed, with `AppWorktreeError`, when the worktree already has data volumes or when starting a database would pull in another service through `depends_on` before the data is loaded.
 
@@ -244,7 +244,7 @@ Once the copy finishes, the worktree's own [start events](../landofile/events.md
   - If Lando refused an accelerated mount in the target, set `appMount.accelerate: false` in that service's `appMount` block in the target's `.lando.user.yml`, keeping the same mount target.
 - `seeded`: The copy finished but `--start` didn't finish. You can run `lando exec` in an already running service if Lando can verify the app and its seeded volumes. Fix the startup problem and repeat the same command. Lando checks the volumes again, then retries startup without copying data.
 - `writing`: Lando can't prove the copy finished. It won't repeat the import or start services against possibly incomplete data. If a database is still running, Lando blocks `lando exec` and its own SQL clients, but you can still read the logs. Preserve anything you need and use a new worktree. Keeping the volumes when you destroy the app keeps this protection. Only use `--volumes` if you want to discard the data.
-- `unknown`: Lando can't verify its seed record. Check the file permissions or restore the matching record from a backup. Don't delete the record. Until Lando can verify it, you can't start the app or run `lando exec`. Destroy won't delete volumes, caches or snapshots, even with `--yes`.
+- `unknown`: Lando can't verify its seed record. If a newer version of Lando wrote the record, upgrade Lando before retrying. Otherwise, check the file permissions or restore the matching record from a backup. Don't delete the record. Until Lando can verify it, you can't start the app or run `lando exec`. Destroy won't delete volumes, caches or snapshots, even with `--yes`.
 
 Keep the same options, checkouts, commits, data stores and generated override for a retry. A checkpoint label must still point to the same checkpoint. If those have changed, use another worktree instead.
 

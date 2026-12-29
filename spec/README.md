@@ -404,7 +404,7 @@ If you are looking for a public surface or policy:
 | Checkpoint publication, cancellation during readiness, and saved `checkpointId` on `resume-failed` | 11 | §10.11.3 |
 | Checkpoint admission, interrupted volume publication, and SQL version checks before suspension | 11 + 12 | §10.7 + §10.11.1 + §10.11.3 + §12.7.1 |
 | Checkpoint SQLite file selection by covering mount, whole-volume refusal (`overlapping-stores`), and offline `restoreIssue` | 11 | §10.7.1 + §10.11.3 |
-| Parallel git worktree environments (`app:worktree:*`, `runtime.worktrees`) | 08 + 09 + 22 | §8.2 + §16.3 + §24.8 |
+| Parallel git worktree environments (`app:worktree:*`, `runtime.worktrees`) | 08 + 09 + 11 + 12 + 22 | §8.2 + §10.11.3 + §12.4 + §12.7.2 + §16.3 + §24.8 |
 | Worktree commands in Landofile events | 08 | [§8.5.2.1](./08-cli-and-tooling.md#8521-the-lando-step) |
 | Workspaces (`apps:workspace:*`, `workspace:*`): local and SSH placement, resource budgets and per-container ceilings, live headroom, Git transfer, trust inheritance, and recovery | companion + 01 + 07 + 08 + 10 + 11 + 12 + 22 | [`workspaces.md`](./workspaces.md) + §1.3 + §7.9 + §8.1.2 + §8.2 + §8.3 + §8.5.2.1 + §9.4 + §10.14 + §12.4 + §12.7.2 + §24.8 |
 | Pre-trusted verification browser (`cdp`/`bidi` endpoint), structured log queries, app-scoped `MailCaptureInspector` (`app:mail:*`), and `app:agent:setup` onboarding | 04 + 08 + 10 + 22 | §4.2 + §8.2 + §9.5 + §24.9–§24.11 |

@@ -18,6 +18,6 @@ export const refuseWorktreeTeardownHooks = Effect.fnUntraced(function* (root: Ab
       path: root,
       message: `Cannot combine app teardown and clean Git removal: ${applicable.join(", ")} hooks may change files in the worktree.`,
       remediation:
-        "From the target checkout, run `lando worktree:destroy <name>` without `--remove-git-worktree`. Add `--volumes` or `--purge` only if you intend to delete data. Review and preserve any files the hooks wrote, then run `lando worktree:destroy <name> --remove-git-worktree` from another checkout.",
+        "Run `lando worktree:destroy <name>` without `--remove-git-worktree`. Add `--volumes` or `--purge` only if you intend to delete data. Review and preserve any files the hooks wrote, then run `lando worktree:destroy <name> --remove-git-worktree` from another checkout.",
     });
 });

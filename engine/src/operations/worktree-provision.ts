@@ -3,6 +3,7 @@ import { AppDataIdentityError, AppWorktreeError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { defineTransitions } from "@lando/sdk/transitions";
+import { storeErrorRemediation } from "@lando/state-store";
 import { Effect, Schema } from "effect";
 
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
@@ -156,7 +157,10 @@ export const discardProvision = Effect.fnUntraced(
           new AppDataIdentityError({
             appRoot,
             message: "Could not retire the worktree seed record.",
-            remediation: "Check the worktree data record and retry data teardown.",
+            remediation: storeErrorRemediation(
+              cause,
+              "Check the worktree data record and retry data teardown.",
+            ),
             cause,
           }),
       ),

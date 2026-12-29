@@ -1,8 +1,20 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { seedBarrierFor } from "@lando/container-runtime/seed-volume-preparation";
-import { DataTransferError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { BuildOrchestrator, DataMover, ServiceReadiness, UserAppResolver } from "@lando/sdk/services";
+import { DataTransferError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { AbsolutePath, ServiceName } from "@lando/sdk/schema";
+import {
+  AppPlanner,
+  BuildOrchestrator,
+  DataMover,
+  LandofileService,
+  RuntimeProviderRegistry,
+  ServiceReadiness,
+  StateStore,
+  UserAppResolver,
+} from "@lando/sdk/services";
+import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { newerStateVersionError } from "@lando/state-store";
 import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Layer } from "effect";
@@ -10,13 +22,17 @@ import { startSeededWorktree } from "../../src/operations/checkpoint-seed.ts";
 import { clearAppDataIdentityWhenComplete } from "../../src/operations/data-identity-clear.ts";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { runEphemeralEventInvocations } from "../../src/operations/event-ephemeral-step.ts";
+import { prepareLandofileEventPlan } from "../../src/operations/landofile-events.ts";
 import { startApp } from "../../src/operations/start.ts";
-import { provisionAdvice, readProvision } from "../../src/operations/worktree-provision.ts";
+import { describeWorktree } from "../../src/operations/worktree-observation.ts";
+import { discardProvision, provisionAdvice, readProvision } from "../../src/operations/worktree-provision.ts";
 import { pinWorktreeTarget } from "../../src/operations/worktree-repository.ts";
 import { seedBinding } from "../../src/operations/worktree-request.ts";
+import { guardWorktreeCommands } from "../../src/operations/worktree-seed-guard.ts";
 import { ProjectApprovalRootPin, pinProjectApprovalRoot } from "../../src/project-approval/authorize.ts";
 import * as ProcessRunner from "../../src/services/process-runner.ts";
 import { makeTestStateStore, recordInterruptedPublication } from "../../src/testing/state-store.ts";
+import { literalTestLandofile } from "../compiled-landofile.ts";
 import { approveStartGate, hostStartLayer, startGate } from "./checkpoint-seed-fixture.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
 import { withAuthoredProjectEvents } from "./event-plan.ts";
@@ -257,4 +273,93 @@ test("failed imports stay fenced on retry and ordinary activation across retaine
   worktree.removeDestination();
   expect(await Effect.runPromise(worktree.teardown(true))).toBe(true);
   expect(await Effect.runPromise(worktree.pending)).toBeNull();
+});
+
+test("newer-version worktree-provision errors retain cause and upgrade remediation across wrappers", async () => {
+  const { target } = fixture();
+  const newer = newerStateVersionError({
+    operation: "get",
+    path: "/state/worktree-provision/test.json",
+    storedVersion: 999,
+    supportedVersion: 1,
+    writtenBy: "9.0.0",
+  });
+  const failingStore: StateStore["Service"] = {
+    ...makeTestStateStore().service,
+    open: () => Effect.fail(newer),
+  };
+  const discardFailure = await Effect.runPromise(
+    discardProvision(target.root).pipe(Effect.provideService(StateStore, failingStore), Effect.flip),
+  );
+  expect(discardFailure.cause).toBe(newer);
+  expect(discardFailure.remediation).toBe(newer.remediation);
+
+  const described = await Effect.runPromise(
+    describeWorktree(
+      {
+        path: target.root,
+        head: "a".repeat(40),
+        main: false,
+        locked: false,
+        prunable: false,
+      },
+      {
+        dataRoot: undefined,
+        providerIds: [],
+        snapshots: [],
+        appliedPlans: [],
+        confirmedProviderIds: [],
+        idleProviderIds: [],
+        newerVersionIssues: [],
+        appliedStateErrors: [],
+        ownershipErrors: new Map(),
+        unobservedHoldingsFailures: [],
+        recordedOwnershipFailures: [],
+        dataRootError: undefined,
+        listError: undefined,
+      },
+    ).pipe(Effect.provideService(StateStore, failingStore)),
+  );
+  expect(described.provisioning).toEqual({ phase: "unknown", remediation: newer.remediation });
+
+  const guarded = guardWorktreeCommands(
+    {
+      ...({} as Parameters<typeof guardWorktreeCommands>[0]),
+      exec: () => Effect.die("exec must not run"),
+    },
+    target,
+    {
+      store: failingStore,
+      registry: { ...({} as Parameters<typeof guardWorktreeCommands>[2]["registry"]) },
+    },
+  );
+  const execFailure = await Effect.runPromise(
+    guarded
+      .exec({ app: target.id, service: ServiceName.make("web"), plan: target }, { command: ["true"] })
+      .pipe(Effect.flip),
+  );
+  expect(execFailure.cause).toBeInstanceOf(StateStoreError);
+  expect(execFailure.cause).toBe(newer);
+  expect(execFailure.remediation).toBe(newer.remediation);
+
+  const withHook = withAuthoredProjectEvents(target, {
+    "pre-destroy": [{ cmd: "echo hi", service: ":host" }],
+  });
+  const { resolved } = await Effect.runPromise(
+    prepareLandofileEventPlan(
+      {
+        app: { kind: "user", id: target.id, root: target.root },
+        root: AbsolutePath.make(target.root),
+        plan: withHook,
+        landofile: literalTestLandofile({ name: target.name }, target.root),
+      },
+      "destroy",
+    ).pipe(
+      Effect.provideService(StateStore, failingStore),
+      Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),
+      Effect.provideService(LandofileService, { discover: Effect.die("unused") }),
+      Effect.provideService(AppPlanner, { plan: () => Effect.die("unused") }),
+    ),
+  );
+  expect(resolved.skip?.remediation).toBe(newer.remediation);
 });
