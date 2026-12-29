@@ -1,0 +1,172 @@
+namespace sdk
+
+// The host pins its own selection and reviewed public copy separately from
+// the package. No field in the document selects a scope or grants authority.
+pub struct PagePin {
+    pub id: str, pub observation: str, pub manifest: str, pub content: str
+    pub public_text: Vec<str>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct PageV1 {
+    api: u64, id: str, owner: str, version: str, manifest: str, summary: str
+    aliases: Vec<str>, flags: Vec<Parameter>, args: Vec<Parameter>, defaults: Vec<FlagDefault>
+}
+
+pub struct DiscoveredPage { priv spec: HelpSpecV1, priv aliases: Vec<str> }
+
+priv fn display_word(value: str, approved: Vec<str>) -> bool {
+    if !approved.contains(value) { return false }
+    let lower = value.lower()
+    if lower.starts_with("sk-") || lower.starts_with("ghp-") { return false }
+    for marker in ["password", "passwd", "secret", "private", "token", "credential",
+        "bearer", "authorization", "api-key", "apikey"] {
+        if lower.contains(marker) { return false }
+    }
+    true
+}
+
+priv fn public_copy(value: str, approved: Vec<str>) -> bool {
+    if value.is_empty() || !printable(value, 160) || value != value.trim() ||
+        !display_word(value, approved) || value.contains("..") { return false }
+    for c in value.chars() {
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 { continue }
+        if c != 32 && c != 44 && c != 45 && c != 46 && c != 58 { return false }
+    }
+    true
+}
+
+priv fn check_fields(page: PageV1, approved: Vec<str>) fails { DiscoveryError } {
+    if page.flags.len() > 32 || page.args.len() > 8 || page.defaults.len() > page.flags.len() ||
+        !public_copy(page.summary, approved) { fail .UnsupportedRequest }
+    let reserved: Vec<str> = ["help", "version", "yes", "format", "json", "jq", "renderer",
+        "color", "verbose", "debug", "trace", "log-level"]
+    let names: Vec<str> = []
+    let groups: Vec<Vec<Parameter>> = [page.flags.clone(), page.args.clone()]
+    for i in 0..groups.len() {
+        let flag = i == 0
+        let optional = false
+        for p in groups[i] {
+            if p.name.len() > 32 || !token(p.name) || !display_word(p.name, approved) ||
+                !public_copy(p.description, approved) || !p.stdio.is_empty() ||
+                p.multiple || p.options.len() > 16 { fail .UnsupportedRequest }
+            if names.contains(p.name) || flag && reserved.contains(p.name) { fail .Conflict }
+            names.push(p.name.clone())
+            if p.kind != "string" {
+                if !flag || !p.options.is_empty() || (p.kind != "boolean" && p.kind != "integer") {
+                    fail .UnsupportedRequest
+                }
+            }
+            if !flag && optional && p.required { fail .UnsupportedRequest }
+            if !p.required { optional = true }
+            let values: Vec<str> = []
+            for value in p.options {
+                if value.len() > 32 || !token(value) || !display_word(value, approved) { fail .UnsupportedRequest }
+                if values.contains(value) { fail .Conflict }
+                values.push(value.clone())
+            }
+        }
+    }
+    let seen: Vec<str> = []
+    for item in page.defaults {
+        if seen.contains(item.name) { fail .Conflict }
+        let raw = std.json.encode(item.value)
+        let matched = false
+        for p in page.flags {
+            if p.name != item.name || p.required { continue }
+            if p.kind == "boolean" { matched = raw == "true" || raw == "false" }
+            else if p.kind == "integer" {
+                let number = std.json.decode<u64>(raw) ?? fail .UnsupportedRequest
+                matched = number <= 2147483647
+            } else {
+                let choice = std.json.decode<str>(raw) ?? fail .UnsupportedRequest
+                matched = p.options.contains(choice)
+            }
+        }
+        if !matched { fail .UnsupportedRequest }
+        seen.push(item.name.clone())
+    }
+}
+
+// Accepted spellings are display metadata only. Do not resolve an invocation.
+priv fn check_spellings(page: PageV1, snapshot: Installed, occupied: Vec<str>, approved: Vec<str>) fails { DiscoveryError } {
+    let names: Vec<str> = [page.id.clone()]
+    for alias in page.aliases {
+        if !display_word(alias, approved) || names.contains(alias) || occupied.contains(alias) ||
+            alias == "help" || alias == "version" { fail .Conflict }
+        names.push(alias.clone())
+    }
+    for plugin in builtins() {
+        for command in plugin.commands { if names.contains(command.id) { fail .Conflict } }
+    }
+    for other in snapshot.commands {
+        if other.id == page.id { continue }
+        if names.contains(other.id) { fail .Conflict }
+        for alias in other.aliases { if names.contains(alias) { fail .Conflict } }
+    }
+}
+
+priv fn check_page_depth(wire: str) fails { DiscoveryError } {
+    // Canonical V1 never uses escapes or brackets in display strings.
+    // Bound nesting before decoding even a malformed default value.
+    let depth = 0u64
+    let quoted = false
+    for c in wire.chars() {
+        if c == 92 { fail .Unavailable }
+        if c == 34 { quoted = !quoted }
+        if c == 91 || c == 123 {
+            if quoted || depth == 4 { fail .Unavailable }
+            depth += 1
+        }
+        if c == 93 || c == 125 {
+            if quoted || depth == 0 { fail .Unavailable }
+            depth -= 1
+        }
+    }
+    if quoted || depth != 0 { fail .Unavailable }
+}
+
+pub fn decode_page(sources: Vec<InstalledSource>, occupied: Vec<str>, disabled: Vec<str>,
+    pin: PagePin, wire: str) -> DiscoveredPage fails { DiscoveryError } {
+    if wire.is_empty() || wire.len() > 16384 || pin.content.len() != 64 || pin.manifest.len() != 64 ||
+        pin.observation.len() != 64 || pin.id.len() > 96 || pin.public_text.len() > 768 ||
+        std.enc.hex_str(std.crypto.sha256(wire)) != pin.content { fail .Unavailable }
+    for text in pin.public_text { if text.len() > 160 { fail .UnsupportedRequest } }
+    check_page_depth(wire)?
+    let page = std.json.decode<PageV1>(wire) ?? fail .Unavailable
+    if page.api != 1 { fail .UnsupportedApi }
+    if std.json.encode(page) != wire || page.id != pin.id || page.manifest != pin.manifest ||
+        !display_word(page.id, pin.public_text) || !display_word(page.owner, pin.public_text) { fail .Unavailable }
+    let snapshot = discover_for_completion(1, sources, occupied, disabled)?
+    if snapshot.digest != pin.observation { fail .Unavailable }
+    for row in snapshot.commands {
+        if row.id != page.id { continue }
+        if row.hidden || row.manifest_digest != pin.manifest || row.plugin != page.owner ||
+            row.version != page.version || row.summary != page.summary ||
+            std.json.encode(row.aliases) != std.json.encode(page.aliases) { fail .Unavailable }
+        check_spellings(page, snapshot, occupied, pin.public_text)?
+        check_fields(page, pin.public_text)?
+        let spec = HelpSpecV1 { api: 1, id: page.id, owner: page.owner, provenance: row.provenance.clone(),
+            version: page.version, summary: page.summary, manifest: page.manifest, policy: "unspecified",
+            streaming: false, flags: page.flags, args: page.args, defaults: page.defaults }
+        return DiscoveredPage { spec, aliases: page.aliases }
+    }
+    fail .UnknownContribution
+}
+
+// This is a detached copy. The renderer accepts only the opaque selection.
+pub struct PageInputs {
+    pub implementation: str, pub aliases: Vec<str>, pub flags: Vec<Parameter>
+    pub args: Vec<Parameter>, pub defaults: Vec<FlagDefault>
+}
+
+pub fn page_inputs(page: DiscoveredPage) -> PageInputs {
+    PageInputs { implementation: "discovered", aliases: page.aliases.clone(),
+        flags: page.spec.flags.clone(), args: page.spec.args.clone(), defaults: page.spec.defaults.clone() }
+}
+
+pub fn page_help(page: DiscoveredPage, version: str, json: bool) -> str fails { DiscoveryError } {
+    if !printable(version, 96) { fail .UnsupportedRequest }
+    project_help(page.spec, version, json)?
+}

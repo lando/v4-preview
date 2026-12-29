@@ -1,0 +1,61 @@
+namespace sdk
+
+test "page selection requires independent manifest, observation and public text pins" {
+    let app = synthetic("app", "fx", "fx:dump")
+    let body = std.json.decode<Envelope>(app.packages[0].body)?
+    body.landoPlugin.contributes.commands[0].aliases = ["save"]
+    app.packages[0].body = std.json.encode(body)
+    let sources = isolated(app)
+    let initial = discover_for_completion(1, sources, [], [])?
+    let page = PageV1 { api: 1, id: "fx:dump", owner: "@example/fx", version: "1.0.0",
+        manifest: initial.commands[0].manifest_digest.clone(), summary: "Run fx:dump.",
+        aliases: ["save"], flags: [], args: [], defaults: [] }
+    let wire = std.json.encode(page)
+    let pin = PagePin { id: "fx:dump", manifest: page.manifest.clone(), observation: initial.digest,
+        content: std.enc.hex_str(std.crypto.sha256(wire)),
+        public_text: ["fx:dump", "@example/fx", "Run fx:dump.", "save"] }
+    let selected = decode_page(sources, [], [], pin, wire)?
+    let inputs = page_inputs(selected)
+    assert inputs.implementation == "discovered" && inputs.aliases[0] == "save"
+    inputs.aliases[0] = "other"
+    assert page_inputs(selected).aliases[0] == "save"
+    assert page_help(selected, "4.0.0", true)?.contains(r#""implementation":"discovered""#)
+    let stale = sources.clone()
+    stale[1].registry = "{} "
+    assert (try decode_page(stale, [], [], pin, wire)).is_err()
+    assert (try decode_page(sources, ["other"], [], pin, wire)).is_err()
+    assert (try decode_page(sources, [], ["@example/fx"], pin, wire)).is_err()
+    let changed = pin.clone()
+    changed.manifest = pin.content.clone()
+    assert (try decode_page(sources, [], [], changed, wire)).is_err()
+    changed = pin.clone()
+    changed.public_text = ["fx:dump", "@example/fx", "Run fx:dump."]
+    assert (try decode_page(sources, [], [], changed, wire)).is_err()
+    // Even a fresh policy pin cannot override a collision or a disabled owner.
+    pin.observation = discover_for_completion(1, sources, ["save"], [])?.digest
+    assert (try decode_page(sources, ["save"], [], pin, wire)).is_err()
+    pin.observation = discover_for_completion(1, sources, [], ["@example/fx"])?.digest
+    assert (try decode_page(sources, [], ["@example/fx"], pin, wire)).is_err()
+    let other = synthetic("user", "other", "fx:other")
+    let rival = std.json.decode<Envelope>(other.packages[0].body)?
+    rival.landoPlugin.contributes.commands[0].aliases = ["save"]
+    other.packages[0].body = std.json.encode(rival)
+    let contested: Vec<InstalledSource> = [app, other, empty_layer("system")]
+    pin.observation = discover_for_completion(1, contested, [], [])?.digest
+    assert (try decode_page(contested, [], [], pin, wire)).is_err()
+}
+
+test "private or non-display text stays unavailable even if included by the host" {
+    for text in ["Credential", "Auth-token", "PASSWORD", "Private", "sk-example", "bearer"] {
+        assert !display_word(text, [text.clone()])
+    }
+    for text in ["/home/example", "C:\\example", "x@y", "line\nbreak", "two..dots"] {
+        assert !public_copy(text, [text.clone()])
+    }
+}
+
+test "V1 checks actual container depth before decoding JSON" {
+    check_page_depth("[[[[0]]]]")?
+    assert (try check_page_depth("[[[[[0]]]]]")).is_err()
+    assert (try check_page_depth(r#"["]",[[[[0]]]],"["]"#)).is_err()
+}

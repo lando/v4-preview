@@ -25,7 +25,7 @@ def _catalog():
             f'priv fn rows() -> str {{ r###"{text}"### }}\n')
 
 
-def build(root: Path) -> Path:
+def build(root: Path, *, authored=None) -> Path:
     workspace = root.resolve() / "installed"
     probe = workspace / "probe"
     probe.mkdir(parents=True)
@@ -37,7 +37,11 @@ def build(root: Path) -> Path:
         'Workspace { toolchain: "0.0.26", members: ["probe", "sdk"] }')
     (probe / "package.blood").write_text(
         'Package { name: "probe", caps: [.Env, .Stdio], deps: [Dep { name: "sdk", caps: [] }] }')
-    shutil.copy(HERE / "host.blood.in", probe / "main.blood")
+    if authored is None:
+        shutil.copy(HERE / "host.blood.in", probe / "main.blood")
+    else:
+        shutil.copy(HERE / "help/authored.blood.in", probe / "main.blood")
+        (probe / "fixture.blood").write_text(authored)
     (probe / "catalog.blood").write_text(_catalog())
     binary = workspace / "inspect"
     for args in (["lint"], ["build", "probe.main", "--release", "-o", binary]):

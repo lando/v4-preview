@@ -243,7 +243,8 @@ def main():
         root = Path(tmp)
         env, app, roots = _fixture(tmp)
         renderer = compile_renderer(root, opts.source, opts.bun, env)
-        subprocess.run([sys.executable, "-B", HERE / "playback.py", renderer], check=True)
+        for script in ("playback.py", "authored.py"):
+            subprocess.run([sys.executable, "-B", HERE / script, renderer], check=True)
         rows = bundled(opts.source)
         cases = [synthetic(roots, scope, rich) for scope in SCOPES for rich in (False, True)]
         incompatible = list(conflicts(*cases[0][:2]))

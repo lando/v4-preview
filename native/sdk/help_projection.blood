@@ -1,6 +1,6 @@
 namespace sdk
 
-// Only generated, independently selected descriptors can reach this renderer.
+// Only independently selected descriptors can reach this renderer.
 // A discovery row does not establish inputs, defaults or validation.
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -13,7 +13,7 @@ priv struct HelpSpecV1 {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct FlagDefault { name: str, value: std.json.Value }
+pub struct FlagDefault { pub name: str, pub value: std.json.Value }
 
 @derive(std.Json)
 priv struct HelpField {
