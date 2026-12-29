@@ -126,6 +126,47 @@ class QualificationTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
                 self.assertFalse(caches[1].exists())
 
+    def test_darwin_package_deployment(self):
+        def command(platform=1, minos=0xF0000, tools=0, records=b""):
+            return struct.pack("<IIIIII", 0x32, 24 + len(records), platform, minos, 0xF0500, tools) + records
+
+        expected = command()
+        malformed = "Malformed or ambiguous Mach-O"
+        cases = (
+            ((), "Missing Mach-O LC_BUILD_VERSION"),
+            ((expected,), None),
+            ((command(tools=1, records=struct.pack("<II", 3, 0x120000)),), None),
+            ((command(tools=1),), malformed),
+            ((command(minos=0xE0400),), r"platform 1, minos 14\.4\.0"),
+            ((command(minos=0xF0100),), r"platform 1, minos 15\.1\.0"),
+            ((command(platform=2),), r"platform 2, minos 15\.0\.0"),
+            ((expected, expected), malformed),
+            ((expected, struct.pack("<IIII", 0x24, 16, 0xF0000, 0)), malformed),
+            ((expected[:-1],), malformed),
+        )
+        for target, cpu in (("darwin-x64", 0x1000007), ("darwin-arm64", 0x100000C)):
+            for commands, error in cases:
+                with self.subTest(target=target, commands=commands), tempfile.TemporaryDirectory() as tmp:
+                    workspace = Path(tmp)
+                    out = workspace / "installed"
+                    data = b"".join(commands)
+                    header = struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 2, len(commands), len(data), 0, 0)
+
+                    def compile_fixture(argv, *, cwd, env, check):
+                        self.assertEqual(env["MACOSX_DEPLOYMENT_TARGET"], "15.0")
+                        argv[-1].write_bytes(header + data)
+                        toolchain.check_machine(argv[-1], target)
+
+                    with patch.multiple(toolchain, NOTICES={}, check_version=lambda exe: None), \
+                            patch.object(toolchain.subprocess, "run", side_effect=compile_fixture), \
+                            redirect_stdout(io.StringIO()):
+                        if error is None:
+                            self.assertTrue(toolchain.build(workspace, "lando.main", target, out).is_file())
+                        else:
+                            with self.assertRaisesRegex(SystemExit, error):
+                                toolchain.build(workspace, "lando.main", target, out)
+                            self.assertFalse(out.exists())
+
     def test_help_and_completion(self):
         def reply(stdout, status=0, stderr=b""):
             return CompletedProcess([], status, stdout, stderr)

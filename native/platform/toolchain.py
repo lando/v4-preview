@@ -138,6 +138,54 @@ def check_machine(path, target):
         raise SystemExit(f"Expected {target}, got {machine or 'unknown format'} at {path}")
 
 
+DARWIN_DEPLOYMENT_TARGET = "15.0"
+
+
+def check_package_binary(path, target):
+    check_machine(path, target)
+    if not target.startswith("darwin-"):
+        return
+
+    major, minor = map(int, DARWIN_DEPLOYMENT_TARGET.split("."))
+    expected = (1, major << 16 | minor << 8)  # PLATFORM_MACOS, packed minos
+    error = f"Malformed or ambiguous Mach-O deployment metadata at {path}"
+    with path.open("rb") as stream:
+        header = stream.read(32)
+        count, size = struct.unpack_from("<II", header, 16)
+        end = 32 + size
+        if end > path.stat().st_size or count > size // 8:
+            raise SystemExit(error)
+        deployment = None
+        for _ in range(count):
+            offset = stream.tell()
+            if offset + 8 > end:
+                raise SystemExit(error)
+            command, length = struct.unpack("<II", stream.read(8))
+            if length < 8 or length % 8 or offset + length > end:
+                raise SystemExit(error)
+            if command in (0x24, 0x25, 0x2F, 0x30):  # LC_VERSION_MIN_* (legacy)
+                raise SystemExit(error)
+            if command == 0x32:  # LC_BUILD_VERSION
+                if deployment is not None or length < 24:
+                    raise SystemExit(error)
+                platform, minos, _, tools = struct.unpack("<IIII", stream.read(16))
+                if length != 24 + 8 * tools:
+                    raise SystemExit(error)
+                deployment = (platform, minos)
+            stream.seek(offset + length)
+        if stream.tell() != end:
+            raise SystemExit(error)
+        if deployment is None:
+            raise SystemExit(f"Missing Mach-O LC_BUILD_VERSION at {path}")
+        if deployment != expected:
+            platform, minos = deployment
+            version = f"{minos >> 16}.{minos >> 8 & 0xFF}.{minos & 0xFF}"
+            raise SystemExit(
+                f"Expected macOS {DARWIN_DEPLOYMENT_TARGET} deployment, "
+                f"got platform {platform}, minos {version} at {path}"
+            )
+
+
 def compiler(root, target):
     return root / ("bin/blood.exe" if target == "windows-x64" else "blood")
 
@@ -300,13 +348,13 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
             database_args = ["--db", cache]
             env.pop("BLOOD_OBJ_CACHE", None)
         if target.startswith("darwin-"):
-            env["MACOSX_DEPLOYMENT_TARGET"] = "15.0"
+            env["MACOSX_DEPLOYMENT_TARGET"] = DARWIN_DEPLOYMENT_TARGET
         subprocess.run(
             [exe, *database_args, "--frozen", "build", entry, "--offline", "--target", TRIPLES[target],
              "--release", "--opt", "z", "-o", binary],
             cwd=workspace, check=True, env=env,
         )
-        check_machine(binary, target)
+        check_package_binary(binary, target)
         install_modes(binary)
         files = payload(package)
         size, sha = files[Path(name)]

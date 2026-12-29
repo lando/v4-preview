@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 import product
 from test import prepare_probe, run_probe
-from toolchain import NOTICES, VERSION, build, check_machine, host, install_modes, payload
+from toolchain import NOTICES, VERSION, build, check_machine, check_package_binary, host, install_modes, payload
 
 BUILDERS = {"darwin-x64": "darwin-arm64", "windows-arm64": "windows-x64"}
 
@@ -54,7 +54,7 @@ def fingerprint(root, target, commit):
     if files.keys() != expected:
         raise SystemExit("Unexpected handoff file set")
     for binary in binaries(root, target):
-        check_machine(binary, target)
+        check_package_binary(binary, target)
     record = {path.as_posix(): value for path, value in files.items()}
     data = json.dumps([commit, target, VERSION, record], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode()).hexdigest()
