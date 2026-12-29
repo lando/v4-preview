@@ -6,6 +6,7 @@ import { volumeInitialization } from "@lando/state-store/volume-initialization";
 import { Effect } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { beta, checkpointPlan } from "./checkpoint-plan-fixture.ts";
 import { databaseVolume, imageIdOf, unstamped, versionedPlan } from "./data-version-support.ts";
 import { harnessCapabilities, makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
@@ -31,7 +32,10 @@ const fixture = async (
     readonly sidecar?: "unrelated" | "writer";
   } = {},
 ) => {
-  const database = replaceDatabase(unstamped(versionedPlan(plan, web, "11.4")), (service) => {
+  const server = checkpointPlan(plan.root, "mariadb").services[beta];
+  if (server === undefined) throw new Error("fixture requires a MariaDB service");
+  const base = { ...server, name: web.name, provider: web.provider, mounts: [] };
+  const database = replaceDatabase(unstamped(versionedPlan(plan, base, "11.4")), (service) => {
     const configured = {
       ...service,
       artifact: { kind: "ref", ref },

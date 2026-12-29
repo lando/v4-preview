@@ -8,10 +8,11 @@ import { applyActivation } from "../lifecycle/activation-apply.ts";
 import type { PreparedCertificates } from "../lifecycle/service-certificates.ts";
 import { activeLocatedVolumes } from "../lifecycle/volume-coordination.ts";
 import { type SeedCopy, checkLiveSeedSources, seedCopyBarrier } from "./checkpoint-seed-copy.ts";
+import { requireCheckpointSeedWriters } from "./checkpoint-seed-image.ts";
 import { seedRefused } from "./checkpoint-seed-selection.ts";
 import { claimAppDataIdentity } from "./data-identity-claim.ts";
 
-const validateSeedCopies = Effect.fnUntraced(function* ({ input, plan, participant }: SeedCopy) {
+const validateSeedCopies = Effect.fnUntraced(function* ({ input, plan, participant, provider }: SeedCopy) {
   const images = new Map<string, CheckpointImage>();
   if (input.kind !== "checkpoint") return images;
   for (const { target, snapshot } of input.stores) {
@@ -50,6 +51,7 @@ const validateSeedCopies = Effect.fnUntraced(function* ({ input, plan, participa
       images.set(target.store, { service: target.service, imageId: image });
     }
   }
+  yield* requireCheckpointSeedWriters(plan, provider, images);
   return images;
 });
 
