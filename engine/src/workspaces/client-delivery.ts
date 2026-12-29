@@ -5,6 +5,7 @@ import { type Cause, Effect, Exit } from "effect";
 import type { WorkspaceMutationError, WorkspaceTargetError } from "./capabilities.ts";
 import { learnReceipt } from "./client-observation.ts";
 import {
+  checkPrimaryReply,
   checkedFailure,
   failureReceipt,
   primaryReplyRole,
@@ -19,9 +20,8 @@ import {
   allowedRecovery,
 } from "./client-state.ts";
 import type { WorkspaceIntent } from "./intent.ts";
-import { primaryWorkspaceFailure, receiptFromOwnerCause } from "./owner-failure.ts";
+import { primaryWorkspaceFailure } from "./owner-failure.ts";
 import { recoveryActions } from "./receipts.ts";
-import { claimsRemoval } from "./removal-authority.ts";
 
 export type WorkspaceDispatch<R, E extends WorkspaceMutationError> = (
   intent: WorkspaceIntent,
@@ -166,15 +166,18 @@ export const dispatchRequest = Effect.fn("WorkspaceClient.mutate")(function* <
   return yield* dispatch(Object.freeze(intent), prepared.binding, { resume }).pipe(
     Effect.catchCause(
       Effect.fnUntraced(function* (cause: Cause.Cause<E>) {
-        const ownerReceipt = receiptFromOwnerCause(cause);
+        const checked = checkPrimaryReply(cause, intent, prepared.workspace?.info);
+        if (!checked) return yield* wrongAnswer();
+        const {
+          outcome: { workspaceReceipt: ownerReceipt },
+          removed,
+        } = checked;
         const failure =
           ownerReceipt === undefined
             ? mapFailureCause(cause, (error) => withReceipt(error, prepared.request, resume))
             : cause;
         const error = primaryWorkspaceFailure(failure);
-        const removed = claimsRemoval(error);
         const role = primaryReplyRole(failure);
-        if (removed && role !== undefined) return yield* wrongAnswer();
         const receipt = ownerReceipt ?? (error && failureReceipt(error));
         if (!receipt) return yield* Effect.failCause(failure);
         const synthesized = ownerReceipt === undefined && error !== primaryWorkspaceFailure(cause);
@@ -186,7 +189,6 @@ export const dispatchRequest = Effect.fn("WorkspaceClient.mutate")(function* <
         const observation = yield* Effect.exit(
           learnReceipt(store, prepared, {
             receipt,
-            primaryReceipt: ownerReceipt ? primaryReceipt : undefined,
             failed: true,
             removed,
             revoked: error?._tag === "WorkspaceMachineError" && error.denial === "revoked",

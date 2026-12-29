@@ -73,27 +73,46 @@ export const failureReceipt = (error: WorkspaceMutationError) => {
 
 const projectedReceipt = (error: unknown) => (hasTypedReceipt(error) ? error.context.receipt : undefined);
 
+const fitsFailureReceipt =
+  (target: ObservationTarget, info?: WorkspaceInfo) => (receipt: unknown, removed: boolean) =>
+    receipt === undefined ||
+    (matchesReceipt(target, receipt, info) && (!removed || receipt.delivery === "settled"));
+
+// An ordinary owner failure may carry a revised receipt; a removal claim must not contradict itself.
+export const checkPrimaryReply = (
+  cause: Cause.Cause<WorkspaceMutationError>,
+  target: ObservationTarget,
+  info?: WorkspaceInfo,
+) => {
+  const outcome = failureOutcomeFromCause(cause);
+  const removed = claimsRemoval(outcome.error);
+  const typed = projectedReceipt(outcome.error);
+  const annotated = outcome.workspaceReceipt;
+  const fits = fitsFailureReceipt(target, info);
+  const consistent = typed === undefined || annotated === undefined || Equal.equals(typed, annotated);
+  if (
+    (removed && primaryReplyRole(cause) !== undefined) ||
+    !fits(typed, removed) ||
+    !fits(annotated, removed) ||
+    (removed && !consistent)
+  )
+    return undefined;
+  return { outcome, consistent, removed: outcome.kind === "typed" && removed };
+};
+
 export const statusFailureVerdict = (
   cause: Cause.Cause<WorkspaceTargetError>,
   target: ObservationTarget,
   info: WorkspaceInfo,
 ): "protocol" | "removed" | "failed" => {
-  const outcome = failureOutcomeFromCause(cause);
-  const removed = claimsRemoval(outcome.error);
-  const typed = projectedReceipt(outcome.error);
-  const annotated = outcome.workspaceReceipt;
-  const fits = (receipt: unknown, terminal = false) =>
-    receipt === undefined ||
-    (matchesReceipt(target, receipt, info) && (!terminal || receipt.delivery === "settled"));
+  const checked = checkPrimaryReply(cause, target, info);
+  const fits = fitsFailureReceipt(target, info);
   if (
-    (removed && primaryReplyRole(cause) !== undefined) ||
-    !fits(typed, removed) ||
-    !fits(annotated, removed) ||
-    (typed !== undefined && annotated !== undefined && !Equal.equals(typed, annotated)) ||
-    outcome.additionalErrors.some(({ error }) => !fits(projectedReceipt(error), claimsRemoval(error)))
+    !checked?.consistent ||
+    checked.outcome.additionalErrors.some(({ error }) => !fits(projectedReceipt(error), claimsRemoval(error)))
   )
     return "protocol";
-  return outcome.kind === "typed" && removed ? "removed" : "failed";
+  return checked.removed ? "removed" : "failed";
 };
 
 export const replaceReceipt = (error: WorkspaceMutationError, receipt: WorkspaceReceipt) => {

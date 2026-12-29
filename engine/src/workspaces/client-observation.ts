@@ -190,17 +190,13 @@ export const learnReceipt = (
     readonly failed: boolean;
     readonly removed: boolean;
     readonly revoked?: boolean;
-    readonly primaryReceipt?: WorkspaceReceipt | undefined;
   },
 ) => {
   const { request, workspace } = prepared;
   const { receipt, failed } = answer;
   if (
     !matchesReceipt(request.intent, receipt, workspace?.info) ||
-    (answer.primaryReceipt && !matchesReceipt(request.intent, answer.primaryReceipt, workspace?.info)) ||
-    (answer.removed &&
-      (receipt.delivery !== "settled" ||
-        (answer.primaryReceipt && answer.primaryReceipt.delivery !== "settled")))
+    (answer.removed && receipt.delivery !== "settled")
   )
     return Effect.fail(wrongAnswer());
   // A replay is an answer about the old operation, not a fresh observation.
