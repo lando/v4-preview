@@ -1,0 +1,78 @@
+namespace probe
+
+// The adapter is synchronous. Hold the host loan and freeze process
+// environment mutation for the entire call, through output commitment.
+extern service Capture {
+    fn names(mut out: [u8]) -> u64 = "lando_environment_names_v1"
+    fn begin(data: [u8], conf: [u8], cache: [u8], plugins: [u8]) -> u64 = "probe_begin"
+    fn finish() -> u64 = "probe_finish"
+}
+
+// Closed startup inventory before importing even the explicitly public values.
+// Never resolve defaults from HOME, the current directory or a settings file.
+priv fn profile() -> Option<installation.Overrides> needs { Capture, std.sys.Env } {
+    let bytes = [0u8; 65536]
+    let size = Capture.names(mut bytes)
+    if size == 0 || size > bytes.len() || bytes[size-1] != 10 { return .None }
+    let .Ok(names) = try std.bytes.to_str(bytes[..size]) else { return .None }
+    let required: Vec<str> = [
+        "LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT",
+        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED",
+    ]
+    let ignored: Vec<str> = ["HOME", "LANG", "PATH", "TMPDIR", "NO_COLOR"]
+    let seen = Set.new<str>()
+    let port = ""
+    for key in names.lines() {
+        if !seen.insert(key.clone()) { return .None }
+        if required.contains(key) || ignored.contains(key) { continue }
+        if !port.is_empty() || key != "LANDO_ROUTER_HTTP_PORT" && key != "LANDO_ROUTER_HTTPS_PORT" {
+            return .None
+        }
+        port = key.clone()
+    }
+    for key in required { if !seen.contains(key) { return .None } }
+    let .Ok(.Some(opt)) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    if opt != "0" && opt != "false" { return .None }
+    if port.is_empty() { return .Some(.CompleteOptOut(.None)) }
+    let .Ok(.Some(raw)) = try std.sys.Env.var_strict(port) else { return .None }
+    if raw.is_empty() || raw.len() > 5 || raw.starts_with("0") { return .None }
+    let value = 0u64
+    for c in raw.chars() {
+        if c < '0' || c > '9' { return .None }
+        value = value * 10 + (c - '0').to_u64()
+    }
+    if value > 65535 { return .None }
+    if port == "LANDO_ROUTER_HTTP_PORT" { return .Some(.CompleteOptOut(.Http(value))) }
+    .Some(.CompleteOptOut(.Https(value)))
+}
+
+priv fn candidate(key: str) -> Option<str> needs { std.sys.Env } {
+    let .Ok(.Some(path)) = try std.sys.Env.var_strict(key) else { return .None }
+    if path.is_empty() || path.len() > 1024 || ui.redactor([]).text(path) != path { return .None }
+    for part in path.split("/") { if ui.secret_field(part) { return .None } }
+    .Some(path.clone())
+}
+
+fn acquire(request: installation.Request) -> installation.Projection needs { Capture, std.sys.Env } {
+    let .Some(overrides) = profile() else { return .Unknown }
+    let .Some(data) = candidate("LANDO_USER_DATA_ROOT") else { return .Unknown }
+    let .Some(conf) = candidate("LANDO_USER_CONF_ROOT") else { return .Unknown }
+    let .Some(cache) = candidate("LANDO_USER_CACHE_ROOT") else { return .Unknown }
+    let .Some(plugins) = candidate("LANDO_SYSTEM_PLUGIN_ROOT") else { return .Unknown }
+    let snapshot = Capture.begin(data, conf, cache, plugins)
+    if snapshot == 0 { return .Unknown }
+    // After binding, each distinct (device, inode, leaf) is named by its
+    // position in this loan only. No path or label is a persistent identity.
+    let roots = installation.ApprovedRoots {
+        snapshot, data: installation.PublicRoot { identity: 1, path: move data },
+        conf: installation.PublicRoot { identity: 2, path: move conf },
+        cache: installation.PublicRoot { identity: 3, path: move cache },
+        plugins: installation.PublicRoot { identity: 4, path: move plugins },
+    }
+    let file = installation.SettingsEvidence { snapshot, conf_identity: roots.conf.identity, state: .Absent }
+    let result = installation.project(installation.Observation {
+        roots: .Some(move roots), file: .Some(file), override_snapshot: snapshot, overrides,
+    }, request)
+    if Capture.finish() != 1 { return .Unknown }
+    result
+}

@@ -1,0 +1,40 @@
+namespace probe
+
+// Only the test harness links this process entry.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let request: installation.Request = if args == ["config", "--format=json"] { .Config }
+        else if args == ["config", "--source", "raw", "--format=json"] { .EmptyRaw }
+        else if args == ["config", "validate", "--format=json"] { .Validate }
+        else if args.len() == 4 && args[0] == "config" && args[1] == "get" && args[3] == "--format=json" {
+            match args[2] {
+                "userDataRoot" => .Get(.Data),
+                "userConfRoot" => .Get(.Conf),
+                "userCacheRoot" => .Get(.Cache),
+                "systemPluginRoot" => .Get(.Plugins),
+                _ => return 2,
+            }
+        } else { return 2 }
+    let result = provide { Capture } { acquire(request) }
+    let status = 0u8
+    let doc = match result {
+        .Unknown => return 3,
+        .Unsupported => return 2,
+        .Result(data) => {
+            let .Ok(envelope) = try ui.redactor([]).success("meta:config", data) else { return 2 }
+            envelope.clone()
+        },
+        .ConfigError(error) => {
+            status = 1
+            ui.Envelope {
+                command: "meta:config",
+                outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
+                    tag: "ConfigError", message: error.message.clone(), remediation: error.remediation.clone(),
+                    issues: .Some([error.issue.clone()]), path: .Some(error.path.clone()),
+                } }),
+            }
+        },
+    }
+    let text = ui.json_envelope(doc)
+    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { status } else { 4 }
+}
