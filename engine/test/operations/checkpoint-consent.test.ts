@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { CommandConfirmationError } from "@lando/sdk/errors";
-import { PortablePath } from "@lando/sdk/schema";
+import { AppCheckpointInfo, PortablePath } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
   createAppCheckpoint,
+  pruneAppCheckpoints,
   removeAppCheckpoint,
   restoreAppCheckpoint,
 } from "../../src/operations/app-checkpoint.ts";
@@ -19,16 +21,43 @@ const offline = Effect.updateService(RuntimeProviderRegistry, (registry) => ({
   select: () => Effect.die("Confirmation must not select a provider."),
 }));
 
-const decline = (message: string) =>
+const decline = (message: string, commandId = "app:checkpoint:restore") =>
   Effect.fail(
     new CommandConfirmationError({
       message,
       reason: "declined",
-      commandId: "app:checkpoint:restore",
+      commandId,
       flag: "yes",
       remediation: "Retry to review the selection.",
     }),
   );
+
+test("a large recovery prune asks within the interactive budget and counts all omitted IDs", () =>
+  withApp(async ({ capture, paths, provide, list }) => {
+    const manual = Schema.encodeSync(AppCheckpointInfo)(await capture());
+    const directory = join(paths.checkpointsDir, manual.owner.ownerKey);
+    const ids = Array.from({ length: 450 }, () => crypto.randomUUID()).sort();
+    for (const id of ids) {
+      const data = { ...manual, id, recoveryReason: "pre-restore", selection: "checkpoint" };
+      await Bun.write(join(directory, `${id}.json`), JSON.stringify({ version: 2, data }));
+    }
+    const refused = await Effect.runPromise(
+      provide(
+        pruneAppCheckpoints({ keepLatest: 1, recovery: true }, (text) =>
+          decline(text, "app:checkpoint:prune"),
+        ).pipe(offline, Effect.flip),
+      ),
+    );
+    if (!(refused instanceof CommandConfirmationError)) throw refused;
+    const question = refused.message;
+    expect(Buffer.byteLength(question)).toBeLessThanOrEqual(16 * 1024);
+    expect(question).toMatch(/\b449 pre-restore\b/u);
+    const shown: string[] = question.match(/\b[0-9a-f]{8}-[0-9a-f-]+\b/gu) ?? [];
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(ids.slice(1, 1 + shown.length));
+    expect(question).toMatch(new RegExp(`\\b${449 - shown.length} .*omitted`, "u"));
+    expect((await list()).checkpoints).toHaveLength(451);
+  }));
 
 test("restore discloses only the shared store selected by its second holder, without contacting an engine", () =>
   withApp(async ({ provide, list }) => {

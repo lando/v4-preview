@@ -1,8 +1,11 @@
 import { expect } from "bun:test";
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
-import { Effect } from "effect";
+import { makeLandoPaths } from "@lando/paths";
+import { CommandConfirmationError } from "@lando/sdk/errors";
+import { type AppCheckpointInfo, appIdentityKey } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 
 const sqliteStore = "sqlite-3eb002d8ba65f4480570db23531e91f1";
@@ -60,7 +63,94 @@ const startSqliteApp = Effect.fnUntraced(function* (context: ScenarioContext, mo
   return { run, php, readData };
 });
 
+const seedPruneCatalog = async (root: string) => {
+  const appRoot = await realpath(root);
+  const ownerKey = appIdentityKey("owner", appRoot);
+  const { checkpointsDir } = makeLandoPaths({ userDataRoot: join(root, "host", "data") });
+  const dataName = "prune-test";
+  await Bun.write(join(root, ".lando.yml"), `name: ${dataName}\n`);
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const recovery = uuid(0);
+  const pending = uuid(1);
+  const retained = uuid(2);
+  const candidates = Array.from({ length: 140 }, (_, i) => uuid(i + 3));
+  // Matching timestamps put the IDs in ascending order. Member snapshots are already gone.
+  for (const id of [recovery, pending, retained, ...candidates]) {
+    const handle = { id, ownerKey, store: { app: dataName, store: "data" } };
+    const data = {
+      id,
+      dataName,
+      owner: { appRoot, ownerKey },
+      createdAt: "2026-06-01T00:00:00.000Z",
+      recoveryReason: id === recovery ? "pre-restore" : "manual",
+      members: [{ service: "web", store: "data", handle }],
+    } satisfies typeof AppCheckpointInfo.Encoded;
+    const path = join(checkpointsDir, ownerKey, id);
+    const record = JSON.stringify({ version: 2, data });
+    await Bun.write(`${path}.json`, record);
+    if (id === pending) await Bun.write(`${path}.removing.json`, record);
+  }
+  return { recovery, pending, retained, candidates };
+};
+
+const decodeRefusal = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ error: CommandConfirmationError })),
+);
+
+const prunePreview = (stdout: string) => {
+  const { error } = decodeRefusal(stdout);
+  expect(error).toMatchObject({ commandId: "app:checkpoint:prune", reason: "non-interactive" });
+  return error.steps?.join("\n") ?? "";
+};
+
 export const cases: readonly GuideCase[] = [
+  {
+    id: "prune-confirmation",
+    reason: "Show complete IDs and count omissions without narrowing an approved prune.",
+    tags: ["checkpoints"],
+    layer: "scenario",
+    timeout: 60_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const { recovery, pending, retained, candidates } = yield* Effect.promise(() =>
+          seedPruneCatalog(context.testDir),
+        );
+        const ids = (text: string): string[] => text.match(/\b00000000-[0-9a-f-]+/gu) ?? [];
+        for (const command of ["checkpoint:prune", "app:checkpoint:prune"]) {
+          const small = yield* context.runCli(`${command} --keep-latest 81 --format=json`);
+          expect(small.exitCode, small.stdout).toBe(1);
+          const message = prunePreview(small.stdout);
+          expect(ids(message)).toEqual(candidates.slice(-60));
+          expect(message).toMatch(/\b60 manual\b/u);
+        }
+
+        const prune = "app:checkpoint:prune --keep-latest 1";
+        const json = yield* context.runCli(`${prune} --format=json`);
+        const plain = yield* context.runCli(`${prune} --renderer=plain`, { env: { CI: "1" } });
+        expect(json.exitCode, json.stdout).toBe(1);
+        expect(plain.exitCode, plain.stderr).toBe(1);
+        const preview = prunePreview(json.stdout);
+        const shown = ids(preview);
+        expect(shown.length).toBeGreaterThan(50);
+        expect(shown.length).toBeLessThan(candidates.length);
+        expect(shown).toEqual(candidates.slice(0, shown.length));
+        expect(ids(plain.stderr)).toEqual(shown);
+        for (const text of [preview, plain.stderr]) {
+          expect(text).toMatch(/\b140 manual\b/u);
+          expect(text).toMatch(new RegExp(`\\b${candidates.length - shown.length} .*omitted`, "u"));
+        }
+
+        const approved = yield* context.runCli(`${prune} --yes --format=json`);
+        expect(approved.exitCode, approved.stdout).toBe(0);
+        expect(JSON.parse(approved.stdout).result.removed).toEqual([...candidates, pending]);
+        const listed = yield* context.runCli("checkpoint:list --format=json");
+        expect(listed.exitCode, listed.stdout).toBe(0);
+        expect(JSON.parse(listed.stdout).result.checkpoints).toMatchObject([
+          { id: recovery },
+          { id: retained },
+        ]);
+      }),
+  },
   {
     id: "sqlite-volume-boundary",
     reason: "Refuse a whole volume holding a declared SQLite file even when explicitly selected (#2915).",

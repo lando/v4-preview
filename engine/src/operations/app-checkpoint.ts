@@ -199,6 +199,23 @@ export const removeAppCheckpoint = Effect.fn("AppCheckpoint.remove")(function* <
   return yield* applyCheckpointRemovals(owner, { selected: [checkpoint], pending: [] });
 });
 
+const pruneQuestion = (kind: AppCheckpointInfo["recoveryReason"], selected: readonly AppCheckpointInfo[]) => {
+  // Plain refusals show 20 steps of 300 characters, tighter than JSON and interactive prompts.
+  // Reserve one line for the question and one for the omitted count. Seven UUIDs fit per step.
+  const perLine = 7;
+  const shown = selected.slice(0, 18 * perLine).map(({ id }) => id);
+  const count = selected.length;
+  const lines = [
+    `Remove ${count} ${kind} ${count === 1 ? "checkpoint and its" : "checkpoints and their"} unshared snapshots?`,
+  ];
+  for (let index = 0; index < shown.length; index += perLine)
+    lines.push(shown.slice(index, index + perLine).join(", "));
+  const omitted = count - shown.length;
+  if (omitted > 0)
+    lines.push(`${omitted} checkpoint ${omitted === 1 ? "ID" : "IDs"} omitted from this list.`);
+  return lines.join("\n");
+};
+
 export const pruneAppCheckpoints = Effect.fn("AppCheckpoint.prune")(function* <E = never, R = never>(
   input: { readonly keepLatest: number; readonly recovery?: boolean },
   confirm?: Confirm<E, R>,
@@ -212,9 +229,6 @@ export const pruneAppCheckpoints = Effect.fn("AppCheckpoint.prune")(function* <E
   const owner = yield* checkpointOwner();
   const kind = input.recovery === true ? "pre-restore" : "manual";
   const plan = yield* withCheckpointOwnerLock(owner, planCheckpointPrune(owner, kind, input.keepLatest));
-  if (plan.selected.length > 0 && confirm) {
-    const ids = plan.selected.map(({ id }) => id);
-    yield* confirm(`Remove ${kind} checkpoints ${ids.join(", ")} and their unshared snapshots?`);
-  }
+  if (plan.selected.length > 0 && confirm) yield* confirm(pruneQuestion(kind, plan.selected));
   return yield* applyCheckpointRemovals(owner, plan);
 });
