@@ -61,12 +61,12 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
       preflight = prior;
       if (prior._tag === "Replay" || prior._tag === "Failed") return yield* respond(prior, input);
       const early = precheckEligibility(initial, input, { found: prior, phase: "transfer" });
-      const { lifecycle, git, sampleHeadroom, resolveAgent } = capabilities;
+      const { lifecycle, git, sampleHeadroom } = capabilities;
       const missing =
         !lifecycle ||
         ((intent.method === "create" || intent.method === "remove") && !git) ||
         ((intent.method === "create" || intent.method === "start") && !sampleHeadroom) ||
-        (intent.method === "create" && intent.agent !== undefined && !resolveAgent);
+        (intent.method === "create" && intent.agent !== undefined && !capabilities.resolveAgent);
       if (early?.tag === "machine" && (prior._tag === "Resume" || !missing))
         return yield* storeRefusal(bucket, input, { failure: early, warnings: [] });
       if (missing)
@@ -150,8 +150,8 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                     },
                   ).pipe(
                     Effect.tap(({ repository }) =>
-                      intent.agent !== undefined && resolveAgent
-                        ? resolveAgent(repository, intent.agent)
+                      intent.agent !== undefined && capabilities.resolveAgent
+                        ? capabilities.resolveAgent(repository, intent.agent)
                         : Effect.void,
                     ),
                   )

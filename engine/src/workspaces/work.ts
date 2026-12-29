@@ -74,12 +74,14 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
   } satisfies StepCommand<WorkspaceStep>;
   const run = Effect.fnUntraced(function* <S extends WorkspaceStep, A, E>(
     selected: S,
-    evidenceFor: (value: StepCommand<S>) => ReturnType<WorkspaceLifecycleCapability["evidence"]>,
+    owner: {
+      readonly evidence: (value: StepCommand<S>) => ReturnType<WorkspaceLifecycleCapability["evidence"]>;
+    },
     attempt: (value: StepCommand<S>) => Effect.Effect<A, E>,
   ) {
     const narrowed = { ...command, entry: { ...entry, step: selected } };
     if (mode !== "first") {
-      const evidence = yield* Effect.scoped(evidenceFor(narrowed));
+      const evidence = yield* Effect.scoped(owner.evidence(narrowed));
       switch (evidence.outcome) {
         case "complete":
           return { kind: "complete", completed: evidence.completed } as const;
@@ -105,7 +107,7 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
       readonly evidence: (value: StepCommand<S>) => ReturnType<WorkspaceLifecycleCapability["evidence"]>;
     },
   ) =>
-    run(selected, adapter.evidence, (narrowed) =>
+    run(selected, adapter, (narrowed) =>
       Effect.scoped(adapter.perform(narrowed)).pipe(
         Effect.map((completed) => ({ kind: "complete", completed }) as const),
         Effect.catchCause((cause) => {
@@ -131,9 +133,7 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
     WorkspaceCapabilityError
   > =
     step === "activate"
-      ? run(step, context.lifecycle.evidence, (command) =>
-          attemptActivation(context.lifecycle.perform(command)),
-        )
+      ? run(step, context.lifecycle, (command) => attemptActivation(context.lifecycle.perform(command)))
       : step === "import" || step === "clear-staging"
         ? context.git === undefined
           ? Effect.fail(journalInvariant())
