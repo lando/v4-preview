@@ -229,7 +229,7 @@ const publicationClient = Effect.fnUntraced(function* (
     // A source-only binding has no target successor to verify after disposal.
     // Keep any failed helper proof without probing a completed import again.
     if (kind === "import" && check.kind === "transaction" && binding.key === undefined)
-      return proof.failure ?? Effect.void;
+      return proof.failure ? Effect.failCause(proof.failure) : Effect.void;
     return confirm;
   };
   return { kind, binding, confirm, confirmOnReturn };
