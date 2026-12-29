@@ -3,7 +3,7 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { DataTransferError, StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import { ProviderId, type SnapshotHandle } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
 import {
   type SnapshotPersistence,
   findSnapshotInfo,
@@ -12,6 +12,12 @@ import {
   removeSnapshotArchive,
 } from "./snapshot-catalog.ts";
 import { snapshotArchivePath, snapshotPaths, stateFailure } from "./snapshot-paths.ts";
+
+/** Destroy has already observed this snapshot's recording provider running. */
+export const PreparedSnapshotOwner = Context.Reference<string | undefined>(
+  "@lando/data-mover/PreparedSnapshotOwner",
+  { defaultValue: () => undefined },
+);
 
 export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot")(function* (
   persistence: SnapshotPersistence,
@@ -44,12 +50,14 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
           ).pipe(mapFailures(failure));
           if (recording.id !== recordingId)
             return yield* Effect.fail(failure("The recording provider is unavailable."));
-          const needsBinding = recordingId === "lando" && native.engine === undefined;
-          const prepare = needsBinding ? recording.ensureReady : undefined;
-          if (needsBinding) {
+          let runtimeReady = (yield* PreparedSnapshotOwner) === recordingId;
+          if (recordingId === "lando" && native.engine === undefined) {
             if (!recording.inspectVolumeSnapshot)
               return yield* Effect.fail(failure("The recording provider cannot verify legacy snapshots."));
-            if (prepare) yield* prepare.pipe(mapFailures(failure));
+            if (!runtimeReady && recording.ensureReady) {
+              yield* recording.ensureReady.pipe(mapFailures(failure));
+              runtimeReady = true;
+            }
             const observed = yield* recording.inspectVolumeSnapshot(native).pipe(mapFailures(failure));
             if (observed.status !== "present")
               return yield* Effect.fail(failure("The original snapshot engine could not be established."));
@@ -60,7 +68,7 @@ export const removeCatalogSnapshot = Effect.fn("DataMover.removeCatalogSnapshot"
               .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
           }
           yield* Effect.scoped(
-            recording.removeVolumeSnapshot(native, prepare ? { startRuntime: false } : undefined),
+            recording.removeVolumeSnapshot(native, runtimeReady ? { startRuntime: false } : undefined),
           ).pipe(mapFailures(failure));
         }
         yield* removeSnapshotArchive(archive);

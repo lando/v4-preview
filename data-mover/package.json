@@ -25,6 +25,7 @@
     "./service": "./src/service.ts",
     "./snapshot-captures": "./src/snapshot-captures.ts",
     "./snapshot-paths": "./src/snapshot-paths.ts",
+    "./snapshot-removal": "./src/snapshot-removal.ts",
     "./staged-stream": "./src/staged-stream.ts",
     "./testing": "./src/testing.ts"
   },

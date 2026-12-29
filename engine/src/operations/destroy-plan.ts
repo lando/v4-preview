@@ -2,20 +2,14 @@ import { basename } from "node:path";
 import type { DestroyAppError, DestroyAppOptions } from "@lando/sdk/app";
 import { AppResolveError, FileSyncStopError } from "@lando/sdk/errors";
 import type { PreDestroyEvent } from "@lando/sdk/events";
-import {
-  type AbsolutePath,
-  AppId,
-  type AppRef,
-  type ResourceOwnership,
-  type SnapshotInfo,
-} from "@lando/sdk/schema";
+import { type AbsolutePath, AppId, type AppRef, type ResourceOwnership } from "@lando/sdk/schema";
 import { type AppliedOrphanGroup, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
-import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
+import { ownedSnapshots, snapshotLeftoverRoots, snapshotRemoval } from "./destroy-snapshots.ts";
 import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
 import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
@@ -43,7 +37,7 @@ export type TeardownPlan = {
   readonly workers: ReadonlyArray<WorkerRootRecord>;
   /** The root's workers that serve a provider this scoped teardown leaves alone. */
   readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
-  readonly snapshots: ReadonlyArray<SnapshotInfo>;
+  readonly snapshots: ReadonlyArray<ReturnType<typeof snapshotRemoval>>;
   /** Roots whose uncataloged snapshot archives a purge deletes too. */
   readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
   readonly followUpOrphans: boolean;
@@ -61,6 +55,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   options: DestroyAppOptions,
   request: {
     readonly desired: Effect.Effect<ResolvedAppTarget | undefined, E, R>;
+    readonly preparedOwners: ReadonlySet<string>;
     readonly snapshotRoots?: ReadonlyArray<AbsolutePath>;
     readonly missingRoot?: boolean;
     /** Only snapshots and leftover workers can be removed, so an unfinished start is another teardown's work. */
@@ -243,7 +238,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
         : recordedWorkers.filter(
             (worker) => worker.providerId !== undefined && worker.providerId !== scopedProvider,
           ),
-    snapshots,
+    snapshots: snapshots.map((info) => snapshotRemoval(info, request.preparedOwners)),
     leftoverRoots,
     followUpOrphans: request.missingRoot === true && applied !== undefined,
     options,

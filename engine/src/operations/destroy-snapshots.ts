@@ -1,4 +1,5 @@
 import { hasSnapshotLeftovers, removeSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
+import { PreparedSnapshotOwner } from "@lando/data-mover/snapshot-removal";
 import {
   type AbsolutePath,
   type AppPlanBase,
@@ -23,13 +24,19 @@ export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function*
   return [...owned.values()];
 });
 
+export const snapshotRemoval = (info: SnapshotInfo, preparedOwners?: ReadonlySet<string>) => ({
+  handle: snapshotHandle(info),
+  preparedOwner: info.native && preparedOwners?.has(info.native.provider) ? info.native.provider : undefined,
+});
+
 export const removeSnapshots = Effect.fn("AppOperation.removeSnapshots")(function* (
-  infos: ReadonlyArray<SnapshotInfo>,
+  targets: ReadonlyArray<ReturnType<typeof snapshotRemoval>>,
 ) {
   const mover = yield* DataMover;
   let removed = 0;
-  for (const info of infos) {
-    const outcome = yield* mover.removeSnapshot(snapshotHandle(info)).pipe(
+  for (const { handle, preparedOwner } of targets) {
+    const outcome = yield* mover.removeSnapshot(handle).pipe(
+      Effect.provideService(PreparedSnapshotOwner, preparedOwner),
       Effect.as("removed" as const),
       // Another destroy or prune removed it after listing; it is gone, but not by this purge.
       Effect.catchTag("SnapshotNotFoundError", () => Effect.succeed("absent" as const)),
@@ -68,5 +75,5 @@ export const scratchOwnedSnapshots = Effect.fn("AppOperation.scratchOwnedSnapsho
 ) {
   const mover = yield* DataMover;
   const snapshots = yield* mover.listSnapshots({ ownerKey: planAppIdentity(plan).ownerKey });
-  return snapshots.filter((info) => info.store.app === plan.id);
+  return snapshots.filter((info) => info.store.app === plan.id).map((info) => snapshotRemoval(info));
 });
