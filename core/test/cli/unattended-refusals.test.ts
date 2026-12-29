@@ -36,7 +36,7 @@ import { processRunnerFor } from "../_support/process-runner.ts";
 import { atApp, storageTestApp, withUnusedDbVolumes } from "../_support/storage-reset-cli.ts";
 import { currentTestPlan } from "../_support/value-contracts.ts";
 import { makeMigrationFixture, managedLandofile } from "./fixtures/recipe-migrations.ts";
-import { checkpointLabel, prepareRecoveryRefusals } from "./fixtures/recovery-refusals.ts";
+import { checkpointId, checkpointLabel, prepareRecoveryRefusals } from "./fixtures/recovery-refusals.ts";
 import { makePoweroffFixture } from "./poweroff-support.ts";
 
 type Runnable = Effect.Effect<unknown, unknown>;
@@ -241,7 +241,7 @@ const commands: Readonly<
 > = {
   "app:checkpoint:prune": {
     argv: ["--keep-latest", "0"],
-    steps: [/^Remove manual checkpoints [\da-f-]+ and their unshared snapshots\?$/u],
+    steps: [/\b1 manual checkpoint\b.*\bunshared snapshots\b/u, checkpointId],
     prepare: () => checkpoint("app:checkpoint:prune"),
   },
   "app:checkpoint:remove": {

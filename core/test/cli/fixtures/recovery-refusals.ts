@@ -5,6 +5,7 @@ import { DataMover, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/
 import { DateTime, Effect } from "effect";
 import { atApp, type storageTestApp } from "../../_support/storage-reset-cli.ts";
 
+export const checkpointId = "ed645274-0ca8-44cb-b49d-453acdefcb71";
 export const checkpointLabel = "confirmation-fixture";
 
 export const prepareRecoveryRefusals = async (source: Effect.Success<typeof storageTestApp>) => {
@@ -28,7 +29,7 @@ export const prepareRecoveryRefusals = async (source: Effect.Success<typeof stor
             .snapshot(reference)
             .pipe(Effect.provideService(RuntimeProvider, provider));
           const fixture = {
-            id: crypto.randomUUID(),
+            id: checkpointId,
             owner,
             dataName,
             recoveryReason: "manual",
