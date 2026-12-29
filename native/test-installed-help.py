@@ -18,6 +18,7 @@ PINS = {
     "app": "c7c4c71e0731d938d201946c3b916e40786b62ca7a0613ba4ccaf5b478ed2095",
 }
 MANIFEST = "657b513325a11f73347c03dc95e9c9452511c32fe72fc196f4378633816a3147"
+ALIAS_MANIFEST = "180c799ec05b476423770e439a91b4171e3cc7ddc300e28fcc07e75bbb49a2e8"
 CONTENT = "a5f31b707154b5ae2f06ab7a3290f550d6e200ddb16f4ce00625fbc48bd1c6bd"
 REFERENCE = "f04501f25ffed43b6c3b63b3ffdfb4cb887f9b7a72d5cf852e4f5634c6689a0a"
 
@@ -27,9 +28,12 @@ def require(value, message):
         raise SystemExit(message)
 
 
-def inputs(scope):
+def inputs(scope, *, row_aliases=False, page_aliases=False):
     ident = dict(name="@example/fx", version="1.0.0")
     command = dict(id="fx:dump", summary="Run fx:dump.")
+    aliases = ["dump", "fx:export"]
+    if row_aliases:
+        command["aliases"] = aliases
     descriptor = dict(**ident, api=4, entry="index.ts", contributes=dict(commands=[command]))
     body = json.dumps(dict(**ident, landoPlugin=descriptor))
     sources = []
@@ -41,6 +45,10 @@ def inputs(scope):
         sources.append(dict(scope=tier, root=root, registry=json.dumps(registry), packages=packages))
     page = dict(api=1, id=command["id"], owner=ident["name"], version=ident["version"],
                 manifest=MANIFEST, summary=command["summary"], aliases=[], flags=[], args=[], defaults=[])
+    if row_aliases:
+        page["manifest"] = ALIAS_MANIFEST
+    if page_aliases:
+        page["aliases"] = aliases
     return json.dumps(sources), json.dumps(page, separators=(",", ":"))
 
 
@@ -62,7 +70,10 @@ def build(tmp):
     source = source.replace("dispatch(args, host, .None)", "dispatch(args, host, .Some(page))")
     source = source.replace("let args = std.os.args()", """let raw = std.os.args()
     let args = raw.slice(1, raw.len())
-    let .Ok(page) = try sample(raw[0]) else { return 2 }""")
+    let result = try sample(raw[0])
+    if raw[0] == "app-alias" && !(result is .Err(.UnsupportedRequest)) { return 3 }
+    if raw[0] == "app-page-alias" && !(result is .Err(.Unavailable)) { return 3 }
+    let .Ok(page) = result else { return 2 }""")
     source += """
 priv fn sample(which: str) -> BoundHelp fails { sdk.DiscoveryError } {
     let pin = sdk.PagePin { id: "fx:dump", observation: "", manifest: "%MANIFEST%",
@@ -79,6 +90,23 @@ priv fn sample(which: str) -> BoundHelp fails { sdk.DiscoveryError } {
         pin.observation = "{digest}"
     }}
 '''
+    # SDK simple page pins from sdk/installed/help/authored.py, with root occupied IDs.
+    raw, wire = inputs("app", row_aliases=True, page_aliases=True)
+    _, mismatch = inputs("app", page_aliases=True)
+    source += f'''    if which == "app-alias" || which == "app-page-alias" {{
+        pin.public_text.push("dump")
+        pin.public_text.push("fx:export")
+        wire = r#"{mismatch}"#
+        pin.content = "8b89715c737a15fed75453340a1ce27dc0ac2457988051190588898e7cd5e697"
+    }}
+    if which == "app-alias" {{
+        raw = r#"{raw}"#
+        wire = r#"{wire}"#
+        pin.observation = "562396540c172dec143997b38265d7f01fc1118a5b63cd8e508b3ccd74fd413e"
+        pin.manifest = "{ALIAS_MANIFEST}"
+        pin.content = "135af1b12daf2630402881f459ea3a21b8ebb16607da5c737117dd6048b748de"
+    }}
+'''
     source += '''    if which == "app-disabled" { disabled.push("@example/fx") }
     if which == "app-stale" { raw = raw.replace("1.0.0", "1.0.1") }
     if which == "app-mutated" { wire.push(" ") }
@@ -87,6 +115,12 @@ priv fn sample(which: str) -> BoundHelp fails { sdk.DiscoveryError } {
     if which == "app-host" { pin.observation = "" }
     let sources = std.json.decode<Vec<sdk.InstalledSource>>(raw) ?? fail .Unavailable
     if which == "app-missing" { sources = sources.slice(1, 3) }
+    if which == "app-alias" {
+        // A bad fixture must never count as a binding refusal.
+        let .Ok(page) = try sdk.decode_page(sources, occupied_commands().split(" "), disabled, pin, wire)
+            else { fail .Conflict }
+        if sdk.page_inputs(page).aliases != ["dump", "fx:export"] { fail .Conflict }
+    }
     return bind_help(sources, disabled, pin, wire)?
 }
 '''
@@ -137,6 +171,10 @@ def check(capture, candidate):
             for argv in [["help", "--all"], ["fx:dump", "--help"]]:
                 require(run(probe, ["app-" + reason, *argv], work, env) == (2, b"", b""), reason)
         print("14 invalid observation controls refused")
+        for key in ["app-alias", "app-page-alias"]:
+            for argv in [["help", "--all"], ["fx:dump", "--help"], ["fx:dump", "--help", "--format=json"]]:
+                require(run(probe, [key, *argv], work, env) == (2, b"", b""), (key, argv))
+        print("6 alias refusals including a valid SDK page and a separately pinned page-only mismatch")
         for cmd in ["fx:dump --help", "help fx:dump", "fx:dump --help --format=json",
                     "help fx:dump --format=json", "synthetic:private --help --format=json"]:
             code, out, err = run(candidate, cmd.split(), work, env)
