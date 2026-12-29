@@ -12,11 +12,12 @@ export interface StageDirectory {
 }
 
 const ownedDirectory = async (path: string) => {
-  const stat = await lstat(path);
+  // Distinct NTFS file IDs can round to the same Number.
+  const stat = await lstat(path, { bigint: true });
   if (
     !stat.isDirectory() ||
     stat.isSymbolicLink() ||
-    (process.platform !== "win32" && stat.uid !== process.getuid?.())
+    (process.platform !== "win32" && Number(stat.uid) !== process.getuid?.())
   )
     throw new PrivateFileAccessError(path);
   return stat;
@@ -25,7 +26,7 @@ const ownedDirectory = async (path: string) => {
 /** Recheck the directory identity before cleanup, which can run long after publication. */
 const stageDirectory = async (path: string): Promise<StageDirectory> => {
   const identity = await ownedDirectory(path);
-  if (process.platform !== "win32" && (identity.mode & 0o777) !== 0o700)
+  if (process.platform !== "win32" && (identity.mode & 0o777n) !== 0o700n)
     throw new PrivateFileAccessError(path);
   return {
     path,
