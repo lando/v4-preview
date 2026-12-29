@@ -133,12 +133,13 @@ to exercise the supplemental config matrix. Repeat `--candidate PATH` to
 compare multiple builds against each reference run in the same fixture.
 These cases are separate from the official acceptance totals.
 
-`config describe KEY` and `meta:config describe KEY` provide public
+`config describe [KEY]` and `meta:config describe [KEY]` provide public
 installation schema metadata without acquiring installation settings.
 The compiled catalog covers the 93 named paths advertised by the pinned
 reference, including groups such as `router` and leaves such as
-`router.httpPort`. A group lists its children. The keyless form, arbitrary
-map entries, projections and `--path` remain unsupported.
+`router.httpPort`. Omit the key for the public `config.yml` schema and its 32
+top-level keys. A group lists its children. Arbitrary map entries,
+projections and `--path` remain unsupported.
 Use redirected text or table output, or append `-j`, `--format=json` or
 `--format=yaml`. Defaults describe the schema. The handler never reads
 the current value of a key. The existing CLI still selects its UI policy.
@@ -159,7 +160,7 @@ After building, run `python3 -B test-config-description.py SOURCE REFERENCE`
 with the pinned checkout and compiled reference. The test-only guide probe
 counts schema descriptions separately from the four refused host scenarios.
 Append `--exhaustive` to walk the reference binary’s child keys and compare
-every named description in text, table, JSON and YAML. To regenerate
+the root and every named description in text, table, JSON and YAML. To regenerate
 `cli/installation_schema.blood`, run `bun - < /absolute/path/to/native/installation-schema.ts`
 from a clean, bootstrapped checkout of `48d4e918701ed311fcef13826167c09619fdc4f2`
 and review stdout against the checked-in catalog. The native build and CLI

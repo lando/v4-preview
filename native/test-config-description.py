@@ -135,12 +135,20 @@ def descriptions(stage, exhaustive):
             count += 1
             return expected[1]
 
-        # Discover names from the reference CLI independently of the Blood
-        # catalog. The keyless form is used only by this oracle.
+        # Walk the compiled reference independently of the Blood catalog.
+        out = compare(["config", "describe", "-j"], env)
+        schema = json.loads(out)["result"]
+        assert schema["key"] == "" and len(schema["keys"]) == 32
+        assert schema["schema"]["properties"]["defaultSecretStore"] == "[redacted]"
+        for command in ("config", "meta:config"):
+            compare([command, "describe"], env)
+            for fmt in ("text", "table", "json", "yaml"):
+                compare([command, "describe", "--format", fmt], env)
+                compare([command, "describe", "--format=" + fmt], env)
+        compare(["meta:config", "describe", "-j"], env)
+        assert count == 20
         keys = [*KEYS, "router"]
         if exhaustive:
-            code, out, err = invoke(stage, "reference", root, cwd, env, ["config", "describe", "-j"])
-            assert code == 0 and not err
             keys = []
 
             def children(data):
@@ -169,8 +177,9 @@ def descriptions(stage, exhaustive):
                             ("userDataRoot: " + CANARY, {HTTPS: "80"})]:
             (conf / "config.yml").write_text(text)
             compare(["config", "describe", "router.httpPort", "--format=json"], env | extra)
-        assert count == 4 * len(keys) + 8
-        print(f"{count} exact public schema comparisons over {len(keys)} keys")
+            assert compare(["config", "describe", "-j"], env | extra) == out
+        assert count == 4 * len(keys) + 8 + 24
+        print(f"{count} exact public schema comparisons over {len(keys)} keys and 24 root requests")
 
         args = ["config", "describe", "telemetry.enabled", "-j"]
         bare = {key: value for key, value in env.items() if not key.startswith("LANDO_")}
@@ -179,7 +188,7 @@ def descriptions(stage, exhaustive):
         print("Description with no LANDO_* variables matched isolated schema oracle")
 
         refusals = [
-            "describe " + CANARY, "describe router.", "describe", "describe unknown.key",
+            "describe " + CANARY, "describe router.", "describe --path=", "describe unknown.key",
             "describe router.httpPort extra", "describe router.httpPort --trust-project",
             "describe router.httpPort --json=key", "describe router.httpPort --jq .",
             "describe router.httpPort --source raw", "describe router.httpPort --format=json",
@@ -189,7 +198,12 @@ def descriptions(stage, exhaustive):
         for suffix in refusals:
             args = ["config", *suffix.split(), "--format=json"]
             refused(invoke(stage, "native", root, cwd, env, args), root, args)
-        print(f"{len(refusals)} unsupported or private requests refused")
+        malformed = [[""], [" "], ["--path", "router"], ["--trust-project"], ["--source", "raw"],
+                     ["--json=key"], ["--format=json"], ["--jq", "."], ["\t" + CANARY]]
+        for tail in malformed:
+            args = ["meta:config", "describe", *tail, "--format=json"]
+            refused(invoke(stage, "native", root, cwd, env, args), root, args)
+        print(f"{len(refusals) + len(malformed)} unsupported or private requests refused")
 
 
 def empty_roots(stage):

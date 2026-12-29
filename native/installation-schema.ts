@@ -20,9 +20,8 @@ async function visit(key: string) {
   for (const child of row.keys ?? []) await visit(child.key);
 }
 await visit("");
-rows.delete(""); // The CLI only accepts named paths.
 const body = [...rows].map(([key, row]) => key + "\t" + row).join("\n");
-if (rows.size !== 93 || Buffer.byteLength(body) > 131072) throw Error("Review schema bounds");
+if (rows.size !== 94 || Buffer.byteLength(body) > 131072) throw Error("Review schema bounds");
 // Share repeated JSON subtrees across paths. JSON never contains literal tabs
 // or newlines. A row alternates text and fragment indexes after the path.
 const counts = new Map<string, number>();
