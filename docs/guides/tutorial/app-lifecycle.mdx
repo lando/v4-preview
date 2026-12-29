@@ -957,6 +957,17 @@ See [Reset service storage](../cli/storage.mdx) to choose what to reset and chec
 
 ## Tear down
 
+Preview what you'll delete and what you'll keep. Add the same flags you plan to use for the real run:
+
+```sh
+lando destroy --dry-run
+lando destroy --keep-data --dry-run --format=json
+```
+
+In JSON, `result.actions` describes what you asked Lando to do. `result.inventory` separates the last recorded plan, including routes and stores, from the containers and volumes Lando can see now. An `idle` or `unknown` runtime doesn't mean the volumes are gone. The preview doesn't start the runtime, run hooks, or ask for confirmation. The real run still checks ownership and whether resources are in use.
+
+Without `--purge`, Lando keeps snapshots and checkpoints. If it can't read one of those catalogs, the preview shows `unknown` for that count and still reports the other one if it can. `unknown` doesn't mean zero. With `--purge`, the preview fails if Lando can't read the records it needs to delete.
+
 Run `lando destroy` from the app directory when you no longer need its containers, networks, or app and service data volumes. **This deletes any databases stored in those volumes without taking a snapshot.** [Export your database](../tooling/db-import-export.mdx) first if you need it later. Existing snapshots survive, but you can't restore them into a replacement volume.
 
 ```sh
@@ -967,7 +978,7 @@ To tear down the app but keep named data, run `lando destroy --keep-data`. You c
 
 **Check your scripts:** `lando destroy -y` deletes data without asking. If a script relies on an earlier Lando 4 build keeping your database, change it to `lando destroy --keep-data -y`.
 
-**`lando destroy --purge` also deletes this folder's catalogued snapshots.** Even with `--provider`, purge can delete snapshots on other providers. Lando removes native snapshot data through the provider that recorded it. Other app folders keep their snapshots even if they share this app's name.
+**`lando destroy --purge` also deletes this folder's snapshots and [checkpoints](../tooling/app-checkpoints.mdx).** Even with `--provider`, purge can delete snapshots on other providers. Lando removes native snapshot data through the provider that recorded it. Other app folders keep their snapshots even if they share this app's name. Shared caches and reusable built images stay unless you add `--purge-caches`, which removes unused shared cache volumes and this app's unused built images.
 
 If a selected volume is still in use, the removal error names the containers holding it when the runtime can report them. Holder lookup is best effort; unavailable details do not make the removal succeed.
 
@@ -1037,6 +1048,15 @@ lando apps:poweroff
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-preview-outside-app" render={false} reason="An empty directory is not a destroy target">
+    <Step name="empty-directory">
+      <Run command="lando destroy --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileNotFoundError" />
+      <Run command="lando destroy --dry-run --purge --format=json" expectExit={1} />
+      <Verify errorTag="LandofileNotFoundError" />
     </Step>
   </Scenario>
 

@@ -42,6 +42,10 @@ Host commands use Lando's embedded Bun Shell, not Bash, zsh, or the container's 
 
 Lando asks for your approval before a step reaches your host, including through a host task, a project script, a hook it fires, or a Lando command that runs your project's code, such as `meta:bun`. It also asks before a command uses another app's data, or copies data to or from a file outside the project. That includes a direct path, such as `db:import` with `file: ../dump.sql`, and a path in the project that leads out through a link. Approving a task to run by hand doesn't approve an event that runs it. [Approve what a project can do on your computer](../config/project-approval.mdx) lists what else asks, and how to approve in a script or revoke an approval.
 
+To [preview what `lando destroy` would remove](../tutorial/app-lifecycle.mdx#tear-down) in a [tooling task's hook](../events/task-events.mdx), use `lando: app:destroy` with `flags: {dry-run: true}`. The preview skips the stop and destroy hooks, so it doesn't add their host commands to the task's approval request. If you set `flags.root` to name an app folder, you still need to approve the step itself.
+
+If the step can destroy the app, Lando needs approval for those host commands before the task starts. That includes a `dry-run` value Lando can't resolve until the step runs.
+
 A step that works with [this app's checkpoints](../tooling/app-checkpoints.mdx) needs no host approval. Restoring or removing a checkpoint still requires `flags: {yes: true}` on the step. Pruning needs it only when there are checkpoints to remove.
 
 You can use `lando: app:worktree:list` without host approval. An event step can't create, adopt, or destroy a [Git worktree app](../tooling/git-worktrees.mdx), even after `lando app:trust`. The step's approval can't guarantee which checkout a name or path will select. Run `lando worktree:create` or `lando worktree:destroy` yourself from the app directory instead.
@@ -226,6 +230,27 @@ recursion checks.
     </Step>
     <Step name="cleanup-destroy-order">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-preview-approval" render={false} reason="A task can preview destruction without approval for host hooks it won't run">
+    <Step name="approve-only-the-task">
+      <UseFixture name="events-stopped-service" />
+      <Run command={`lando app:config:set tooling.review-cleanup '{service: ":host", cmd: "echo reviewed >> markers.txt"}' --type yaml`} />
+      <Run command="lando app:trust --format=json" />
+    </Step>
+    <Step name="preview-with-unapproved-hooks">
+      <Run command={`lando app:config:set events '{pre-review-cleanup: [{lando: app:destroy, flags: {dry-run: true}}], pre-stop: [{service: ":host", cmd: "echo stop >> markers.txt"}], pre-destroy: [{service: ":host", cmd: "echo destroy >> markers.txt"}]}' --type yaml`} />
+      <Run command="lando review-cleanup --format=json" />
+      <Verify file="events-stopped-service/markers.txt" expect={{ regex: "^reviewed\\n$" }} />
+    </Step>
+    <Step name="check-the-target-folder">
+      <Run command="lando app:config:set events.pre-review-cleanup '[{lando: app:destroy, flags: {dry-run: true, root: .}}]' --type yaml" />
+      <Verify command={`lando review-cleanup --jq '[.error._tag, (.error.items | map(.path[1]))]'`} expectExit={1} expect={{ stdout: "[\"HostApprovalRequiredError\",[\"pre-review-cleanup\"]]\n" }} />
+    </Step>
+    <Step name="resolve-the-flag-at-run-time">
+      <Run command={`lando app:config:set events.pre-review-cleanup '[{lando: app:destroy, for: {matrix: {preview: [true]}}, flags: {dry-run: "{{ item.preview }}"}}]' --type yaml`} />
+      <Verify command={`lando review-cleanup --jq '[.error._tag, (.error.items | map(.path[1]) | sort)]'`} expectExit={1} expect={{ stdout: "[\"HostApprovalRequiredError\",[\"pre-destroy\",\"pre-stop\"]]\n" }} />
     </Step>
   </Scenario>
 

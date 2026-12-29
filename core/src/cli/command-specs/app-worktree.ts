@@ -2,20 +2,24 @@ import {
   createAppWorktree,
   destroyAppWorktree,
   listAppWorktrees,
+  previewAppWorktreeDestroy,
 } from "@lando/engine/operations/app-worktree";
 import {
   AppWorktreeDestroyResult,
   AppWorktreeInfo,
   AppWorktreeListResult,
   type CreateWorktreeOptions,
+  DestroyPreview,
 } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { renderWorktreeCreated, renderWorktreeDestroyed, renderWorktreeList } from "../commands/app-worktree";
+import { destroyQuestion, renderDestroyPreview } from "../commands/destroy-preview";
 import { maskedResultText } from "../diagnostic-report";
+import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
-import { confirmSelectedAppMutation, requireAppCommandArg } from "./app-recovery-input";
+import { requireAppCommandArg } from "./app-recovery-input";
 
 const createId = "app:worktree:create";
 const worktreeCreateOptionsFromInput = Effect.fnUntraced(function* (input: unknown) {
@@ -60,22 +64,27 @@ export const worktreeListSpec = {
 const destroyId = "app:worktree:destroy";
 export const worktreeDestroySpec = {
   ...builtInMeta(destroyId),
-  resultSchema: AppWorktreeDestroyResult,
+  resultSchema: Schema.Union([DestroyPreview, AppWorktreeDestroyResult]),
   run: Effect.fn("WorktreeDestroyCommand.run")(function* (input: unknown) {
     const name = yield* requireAppCommandArg(input, destroyId, "name");
     const flags = specFlagsOf(input);
+    const options = {
+      name,
+      removeGitWorktree: booleanFlag(flags, "remove-git-worktree"),
+      force: booleanFlag(flags, "force"),
+      volumes: booleanFlag(flags, "volumes"),
+      purge: booleanFlag(flags, "purge"),
+    };
+    if (booleanFlag(flags, "dry-run")) return yield* Effect.scoped(previewAppWorktreeDestroy(options));
     return yield* Effect.scoped(
       destroyAppWorktree(
-        {
-          name,
-          removeGitWorktree: booleanFlag(flags, "remove-git-worktree"),
-          force: booleanFlag(flags, "force"),
-          volumes: booleanFlag(flags, "volumes"),
-          purge: booleanFlag(flags, "purge"),
-        },
-        booleanFlag(flags, "yes") ? undefined : confirmSelectedAppMutation(input, destroyId),
+        options,
+        booleanFlag(flags, "yes")
+          ? undefined
+          : (plan) => confirmCommand(input, { commandId: destroyId, ...destroyQuestion(plan) }),
       ),
     );
   }),
-  render: (_result, _input, ctx) => maskedResultText(renderWorktreeDestroyed, ctx),
-} satisfies LandoCommandSpec<AppWorktreeDestroyResult>;
+  render: (result, _input, ctx) =>
+    "dryRun" in result ? renderDestroyPreview(result) : maskedResultText(renderWorktreeDestroyed, ctx),
+} satisfies LandoCommandSpec<DestroyPreview | AppWorktreeDestroyResult>;

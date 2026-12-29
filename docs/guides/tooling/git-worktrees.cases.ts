@@ -1,7 +1,8 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { DestroyPreview } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import {
   create,
@@ -122,10 +123,18 @@ export const cases: readonly GuideCase[] = [
     tags: ["worktree", "git"],
     layer: "scenario",
     timeout: 120_000,
-    run: (context) =>
+    run: (rawContext) =>
       Effect.gen(function* () {
+        // Pin LANDO_PROVIDER so a live-guide runner's env does not override this test-provider scenario.
+        const context: typeof rawContext = {
+          ...rawContext,
+          runCli: (argv, options) =>
+            rawContext.runCli(argv, { ...options, env: { ...options?.env, LANDO_PROVIDER: "test" } }),
+        };
         const shop = yield* repository(context, "shop");
         const feature = join(context.testDir, "shop-feature");
+        // The scenario registry lists "test"; both routed apps and their shared router must use it.
+        yield* succeed(context, shop, ["config", "set", "defaultProvider", "test"]);
         yield* create(context, shop, ["feature", "--start"]);
         const running = (yield* list(context, shop)).get("shop-feature");
         if (running === undefined)
@@ -137,8 +146,61 @@ export const cases: readonly GuideCase[] = [
           expect(linkedPaths(context, shop)).toContain("shop-feature");
         });
 
+        const decodePreview = Schema.decodeUnknownSync(DestroyPreview, { onExcessProperty: "error" });
+        const defaults = yield* succeed(context, shop, ["worktree:destroy", "feature", "--dry-run"]);
+        expect(decodePreview(defaults.result())).toMatchObject({
+          dryRun: true,
+          target: { kind: "worktree", branch: "feature", checkout: "keep", branches: "keep" },
+          actions: { dataVolumes: "keep", snapshots: "keep", checkpoints: "keep", cacheVolumes: "keep" },
+          inventory: {
+            providers: [
+              {
+                recorded: [
+                  {
+                    app: "shop-feature",
+                    routes: expect.arrayContaining([expect.stringContaining("shop--feature.lndo.site")]),
+                  },
+                ],
+                runtime: { state: "observed", containers: ["database", "web"] },
+              },
+            ],
+          },
+        });
+        expect(defaults.events.some((event) => event._tag.startsWith("cli-"))).toBe(false);
+        const clean = yield* succeed(context, shop, [...remove, "--dry-run"]);
+        expect(decodePreview(clean.result())).toMatchObject({
+          target: { checkout: "remove", branches: "keep" },
+          actions: { dataVolumes: "remove", checkpoints: "keep" },
+          deferredChecks: expect.arrayContaining(["git-recheck", "lifecycle-hooks"]),
+        });
+        yield* untouched();
+
         // Uncommitted work.
         yield* write(join(feature, "notes.txt"), "not committed\n");
+        expect(yield* refuse(context, shop, [...remove, "--dry-run"])).toMatchObject({
+          _tag: "AppWorktreeError",
+          reason: "dirty",
+        });
+        const forced = yield* succeed(context, shop, [
+          "app:worktree:destroy",
+          feature,
+          "--remove-git-worktree",
+          "--force",
+          "--purge",
+          "--dry-run",
+          "--yes",
+        ]);
+        expect(decodePreview(forced.result())).toMatchObject({
+          target: { checkout: "force-remove", branches: "keep" },
+          actions: {
+            dataVolumes: "remove",
+            snapshots: "remove",
+            checkpoints: "remove",
+            cacheVolumes: "keep",
+            builtImages: "keep",
+          },
+        });
+        yield* untouched();
         expect(yield* refuse(context, shop, [...remove, "--yes"])).toMatchObject({
           _tag: "AppWorktreeError",
           reason: "dirty",
@@ -149,6 +211,10 @@ export const cases: readonly GuideCase[] = [
         // Committed work the main checkout doesn't have. The list row moves to the new commit and nothing else.
         git(context, feature, "add", "notes.txt");
         git(context, feature, "commit", "--quiet", "--message", "Keep notes");
+        expect(yield* refuse(context, shop, [...remove, "--dry-run"])).toMatchObject({
+          _tag: "AppWorktreeError",
+          reason: "unmerged",
+        });
         expect(yield* refuse(context, shop, [...remove, "--yes"])).toMatchObject({
           _tag: "AppWorktreeError",
           reason: "unmerged",
@@ -159,6 +225,15 @@ export const cases: readonly GuideCase[] = [
         });
 
         // Neither the main checkout nor the checkout the command runs in, with or without --force.
+        expect(
+          yield* refuse(context, feature, [
+            "worktree:destroy",
+            shop,
+            "--remove-git-worktree",
+            "--force",
+            "--dry-run",
+          ]),
+        ).toMatchObject({ _tag: "AppWorktreeError", reason: "main-checkout" });
         expect(
           yield* refuse(context, feature, [
             "worktree:destroy",

@@ -36,11 +36,13 @@ export const DestroyWorktreeOptions = Schema.Struct({
     description: "Remove the linked Git worktree as well as its Lando app.",
   }),
   force: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Allow removal of a dirty or unmerged linked worktree. Does not bypass confirmation.",
+    description:
+      "With removeGitWorktree, allow removal of a dirty or unmerged linked checkout. The library never prompts; the CLI still requires confirmation.",
   }),
   volumes: Schema.optionalKey(Schema.Boolean).annotate({ description: "Also delete app-owned volumes." }),
   purge: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "Also delete persisted app data and snapshots.",
+    description:
+      "Delete this worktree's data volumes, snapshots and checkpoints, but not shared caches or built images.",
   }),
 }).annotate({
   identifier: "DestroyWorktreeOptions",

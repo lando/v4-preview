@@ -17,6 +17,7 @@ import {
   AppCheckpointRemovalResult,
   AppCheckpointRestoreResult,
 } from "./app-checkpoints.ts";
+import { DestroyPreview } from "./app-destroy-preview.ts";
 import { AppPlan } from "./app-plan.ts";
 import {
   CheckAppResult,
@@ -230,6 +231,7 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RestartAppResult,
   RebuildAppResult,
   DestroyAppResult,
+  DestroyPreview,
   StorageListResult,
   StoragePruneResult,
   StorageResetScope,

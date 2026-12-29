@@ -270,6 +270,14 @@ Each checkout owns its checkpoints and snapshots. `checkpoint:list` in the workt
 
 ## Remove the worktree
 
+Run this from the main checkout to check the worktree and preview the removal without changing anything:
+
+```sh
+lando worktree:destroy feature --remove-git-worktree --volumes --dry-run
+```
+
+Add `--format=json` to read the checkout and branch decisions in `result.target`, the app cleanup in `result.actions`, and the recorded and observed resources in `result.inventory`. A successful preview doesn't guarantee removal. It checks Git now but doesn't load teardown hooks. The real command checks Git again and can refuse if hooks could write files.
+
 **This deletes the worktree's folder and its database.** Run it from the main checkout:
 
 ```sh

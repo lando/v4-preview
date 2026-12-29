@@ -1,10 +1,16 @@
 import type { BuiltInEventCommands, EventCommandRefusal } from "@lando/engine/commands/event-command-policy";
 import { BUILT_IN_COMMAND_META, type BuiltInCommandMeta } from "./built-in-command-meta";
 import { confirmationFacts } from "./destructive-policy";
+import { isLifecyclePreview } from "./lifecycle-preview";
 import { embeddingExemptErrorForMeta } from "./spec/command-spec";
 
+export const eventPreviewsOf =
+  (builtIns: readonly { readonly id: string }[]) =>
+  (command: string, flags: Readonly<Record<string, unknown>>) =>
+    isLifecyclePreview(command, flags) && builtIns.some(({ id }) => id === command);
+
 /** Which of these built-ins an event step cannot run, and which it has to approve. */
-export const eventCommandsOf = (metas: Iterable<BuiltInCommandMeta>): BuiltInEventCommands => {
+export const eventCommandsOf = (metas: readonly BuiltInCommandMeta[]): BuiltInEventCommands => {
   const refused = new Map<string, EventCommandRefusal>();
   const asks = new Set<string>();
   for (const meta of metas) {
@@ -21,7 +27,7 @@ export const eventCommandsOf = (metas: Iterable<BuiltInCommandMeta>): BuiltInEve
     }
     if (destructive !== undefined && confirmationFacts(destructive).asks === "always") asks.add(id);
   }
-  return { refused, asks };
+  return { refused, asks, isPreview: eventPreviewsOf(metas) };
 };
 
 export const BUILT_IN_EVENT_COMMANDS: BuiltInEventCommands = eventCommandsOf(BUILT_IN_COMMAND_META);

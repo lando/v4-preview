@@ -1,10 +1,11 @@
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import type { LandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
+import { type DataTransferError, SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppCheckpointInfo,
+  type AppIdentity,
   SNAPSHOT_INFO_VERSION,
   type SnapshotFilter,
   type SnapshotHandle,
@@ -12,7 +13,12 @@ import {
   appIdentityKey,
   snapshotHandle,
 } from "@lando/sdk/schema";
-import type { RuntimeProviderRegistry, StateStoreShape } from "@lando/sdk/services";
+import {
+  PathsService,
+  type RuntimeProviderRegistry,
+  StateStore,
+  type StateStoreShape,
+} from "@lando/sdk/services";
 import { Context, DateTime, Effect, Schema } from "effect";
 import { liveCheckpointRefs } from "./checkpoint-store.ts";
 import { withRetentionRead } from "./snapshot-lock.ts";
@@ -139,9 +145,10 @@ const retention = Context.Reference<boolean>("@lando/data-mover/SnapshotRetentio
 /** Select retention slots from settled publications without changing ordinary catalog reads. */
 export const forSnapshotRetention = Effect.provideService(retention, true);
 
-export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(function* (
+const scanSnapshotSidecars = Effect.fnUntraced(function* <A>(
   persistence: SnapshotPersistence,
   filter: SnapshotFilter,
+  project: (info: SnapshotInfo) => Effect.Effect<A, DataTransferError>,
 ) {
   if (filter.ownerKey !== undefined) yield* requireOwnerKey(filter.ownerKey);
   const root = yield* containedSnapshotPath(persistence.paths, []);
@@ -154,8 +161,7 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
           )
           .map((entry) => entry.name)
       : [filter.ownerKey];
-  const infos: SnapshotInfo[] = [];
-  const manifests = new Map<string, AppCheckpointInfo | null>();
+  const matches: A[] = [];
   const readOwner = Effect.fnUntraced(function* (ownerKey: string) {
     const ownerDir = yield* containedSnapshotPath(persistence.paths, [ownerKey]);
     for (const store of yield* readSnapshotDirectory(ownerDir)) {
@@ -177,8 +183,7 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
         ) {
           return yield* Effect.fail(stateFailure("read-sidecar", bucket.path));
         }
-        if (snapshotMatches(info, filter))
-          infos.push(yield* committedSnapshotInfo(persistence, info, manifests));
+        if (snapshotMatches(info, filter)) matches.push(yield* project(info));
       }
     }
   });
@@ -187,6 +192,30 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
     const read = readOwner(ownerKey);
     yield* pruning ? read.pipe(withRetentionRead(persistence.stateStore, ownerKey)) : read;
   }
+  return matches;
+});
+
+/** A count needs validated sidecars, not proof of which checkpoints still protect them. */
+export const countSnapshotSidecars = Effect.fn("DataMover.countSnapshotSidecars")(function* (
+  owners: readonly AppIdentity[],
+) {
+  const access = { paths: yield* PathsService, stateStore: yield* StateStore };
+  let count = 0;
+  for (const { ownerKey } of owners) {
+    const ids = yield* scanSnapshotSidecars(access, { ownerKey }, (info) => Effect.succeed(info.id));
+    count += new Set(ids).size;
+  }
+  return count;
+});
+
+export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(function* (
+  persistence: SnapshotPersistence,
+  filter: SnapshotFilter,
+) {
+  const manifests = new Map<string, AppCheckpointInfo | null>();
+  const infos = yield* scanSnapshotSidecars(persistence, filter, (info) =>
+    committedSnapshotInfo(persistence, info, manifests),
+  );
   // Directory order varies by filesystem; listings are oldest first, then by id.
   return infos.toSorted(
     (left, right) =>

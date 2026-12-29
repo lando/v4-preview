@@ -14,7 +14,6 @@ import {
   type EngineIdentity,
   ProviderId,
   type ResourceOwnership,
-  appIdentityKey,
 } from "@lando/sdk/schema";
 import type {
   AppliedOrphanGroup,
@@ -28,7 +27,7 @@ import type {
 } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../operations/data-root-scope.ts";
-import { matchesAppPlanIdentity } from "./app-plan-identity.ts";
+import { appResourceMatcher, matchesAppPlanIdentity, ownershipMismatch } from "./app-plan-identity.ts";
 import { rootRecordEvidence, unclassifiedRecordEvidence } from "./engine-records.ts";
 import { refuseContradictoryOrphans } from "./orphan-ownership-refusal.ts";
 import { unrecordedWorkloadRefusal } from "./unrecorded-workloads.ts";
@@ -157,14 +156,6 @@ const runtimeEvidence = (
     }),
   );
 };
-
-const misattributedOwnershipRefusal = (providerId: string, root: AbsolutePath) =>
-  new AppResolveError({
-    message: `The ${providerId} ownership record for ${root} was written for a different app root or provider.`,
-    reason: "mismatch",
-    detail: "provider-resources",
-    remediation: `Remove resource-ownership/${appIdentityKey("owner", root)}.json from the ${providerId} provider's state directory in Lando's data root, then run the same command again.`,
-  });
 
 /**
  * Groups every runtime resource recorded against `root` by the provider that holds it and the app
@@ -379,17 +370,7 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
       Effect.void;
     return yield* Effect.fail(protectedSlotError(providerId, entry, id));
   });
-  const belongsToApp = (providerId: string, appId: string) => {
-    const plan = plans.find(
-      (candidate) =>
-        candidate.provider === providerId &&
-        candidate.id === appId &&
-        candidate.identity?.appRoot === lookupRoot,
-    );
-    return plan === undefined
-      ? app.kind !== "scratch" || app.id === appId
-      : matchesAppPlanIdentity(plan, app);
-  };
+  const belongsToApp = appResourceMatcher(plans, lookupRoot, app);
   const readOwnership = Effect.gen(function* () {
     const rawInventories = yield* Effect.forEach(
       providers,
@@ -397,16 +378,8 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
     );
     for (const [index, hints] of rawInventories.entries()) {
       if (hints === undefined) continue;
-      const provider = providers[index];
-      if (
-        provider === undefined ||
-        hints.appRoot !== lookupRoot ||
-        hints.ownerKey !== appIdentityKey("owner", lookupRoot) ||
-        hints.providerId !== provider.id
-      )
-        return yield* Effect.fail(
-          misattributedOwnershipRefusal(provider?.id ?? hints.providerId, lookupRoot),
-        );
+      const mismatch = ownershipMismatch(hints, providers[index]?.id, lookupRoot);
+      if (mismatch !== undefined) return yield* Effect.fail(mismatch);
     }
     const inventories = rawInventories.map((hints): ResourceOwnership | undefined => {
       if (hints === undefined) return undefined;

@@ -25,6 +25,7 @@
     "./orphaned-snapshots": "./src/orphaned-snapshots.ts",
     "./service": "./src/service.ts",
     "./snapshot-captures": "./src/snapshot-captures.ts",
+    "./snapshot-catalog": "./src/snapshot-catalog.ts",
     "./snapshot-paths": "./src/snapshot-paths.ts",
     "./snapshot-removal": "./src/snapshot-removal.ts",
     "./snapshot-seed": "./src/snapshot-seed.ts",

@@ -247,13 +247,21 @@ export const hasCheckpointsToPurge = Effect.fn("DataMover.hasCheckpointsToPurge"
   return (yield* readSnapshotDirectory(directory)).some(({ name }) => name.endsWith(".json"));
 });
 
-/** Retire manifests before the enclosing owner purge removes their snapshots. */
-export const purgeCheckpointManifests = Effect.fn("DataMover.purgeCheckpointManifests")(function* (
+export const readCheckpointsToPurge = Effect.fn("DataMover.readCheckpointsToPurge")(function* (
   owner: AppIdentity,
 ) {
   const access = yield* persistence;
   const manifests = yield* entries(access, owner, "manifest");
   const retirements = yield* entries(access, owner, "retirement");
+  return { manifests, retirements };
+});
+
+/** Retire manifests before the enclosing owner purge removes their snapshots. */
+export const purgeCheckpointManifests = Effect.fn("DataMover.purgeCheckpointManifests")(function* (
+  owner: AppIdentity,
+) {
+  const access = yield* persistence;
+  const { manifests, retirements } = yield* readCheckpointsToPurge(owner);
   for (const record of manifests) {
     const { bucket } = yield* checkpointEntry(access, record);
     yield* advanceCheckpointEntry(bucket, "remove", record);

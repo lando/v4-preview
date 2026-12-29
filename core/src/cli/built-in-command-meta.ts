@@ -524,6 +524,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     helpGroup: "common",
     flags: {
+      "dry-run": Flags.boolean({
+        description: "Show what would be deleted and kept without tearing down the app.",
+      }),
       provider: Flags.string({
         description: "Destroy only this provider's applied app and owned resources.",
       }),
@@ -539,11 +542,11 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       purge: Flags.boolean({
-        description: "Also delete this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots and checkpoints across providers.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
-        description: "Remove cache storage volumes and built images.",
+        description: "Remove unused shared cache volumes and this app's unused built images.",
         default: false,
       }),
       yes: yesFlag("Skip the confirmation prompt."),

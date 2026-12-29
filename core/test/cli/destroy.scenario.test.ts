@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { ok } from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 
 import { lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -823,6 +824,7 @@ describe("lando destroy", () => {
       const result = await Effect.runPromise(
         runDestroyCommand({ flags: { root, yes: true } }).pipe(Effect.provide(harness.layer)),
       );
+      ok(!("dryRun" in result));
       expect(result.servicesDestroyed).toEqual(["database", "web", "orphan"]);
       expectRecordedBracket(harness, "applied", {
         outcome: "destroyed",
@@ -1158,6 +1160,7 @@ describe("lando destroy", () => {
       const result = await Effect.runPromise(
         runDestroyCommand({ flags: { purge: true, yes: true } }).pipe(Effect.provide(harness.layer)),
       );
+      ok(!("dryRun" in result));
       expect(result.snapshotsRemoved).toBe(1);
       expect(harness.destroyCalls[0]?.options.volumes).toBe(true);
       expect(harness.removedSnapshots).toEqual([owned.info.id]);
@@ -1265,6 +1268,7 @@ describe("lando destroy", () => {
           ),
         );
         expect(result).toMatchObject({ outcome: "destroyed", servicesDestroyed: [], snapshotsRemoved: 1 });
+        ok(!("dryRun" in result));
         expectRecordedBracket(harness, "snapshots", { outcome: "destroyed", children: ["snapshots"] });
         expect(harness.destroyCalls).toEqual([]);
         expect(await Bun.file(owned.sidecar).exists()).toBe(false);
