@@ -211,3 +211,13 @@ test "diagnostics omit opaque assignments and control characters" {
     assert yaml_scalar("-a") == "-a"
     assert diagnostic_token("meta:version") == "meta:version"
 }
+
+// Reject only an unambiguous, single long option before any log acquisition.
+fn unknown_log_flag(flag: str) -> bool {
+    if !flag.starts_with("--") || flag.len() < 3 || flag.len() > 64 || flag.byte(2) == 45 { return false }
+    for c in flag[2..].chars() {
+        if c != 45 && (c < 97 || c > 122) { return false }
+    }
+    let known = log_flags().split(" ")
+    !known.contains(flag) && !known.contains(flag.replace("--no-", "--"))
+}

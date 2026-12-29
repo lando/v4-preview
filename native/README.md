@@ -279,3 +279,31 @@ bootstrapped checkout containing both trees. Compare stdout with
 `native/catalog.json` before replacing it. The generator reads default command
 metadata and structured page rows. Blood handles lookup, layout, styling and
 serialization at runtime. Re-run the differential suite on every refresh.
+
+### Static scripting and completion guide checks
+
+Run `python3 -B test-static-guides.py --baseline /absolute/path/to/lando`
+on Linux with the same version stamp for both executables. Optionally pass
+`--candidate PATH` to select another native build. The runner pins the
+two MDX files and reads seven named scenarios, including hidden steps and
+repeat invocations. It compares exit status, stdout and stderr from the
+same temporary installation directory. It never executes emitted snippets.
+
+JSON help for the stock `exec`, `logs`, `bun` and `version` names describes
+the reference CLI. This does not enable process execution. Root JSON help
+still refuses because it requires plugin and project observations. The
+NDJSON log diagnostic covers one unknown long flag before log collection.
+No log streaming or jq evaluation runs.
+
+`shellenv --shell=NAME --format=json` requires Linux, the same restricted
+host profile as static lint, an explicit absent data root, and a readable
+`/proc/self/exe`. Paths must be normalized absolute paths containing only
+ASCII letters, digits, dots, slashes, underscores and hyphens. Existing
+installations, broader environments, implicit shells and plain text output
+refuse. No install record is read, created or adopted.
+
+To refresh the inert descriptors and snippets from a bootstrapped reference
+checkout, run `bun - < /path/to/native/static-output.ts` from that checkout's
+root and review stdout against `native/cli/static_output.blood`. The generator
+uses the reference schema and shell renderers with disposable paths. The
+native build consumes only checked-in Blood source.

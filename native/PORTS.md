@@ -2,7 +2,7 @@
 
 Reference tree [48d4e918701ed311fcef13826167c09619fdc4f2](https://github.com/lando/v4-preview/tree/48d4e918701ed311fcef13826167c09619fdc4f2). Paths below start at the repository root.
 
-The integrated CLI covers selected global flags, static text help, machine-readable version help, version, completion, static metadata, bounded config views, validation and lint. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
+The integrated CLI covers selected global flags, static text help, selected machine-readable built-in help, version, completion, static metadata, bounded config views, validation and lint. **0 of 119 static command contracts fully verified.** All groups below remain open, including the full version contract with app aliases and machine output. A route, a help entry or a passing prototype case alone earns no command credit. User plugins, scripts, tooling, tasks and app aliases form an open-ended additional surface.
 
 ## Canonical validation and authored selectors
 
@@ -233,3 +233,26 @@ bytes and the native slice omits most product functionality.
 |---|---:|---:|---:|---:|---:|
 | Reference | 275,954,192 | 275,954,192 | 150,425,139 | 15.47 / 23.63 | 23.95 / 42.37 |
 | Native foundation | 452,936 | 483,886 | 202,729 | 1.62 / 2.61 | 1.70 / 2.75 |
+
+### Separate static guide sample
+
+The pinned scripting and shell-completion sample includes 31 invocations
+across seven scenarios. The Linux x64 parent `b85fb3b36` matched 16 and
+completed three scenarios. The standard and size-optimized builds each
+matched 30 and completed six. These counts exclude six additional shell
+alias comparisons and 18 refusal controls. They add no cases to the 424
+functional checks or the 668 marker probes.
+
+| Scenario | Parent exact | Candidate exact |
+| --- | ---: | ---: |
+| list-version-json-keys | 2/2 | 2/2 |
+| reject-unadvertised-formats | 3/3 | 3/3 |
+| streaming-commands-offer-ndjson | 2/4 | 4/4 |
+| read-flag-placement-from-help | 0/5 | 4/5 |
+| help-refuses-table-and-ndjson | 0/3 | 3/3 |
+| print-the-script | 9/9 | 9/9 |
+| shellenv-registers-completion | 0/5 | 5/5 |
+
+The incomplete scenario includes `help -hh --format=json`. Static descriptors
+cannot substantiate the reference's discovered plugin and tooling status.
+The [runner](test-static-guides.py) requires an explicit refusal for this call.

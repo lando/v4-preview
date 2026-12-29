@@ -3,15 +3,18 @@ namespace lando
 // Help describes a command, so even --json=fields returns the help document.
 // Only the reviewed spellings enter resolution, never arbitrary argv.
 fn machine_help(token: str, inv: Invocation) -> support.Response {
-    let id = "meta:version"
-    if token != "version" && token != id { return unsupported(inv) }
+    let id = canonical(token)
+    let .Ok(meta) = try std.json.decode<Map<str, std.json.Value>>(machine_descriptor(id)) else { return unsupported(inv) }
+    let .Ok(formats) = try meta.get("advertisedFormats") else { return unsupported(inv) }
+    let .Ok(input) = try meta.get("input") else { return unsupported(inv) }
+    let .Ok(placement) = try meta.get("landoFlags") else { return unsupported(inv) }
+    if inv.format == "yaml" && id != "meta:version" { return unsupported(inv) }
     if inv.format != "json" && inv.format != "yaml" { return unsupported_format("cli:help", inv) }
 
     let .Ok(page) = try std.json.decode<Map<str, std.json.Value>>(page_data(id)) else { return unsupported(inv) }
     let .Ok(summary) = try page.get("summary") else { return unsupported(inv) }
     let extras: Vec<str> = [id.clone()]
-    let formats: Vec<str> = ["text", "json", "yaml"]
-    let empty: Vec<str> = []
+    let names = id.split(":")
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_str("version", version())
@@ -20,27 +23,20 @@ fn machine_help(token: str, inv: Invocation) -> support.Response {
     out.key("target")
     out.begin_object()
     out.field_str("canonicalId", id)
-    out.field_str("typeable", "version")
+    out.field_str("typeable", names[1])
     out.field("extras", extras)
     out.field("summary", summary)
     out.field("advertisedFormats", formats)
     out.field_bool("destructive", false)
     out.field_str("source", "built-in")
-    out.key("input")
-    out.begin_object()
-    out.field("flags", empty)
-    out.field("args", empty)
-    out.end_object()
-    out.key("landoFlags")
-    out.begin_object()
-    out.field_str("afterName", "until-separator")
-    out.field("commandOwned", empty)
-    out.end_object()
+    out.field("input", input)
+    if (try meta.get("examples")).ok() is .Some(examples) { out.field("examples", examples) }
+    out.field("landoFlags", placement)
     out.key("resolution")
     out.begin_object()
     out.field_str("typed", token)
     out.field_str("kind", if token == id { "canonical" } else { "alias" })
-    out.field_bool("fixed", false)
+    out.field_bool("fixed", token != id && fixed_aliases().split(" ").contains(token))
     out.end_object()
     out.end_object()
     out.end_object()

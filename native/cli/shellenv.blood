@@ -1,0 +1,38 @@
+namespace lando
+
+// This subset needs neither quoting substitutions nor PATH-list escaping.
+// In particular, neither replacement can introduce another template marker.
+priv fn literal_path(path: str) -> bool {
+    if !path.starts_with("/") || path.len() < 2 || path != std.path.normalize(path) { return false }
+    for c in path.chars() {
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 { continue }
+        if c != 45 && c != 46 && c != 47 && c != 95 { return false }
+    }
+    true
+}
+
+// Emit JSON data only. With no data root there can be no install record.
+// Resolve the running binary, never argv[0] or a PATH lookup.
+fn shellenv(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Linux) || inv.help || inv.format != "json" || inv.json_list ||
+        !inv.fields.is_empty() || inv.rest.len() != 1 || !inv.rest[0].starts_with("--shell=") {
+        return unsupported(inv)
+    }
+    let name = inv.rest[0][8..].clone()
+    let body = shell_template(match name {
+        "sh" | "bash" | "zsh" | "ksh" => "posix",
+        "pwsh" => "powershell",
+        "tcsh" => "csh",
+        _ => name.clone(),
+    })
+    if body.is_empty() { return unsupported(inv) }
+    // Same bounded environment and absent data root required for static lint.
+    if lint_paths() is .None { return unsupported(inv) }
+    let .Ok(.Some(data)) = try std.sys.Env.var_strict("LANDO_USER_DATA_ROOT") else { return unsupported(inv) }
+    if !literal_path(data) { return unsupported(inv) }
+    let .Ok(exe) = try std.sys.Fs.read_link("/proc/self/exe") else { return unsupported(inv) }
+    let .Ok(bin) = try std.path.parent(exe) else { return unsupported(inv) }
+    if !literal_path(exe) || !literal_path(bin) { return unsupported(inv) }
+    let text = body.replace("%DATA%", data).replace("%BIN%", bin)
+    support.line(ui.json_envelope(ui.Envelope { command: "meta:shellenv", outcome: .Success(.Str(text)) }))
+}
