@@ -1,15 +1,23 @@
 import { expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
-import { snapshotArchivePath } from "@lando/data-mover/snapshot-paths";
+import { copyFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { snapshotArchivePath, snapshotPaths } from "@lando/data-mover/snapshot-paths";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { ProviderId } from "@lando/sdk/schema";
+import { ProviderId, SNAPSHOT_INFO_VERSION, SnapshotInfo } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { seedBinding } from "../../src/operations/worktree-request.ts";
 import { withApp } from "./checkpoint-fixture.ts";
+import { checkpointProvider, storeA, storeB } from "./checkpoint-plan-fixture.ts";
 import { seedUntilBuild, worktree } from "./checkpoint-seed-fixture.ts";
 
 const engine = { fingerprint: "recording", endpoint: "unix:///recording.sock" };
+const unavailable = new ProviderUnavailableError({
+  providerId: checkpointProvider,
+  operation: "ensureReady",
+  message: "The managed runtime failed to start.",
+  remediation: "Check runtime setup.",
+});
 
 const seed = (
   app: Parameters<typeof seedUntilBuild>[0],
@@ -84,15 +92,76 @@ test.each(["provider", "engine"] as const)(
     }, "native"),
 );
 
+test.each(["store-incompatible", "duplicate-target"] as const)(
+  "a later %s is not masked by a cold engine that cannot start",
+  (reason) =>
+    withApp(async (app) => {
+      const checkpoint = await app.capture();
+      expect(checkpoint.members.map(({ store }) => store)).toEqual([storeA, storeB]);
+      const target = worktree(app.applied, (name) =>
+        reason === "duplicate-target" ? "shared" : `new-${name}`,
+      );
+      const { error, preparation } = await seed(
+        app,
+        checkpoint.id,
+        { ...app.provider, ensureReady: Effect.fail(unavailable) },
+        { ...target, stores: target.stores.slice(0, 1) },
+      );
+      expect(error).toMatchObject({ _tag: "AppWorktreeError", reason });
+      expect(preparation).toEqual([]);
+    }, "native"),
+);
+
+test.each(["pin", "provider", "engine", "missing inspector"] as const)(
+  "a later native member blocks the first probe: %s",
+  (fault) =>
+    withApp(async (app) => {
+      const checkpoint = await app.capture();
+      const second = checkpoint.members[1];
+      if (!second) throw new Error("Expected two checkpoint members.");
+      const info = (await app.snapshots()).find(({ id }) => id === second.handle.id);
+      if (!info?.native) throw new Error("Expected a native snapshot.");
+      const { sidecar } = await Effect.runPromise(snapshotPaths(app.paths, second.handle));
+      const data = Schema.encodeSync(SnapshotInfo)({
+        ...info,
+        ...(fault === "pin" && { checkpointRefs: [] }),
+        native: {
+          ...info.native,
+          ...(fault === "provider" && { provider: "other" }),
+          ...(fault === "engine" && { engine: { ...engine, fingerprint: "other" } }),
+          ...(fault === "missing inspector" && { engine }),
+        },
+      });
+      await writeFile(sidecar, JSON.stringify({ version: SNAPSHOT_INFO_VERSION, data }));
+      const { error, preparation } = await seed(app, checkpoint.id, {
+        ...app.provider,
+        engineIdentity: engine,
+        listVolumeSnapshots: () => Effect.die("Must not probe the first member."),
+      });
+      expect(preparation).toEqual([]);
+      expect(error).toMatchObject(
+        fault === "provider" || fault === "engine"
+          ? { reason: "provider-mismatch" }
+          : { cause: { _tag: "AppCheckpointRestoreError", reason: "member-integrity" } },
+      );
+    }, "native"),
+);
+
+test("seed admission rejects a retiring native checkpoint before starting the target", () =>
+  withApp(async (app) => {
+    const checkpoint = await app.capture();
+    const path = join(app.paths.checkpointsDir, checkpoint.owner.ownerKey, checkpoint.id);
+    await copyFile(`${path}.json`, `${path}.removing.json`);
+    const { error, preparation } = await seed(app, checkpoint.id, app.provider);
+    expect(error).toMatchObject({
+      cause: { _tag: "AppCheckpointRestoreError", reason: "checkpoint-retired" },
+    });
+    expect(preparation).toEqual([]);
+  }, "native"));
+
 test("a cold engine that cannot start reports the provider failure without probing or building", () =>
   withApp(async (app) => {
     const checkpoint = await app.capture();
-    const unavailable = new ProviderUnavailableError({
-      providerId: app.applied.provider,
-      operation: "ensureReady",
-      message: "The managed runtime failed to start.",
-      remediation: "Check runtime setup.",
-    });
     const provider = {
       ...app.provider,
       ensureReady: Effect.fail(unavailable),

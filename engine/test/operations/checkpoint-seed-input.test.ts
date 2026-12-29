@@ -201,13 +201,15 @@ test("a native checkpoint cannot seed another provider even when the source arti
   }, "native"));
 
 test.each([
-  ["mysql", "mysql", "mariadb", false],
-  ["mysql", "mariadb", "mysql", false],
-  ["mysql", "mariadb", "mariadb", false],
-  ["mssql", "mssql", "mssql", true],
-] as const)("%s checkpoint with %s → %s reaches provider preparation: %s", (family, from, to, compatible) =>
+  ["volumes", "mysql", "mysql", "mariadb", false],
+  ["native", "mysql", "mysql", "mariadb", false],
+  ["volumes", "mysql", "mariadb", "mysql", false],
+  ["volumes", "mysql", "mariadb", "mariadb", false],
+  ["volumes", "mssql", "mssql", "mssql", true],
+] as const)("%s: %s checkpoint, %s → %s prepares: %s", (layout, family, from, to, compatible) =>
   withApp(async (app) => {
     const checkpoint = await serverCheckpoint(app, family);
+    if (layout === "native") expect((await app.snapshots())[0]?.native?.provider).toBe(app.applied.provider);
     const { error, preparation } = await seedUntilBuild(app, {
       source: database(app.applied, from),
       target: worktree(database(app.applied, to)),
@@ -217,7 +219,7 @@ test.each([
     expect(error).toMatchObject(
       compatible ? { cause: { operation: "fixture-build" } } : { reason: "database-family-mismatch" },
     );
-  }),
+  }, layout),
 );
 
 test("a SQLite checkpoint matches only the same file on a bind, not a different path or a named volume", () =>

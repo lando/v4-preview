@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  admitMemberOn,
   deleteCheckpoint,
   listCheckpoints,
   preflightSnapshotRemovals,
   publishCheckpoint,
   resolveCheckpointRemoval,
   verifyCheckpointMember,
-  verifyMemberOn,
 } from "@lando/data-mover/checkpoints";
 import { StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
 import { AbsolutePath, type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
@@ -144,7 +144,7 @@ test.each(["pin", "size", "digest"] as const)(
         ...(field === "digest" && { digest: "sha256:changed" }),
       });
 
-      const member = verifyMemberOn(checkpoint, handle, () => Effect.die("Must not select a provider."));
+      const member = admitMemberOn(checkpoint, handle, () => Effect.die("Must not select a provider."));
       expect(await run(member.pipe(Effect.flip))).toMatchObject({
         _tag: "AppCheckpointRestoreError",
         reason: "member-integrity",

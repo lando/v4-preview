@@ -1,5 +1,9 @@
 import { requireSeedVolumePreparation } from "@lando/container-runtime/seed-volume-preparation";
-import { resolveCheckpoint, verifyMemberOn } from "@lando/data-mover/checkpoints";
+import {
+  admitMemberOn,
+  requireCheckpointNotRetiring,
+  resolveCheckpoint,
+} from "@lando/data-mover/checkpoints";
 import type { AppCheckpointInfo, AppPlanBase, SnapshotInfo, VolumeSnapshotRef } from "@lando/sdk/schema";
 import { planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -149,7 +153,8 @@ export const loadSeedInput = Effect.fnUntraced(function* (
         "checkpoint-data-name",
         "The checkpoint data name no longer matches the source plan.",
       );
-    const stores = yield* Effect.forEach(
+    yield* requireCheckpointNotRetiring(checkpoint);
+    const verifications = yield* Effect.forEach(
       checkpoint.members,
       Effect.fnUntraced(function* (member) {
         const match = checkpointMemberStore(sourceStores, member);
@@ -160,21 +165,22 @@ export const loadSeedInput = Effect.fnUntraced(function* (
             `Checkpoint member ${member.service}/${member.store} is no longer an eligible source store.`,
           );
         const matched = yield* pair({ ...match, service: member.service });
-        const snapshot = yield* verifyMemberOn(checkpoint, member.handle, (ref) =>
+        const { metadata, verify } = yield* admitMemberOn(checkpoint, member.handle, (ref) =>
           runtime.selectNative(ref, member.store),
         );
         if (
-          !matchesSeedMetadata(source, matched.source, snapshot.metadata) ||
-          !matchesSeedMetadata(target, matched.target, snapshot.metadata)
+          !matchesSeedMetadata(source, matched.source, metadata) ||
+          !matchesSeedMetadata(target, matched.target, metadata)
         )
           return yield* seedRefused(
             target.root,
             "database-family-mismatch",
             `Checkpoint member ${member.service}/${member.store} must match the database service and family in both checkouts.`,
           );
-        return { ...matched, snapshot };
+        return verify.pipe(Effect.map((snapshot) => ({ ...matched, snapshot })));
       }),
     );
+    const stores = yield* Effect.all(verifications);
     return { kind: "checkpoint", source, checkpoint, stores } satisfies SeedInput;
   }
   if (sourceStores.length === 0)

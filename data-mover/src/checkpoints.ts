@@ -21,7 +21,7 @@ import {
 import { type SnapshotLocks, withCheckpointCapture, withSnapshotLocks } from "./snapshot-lock.ts";
 import { stateFailure } from "./snapshot-paths.ts";
 
-export { requireCheckpointNotRetiring, verifyCheckpointMember, verifyMemberOn } from "./checkpoint-verify.ts";
+export { admitMemberOn, requireCheckpointNotRetiring, verifyCheckpointMember } from "./checkpoint-verify.ts";
 export { preflightSnapshotRemovals, withCheckpointCapture };
 
 const persistence = Effect.gen(function* () {

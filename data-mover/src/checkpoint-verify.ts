@@ -12,7 +12,6 @@ import {
   ProviderId,
   type SnapshotHandle,
   type SnapshotInfo,
-  VolumeSnapshotInspection,
   type VolumeSnapshotRef,
   snapshotHandle,
 } from "@lando/sdk/schema";
@@ -24,7 +23,8 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import { type SelectNative, planNativeProbe } from "./checkpoint-native.ts";
 import {
   checkpointEntry,
   liveCheckpointRefs,
@@ -56,11 +56,6 @@ const failure = (checkpoint: AppCheckpointInfo, handle: SnapshotHandle, cause: u
   });
 
 type PrepareRecordingProvider = (provider: RuntimeProviderShape) => Effect.Effect<void, ProviderError>;
-type NativeProvider = {
-  readonly provider: RuntimeProviderShape;
-  readonly prepare: Effect.Effect<void, ProviderError>;
-};
-type SelectNative<E, R> = (native: VolumeSnapshotRef) => Effect.Effect<NativeProvider, E, R>;
 type Removal =
   | { readonly checkpoint: AppCheckpointInfo; readonly retired: boolean }
   | {
@@ -81,34 +76,9 @@ const nativeEvidence = Effect.fnUntraced(function* <E, R>(
   native: VolumeSnapshotRef,
   select: SelectNative<E, R>,
 ) {
-  if (native.digest !== info.digest || native.sizeBytes !== info.sizeBytes) return;
-  const { provider, prepare } = yield* select(native);
-  if (provider.id !== native.provider) return;
-  if (provider.inspectVolumeSnapshot) {
-    yield* prepare;
-    const observed = yield* provider.inspectVolumeSnapshot(native);
-    if (!Schema.is(VolumeSnapshotInspection)(observed)) return;
-    if (native.engine && observed.engine.fingerprint !== native.engine.fingerprint) return;
-    return observed;
-  }
-  // A listing can prove presence for an unbound third-party artifact, never engine identity or absence.
-  if (native.engine || native.provider === "lando" || !provider.listVolumeSnapshots) return;
-  yield* prepare;
-  const artifacts = yield* provider.listVolumeSnapshots();
-  const listed = artifacts.some(
-    ({ ref }) =>
-      ref.provider === native.provider &&
-      ref.engine === undefined &&
-      ref.id === native.id &&
-      ref.format === native.format &&
-      ref.digest === native.digest &&
-      ref.sizeBytes === native.sizeBytes,
-  );
-  if (listed) return { status: "present", engine: undefined } as const;
+  const probe = yield* planNativeProbe(info, native, select);
+  if (probe) return yield* probe;
 });
-
-const nativeMatches = <E, R>(info: SnapshotInfo, native: VolumeSnapshotRef, select: SelectNative<E, R>) =>
-  nativeEvidence(info, native, select).pipe(Effect.map((observed) => observed?.status === "present"));
 
 /** Run under the app lock, before retiring any manifest. Removal still rechecks the recorded ref. */
 export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotRemovals")(function* (
@@ -203,7 +173,9 @@ export const requireCheckpointPayload = Effect.fnUntraced(function* (
           ),
           Effect.map((file) => file.isFile() && file.size === info.sizeBytes),
         )
-      : nativeMatches(info, info.native, selectRecording);
+      : nativeEvidence(info, info.native, selectRecording).pipe(
+          Effect.map((observed) => observed?.status === "present"),
+        );
   if (!(yield* matches.pipe(mapFailures(fail))))
     return yield* fail("The native reference or archive type and size do not match the sidecar.");
 });
@@ -223,8 +195,8 @@ export const requireCheckpointNotRetiring = Effect.fn("DataMover.requireCheckpoi
     });
 });
 
-/** The caller holds the source app mutation lock through verification and use of the member. */
-export const verifyMemberOn = Effect.fn("DataMover.verifyCheckpointMember")(function* <E, R>(
+/** Hold the source app mutation lock through planning, running `verify`, and using its snapshot. */
+export const admitMemberOn = Effect.fn("DataMover.admitMemberOn")(function* <E, R>(
   checkpoint: AppCheckpointInfo,
   handle: SnapshotHandle,
   select: SelectNative<E, R>,
@@ -243,9 +215,15 @@ export const verifyMemberOn = Effect.fn("DataMover.verifyCheckpointMember")(func
   if (info.owner.appRoot !== checkpoint.owner.appRoot || !info.checkpointRefs?.includes(checkpoint.id))
     return yield* fail("Member sidecar does not pin this checkpoint.");
   if (info.native !== undefined) {
-    if (!(yield* nativeMatches(info, info.native, select)))
-      return yield* fail("Native artifact does not match its sidecar.");
-    return info;
+    const mismatch = () => fail("Native artifact does not match its sidecar.");
+    const probe = yield* planNativeProbe(info, info.native, select);
+    if (!probe) return yield* mismatch();
+    const verify = Effect.gen(function* () {
+      const observed = yield* probe;
+      if (observed?.status !== "present") return yield* mismatch();
+      return info;
+    });
+    return { metadata: info.metadata, verify };
   }
   const archive = yield* snapshotArchivePath(access.paths, info).pipe(mapFailures(fail));
   const matches = yield* Effect.tryPromise({
@@ -263,11 +241,12 @@ export const verifyMemberOn = Effect.fn("DataMover.verifyCheckpointMember")(func
     catch: fail,
   });
   if (!matches) return yield* fail("Archive digest or size differs.");
-  return info;
+  return { metadata: info.metadata, verify: Effect.succeed(info) };
 });
 
 export const verifyCheckpointMember = (checkpoint: AppCheckpointInfo, handle: SnapshotHandle) =>
-  verifyMemberOn(checkpoint, handle, selectRecording).pipe(
+  admitMemberOn(checkpoint, handle, selectRecording).pipe(
+    Effect.flatMap(({ verify }) => verify),
     mapFailures((cause) =>
       cause instanceof AppCheckpointRestoreError ? cause : failure(checkpoint, handle, cause),
     ),
