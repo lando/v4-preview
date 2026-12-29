@@ -1,0 +1,152 @@
+namespace empty
+
+// Only for an isolated directory owned by the test supervisor.
+@derive(std.Json)
+struct View { anchor: u64, generation: u64, pending: bool, yaml: bool, ts: bool }
+
+@derive(std.Json)
+struct Output { destination: str, mode: u64, digest: str, bytes: u64 }
+
+@derive(std.Json)
+struct Plan {
+    landofile: str
+    outputs: Vec<Output>
+    messages: Vec<str>
+    conflicts: Vec<str> = []
+    skippedScaffold: Vec<str> = []
+}
+
+fn prepare() -> Plan {
+    // Producer identity from the pinned compiled source snapshot. The
+    // source.ts digest checked at build time is a separate input pin.
+    let body = r#"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: shop
+recipe:
+  id: empty
+  options: {}
+  producer:
+    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-empty"
+    recipeId: empty
+    sourceKind: bundled
+  version: 0.1.0
+"#
+    let digest = std.enc.hex_str(std.crypto.sha256(body))
+    Plan {
+        landofile: body.clone(),
+        outputs: [Output { destination: ".lando.yml", mode: 420, digest: "sha256:$digest", bytes: body.len() }],
+        messages: ["Edit the generated .lando.yml to declare services for your stack."]
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum Outcome { Unavailable, Conflict, Discard, Ready, RecoveryRequired, Verified }
+
+@derive(Copy, Eq, Show)
+enum Event { Cancel, StageFailure, InterruptedAfterLink, SyncFailure, Settled }
+
+// Pure model only. Never roll back an observed publication or claim success
+// on an uncertain outcome. Recheck both names even though we stage only YAML.
+fn validate(reviewed: View, current: View, stage: Plan, approved: bool) -> Outcome {
+    if !approved || reviewed.anchor == 0 || reviewed.pending { return .Unavailable }
+    if reviewed.yaml || reviewed.ts { return .Conflict }
+    if std.json.encode(stage) != std.json.encode(prepare()) { return .Discard }
+    if std.json.encode(reviewed) != std.json.encode(current) { return .Discard }
+    .Ready
+}
+
+fn settle(prior: Outcome, reviewed: View, final: View, event: Event, observed: Option<Output>) -> Outcome {
+    if prior != .Ready { return .Unavailable }
+    if final.anchor != reviewed.anchor || final.pending || final.ts { return .RecoveryRequired }
+    if event == .InterruptedAfterLink || event == .SyncFailure { return .RecoveryRequired }
+    if event == .Cancel || event == .StageFailure {
+        if final.yaml || observed is .Some(_) { return .RecoveryRequired }
+        return .Discard
+    }
+    if !final.yaml { return .RecoveryRequired }
+    let .Some(file) = observed else { return .RecoveryRequired }
+    if std.json.encode(file) != std.json.encode(prepare().outputs[0]) { return .RecoveryRequired }
+    .Verified
+}
+
+test "fixture decisions and preconditions" {
+    let v = View { anchor: 7, generation: 1, pending: false, yaml: false, ts: false }
+    let plan = prepare()
+    assert validate(v, v, plan, false) == .Unavailable
+    let other = v.clone()
+    other.anchor = 8
+    assert validate(v, other, plan, true) == .Discard
+    other = v.clone()
+    other.generation = 2
+    assert validate(v, other, plan, true) == .Discard
+    other = v.clone()
+    other.pending = true
+    assert validate(other, other, plan, true) == .Unavailable
+    for ts in [false, true] {
+        other = v.clone()
+        other.yaml = !ts
+        other.ts = ts
+        assert validate(v, other, plan, true) == .Discard
+        assert validate(other, other, plan, true) == .Conflict
+    }
+    let wrong = plan.clone()
+    wrong.outputs[0].mode = 384
+    assert validate(v, v, wrong, true) == .Discard
+    wrong = plan.clone()
+    wrong.landofile = "changed"
+    assert validate(v, v, wrong, true) == .Discard
+    let ready = validate(v, v, plan, true)
+    assert ready == .Ready
+    let file = plan.outputs[0]
+    let linked = v.clone()
+    linked.yaml = true
+    assert settle(.Discard, v, linked, .Settled, .Some(file.clone())) == .Unavailable
+    assert settle(ready, v, v, .Cancel, .None) == .Discard
+    assert settle(ready, v, v, .StageFailure, .None) == .Discard
+    assert settle(ready, v, linked, .Cancel, .Some(file.clone())) == .RecoveryRequired
+    assert settle(ready, v, linked, .InterruptedAfterLink, .Some(file.clone())) == .RecoveryRequired
+    assert settle(ready, v, linked, .SyncFailure, .Some(file.clone())) == .RecoveryRequired
+    assert settle(ready, v, linked, .Settled, .None) == .RecoveryRequired
+    assert settle(ready, v, linked, .Settled, .Some(file.clone())) == .Verified
+    assert settle(ready, v, v, .Settled, .Some(file.clone())) == .RecoveryRequired
+    other = linked.clone()
+    other.ts = true
+    assert settle(ready, v, other, .Settled, .Some(file.clone())) == .RecoveryRequired
+    other = linked.clone()
+    other.anchor = 8
+    assert settle(ready, v, other, .Settled, .Some(file.clone())) == .RecoveryRequired
+    other = linked.clone()
+    other.pending = true
+    assert settle(ready, v, other, .Settled, .Some(file.clone())) == .RecoveryRequired
+    let changed = file.clone()
+    changed.digest = "unexpected"
+    assert settle(ready, v, linked, .Settled, .Some(changed)) == .RecoveryRequired
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    if std.os.args() != ["init", ".", "--recipe=empty", "--name=shop", "--yes", "--format=json"] { return 2 }
+    let bytes = match try std.sys.Stdio.read_all_bytes(256) {
+        .Ok(value) => value,
+        .Err(_) => return 2,
+    }
+    let text = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return 2,
+    }
+    let view = match try std.json.decode<View>(text) {
+        .Ok(value) => value,
+        .Err(_) => return 2,
+    }
+    if std.json.encode(view) != text || view.pending || view.anchor == 0 { return 2 }
+    if view.yaml || view.ts {
+        let leaf = if view.yaml { ".lando.yml" } else { ".lando.ts" }
+        let line = "{\"fixtureOnly\":true,\"applyEnabled\":false,\"conflict\":\"$leaf\"}\n"
+        if (try std.sys.Stdio.write_out(line)).is_ok() { return 1 }
+        return 2
+    }
+    let plan = std.json.encode(prepare())
+    let line = "{\"fixtureOnly\":true,\"applyEnabled\":false,\"preview\":$plan}\n"
+    if (try std.sys.Stdio.write_out(line)).is_ok() { 0 } else { 2 }
+}

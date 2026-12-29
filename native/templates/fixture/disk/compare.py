@@ -16,8 +16,7 @@ from test_preview import WEB
 PIN = "80f3adcf66fb9a8971cd01d6fd3caa59fa92f8d86e74fddb3b38ec5e0b58b348"
 
 
-def reference_suite(stage, *, dry_run_only):
-    check.require(type(dry_run_only) is bool, "explicit fixture mode required")
+def pinned_suite(stage):
     source = Path(os.environ["LANDO_TEMPLATE_REFERENCE"])
     check.require(source.is_absolute() and source.is_file() and not source.is_symlink(), "regular reference required")
     suite = stage / "suite"
@@ -28,6 +27,12 @@ def reference_suite(stage, *, dry_run_only):
     ref.chmod(0o500)
     shutil.copyfile(ROOT / "reference_fixture.py", suite / "reference_fixture.py")
     shutil.copyfile(Path(__file__).with_name("cases.py"), suite / "cases.py")
+    return suite
+
+
+def reference_suite(stage, *, dry_run_only):
+    check.require(type(dry_run_only) is bool, "explicit fixture mode required")
+    suite = pinned_suite(stage)
     (stage / "preview").mkdir()
     if dry_run_only:
         shutil.copyfile(Path(__file__).with_name("readonly.py"), suite / "readonly.py")
@@ -44,6 +49,11 @@ def reference_suite(stage, *, dry_run_only):
                        check=True, cwd=ROOT, stdout=out, timeout=30)
     subprocess.run(["blood", "--frozen", "build", "preview.main", "--release", "-o", "suite/preview"],
                    cwd=stage, check=True, timeout=120)
+    return isolated_suite(suite, "readonly" if dry_run_only else "cases", WEB.encode())
+
+
+def isolated_suite(suite, entry, payload):
+    check.require(entry in ("readonly", "cases", "empty"), "unknown fixture")
     python = Path("/usr/bin/python3").resolve(strict=True)
     stdlib = Path("/usr/lib") / python.name
     command = ["/usr/bin/bwrap", "--unshare-all", "--as-pid-1", "--new-session",
@@ -53,8 +63,8 @@ def reference_suite(stage, *, dry_run_only):
                "--ro-bind", python, "/usr/bin/python3", "--ro-bind", stdlib, stdlib,
                "--ro-bind", suite, "/suite", "--proc", "/proc", "--dev", "/dev",
                "--size", "67108864", "--tmpfs", "/tmp", "--remount-ro", "/", "--chdir", "/suite",
-               "/usr/bin/python3", "-I", "-B", "-S", "/suite/readonly.py" if dry_run_only else "/suite/cases.py"]
-    result = subprocess.run(command, input=WEB.encode(), env={}, stdout=subprocess.PIPE,
+               "/usr/bin/python3", "-I", "-B", "-S", f"/suite/{entry}.py"]
+    result = subprocess.run(command, input=payload, env={}, stdout=subprocess.PIPE,
                             check=True, timeout=120)
     return json.loads(result.stdout)
 

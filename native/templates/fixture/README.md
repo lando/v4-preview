@@ -167,3 +167,19 @@ preview. `flow/cache` requires cache refresh and completion. `flow/edit`
 requires empty recipe initialization and local configuration changes,
 reads, a dry run and error handling. The eight comparisons add no successes
 or rows to the official matrix.
+
+### Empty initialization contract
+
+Run `python3 -B -m fixture.disk.init` with the same pinned local reference.
+It alone publishes in private tmpfs. The Blood probe has no filesystem grant.
+For `init . --recipe=empty --name=shop --yes --format=json` it projects
+one fixed plan with a captured producer identity. The harness pins the
+declaration separately, checks actual bytes, mode and preservation, and
+constructs the expected CLI envelope using the observed fresh UUIDv4.
+The repeat is a conflict, including when the bytes already match.
+
+The add transaction requires an existing root and cannot publish this
+create-only batch. Blood tests model review, stage validation, cancellation
+and uncertain settlement. They establish no lock, journal, recovery,
+authorization or publication. Only a synthetic observation tests the
+alternate TypeScript marker. No shipping route or full-flow credit.
