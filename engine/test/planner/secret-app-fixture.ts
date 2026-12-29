@@ -13,6 +13,7 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as Planner from "../../src/services/planner.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { besidesSecretApprovals } from "../approved-secrets.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 
 /** One secret per source kind; none of them exists. */
@@ -70,7 +71,7 @@ export const withApp = async (yaml: string, run: (app: App) => Promise<void>) =>
                 }),
               }),
             ),
-          ).pipe(Effect.provide(services)),
+          ).pipe(Effect.map(besidesSecretApprovals), Effect.provide(services)),
         ),
     });
   } finally {

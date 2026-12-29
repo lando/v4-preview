@@ -140,6 +140,20 @@ export const environmentApproval = ({ name, source: { file, path } }: Environmen
   ],
 });
 
+export const secretReferenceApproval = (
+  reference: string,
+  { file, path }: Pick<HostApprovalRequest, "file" | "path">,
+): PendingApproval => ({
+  kind: "secret-reference",
+  file,
+  path,
+  describe: (text) => [
+    reference.includes("://")
+      ? `Read ${text.quoted(reference)} from your secret store`
+      : `Read the secret ${text.quoted(reference)}`,
+  ],
+});
+
 export const gitCredentialsApproval = (
   { file, path }: Pick<HostApprovalRequest, "file" | "path">,
   { url, authentication }: { readonly url: string; readonly authentication: "ssh" | "https-challenge" },

@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import type { ScenarioContext } from "@lando/core/testing";
 import { Effect } from "effect";
@@ -338,6 +339,79 @@ events:
           const next = yield* run("start", value);
           expect(next.exitCode, next.stdout).toBe(0);
         }
+      }),
+  },
+  {
+    id: "secret-approval-follows-the-reference",
+    reason:
+      "One question names every secret reference the project uses, without looking for the value, and a new value needs no other.",
+    tags: ["approval", "secrets"],
+    layer: "scenario",
+    timeout: 60000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const { cwd, landofile } = project(context);
+        const bin = join(context.testDir, "bin");
+        const contacted = join(bin, "op-was-run");
+        yield* write(context, "bin/op", `#!/bin/sh\ntouch '${contacted}'\necho value\n`);
+        yield* Effect.promise(() => chmod(join(bin, "op"), 0o755));
+        const run = (command: string, value?: string) =>
+          context.runCli(`lando ${command} --format=json`, {
+            cwd,
+            env: {
+              PATH: `${bin}:${process.env.PATH}`,
+              LANDO_SECRET_DB_PASSWORD: value,
+              LANDO_SECRET_API_KEY: value,
+              LANDO_SECRET_TASK: value,
+              LANDO_SECRET_REMOTE: value,
+            },
+          });
+        const uses = (rest = "") =>
+          landofile(
+            `${app("review-secrets", `    secrets: [granted, '\${secret:API_KEY}']\n    environment:\n      DB_PASSWORD: '\${secret:DB_PASSWORD}'\n      AGAIN: 'x-\${secret:DB_PASSWORD}'\n${rest}`)}secrets:
+  granted: { content: '{{ app.name }}-\${secret:op://Work/Deploy/token}' }
+  unused: { content: '\${secret:UNUSED}' }
+tooling:
+  inside: { service: web, cmd: 'echo \${secret:TASK}' }
+  outside: { service: ':host', cmd: 'echo \${secret:HOST_TASK}' }
+`,
+          );
+        const wanted = [
+          "Read op://Work/Deploy/token from your secret store",
+          "Read the secret API_KEY",
+          "Read the secret DB_PASSWORD",
+          "Read the secret TASK",
+        ];
+        const listed = (items: readonly { kind?: string; reason?: string; detail?: string[] }[]) =>
+          items
+            .filter(({ kind, reason }) => (kind ?? reason) === "secret-reference")
+            .map(({ detail }) => detail?.[0])
+            .sort();
+        yield* uses();
+        const lint = yield* run("app:config:lint");
+        expect(listed(JSON.parse(lint.stdout).result.violations), lint.stdout).toEqual(wanted);
+        for (const command of ["start --dry-run", "inside"]) {
+          const refused = yield* run(command, "sample-first-value");
+          expect(refused.exitCode, refused.stdout).toBe(1);
+          const last = JSON.parse(refused.stdout.trim().split("\n").at(-1) ?? "");
+          const { error } = last.envelope ?? last;
+          expect(error).toMatchObject({ _tag: "HostApprovalRequiredError" });
+          expect(listed(error.items), command).toEqual(wanted);
+          expect(`${refused.stdout}${refused.stderr}`).not.toContain("sample-first-value");
+        }
+        const trusted = yield* run("app:trust", "sample-first-value");
+        expect(trusted.exitCode, trusted.stdout).toBe(0);
+        expect(yield* Effect.promise(() => Bun.file(contacted).exists())).toBe(false);
+        for (const value of ["sample-first-value", "sample-replacement-value"]) {
+          const next = yield* run("start --dry-run", value);
+          expect(next.exitCode, next.stdout).toBe(0);
+        }
+        yield* uses("      NEW: '${secret:API_KEY_2}'\n");
+        const changed = yield* run("start --dry-run", "sample-first-value");
+        expect(changed.exitCode).toBe(1);
+        expect(
+          listed(JSON.parse(changed.stdout.trim().split("\n").at(-1) ?? "").envelope.error.items),
+        ).toEqual(["Read the secret API_KEY_2"]);
       }),
   },
   {

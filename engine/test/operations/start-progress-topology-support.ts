@@ -570,8 +570,9 @@ export const runStart = (harness: ReturnType<typeof makeHarness>, plannedApp: Ap
         root: plannedApp.root,
         app: { kind: "user", id: plannedApp.id, root: plannedApp.root },
       },
-    ).pipe(Effect.provide(harness.layer)),
+    ).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(harness.layer)),
   );
 
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { fileSyncEngineLayer } from "../file-sync-engine.ts";
 import { makeGlobalAdmissionFixture } from "./global-admission-support.ts";

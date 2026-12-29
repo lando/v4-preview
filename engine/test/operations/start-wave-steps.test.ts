@@ -3,6 +3,7 @@ import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { Effect, Layer, Redacted, Stream } from "effect";
 import { startApp } from "../../src/operations/start.ts";
 import * as Builds from "../../src/services/build-orchestrator.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 const service = (name: string, dependsOn: string[] = []) => ({
@@ -103,7 +104,9 @@ test("a secret shared by the source and worker is resolved once per activation",
       list: Effect.succeed(["API_TOKEN"]),
     },
   });
-  await Effect.runPromise(startApp({}, target(desired)).pipe(Effect.provide(h.layer)));
+  await Effect.runPromise(
+    startApp({}, target(desired)).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(h.layer)),
+  );
   expect(reads).toBe(1);
 });
 
@@ -134,7 +137,9 @@ test("a worker started in a later wave gets its own secret files", async () => {
         }),
       ).pipe(Effect.asVoid),
   });
-  await Effect.runPromise(startApp({}, target(desired)).pipe(Effect.provide(h.layer)));
+  await Effect.runPromise(
+    startApp({}, target(desired)).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(h.layer)),
+  );
   expect(delivered).toEqual([
     ["web", "/run/secrets/token", "stored-token"],
     ["worker", "/run/secrets/token", "stored-token"],
