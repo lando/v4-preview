@@ -3,10 +3,10 @@
 This Linux experiment has no shipping entry, publication path or manifest
 change. The scratch build uses the CLI build stamp, CLI names-only scanner,
 discovery's static compiler, Config's ordinary() from cli/raw_observation.c
-and openat2 and procfs helpers from installed/handles/observe.c. Compile
-lookup.c as one translation unit. Both C sources are included directly.
-Extract a shared internal helper with the CLI owner before linking these
-components into a single executable, to avoid duplicate symbols.
+and the openat2 and procfs helpers in installed/handles/pinned.h. Compile
+lookup.c and raw_observation.c as separate translation units. The scratch
+harness also links both with observe.c and checks for unique definitions
+with and without handle support.
 
 ## Three inputs
 

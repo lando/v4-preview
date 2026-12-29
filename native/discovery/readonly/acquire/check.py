@@ -30,13 +30,14 @@ def build(work):
         'Workspace { toolchain: "0.0.26", members: ["discovery", "config"] }')
     for path in [HERE / "lookup.c", HERE / "read.blood",
                  DISC / "installed/handles/observe.c", DISC / "installed/handles/observe.h",
+                 DISC / "installed/handles/pinned.h", DISC.parent / "cli/ordinary.h",
                  DISC.parent / "cli/names.c", DISC.parent / "cli/raw_observation.c"]:
         shutil.copy(path, host)
     manifest = host / "package.blood"
     manifest.write_text(manifest.read_text().rstrip().removesuffix("}") +
         '    ffi: Ffi { symbols: ["lando_environment_names_v1", "lando_directory", "lando_tooling", '
         '"lando_admit", "lando_source"], '
-        'common: Link { c_sources: ["lookup.c", "names.c"] } }\n}\n')
+        'common: Link { c_sources: ["lookup.c", "names.c", "raw_observation.c"] } }\n}\n')
     stamp = (DISC.parent / "cli/stamp.blood").read_text()
     assert f'fn version() -> str {{ "{VERSION}" }}' in stamp
     (host / "stamp.blood").write_text(stamp.replace("namespace lando", "namespace discovery.driver"))
@@ -45,9 +46,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     provide { discovery.Startup } { discovery.invocation_completion(std.os.args(), version()) }
 }
 """)
-    for flag in ([], ["-DLANDO_NO_HANDLES"]):
-        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", *flag,
-                        "-fsyntax-only", "lookup.c"], cwd=host, check=True)
+    combined_link(host)
     admission_control(work, host)
     binary = work / "reader"
     for args in (["check"], ["lint", "discovery"], ["build", "discovery.driver.main", "--release", "-o", binary]):
@@ -55,10 +54,35 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     return binary
 
 
+def combined_link(host):
+    expected = {
+        "lando_ordinary_process", "lando_raw_missing_v1",
+        "lando_begin", "lando_begin_app", "lando_read", "lando_stable", "lando_finish", "lando_discard",
+        "lando_admit", "lando_directory", "lando_tooling", "lando_source",
+    }
+    for flags in ([], ["-DLANDO_NO_HANDLES"]):
+        for name in ("observe", "raw_observation", "lookup"):
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
+                            "-c", name + ".c", "-o", name + ".o"], cwd=host, check=True)
+        subprocess.run(["cc", "-r", "observe.o", "raw_observation.o", "lookup.o",
+                        "-o", "combined.o"], cwd=host, check=True)
+        symbols = subprocess.check_output(["nm", "-g", "--defined-only", "combined.o"],
+                                          cwd=host, text=True).splitlines()
+        names = [line.split()[-1] for line in symbols]
+        assert expected <= set(names) and len(names) == len(set(names)), names
+    print("Combined C link and unique symbols passed in both handle modes")
+
+
 def admission_control(work, host):
     source = work / "admission.c"
-    source.write_text("""#include "lookup.c"
+    source.write_text("""#define _GNU_SOURCE
+#include <errno.h>
+#include <linux/capability.h>
 #include <stdarg.h>
+#include <stdint.h>
+#include <sys/syscall.h>
+
+uint64_t lando_admit(void);
 
 static int scenario;
 long __wrap_syscall(long number, ...) {
@@ -86,7 +110,7 @@ int main(void) {
 """)
     binary = work / "admission"
     subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", host,
-                    source, "-Wl,--wrap=syscall", "-o", binary], check=True)
+                    source, host / "lookup.c", host / "raw_observation.c", "-Wl,--wrap=syscall", "-o", binary], check=True)
     subprocess.run([binary], env={}, check=True, timeout=5)
     print("Admission accepted empty permitted capabilities and refused both nonempty words and capget failure")
 
@@ -94,8 +118,12 @@ int main(void) {
 def receipt_control(work):
     host = work / "discovery"
     source = work / "receipt.c"
-    source.write_text("""#include "lookup.c"
+    source.write_text("""#include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+uint64_t lando_source(const uint8_t *, size_t, uint8_t *, size_t);
 
 int main(void) {
     char cwd[4096];
@@ -107,7 +135,7 @@ int main(void) {
 """)
     binary = work / "receipt"
     subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", host,
-                    source, "-o", binary], check=True)
+                    source, host / "lookup.c", host / "raw_observation.c", "-o", binary], check=True)
     app = work / "receipt app"
     app.mkdir()
     landofile = app / ".lando.yml"

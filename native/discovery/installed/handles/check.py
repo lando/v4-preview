@@ -20,7 +20,7 @@ from next_cases import next_cases
 
 def build(work, root, anchors):
     host = stage(work, root)
-    for name in ("observe.h", "observe.c", "fixture.c"):
+    for name in ("observe.h", "observe.c", "pinned.h", "fixture.c"):
         shutil.copy(HERE / name, host)
     lines = []
     for fd, path in anchors:

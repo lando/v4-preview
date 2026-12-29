@@ -15,7 +15,7 @@ table and argument decoder in test.c and test.blood.in are test-only.
    reuse this session across requests. A failed offer invalidates the session.
    Call lando_close on abandonment. No descriptor ownership transfers.
 2. Stage acquire.blood with discovery, the capability-free SDK dependency,
-   observe.c and session.c. Bind only the four Registry FFI symbols. Supply
+   observe.c, pinned.h and session.c. Bind only the four Registry FFI symbols. Supply
    trusted Roots with a complete installation observation, the independently
    resolved app path, occupied spellings and disabled owner names to
    acquire_installed(paths, app, occupied, disabled). The function closes

@@ -1,11 +1,14 @@
 // Standalone Linux reader. Reuse the reviewed openat2 and procfs helpers
-// in one translation unit. No descriptor or identity arrives over the CLI.
-#include "observe.c"
-#include "raw_observation.c"
+// through internal headers. No descriptor or identity arrives over the CLI.
+#define _GNU_SOURCE
+#include <stddef.h>
+#include <stdint.h>
+#include "pinned.h"
+#include "ordinary.h"
 
 uint64_t lando_admit(void) {
-#if defined(LANDO_HANDLES) && defined(RAW_LINUX)
-    return ordinary();
+#ifdef LANDO_HANDLES
+    return lando_ordinary_process();
 #else
     return 0;
 #endif
@@ -34,7 +37,7 @@ static int walk(const uint8_t *path, size_t len, int missing) {
     char buf[4096];
     memcpy(buf, path, len);
     buf[len] = 0;
-    int fd = pin(AT_FDCWD, "/");
+    int fd = lando_pin(AT_FDCWD, "/");
     struct stat root;
     if (fd < 0) return -1;
     if (fstat(fd, &root) || (root.st_mode & 022)) goto fail;
@@ -66,7 +69,7 @@ fail:
 }
 
 static int owned_dir(int parent, const char *leaf) {
-    int fd = pin(parent, leaf);
+    int fd = lando_pin(parent, leaf);
     if (fd < 0) return -1;
     struct stat st;
     if (!fstat(fd, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
@@ -84,7 +87,7 @@ static int record(const uint8_t *cache, size_t len, const char *bucket, struct s
     int app = owned_dir(apps, bucket);
     close(apps);
     if (app < 0) return -1;
-    int file = pin(app, "commands.v1.json");
+    int file = lando_pin(app, "commands.v1.json");
     close(app);
     if (file < 0) return -1;
     if (!fstat(file, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
@@ -120,10 +123,10 @@ uint64_t lando_tooling(const uint8_t *cache, size_t len, const uint8_t *key, siz
     int file = record(cache, len, bucket, &before);
     if (file < 0) return 0;
     size_t size = before.st_size;
-    int ok = size <= capacity && read_pin(file, out, size, &before);
+    int ok = size <= capacity && lando_read_pin(file, out, size, &before);
     if (ok) {
         int again = record(cache, len, bucket, &after);
-        ok = again >= 0 && equal(&before, &after);
+        ok = again >= 0 && lando_equal(&before, &after);
         if (again >= 0) close(again);
     }
     close(file);
@@ -164,7 +167,7 @@ static int cwd_matches(const char *path, const struct stat *before) {
     char current[4096];
     struct stat st;
     return getcwd(current, sizeof(current)) && !strcmp(path, current) &&
-           !stat(".", &st) && equal(before, &st);
+           !stat(".", &st) && lando_equal(before, &st);
 }
 
 static void wire_u64(uint8_t *out, uint64_t n) {
@@ -196,7 +199,7 @@ uint64_t lando_source(const uint8_t *root, size_t len, uint8_t *out, size_t capa
         if (!source_dir(nested, &working) || !source_absent(nested, 1)) goto done;
     }
     if (!cwd_matches(cwd, &working) || !source_absent(dir, 0)) goto done;
-    file = pin(dir, ".lando.yml");
+    file = lando_pin(dir, ".lando.yml");
     if (file < 0 || fstat(file, &before) || !S_ISREG(before.st_mode) ||
         before.st_nlink != 1 || before.st_uid != geteuid() || (before.st_mode & 022) ||
         before.st_size <= 0 || before.st_size > 1048576 ||
@@ -204,21 +207,21 @@ uint64_t lando_source(const uint8_t *root, size_t len, uint8_t *out, size_t capa
     if (before.st_mtim.tv_sec < 0 ||
         (uint64_t)before.st_mtim.tv_sec > (UINT64_MAX - 999999999) / 1000000000) goto done;
     uint64_t stamp = (uint64_t)before.st_mtim.tv_sec * 1000000000 + before.st_mtim.tv_nsec;
-    if (!stamp || !read_pin(file, out + header, before.st_size, &before)) goto done;
+    if (!stamp || !lando_read_pin(file, out + header, before.st_size, &before)) goto done;
 
     current = walk(root, len, 0);
-    if (!source_dir(current, &after) || !equal(&base, &after) ||
+    if (!source_dir(current, &after) || !lando_equal(&base, &after) ||
         !source_absent(current, 0)) goto done;
     if (child) {
         next = owned_dir(current, child);
-        if (!source_dir(next, &after) || !equal(&working, &after) ||
+        if (!source_dir(next, &after) || !lando_equal(&working, &after) ||
             !source_absent(next, 1)) goto done;
     }
-    int again = pin(current, ".lando.yml");
-    int ok = again >= 0 && !fstat(again, &after) && equal(&before, &after);
+    int again = lando_pin(current, ".lando.yml");
+    int ok = again >= 0 && !fstat(again, &after) && lando_equal(&before, &after);
     if (again >= 0) close(again);
     if (!ok || !cwd_matches(cwd, &working) ||
-        !source_dir(current, &after) || !equal(&base, &after)) goto done;
+        !source_dir(current, &after) || !lando_equal(&base, &after)) goto done;
 
     wire_u64(out, stamp);
     wire_u64(out + 8, base.st_dev);

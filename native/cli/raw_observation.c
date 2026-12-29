@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stddef.h>
+#include "ordinary.h"
 #if defined(__linux__) && defined(__has_include)
 #if __has_include(<linux/openat2.h>) && __has_include(<linux/capability.h>)
 #include <errno.h>
@@ -19,6 +20,12 @@
 #include <unistd.h>
 #if defined(SYS_openat2) && defined(SYS_capget)
 #define RAW_LINUX
+
+static int ordinary(void);
+
+int lando_ordinary_process(void) {
+    return ordinary();
+}
 
 static int ordinary(void) {
     struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3 };
@@ -224,3 +231,9 @@ uint64_t lando_raw_document_v1(const uint8_t *root, size_t len, uint8_t *out, si
     return 0;
 #endif
 }
+
+#ifndef RAW_LINUX
+int lando_ordinary_process(void) {
+    return 0;
+}
+#endif

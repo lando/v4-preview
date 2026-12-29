@@ -18,7 +18,7 @@ from comparison import COMPLETE
 
 def build(work, groups):
     host = stage(work, work)
-    for name in ("observe.h", "observe.c"):
+    for name in ("observe.h", "observe.c", "pinned.h"):
         shutil.copy(HERE.parent / name, host)
     for name in ("session.h", "session.c", "test.c"):
         shutil.copy(HERE / name, host)

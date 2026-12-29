@@ -2,27 +2,9 @@
 #include "observe.h"
 #include <stdlib.h>
 
-#if defined(__linux__) && !defined(LANDO_NO_HANDLES) && defined(__has_include)
-#if __has_include(<linux/openat2.h>) && __has_include(<linux/magic.h>)
-#define LANDO_LINUX_HEADERS 1
-#endif
-#endif
+#include "pinned.h"
 
-#ifdef LANDO_LINUX_HEADERS
-#include <errno.h>
-#include <fcntl.h>
-#include <linux/magic.h>
-#include <linux/openat2.h>
-#include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/vfs.h>
-#include <unistd.h>
-
-#ifdef SYS_openat2
-#define LANDO_HANDLES 1
-
+#ifdef LANDO_HANDLES
 typedef struct {
     char path[128];
     unsigned scope;
@@ -40,18 +22,6 @@ struct LandoScan {
     int failed;
 };
 
-static int equal(const struct stat *a, const struct stat *b) {
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
-           a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec &&
-           a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec;
-}
-
-static int pin(int dir, const char *path) {
-    struct open_how how = { .flags = O_PATH | O_CLOEXEC, .resolve = RESOLVE_NO_SYMLINKS };
-    if (dir != AT_FDCWD) how.resolve |= RESOLVE_BENEATH | RESOLVE_NO_XDEV;
-    return syscall(SYS_openat2, dir, path, &how, sizeof(how));
-}
-
 static int bound(const LandoAnchor *a, struct stat *info) {
     if (a->fd < 0 || !a->canonical || a->canonical[0] != '/') return 0;
     size_t len = strnlen(a->canonical, 505);
@@ -64,10 +34,10 @@ static int bound(const LandoAnchor *a, struct stat *info) {
     }
     if (fstat(a->fd, info) || !S_ISDIR(info->st_mode) || info->st_dev != a->device ||
         info->st_ino != a->inode || info->st_uid != geteuid() || (info->st_mode & 022)) return 0;
-    int fd = pin(AT_FDCWD, a->canonical);
+    int fd = lando_pin(AT_FDCWD, a->canonical);
     if (fd < 0) return 0;
     struct stat actual;
-    int ok = !fstat(fd, &actual) && equal(info, &actual);
+    int ok = !fstat(fd, &actual) && lando_equal(info, &actual);
     close(fd);
     return ok;
 }
@@ -105,56 +75,28 @@ fail:
     return NULL;
 }
 
-// Reopen the already checked regular inode, never a possibly substituted
-// device or FIFO at the old pathname. No directory listing or readlink.
-static int read_pin(int fd, uint8_t *out, size_t size, const struct stat *before) {
-    int dir = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (dir < 0) return 0;
-    struct statfs fs;
-    char number[24];
-    snprintf(number, sizeof(number), "%d", fd);
-    int input = -1;
-    if (!fstatfs(dir, &fs) && fs.f_type == PROC_SUPER_MAGIC)
-        input = openat(dir, number, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | O_NOATIME);
-    close(dir);
-    if (input < 0) return 0;
-    struct stat st;
-    int ok = 0;
-    if (fstat(input, &st) || !equal(&st, before)) goto done;
-    for (size_t pos = 0; pos < size;) {
-        ssize_t n = read(input, out + pos, size - pos);
-        if (n <= 0) goto done;
-        pos += n;
-    }
-    uint8_t extra;
-    ok = read(input, &extra, 1) == 0 && !fstat(input, &st) && equal(&st, before);
-done:
-    close(input);
-    return ok;
-}
-
 static LandoState inspect(int anchor, Receipt *row, uint8_t *out, size_t limit) {
     char parent[128];
     strcpy(parent, row->path);
     char *leaf = strrchr(parent, '/');
     *leaf++ = 0;
-    int dir = pin(anchor, parent);
+    int dir = lando_pin(anchor, parent);
     if (dir < 0) return errno == ENOENT ? LANDO_ABSENT : LANDO_UNKNOWN;
     int file = -1;
     LandoState state = LANDO_UNKNOWN;
     struct stat after;
     if (fstat(dir, &row->parent) || !S_ISDIR(row->parent.st_mode) ||
         row->parent.st_uid != geteuid() || (row->parent.st_mode & 022)) goto done;
-    file = pin(dir, leaf);
+    file = lando_pin(dir, leaf);
     if (file < 0) {
         if (errno == ENOENT) state = LANDO_ABSENT;
     } else if (!fstat(file, &row->file) && S_ISREG(row->file.st_mode) && row->file.st_nlink == 1 &&
                row->file.st_uid == geteuid() && !(row->file.st_mode & 022) &&
                row->file.st_size > 0 && (uint64_t)row->file.st_size <= limit &&
-               (!out || read_pin(file, out, row->file.st_size, &row->file))) {
+               (!out || lando_read_pin(file, out, row->file.st_size, &row->file))) {
         state = LANDO_COMPLETE;
     }
-    if (fstat(dir, &after) || !equal(&after, &row->parent)) state = LANDO_UNKNOWN;
+    if (fstat(dir, &after) || !lando_equal(&after, &row->parent)) state = LANDO_UNKNOWN;
 done:
     if (file >= 0) close(file);
     close(dir);
@@ -201,19 +143,18 @@ int lando_stable(const LandoScan *s) {
         Receipt current = {0};
         strcpy(current.path, r->path);
         ok = inspect(s->roots[r->scope].fd, &current, NULL, 32768) == r->state &&
-             equal(&current.parent, &r->parent) && equal(&current.file, &r->file);
+             lando_equal(&current.parent, &r->parent) && lando_equal(&current.file, &r->file);
     }
     for (unsigned i = 0; ok && i < 3; i++) {
         struct stat actual;
-        ok = s->registry[i] && bound(&s->roots[i], &actual) && equal(&s->pins[i], &actual);
+        ok = s->registry[i] && bound(&s->roots[i], &actual) && lando_equal(&s->pins[i], &actual);
     }
     if (ok && s->app.canonical) {
         struct stat actual;
-        ok = bound(&s->app, &actual) && equal(&actual, &s->app_pin);
+        ok = bound(&s->app, &actual) && lando_equal(&actual, &s->app_pin);
     }
     return ok;
 }
-#endif
 #endif
 
 #ifndef LANDO_HANDLES
