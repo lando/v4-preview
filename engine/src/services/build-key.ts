@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import { artifactBuildSettings, artifactStepsFor } from "@lando/container-runtime/artifact-input";
 import { buildContextContentDigest } from "@lando/container-runtime/image-build";
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { ArtifactBuildError, causeMessage } from "@lando/sdk/errors";
@@ -134,13 +135,6 @@ export const appBuildKeyForStep = (input: AppBuildKeyInput): string =>
     },
   });
 
-export const buildStepsFor = (service: ServicePlan): ReadonlyArray<unknown> => {
-  const extension = service.extensions["@lando/core/service-features"];
-  if (!Predicate.isObject(extension)) return [];
-  const buildSteps = extension.buildSteps;
-  return Array.isArray(buildSteps) ? [...buildSteps] : [];
-};
-
 const FULL_COMMIT = /^[a-f\d]{40}$/iu;
 
 // A file is identified by its bytes: its URL is a location, so a mirror change never rebuilds. A git
@@ -215,21 +209,7 @@ const artifactBuildStepInput = (step: unknown): unknown => {
 };
 
 export const artifactBuildStepsFor = (service: ServicePlan): ReadonlyArray<unknown> =>
-  buildStepsFor(service)
-    .filter((step) => !Predicate.isObject(step) || step.phase !== "app")
-    .map(artifactBuildStepInput);
-
-const configSourcesFor = (service: ServicePlan): ReadonlyArray<unknown> => {
-  const extension = service.extensions["@lando/core/service-features"];
-  if (!Predicate.isObject(extension) || !Array.isArray(extension.configSources)) return [];
-  return extension.configSources
-    .filter(Predicate.isObject)
-    .sort((left, right) => compareFingerprintText(String(left.key), String(right.key)))
-    .map((source) => ({
-      key: source.key,
-      digest: typeof source.digest === "string" ? source.digest : undefined,
-    }));
-};
+  artifactStepsFor(service).map(artifactBuildStepInput);
 
 interface BuildApp {
   readonly identity: string;
@@ -266,17 +246,18 @@ const serviceBuildInput = (
   service: ServicePlan,
   artifact: unknown,
   app: BuildApp | undefined,
-): StableBuildInput["service"] => ({
-  name: String(service.name),
-  type: service.type,
-  artifact,
-  user: service.user,
-  buildSteps: artifactBuildStepsFor(service),
-  configSources: configSourcesFor(service),
-  ...(service.buildSecrets === undefined
-    ? {}
-    : { buildSecrets: service.buildSecrets.map((secret) => buildSecretInput(secret, app)) }),
-});
+): StableBuildInput["service"] => {
+  const { buildSecrets, ...settings } = artifactBuildSettings(service);
+  return {
+    name: String(service.name),
+    ...settings,
+    artifact,
+    buildSteps: artifactBuildStepsFor(service),
+    ...(buildSecrets === undefined
+      ? {}
+      : { buildSecrets: buildSecrets.map((secret) => buildSecretInput(secret, app)) }),
+  };
+};
 
 const stableBuildInput = (
   provider: BuildKeyProvider,

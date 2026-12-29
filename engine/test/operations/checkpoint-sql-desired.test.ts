@@ -7,18 +7,14 @@ import {
   appliedPlanRecord,
   planAppIdentity,
 } from "@lando/sdk/schema";
-import {
-  AppPlanner,
-  LandofileService,
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-} from "@lando/sdk/services";
+import { AppPlanner, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { alpha, beta, storeA, storeB } from "./checkpoint-plan-fixture.ts";
+import { expectRestoreRefusal as expectRefusal } from "./checkpoint-runtime-fixture.ts";
 import { imageIdOf, unstamped, versionedService } from "./data-version-support.ts";
 
 const select = (plan: AppPlan, change: (database: ServicePlan) => ServicePlan) => {
@@ -28,34 +24,6 @@ const select = (plan: AppPlan, change: (database: ServicePlan) => ServicePlan) =
     ...plan,
     services: { ...plan.services, [beta]: change(database) },
   });
-};
-
-const expectRefusal = async <A, E>(
-  provider: RuntimeProviderShape,
-  restore: Effect.Effect<A, E>,
-  tag = "SqlRecoveryUnavailableError",
-) => {
-  const writes = [
-    spyOn(provider, "suspend"),
-    spyOn(provider, "snapshotVolume"),
-    spyOn(provider, "restoreVolume"),
-    spyOn(provider, "exportVolume"),
-    spyOn(provider, "importVolume"),
-    spyOn(provider, "buildArtifact"),
-    spyOn(provider, "pullArtifact"),
-    spyOn(provider, "run"),
-    spyOn(provider, "apply"),
-  ];
-  try {
-    const result = await Effect.runPromise(Effect.result(restore));
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: tag, ...(tag === "SqlRecoveryUnavailableError" && { service: beta }) },
-    });
-    for (const operation of writes) expect(operation).not.toHaveBeenCalled();
-  } finally {
-    for (const operation of writes) operation.mockRestore();
-  }
 };
 
 test.each([false, true])(

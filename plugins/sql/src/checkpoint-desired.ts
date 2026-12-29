@@ -1,7 +1,8 @@
-import { imageLookup, isProducedArtifact } from "@lando/container-runtime/image-ensure";
+import { dispatchesArtifactBuild, matchesArtifactSource } from "@lando/container-runtime/artifact-input";
+import { imageLookup, isProducedArtifact, serviceImagePlatform } from "@lando/container-runtime/image-ensure";
 import { sameImageId } from "@lando/container-runtime/image-pull";
 import type { SnapshotParticipantRestore } from "@lando/sdk/plugins";
-import { sameImageReference, stampDataVersionImage } from "@lando/sdk/schema";
+import { compareDataSeries, sameImageReference, stampDataVersionImage } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { type SqlCheckpointMember, checkpointMember } from "./checkpoint-target.ts";
@@ -40,12 +41,22 @@ export const desiredCheckpointServer = Effect.fn("Sql.desiredCheckpointServer")(
     return yield* changed;
   yield* requireExclusiveRestoreVolume(member.sqlPlan, member.plannedService, member.mount);
   const { artifact, dataVersion } = selected;
-  const built = artifact.kind === "build";
+  const built = dispatchesArtifactBuild(selected);
   const reference = built ? previous.artifact : artifact;
   if (reference?.kind !== "ref" || (built && !isProducedArtifact(previous))) return yield* changed;
+  if (
+    built &&
+    (serviceImagePlatform(selected) !== serviceImagePlatform(previous) ||
+      !matchesArtifactSource(previous, selected))
+  )
+    return yield* recoveryUnavailable(
+      service,
+      "The applied image does not prove the database build selected by the Landofile.",
+      "Check the image and its build steps, then apply the intended configuration with `lando start` before retrying.",
+    );
   // An authored Dockerfile has no selected registry image. Use the series its build last ran with.
   const last = previous.dataVersion?.series;
-  if (built && last?.image !== undefined && dataVersion?.series !== undefined) {
+  if (artifact.kind === "build" && last?.image !== undefined && dataVersion?.series !== undefined) {
     return {
       contract: { ...dataVersion, series: { ...dataVersion.series, image: last.image } },
       imageId: last.imageId,
@@ -67,9 +78,30 @@ export const desiredCheckpointServer = Effect.fn("Sql.desiredCheckpointServer")(
       "The selected database image could not be verified locally.",
       "Check the selected image and its version, then apply the intended configuration with `lando start` before retrying.",
     );
+  const contract = dataVersion === undefined ? undefined : stampDataVersionImage(dataVersion, image);
+  // Image steps run on the selected base. Its id is never the server's, but a local tag can
+  // now name an incompatible series even when the authored inputs have not changed.
+  if (built && artifact.kind === "ref" && contract?.series !== undefined) {
+    const base = yield* provider.findArtifact(imageLookup(selected, artifact.ref));
+    if (base !== undefined) {
+      if (base.providerId !== plan.provider || !sameImageReference(base.ref, artifact.ref))
+        return yield* changed;
+      const series = stampDataVersionImage(contract, base).series?.image;
+      if (
+        series !== undefined &&
+        (contract.series.image === undefined ||
+          compareDataSeries(series, contract.series.image, contract.series.depth) !== 0)
+      )
+        return yield* recoveryUnavailable(
+          service,
+          "The selected base image and the applied database build do not prove the same data series.",
+          "Check the selected database version, then apply the intended configuration before retrying.",
+        );
+    }
+  }
   return {
-    contract: dataVersion === undefined ? undefined : stampDataVersionImage(dataVersion, image),
+    contract,
     imageId: image.imageId,
-    ref: built ? undefined : reference.ref,
+    ref: artifact.kind === "ref" ? artifact.ref : undefined,
   };
 });

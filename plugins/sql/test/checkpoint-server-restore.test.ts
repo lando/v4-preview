@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { retainCreateArtifactIdentity } from "@lando/container-runtime/create-fingerprint";
 import { makeLandoPaths } from "@lando/paths";
 import { AppCheckpointConflictError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, PortablePath, ServiceName } from "@lando/sdk/schema";
@@ -42,11 +43,20 @@ test.each([
   ["mysql", "build-readback", "none", "unsettled"],
   ["mysql", "build-retagged", "none", "incompatible"],
   ["mysql", "new-build", "none", "incompatible"],
+  ["mysql", "derived-offline", "none", "settled"],
+  ["mysql", "derived-retagged", "none", "incompatible"],
+  ["mysql", "derived-older-patch", "none", "incompatible"],
+  ["mysql", "base-retagged", "none", "incompatible"],
   ["mongodb", "exact-image", "none", "settled"],
   ["mongodb", "retagged", "none", "incompatible"],
   ["mongodb", "build", "none", "settled"],
+  ["mongodb", "derived", "none", "settled"],
+  ["mongodb", "derived-offline", "none", "settled"],
+  ["mongodb", "derived-retagged", "none", "incompatible"],
   ["mssql", "exact-image", "none", "settled"],
   ["mssql", "retagged", "none", "incompatible"],
+  ["mssql", "derived", "none", "settled"],
+  ["mssql", "derived-offline", "none", "settled"],
 ] as const)(
   "native %s checkpoint restore (scenario: %s, fault: %s) is %s",
   async (family, source, fault, expected) => {
@@ -63,18 +73,28 @@ test.each([
       { mysql: "/var/lib/mysql", mongodb: "/data/db", mssql: "/var/opt/mssql" }[family],
     );
     const refName = {
-      mysql: "mysql:8.0",
+      mysql: source === "derived-older-patch" ? "mysql:8.0.35" : "mysql:8.0",
       mongodb: "mongo:8",
       mssql: "mcr.microsoft.com/mssql/server:2022-latest",
     }[family];
-    const plan = makeExecutableAppPlanFixture({
-      root: AbsolutePath.make(harness.root),
+    const derived = source.startsWith("derived") || source === "base-retagged";
+    const root = AbsolutePath.make(harness.root);
+    const desired = makeExecutableAppPlanFixture({
+      root,
       stores: [{ name: store, kind: "data", scope: "service" }],
       services: {
         [service]: makeServicePlanFixture({
           name: service,
           type: family,
-          artifact: { kind: "ref", ref: refName, ...(built && { origin: "build" as const }) },
+          artifact:
+            built || source === "new-build"
+              ? { kind: "build", context: root }
+              : { kind: "ref", ref: refName },
+          ...(derived && {
+            extensions: {
+              "@lando/core/service-features": { buildSteps: [{ phase: "build", command: "touch /marker" }] },
+            },
+          }),
           mounts: [{ type: "volume", target, store, readOnly: false }],
           ...(family === "mysql" && {
             dataVersion: {
@@ -99,18 +119,21 @@ test.each([
         }),
       },
     });
-    const desired =
-      built || source === "new-build"
-        ? makeExecutableAppPlanFixture({
-            ...plan,
-            services: {
-              [service]: makeServicePlanFixture({
-                ...plan.services[service],
-                artifact: { kind: "build", context: plan.root },
-              }),
-            },
-          })
-        : plan;
+    const produced = "lando-build-database";
+    const database = desired.services[service];
+    if (database === undefined) throw new Error("Missing database fixture.");
+    const plan = makeExecutableAppPlanFixture({
+      ...desired,
+      services: {
+        [service]:
+          built || derived
+            ? retainCreateArtifactIdentity(database, {
+                ...database,
+                artifact: { kind: "ref", ref: produced, origin: "build" },
+              })
+            : { ...database, artifact: { kind: "ref", ref: refName } },
+      },
+    });
     const ref = { app: plan.id, store, scope: "service" } as const;
     const state = makeTestStateStore().service;
     const denied = new StateStoreError({ reason: "io", operation: "mutate", remediation: "Check access." });
@@ -164,15 +187,25 @@ test.each([
         Effect.scoped,
         Effect.provideService(RuntimeProvider, {
           ...runtime,
-          findArtifact: () =>
-            Effect.succeed({
+          pullArtifact: () => unused,
+          buildArtifact: () => unused,
+          findArtifact: ({ ref }) => {
+            const base = derived && ref === refName;
+            if (base && source === "derived-offline") return Effect.succeed(undefined);
+            const replaced = retagged || (ref === produced && source === "derived-retagged");
+            const version = source === "derived-older-patch" ? "8.0.35" : "8.0.36";
+            return Effect.succeed({
               providerId: plan.provider,
-              ref: refName,
-              imageId: retagged ? "sha256:retagged" : imageIdentity,
+              ref,
+              imageId: replaced ? "sha256:retagged" : base ? "sha256:base" : imageIdentity,
               ...(family === "mysql" && {
-                env: { MYSQL_VERSION: source === "retagged" ? "8.4.1" : "8.0.36" },
+                env: {
+                  MYSQL_VERSION:
+                    source === "retagged" || (base && source === "base-retagged") ? "8.4.1" : version,
+                },
               }),
-            }),
+            });
+          },
           inspect: (input) => runtime.inspect(input).pipe(Effect.map((info) => ({ ...info, imageIdentity }))),
         }),
         Effect.provideService(RuntimeProviderRegistry, makeTestRuntimeProviderRegistry()),

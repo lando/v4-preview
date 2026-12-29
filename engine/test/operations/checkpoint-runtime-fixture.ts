@@ -1,3 +1,4 @@
+import { expect, spyOn } from "bun:test";
 import { dataHelperImage, volumeCreationLabels } from "@lando/container-runtime/data-plane";
 import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
 import { classifyVolumeArchiveCommand } from "@lando/container-runtime/volume-archive";
@@ -14,6 +15,34 @@ import {
   checkpointProvider as providerId,
 } from "./checkpoint-plan-fixture.ts";
 import { pulledDatabaseImage } from "./data-version-support.ts";
+
+export const expectRestoreRefusal = async <A, E>(
+  provider: RuntimeProviderShape,
+  restore: Effect.Effect<A, E>,
+  tag = "SqlRecoveryUnavailableError",
+) => {
+  const writes = [
+    spyOn(provider, "suspend"),
+    spyOn(provider, "snapshotVolume"),
+    spyOn(provider, "restoreVolume"),
+    spyOn(provider, "exportVolume"),
+    spyOn(provider, "importVolume"),
+    spyOn(provider, "buildArtifact"),
+    spyOn(provider, "pullArtifact"),
+    spyOn(provider, "run"),
+    spyOn(provider, "apply"),
+  ];
+  try {
+    const result = await Effect.runPromise(Effect.result(restore));
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: tag, ...(tag === "SqlRecoveryUnavailableError" && { service: beta }) },
+    });
+    for (const operation of writes) expect(operation).not.toHaveBeenCalled();
+  } finally {
+    for (const operation of writes) operation.mockRestore();
+  }
+};
 
 const fail = (operation: string) =>
   new ProviderUnavailableError({

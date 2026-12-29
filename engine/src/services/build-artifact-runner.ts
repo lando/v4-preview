@@ -1,4 +1,7 @@
-import { retainCreateArtifactIdentity } from "@lando/container-runtime/create-fingerprint";
+import {
+  dispatchesArtifactBuild,
+  retainCreateArtifactIdentity,
+} from "@lando/container-runtime/artifact-input";
 import type { ProviderInternalError } from "@lando/sdk/errors";
 import type { AppPlanBase, ArtifactRef as PlannedArtifactRef, ServicePlan } from "@lando/sdk/schema";
 import type {
@@ -9,7 +12,7 @@ import type {
 } from "@lando/sdk/services";
 import { Effect } from "effect";
 
-import { artifactBuildStepsFor } from "./build-key.ts";
+export { dispatchesArtifactBuild };
 
 interface ProviderBuildInput {
   readonly provider: RuntimeProviderShape;
@@ -31,9 +34,6 @@ interface ProviderBuildInput {
  * provider produced, so bring-up never contacts a registry for it; an acquired source ref has none.
  */
 export type RealizedArtifact = ProviderArtifactRef & Pick<PlannedArtifactRef, "origin">;
-
-export const dispatchesArtifactBuild = (service: ServicePlan): boolean =>
-  service.artifact?.kind !== "ref" || artifactBuildStepsFor(service).length > 0;
 
 export const runProviderBuild = Effect.fn("RuntimeProvider.buildArtifact")(function* (
   input: ProviderBuildInput,
