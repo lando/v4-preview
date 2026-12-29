@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listCheckpoints, publishCheckpoint } from "@lando/data-mover/checkpoints";
+import { prepareConfirmedRecovery } from "@lando/data-mover/recovery-catalog";
 import { ProviderId } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -47,6 +48,27 @@ test.each([true, false])(
       ),
     ),
 );
+
+test("a checkpoint held by interrupted GC is pending even while its manifest remains", () =>
+  withBackup(({ root, owner, checkpoint, layer }) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* publishCheckpoint(checkpoint);
+        const before = (yield* prepareAppsGc()).report.candidates[0]?.recovery;
+        if (!before) throw new Error("Missing recovery inventory");
+        const journal = Bun.file(join((yield* PathsService).checkpointsDir, owner.ownerKey, "apps-gc.json"));
+        const prepared = yield* prepareConfirmedRecovery(
+          root,
+          before.approval,
+          Effect.promise(async () => !(await journal.exists())),
+        );
+        expect(yield* prepared.remove.pipe(Effect.flip)).toMatchObject({ operation: "purge-recovery" });
+        const active = yield* publishCheckpoint({ ...checkpoint, id: randomUUID() });
+        const current = (yield* prepareAppsGc()).report.candidates[0]?.recovery;
+        expect(current).toMatchObject({ checkpoints: [active.id], pendingRemovals: [checkpoint.id] });
+      }).pipe(Effect.provide(layer)),
+    ),
+  ));
 
 test("backup approval follows the confirmed catalog, not the root's other resources", () =>
   withBackup(({ root, owner, app, info, directory, archive, checkpoint, layer }) =>

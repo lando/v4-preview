@@ -283,9 +283,11 @@ original image before it can delete it.
 
 If cleanup stops partway through, Lando protects the remaining backups. Even
 if the folder comes back, checkpoint commands and snapshot pruning won't
-finish the deletion. While the folder is missing, run `lando apps:gc` again,
-review what's left, and use the approval command it now shows if you still
-want to delete those backups.
+finish the deletion. While the folder is missing, run `lando apps:gc` again.
+In JSON, checkpoints awaiting removal appear in `recovery.pendingRemovals`,
+not `recovery.checkpoints`. If only the cleanup journal remains, approving
+that row removes just the journal. Review what's left and use the current
+approval command if you still want to finish cleanup.
 
 If Lando already deleted a snapshot image, it can finish removing the record
 once the same engine confirms the image is gone. An empty image list alone

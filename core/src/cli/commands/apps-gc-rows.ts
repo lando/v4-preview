@@ -71,7 +71,7 @@ export const recoveryHoldings = (
       ({ id, store, provider, sizeBytes }) =>
         `snapshot ${id} (${store}, ${provider ?? "archive"}, ${formatStorageBytes(sizeBytes)})`,
     ),
-  ].join(", ");
+  ].join(", ") || "the journal for an interrupted backup cleanup";
 
 export const holdings = (root: AppsGcReport["candidates"][number]): string =>
   [
@@ -172,7 +172,7 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
 };
 
 export const appsGcNextSteps = (report: AppsGcReport): readonly string[] | undefined => {
-  if (report.prune || report.candidates.length === 0) {
+  if (report.prune || report.candidates.every(isRecoveryOnlyRoot)) {
     const approvals = [
       ...report.orphanedDataRoots.map((row) => row.approveCommand),
       ...report.runtimeStorage.flatMap((row) =>
@@ -182,7 +182,6 @@ export const appsGcNextSteps = (report: AppsGcReport): readonly string[] | undef
     if (approvals.length === 0) return undefined;
     return report.prune ? ["lando apps:gc --prune --approve <token>"] : approvals;
   }
-  if (report.candidates.every(isRecoveryOnlyRoot)) return undefined;
   return report.candidates.some((root) => !root.fileSyncCopiesRemovable)
     ? ["lando apps:gc --prune"]
     : ["lando apps:gc --prune", "lando apps:gc --prune --volumes"];

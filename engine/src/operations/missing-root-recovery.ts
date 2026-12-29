@@ -50,9 +50,10 @@ export const readRootRecovery = Effect.fnUntraced(function* (only?: AbsolutePath
       });
       continue;
     }
+    const pendingRemovals = new Set(retirements.map(({ id }) => id));
     const recovery: MissingAppRoot["recovery"] = {
-      checkpoints: manifests.map(({ id }) => id),
-      pendingRemovals: retirements.map(({ id }) => id),
+      checkpoints: manifests.map(({ id }) => id).filter((id) => !pendingRemovals.has(id)),
+      pendingRemovals: [...pendingRemovals],
       snapshots: snapshots.map(({ id, store, native, sizeBytes }) => ({
         id,
         store: store.store,
