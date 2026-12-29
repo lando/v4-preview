@@ -193,7 +193,7 @@ describe.skipIf(Bun.which("git") === null)("inert submodules", () => {
       await f.file(leaf, "file", "history\n");
       f.commit(leaf);
       const source = await f.init("source");
-      for (const path of ["top", "vendor/one", "vendor/deep/two"])
+      for (const path of ["top", "vendor/one", "vendor/objects", "vendor/deep/two"])
         f.git(source, "-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf, path);
       f.commit(source);
       f.git(source, "rm", "-q", "vendor/one");
@@ -201,13 +201,13 @@ describe.skipIf(Bun.which("git") === null)("inert submodules", () => {
       const pin = await run(pinGitWorktree(f.host, source));
       const metadata = async () => (await run(inspectGitWorktree(f.host, pin))).submoduleMetadata;
 
-      expect(await metadata()).toEqual(["top", "vendor/deep/two", "vendor/one"]);
+      expect(await metadata()).toEqual(["top", "vendor/deep/two", "vendor/objects", "vendor/one"]);
       await rm(join(source, ".git/modules/vendor/one"), { recursive: true });
       f.git(source, "rm", "-q", "vendor/deep/two");
       await rm(join(source, ".git/modules/vendor/deep/two"), { recursive: true });
-      expect(await metadata()).toEqual(["top"]);
+      expect(await metadata()).toEqual(["top", "vendor/objects"]);
       await writeFile(join(source, ".git/modules/vendor/deep/notes"), "not a repository\n");
-      expect(await metadata()).toEqual(["top", "vendor/deep/notes"]);
+      expect(await metadata()).toEqual(["top", "vendor/deep/notes", "vendor/objects"]);
     }));
 
   test("reports nested submodule edits, loose files, and ignored paths without invoking their Git config", () =>

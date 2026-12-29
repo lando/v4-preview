@@ -25,7 +25,7 @@ export const readSubmoduleMetadata = Effect.fnUntraced(function* (gitDir: string
       signal.throwIfAborted();
       const path = pathBytes(modules, folder);
       const children = (await readdir(path, { encoding: "buffer" })).map((name) => name.toString("latin1"));
-      if (folder !== "" && (children.includes("HEAD") || children.includes("objects"))) {
+      if (folder !== "" && ["HEAD", "objects", "refs"].every((name) => children.includes(name))) {
         names.push(folder);
         return;
       }
