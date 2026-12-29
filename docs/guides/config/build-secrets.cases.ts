@@ -86,7 +86,7 @@ export const cases: readonly GuideCase[] = [
           await Bun.write(join(context.testDir, "image", "Dockerfile"), DOCKERFILE);
         });
         yield* Effect.addFinalizer(() => withoutSources("lando destroy --yes --volumes").pipe(Effect.orDie));
-        const output = yield* withFirst("lando start --format=json");
+        const output = yield* withFirst("lando start --trust-project --format=json");
 
         expect(output).toContain("step 1000 read [redacted].");
         expect(output).toContain("dockerfile 1000 read [redacted].");
@@ -111,11 +111,11 @@ export const cases: readonly GuideCase[] = [
         }
 
         yield* withoutSources("lando stop --format=json");
-        yield* withSecond("lando start --format=json");
+        yield* withSecond("lando start --trust-project --format=json");
         for (const service of services) expect(yield* image(service), service).toBe(built.get(service) ?? "");
 
         yield* Effect.promise(() => Bun.write(landofilePath, buildLandofile("DB_PASSWORD")));
-        yield* withSecond("lando start --format=json");
+        yield* withSecond("lando start --trust-project --format=json");
         for (const service of services) {
           expect(yield* image(service), service).not.toBe(built.get(service) ?? "");
           expect(yield* digest(service), service).toBe(sha256Hex(SECOND.LANDO_SECRET_DB_PASSWORD));

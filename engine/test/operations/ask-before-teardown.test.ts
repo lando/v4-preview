@@ -225,6 +225,11 @@ describe.each(["stop", "destroy"] as const)("without an approval, %s", (operatio
   test.each([
     ["the variable", { cmd: `echo ${read}` }, { web }],
     [
+      "a credential from a secret store",
+      { cmd: "dump", env: { DB: "{{ services.db.creds.password }}" } },
+      { web, db: { type: "postgres", creds: { password: "${secret:DB}" } } },
+    ],
+    [
       "the variable for a Lando command",
       { lando: "app:exec", args: { service: "web" }, raw: ["echo", read] },
       { web },

@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { itemPath, makeMachine } from "./machine.ts";
 
 const REGION = "CONTAINER_USE_REGION";
-const given = { [REGION]: "north" };
+const given = { [REGION]: "north", LANDO_SECRET_TASK: "example", LANDO_SECRET_DB: "example" };
 let project: string;
 beforeEach(async () => {
   project = await realpath(await mkdtemp(join(tmpdir(), "lando-container-use-")));
@@ -120,12 +120,35 @@ test.each<[string, object | string, readonly string[]]>([
     ["tooling.check.cmd"],
   ],
   [
+    "holds a secret reference",
+    { ...reading, ...task({ cmd: "echo ${secret:TASK}" }) },
+    [variable, "tooling.check.cmd"],
+  ],
+  [
+    "is given a secret reference",
+    { ...reading, ...task({ env: { A: "${secret:TASK}" } }) },
+    [variable, "tooling.check.env.A"],
+  ],
+  [
     "reads a service that holds the variable",
     {
       services: { db: { type: "postgres", creds: { user: read } }, web },
       ...task({ cmd: "echo {{ services.db.creds.user }}" }),
     },
     ["services.db.creds.user"],
+  ],
+  [
+    "reads a service that holds a secret reference",
+    {
+      services: { db: { type: "postgres", creds: { password: "${secret:DB}" } }, web },
+      ...task({ env: { A: "{{ services.db.creds.password }}" } }),
+    },
+    ["services.db.creds.password"],
+  ],
+  [
+    "is a hook away from a database client with a secret password",
+    postgres({ password: "${secret:DB}" }),
+    ["services.web.creds.password"],
   ],
   [
     "is a hook away from a database client with a password from the variable",

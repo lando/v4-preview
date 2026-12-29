@@ -1,10 +1,13 @@
-import { environmentApproval } from "@lando/landofile/approval-text";
+import { environmentApproval, secretReferenceApproval } from "@lando/landofile/approval-text";
+import { sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type EnvironmentRead,
   expressionEnvironmentNames,
   projectEnvironmentReads,
 } from "@lando/landofile/environment-dependencies";
 import { provenanceOf } from "@lando/landofile/provenance";
+import { expressionScopeMembers } from "@lando/sdk/expressions";
+import { isPlainRecord } from "@lando/sdk/landofile";
 import {
   hasConfiguredProxy,
   parseProxyUrl,
@@ -13,14 +16,17 @@ import {
   proxyVariables,
 } from "@lando/sdk/network-trust";
 import {
+  type AppPlan,
   type AppPlanBase,
   LandofileLayer,
   type LandofileShape,
   type LoadScopedLandofile,
+  type SecretFileSource,
   type ValidationIssuePath,
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
+import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { HOST_INTERNAL_ALIAS } from "../subsystems/networking.ts";
 import { type DeclaredExposure, type ExposureInput, atPath, declaredAt } from "./exposure-facts.ts";
 
@@ -103,6 +109,94 @@ const secretReads = (input: ExposureInput | { readonly plan: AppPlanBase }, file
   }));
 };
 
+interface SecretUse {
+  readonly reference: string;
+  readonly path: ValidationIssuePath;
+}
+
+/** Every secret reference that a resolved value holds, and where. */
+export const referencesIn = (value: unknown, path: ValidationIssuePath = []): readonly SecretUse[] => {
+  if (Array.isArray(value)) return value.flatMap((entry, index) => referencesIn(entry, [...path, index]));
+  if (!isPlainRecord(value)) return [];
+  if (value._tag === "SecretRef" && typeof value.reference === "string")
+    return [{ reference: value.reference, path }];
+  if (value._tag === "BoundText" && Array.isArray(value.parts))
+    return value.parts.flatMap((part) =>
+      isPlainRecord(part) && typeof part.reference === "string" ? [{ reference: part.reference, path }] : [],
+    );
+  return Object.entries(value).flatMap(([key, entry]) => referencesIn(entry, [...path, key]));
+};
+
+type SecretPlace = ReturnType<typeof declaredAt>;
+
+const secretReferenceExposures = (
+  uses: readonly { readonly reference: string; readonly at: SecretPlace }[],
+): readonly DeclaredExposure[] =>
+  uses
+    .filter(({ reference }, index) => uses.findIndex((use) => use.reference === reference) === index)
+    .map(({ reference, at }) => ({
+      ...secretReferenceApproval(reference, at),
+      ...at,
+      scope: `secret-reference:${reference}`,
+      parts: [{ content: reference }],
+    }));
+
+/** Every secret reference in a project's configuration, whether or not anything uses it. */
+export const secretUses = ({ document, pendingSites }: LoadScopedLandofile): readonly SecretUse[] => [
+  ...referencesIn(document),
+  ...pendingSites.flatMap(({ path, template }) =>
+    [
+      ...template.segments.flatMap((part) => (part.kind === "SecretRefSegment" ? [part.name] : [])),
+      ...expressionScopeMembers(template, "secrets").members,
+    ].map((reference): SecretUse => ({ reference, path })),
+  ),
+];
+
+const usedSecretReferences = (input: ExposureInput, file: string) =>
+  secretReferenceExposures(
+    secretUses(input.landofile)
+      .filter(({ path }) => readsOutsideHostCode(input, path))
+      .map(({ reference, path }) => ({ reference, at: declaredAt(input, file, path) })),
+  );
+
+/** A recorded plan still names the secrets of its services and of the tasks and steps it can run. */
+const recordedSecretReferences = (
+  plan: AppPlanBase & { readonly events?: AppPlan["events"] },
+  file: string,
+) => {
+  const values = (grants: readonly { readonly source: SecretFileSource }[] = []) =>
+    grants.map(({ source }) => (source.kind === "value" ? source.value : undefined));
+  const services = Object.fromEntries(
+    Object.entries(plan.services).map(([name, { secretFiles, buildSecrets, ...service }]) => [
+      name,
+      { ...service, secrets: values(secretFiles), build: { secrets: values(buildSecrets) } },
+    ]),
+  );
+  const tooling = Object.fromEntries(
+    Object.entries(effectiveToolingForPlan(plan) ?? {}).filter(([, task]) => !isHostOnlyTask(task)),
+  );
+  const steps = Object.entries(plan.events ?? {}).flatMap(([event, planned]) =>
+    planned.flatMap(({ source, sourceIndex, step }) =>
+      source === "host" || (typeof step === "object" && "service" in step && step.service === ":host")
+        ? []
+        : [{ path: ["events", event, sourceIndex], step }],
+    ),
+  );
+  const runs = [...Object.keys(tooling).map((name) => ["tooling", name]), ...steps.map(({ path }) => path)];
+  const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
+  return secretReferenceExposures(
+    [
+      ...referencesIn({ services, tooling }),
+      ...steps.flatMap(({ path, step }) => referencesIn(step, path)),
+      ...runs.flatMap((path) =>
+        sitesUnder(sites, path).flatMap(({ captures }) =>
+          referencesIn(captures).map(({ reference }) => ({ reference, path })),
+        ),
+      ),
+    ].map(({ reference, path }) => ({ reference, at: declaredAt({ plan }, file, path) })),
+  );
+};
+
 const proxyReads = (input: ExposureInput, file: string): readonly EnvironmentRead[] => {
   if (hasConfiguredProxy(input.globalConfig?.outboundProxy)) return [];
   const { context, document } = input.landofile;
@@ -179,17 +273,21 @@ export const projectReads = (landofile: LoadScopedLandofile) => {
 export const collectEnvironmentExposures = (input: ExposureInput, file: string) => {
   const { context } = input.landofile;
   const { loaded, authored } = projectReads(input.landofile);
-  return projectEnvironmentReads(context.env ?? {}, [
+  const reads = projectEnvironmentReads(context.env ?? {}, [
     ...loaded,
     ...authored.flatMap(({ site, reads }) => (readsOutsideHostCode(input, site.path) ? reads : [])),
     ...secretReads(input, file),
     ...proxyReads(input, file),
-  ]).map(environmentExposure);
+  ]);
+  return [...reads.map(environmentExposure), ...usedSecretReferences(input, file)];
 };
 
-/** A recorded plan has its interpolated values already, but a secret can still read the host. */
+/** A recorded plan has its interpolated values already, but its secrets are still read from the host. */
 export const recordedEnvironmentExposures = (
   plan: AppPlanBase,
   file: string,
   env: Readonly<Record<string, string | undefined>>,
-) => projectEnvironmentReads(env, secretReads({ plan }, file)).map(environmentExposure);
+) => [
+  ...projectEnvironmentReads(env, secretReads({ plan }, file)).map(environmentExposure),
+  ...recordedSecretReferences(plan, file),
+];

@@ -337,7 +337,10 @@ services:
       API_TOKEN: "${secret:API_TOKEN}"
 ```
 
+A dry run never asks for approval, so [approve the new reference](../config/project-approval.mdx#approve-secret-references) first:
+
 ```sh
+lando app:trust
 lando start --dry-run
 ```
 

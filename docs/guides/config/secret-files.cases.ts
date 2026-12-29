@@ -131,7 +131,7 @@ export const cases: readonly GuideCase[] = [
           await Bun.write(join(context.testDir, "cert.pem"), CERTIFICATE);
         });
         yield* Effect.addFinalizer(() => withoutSources("lando destroy --yes --volumes").pipe(Effect.orDie));
-        yield* withFirst("lando start --format=json");
+        yield* withFirst("lando start --trust-project --format=json");
 
         for (const service of ["web", "sealed"]) {
           expect(yield* files(service), service).toEqual(delivered(FIRST));
