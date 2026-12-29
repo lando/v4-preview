@@ -1,5 +1,5 @@
-import { VolumeOperationError } from "@lando/sdk/errors";
-import { snapshotRecoveryAdvice } from "./snapshot-engine.ts";
+import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
+import { publicationOutageAdvice, snapshotRecoveryAdvice } from "./snapshot-engine.ts";
 import { runtimeRemediation } from "./transport-error.ts";
 
 export type ArchivePhase = "extract" | "publish" | "dispose";
@@ -19,10 +19,17 @@ export interface ArchiveFailureInput {
 }
 
 export const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFailureInput): string => {
+  const { cause } = input;
   const verification =
-    input.cause instanceof VolumeOperationError && input.cause.operation === "verifyPublicationEngine"
-      ? input.cause.remediation
+    cause instanceof VolumeOperationError && cause.operation === "verifyPublicationEngine"
+      ? cause.remediation
       : undefined;
+  // Without a predecessor the probe fails directly. The helper's own run.* errors
+  // can carry the same tags, but their advice may tell the user to repeat the restore.
+  const outage =
+    (cause instanceof ProviderUnavailableError || cause instanceof ProviderInternalError) &&
+    !cause.operation.startsWith("run.");
+  const recovery = outage ? publicationOutageAdvice(cause) : snapshotRecoveryAdvice;
   switch (phase) {
     case "extract":
       if (outOfSpace(stderr)) return freeSpaceRemediation;
@@ -32,12 +39,12 @@ export const phaseRemediation = (phase: ArchivePhase, stderr: string, input: Arc
     case "publish":
       if (verification) return `The new contents may already be installed. ${verification}`;
       if (input.exitCode === 0)
-        return `The new contents may already be installed. ${snapshotRecoveryAdvice} Then run \`lando start\` to finish the swap.`;
+        return `The new contents may already be installed. ${recovery} Then run \`lando start\` to finish the swap.`;
       return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
       if (verification) return `The new contents are installed. ${verification}`;
-      if (input.cause instanceof VolumeOperationError && input.cause.operation === "restoreVolume")
-        return `The new contents are installed. ${snapshotRecoveryAdvice} Then run \`lando start\` to remove the previous copy.`;
+      if (outage || (cause instanceof VolumeOperationError && cause.operation === "restoreVolume"))
+        return `The new contents are installed. ${recovery} Then run \`lando start\` to remove the previous copy.`;
       return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
     default:
       return phase satisfies never;

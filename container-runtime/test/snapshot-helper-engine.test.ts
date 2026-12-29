@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import { AppId } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
@@ -174,63 +174,71 @@ test("publication does not remove its helper on an engine switched by onCommit",
 });
 
 test.each([
-  ["replacement", false],
-  ["replacement", true],
-  ["transient /info failure", false],
-  ["transient /info failure", true],
+  ["replacement", "publish", false],
+  ["replacement", "publish", true],
+  ["replacement", "dispose", false],
+  ["transient /info failure", "publish", false],
+  ["transient /info failure", "publish", true],
+  ["transient /info failure", "dispose", false],
+  ["broken /info read", "publish", false],
+  ["bad inspection", "dispose", false],
 ] as const)(
-  "a %s after zero exit leaves publication unconfirmed (interrupted: %s)",
-  async (scenario, interrupted) => {
+  "a %s after zero %s exit preserves the recovery diagnosis (interrupted: %s)",
+  async (scenario, phase, interrupted) => {
     const { plane, engine, change, changed, foreign } = coldPlane();
     const controller = new AbortController();
-    const probe = new ProviderUnavailableError({
+    const ProbeError = scenario === "broken /info read" ? ProviderInternalError : ProviderUnavailableError;
+    const probe = new ProbeError({
       providerId: "lando",
-      operation: "info",
-      message: "Connection reset",
-      remediation: "Retry the probe.",
+      operation: "podman-api",
+      message: "Could not read the runtime response",
+      remediation: "Run `lando doctor`, then retry the command. Run `lando setup` if the runtime is down.",
     });
+    const { history } = engine.containers;
     engine.observers.set("container.wait", () => {
-      const command = classifyVolumeArchiveCommand(engine.containers.history.at(-1)?.config.Cmd ?? []);
-      if (command.kind !== "publish") return;
+      if (classifyVolumeArchiveCommand(history.at(-1)?.config.Cmd ?? []).kind !== phase) return;
       if (scenario === "replacement") change();
+      else if (scenario === "bad inspection") engine.fail("container.inspect", { status: 200, body: "{}" });
       else engine.fail("engine.info", probe);
       if (interrupted) controller.abort();
     });
-    let committed = false;
+    let commits = 0;
 
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(
-        plane.restoreVolume(restore, {
-          onCommit: () => {
-            committed = true;
-          },
-        }),
-      ),
+      Effect.scoped(plane.restoreVolume(restore, { onCommit: () => commits++ })),
       { signal: controller.signal },
     );
 
     expect(changed()).toBe(scenario === "replacement");
     expect(foreign).toEqual([]);
-    expect(committed).toBe(false);
-    const calls = engine.containers.history.map(({ config }) =>
-      classifyVolumeArchiveCommand(config.Cmd ?? []),
-    );
-    expect(calls.some(({ kind }) => kind === "dispose")).toBe(false);
+    expect(commits).toBe(phase === "dispose" ? 1 : 0);
+    const calls = history.map(({ config }) => classifyVolumeArchiveCommand(config.Cmd ?? []));
+    expect(calls.some(({ kind }) => kind === "dispose")).toBe(phase === "dispose");
     const publication = calls.find(({ kind }) => kind === "publish");
-    if (publication?.kind !== "publish" || !Exit.isFailure(exit))
-      throw new Error("Expected failed publication");
+    if (publication?.kind !== "publish" || !Exit.isFailure(exit)) throw new Error("Expected failed restore");
     expect(Cause.hasInterrupts(exit.cause)).toBe(interrupted);
     const { kind, error, additionalErrors } = failureOutcomeFromCause(exit.cause);
     expect(kind).toBe("typed");
+    if (!(error instanceof VolumeOperationError)) throw error;
     expect(error).toMatchObject({
-      _tag: "VolumeOperationError",
       operation: "restoreVolume",
       store: target.store,
-      details: { phase: "publish", exitCode: 0, replaced: `.lando-replaced-${publication.id}` },
-      cause: scenario === "replacement" ? { _tag: "VolumeOperationError" } : probe,
-      remediation: expect.stringContaining("`lando start`"),
+      details: { phase, replaced: `.lando-replaced-${publication.id}` },
     });
-    expect(error).toMatchObject({ remediation: expect.stringContaining(snapshotEngineRemediation) });
+    if (phase === "publish") expect(error.details).toMatchObject({ exitCode: 0 });
+    expect(error.remediation).toMatch(/do not repeat.*`lando start`/iu);
+    if (scenario === "replacement") {
+      expect(error.cause).toBeInstanceOf(VolumeOperationError);
+      expect(error.remediation).toContain(snapshotEngineRemediation);
+    } else if (scenario === "bad inspection") {
+      expect(error.cause).toMatchObject({ _tag: "ProviderInternalError", operation: "run.inspect" });
+      expect(error.remediation).not.toMatch(/graphRoot|original engine|rerun/iu);
+    } else {
+      expect(error.cause).toBeInstanceOf(ProbeError);
+      expect(error.cause).toMatchObject(probe);
+      expect(error.remediation).toMatch(/`lando doctor`.*`lando setup`.*original engine.*`lando start`/iu);
+      expect(error.remediation).not.toMatch(/graphRoot|retry|try again/iu);
+    }
     expect(additionalErrors).toMatchObject(
       scenario === "replacement" ? [{ role: "cleanup", error: { _tag: "VolumeOperationError" } }] : [],
     );
