@@ -83,3 +83,30 @@ every invocation within each fixture. The router-clash case alone adds
 `LANDO_ROUTER_HTTPS_PORT=80`. Only the exact three known unsupported responses
 count as refusals. No refusal earns parity. This is a compiled CLI comparison
 of selected guide components, not an upstream guide runner or provider test.
+
+## Compare at one installation path
+
+Use this layout to compare path-dependent output such as `shellenv`. Keep the
+original `guides.py` reports as separate controls and replay them with that
+driver. Neither layout rewrites any output. Both use the same frozen scenarios,
+invocations, fixture checks and reference assertions.
+
+```bash
+python3 -B "$suite/same_path.py" run "$source" "$reference" "$stage" "$new_report"
+# For generic Linux append --candidate-entry lando-linux-x64 to run.
+python3 -B "$suite/same_path.py" replay "$new_report" "$trusted_sha256"
+```
+
+Use canonical, trusted install directories and an executable report volume
+with room for a full reference copy (allow 300 MiB). The reference contains
+only `lando`. The candidate contains its executable and the three pinned Blood
+notices under `licenses/blood`. Extra files, directories and links are rejected.
+The driver copies each package in turn to a fresh private root, reusing the
+absolute `install/lando` path. Only the copied generic executable is renamed.
+The report records original and staged file sizes, digests and modes, including
+directory modes, and verifies the copies before and after each side's suite.
+Offline replay checks that the recorded directory matches the two POSIX
+reference assignments without executing the shell output. Retain the printed
+report digest separately. These checks assume trusted binaries and stable
+input trees. They cannot detect transient changes restored between snapshots.
+The Linux path regression uses `/usr/bin/readlink` and `/proc/self/exe`.
