@@ -15,6 +15,8 @@ import { StateStoreError } from "@lando/sdk/errors";
 import { ServiceName, snapshotHandle } from "@lando/sdk/schema";
 import { DataMover, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
+import { requireCheckpointNotRetiring } from "../src/checkpoint-verify.ts";
+import { RECOVERY_JOURNAL, RECOVERY_JOURNAL_VERSION } from "../src/recovery-journal.ts";
 import {
   type CheckpointFixture,
   archivedCheckpoint,
@@ -239,3 +241,37 @@ test("an interrupted final journal removal stays discoverable and retryable with
       expect((yield* recoveryInventory(f)).records).toEqual([]);
     }),
   ));
+
+test.each(["held", "unreadable"] as const)(
+  "requireCheckpointNotRetiring refuses a visible checkpoint with a %s apps-gc journal",
+  (state) =>
+    withCheckpoints((f) =>
+      Effect.gen(function* () {
+        const { checkpoint } = yield* archivedCheckpoint(f);
+        const journalPath = join(f.paths.checkpointsDir, f.owner.ownerKey, RECOVERY_JOURNAL);
+        yield* Effect.promise(() =>
+          writeFile(
+            journalPath,
+            state === "held"
+              ? JSON.stringify({
+                  version: RECOVERY_JOURNAL_VERSION,
+                  data: {
+                    root: f.owner.appRoot,
+                    dataRoot: f.paths.roots.userDataRoot,
+                    checkpoints: [checkpoint],
+                    snapshots: [],
+                  },
+                })
+              : "{",
+          ),
+        );
+
+        const failure = yield* requireCheckpointNotRetiring(checkpoint).pipe(Effect.flip);
+        expect(failure).toMatchObject(
+          state === "held"
+            ? { _tag: "AppCheckpointRestoreError", reason: "checkpoint-retired", checkpointId: checkpoint.id }
+            : { _tag: "DataTransferError", operation: "checkpoint-gc-journal" },
+        );
+      }),
+    ),
+);

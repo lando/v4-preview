@@ -804,6 +804,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "data-mover/src/recovery-journal.ts",
       "data-mover/src/recovery-owner.ts",
       "engine/src/operations/apps-gc.ts",
+      "engine/src/operations/apps-gc-revalidation.ts",
       "engine/src/operations/missing-app-root-schema.ts",
       "engine/src/operations/missing-root-candidates.ts",
       "engine/src/operations/missing-root-recovery.ts",

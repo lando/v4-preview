@@ -57,12 +57,12 @@ export const removeConfirmedSnapshots = Effect.fnUntraced(function* (
       Effect.catchTag("DataTransferError", (failure) =>
         Effect.gen(function* () {
           if (failure.operation !== "remove-checkpoint-member") return yield* failure;
-          const latest = yield* mover.listSnapshots(filter);
+          const latest = yield* listForRetention(mover, filter);
           const key = snapshotCatalogKey(snapshot);
-          const pinned = latest.some(
-            (info) => snapshotCatalogKey(info) === key && (info.checkpointRefs?.length ?? 0) > 0,
+          const stillEligible = latest.some(
+            (info) => snapshotCatalogKey(info) === key && (info.checkpointRefs?.length ?? 0) === 0,
           );
-          if (!pinned) return yield* failure;
+          if (stillEligible) return yield* failure;
         }),
       ),
     ),
