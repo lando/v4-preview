@@ -344,8 +344,9 @@ priv fn stock_description(row: RecipeMetadata, inv: Invocation) -> support.Respo
     let .Ok(defaults) = try std.json.decode<Vec<StockRecipe>>(recipe_defaults()) else { return unsupported(inv) }
     for recipe in defaults {
         if recipe.id != row.id { continue }
-        let .Ok(view) = try app.inspectRecipe(row.id) else { return unsupported(inv) }
-        if !view.conclusive || recipe.outputs.len() != row.files.len() { return unsupported(inv) }
+        // The pinned row proves declarative preparation with default answers.
+        // Runtime expressions stay literal in the Landofile until planning.
+        if recipe.outputs.len() != row.files.len() { return unsupported(inv) }
         let skip = false
         for i in 0..row.files.len() {
             if row.files[i] != recipe.outputs[i].destination { return unsupported(inv) }

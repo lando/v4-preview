@@ -11,9 +11,12 @@ import tempfile
 from pathlib import Path
 
 CATALOG = Path(__file__).with_suffix(".json")
-REVIEWED = "d7bc8e1d81f77e51ed363c92c1cfd002738786173878997a1872fee6b264bf2d"
+REVIEWED = "cb11f0eac85bc560996823b54272a564b6561f76c57ff051d87b9f30241c1cee"
 IDS = ("node-postgres", "toolbox", "empty", "astro", "sveltekit", "nextjs",
-       "lamp", "lemp", "joomla", "drupal", "eleventy", "jekyll", "hugo")
+       "lamp", "lemp", "joomla", "drupal", "eleventy", "jekyll", "hugo",
+       "wordpress", "bedrock", "laravel", "symfony", "backdrop", "craft",
+       "node-api", "mean", "django", "drupal-cms", "drupal-contrib",
+       "wordpress-plugin", "fastapi", "rails", "node-ts")
 TOKEN = "__NATIVE_NAME__"
 
 # Same bundled resolution and preparation as core/src/recipes/recipe-fixture.ts.
@@ -91,6 +94,13 @@ def emit(out):
     data = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
     if hashlib.sha256(data.encode()).hexdigest() != REVIEWED or '"####' in data:
         raise ValueError("Review changed bundled recipe defaults")
+    # Preparation is independent of app preview status. Require one reviewed
+    # row and the exact ordered scaffold destinations for every stock ID.
+    files = {row["id"]: row["files"] for row in json.loads(metadata)}
+    if ([row["id"] for row in rows] != list(IDS) or len(files) != len(IDS)
+            or set(IDS) != files.keys()
+            or any([item["destination"] for item in row["outputs"]] != files[row["id"]] for row in rows)):
+        raise ValueError("Review stock recipe preparation coverage")
     print(f'fn recipe_defaults() -> str {{ r####"{data}"#### }}', file=out)
 
 

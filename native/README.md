@@ -127,8 +127,10 @@ PyYAML 6 for `python3 template_catalog.py` (review stdout against
 ### Describe a stock recipe
 
 In the isolated lint profile above, `recipes:describe ID -j` and redirected
-plain text support default answers for node-postgres, toolbox, empty, astro,
-sveltekit, nextjs, lamp, lemp, joomla, drupal, eleventy, jekyll and hugo.
+plain text support default answers for all 28 bundled recipes. The pinned
+descriptions preserve service expressions as literal Landofile text. A ready
+description means the default files can be prepared for this directory.
+Runtime graph inspection via `--preview` has separate requirements below.
 The working directory needs a safe ASCII basename, a regular `.lando.stop`
 in its parent and no Landofile layers in that parent. Only stock scaffold
 destinations and an empty regular `.lando.yml` may be present at the top

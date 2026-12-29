@@ -87,6 +87,13 @@ def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic
     skipped = row["files"] if set(files).intersection(row["files"]) else []
     require(preview["conflicts"] == conflicts and preview["skippedScaffold"] == skipped,
             f"Bad conflicts or skipped files: {args}")
+    if row["id"] == "node-ts":
+        require('{{ default(env.LANDO_NODE_VERSION, "lts") }}' in preview["landofile"]
+                and '{{ default(env.LOG_LEVEL, "info") }}' in preview["landofile"],
+                "Node preparation must preserve environment expressions")
+    if row["id"] == "wordpress":
+        require('WP_HOME: "{{ service.url }}"' in preview["landofile"],
+                "WordPress preparation must preserve the deferred route")
     data = preview["landofile"].encode()
     app_name = re.sub("[^a-z0-9]+", "-", name.lower()).strip("-")
     require(f"\nname: {app_name}\n".encode() in data and preview["outputs"][0] == {
@@ -99,13 +106,13 @@ def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic
 def descriptions(rows, reference):
     defaults = json.loads((ROOT / "recipe_defaults.json").read_text())
     eligible = {item["id"] for item in defaults}
-    require("empty" in eligible and eligible <= rows.keys() and len(eligible) == len(defaults),
+    require(eligible == rows.keys() and len(defaults) == 28,
             "Invalid bundled defaults")
-    for recipe, row in rows.items():
+    for row in rows.values():
         for fmt in ("json", "text"):
-            description(row, fmt, reference, eligible=recipe in eligible)
+            description(row, fmt, reference)
     label = "exact" if reference else "checked locally without --baseline"
-    print(f"Stock full JSON/text: {2 * len(eligible)} {label}, {2 * (len(rows) - len(eligible))} refused")
+    print(f"Stock full JSON/text: {2 * len(eligible)} {label}")
 
     empty = rows["empty"]
     for fmt in ("json", "text"):
@@ -123,9 +130,16 @@ def descriptions(rows, reference):
         description(empty, "json", None, eligible=False, **case)
     # Vary the name independently of the acceptance fixtures. These recipes
     # also interpolate it into auxiliary files with separate output digests.
-    for recipe in ("node-postgres", "hugo", "eleventy"):
-        if recipe in eligible:
-            description(rows[recipe], "json", reference, name="second-project")
+    for recipe in ("node-postgres", "hugo", "eleventy", "mean"):
+        description(rows[recipe], "json", reference, name="second-project")
+    for recipe, file in (("mean", "package.json"), ("mean", "server.js"), ("rails", "Gemfile")):
+        description(rows[recipe], "json", reference, files=(file,))
+        description(rows[recipe], "json", None, eligible=False, link=file)
+    # A deferred runtime graph does not prevent preparation or hide conflicts.
+    for recipe in ("node-ts", "wordpress"):
+        description(rows[recipe], "json", reference, files=(".lando.yml",))
+        description(rows[recipe], "json", None, eligible=False, boundary=False)
+        description(rows[recipe], "json", None, eligible=False, overrides={"LOG_LEVEL": "synthetic-private"})
     # Exercise name expansion in both the Landofile and a second output.
     for name in ("...Alpha", "Beta...", " ---MiXed--- ", "...MiXed_-.  words___", "yes-no", "a" * 40):
         description(rows["node-postgres"], "json", reference, name=name)

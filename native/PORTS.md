@@ -27,14 +27,15 @@ refused. The matrix provides no execution or provider authorization.
 
 ## Stock descriptions on the pure config workspace
 
-On the `9badcd7a` base the linked Linux x64 release measured 2,464,184
-executable bytes and 2,495,134 installed bytes with notices. Full descriptions
-add 73,728 bytes over the linked inspection build. The 13 reviewed recipes
-use pinned preparation data, a conservative directory check and recomputed
-name-dependent output descriptors. [Compiled tests](test-recipes.py) compare
-JSON and redirected text in isolated projects and verify no writes. Remaining
-gaps include 15 recipes, ordinary shell profiles, nonempty project layers,
-runtime projections, YAML, interactive formatting and initialization.
+On the `ea4cbb5a` base the Linux x64 release grew from 2,476,472 to
+2,521,528 executable bytes (2,552,478 installed with notices). All 28
+descriptions use pinned declarative preparation data, a conservative
+directory check and recomputed name-dependent output descriptors.
+[Compiled tests](test-recipes.py) compare JSON and redirected text in
+isolated projects and verify no native writes. Runtime inspection still
+reports 13 conclusive, 14 preview and one refused by default. Remaining
+gaps include ordinary shell profiles, nonempty project layers, runtime
+projections, YAML, interactive formatting and initialization.
 
 ## Earlier bundled recipe inspection
 
