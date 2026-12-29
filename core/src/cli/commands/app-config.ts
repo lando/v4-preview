@@ -49,7 +49,11 @@ type ReadOptions = AppConfigViewOptions & {
   readonly local?: never;
 };
 type EditOptions = Writes.AppConfigEditOptions & { readonly editor?: string };
-export type AppConfigOptions = { readonly format?: "json" | "yaml" | "table" } & (
+export type AppConfigOptions = {
+  readonly format?: "json" | "yaml" | "table";
+  /** `--value-file <path>` (`-` for stdin); resolved to `value` by the command spec. */
+  readonly valueFile?: string;
+} & (
   | ReadOptions
   | (Writes.AppConfigSetOptions & { readonly subcommand: "set" })
   | (Writes.AppConfigUnsetOptions & { readonly subcommand: "unset" })

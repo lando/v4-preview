@@ -45,6 +45,7 @@ import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import {
   type GlobalConfigOptions,
   describeGlobalConfig,
@@ -128,7 +129,17 @@ export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
     resultSchema: GlobalConfigResultSchema,
     validateInput: (input) => validateConfigInput("meta:global:config", input),
     redactionTokens: configRedactionTokens,
-    run: (input) => runGlobalConfig(globalConfigOptionsFromInput(input)),
+    run: Effect.fnUntraced(function* (input: unknown) {
+      const options = globalConfigOptionsFromInput(input);
+      const resolved = yield* resolveConfigSetValue(options, {
+        command: "meta:global:config",
+        label: "global:config",
+        subcommand: options.subcommand ?? "view",
+        key: options.key,
+        path: options.path,
+      });
+      return yield* runGlobalConfig(resolved);
+    }),
     render: (result) => presentGlobalConfigResult(result),
   });
 
@@ -150,7 +161,17 @@ const makeGlobalConfigVerbSpec = (
     ...builtInMeta(`meta:global:config:${subcommand}`),
     resultSchema: GlobalConfigResultSchema,
     redactionTokens: configRedactionTokens,
-    run: (input) => runGlobalConfig({ ...globalConfigOptionsFromInput(input), subcommand }),
+    run: Effect.fnUntraced(function* (input: unknown) {
+      const options = globalConfigOptionsFromInput(input);
+      const resolved = yield* resolveConfigSetValue(options, {
+        command: `meta:global:config:${subcommand}`,
+        label: "global:config",
+        subcommand,
+        key: options.key,
+        path: options.path,
+      });
+      return yield* runGlobalConfig({ ...resolved, subcommand });
+    }),
     render: (result) => presentGlobalConfigResult(result),
   });
 

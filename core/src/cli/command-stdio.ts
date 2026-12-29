@@ -48,18 +48,27 @@ const stdoutTerminalError = (command: string): CommandStdioError =>
     remediation: "Redirect or pipe stdout, for example: lando db:export - > dump.sql",
   });
 
-const stdinTerminalError = (command: string): CommandStdioError =>
+/**
+ * The terminal-stdin refusal shared by every command that reads stdin as
+ * data. Callers whose input has a more specific name (a config `set` value)
+ * pass it, with a remediation showing their own invocation shape.
+ */
+export const stdinTerminalError = (
+  command: string,
+  input?: { readonly valueLabel?: string; readonly remediation?: string },
+): CommandStdioError =>
   new CommandStdioError({
-    message: `Command ${command} cannot read ${command === "db:creds:apply" ? "the administrator password" : "its input"} from a terminal stdin.`,
+    message: `Command ${command} cannot read ${input?.valueLabel ?? (command === "db:creds:apply" ? "the administrator password" : "its input")} from a terminal stdin.`,
     command,
     stream: "stdin",
     reason: "terminal",
     remediation:
-      command === "db:creds:apply"
+      input?.remediation ??
+      (command === "db:creds:apply"
         ? "Pipe the current administrator password through stdin: secret-producer | lando db:creds:apply --yes -. Omit - for a masked prompt."
         : command === "db:import"
           ? "Pipe or redirect stdin, for example: lando db:import - --yes < dump.sql"
-          : `Pipe or redirect the input for ${command}, then retry.`,
+          : `Pipe or redirect the input for ${command}, then retry.`),
   });
 
 const stdinReadError = (command: string, cause: unknown): CommandStdioError =>
