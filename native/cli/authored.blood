@@ -119,6 +119,10 @@ fn static_slug(name: str) -> bool {
 // Restrict the authored surface before applying the shared UI redactor.
 // Check every layer before folding and before any selector or projection.
 fn view_atom(text: str) -> bool {
+    view_name(text, false)
+}
+
+priv fn view_name(text: str, traversal_only: bool) -> bool {
     if text.is_empty() || text.len() > 96 || ui.secret_field(text) { return false }
     for i in 0..text.len() {
         let c = text.byte(i)
@@ -129,8 +133,25 @@ fn view_atom(text: str) -> bool {
     for word in name.replace("-", ".").replace("_", ".").split(".") {
         if word == "pwd" || word == "pin" || word == "otp" { return false }
     }
-    for marker in ["secret", "pass", "token", "auth", "credential", "cookie", "private", "key", "header", "env", "include", "script", "ssh", "bearer", "ghp_", "github_pat", "akia", "sk-", "eyj"] {
+    for marker in ["secret", "pass", "token", "auth", "credential", "cookie", "private", "key", "header", "include", "script", "ssh", "bearer", "ghp_", "github_pat", "akia", "sk-", "eyj"] {
         if name.contains(marker) { return false }
+    }
+    if !name.contains("env") { return true }
+    if !traversal_only { return false }
+    for marker in [
+        "dotenv", "direnv", "environment", "getenv", "setenv", "printenv",
+        "envfile", "envvar", "envrc", "envdata", "envdump", "envconfig", "envvalue", "envbackup",
+    ] {
+        if name.contains(marker) { return false }
+    }
+    let seen = false
+    for i in 0..name.len() {
+        let c = text.byte(i)
+        if c == '.' || c == '-' || c == '_' { seen = false }
+        if !name.matches_at(i, "env") { continue }
+        if seen || i == 0 || i + 3 == name.len() || !text.matches_at(i, "env") ||
+            !std.text.is_ascii_lower(text.byte(i - 1)) || !std.text.is_ascii_lower(text.byte(i + 3)) { return false }
+        seen = true
     }
     true
 }
@@ -140,6 +161,26 @@ fn view_path(path: str) -> bool {
         if !part.is_empty() && !view_atom(part) { return false }
     }
     true
+}
+
+priv struct AuthoredRoot {
+    location: str,
+    public_path: Option<str>,
+}
+
+// Discovery supplies the location. A traversal-only root never becomes
+// parser provenance, a layer path, or a diagnostic coordinate.
+priv fn authored_root(root: str, req: ViewRequest, trust_project: bool) -> Option<AuthoredRoot> {
+    if ui.redactor([]).text(root) != root { return .None }
+    if view_path(root) { return .Some(AuthoredRoot { location: root.clone(), public_path: .Some(root.clone()) }) }
+    if req.validate || trust_project || (req.source != "merged" && req.source != "resolved" && !(req.source == "raw" && req.summary)) { return .None }
+    if !root.starts_with("/") || root.len() > 4096 { return .None }
+    let parts = root.replace(" ", "-").split("/")
+    for i in 1..parts.len() {
+        let part = parts[i]
+        if part.is_empty() || part == "." || part == ".." || !view_name(part, true) { return .None }
+    }
+    .Some(AuthoredRoot { location: root.clone(), public_path: .None })
 }
 
 // Only non-service projections of a single canonical document can
@@ -224,7 +265,7 @@ priv fn view_result(id: str, inv: Invocation, payload: str, text: str) -> suppor
     support.Response { text: text.clone(), silent: text.is_empty() }
 }
 
-priv struct ViewLayer { layer: str, name: str, path: str, root: u64, content: str }
+priv struct ViewLayer { layer: str, name: str, path: Option<str>, root: u64, content: str }
 
 priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Document,
                     root: u64, layers: Vec<ViewLayer>, parts: Vec<str>) -> support.Response {
@@ -266,12 +307,13 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
             rows.begin_array()
             let any = false
             for layer in layers {
+                let .Some(path) = layer.path else { return unsupported(inv) }
                 rows.begin_object()
                 rows.field_str("layer", layer.layer)
-                rows.field_str("file", layer.path)
+                rows.field_str("file", path)
                 rows.field_str("form", "yaml")
                 if !text.is_empty() { text.push("\n") }
-                text.push("${layer.layer}\t${layer.path}\t")
+                text.push("${layer.layer}\t$path\t")
                 let choice = selected(doc, layer.root, req.selector)
                 if choice is .Unknown { return unsupported(inv) }
                 if choice is .Found(index) {
@@ -305,13 +347,13 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
     view_result(id, inv, out.finish(), text)
 }
 
-priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: Vec<str>) -> support.Response
+priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: AuthoredRoot, parts: Vec<str>) -> support.Response
     needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
     let redactor = ui.redactor([])
-    if !view_path(root) || redactor.text(root) != root { return unsupported(inv) }
-    let entries = std.sys.Fs.list(root)?
+    let entries = std.sys.Fs.list(root.location)?
     let doc = config.document()
-    let empty = config.Node { kind: .Object, file: root.clone(), layer: "", line: 1, column: 1 }
+    let file = if root.public_path is .Some(public) { public.clone() } else { "" }
+    let empty = config.Node { kind: .Object, file, layer: "", line: 1, column: 1 }
     let merged = doc.add(move empty)
     let layers: Vec<ViewLayer> = []
     let names = ["base", "dist", "upstream", "canonical", "local", "user"]
@@ -340,22 +382,24 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         let stem = if layer == "canonical" { ".lando" } else { ".lando.$layer" }
         let name = "$stem.yml"
         if !files.contains(name) { continue }
-        let path = std.path.join(root, name)
-        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+        let location = std.path.join(root.location, name)
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(location, 1048576)?
+        let path: Option<str> = if root.public_path is .Some(public) { .Some(std.path.join(public, name)) } else { .None }
         let .Ok(content) = try bytes.to_str() else { return unsupported(inv) }
         if req.summary && !literal_layer(content) { return unsupported(inv) }
         let first = doc.nodes.len()
-        let item = match try config.parse(mut doc, path, layer, content) {
+        let item = match try config.parse(mut doc, path ?? "", layer, content) {
             .Ok(node) => node,
             .Err(problem) => {
-                if req.summary { return unsupported(inv) }
+                if req.summary || path.is_none() { return unsupported(inv) }
                 return parse_failure(id, inv, content, problem)
             },
         }
         if doc.nodes.len() > 65536 { return unsupported(inv) }
         let single = layer_count == 1 && layer == "canonical" && !inv.trust_project
         if req.validate && single && inv.format == "json" {
-            if strict_view(id, inv, content, path, doc, item) is .Some(answer) { return answer }
+            let .Some(public) = path else { return unsupported(inv) }
+            if strict_view(id, inv, content, public, doc, item) is .Some(answer) { return answer }
         }
         let narrow = single && !parts.is_empty() && parts[0] != "services" && parts[0] != "name" &&
             (req.source == "raw" || req.source == "merged")
@@ -371,7 +415,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
         let ordinary = safe_layer(doc, first, item, narrow, model)
         let lower: Option<u64> = .None
         if !ordinary {
-            if !scalar || layer != "canonical" || entries.len() != layers.len()+1 ||
+            if req.summary || !scalar || layer != "canonical" || entries.len() != layers.len()+1 ||
                 layers.len() > 1 || doc.nodes.len() > 128 || !literal_layer(content) { return unsupported(inv) }
             if layers.len() == 1 {
                 if layers[0].layer != "base" || !literal_layer(layers[0].content) { return unsupported(inv) }
@@ -397,7 +441,10 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: str, parts: 
             if !doc.nodes[group].keys.contains(doc.nodes[primary].text) { return unsupported(inv) }
         }
     }
-    if req.validate { return validate_view(id, inv, mut doc, merged, layers, root) }
+    if req.validate {
+        let .Some(public) = root.public_path else { return unsupported(inv) }
+        return validate_view(id, inv, mut doc, merged, layers, public)
+    }
     if req.source == "resolved" {
         let .Some(decoded) = resolved_root(mut doc, merged, model) else { return unsupported(inv) }
         merged = decoded
@@ -435,7 +482,13 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
         let missing: Option<support.Response> = try missing_view(id, inv, paths.data)
         return missing ?? unsupported(inv)
     }
-    let response: Option<support.Response> = try load_view(id, inv, req, root, parts)
+    let .Some(location) = authored_root(root, req, inv.trust_project) else { return unsupported(inv) }
+    if location.public_path.is_none() {
+        let .Ok(resolved) = try std.sys.Fs.resolve(root) else { return unsupported(inv) }
+        let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
+        if resolved != root || (cwd != root && !cwd.starts_with("$root/")) { return unsupported(inv) }
+    }
+    let response: Option<support.Response> = try load_view(id, inv, req, location, parts)
     response ?? unsupported(inv)
 }
 
@@ -511,7 +564,7 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
         let key = parts[2]
         let col = 0u64
         for layer in layers {
-            if layer.path != problem.file { continue }
+            if layer.path != .Some(problem.file.clone()) { continue }
             let lines = layer.content.lines()
             if problem.line > lines.len() { return unsupported(inv) }
             let row = lines[problem.line-1]
@@ -535,5 +588,41 @@ test "authored selectors isolate keys, quoted segments and array indices" {
     assert selector_parts("x[01]") == .Some(["x", "01"])
     for bad in ["x..y", "x.", "x[1", "x[]", "x[-1]", "x.password"] {
         assert selector_parts(bad).is_none()
+    }
+}
+
+test "authored traversal-only roots cannot become public paths" {
+    for part in ["denver", "renville", "denver-renville"] {
+        let path = "/tmp/$part/project"
+        assert !view_path(path)
+        assert !view_atom(part)
+        for source in ["merged", "resolved"] {
+            let .Some(choice) = authored_root(path, ViewRequest { source: source.clone() }, false) else { assert false; return }
+            assert choice.public_path.is_none()
+            assert choice.location == path
+            assert authored_root(path, ViewRequest { source: source.clone() }, true).is_none()
+        }
+        assert authored_root(path, ViewRequest { source: "raw", selector: "name" }, false).is_none()
+        let .Some(summary) = authored_root(path, ViewRequest { source: "raw", summary: true }, false) else { assert false; return }
+        assert summary.public_path.is_none() && summary.location == path
+        assert authored_root(path, ViewRequest { source: "merged", validate: true }, false).is_none()
+    }
+    let public = "/tmp/plain app/project"
+    let .Some(choice) = authored_root(public, ViewRequest { source: "raw" }, false) else { assert false; return }
+    assert choice.public_path == .Some(public)
+    let nested = "/tmp/site repo/denver"
+    let .Some(hidden) = authored_root(nested, ViewRequest { source: "merged" }, false) else { assert false; return }
+    assert hidden.public_path.is_none() && hidden.location == nested
+}
+
+test "authored traversal rejects malformed locations and explicit sensitive markers" {
+    for path in [
+        "tmp/denver", "/tmp//denver", "/tmp/denver/", "/tmp/./denver", "/tmp/../denver",
+        "/tmp/denver/.env", "/tmp/denver/env", "/tmp/denver/myenvdumpfiles",
+        "/tmp/denver/venv", "/tmp/denver/dENVer", "/tmp/denver/renv1", "/tmp/denver/renv ille",
+        "/tmp/denver/secret", "/tmp/denver/pwd", "/tmp/denver/mydotenvfiles",
+        "/tmp/denver/myenvironmentdata", "/tmp/denver/renvilledenver", "/tmp/denver/café",
+    ] {
+        assert authored_root(path, ViewRequest { source: "merged" }, false).is_none()
     }
 }
