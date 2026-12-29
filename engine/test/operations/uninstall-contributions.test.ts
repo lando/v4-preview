@@ -448,7 +448,7 @@ describe("host uninstall contributions", () => {
     // Regression: binaryResolved + install-record purge previously called remove(userDataRoot)
     // even when blockUserDataRoot skipped the earlier user-data-root step, destroying evidence.
     const roots = makeUninstallRoots("lando-uninstall-contrib-record-block-");
-    const binary = join(roots.root, "external", "lando4");
+    const binary = join(roots.root, "external", "lando");
     const record = join(roots.userDataRoot, "install", "record.json");
     const evidence = join(roots.userDataRoot, "evidence.txt");
     const removed: string[] = [];
@@ -465,11 +465,13 @@ describe("host uninstall contributions", () => {
           data: {
             executable: {
               path: binary,
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              size: bytes.length,
-              channel: "stable",
-              platform: "linux-x64",
-              releaseVersion: "4.2.0",
+              builds: [
+                {
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  size: bytes.length,
+                  version: "4.2.0",
+                },
+              ],
             },
             shellProfiles: [],
           },
@@ -521,7 +523,7 @@ describe("host uninstall contributions", () => {
 
   test("owned contribution failure with a real install record still blocks install-record root purge", async () => {
     const roots = makeUninstallRoots("lando-uninstall-contrib-record-fail-");
-    const binary = join(roots.root, "external", "lando4");
+    const binary = join(roots.root, "external", "lando");
     const record = join(roots.userDataRoot, "install", "record.json");
     const evidence = join(roots.userDataRoot, "evidence.txt");
     const removed: string[] = [];
@@ -538,11 +540,13 @@ describe("host uninstall contributions", () => {
           data: {
             executable: {
               path: binary,
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              size: bytes.length,
-              channel: "stable",
-              platform: "linux-x64",
-              releaseVersion: "4.2.0",
+              builds: [
+                {
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  size: bytes.length,
+                  version: "4.2.0",
+                },
+              ],
             },
             shellProfiles: [],
           },

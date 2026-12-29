@@ -187,6 +187,8 @@ jobs:
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          # An advisory published upstream must not block unrelated changes. The nightly run keeps Composer's check on.
+          LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT: '{"COMPOSER_POLICY_ADVISORIES_BLOCK":"0"}'
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --include-deferred --shard=${{ matrix.shard }}/3

@@ -48,6 +48,7 @@ import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
 import { DOCTOR_SECTION_IDS } from "../../src/cli/commands/doctor-contract.ts";
 import { makeDoctorReport, renderDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
+import { renderInstallResult } from "../../src/cli/commands/install-result.ts";
 import { renderAppsListResult } from "../../src/cli/commands/list.ts";
 import { renderGlobalConfigResult } from "../../src/cli/commands/meta/global-config.ts";
 import { renderGlobalDestroyResult } from "../../src/cli/commands/meta/global-destroy.ts";
@@ -1087,6 +1088,19 @@ const surfaces: ReadonlyArray<{
       ),
   },
   {
+    name: "meta:install",
+    render: (ctx) =>
+      renderInstallResult(
+        {
+          status: "installed",
+          path: "/opt/bin/lando",
+          version: "4.0.0",
+          nextCommands: ['eval "$(/opt/bin/lando shellenv)"', "lando setup"],
+        },
+        ctx,
+      ),
+  },
+  {
     name: "meta:update",
     render: (ctx) =>
       renderUpdateResult(
@@ -1095,7 +1109,6 @@ const surfaces: ReadonlyArray<{
           updatedPlugins: [],
           coreUpdateAvailable: false,
           coreBlocked: false,
-          coreReplacementPending: false,
           pluginResults: [],
           hasFailures: false,
         },

@@ -10,6 +10,7 @@ export const DERIVED_CODEGEN_SENTINELS = [
   "scaffold/src/generated/catalog.ts",
   "mcp/src/generated/mcp-allowlist.ts",
   "engine/src/deprecation/generated/schema-deprecations.ts",
+  "engine/src/update/generated/sigstore-trusted-root.ts",
   "container-runtime/src/generated/provider-images.ts",
   "plugins/service-lando/src/services/generated/node-releases.ts",
 ] as const;

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 import { Schema } from "effect";
 import { withAclDeadline } from "./private-file-worker-deadline.ts";
@@ -58,12 +59,17 @@ export interface PrivateFileAclExecutableInput {
   readonly platform: NodeJS.Platform;
 }
 
-export const privateFileAclExecutable = (input: PrivateFileAclExecutableInput): string | undefined => {
+export const privateFileAclExecutable = (
+  input: PrivateFileAclExecutableInput,
+  executableExists: (path: string) => boolean = existsSync,
+): string | undefined => {
   if (input.platform !== "win32") return undefined;
   if (input.arch === "arm64") {
     const programFiles = input.env.ProgramFiles ?? input.env.PROGRAMFILES;
-    if (programFiles === undefined || !win32.isAbsolute(programFiles)) return undefined;
-    return win32.join(programFiles, ...PWSH_RELATIVE_PATH);
+    if (programFiles !== undefined && win32.isAbsolute(programFiles)) {
+      const pwsh = win32.join(programFiles, ...PWSH_RELATIVE_PATH);
+      if (executableExists(pwsh)) return pwsh;
+    }
   }
   return win32.join(input.systemRoot, ...POWERSHELL_RELATIVE_PATH);
 };

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -121,6 +122,10 @@ func fakeCmsComposer(command string, workingDir string, positional []string, dev
 	case "audit":
 		if mode == "audit-fail" {
 			return 7
+		}
+		if mode == "audit-report" {
+			fmt.Println(env["LANDO_TEST_COMPOSER_AUDIT"])
+			return 1
 		}
 		return 0
 	case "install":

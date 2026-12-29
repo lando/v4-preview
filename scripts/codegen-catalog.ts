@@ -27,6 +27,12 @@ export const CODEGEN_FOUNDATION_ID = "core-service-env-catalog";
 /** Ordered source of truth for codegen execution and output ownership. */
 export const CODEGEN_CATALOG = [
   {
+    id: "sigstore-trusted-root",
+    ownership: "derived",
+    script: "build-sigstore-trusted-root.ts",
+    workspace: "repo",
+  },
+  {
     id: "author-dependency-worker",
     ownership: "derived",
     script: "build-author-dependency-worker.ts",

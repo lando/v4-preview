@@ -191,6 +191,7 @@ export interface LandoCommandSpec<A = unknown, E = unknown, R = unknown>
     failure: ProjectedFailure,
     redactor: Redactor,
     rendererMode: RendererMode,
+    context: CliInvocationContext | undefined,
   ) => string;
   /** Custom native CLI dispatcher for long-running protocol commands (`meta:mcp`). */
   readonly dispatch?: (ctx: BuiltInDispatchContext) => Promise<void>;

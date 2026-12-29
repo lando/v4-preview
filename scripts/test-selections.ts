@@ -201,7 +201,10 @@ export const TEST_SELECTIONS = [
       "core/test/build/host-execution-compiled.integration.test.ts",
       "core/test/build/host-execution-directory.test.ts",
       "core/test/build/plugin-authoring-compiled.integration.test.ts",
+      "core/test/build/update-signature-compiled.integration.test.ts",
       "core/test/plugins/authoring-kit-validation.test.ts",
+      "core/test/scripts/install-windows-compiled.integration.test.ts",
+      "core/test/scripts/install-windows.test.ts",
       "paths/test/host-directory.test.ts",
     ],
     jobs: builds,
@@ -615,6 +618,17 @@ export const TEST_SELECTIONS = [
       "core/test/scripts/node-releases-catalog.test.ts",
     ],
     jobs: [{ workflow: "node-releases-bump.yml", job: "bump" }],
+  },
+  {
+    id: "wp-cli-bump",
+    paths: [
+      "core/test/recipes/wordpress.decomposer.test.ts",
+      "core/test/recipes/wordpress-plugin.tooling.test.ts",
+      "core/test/scripts/wp-cli-update.test.ts",
+      "plugins/service-lando/test/php-prerequisites.test.ts",
+      "plugins/service-lando/test/php-file-acquisition.test.ts",
+    ],
+    jobs: [{ workflow: "wp-cli-bump.yml", job: "bump" }],
   },
   {
     id: "xdebug-bump",

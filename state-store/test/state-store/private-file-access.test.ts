@@ -105,6 +105,7 @@ describe("owner-only private file access", () => {
         platform: "win32",
         arch: "arm64",
         env: { SystemRoot: "D:\\Windows", ProgramFiles: "D:\\Program Files" },
+        executableExists: () => true,
         spawn: worker.spawn,
       },
       (access) => access.enforce(path),
@@ -129,6 +130,7 @@ describe("owner-only private file access", () => {
         platform: "win32",
         arch: "arm64",
         env,
+        executableExists: () => true,
         spawn: (command, options) => {
           childEnv = options.env;
           return worker.spawn(command, options);
@@ -140,24 +142,22 @@ describe("owner-only private file access", () => {
     expect(childEnv).toBe(env);
   });
 
-  test("fails closed on Windows ARM when Program Files is unavailable", async () => {
-    // Given a Windows ARM host without Program Files
+  test("uses Windows PowerShell on Windows ARM without Program Files", async () => {
     const path = "D:\\tmp\\private.json";
-
-    // When owner-only access is applied, then it fails without spawning
     const worker = makeRecordingWorkerSpawn();
-    await expect(
-      runWithAccess(
-        {
-          platform: "win32",
-          arch: "arm64",
-          env: { SystemRoot: "D:\\Windows" },
-          spawn: worker.spawn,
-        },
-        (access) => access.enforce(path),
-      ),
-    ).rejects.toThrow(new PrivateFileAccessError(path).message);
-    expect(worker.spawnCount()).toBe(0);
+    await runWithAccess(
+      {
+        platform: "win32",
+        arch: "arm64",
+        env: { SystemRoot: "D:\\Windows" },
+        spawn: worker.spawn,
+      },
+      (access) => access.enforce(path),
+    );
+    expect(worker.commands[0]?.[0]).toBe(
+      win32.join("D:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    );
+    expect(worker.requests).toEqual([{ id: "1", operation: "enforce", path }]);
   });
 
   test("reuses one Windows ACL process for sequential operations", async () => {

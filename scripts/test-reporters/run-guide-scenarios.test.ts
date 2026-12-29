@@ -419,13 +419,13 @@ test.each([
                 matrix: Schema.Struct({ shard: Schema.optional(Schema.Array(Schema.Unknown)) }),
               }),
             ),
-            steps: Schema.Array(Schema.Struct({ run: Schema.optional(Schema.String) })),
+            steps: Schema.optional(Schema.Array(Schema.Struct({ run: Schema.optional(Schema.String) }))),
           }),
         ),
       }),
     )(Bun.YAML.parse(await Bun.file(join(repoRoot, ".github/workflows", workflow)).text()));
     const job = jobs[jobId];
-    const command = job?.steps.flatMap(
+    const command = job?.steps?.flatMap(
       ({ run }) => /run-guide-scenarios\.ts (.+)/.exec(run ?? "")?.[1] ?? [],
     );
     const cap = job?.["timeout-minutes"];

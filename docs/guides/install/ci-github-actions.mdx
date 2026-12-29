@@ -8,14 +8,19 @@ tags: [docs, install, ci, github-actions]
 
 # Run Lando in GitHub Actions
 
-CI can run Lando on `ubuntu-latest` once the Linux x64 binary is on PATH. The shortest path is the installer without its setup prompt:
+CI can run Lando on `ubuntu-latest` once the Linux x64 binary is on PATH. The shortest path is a release's installer script with its setup step turned off. Pick a release tag from [lando/v4-preview releases](https://github.com/lando/v4-preview/releases) and put it in place of `<tag>`:
 
 ```sh
-curl -fsSL https://get.lando.dev/install.sh | LANDO_INSTALL_SKIP_SETUP=1 sh
-eval "$("$HOME/.local/share/lando/bin/lando" shellenv)"
+export LANDO_INSTALL_DIR="$GITHUB_WORKSPACE/.lando-bin"
+curl -fsSL https://github.com/lando/v4-preview/releases/download/<tag>/install.sh | LANDO_INSTALL_SKIP_SETUP=1 sh
+eval "$("$LANDO_INSTALL_DIR/lando" shellenv)"
 ```
 
-To pin an exact version instead, pick a release tag from [lando/v4-preview releases](https://github.com/lando/v4-preview/releases), download its `lando-linux-x64` asset and `SHA256SUMS`, verify the checksum, and [put the binary on PATH as `lando`](./path-and-setup.mdx). Then run the following from the checked-out app directory containing its Landofile:
+Each release's script installs that release only, so the tag in the URL pins the version, and the script checks the binary against a SHA-256 it carries. There is no "latest" URL to track. [Install with the POSIX installer](./posix-installer.mdx#change-what-the-installer-does) lists the installer's other variables, including `LANDO_INSTALL_BASE_URL` for a mirror of the release's artifacts.
+
+To skip the script, download the release's `lando-linux-x64` asset and `SHA256SUMS`, verify the checksum, and [put the binary on PATH as `lando`](./path-and-setup.mdx).
+
+Then run the following from the checked-out app directory containing its Landofile:
 
 ```sh
 lando --version

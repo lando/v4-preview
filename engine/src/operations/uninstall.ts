@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
@@ -48,9 +48,14 @@ import {
   hostChangeReceiptsFile,
   makeHostChangeReceiptStore,
 } from "../host-changes/receipts.ts";
-import { inspectOwnedExecutable } from "../install/owned-executable";
+import {
+  inspectInstallDestination,
+  inspectOwnedExecutable,
+  sameExecutableFile,
+} from "../install/owned-executable";
+import { installWorkspace, pruneInstallWorkspace } from "../install/previous-builds";
 import { PurgeEngineReport, type PurgeEngineResult } from "../install/purge-engine-report";
-import { decodeInstallRecord, withInstallRecordLock } from "../install/record";
+import { decodeInstallRecord, readInstallRecord, withInstallRecordLock } from "../install/record";
 import {
   UninstallRelocatedStorageError,
   inspectUninstallStorage,
@@ -307,7 +312,6 @@ const installedBinaryStep = (recordFile: string, destination?: string): Uninstal
         detail: `${detail} No executable is owned without ${recordFile}.`,
       };
     case "record-invalid":
-    case "record-unreadable":
       return { ...base, target, status: "manual", detail: `${detail} The install record must be repaired.` };
     case "destination-unreadable":
       if (error.destination !== undefined) {
@@ -1503,17 +1507,6 @@ const executeUninstall = async (
           continue;
         }
       }
-      if (step.id === "installed-binary") {
-        const current = installedBinaryStep(recordFile, step.target);
-        if (current.status !== "owned") {
-          executed.push(
-            current.status === "skipped"
-              ? { ...step, outcome: "skipped", detail: current.detail }
-              : { ...step, outcome: "manual", detail: current.detail },
-          );
-          continue;
-        }
-      }
       if (
         step.id === "install-record" &&
         !["installed-binary", "shell-entries"].every((id) =>
@@ -1652,11 +1645,63 @@ const executeUninstall = async (
           withInstallRecordLock(
             step.target,
             "uninstall",
-            Effect.tryPromise({ try: async () => removeInstallFile(step.target), catch: (cause) => cause }),
+            Effect.gen(function* () {
+              const record = yield* readInstallRecord(step.target);
+              const destination = record?.data.executable.path;
+              if (destination === undefined) return;
+              const current = inspectInstallDestination({ recordFile, platform, destination }, record);
+              if (Result.isFailure(current)) return yield* current.failure;
+              yield* Effect.tryPromise({
+                try: async () => {
+                  // An install may have acquired the lock since the executable step.
+                  if (current.success !== undefined)
+                    throw new Error(
+                      `Lando was installed at ${destination} during uninstall; rerun uninstall.`,
+                    );
+                  const directory = installWorkspace(destination);
+                  await pruneInstallWorkspace(directory, new Set(), "fail");
+                  try {
+                    await rmdir(directory);
+                  } catch (cause) {
+                    if (!isErrnoCode(cause, "ENOENT") && !isErrnoCode(cause, "ENOTEMPTY")) throw cause;
+                  }
+                  await removeInstallFile(step.target);
+                },
+                catch: (cause) => cause,
+              });
+            }),
           ),
         );
       } else if (installFile) {
-        await removeInstallFile(step.target);
+        const outcome = await Effect.runPromise(
+          withInstallRecordLock(
+            recordFile,
+            "uninstall",
+            Effect.gen(function* () {
+              const current = inspectOwnedExecutable({ recordFile, platform, destination: step.target });
+              if (Result.isFailure(current)) return installedBinaryStep(recordFile, step.target);
+              yield* Effect.tryPromise({
+                try: () => {
+                  const stat = lstatSync(step.target, { throwIfNoEntry: false });
+                  if (stat === undefined || !sameExecutableFile(stat, current.success.stat)) {
+                    throw new Error(`The executable at ${step.target} changed during uninstall.`);
+                  }
+                  return removeInstallFile(step.target);
+                },
+                catch: (cause) => cause,
+              });
+              return step;
+            }),
+          ),
+        );
+        if (outcome.status !== "owned") {
+          executed.push(
+            outcome.status === "skipped"
+              ? { ...step, outcome: "skipped", detail: outcome.detail }
+              : { ...step, outcome: "manual", detail: outcome.detail },
+          );
+          continue;
+        }
       } else {
         retained = await removeTree(step.target);
       }
@@ -1669,7 +1714,7 @@ const executeUninstall = async (
         // Never remove the data root after install-record when a contribution blocked
         // it: that path previously bypassed the earlier user-data-root guard and
         // destroyed residual evidence (report target, markers) needed for resume.
-        if (binaryResolved && !blockUserDataRoot) {
+        if (binaryResolved && !blockUserDataRoot && !binDirHoldsPreservedEntry(paths.binDir)) {
           const deferred = executed.findIndex((entry) => entry.id === "user-data-root");
           const deferredStep = steps.find((entry) => entry.id === "user-data-root");
           try {

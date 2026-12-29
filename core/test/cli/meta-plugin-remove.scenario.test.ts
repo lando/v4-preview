@@ -1,42 +1,36 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
+import * as fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
-import * as HostContext from "@lando/engine/services/host-execution-context";
-
-import { FileIoError, PluginPackageOperationError, ProcessExecError } from "@lando/sdk/errors";
+import { GlobalConfig } from "@lando/sdk/schema";
 import { ConfigService, PluginTrustStore, ProcessRunner } from "@lando/sdk/services";
 import type { NpmPackument, NpmRegistryTransport } from "@lando/source-acquisition";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Effect, type Exit, Layer } from "effect";
+import { Cause, Effect, type Exit, Layer, Schema } from "effect";
 import { pluginAdd } from "../../src/cli/commands/plugin-add.ts";
 import { pluginRemove, renderPluginRemoveResult } from "../../src/cli/commands/plugin-remove.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
 
 let userDataRoot: string;
 
-const fakeConfigService = (dataRoot: string) =>
-  Layer.merge(
-    Layer.succeed(
-      ProcessRunner,
-      processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
-    ),
-    Layer.succeed(
-      ConfigService,
-      ConfigService.of({
-        load: Effect.succeed({}),
-        get: <K extends string>(key: K) =>
-          Effect.succeed(key === "userDataRoot" ? (dataRoot as never) : (undefined as never)),
-        getEffective: () => Effect.succeed({} as never),
-      } as never),
-    ),
-  );
+const fakeConfigService = (dataRoot: string) => {
+  const config = Schema.decodeUnknownSync(GlobalConfig)({ userDataRoot: dataRoot });
+  return Layer.succeed(ConfigService, {
+    load: Effect.succeed(config),
+    get: (key) => Effect.succeed(config[key]),
+  });
+};
 
 const pluginAddLayer = (dataRoot: string) =>
   Layer.mergeAll(
     fakeConfigService(dataRoot),
+    Layer.succeed(
+      ProcessRunner,
+      processRunnerFor(() => Effect.succeed({ exitCode: 0 })),
+    ),
     Layer.succeed(PluginTrustStore, makePluginTrustStore(join(dataRoot, "plugin-trust.yml"))),
     makeTestStateStore().layer,
   );
@@ -127,50 +121,125 @@ const failureError = (exit: Exit.Exit<unknown, unknown>): unknown => {
 };
 
 describe("meta:plugin:remove command", () => {
-  test("capture failure preserves installed bytes, registry, trust, and command cache", async () => {
+  test("a cleanup failure after quarantine does not fail removal", async () => {
+    const name = "@lando/plugin-php";
     const pluginsRoot = join(userDataRoot, "plugins");
-    const pluginDir = join(pluginsRoot, "node_modules", "@lando/plugin-overflow");
-    await mkdir(pluginDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), '{"name":"@lando/plugin-overflow"}');
-    const registryPath = join(pluginsRoot, "registry.json");
-    const registry = JSON.stringify({
-      "@lando/plugin-overflow": { name: "@lando/plugin-overflow", version: "1.0.0", path: pluginDir },
+    const path = join(pluginsRoot, name, "1.2.3");
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "index.js"), "export {};");
+    await writeFile(
+      join(pluginsRoot, "registry.json"),
+      JSON.stringify({ [name]: { name, version: "1.2.3", path } }),
+    );
+
+    const removeFile = fs.rm;
+    const cleanup = spyOn(fs, "rm").mockImplementation(async (target, options) => {
+      if (typeof target === "string" && basename(target).startsWith(".removing-"))
+        throw new Error("retired directory cannot be deleted yet");
+      await removeFile(target, options);
     });
-    await writeFile(registryPath, registry);
-    const trustStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
-    await Effect.runPromise(trustStore.trustPlugin("@lando/plugin-overflow"));
-    const cacheRoot = join(userDataRoot, "cache");
-    const cache = join(cacheRoot, "apps", "tooling-overflow", "commands.bin");
-    await mkdir(dirname(cache), { recursive: true });
-    await writeFile(cache, "retained tooling cache");
-    const result = await Effect.runPromise(
-      pluginRemove({ name: "@lando/plugin-overflow", revokeTrust: true, cacheRoot }).pipe(
-        Effect.provideService(PluginTrustStore, trustStore),
-        Effect.provideService(
-          ProcessRunner,
-          processRunnerFor((input) => {
-            expect(input.capture).toBe(true);
-            expect(input.inheritStdin).toBeUndefined();
-            expect(input.inheritOutput).toBeUndefined();
-            return Effect.fail(
-              new ProcessExecError({
-                cmd: input.cmd,
-                message: "Private capture exceeded its byte budget.",
-                remediation: "Reduce output.",
-              }),
-            );
-          }),
+    try {
+      const result = await Effect.runPromise(
+        pluginRemove({ name, pluginsRoot, cwd: userDataRoot }).pipe(
+          Effect.provide(fakeConfigService(userDataRoot)),
         ),
+      );
+
+      expect(result.removed).toBe(true);
+      expect(await readInstalledRegistry()).toEqual({});
+      expect(await exists(path)).toBe(false);
+      const retired = (await readdir(pluginsRoot)).filter((name) => name.startsWith(".removing-"));
+      expect(retired).toHaveLength(1);
+      expect(await Bun.file(join(pluginsRoot, ...retired, "1.2.3", "index.js")).text()).toBe("export {};");
+    } finally {
+      cleanup.mockRestore();
+    }
+    await Effect.runPromise(
+      pluginRemove({ name: "another-plugin", pluginsRoot, cwd: userDataRoot }).pipe(
         Effect.provide(fakeConfigService(userDataRoot)),
-        Effect.result,
       ),
     );
-    expect(result._tag).toBe("Failure");
-    expect(await exists(pluginDir)).toBe(true);
-    expect(await Bun.file(registryPath).text()).toBe(registry);
-    expect(await Effect.runPromise(trustStore.isPluginTrusted("@lando/plugin-overflow"))).toBe(true);
-    expect(await exists(cache)).toBe(true);
+    expect((await readdir(pluginsRoot)).filter((name) => name.startsWith(".removing-"))).toEqual([]);
   });
+
+  test.each(["remove", "add"] as const)(
+    "plugin:%s recovers an install after removal is killed at quarantine",
+    async (retry) => {
+      const name = "@lando/plugin-php";
+      const version = "1.2.3";
+      const pluginsRoot = join(userDataRoot, "plugins");
+      const path = join(pluginsRoot, name, version);
+      const packageJson = JSON.stringify({
+        name,
+        version,
+        landoPlugin: { name, version, api: 4, entry: "index.js" },
+      });
+      await mkdir(path, { recursive: true });
+      await writeFile(join(path, "package.json"), packageJson);
+      await writeFile(join(path, "index.js"), "export const original = true;");
+      await writeFile(
+        join(pluginsRoot, "registry.json"),
+        JSON.stringify({ [name]: { name, version, path } }),
+      );
+      const options = { name, pluginsRoot, cacheRoot: join(userDataRoot, "cache"), cwd: userDataRoot };
+
+      const proc = Bun.spawn({
+        cmd: [
+          process.execPath,
+          "-e",
+          `
+        import { spyOn } from "bun:test";
+        import * as fs from "node:fs/promises";
+        import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))};
+        import { pluginRemove } from ${JSON.stringify(import.meta.resolve("../../src/cli/commands/plugin-remove.ts"))};
+        const rename = fs.rename;
+        spyOn(fs, "rename").mockImplementation(async (from, to) => {
+          if (from === ${JSON.stringify(dirname(path))}) {
+            console.log("quarantine");
+            process.kill(process.pid, "SIGKILL");
+          }
+          await rename(from, to);
+        });
+        await Effect.runPromise(pluginRemove(${JSON.stringify(options)}));
+      `,
+        ],
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [code, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+      expect(stdout.trim(), stderr).toBe("quarantine");
+      expect(code).not.toBe(0);
+      if (process.platform !== "win32") expect(proc.signalCode).toBe("SIGKILL");
+      expect(await readInstalledRegistry()).toEqual({});
+      expect(await Bun.file(join(path, "index.js")).text()).toBe("export const original = true;");
+
+      if (retry === "remove") {
+        const result = await Effect.runPromise(
+          pluginRemove(options).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+        );
+        expect(result.removed).toBe(true);
+        expect(await Bun.file(join(path, "index.js")).exists()).toBe(false);
+        expect(await readInstalledRegistry()).toEqual({});
+      } else {
+        const bytes = await makeNpmTarball({ "package.json": packageJson, "index.js": "export {};" });
+        const installed = await Effect.runPromise(
+          pluginAdd({
+            ...options,
+            spec: `${name}@${version}`,
+            trust: true,
+            npmRegistry: clientFor(packumentFor(name, bytes), bytes),
+          }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+        );
+        expect(installed.entry).toBe(path);
+        expect((await readInstalledRegistry())[name]?.path).toBe(path);
+        expect(await Bun.file(join(path, "index.js")).text()).toBe("export const original = true;");
+      }
+    },
+  );
 
   test("reports a no-op when the plugin is not installed", async () => {
     const result = await Effect.runPromise(
@@ -180,25 +249,14 @@ describe("meta:plugin:remove command", () => {
     expect(renderPluginRemoveResult(result)).toContain("not-installed");
   });
 
-  test("rejects path-traversal names before invoking removal or touching disk", async () => {
+  test("rejects path-traversal names without touching the target", async () => {
     const sentinel = join(userDataRoot, "DO_NOT_DELETE.txt");
     await writeFile(sentinel, "sentinel");
 
-    let spawnerCalled = false;
-    const runner = processRunnerFor(() =>
-      Effect.sync(() => {
-        spawnerCalled = true;
-        return { exitCode: 0, stderr: "" };
-      }),
-    );
     const exit = await Effect.runPromiseExit(
-      pluginRemove({ name: "../../../../etc" }).pipe(
-        Effect.provideService(ProcessRunner, runner),
-        Effect.provide(fakeConfigService(userDataRoot)),
-      ),
+      pluginRemove({ name: "../../../../etc" }).pipe(Effect.provide(fakeConfigService(userDataRoot))),
     );
     expect(exit._tag).toBe("Failure");
-    expect(spawnerCalled).toBe(false);
     expect(await Bun.file(sentinel).text()).toBe("sentinel");
   });
 
@@ -268,7 +326,7 @@ describe("meta:plugin:remove command", () => {
   });
 
   test("reports retained persistent trust by default and revokes it with --revoke-trust", async () => {
-    const pluginDir = join(userDataRoot, "plugins", "node_modules", "@lando/plugin-php");
+    const pluginDir = join(userDataRoot, "plugins", "@lando/plugin-php", "1.2.3");
     await mkdir(pluginDir, { recursive: true });
     await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
 
@@ -303,7 +361,7 @@ describe("meta:plugin:remove command", () => {
   });
 
   test("invalidates app tooling caches after removing a plugin", async () => {
-    const pluginDir = join(userDataRoot, "plugins", "node_modules", "@lando/plugin-php");
+    const pluginDir = join(userDataRoot, "plugins", "@lando/plugin-php", "1.2.3");
     await mkdir(pluginDir, { recursive: true });
     await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
     const cacheRoot = await mkdtemp(join(tmpdir(), "lando-plugin-remove-cache-"));
@@ -405,60 +463,6 @@ describe("meta:plugin:remove command", () => {
     expect(await readInstalledRegistry()).toEqual({});
   });
 
-  test("retries cleanly after a failed uninstall leaves plugin files behind", async () => {
-    const pluginsRoot = join(userDataRoot, "plugins");
-    const pluginDir = join(pluginsRoot, "node_modules", "@lando/plugin-php");
-    await mkdir(pluginDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    await writeFile(
-      join(pluginsRoot, "registry.json"),
-      `${JSON.stringify(
-        {
-          "@lando/plugin-php": {
-            name: "@lando/plugin-php",
-            version: "1.2.3",
-            path: pluginDir,
-          },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-
-    let attempts = 0;
-    const runner = processRunnerFor(() =>
-      Effect.sync(() => {
-        attempts += 1;
-        return attempts === 1
-          ? { exitCode: 1, stderr: "injected uninstall failure" }
-          : { exitCode: 0, stderr: "" };
-      }),
-    );
-
-    const first = await Effect.runPromiseExit(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(Effect.provideService(ProcessRunner, runner), Effect.provide(fakeConfigService(userDataRoot))),
-    );
-
-    expect(first._tag).toBe("Failure");
-    expect(failureError(first)).toBeInstanceOf(PluginPackageOperationError);
-    expect(await exists(pluginDir)).toBe(true);
-    expect(await readInstalledRegistry()).toMatchObject({
-      "@lando/plugin-php": { path: pluginDir, version: "1.2.3" },
-    });
-
-    const second = await Effect.runPromise(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(Effect.provideService(ProcessRunner, runner), Effect.provide(fakeConfigService(userDataRoot))),
-    );
-
-    expect(second.removed).toBe(true);
-    expect(await exists(pluginDir)).toBe(false);
-    expect(await readInstalledRegistry()).toEqual({});
-  });
-
   test("removes a default npm-installed plugin from the versioned directory", async () => {
     const bytes = await makeNpmTarball({
       "package.json": JSON.stringify({
@@ -497,104 +501,6 @@ describe("meta:plugin:remove command", () => {
     expect(await exists(versionedDir)).toBe(false);
     expect(await exists(join(userDataRoot, "plugins", "@lando"))).toBe(false);
     expect(await readInstalledRegistry()).toEqual({});
-  });
-
-  test("removes both layouts when both exist", async () => {
-    const bytes = await makeNpmTarball({
-      "package.json": JSON.stringify({
-        name: "@lando/plugin-php",
-        version: "1.2.3",
-        landoPlugin: {
-          name: "@lando/plugin-php",
-          version: "1.2.3",
-          api: 4,
-          entry: "index.js",
-        },
-      }),
-      "index.js": "module.exports = {};\n",
-    });
-    const installResult = await Effect.runPromise(
-      pluginAdd({
-        spec: "@lando/plugin-php",
-        trust: true,
-        npmRegistry: clientFor(packumentFor("@lando/plugin-php", bytes), bytes, []),
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
-    );
-    const versionedDir = installResult.entry;
-    const nodeModulesDir = join(userDataRoot, "plugins", "node_modules", "@lando/plugin-php");
-    await mkdir(nodeModulesDir, { recursive: true });
-    await writeFile(join(nodeModulesDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-
-    const result = await Effect.runPromise(
-      pluginRemove({
-        name: "@lando/plugin-php",
-        revokeTrust: true,
-      }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
-    );
-
-    expect(result).toEqual({ pluginName: "@lando/plugin-php", removed: true, trustStatus: "revoked" });
-    expect(await exists(versionedDir)).toBe(false);
-    expect(await exists(nodeModulesDir)).toBe(false);
-  });
-
-  test("fails before removing node_modules when the managed root manifest is corrupt", async () => {
-    const pluginsRoot = join(userDataRoot, "plugins");
-    const pluginDir = join(pluginsRoot, "node_modules", "@lando/plugin-php");
-    const manifestPath = join(pluginsRoot, "package.json");
-    await mkdir(pluginDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    await writeFile(manifestPath, "not json");
-
-    const exit = await Effect.runPromiseExit(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(Effect.provide(fakeConfigService(userDataRoot))),
-    );
-
-    expect(exit._tag).toBe("Failure");
-    expect(await exists(pluginDir)).toBe(true);
-    expect(await Bun.file(manifestPath).text()).toBe("not json");
-    if (exit._tag === "Failure") {
-      const cause = JSON.stringify(exit.cause);
-      expect(cause).toContain("package.json");
-      expect(cause).toContain("not readable JSON");
-    }
-  });
-
-  test("updates the managed plugin root package manifest", async () => {
-    const pluginsRoot = join(userDataRoot, "plugins");
-    const pluginDir = join(pluginsRoot, "node_modules", "@lando/plugin-php");
-    const manifestPath = join(pluginsRoot, "package.json");
-    await mkdir(pluginDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    await writeFile(
-      manifestPath,
-      `${JSON.stringify(
-        {
-          name: "lando-plugin-root",
-          private: true,
-          dependencies: {
-            "@lando/plugin-php": "1.2.3",
-            "@lando/plugin-node": "2.0.0",
-          },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-
-    const result = await Effect.runPromise(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(Effect.provide(fakeConfigService(userDataRoot))),
-    );
-
-    expect(result.removed).toBe(true);
-    const updated = JSON.parse(await readFile(manifestPath, "utf8"));
-    expect(updated.dependencies).toEqual({ "@lando/plugin-node": "2.0.0" });
-    expect(
-      (await readdir(dirname(manifestPath))).filter((name) => /^package\.json\.tmp-/.test(name)),
-    ).toEqual([]);
   });
 
   test("refuses to remove a versioned plugin spec referenced by the active Landofile", async () => {
@@ -660,198 +566,6 @@ describe("meta:plugin:remove command", () => {
     }
   });
 
-  test("maps observed uninstall failure to its package stage and skips registry trust cache mutations", async () => {
-    const pluginsRoot = join(userDataRoot, "plugins");
-    const pluginDir = join(pluginsRoot, "node_modules", "@lando/plugin-php");
-    const versionedDir = join(pluginsRoot, "@lando/plugin-php", "1.2.3");
-    await mkdir(pluginDir, { recursive: true });
-    await mkdir(versionedDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    await writeFile(join(versionedDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    const registryPath = join(pluginsRoot, "registry.json");
-    const registryBody = `${JSON.stringify({
-      "@lando/plugin-php": {
-        name: "@lando/plugin-php",
-        version: "1.2.3",
-        path: versionedDir,
-      },
-    })}\n`;
-    await writeFile(registryPath, registryBody);
-    const manifestPath = join(pluginsRoot, "package.json");
-    const manifestBody = `${JSON.stringify({
-      name: "lando-plugin-root",
-      dependencies: { "@lando/plugin-php": "1.2.3" },
-    })}\n`;
-    await writeFile(manifestPath, manifestBody);
-    const trustStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
-    await Effect.runPromise(trustStore.trustPlugin("@lando/plugin-php"));
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lando-plugin-remove-fail-cache-"));
-    try {
-      const cachePath = join(cacheRoot, "apps", "tooling-failed-remove", "commands.bin");
-      await mkdir(dirname(cachePath), { recursive: true });
-      await writeFile(cachePath, "retained tooling cache");
-
-      const exit = await Effect.runPromiseExit(
-        pluginRemove({
-          name: "@lando/plugin-php",
-          revokeTrust: true,
-          cacheRoot,
-        }).pipe(
-          Effect.provideService(PluginTrustStore, trustStore),
-          Effect.provideService(
-            ProcessRunner,
-            processRunnerFor(() => Effect.succeed({ exitCode: 9, stderr: "bun remove failed" })),
-          ),
-          Effect.provide(fakeConfigService(userDataRoot)),
-        ),
-      );
-
-      expect(exit._tag).toBe("Failure");
-      const error = failureError(exit);
-      expect(error).toBeInstanceOf(PluginPackageOperationError);
-      expect(error).toMatchObject({
-        _tag: "PluginPackageOperationError",
-        operation: "remove",
-        packageSpec: "@lando/plugin-php",
-        commandId: "meta:plugin:remove",
-        exitCode: 9,
-        detail: "bun remove failed",
-      });
-      expect(await exists(pluginDir)).toBe(true);
-      expect(await exists(versionedDir)).toBe(true);
-      expect(await Bun.file(registryPath).text()).toBe(registryBody);
-      expect(await Bun.file(manifestPath).text()).toBe(manifestBody);
-      expect(await Effect.runPromise(trustStore.isPluginTrusted("@lando/plugin-php"))).toBe(true);
-      expect(await exists(cachePath)).toBe(true);
-    } finally {
-      await rm(cacheRoot, { recursive: true, force: true });
-    }
-  });
-
-  test("version-only layout removes without spawning bun", async () => {
-    const pluginsRoot = join(userDataRoot, "plugins");
-    const versionedDir = join(pluginsRoot, "@lando/plugin-php", "1.2.3");
-    await mkdir(versionedDir, { recursive: true });
-    await writeFile(join(versionedDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    await writeFile(
-      join(pluginsRoot, "registry.json"),
-      `${JSON.stringify({
-        "@lando/plugin-php": {
-          name: "@lando/plugin-php",
-          version: "1.2.3",
-          path: versionedDir,
-        },
-      })}\n`,
-    );
-    let spawnerCalls = 0;
-
-    const result = await Effect.runPromise(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(
-        Effect.provideService(
-          ProcessRunner,
-          processRunnerFor(() =>
-            Effect.sync(() => {
-              spawnerCalls += 1;
-              return { exitCode: 0, stderr: "" };
-            }),
-          ),
-        ),
-        Effect.provide(fakeConfigService(userDataRoot)),
-      ),
-    );
-
-    expect(result.removed).toBe(true);
-    expect(spawnerCalls).toBe(0);
-    expect(await exists(versionedDir)).toBe(false);
-    expect(await readInstalledRegistry()).toEqual({});
-  });
-
-  test("preserves typed uninstall failures without inventing exitCode", async () => {
-    const pluginDir = join(userDataRoot, "plugins", "node_modules", "@lando/plugin-php");
-    await mkdir(pluginDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-
-    const typed = new ProcessExecError({
-      message: "spawn failed",
-      cmd: "bun",
-      remediation: "fix bun",
-    });
-    const exitTyped = await Effect.runPromiseExit(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(
-        Effect.provideService(
-          ProcessRunner,
-          processRunnerFor(() => Effect.fail(typed)),
-        ),
-        Effect.provide(fakeConfigService(userDataRoot)),
-      ),
-    );
-    expect(exitTyped._tag).toBe("Failure");
-    expect(failureError(exitTyped)).toMatchObject({
-      _tag: typed._tag,
-      message: typed.message,
-      cmd: typed.cmd,
-    });
-    expect(await exists(pluginDir)).toBe(true);
-
-    const exitOpaque = await Effect.runPromiseExit(
-      pluginRemove({
-        name: "@lando/plugin-php",
-      }).pipe(
-        Effect.provideService(
-          ProcessRunner,
-          processRunnerFor(() =>
-            Effect.tryPromise({
-              try: async () => {
-                throw new Error("boom");
-              },
-              catch: (cause) =>
-                new ProcessExecError({
-                  cmd: "bun",
-                  message: String(cause),
-                  remediation: "Fix child execution.",
-                }),
-            }),
-          ),
-        ),
-        Effect.provide(fakeConfigService(userDataRoot)),
-      ),
-    );
-    expect(exitOpaque._tag).toBe("Failure");
-    const opaque = failureError(exitOpaque);
-    expect(opaque).toBeInstanceOf(ProcessExecError);
-    expect(opaque).not.toHaveProperty("exitCode");
-    expect(await exists(pluginDir)).toBe(true);
-  });
-
-  test("preserves FileIoError from injected uninstall", async () => {
-    const pluginDir = join(userDataRoot, "plugins", "node_modules", "@lando/plugin-php");
-    await mkdir(pluginDir, { recursive: true });
-    await writeFile(join(pluginDir, "package.json"), `{"name":"@lando/plugin-php"}`);
-    const io = new FileIoError({
-      message: "cannot read lock",
-      path: pluginDir,
-      remediation: "fix permissions",
-    });
-    const prepare = spyOn(HostContext, "prepareHostExecutionContext").mockRejectedValue(io);
-    try {
-      const exit = await Effect.runPromiseExit(
-        pluginRemove({ name: "@lando/plugin-php" }).pipe(Effect.provide(fakeConfigService(userDataRoot))),
-      );
-      expect(failureError(exit)).toMatchObject({
-        _tag: io._tag,
-        path: pluginDir,
-        remediation: io.remediation,
-      });
-      expect(await exists(pluginDir)).toBe(true);
-    } finally {
-      prepare.mockRestore();
-    }
-  });
-
   test("reports retained trustStatus for uninstalled trusted plugin and revokes even when pluginsRoot is absent", async () => {
     const trustStore = makePluginTrustStore(join(userDataRoot, "plugin-trust.yml"));
     await Effect.runPromise(trustStore.trustPlugin("@lando/never-installed"));
@@ -896,7 +610,11 @@ describe("meta:plugin:remove command", () => {
     const pluginsRoot = join(userDataRoot, "plugins");
     await mkdir(join(pluginsRoot, "@dangling"), { recursive: true });
     const danglingEntry = join(pluginsRoot, "@dangling", "plug");
-    await symlink(join(userDataRoot, "gone-checkout"), danglingEntry, "dir");
+    await symlink(
+      join(userDataRoot, "gone-checkout"),
+      danglingEntry,
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     const removed = await Effect.runPromise(
       pluginRemove({ name: "@dangling/plug" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
@@ -906,7 +624,7 @@ describe("meta:plugin:remove command", () => {
 
     const outside = join(userDataRoot, "outside");
     await mkdir(join(outside, "victim"), { recursive: true });
-    await symlink(outside, join(pluginsRoot, "@escape"), "dir");
+    await symlink(outside, join(pluginsRoot, "@escape"), process.platform === "win32" ? "junction" : "dir");
     const exit = await Effect.runPromiseExit(
       pluginRemove({ name: "@escape/victim" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
@@ -921,8 +639,11 @@ describe("meta:plugin:remove command", () => {
   test("ignores tampered registry.json paths pointing to reserved files or other plugins", async () => {
     const pluginsRoot = join(userDataRoot, "plugins");
     const otherPluginDir = join(pluginsRoot, "@acme", "other", "1.0.0");
+    const unclaimedDir = join(pluginsRoot, "unclaimed");
     await mkdir(otherPluginDir, { recursive: true });
+    await mkdir(unclaimedDir);
     await writeFile(join(otherPluginDir, "index.js"), "export {};\n");
+    await writeFile(join(unclaimedDir, "keep.txt"), "keep");
     const registryPath = join(pluginsRoot, "registry.json");
     await writeFile(
       registryPath,
@@ -930,6 +651,7 @@ describe("meta:plugin:remove command", () => {
         "@acme/other": { name: "@acme/other", version: "1.0.0", path: otherPluginDir },
         "@acme/tampered": { name: "@acme/tampered", version: "1.0.0", path: otherPluginDir },
         "@acme/meta": { name: "@acme/meta", version: "1.0.0", path: registryPath },
+        "@acme/unclaimed": { name: "@acme/unclaimed", version: "1.0.0", path: unclaimedDir },
       }),
     );
 
@@ -939,7 +661,12 @@ describe("meta:plugin:remove command", () => {
     await Effect.runPromise(
       pluginRemove({ name: "@acme/meta" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
     );
+    await Effect.runPromise(
+      pluginRemove({ name: "@acme/unclaimed" }).pipe(Effect.provide(pluginAddLayer(userDataRoot))),
+    );
     expect(await exists(otherPluginDir)).toBe(true);
     expect(await exists(registryPath)).toBe(true);
+    expect(await readFile(join(unclaimedDir, "keep.txt"), "utf8")).toBe("keep");
+    expect(Object.keys(await readInstalledRegistry())).toEqual(["@acme/other"]);
   });
 });

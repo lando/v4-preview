@@ -22,13 +22,3 @@ export const reraiseSignal = (signal: NodeJS.Signals): void => {
   restoreStdioFlags?.();
   process.kill(process.pid, signal);
 };
-
-export const execProcess = (input: {
-  readonly path: string;
-  readonly argv: ReadonlyArray<string>;
-  readonly env: Record<string, string>;
-}): void => {
-  restoreStdioFlags?.();
-  if (process.execve === undefined) throw new Error("process.execve is not available in this runtime");
-  process.execve(input.path, input.argv, input.env);
-};

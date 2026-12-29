@@ -87,7 +87,7 @@
     "./host/root-privacy-repair": "./src/host/root-privacy-repair.ts",
     "./host/shell-profile": "./src/host/shell-profile.ts",
     "./http/local-ca-trust": "./src/http/local-ca-trust.ts",
-    "./install/owned-executable": "./src/install/owned-executable.ts",
+    "./install/operation": "./src/install/operation.ts",
     "./install/record": "./src/install/record.ts",
     "./install/uninstall-discovery": "./src/install/uninstall-discovery.ts",
     "./landofile/app-resolution": "./src/landofile/app-resolution.ts",
@@ -386,6 +386,9 @@
     "@lando/sdk": "workspace:*",
     "@lando/state-store": "workspace:*",
     "@lando/telemetry": "workspace:*",
+    "@sigstore/bundle": "5.0.1",
+    "@sigstore/protobuf-specs": "0.5.2",
+    "@sigstore/verify": "4.1.5",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
     "semver": "^7.8.6"
