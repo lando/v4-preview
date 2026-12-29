@@ -680,6 +680,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/event-host-admission.ts",
       "engine/src/planner/event-host-choices.ts",
       "engine/src/planner/planned-host-code.ts",
+      "engine/src/project-approval/event-reach.ts",
       "engine/src/project-approval/plan-exposure.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
