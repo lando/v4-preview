@@ -41,6 +41,8 @@ export const activeEventNames: Effect.Effect<ReadonlyArray<LandofileEventName>> 
   (frames) => frames.map((frame) => frame.event),
 );
 
+export const activeEventStep = Effect.map(ActiveEventFrames, (frames) => frames.at(-1));
+
 const eventChain = (active: ReadonlyArray<ActiveEventFrame>, event: LandofileEventName): string[] => [
   ...active.flatMap((entry) => (entry.command === undefined ? [entry.event] : [entry.event, entry.command])),
   event,

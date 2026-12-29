@@ -104,7 +104,7 @@ const discardScratch = (...scratch: Parameters<typeof removeSqliteHelperScratch>
     ),
   );
 
-type SqliteHelperMode = boolean | "checkpoint-restore";
+type SqliteHelperMode = boolean | "checkpoint-restore" | "fresh-bind";
 
 export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function* (
   deps: SqliteHelperDeps,
@@ -117,18 +117,28 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
   if (covering instanceof SqlRecoveryUnavailableError) return yield* Effect.fail(covering);
   const dbPath = sqliteContainerPath(service, target);
   if (dbPath === undefined) return yield* Effect.die("The covering mount requires an app mount.");
-  const observed = yield* deps.inspect(target.name).pipe(
-    mapFailures(
-      (cause) =>
-        new SqlRecoveryUnavailableError({
-          message: `Cannot inspect ${target.name}.`,
-          service: target.name,
-          reason: String(cause),
-          remediation: "Run lando start, then retry.",
-        }),
-    ),
-  );
-  if (observed.containerId === undefined)
+  const observed =
+    mode === "fresh-bind"
+      ? undefined
+      : yield* deps.inspect(target.name).pipe(
+          mapFailures(
+            (cause) =>
+              new SqlRecoveryUnavailableError({
+                message: `Cannot inspect ${target.name}.`,
+                service: target.name,
+                reason: String(cause),
+                remediation: "Run lando start, then retry.",
+              }),
+          ),
+        );
+  if (mode === "fresh-bind" && covering.kind !== "bind")
+    return yield* new SqlRecoveryUnavailableError({
+      message: `Cannot seed SQLite file ${target.path} before startup.`,
+      service: target.name,
+      reason: "The file does not have a direct project bind.",
+      remediation: "Declare the SQLite file on the worktree app root before seeding.",
+    });
+  if (mode !== "fresh-bind" && observed?.containerId === undefined)
     return yield* Effect.fail(
       new SqlRecoveryUnavailableError({
         message: `No service container exists for ${target.name}.`,
@@ -140,10 +150,16 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
   const image = yield* resolveSqliteHelperImage(deps);
   // Reads borrow read-write too: SQLite needs the -shm index beside a WAL database,
   // and `-readonly` still refuses writes to the database itself.
-  const mountsFrom = { containerId: observed.containerId, readOnly: false };
+  const mountsFrom =
+    observed?.containerId === undefined ? undefined : { containerId: observed.containerId, readOnly: false };
+  const directBind =
+    mode === "fresh-bind" && covering.kind === "bind"
+      ? { source: covering.source, target: covering.target }
+      : undefined;
   const inspected = yield* checkedSqliteHelper(deps, target, {
     image,
-    mountsFrom: { ...mountsFrom, readOnly: true },
+    ...(mountsFrom === undefined ? {} : { mountsFrom: { ...mountsFrom, readOnly: true } }),
+    ...(directBind === undefined ? {} : { binds: [{ ...directBind, readOnly: true }] }),
     user: "0:0",
     entrypoint: [],
     remove: true,
@@ -173,7 +189,7 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
     inspected.stdout,
     target,
     deps.applied.services,
-    mode === "checkpoint-restore",
+    mode === "fresh-bind" || mode === "checkpoint-restore",
   );
   if (identity instanceof SqlRecoveryUnavailableError) return yield* identity;
   const { existed, user, usernsMode } = identity;
@@ -210,8 +226,11 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
     user,
     spec: {
       image,
-      mountsFrom,
-      binds: [{ source: scratchHost, target: scratchTarget }],
+      ...(mountsFrom === undefined ? {} : { mountsFrom }),
+      binds: [
+        ...(directBind === undefined ? [] : [directBind]),
+        { source: scratchHost, target: scratchTarget },
+      ],
       user,
       // The pinned sqlite helper image's ENTRYPOINT is sqlite3; the helper's
       // commands are shell and sqlite3 argv, so the entrypoint must be cleared.

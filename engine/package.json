@@ -110,6 +110,7 @@
     "./operations/app-config-view": "./src/operations/app-config-view.ts",
     "./operations/app-config-write": "./src/operations/app-config-write.ts",
     "./operations/app-mutation-lock": "./src/operations/app-mutation-lock.ts",
+    "./operations/app-worktree": "./src/operations/app-worktree.ts",
     "./operations/applied-state-target": "./src/operations/applied-state-target.ts",
     "./operations/apply-outcome-notices": "./src/operations/apply-outcome-notices.ts",
     "./operations/apps-gc": "./src/operations/apps-gc.ts",

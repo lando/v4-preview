@@ -41,6 +41,7 @@ import { type ImageConfig, inspectImageConfig } from "./image-config.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { serviceProjectUserMapping } from "./project-user-realization.ts";
 import { redactDetails, withApiReason } from "./redact.ts";
+import { type SeedRoots, userRootTarget } from "./seed-mount-parents.ts";
 import { createUser } from "./service-create-lowering.ts";
 import { decodeLogStream } from "./streams.ts";
 import { locateVolume as locateVolumeOnApi } from "./volume-observation.ts";
@@ -104,6 +105,8 @@ export interface VolumeRootInitOptions {
   readonly services?: ReadonlyArray<ServicePlan>;
   /** The whole app when `plan` is a selection of it; defaults to `plan`. */
   readonly fullPlan?: AppPlanBase;
+  /** Keep whole-volume seed targets empty until import, including nested mount parents. */
+  readonly seed?: SeedRoots;
   readonly api: EngineHttpApi;
   readonly ctx: ProviderErrorContext;
   readonly dialect: LifecycleDialect;
@@ -148,8 +151,6 @@ const isRootUser = (user: string | undefined): boolean => {
   const principal = separator === -1 ? user : user.slice(0, separator);
   return principal === "root" || principal === "0";
 };
-
-const formatOctalMode = (mode: number): string => mode.toString(8).padStart(4, "0");
 
 const serviceUsernsMode = (service: ServicePlan): string | undefined =>
   service.projectUser === undefined || serviceProjectUserMapping(service) === "image-renumber"
@@ -411,18 +412,18 @@ const runHelperBatch = Effect.fnUntraced(function* (
     },
   ];
   for (const item of batch.items) {
+    // A settle leaves copy-up to the service. Only a whole-volume seed supplies its own tree.
+    const noCopy = "settleOnly" in item.helperTarget || options.seed?.wholeVolumes.has(item.store.name);
     if (requiresLongMountSyntax(item.target)) {
       mounts.push({
         Type: "volume",
         Source: item.identity.nativeName,
         Target: item.target,
         ReadOnly: false,
-        ...("settleOnly" in item.helperTarget ? { VolumeOptions: { NoCopy: true } } : {}),
+        ...(noCopy ? { VolumeOptions: { NoCopy: true } } : {}),
       });
     } else {
-      // A settle leaves copy-up to the services: whichever image ships content still provides it.
-      const nocopy = "settleOnly" in item.helperTarget ? ":nocopy" : "";
-      binds.push(`${item.identity.nativeName}:${item.target}${nocopy}`);
+      binds.push(`${item.identity.nativeName}:${item.target}${noCopy ? ":nocopy" : ""}`);
     }
   }
 
@@ -883,21 +884,14 @@ export const initializeFreshVolumeRoots = Effect.fn("RuntimeProvider.initializeF
         continue;
       }
       yield* ensureServiceImage(service);
+      const usernsMode = serviceUsernsMode(service);
       pendingItems.push({
         store,
         identity,
         service,
         target: mount.target,
-        helperTarget: {
-          path: mount.target,
-          user: targetUser,
-          mode: formatOctalMode(init.mode),
-          recursive: true,
-          ...(init.mountParents === undefined || init.mountParents.length === 0
-            ? {}
-            : { mountParents: init.mountParents }),
-        },
-        usernsMode: serviceUsernsMode(service),
+        helperTarget: userRootTarget(options.seed, mount, targetUser, usernsMode, init),
+        usernsMode,
       });
     }
   }

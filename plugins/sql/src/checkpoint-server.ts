@@ -1,14 +1,25 @@
+import { isProducedArtifact, sourceImagePull } from "@lando/container-runtime/image-ensure";
 import { sameImageId } from "@lando/container-runtime/image-pull";
+import { seriesOfVersion } from "@lando/container-runtime/snapshot-data-series";
+import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipant, SnapshotParticipantRestore } from "@lando/sdk/plugins";
-import { PortablePath, isIdleRunStatus, planAppIdentity, snapshotHandle } from "@lando/sdk/schema";
+import {
+  PortablePath,
+  compareDataSeries,
+  isIdleRunStatus,
+  planAppIdentity,
+  snapshotHandle,
+  stampDataVersionImage,
+} from "@lando/sdk/schema";
 import { DataMover, RuntimeProvider, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { Effect } from "effect";
 import { desiredCheckpointServer } from "./checkpoint-desired.ts";
 import { observeCheckpointRecoveryVersion } from "./checkpoint-recovery-observation.ts";
-import type { SqlCheckpointMember } from "./checkpoint-target.ts";
+import { type SqlCheckpointMember, checkpointSqlFailure } from "./checkpoint-target.ts";
 import { matchesCheckpointSeries } from "./checkpoint-version.ts";
+import { parseObservedVersion } from "./families.ts";
 import { planRestoreResume, planSeriesRestore, restoresAppliedSeries } from "./restore-data-series.ts";
 import { databaseVolumeError, makeDatabaseVolumeDeps } from "./retained-target.ts";
 import { requireRestoreVolumeIdentity } from "./snapshot-compatibility.ts";
@@ -23,6 +34,7 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
   const owner = planAppIdentity(plan);
   const volume = volumeRefForMount(member.sqlPlan, member.store);
   const selector = { app: plan.id, service, plan };
+  const selected = plan.services[service];
   const metadata = snapshot.metadata;
   const refuse = (reason: string) =>
     new SqlRecoveryUnavailableError({
@@ -32,14 +44,51 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
       remediation: "Use a checkpoint of a compatible database, or move the data with a logical dump.",
     });
   if (
+    selected === undefined ||
     metadata?.family !== member.target.family ||
     metadata.service !== service ||
     metadata.path !== undefined ||
-    snapshot.owner.ownerKey !== owner.ownerKey ||
-    snapshot.owner.appRoot !== owner.appRoot
+    (input.seed
+      ? snapshot.owner.ownerKey === owner.ownerKey || snapshot.owner.appRoot === owner.appRoot
+      : snapshot.owner.ownerKey !== owner.ownerKey || snapshot.owner.appRoot !== owner.appRoot)
   )
     return yield* refuse("Snapshot owner, service, or database family does not match the operation.");
   yield* requireExclusiveRestoreVolume(member.sqlPlan, member.plannedService, member.mount);
+  if (input.seed) {
+    const image = selected.artifact?.kind === "ref" ? selected.artifact.ref : undefined;
+    const contract = selected.dataVersion;
+    const seedRefusal = () =>
+      refuse("Seeding requires the source's observed server version and the same immutable database image.");
+    const sourceImage = metadata.imageIdentity;
+    if (
+      image === undefined ||
+      sourceImage === undefined ||
+      !/^(?:sha256:)?[0-9a-f]{64}$/u.test(sourceImage) ||
+      metadata.version === undefined ||
+      parseObservedVersion(member.target.family, metadata.version) === undefined
+    )
+      return yield* seedRefusal();
+    const policy = selected.pullPolicy === "never" || isProducedArtifact(selected) ? "never" : "missing";
+    const targetImage = yield* provider
+      .pullArtifact(sourceImagePull(selected, image, policy))
+      .pipe(mapFailures((cause) => checkpointSqlFailure(service, cause)));
+    if (targetImage.imageId === undefined || !sameImageId(sourceImage, targetImage.imageId))
+      return yield* seedRefusal();
+    const stamped = contract === undefined ? undefined : stampDataVersionImage(contract, targetImage);
+    const series = stamped?.series;
+    if (
+      series !== undefined &&
+      (!matchesCheckpointSeries(metadata, stamped) ||
+        series.image === undefined ||
+        compareDataSeries(
+          seriesOfVersion(metadata.version, series.depth) ?? "",
+          series.image,
+          series.depth,
+        ) !== 0)
+    )
+      return yield* refuse("Seeding requires a compatible observed database data series.");
+    return { kind: "seed", volume } as const;
+  }
   const runtime = yield* provider.inspect(selector);
   const desired = yield* desiredCheckpointServer(input, member, runtime.imageIdentity);
   const compatibleSeries = matchesCheckpointSeries(metadata, desired.contract);
@@ -96,14 +145,16 @@ const serverMember = Effect.fn("Sql.checkpointServerMember")(function* (
         return yield* refuse("The running database cannot safely reopen the checkpoint's data.");
     }
   }
-  return { provider, volume, runtime, refuse, needsMigrationRecord, observed };
+  return { kind: "sql", provider, volume, runtime, refuse, needsMigrationRecord, observed } as const;
 });
 
 export const validateCheckpointServer = Effect.fn("Sql.validateCheckpointServer")(function* (
   input: SnapshotParticipantRestore,
   member: SqlCheckpointMember,
 ) {
-  const { provider, volume, runtime, observed } = yield* serverMember(input, member);
+  const admission = yield* serverMember(input, member);
+  if (admission.kind === "seed") return { kind: "seed" } as const;
+  const { provider, volume, runtime, observed } = admission;
   const current = yield* provider.locateVolume(volume);
   yield* requireRestoreVolumeIdentity({
     source: input.snapshot,
@@ -118,16 +169,25 @@ export const validateCheckpointServer = Effect.fn("Sql.validateCheckpointServer"
       reason: "The located volume does not belong to this checkout.",
       remediation: "Inspect the selected provider and the original volume before retrying.",
     });
-  return { runtime, observed };
+  return { kind: "sql", runtime, observed } as const;
 });
 
 export const restoreCheckpointServer = Effect.fn("Sql.restoreCheckpointServer")(function* (
   input: Parameters<SnapshotParticipant["restore"]>[0],
   member: SqlCheckpointMember,
 ) {
-  const { provider, volume, runtime, refuse, needsMigrationRecord } = yield* serverMember(input, member);
+  const admission = yield* serverMember(input, member);
   const { plan, service } = input;
   const mover = yield* DataMover;
+  if (admission.kind === "seed") {
+    // The engine wraps this mover call in manifest- and generation-bound seed admission.
+    return yield* mover.restore(snapshotHandle(input.snapshot), admission.volume, {
+      mode: "seed",
+      beforeCommit: input.verifyQuiet.pipe(Effect.andThen(input.beforeCommit)),
+      onCommit: input.onCommit,
+    });
+  }
+  const { provider, volume, runtime, refuse, needsMigrationRecord } = admission;
   const current = yield* provider.locateVolume(volume);
   const identity = current.identity;
   if (identity === undefined || identity.ownerRoot !== planAppIdentity(plan).appRoot)

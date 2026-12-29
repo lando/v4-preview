@@ -74,6 +74,10 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:storage:prune": "never",
   "app:storage:reset": "never",
   "app:trust": "always",
+  // Event steps can list worktrees, but Lando refuses both mutations before dispatch.
+  "app:worktree:create": "never",
+  "app:worktree:destroy": "never",
+  "app:worktree:list": "never",
   "apps:gc": { flags: ["prune"] },
   "apps:list": "never",
   "apps:poweroff": "never",

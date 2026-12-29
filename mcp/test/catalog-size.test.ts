@@ -108,9 +108,10 @@ test("keeps the real default tools/list within discovery budgets and accepts doc
   const tools = Schema.decodeUnknownSync(
     Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.JsonObject })),
   )(catalog?.tools);
-  expect(tools).toHaveLength(27);
+  expect(tools).toHaveLength(28);
   expect(tools.map((tool) => tool.name)).toContain("app:checkpoint:create");
   expect(tools.map((tool) => tool.name)).toContain("app:checkpoint:list");
+  expect(tools.map((tool) => tool.name)).toContain("app:worktree:list");
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:list");
   expect(tools.map((tool) => tool.name)).toContain("meta:templates:validate");
   expect(tools.map((tool) => tool.name)).not.toContain("meta:templates:describe");

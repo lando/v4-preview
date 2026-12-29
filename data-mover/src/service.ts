@@ -22,6 +22,7 @@ import {
   DataTransferError,
   FileIoError,
   ProviderUnavailableError,
+  type SnapshotNotFoundError,
   SnapshotOwnershipError,
   StateStoreError,
   errnoCode,
@@ -73,6 +74,7 @@ import {
   PrivateFileAccessError,
   PrivateFileAccessService,
 } from "@lando/state-store/private-file-access";
+import type { VolumeLockRequest } from "@lando/state-store/volume-lock";
 import {
   Cause,
   Clock,
@@ -128,7 +130,7 @@ import {
 } from "./snapshot-owner.ts";
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
 import { pruneCatalogSnapshots, removeCatalogSnapshot } from "./snapshot-removal.ts";
-import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
+import { CheckpointSeed, requireCheckpointSeedTarget, requireSnapshotSeedTarget } from "./snapshot-seed.ts";
 import { ownerOnlyWrite, replacedAccessWrite, stageVerifiedStream } from "./staged-stream.ts";
 import {
   endpointName,
@@ -548,9 +550,7 @@ const streamUnderVolumeLock = <A, E, R>(input: {
         const queue = yield* Queue.bounded<A, E | DataTransferError | StateStoreError | Cause.Done>(16);
         // The exit covers lock acquisition as well as the stream, so a lock failure ends the
         // consumer's queue instead of leaving it waiting forever.
-        yield* withVolumeTransfer(
-          input.stateStore,
-          { provider: input.provider, source: input.ref },
+        yield* withVolumeTransfer(input.stateStore, { provider: input.provider, source: input.ref }, () =>
           Stream.runForEach(input.stream, (item) => Queue.offer(queue, item)),
         ).pipe(
           Effect.onExit((exit) =>
@@ -987,7 +987,7 @@ export const makeDataMoverService = (
                   ...(spec.from._tag === "volume" ? { source: spec.from } : {}),
                   ...(spec.to._tag === "volume" ? { target: spec.to } : {}),
                 },
-                run,
+                () => run,
               ),
             ),
           )
@@ -1343,7 +1343,7 @@ export const makeDataMoverService = (
         ),
       );
       return yield* mapLockFailure(
-        withVolumeTransfer(persistence.stateStore, { provider, source: store }, capture),
+        withVolumeTransfer(persistence.stateStore, { provider, source: store }, () => capture),
       );
     }),
     upgradeVolume: Effect.fn("DataMover.upgradeVolume")(function* <E, R, CommitE = never, CommitR = never>(
@@ -1383,7 +1383,7 @@ export const makeDataMoverService = (
         withVolumeTransfer(
           persistence.stateStore,
           { provider, target },
-          Effect.gen(function* () {
+          Effect.fnUntraced(function* () {
             yield* requireGeneration;
             yield* publishImport<CallerFailure | DataTransferError, R | CommitR>(
               {
@@ -1435,6 +1435,7 @@ export const makeDataMoverService = (
             );
       const provider = yield* selectedProvider;
       const info = yield* findSnapshotInfo(persistence, handle);
+      const checkpointSeed = opts?.mode === "seed" ? yield* CheckpointSeed : undefined;
       if (info.native !== undefined && info.native.provider !== provider.id) {
         return yield* Effect.fail(
           new DataTransferError({
@@ -1462,14 +1463,31 @@ export const makeDataMoverService = (
         );
       }
       const observeTarget = () =>
-        provider.listVolumes({ app: store.app, store: store.store }).pipe(
-          mapFailures((cause) => providerFailure("listVolumes", cause)),
-          Effect.map((volumes) =>
-            volumes.find(
-              (candidate) => candidate.ref.app === store.app && candidate.ref.store === store.store,
-            ),
-          ),
-        );
+        provider
+          .listVolumes(
+            { app: store.app, store: store.store },
+            checkpointSeed === undefined ? undefined : { requireComplete: true },
+          )
+          .pipe(
+            mapFailures((cause) => providerFailure("listVolumes", cause)),
+            Effect.map((volumes) => {
+              const matches = volumes.filter(
+                (candidate) => candidate.ref.app === store.app && candidate.ref.store === store.store,
+              );
+              return checkpointSeed === undefined || matches.length === 1 ? matches[0] : undefined;
+            }),
+          );
+      const checkpointRecheck = (target: VolumeInfo | undefined, lock: VolumeLockRequest | undefined) =>
+        checkpointSeed === undefined
+          ? undefined
+          : Effect.flatMap(observeTarget(), (volume) =>
+              requireCheckpointSeedTarget(
+                persistence,
+                { grant: checkpointSeed, handle, info },
+                { volume, identity: target?.identity, lock, store },
+              ),
+            );
+
       if (info.native === undefined) {
         const archiveFormat = info.format ?? "tar";
         const archivePath = yield* snapshotArchivePath(persistence.paths, info);
@@ -1484,20 +1502,18 @@ export const makeDataMoverService = (
           withVolumeTransfer(
             persistence.stateStore,
             { provider, target: store },
-            Effect.gen(function* () {
-              yield* requireRestoreTarget({
-                persistence,
-                info,
-                target: yield* observeTarget(),
-                store,
-                mode: opts?.mode,
-              });
+            Effect.fnUntraced(function* (lock: VolumeLockRequest | undefined) {
+              const target = yield* observeTarget();
+              const recheckCheckpoint = checkpointRecheck(target, lock);
+              yield* recheckCheckpoint ??
+                requireRestoreTarget({ persistence, info, target, store, mode: opts?.mode });
               const tap = archiveTap();
               const archived = tap.stream(byteStreamFromHost(archivePath));
               yield* publishImport<
                 | DataTransferError
                 | ArchiveFormatError
                 | DataChecksumMismatchError
+                | SnapshotNotFoundError
                 | SnapshotOwnershipError
                 | CallerBeforeCommitFailure,
                 Scope.Scope | R
@@ -1529,6 +1545,11 @@ export const makeDataMoverService = (
                             "Remove the damaged snapshot archive and take a new snapshot; verification cannot be skipped.",
                         }),
                       );
+                    }
+                    if (recheckCheckpoint !== undefined) {
+                      yield* callerBeforeCommit;
+                      yield* recheckCheckpoint;
+                      return;
                     }
                     // Re-observe immediately before publication so a volume replaced
                     // while the archive was read is refused.
@@ -1562,15 +1583,11 @@ export const makeDataMoverService = (
         withVolumeTransfer(
           persistence.stateStore,
           { provider, target: store },
-          Effect.gen(function* () {
+          Effect.fnUntraced(function* (lock: VolumeLockRequest | undefined) {
             const target = yield* observeTarget();
-            const targetGeneration = yield* requireRestoreTarget({
-              persistence,
-              info,
-              target,
-              store,
-              mode: opts?.mode,
-            });
+            const recheckCheckpoint = checkpointRecheck(target, lock);
+            const targetGeneration = yield* recheckCheckpoint ??
+              requireRestoreTarget({ persistence, info, target, store, mode: opts?.mode });
             const targetStillCurrent = Effect.gen(function* () {
               if (opts?.mode === "seed") {
                 return yield* requireSnapshotSeedTarget(persistence.stateStore, info, {
@@ -1594,6 +1611,7 @@ export const makeDataMoverService = (
               }
             });
             const callerContext = yield* Effect.context<R>();
+            const callerCheck = callerBeforeCommit.pipe(Effect.provideContext(callerContext));
             yield* publishNativeSnapshot(
               {
                 stateStore: persistence.stateStore,
@@ -1607,9 +1625,9 @@ export const makeDataMoverService = (
                 expectedTargetGeneration: targetGeneration,
                 overwrite: true,
               },
-              targetStillCurrent.pipe(
-                Effect.andThen(callerBeforeCommit.pipe(Effect.provideContext(callerContext))),
-              ),
+              recheckCheckpoint === undefined
+                ? targetStillCurrent.pipe(Effect.andThen(callerCheck))
+                : callerCheck.pipe(Effect.andThen(recheckCheckpoint), Effect.asVoid),
             ).pipe(
               mapFailures((cause) =>
                 cause._tag === "CallerBeforeCommitFailure"
@@ -1619,7 +1637,7 @@ export const makeDataMoverService = (
                     : cause,
               ),
             );
-          }).pipe(snapshotObservation(nativeSnapshot)),
+          }, snapshotObservation(nativeSnapshot)),
         ),
       ).pipe(mapFailures((cause) => (cause._tag === "CallerBeforeCommitFailure" ? cause.error : cause)));
     }),

@@ -10,6 +10,7 @@ const freeSpaceRemediation =
 export const outOfSpace = (stderr: string): boolean => /no space left on device/iu.test(stderr);
 
 export interface ArchiveFailureInput {
+  readonly seed?: boolean;
   readonly exitCode?: number | undefined;
   readonly stderr?: string | undefined;
   readonly store?: string | undefined;

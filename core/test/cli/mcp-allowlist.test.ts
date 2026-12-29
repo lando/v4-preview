@@ -33,6 +33,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:start",
   "app:stop",
   "app:storage:list",
+  "app:worktree:list",
   "apps:list",
   "apps:scratch:list",
   "db:snapshots",
@@ -230,6 +231,8 @@ describe("MCP default allowlist derivation", () => {
     ["app:checkpoint:restore", true],
     ["app:checkpoint:remove", true],
     ["app:checkpoint:prune", true],
+    ["app:worktree:create", false],
+    ["app:worktree:destroy", true],
   ] as const)("%s is exposed only after a host explicitly allows it", (id, destructive) => {
     const { commandEntries } = mcpRegistryFromBuiltIns(loadedBuiltIns);
     const catalog = (allow: readonly string[]) =>

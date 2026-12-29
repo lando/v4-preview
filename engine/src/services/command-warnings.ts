@@ -7,7 +7,7 @@ import {
 import { canonicalJson } from "@lando/sdk/digest";
 import type { EventError } from "@lando/sdk/errors";
 import { MessageWarnEvent, commandWarningEvent } from "@lando/sdk/events";
-import type { CommandWarning, ValidationIssue } from "@lando/sdk/schema";
+import type { CommandWarning, CommandWarningCode, ValidationIssue } from "@lando/sdk/schema";
 import type { LandoEvent } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Effect, Schema } from "effect";
 import { eventError } from "./event-validation.ts";
@@ -53,6 +53,8 @@ export const EventSubscriptionSeed = Context.Reference<EventSubscriptionSeed | u
 );
 
 export interface CommandWarningsShape {
+  /** A scoped observer shares the invocation's subscription reserve, not a new one. */
+  readonly reservationOwner?: CommandWarningsShape;
   /** Records a publication. False when already admitted or when this collector delivers nothing. */
   readonly admit: (warning: CommandWarning, safe: LandoEvent) => boolean;
   /** Records event frames the output reader lost; they reach only the terminal document. */
@@ -229,10 +231,33 @@ export const admitWarning = (
   collector: CommandWarningsShape | undefined,
   warning: CommandWarning,
   safe: LandoEvent,
-): { readonly reservedBy?: object } | undefined =>
-  collector === undefined ? {} : collector.admit(warning, safe) ? { reservedBy: collector } : undefined;
+): { readonly reservedBy?: object } | undefined => {
+  if (collector === undefined) return {};
+  if (!collector.admit(warning, safe)) return undefined;
+  return { reservedBy: collector.reservationOwner ?? collector };
+};
 
 export const publishCommandWarnings = warningPublisher(commandWarningEvent);
+
+/** Observe a scoped warning before invocation deduplication, without suppressing or replaying events. */
+export const observeCommandWarning = Effect.fnUntraced(function* <A, E, R>(
+  code: CommandWarningCode,
+  effect: Effect.Effect<A, E, R>,
+) {
+  const collector = (yield* CommandWarnings) ?? makeCommandWarnings();
+  const before = yield* collector.omitted;
+  let reported = false;
+  const observer: CommandWarningsShape = {
+    ...collector,
+    reservationOwner: collector.reservationOwner ?? collector,
+    admit: (warning, safe) => {
+      if (warning.code === code) reported = true;
+      return collector.admit(warning, safe);
+    },
+  };
+  const value = yield* effect.pipe(Effect.provideService(CommandWarnings, observer));
+  return { value, reported, omitted: (yield* collector.omitted) - before };
+});
 
 /**
  * Runs `effect` in a collector of its own that records warnings without delivering them, so a

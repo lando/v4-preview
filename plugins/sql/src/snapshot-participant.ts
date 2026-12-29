@@ -30,6 +30,7 @@ import {
 import { unavailableCheckpointVersion } from "./checkpoint-version.ts";
 import { runParticipantCommand } from "./command-runtime.ts";
 import { recoveryUnavailable } from "./runtime-observation.ts";
+import { requireStreamingSeedSource } from "./seed-source.ts";
 import { requireExclusiveRestoreVolume } from "./volume-target.ts";
 
 const withParticipantAccess = <A, E, R>(effect: Effect.Effect<A, E, PrivateFileAccessService | R>) =>
@@ -127,7 +128,9 @@ export const snapshotParticipant: SnapshotParticipant = {
       const member = yield* checkpointMember(input);
       switch (member.kind) {
         case "sql": {
-          const { runtime, observed } = yield* validateCheckpointServer(input, member);
+          const admission = yield* validateCheckpointServer(input, member);
+          if (admission.kind === "seed") return admission;
+          const { runtime, observed } = admission;
           return {
             kind: "sql",
             runtime,
@@ -136,6 +139,7 @@ export const snapshotParticipant: SnapshotParticipant = {
         }
         case "sqlite":
           yield* validateCheckpointSqlite(input, member);
+          if (input.seed) return { kind: "seed" };
           return { kind: "sqlite", prepareRecovery: snapshotParticipant.prepareCapture(input) };
         default:
           return absurd(member);
@@ -154,6 +158,30 @@ export const snapshotParticipant: SnapshotParticipant = {
         default:
           return absurd(member);
       }
+    },
+    (effect, { service }) => effect.pipe(mapFailures((cause) => checkpointSqlFailure(service, cause))),
+  ),
+  validateSeedSource: Effect.fn("Sql.validateSeedSource")(function* (source, target) {
+    const from = yield* checkpointMember(source);
+    const to = yield* checkpointMember(target);
+    yield* requireStreamingSeedSource(source.plan, from.target, to.target);
+  }),
+  seed: Effect.fn("Sql.checkpointLogicalSeed")(
+    function* (input) {
+      const member = yield* checkpointMember(input);
+      if (member.kind === "sqlite")
+        return yield* recoveryUnavailable(
+          input.service,
+          "SQLite files have no db:seed --from-path workflow.",
+          "Create an app checkpoint and seed the worktree from that checkpoint instead.",
+        );
+      const provider = yield* RuntimeProvider;
+      yield* withParticipantAccess(
+        runParticipantCommand(
+          { action: "seed", service: input.service, fromPath: input.sourceRoot },
+          { ...input, provider, target: member.target },
+        ),
+      );
     },
     (effect, { service }) => effect.pipe(mapFailures((cause) => checkpointSqlFailure(service, cause))),
   ),

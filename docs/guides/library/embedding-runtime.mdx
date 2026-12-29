@@ -267,6 +267,58 @@ await Effect.runPromise(
 );
 ```
 
+## Manage worktree apps
+
+`runtime.worktrees` creates, lists, and destroys
+[git worktree apps](../tooling/git-worktrees.mdx). It sits on the runtime, not on
+an `App` handle, because creating a worktree makes a second app instead of
+changing the one you hold. Each call uses the runtime's `cwd` as the calling
+checkout, not the process working directory, and needs the `app` or `scratch`
+tier.
+
+```ts
+import { Effect } from "effect";
+import { openLandoRuntime } from "@lando/core";
+import "@lando/core/bundled-plugins";
+
+const program = Effect.gen(function* () {
+  const runtime = yield* openLandoRuntime({
+    bootstrap: "app",
+    cwd: "/work/shop",
+    plugins: { policy: "bundled-only" },
+  });
+  const feature = yield* runtime.worktrees.create({ name: "feature", start: true });
+  const { worktrees } = yield* runtime.worktrees.list();
+  for (const row of worktrees) console.log(row.path, row.status);
+
+  yield* runtime.worktrees.destroy({ name: "feature", removeGitWorktree: true, volumes: true });
+  return feature.path;
+});
+
+await Effect.runPromise(Effect.scoped(program));
+```
+
+`create` takes the options of `lando worktree:create` in camel case: `branch`,
+`fromRef`, `path`, `adopt`, `copyLocal`, `start`, `profiles`, `seedData`, and
+`fromCheckpoint`. `destroy` takes `removeGitWorktree`, `force`, `volumes`, and
+`purge`.
+
+The library never asks on a terminal, so **`destroy` runs without a confirmation
+prompt**. Get the user's consent in your host before you call it. Without
+`removeGitWorktree`, `volumes` and `purge` delete app data even if the checkout
+has uncommitted or unmerged work. With `removeGitWorktree: true`,
+Lando checks the checkout before it stops anything and again right before Git
+removes the folder, and `force: true` skips the checks for uncommitted and
+unmerged work. The main checkout is always refused. So is removing the checkout
+that contains the runtime's `cwd`. If the second check fails, the folder stays,
+but Lando doesn't undo the teardown or recover deleted data.
+See [Remove the worktree](../tooling/git-worktrees.mdx#remove-the-worktree)
+for other reasons Lando keeps the checkout.
+
+Failures are `AppWorktreeError`, with the reason in `reason` and the original
+failure in `cause`, or `LandofileFormConflictError` when the worktree has a
+`.lando.local.ts`.
+
 ## Acquire a scratch app
 
 `runtime.scratch(input)` acquires a disposable scratch app through the retained

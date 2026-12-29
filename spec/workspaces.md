@@ -402,7 +402,7 @@ Tagged errors in `@lando/sdk/errors` with `message`, `remediation`, and a closed
 | `WorkspaceExportError` | `not-stopped`, `too-large`, `unstable`, `unrepresentable`, `output-exists`, `output-unsafe`, `output-in-source`, `base-missing` |
 | `WorkspaceRemoveRefusedError` | `not-host`, `not-stopped`, `dirty`, `untracked`, `ignored`, `unmerged`, `main-checkout`, `submodule`, `changed` |
 
-Owner errors pass through unchanged, including `CommandConfirmationError`, `WorktreeEnvironmentError`, provider and readiness failures, `AgentProviderUnavailableError`, `TunnelVisibilityError`, `CommandStdioError`, and `StateStoreError`.
+Owner errors pass through unchanged, including `CommandConfirmationError`, `AppWorktreeError`, provider and readiness failures, `AgentProviderUnavailableError`, `TunnelVisibilityError`, `CommandStdioError`, and `StateStoreError`.
 
 ## 12. Conformance
 

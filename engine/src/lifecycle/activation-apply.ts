@@ -14,6 +14,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { prepareCheckpointSeedImages } from "../operations/checkpoint-seed-image.ts";
 import { withContracts } from "../operations/data-version-types.ts";
 import { selectProcessUserChangedWarnings } from "../operations/process-user-warning.ts";
 import { commandStoppedDuringApply } from "../operations/service-not-ready.ts";
@@ -144,6 +145,8 @@ export const applyActivation = Effect.fn("Activation.apply")(
             const recordVolumeCreation = yield* volumeCreationRecorder(request.provider, plan);
             const hostMountPoints = yield* Effect.serviceOption(HostMountPoints);
             yield* request.beforeApply ?? Effect.void;
+            const seeded = yield* prepareCheckpointSeedImages(plan, request.provider, stateStore);
+            const recordForApply = recordedPlan ?? (seeded.plan === plan ? undefined : stamped);
             // Provider creation would make a missing directory as the container user, which under a
             // user-namespace mapping is not the host user. Create them as the host user first; a host
             // that injects the service (tests, embedding hosts) supplies its own implementation.
@@ -163,10 +166,10 @@ export const applyActivation = Effect.fn("Activation.apply")(
             const redactor = yield* redactorForReadiness;
             const failedPlan = request.completionPlan ?? plan;
             const apply = request.provider
-              .apply(stamp(plan), {
+              .apply(stamp(seeded.plan), {
                 reconcile: request.reconcile,
                 ...(complete === undefined ? {} : { complete }),
-                ...(recordedPlan === undefined ? {} : { recordedPlan: stamp(recordedPlan) }),
+                ...(recordForApply === undefined ? {} : { recordedPlan: stamp(recordForApply) }),
                 ...(request.completionPlan === undefined
                   ? {}
                   : { completionPlan: stamp(request.completionPlan) }),
@@ -196,6 +199,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
                       ) ?? error)
                     : error,
                 ),
+                Effect.tap((result) => Effect.uninterruptible(seeded.applied(result))),
                 Effect.tap(() => data?.opened ?? Effect.void),
               );
             const journal = request.applyJournal;

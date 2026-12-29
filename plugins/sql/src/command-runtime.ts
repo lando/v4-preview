@@ -276,9 +276,13 @@ const runCommand = Effect.fn("Sql.runDbCommand")(function* (
       findAppliedSource: (selector) =>
         "id" in selector
           ? registry.readAppliedPlanStrict({ id: AppId.make(selector.id), provider: activePlan.provider })
-          : registry
-              .appliedPlansFor(selector.root, { providerId: activePlan.provider })
-              .pipe(Effect.map(([source]) => source)),
+          : registry.appliedPlansFor(selector.root, { providerId: activePlan.provider }).pipe(
+              Effect.map((sources) => {
+                if (participant === undefined) return sources[0];
+                const exact = sources.filter((source) => planAppIdentity(source).appRoot === selector.root);
+                return exact.length === 1 ? exact[0] : undefined;
+              }),
+            ),
       inspectSource: (target) => {
         const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [target.plan] });
         return mismatch === undefined ? provider.inspect(target) : Effect.fail(mismatch);

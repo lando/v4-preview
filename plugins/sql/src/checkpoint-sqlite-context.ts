@@ -7,8 +7,10 @@ import { Effect, Option } from "effect";
 import type { SqliteCheckpointMember } from "./checkpoint-target.ts";
 import { requireSqliteCoveringMount } from "./sqlite-mount.ts";
 
+type SqliteCheckpointMode = "capture" | "restore" | "seed";
+
 export const sqliteCheckpointRefusal =
-  ({ service, target }: SqliteCheckpointMember, mode: "capture" | "restore") =>
+  ({ service, target }: SqliteCheckpointMember, mode: SqliteCheckpointMode) =>
   (reason: string) =>
     new SqlRecoveryUnavailableError({
       message: `Cannot ${mode} checkpoint database ${target.path} on ${service}.`,
@@ -20,7 +22,7 @@ export const sqliteCheckpointRefusal =
 export const admitSqliteCheckpoint = Effect.fnUntraced(function* (
   { plan }: SnapshotParticipantTarget,
   member: SqliteCheckpointMember,
-  mode: "capture" | "restore",
+  mode: SqliteCheckpointMode,
 ) {
   const { plannedService, target } = member;
   const owner = planAppIdentity(plan);
@@ -37,11 +39,16 @@ export const admitSqliteCheckpoint = Effect.fnUntraced(function* (
   const directBind =
     covering.kind === "bind" && appBind?.type === "bind" && appBind.realization === "passthrough";
   if (covering.kind === "bind") {
-    if (covering.source !== owner.appRoot || appBind?.type !== "bind")
+    if (
+      covering.source !== owner.appRoot ||
+      appBind?.type !== "bind" ||
+      (mode === "seed" && appBind.realization === "accelerated")
+    )
       return yield* refuse("The SQLite path is not on the checkout's direct app bind.");
   } else {
     const volume = plannedService.storage.find((mount) => mount.target === covering.target);
     if (
+      mode === "seed" ||
       volume === undefined ||
       !plan.stores.some(
         (store) => store.name === volume.store && store.scope !== "global" && store.kind === "data",
@@ -55,10 +62,10 @@ export const admitSqliteCheckpoint = Effect.fnUntraced(function* (
 export const sqliteCheckpointContext = Effect.fn("Sql.checkpointSqliteContext")(function* (
   input: SnapshotParticipantTarget,
   member: SqliteCheckpointMember,
-  mode: "capture" | "restore",
+  mode: SqliteCheckpointMode,
 ) {
   const { plan, service } = input;
-  const { refuse, directBind } = yield* admitSqliteCheckpoint(input, member, mode);
+  const { owner, refuse, directBind } = yield* admitSqliteCheckpoint(input, member, mode);
   const paths = yield* PathsService;
   const stateStore = yield* StateStore;
   const provider = yield* RuntimeProvider;
@@ -92,5 +99,5 @@ export const sqliteCheckpointContext = Effect.fn("Sql.checkpointSqliteContext")(
         ),
       ),
   };
-  return { deps, refuse, directBind };
+  return { owner, deps, refuse, directBind };
 });

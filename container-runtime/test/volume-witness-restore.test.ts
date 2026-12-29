@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppId } from "@lando/sdk/schema";
@@ -11,7 +11,6 @@ import {
   volumeArchiveDisposeCommand,
   volumeArchivePublishCommand,
   volumeSnapshotCaptureCommand,
-  volumeSnapshotExtractCommand,
 } from "../src/volume-archive.ts";
 import { VOLUME_WITNESS_FILE } from "../src/volume-witness-helper.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -124,7 +123,7 @@ test("native restore stages and publishes without touching the target witness", 
     expect(await readFile(join(target, VOLUME_WITNESS_FILE), "utf8")).toBe("target-generation");
     expect(await readFile(join(target, "payload"), "utf8")).toBe("backup");
     expect(await Bun.file(join(target, "stale")).exists()).toBe(false);
-    expect(await Bun.file(join(target, volumeSnapshotExtractCommand(call.id)[2] ?? "")).exists()).toBe(false);
+    expect((await readdir(target)).sort()).toEqual([VOLUME_WITNESS_FILE, "payload"]);
     expect(pulled).toContain(dataHelperImage.ref);
   } finally {
     await rm(root, { recursive: true, force: true });

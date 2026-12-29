@@ -177,6 +177,7 @@ describe("registry-wide confirmation flags", () => {
         "app:push",
         "app:rebuild",
         "app:storage:reset",
+        "app:worktree:destroy",
         "meta:global:destroy",
       ],
       "when-needed": [

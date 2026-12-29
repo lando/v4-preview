@@ -7,9 +7,15 @@ tags: [docs, tooling, git, database]
 
 # Run a git worktree as its own Lando app
 
-Each `git worktree` runs as its own Lando app, with its own URL and database, and one command copies the main checkout's data into it. A feature branch, a hotfix, and a coding agent can each run a copy of the same repo at once. You need Lando 4 with a ready provider. The default provider is `lando` (managed Podman).
+One command adds a `git worktree` so you can run a feature branch alongside your main checkout. By default, Lando gives each app its own name, containers, URLs, ports, and database.
 
-The commands below use `shop` as the main checkout and `shop-feature` as the worktree, side by side in one parent folder. This is the main checkout's `.lando.yml`:
+**Run only code you trust in a linked worktree.** Linked worktrees share the main checkout's Git repository, including its configuration and hooks. A container with write access to those files can change what Git does when you later run it in the main checkout.
+
+Use a standalone clone if you need separate Git metadata. Neither a worktree nor a clone is a security sandbox.
+
+You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
+
+The commands below use `shop` as the main checkout. Run them from that folder on your host unless a step says otherwise. This is its `.lando.yml`:
 
 ```yaml fixture="shop-feature/.lando.yml"
 primary: web
@@ -23,34 +29,91 @@ services:
     type: postgres
 ```
 
-The Landofile sets no `name:`, so Lando names each app after its folder. That's all a worktree needs: a new folder is a new app. If your Landofile does set `name:`, do the one extra step in [Rename the worktree when the Landofile sets `name:`](#rename-the-worktree-when-the-landofile-sets-name).
-
-Keep the main app running. The worktree copies its database straight from the running containers, so there is no dump file to manage.
-
 ## Add the worktree
 
-Run these commands from the main `shop` checkout:
+If your app needs Git LFS or another external checkout filter, [adopt a worktree you prepared with Git](#adopt-a-worktree-you-already-added) instead. Lando skips Git hooks and external filters when it creates a worktree, so an LFS file can contain a pointer instead of the file your app needs.
 
 ```sh
-git worktree add ../shop-feature -b feature
-cd ../shop-feature
+lando worktree:create feature
 ```
 
-The worktree has the same `.lando.yml` in a folder called `shop-feature`, so its app is `shop-feature`. Check it:
+Lando creates the branch `feature` at your current commit, checks it out in a new sibling folder, `../shop-feature`, and writes a `.lando.local.yml` there that names the app `shop-feature`. Nothing starts yet. This command leaves the main checkout's working files, current branch, and app unchanged.
+
+Lando warns when tracked files select a configured checkout filter or it can't verify which files do. The warning doesn't stop `--start` or seeding. With `--format=json`, look for `LANDO_GIT_WORKTREE_FILTERS_SKIPPED` in `warnings`.
+
+List the repository's checkouts to confirm:
 
 ```sh
-lando app:config --format=json
+lando worktree:list
 ```
 
-`result.app` reads `shop-feature`. The name gives the worktree its own containers, volumes, database, and hostname.
+Each row is one checkout: its folder, branch, and commit, the Lando app name, and whether that app is `active`, `stopped`, or `uninitialized`. `feature` reads `uninitialized` until its first start. Once an app has started, the list also shows its URLs and database connections. The list works from any checkout of the repository.
+
+If [seeding stopped partway through](#retry-an-interrupted-create), the row also shows `Provisioning` and what to do next. A running database alone doesn't mean the copy finished.
+
+These flags change what `worktree:create` sets up:
+
+| Flag | What you get |
+| --- | --- |
+| `--branch <branch>` | A different branch from the worktree's name. Lando checks out an existing branch or creates a new one. |
+| `--from-ref <ref>` | A new branch that starts at a tag, commit, or other branch instead of your current commit. |
+| `--path <dir>` | A folder other than the sibling default. It must be new or empty, and it can't sit inside `.git`. |
+| `--start` | The app running when the command returns. |
+| `--profile <name>` | Only the services that profile selects, for services that set `profiles:` in the Landofile. Repeat it for more than one. It needs `--start`, `--seed-data`, or `--from-checkpoint`, because it only chooses what this command starts. Lando doesn't save it: a later `lando start`, `restart`, or `rebuild` in the worktree follows the Landofile as usual. |
+| `--copy-local` | The main checkout's `.lando.local.yml` settings carried into the worktree. |
+| `--seed-data`, `--from-checkpoint <id>` | The main checkout's data. See [Seed the worktree's database](#seed-the-worktrees-database). |
+
+Lando checks the commit it will check out before adding a branch or folder. If the branch already exists and you omit `--from-ref`, that's the branch's tip, not necessarily your current commit. Choose a commit with a Landofile at the root and without a tracked `.lando.local.yml` or `.lando.local.ts`. An uncommitted Landofile in `shop` won't travel with the branch.
+
+If the destination is already a linked worktree, Lando won't adopt it automatically. [Check the folder and adopt it explicitly](#adopt-a-worktree-you-already-added). Other nonempty folders and paths inside `.git` fail with `AppWorktreeError`.
+
+### Inspect the generated worktree settings
+
+The worktree's `.lando.local.yml` holds the app name and an `x-lando-worktree` block. Lando manages both, so leave them alone. The block records the hostnames and host ports the main checkout claims, and the worktree steps around them:
+
+- A hostname the main checkout sets on a route, such as `shop.lndo.site`, becomes `shop--feature.lndo.site` in the worktree.
+- A fixed host port the main checkout publishes gets a free port in the worktree instead. `lando info` prints it.
+
+Default URLs need no rewrite. They follow the app name, so the worktree serves `web.shop-feature.lndo.site` while the main checkout keeps `web.shop.lndo.site`.
+
+The main checkout's own `.lando.local.yml` is not copied. That file is for one checkout and often holds ports or credentials you chose for it, so sharing it is opt-in with `--copy-local`.
+
+`--copy-local` only copies YAML. If the source checkout has `.lando.local.ts`, Lando stops before creating the worktree. It doesn't evaluate TypeScript to copy settings. Omit `--copy-local`, or put the settings you want to copy in `.lando.local.yml` instead.
+
+When you copy settings and seed from a checkpoint, Lando keeps your other settings and uses the source database's name for each database it seeds. If a copied setting resets a mapping Lando needs or replaces it with a non-mapping value, the command stops before creating the worktree. Use a mapping at the setting named in the error, or retry without `--copy-local`.
+
+If Git doesn't ignore `.lando.local.yml`, the command still succeeds and warns you. Add the file to `.gitignore` and commit that. A worktree picks the rule up once its branch has the commit:
+
+```text
+.lando.local.yml
+```
+
+Lando never replaces a `.lando.local.ts`. If the selected commit or a worktree you're adopting has one, the command stops with `LandofileFormConflictError`. Choose another commit or move the file aside before adoption.
 
 Git works at `/app` in the worktree's containers, as it does in the main checkout. If Lando syncs your files with Mutagen, the default on Windows, add `includes: [.git]` to the app mount first, as [Keep Git metadata available](../setup/file-sync-excludes.mdx#keep-git-metadata-available) shows. That section also covers the few differences, such as pruning worktrees from the host.
 
+## Adopt a worktree you already added
+
+If the worktree exists, point Lando at it with `--adopt` and `--path`. Lando leaves Git alone and writes `.lando.local.yml` if the worktree doesn't already have one. If you need checkout filters, only run Git in a repository you trust. Check that the files in `../shop-hotfix` have their full contents before running the second command:
+
+```sh
+git worktree add ../shop-hotfix -b hotfix
+lando worktree:create hotfix --adopt --path ../shop-hotfix
+```
+
+`--path` must be a linked worktree of this repository. Keep it outside `.git` or the folder where this repository stores its Git files. A plain folder, another repository, or the main checkout fails with `AppWorktreeError`. `--adopt` keeps the branch the worktree is on, so it doesn't take `--branch` or `--from-ref`.
+
+Adopting the same worktree again with the same name leaves its Lando-managed file intact if the source claims the same hostnames and host ports. If those claims changed, create a fresh worktree to pick them up.
+
+On repeat adoption, `--copy-local` succeeds only if the requested copy matches the settings already in the worktree. If they differ, omit the flag to keep the existing settings, including any seeded database names. To copy different settings or seed data, choose a fresh worktree.
+
+Lando won't overwrite a `.lando.local.yml` you wrote or edited in that worktree. The command stops and leaves the file as it is. Move it aside, adopt the worktree, then copy your settings into the new file, leaving its `name` and `x-lando-worktree` entries alone.
+
 ## Rename the worktree when the Landofile sets `name:`
 
-Skip this section if your Landofile has no `name:`.
+Skip this section if you used `lando worktree:create`. It already gave the worktree its own name.
 
-With `name: shop` in the committed `.lando.yml`, the worktree claims `shop` too. Start it like that and Lando stops with `AppIdCollisionError` before it changes anything, because the main checkout already uses the name. The error prints the command that gives this checkout a free name. Two checkouts don't get to fight over one database.
+A worktree you add with plain `git worktree add` and never adopt gets its app name from the Landofile. With no `name:` there, Lando names each app after its folder, and a new folder is a new app. With `name: shop` in the committed `.lando.yml`, the worktree claims `shop` too. Start it like that and Lando stops with `AppIdCollisionError` before it changes anything, because the main checkout already uses the name. The error prints the command that gives this checkout a free name.
 
 Run it in the worktree. `--local` writes the name to `.lando.local.yml`, creating the file, and leaves the committed Landofile untouched:
 
@@ -64,22 +127,21 @@ The worktree's `.lando.local.yml` now holds one line:
 name: shop-feature
 ```
 
-If Git doesn't ignore the file yet, the command saves the name and then warns you. Add the file to `.gitignore` and commit that. A worktree picks the rule up once its branch has the commit:
-
-```text
-.lando.local.yml
-```
-
-Run `lando app:config --format=json` again. `result.app` now reads `shop-feature`. [Name an app](../landofile/app-name-edge-cases.mdx#fix-a-name-thats-already-in-use) covers the error and its other fixes.
+Run `lando app:config --format=json` in the worktree. `result.app` reads `shop-feature`. [Name an app](../landofile/app-name-edge-cases.mdx#fix-a-name-thats-already-in-use) covers the error and its other fixes. This path sets the name only: explicit route hostnames and fixed host ports still collide with the main checkout until you adopt the worktree.
 
 ## Start the worktree
 
+With `--start`, [host event steps](../landofile/events.mdx) run from the worktree's root by default, even when you seed the database. Approving a step in `shop` or passing `--trust-project` there doesn't approve it in `shop-feature`. If you're adopting an existing worktree, you can review its steps and run `lando app:trust` there before you adopt it.
+
+Run these in the worktree, or pass `--start` to `worktree:create` and skip them:
+
 ```sh
+cd ../shop-feature
 lando start
 lando info
 ```
 
-The worktree serves at `web.shop-feature.lndo.site` while the main checkout keeps `web.shop.lndo.site`. Both run at the same time. Open the URLs `lando info` prints.
+Both apps run at the same time. Open the URLs `lando info` prints.
 
 The database name defaults to the folder's data name, which starts as the app name, so this new worktree's database is `shop-feature`. Later renames keep that database name. `DB_NAME` comes from the resolved credentials:
 
@@ -89,60 +151,175 @@ lando exec web -- printenv DB_NAME
 
 That prints `shop-feature` here and `shop` in the main checkout. Build connection settings from `{{ services.database.creds.* }}` and nothing in your code has to know which checkout it's in.
 
+### Retry a failed start
+
+If you requested a seed, [check its progress before retrying](#retry-an-interrupted-create).
+
+If `lando worktree:create feature --start` wrote `.lando.local.yml` but couldn't start the app, the checkout and its settings are still there. Fix the reported problem in `../shop-feature`. For example, if the worktree needs approval, review the code and run `lando app:trust` there only if you trust it. Then run `lando start` in that folder and check `lando info`.
+
+To keep a `--profile` selection, retry from `shop` instead. Run `lando worktree:create feature --adopt --path ../shop-feature --start` with the same `--profile` flags. Omit `--branch`, `--from-ref`, and `--copy-local` to keep the branch and settings.
+
 ## Seed the worktree's database
 
-Copy the main checkout's database into the worktree, then count rows in a table you know is there. This sample's database has a `products` table:
+A new worktree starts with empty databases. To start it with the main checkout's data instead, seed it as you create it. Both `--seed-data` and `--from-checkpoint` require ordinary bind mounts in the target worktree. If it uses accelerated file sync, set `appMount.accelerate: false` on its accelerated services before seeding.
+
+On the same provider, each checkout needs its own data volumes. An explicit `store: seed` names the volume `seed` even when the app names differ. If Lando refuses to seed a shared volume, create a new worktree from a revision that gives the target a different `store:`. For a volume used by one service, `storage: ["/seed"]` keeps the mount at `/seed` and lets Lando name the volume for each app.
+
+If `--seed-data` copies volumes directly, the source app also needs ordinary mounts so Lando can safely suspend its services. Finish any interrupted start, then [switch the source to ordinary mounts](../setup/file-sync-mutagen.mdx#switch-between-accelerated-and-ordinary-mounts) and run `lando start` to apply them. That source restriction doesn't apply when seeding only logical database dumps or reading an existing checkpoint.
+
+For `--seed-data`, keep the main app running, then run this from `shop`:
 
 ```sh
-lando db:seed --from-app shop
+lando worktree:create feature --seed-data --start
+```
+
+Lando fills the worktree's fresh data stores before anything else in the worktree writes to them. Both apps must use the same provider. Lando copies a running database with a logical dump, the way [`db:seed --from-path`](./db-import-export.mdx#seed-a-fresh-database) does. The database families must match: MySQL can't seed MariaDB, for example. SQL Server and SQLite don't support `--seed-data`.
+
+Lando copies other data volumes directly. It stops the main checkout's services that use those volumes, such as Redis, until it finishes copying them, then restarts the services it stopped. Nothing lands in either checkout, and credentials never hit the command line.
+
+If a restore or import stopped partway through on one of those volumes, Lando finishes it or discards the incomplete copy before seeding. If a running service in the source app blocks that recovery, Lando leaves it running and refuses to copy. Run `lando start` in the source app to finish recovery, then [repeat the original command](#retry-an-interrupted-create).
+
+Lando runs these steps in order to keep the copy clean:
+
+- Creates the worktree's volumes and fills the copied ones while the worktree has no containers at all.
+- Starts only the worktree's database services when seeding a SQL database from live data, waits for them, and loads the dump.
+- Starts the rest of the app with `--start` just as `lando start` would, so your services, their [readiness checks](../services/wait-for-your-app.mdx), and their start events first run against data that is already complete. Without `--start`, Lando stops the databases again and leaves the seeded app stopped.
+
+Lando refuses to seed, with `AppWorktreeError`, when the worktree already has data volumes or when starting a database would pull in another service through `depends_on` before the data is loaded.
+
+Count rows in a table you know is there. This sample's database has a `products` table. Run this in the worktree:
+
+```sh
 lando psql -tAc 'SELECT count(*) FROM products;'
 ```
 
-`--from-app` names a running app by its id. That's the folder's name here, or the Landofile's `name:` when it sets one, as [a lowercase machine name](../landofile/app-name-edge-cases.mdx#read-the-planner-naming-rules). Lando streams a logical dump out of that app's database container, through a checked temp file in its own scratch space, and into this one. Nothing lands in either checkout, and credentials never hit the command line. `--from-path ../shop` picks the source by folder instead, and `--from-service` picks the database service when the source has more than one. Both apps need the same database type and must be on the selected provider.
+From then on the two databases are separate. A migration in the worktree doesn't change the main app's database.
 
-`db:seed` only loads into a database Lando freshly created that nothing has written to yet. No prompt, no `--yes`. Seed once. A second `db:seed` fails with `SqlSeedStateError`. Snapshot the seeded database so you can get back to it without the main checkout:
-
-```sh
-lando db:snapshot --label seeded
-```
-
-To reseed, delete the worktree's volumes, start fresh, and seed from that snapshot. This throws away the worktree's database:
+To try two approaches with the same starting data, take one [app checkpoint](./app-checkpoints.mdx) while the main app is running. From `shop`, use it to start both worktrees:
 
 ```sh
-lando destroy -y --volumes
-lando start
-lando db:seed --snapshot seeded
+lando checkpoint:create --label baseline
+lando worktree:create index-a --from-checkpoint baseline --start
+lando worktree:create index-b --from-checkpoint baseline --start
+lando worktree:list
 ```
+
+Both `shop-index-a` and `shop-index-b` should show as `active`. They start with the data saved in `baseline`, even if the main app's data has changed. You can run a different migration in each without changing the other's data or the main app's.
+
+If the checkpoint is [pending removal](./app-checkpoints.mdx#remove-old-checkpoints) or Lando can't read its removal record, `--from-checkpoint` stops before creating the checkout. Choose another checkpoint. Creating a worktree never finishes an interrupted removal.
+
+If the checkpoint refers to a native volume snapshot, seed the worktree on the same provider and container engine that recorded it.
+
+A checkpoint holds the database's files, not a dump. For a server database, the worktree's service must be the same kind of database and use the exact image the checkpoint was taken on. The checkpoint must record the server version that actually ran. A different patch release of the image is refused. Where the service type ties its data to a version series, that has to match too.
+
+Lando holds the worktree's database to that image until the seeded data has started successfully once. That covers a worktree you create without `--start` and start later, and one you tear down and start again while keeping its volumes. After that first start the database is yours to upgrade like any other.
+
+If the worktree's branch changes the database version or image, try `--seed-data` instead. It copies a logical dump, which loads into any version that can read it. SQL Server and SQLite don't support that path. `--seed-data` and `--from-checkpoint` can't be combined.
+
+For SQLite, [declare the database path](./sqlite-database.mdx#declare-the-database-path) on the source service before taking the checkpoint. If the file lives on a named volume, [select the file instead of the volume](./app-checkpoints.mdx#save-a-sqlite-file-on-a-named-volume). In the new worktree, declare the same service and file path on an ordinary app bind mount. Neither the database nor its `-wal`, `-shm`, or `-journal` files may already exist.
+
+Check [which account will own the SQLite file](./app-checkpoints.mdx#restore-a-sqlite-file-that-is-missing) before seeding. The new file is private (`0600`). If the account doesn't own the worktree folder, the database folder must already exist and that account must be able to enter it and write to it.
+
+A checkpoint restores the database as it was saved, name included. A worktree made from one keeps the main checkout's database name, `shop`, inside its own separate database server. Lando records that in the worktree's `.lando.local.yml`, so `DB_NAME` and `{{ services.database.creds.* }}` still resolve to the right value.
+
+Seeding only fills stores Lando has just created. It never overwrites data. To seed a worktree that already exists and whose database nothing has written to yet, run `db:seed` in it:
+
+```sh
+lando db:seed --from-app shop
+```
+
+`--from-app` names a running app by its id. That's the folder's name here, or the Landofile's `name:` when it sets one, as [a lowercase machine name](../landofile/app-name-edge-cases.mdx#read-the-planner-naming-rules). A second `db:seed` fails with `SqlSeedStateError`.
+
+### Retry an interrupted create
+
+If `worktree:create` made the folder but couldn't seed it, run `lando worktree:list` from `shop`. Check `Provisioning` separately from the app's running status. With `--format=json`, look for `provisioning.phase` and `provisioning.remediation`.
+
+Until creation finishes, you can't run `checkpoint:create` or `checkpoint:restore` yourself in that worktree or use it as the source of `--seed-data`. You can still use `--from-checkpoint` to seed another worktree from an earlier checkpoint.
+
+Once the copy finishes, the worktree's own [start events](../landofile/events.mdx) can take or restore its checkpoints. Those steps run again if Lando verifies the seeded volumes and retries startup. If startup stops after Lando copies a SQLite file on a bind mount, Lando can't verify that copy on retry. The worktree stays at `writing` and you can't retry startup.
+
+- `staged`: Lando hasn't started writing the data. Fix the problem, then repeat the original `worktree:create` command in `shop`. Don't add `--adopt` or edit the generated `.lando.local.yml`. Lando reuses the checkout and that file, even if you originally used `--copy-local`.
+  - If the worktree's TypeScript Landofile needs approval, review it in `../shop-feature`. If you trust it, run `lando app:trust` there, then return to `shop` to retry.
+  - If `shop` wasn't running, run `lando start` in `shop`.
+  - If Lando refused an accelerated mount in the target, set `appMount.accelerate: false` in that service's `appMount` block in the target's `.lando.user.yml`, keeping the same mount target.
+- `seeded`: The copy finished but `--start` didn't finish. You can run `lando exec` in an already running service if Lando can verify the app and its seeded volumes. Fix the startup problem and repeat the same command. Lando checks the volumes again, then retries startup without copying data.
+- `writing`: Lando can't prove the copy finished. It won't repeat the import or start services against possibly incomplete data. If a database is still running, Lando blocks `lando exec` and its own SQL clients, but you can still read the logs. Preserve anything you need and use a new worktree. Keeping the volumes when you destroy the app keeps this protection. Only use `--volumes` if you want to discard the data.
+- `unknown`: Lando can't verify its seed record. If a newer version of Lando wrote the record, upgrade Lando before retrying. Otherwise, check the file permissions or restore the matching record from a backup. Don't delete the record. Until Lando can verify it, you can't start the app or run `lando exec`. Destroy won't delete volumes, caches or snapshots, even with `--yes`.
+
+Keep the same options, checkouts, commits, data stores and generated override for a retry. A checkpoint label must still point to the same checkpoint. If those have changed, use another worktree instead.
+
+If you removed a `staged` checkout before Lando wrote any data, you can create a new worktree at the same path. Lando checks that the old checkout and its Git registration are gone and there's no applied app or retained data. Removing the checkout doesn't delete its branch.
+
+Even if `Provisioning` is `unknown`, you can stop the app with `lando stop` in `../shop-feature`. To remove its containers instead, run `lando worktree:destroy feature` from `shop`. Both keep the data and the seed record.
+
+While the seed is unfinished or its state is unknown, Lando warns you when it skips [event steps](../landofile/events.mdx#change-stop-and-destroy-hooks) that could write to incomplete data. If you rely on a `pre-destroy` step for backups, preserve the data yourself before agreeing to remove it without that step.
 
 ## Snapshot before risky work
 
-Take a snapshot before a migration and list it to confirm it was saved. Run the restore command only when you want to replace the current database with that snapshot; `--yes` skips confirmation:
+Take a checkpoint in the worktree before a migration, and list it to confirm it was saved. Run the restore only when you want to replace the worktree's current data with the checkpoint. `--yes` skips the confirmation:
 
 ```sh
-lando db:snapshot --label before-migration
-lando db:snapshots
-lando db:restore before-migration --yes
+lando checkpoint:create --label before-migration
+lando checkpoint:list
+lando checkpoint:restore before-migration --yes
 ```
 
-`db:restore` takes a label or the id `db:snapshots` prints first in each entry. Both resolve only within this app, owner, and database store. An exact id wins; a label reused in that scope restores the newest snapshot that carries it. To restore an older one, pass its id from `db:snapshots`.
+By default, a checkpoint covers [all eligible stores](./app-checkpoints.mdx#choose-what-a-checkpoint-holds), not only the database. Restoring one never changes your Git checkout.
 
-Snapshots belong to the source volume's verified owner root, not its app name. Each checkout has its own owner-keyed catalog, and `db:snapshots` shows that owner. To see what the main checkout has saved, list its snapshots from the worktree:
-
-```sh
-lando db:snapshots --from-app shop
-```
-
-For snapshots, `--from-app` only matches checkouts of the same Git repository. That grouping is a listing hint, not shared ownership. `--from-path ../shop` resolves the folder's canonical path and selects its owner and database service instead. Listing does not grant restore access: an id outside the current scope fails with `SnapshotNotFoundError`; an incompatible snapshot within it fails with `SqlRecoveryUnavailableError`. Move data between owners on the selected provider with logical `db:seed --from-app`. Across providers, export a dump from the source and use `db:import` or `db:seed <file>` at the destination. Native snapshot restore cannot cross providers.
+Each checkout owns its checkpoints and snapshots. `checkpoint:list` in the worktree shows the worktree's, and removing the worktree's data never deletes the main checkout's.
 
 ## Remove the worktree
 
-Destroy the app before you delete its folder. A worktree removed with its app still in place leaves data behind, and the next worktree you add beside it [starts with a warning about that folder](../landofile/app-name-edge-cases.mdx#move-or-rename-an-apps-folder). **This deletes the worktree's database by default.** To keep it, replace `--volumes` with `--keep-data`. The worktree's snapshots outlive both. **Use `--purge` instead of `--volumes` to delete its catalogued snapshots too**, through each snapshot's recording provider. This also works after an earlier destroy left only ownership inventory. The main checkout's snapshots stay either way:
+**This deletes the worktree's folder and its database.** Run it from the main checkout:
 
 ```sh
-lando destroy -y --volumes
-cd ../shop
-git worktree remove ../shop-feature
+lando worktree:destroy feature --remove-git-worktree --volumes --yes
 ```
+
+Lando checks the worktree before it touches anything. The command stops with `AppWorktreeError` when deleting the folder would lose something Git can't give back:
+
+- Uncommitted changes, including untracked files.
+- Commits that aren't merged into the main checkout's current commit.
+- Files Git ignores, such as a `.env` or an uploads folder. Git doesn't have them, so deleting the folder deletes the only copy.
+- A submodule that has been checked out, which can hold its own unpushed commits.
+
+The one file Lando removes without asking is the `.lando.local.yml` it wrote, as long as it's untracked and you haven't changed it. If you edited it, it counts like any other ignored file.
+
+After one of these refusals the worktree's app keeps running with its routes and data, exactly as it was. Commit, merge, or move the work and run the command again.
+
+The command stops the same way, before it changes anything, when tearing the app down would run `pre-init`, `post-init`, `pre-destroy`, `pre-stop`, `post-stop`, or `post-destroy` [event steps](../landofile/events.mdx) from the worktree's Landofile. A step can write files into the folder after Lando has checked it, and Lando can't tell in advance what a step writes. Steps that `lando destroy` skips don't count. Tear the app down first, without `--remove-git-worktree`. Add `--volumes` or `--purge` only if you want that data gone:
+
+```sh
+lando worktree:destroy feature
+```
+
+Host steps run from `shop-feature` by default and use its approvals. If a step needs approval, review it and run `lando app:trust` in `shop-feature`. Passing `--trust-project` in `shop` doesn't approve it.
+
+Look at what the steps left in the folder and commit, move, or delete it. Then remove the folder. The app is already down, so no steps run, and Lando checks the folder as it always does:
+
+```sh
+lando worktree:destroy feature --remove-git-worktree
+```
+
+Lando checks the folder once more after the app is gone, right before it removes the folder. If another program added or changed a file in between, the command stops with `AppWorktreeError` and keeps the folder and every file in it. This refusal comes late: the app is already torn down, along with whatever `--volumes` or `--purge` deleted. Keep or commit the new files and run the command again.
+
+Your confirmation covers only the checkout you reviewed. If someone replaces the folder or registers a new worktree at the same path, Lando stops rather than deleting the replacement, even with `--force`. Check `lando worktree:list` before you try again.
+
+Each flag removes one more thing:
+
+| Flag | What it removes |
+| --- | --- |
+| none | The app's containers and routes. The folder, the branch, and the data volumes stay, and `worktree:list` shows the app as `stopped`. |
+| `--volumes` | Also the worktree's data volumes, including its database. |
+| `--purge` | Also its snapshots and checkpoints. Use it instead of `--volumes`. Shared caches and built images stay, because other checkouts use them. |
+| `--remove-git-worktree` | Also the worktree folder. The branch and its commits stay in the repository. |
+| `--force` | Lets `--remove-git-worktree` delete a worktree with uncommitted or unmerged work, ignored files, or checked-out submodules, and one whose event steps run during teardown. **Everything in the folder that isn't committed is lost, including files those steps write.** |
+
+With `--format=json`, check `result.outcome` for the app and `result.removedGitWorktree` for the folder. If you never started the app, the outcome can be `unchanged` even when Git removed the folder. `dataVolumesRemoved` tells you whether Lando removed at least one data volume, and `snapshotsRemoved` counts the snapshots it deleted. Check `skipped` for resources Lando left in place and why.
+
+`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
+
+`worktree:destroy` never works on the main checkout, with or without `--force`. To tear down the main app, run `lando destroy` in it. It also won't remove the folder you're standing in, which is why you run it from another checkout.
 
 Deleted the folder first? `lando doctor` reports `missing-app-root`. Inspect every
 missing app root, then clean them up with one confirmation. If Lando reports that
@@ -161,6 +338,10 @@ lando doctor
 Add `--purge-caches` to delete cache volumes and built images too. Lando reports and keeps shared caches still in use. Without this flag,
 Lando keeps the newest image it built for each service for up to seven days. For only this worktree, use
 `lando destroy --root /path/to/shop-feature --volumes` instead.
+
+## Use worktrees from an agent or a host program
+
+`lando mcp` exposes `app:worktree:list` by default, so an agent can see every checkout and where its app answers. Creating and destroying worktrees stay off until you [allow them](../agent-native/mcp.mdx#confirm-changes-to-an-app). A program that embeds Lando calls the same operations through [`runtime.worktrees`](../library/embedding-runtime.mdx#manage-worktree-apps).
 
 <Guide>
   <Scenario id="worktree-layer" render>
@@ -201,5 +382,6 @@ Lando keeps the newest image it built for each service for up to seven days. For
 
 ## Next
 
+- [Save and restore an app's data with checkpoints](./app-checkpoints.mdx)
 - [Import and export app databases](./db-import-export.mdx)
 - [Exclude paths from file sync](../setup/file-sync-excludes.mdx)

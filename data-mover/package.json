@@ -27,6 +27,7 @@
     "./snapshot-captures": "./src/snapshot-captures.ts",
     "./snapshot-paths": "./src/snapshot-paths.ts",
     "./snapshot-removal": "./src/snapshot-removal.ts",
+    "./snapshot-seed": "./src/snapshot-seed.ts",
     "./sqlite-mount": "./src/sqlite-mount.ts",
     "./staged-stream": "./src/staged-stream.ts",
     "./testing": "./src/testing.ts"

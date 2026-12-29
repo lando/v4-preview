@@ -65,6 +65,14 @@ An [app checkpoint](./app-checkpoints.mdx) can save a declared SQLite database a
 
 Lando compresses snapshots with zstd, including the recovery snapshots it takes for you. Pass `--compression gzip` or `--compression none` to `db:snapshot` to store that snapshot in a different format. Older uncompressed snapshots still restore.
 
+## Seed a new Git worktree
+
+From the source checkout, [create the worktree from an app checkpoint](./git-worktrees.mdx#seed-the-worktrees-database) with `lando worktree:create <name> --from-checkpoint <id>`. `--seed-data` can't copy SQLite files.
+
+Lando copies the file before the worktree's service starts. The new worktree must declare the same service and `sqlite.path` on a writable app bind mount, not a named volume or an accelerated mount. Neither the database file nor its `-wal`, `-shm`, or `-journal` sidecars may already exist in the worktree.
+
+If `--start` fails after the copy, `lando worktree:list` shows [`writing`](./git-worktrees.mdx#retry-an-interrupted-create). Lando can't verify the copy on retry and won't open the file even for `db:export`. Preserve anything you need and use a new worktree.
+
 ## Import a dump or database file
 
 **Import replaces the selected database's contents.** Lando accepts a SQL dump or a raw SQLite database file, detected from the file header rather than the suffix, plus `.gz` and `.zst` input decompressed on the host. Every SQLite import asks first, and `--yes` answers ahead of time. `-` reads stdin and requires `--yes`.

@@ -403,7 +403,7 @@ don't need to kill leftover processes yourself.
 
 ## Confirm changes to an app
 
-`app:checkpoint:create` and `app:checkpoint:list` are on by default. They let an agent save and list [checkpoints](../tooling/app-checkpoints.mdx) without replacing any data. `app:checkpoint:restore`, `app:checkpoint:remove`, and `app:checkpoint:prune` replace or delete data, so each needs `--allow` or `mcp.allow`.
+`app:checkpoint:create`, `app:checkpoint:list`, and `app:worktree:list` are on by default: the first saves a [checkpoint](../tooling/app-checkpoints.mdx) of the app's data without replacing anything, and the other two only read. `app:checkpoint:restore`, `app:checkpoint:remove`, `app:checkpoint:prune`, `app:worktree:create`, and `app:worktree:destroy` replace data, delete it, or add a [worktree app](../tooling/git-worktrees.mdx), so each needs `--allow` or `mcp.allow`.
 
 `app:rebuild` asks before it recreates containers. It is not in the default
 allowlist; expose it with `--allow app:rebuild` or `mcp.allow`. `app:destroy`
@@ -1027,11 +1027,12 @@ expect(result.stdout.trimEnd().split("\n").map((line) => decode(line)).filter((f
     </Step>
   </Scenario>
 
-  <Scenario id="checkpoint-tools" render={false} reason="Checkpoint capture and listing are default tools, but replacing or deleting data requires explicit permission">
+  <Scenario id="checkpoint-and-worktree-tools" render={false} reason="Checkpoint capture and the two listings are default tools, and the commands that replace data, delete it, or add an app are not">
     <Step name="default-and-explicit-tools">
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:checkpoint:create\"[^}]*\"source\":\"default\"" } }} />
       <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:checkpoint:list\"[^}]*\"source\":\"default\"" } }} />
-      <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"app:checkpoint:(restore|remove|prune)\"" } } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { regex: "\"id\":\"app:worktree:list\"[^}]*\"source\":\"default\"" } }} />
+      <Verify command="lando mcp --list --format=json" expect={{ stdout: { not: { regex: "\"id\":\"app:(checkpoint:(restore|remove|prune)|worktree:(create|destroy))\"" } } }} />
       <Verify command="lando mcp --list --allow app:checkpoint:restore --format=json" expect={{ stdout: { regex: "\"id\":\"app:checkpoint:restore\"[^}]*\"source\":\"allow\"" } }} />
     </Step>
   </Scenario>

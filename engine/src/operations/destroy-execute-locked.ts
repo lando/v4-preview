@@ -40,6 +40,12 @@ import {
 } from "./destroy-provider.ts";
 import { removeTeardownSnapshots } from "./destroy-snapshots.ts";
 import {
+  confirmDestroyWithoutSteps,
+  destroyRemovesData,
+  landofileEventsGap,
+  unavailableTeardownStepsGap,
+} from "./destroy-steps.ts";
+import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
   runAppEvent,
@@ -47,11 +53,6 @@ import {
   skipEphemeralSteps,
   unavailableTeardownSteps,
 } from "./events.ts";
-import {
-  confirmDestroyWithoutSteps,
-  landofileEventsGap,
-  unavailableTeardownStepsGap,
-} from "./landofile-events.ts";
 import { tearDownOrphans } from "./orphan-teardown.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanupFrom } from "./owned-resource-teardown.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
@@ -154,21 +155,15 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const preDestroy = (app: AppRef) =>
     PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
   const preStop = (app: AppRef) => PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
-  if (
-    plan.options.yes !== true &&
-    (plan.options.volumes === true ||
-      plan.options.purgeCaches === true ||
-      plan.options.purgeSnapshots === true)
-  ) {
-    if (hooks?.skipLevel === "warn")
-      yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks.outcome), false);
+  if (plan.options.yes !== true && destroyRemovesData(plan.options)) {
+    yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks));
     if (teardownEvents !== undefined) {
       const { app, plan: eventPlan } = teardownEvents;
       const unavailable = [
         ...(yield* unavailableTeardownSteps(eventPlan, "pre-destroy", preDestroy(app))),
         ...(yield* unavailableTeardownSteps(eventPlan, "pre-stop", preStop(app))),
       ];
-      yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable), false);
+      yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable));
     }
   }
   if (authored !== undefined) {

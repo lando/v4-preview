@@ -7,6 +7,7 @@ import type { SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import {
   type AppPlanBase,
   type ServiceName,
+  type VolumeMountPlan,
   canonicalSqlitePath,
   clonedServiceParent,
   landoServiceStoreName,
@@ -17,13 +18,15 @@ import { Context, Effect } from "effect";
 import { loadSnapshotParticipant } from "../plugins/snapshot-participants.ts";
 import { catalogDatabaseDataMount } from "./database-convergence/target.ts";
 
+type StoreMount = Pick<VolumeMountPlan, "target" | "subpath"> & { readonly service: ServiceName };
+
 export type CheckpointStore = {
   readonly service: ServiceName;
   readonly store: string;
   readonly holders: readonly ServiceName[];
   readonly agentState: boolean;
 } & (
-  | { readonly kind: "volume" | "sql"; readonly physical: string }
+  | { readonly kind: "volume" | "sql"; readonly physical: string; readonly mounts: readonly StoreMount[] }
   | {
       readonly kind: "sqlite";
       readonly physical: string | undefined;
@@ -110,17 +113,17 @@ export const checkpointStores = Effect.fn("AppCheckpoint.stores")(function* (pla
     "agent-state",
     ...services.map(({ name }) => landoServiceStoreName(planDataId(plan), name, "agent-state")),
   ]);
-  const bindings = new Map<string, Set<ServiceName>>();
+  const bindings = new Map<string, StoreMount[]>();
   for (const { name, kind, scope } of plan.stores)
-    if (kind === "data" && scope !== "global" && !excluded.has(name)) bindings.set(name, new Set());
+    if (kind === "data" && scope !== "global" && !excluded.has(name)) bindings.set(name, []);
   for (const service of services)
     for (const mount of service.mounts)
-      if (mount.type === "volume") bindings.get(mount.store)?.add(service.name);
+      if (mount.type === "volume") bindings.get(mount.store)?.push({ ...mount, service: service.name });
 
   const stores: CheckpointStore[] = [];
-  for (const [name, mountedBy] of bindings) {
-    const holders = [...mountedBy].sort();
-    const binding = { physical: name, holders, agentState: agentStores.has(name) };
+  for (const [name, mounts] of bindings) {
+    const holders = [...new Set(mounts.map(({ service }) => service))].sort();
+    const binding = { physical: name, holders, mounts, agentState: agentStores.has(name) };
     const sql = participants.filter(({ kind, store }) => kind === "sql" && store === name);
     const catalog = databaseMounts.filter(({ store }) => store === name);
     const [db] = sql;

@@ -8,8 +8,12 @@ import { EventError } from "@lando/sdk/errors";
 import {
   PostCheckpointCreateEvent,
   PostCheckpointRestoreEvent,
+  PostWorktreeCreateEvent,
+  PostWorktreeDestroyEvent,
   PreCheckpointCreateEvent,
   PreCheckpointRestoreEvent,
+  PreWorktreeCreateEvent,
+  PreWorktreeDestroyEvent,
 } from "@lando/sdk/events";
 import { EventService } from "@lando/sdk/services";
 import { Cause, DateTime, Effect, Exit } from "effect";
@@ -17,6 +21,8 @@ import { Cause, DateTime, Effect, Exit } from "effect";
 const eventSchemas = {
   "checkpoint-create": { pre: PreCheckpointCreateEvent, post: PostCheckpointCreateEvent },
   "checkpoint-restore": { pre: PreCheckpointRestoreEvent, post: PostCheckpointRestoreEvent },
+  "worktree-create": { pre: PreWorktreeCreateEvent, post: PostWorktreeCreateEvent },
+  "worktree-destroy": { pre: PreWorktreeDestroyEvent, post: PostWorktreeDestroyEvent },
 } as const;
 
 /** Wraps an admitted recovery operation, after confirmation and preflight. */

@@ -40,7 +40,7 @@ export const createAppCheckpoint = Effect.fn("AppCheckpoint.create")(function* (
   const selection = input.services?.length || input.stores?.length ? "explicit" : "all-eligible";
   return yield* withCheckpointOwnerLock(
     owner,
-    withCheckpointTarget(owner, (target) =>
+    withCheckpointTarget(owner, "create", (target) =>
       Effect.gen(function* () {
         const inventory = yield* checkpointStores(target.plan);
         const stores = yield* selectCheckpointStores(inventory, input);
@@ -185,7 +185,9 @@ export const restoreAppCheckpoint = Effect.fn("AppCheckpoint.restore")(function*
   if (preview !== undefined && confirm !== undefined) yield* confirm(preview.question);
   return yield* withCheckpointOwnerLock(
     owner,
-    withCheckpointTarget(owner, (target) => restoreCheckpoint(checkpoint, target, input, preview?.identity)),
+    withCheckpointTarget(owner, "restore", (target) =>
+      restoreCheckpoint(checkpoint, target, input, preview?.identity),
+    ),
   );
 }, withCheckpointParticipant);
 

@@ -177,6 +177,7 @@ test.each([
             service,
             store,
             snapshot,
+            seed: false,
             verifyQuiet: fault === "peer restarted" ? Effect.fail(active) : Effect.void,
             beforeCommit: Effect.sync(() => void progress.push("publishing")),
             onCommit: () => progress.push("committed"),

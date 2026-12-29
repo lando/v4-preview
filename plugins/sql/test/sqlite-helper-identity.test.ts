@@ -19,20 +19,31 @@ const renumbered = {
   extensions: { [PROJECT_USER_MAPPING_EXTENSION_KEY]: "image-renumber" },
 } as const;
 
-test.each([
+const checkpointCases = [
   { plan: writer, expected: "501:200" },
   { plan: writer, exists: true, expected: "100:200" },
-  { plan: writer, ordinary: true, expected: "100:200" },
   { plan: {}, refused: true },
   { plan: { user: "www-data" }, refused: true },
   { plan: { user: "501" }, refused: true },
   { plan: {}, exists: true, expected: "100:200" },
   { plan: { user: "www-data" }, exists: true, expected: "100:200" },
-  { plan: { user: "501" }, ordinary: true, expected: "100:200" },
   { plan: { user: "0:0" }, expected: "100:200" },
   { plan: { projectUser }, expected: "33:34", namespace: "keep-id:uid=33,gid=34" },
   { plan: { projectUser }, exists: true, expected: "100:200" },
   { plan: renumbered, expected: "501:20" },
+];
+
+test.each([
+  ...checkpointCases.map((row) => ({ ...row, mutation: "checkpoint-restore" as const })),
+  ...checkpointCases.map((row) => ({ ...row, mutation: "fresh-bind" as const })),
+  ...[writer, { user: "501" }].map((plan) => ({
+    plan,
+    mutation: true as const,
+    exists: false,
+    refused: false,
+    expected: "100:200",
+    namespace: undefined,
+  })),
 ])("SQLite uses the service writer only for new checkpoint files (%p)", async (row) => {
   const { deps, target } = await sqlitePayloadFixture({ exists: row.exists === true });
   const sqlite = deps.sqlite;
@@ -44,7 +55,7 @@ test.each([
     service,
     target,
     ({ spec }) => Effect.succeed({ user: spec.user, namespace: spec.usernsMode }),
-    { mutation: row.ordinary ? true : "checkpoint-restore" },
+    { mutation: row.mutation },
   );
   if (row.refused) {
     expect(await Effect.runPromise(identity.pipe(Effect.flip))).toBeInstanceOf(SqlRecoveryUnavailableError);

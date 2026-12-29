@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  admitMemberOn,
   deleteCheckpoint,
   listCheckpoints,
   preflightSnapshotRemovals,
@@ -125,6 +126,29 @@ test.each(["absent", "foreign"] as const)(
       const result = await run(verifyCheckpointMember(checkpoint, handle).pipe(Effect.result));
       expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "member-integrity" } });
       expect(runtime.preparations).toBe(0);
+    }),
+);
+
+test.each(["pin", "size", "digest"] as const)(
+  "a broken native sidecar fails before provider selection: %s",
+  (field) =>
+    withCatalog(async (f) => {
+      const { run, checkpoint, handle } = await fixture(f);
+      await run(publishCheckpoint(checkpoint));
+      const info = await run(readSnapshot(f, handle));
+      if (!info?.native) throw new Error("Expected the pinned native member.");
+      await f.put({
+        ...info,
+        ...(field === "pin" && { checkpointRefs: [] }),
+        ...(field === "size" && { sizeBytes: info.sizeBytes + 1 }),
+        ...(field === "digest" && { digest: "sha256:changed" }),
+      });
+
+      const member = admitMemberOn(checkpoint, handle, () => Effect.die("Must not select a provider."));
+      expect(await run(member.pipe(Effect.flip))).toMatchObject({
+        _tag: "AppCheckpointRestoreError",
+        reason: "member-integrity",
+      });
     }),
 );
 

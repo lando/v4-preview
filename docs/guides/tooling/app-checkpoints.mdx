@@ -22,6 +22,8 @@ services:
 
 ## Take a checkpoint
 
+If [worktree creation stopped during seeding](./git-worktrees.mdx#retry-an-interrupted-create), you can't take or restore a checkpoint there yourself, even with `--no-snapshot`. You can still list and remove earlier checkpoints. The worktree's own start events can take or restore checkpoints once Lando verifies the seed.
+
 To take or restore a checkpoint, the whole app must use ordinary bind mounts for project files, even if you select only the database. If an accelerated start was interrupted, finish it with `lando start`. Then [switch to ordinary mounts](../setup/file-sync-mutagen.mdx#switch-between-accelerated-and-ordinary-mounts) and run `lando start` to apply the change. Stopping the app alone doesn't switch its mounts.
 
 If a declared SQLite file lives on a named volume, [select the file instead of the volume](#save-a-sqlite-file-on-a-named-volume). The default command would select the whole volume, so Lando refuses it before stopping any services.
@@ -110,7 +112,7 @@ If a declared SQLite file is gone, the usual restore stops because there's nothi
 
 If you don't need that backup, `--no-snapshot` can restore the missing file in one step. The file must be in your app folder mounted directly from the host, not on a volume or a file-synced copy.
 
-Run `lando info` to check who will own the file. Only the owner can read or write it (`0600`).
+Run `lando info` to check who will own the file. Only the owner can read or write it (`0600`). The same ownership rules apply when you [seed a new worktree](#start-a-worktree-from-a-checkpoint).
 
 - If the service has a [project user](../services/file-ownership.mdx#see-the-services-project-user), that account owns the file.
 - Otherwise, the service needs a numeric `user:` with both a UID and a GID, for example `user: "100:101"`. Lando uses that account for a non-root UID and the nearest existing folder's owner for UID `0`.
@@ -185,6 +187,10 @@ When a snapshot records which container engine saved it, Lando checks that engin
 A checkpoint is built from the same snapshots [`db:snapshot`](./db-import-export.mdx#take-and-restore-a-snapshot) takes, and it protects them. `lando db:snapshots:prune` and the automatic cleanup of recovery snapshots skip any snapshot a checkpoint still uses, even with `--keep-latest 0`. Removing a checkpoint deletes its snapshots unless another checkpoint also uses them.
 
 `lando destroy` and `lando destroy --volumes` keep an app's checkpoints. **`lando destroy --purge` deletes them** along with the app's snapshots.
+
+## Start a worktree from a checkpoint
+
+A checkpoint normally restores only into the app that took it. The one exception is a new [git worktree app](./git-worktrees.mdx#seed-the-worktrees-database): `lando worktree:create <name> --from-checkpoint <id>` fills the worktree's fresh stores from a checkpoint of the main checkout. It never overwrites a store that already has data. For a server database, the worktree must use the same database family and the exact image the checkpoint was taken on. If the service type specifies a version series, that must match too.
 
 ## Let an agent take checkpoints
 

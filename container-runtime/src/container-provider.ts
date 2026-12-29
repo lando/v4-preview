@@ -73,6 +73,11 @@ import {
 import { redactorFor } from "./redact.ts";
 import { inspectEngineResourceNames } from "./resource-names.ts";
 import { type ResolvedProviderOpsInput, readContainerSecrets } from "./runtime-provider.ts";
+import {
+  markSeedVolumePreparation,
+  seedBarrierFor,
+  seedPreparationRefused,
+} from "./seed-volume-preparation.ts";
 import { describeServiceCreate } from "./service-create-description.ts";
 import { validateServiceCreates } from "./service-create-lowering.ts";
 import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
@@ -505,6 +510,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       plan: AppPlanBase,
       applyOptions: ApplyOptions,
     ): Effect.fn.Return<ApplyResult, ProviderError> {
+      const seed = yield* seedBarrierFor(plan, ctx.providerId);
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
       yield* validateServiceCreates(plan, dialect.lifecycle ?? libpodLifecycleDialect);
       const preflightPrevious = yield* appliedPlans.resolveMutationPlan(plan.id);
@@ -519,6 +525,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             lifecycle?.wrap === undefined
               ? preflightPrevious
               : yield* appliedPlans.resolveMutationPlan(plan.id);
+          if (seed !== undefined && previous !== undefined)
+            return yield* seedPreparationRefused(ctx.providerId, "This app already has an applied plan.");
           const physicalPlan = yield* transformPlan(plan);
           const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
           const adoptionReceipts = yield* planState.ownership.prepare(physicalPlan, previousPhysicalPlan);
@@ -561,8 +569,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             activationServices: applyOptions.activationServices,
             completionPlan,
           });
-          yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
-          if (afterApply !== undefined) yield* afterApply(physicalPlan);
+          if (seed === undefined) {
+            yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
+            if (afterApply !== undefined) yield* afterApply(physicalPlan);
+          }
           yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
           return result;
         }),
@@ -715,6 +725,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     | "logs"
   > & { readonly exactVolumeTeardown: boolean };
 
+  markSeedVolumePreparation(operations);
   return {
     capabilities,
     planState,
