@@ -42,6 +42,23 @@ class QualificationTests(unittest.TestCase):
             with self.subTest(length=len(metadata)), self.assertRaises(SystemExit):
                 self.unpack(metadata)
 
+    def test_staged_app_newlines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cli").mkdir()
+            for name in ("catalog", "routes", "stamp"):
+                (root / "cli" / f"{name}.blood").touch()
+            staged = root / ".local/app/input.blood"
+            source = root / "app/package.blood"
+            other = staged.with_name("package.lock")
+            for path in (staged, source, other):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"one\r\ntwo\n")
+            product.normalize_generated(root)
+            self.assertEqual(staged.read_bytes(), b"one\ntwo\n")
+            for path in (source, other):
+                self.assertEqual(path.read_bytes(), b"one\r\ntwo\n")
+
     def test_changed_lock_blocks_fetch(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(product.subprocess, "run") as run:
             root = Path(tmp)

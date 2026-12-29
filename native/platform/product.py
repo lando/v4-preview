@@ -39,13 +39,17 @@ def prepare(root, *, revision=None):
         [sys.executable, "-I", "-B", "-X", "utf8", "configure.py"], cwd=workspace,
         env={**runtime_env(root), "LANDO_CORE_VERSION": STAMP}, check=True,
     )
+    normalize_generated(workspace)
+    return workspace
+
+
+def normalize_generated(workspace):
     # configure.py writes host newlines to generated CLI and staged members.
     files = [workspace / "cli" / f"{name}.blood" for name in ("catalog", "routes", "stamp")]
-    for member in ("config", "configcli", "discovery"):
+    for member in ("config", "configcli", "discovery", "app"):
         files.extend((workspace / ".local" / member).glob("*.blood"))
     for generated in files:
         generated.write_bytes(generated.read_bytes().replace(b"\r\n", b"\n"))
-    return workspace
 
 
 def runtime_env(root):
