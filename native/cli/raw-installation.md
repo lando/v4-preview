@@ -1,39 +1,52 @@
-# Empty installation file observation
+# Read-only installation config observations
 
-The Linux CLI admits exactly `meta:config --source raw --format=json` and
-`meta:config --source=raw --format=json`. Short aliases, selectors, merged
-settings and validation stay outside this observation. The direct CLI exposes
-no trusted switch for disabling user sources. An empty root variable does
-not disable them.
+On Linux, the CLI supports two canonical JSON operations:
 
-In a minimal environment with explicit telemetry opt-out, select the
-configuration root using agreeing nonempty LANDO_USER_CONF_ROOT and
-LANDO_CONFIG__USER_CONF_ROOT, then XDG_CONFIG_HOME/lando, then
-HOME/.config/lando. The closed name inventory in raw_installation.blood
-rejects duplicates and unknown inputs. No data/cache/plugin root values or
-settings contents are needed. A conflicting override never falls through.
+- `meta:config --source raw --format=json` returns an empty raw view when
+  a stable no-follow lookup confirms absence.
+- `meta:config get logLevel --source raw --format=json` selects one public
+  field from a supported existing file.
 
-The OS working directory is the only anchor. This supports launches from
-a private installation parent, the configuration directory itself, or a
-private HOME or XDG_CONFIG_HOME. Launches from arbitrary apps with settings
-elsewhere remain unsupported. The anchor must be owned by the unprivileged
-process user with no group or other mode access on tmpfs, ext4-family, XFS
-or Btrfs. The C observer checks the physical cwd before and after traversal,
-including absolute openat2 reachability and identity. PWD and environment
-strings confer no authority. Below cwd it admits only one direct directory
-or the fixed Linux default suffix .config/lando. Existing directories must
-be owned, searchable by owner and free of group and other write bits. No
-symlinks or mount crossings below cwd are followed.
+Both accept `--source=raw`. Aliases, other selectors, merged settings,
+validation, editing and execution are outside this boundary. The direct CLI
+has no trusted switch for disabling user sources.
 
-RawObservation is a separate metadata FFI. C operates with process authority
-outside Blood's service checks. An unchanged parent and a no-follow ENOENT
-for the next component are required. An existing config.yml of any kind,
-other errors or uncertainty give the ordinary generic refusal. No listing,
-file read or path output is required. This is a point observation under the
-normal process namespace, with checks for ordinary replacement. It cannot
-establish durable control, guard future use or authorize writes or execution.
+The closed, name-only environment inventory rejects duplicate and unknown
+names and requires an explicit telemetry opt-out. For the selected read,
+startup uses default renderer settings so the name preflight runs before
+any admitted values are read.
+Root precedence is the
+nonempty explicit overrides (which must agree if both are set), then
+`XDG_CONFIG_HOME/lando`, then `HOME/.config/lando`. Data, cache and plugin
+root values are unused.
 
-From native after the frozen build, run
-`python3 -B test-raw-installation.py /path/to/compiled/reference/lando`
-with an optional second argument for a staged native executable. The test
-uses disposable layouts and a separate C link fixture for lookup errors.
+The OS-opened physical cwd anchors both observations. It must be a private
+directory owned by an ordinary unprivileged process user on tmpfs, ext4-family,
+XFS or Btrfs. The observer checks cwd reachability and identity before and
+after traversal. The configured root must be cwd, a direct child, or
+`.config/lando` under cwd. Traversal requires owner-searchable directories
+owned by the process user with no group or other write bits. It follows no
+symlinks or mount crossings below cwd. Reads additionally check matching
+real, effective and saved user and group IDs.
+
+The existing-file operation requires an owned local regular file with a
+single hard link and mode 0400 or 0600. It also requires confirmed absence
+of `config.d`, whose settings can affect reference rendering and diagnostics.
+The observer pins procfs and reopens the checked
+inode through the kernel fd link, with identity and stability checks.
+The C interface supplies at most 256 complete bytes. Blood accepts only a
+single plain `logLevel: <level>` entry and emits a fixed SDK token
+(`none`, `error`, `warn`, `info`, `debug` or `trace`). It emits no raw document
+or path. Unknown, unsupported and inaccessible states yield the generic
+refusal. These observations confer no durable custody.
+
+After the frozen native build, run from `native/` with `REFERENCE` set to
+the compiled TypeScript CLI. Use a disposable directory for the C test.
+
+```sh
+python3 -B test-raw-installation.py "$REFERENCE"
+python3 -B test-raw-log-level.py "$REFERENCE"
+temp=$(mktemp -d)
+cc -std=c11 -Wall -Wextra -Werror installation/host/test_document.c cli/raw_observation.c -Wl,--wrap=read -o "$temp/test-document"
+"$temp/test-document"
+```

@@ -3,7 +3,7 @@ Package {
     entry: "lando.main"
     caps: [.Stdio, .Env, .Fs, .Tty]
     ffi: Ffi {
-        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1"]
+        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1"]
         common: Link { c_sources: ["names.c", "raw_observation.c"] }
     }
     deps: [

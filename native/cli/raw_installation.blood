@@ -1,14 +1,48 @@
 namespace lando
 
-// Metadata only. A zero includes present entries and every unknown outcome.
 extern service RawObservation {
+    // A zero includes present entries and every unknown outcome.
     fn missing(root: [u8]) -> u64 = "lando_raw_missing_v1"
+    // A positive count is the complete bounded document, never a prefix.
+    fn document(root: [u8], mut out: [u8]) -> u64 = "lando_raw_document_v1"
 }
 
-fn raw_json_request(args: Vec<str>, inv: Invocation) -> bool {
-    if inv.command != "meta:config" || inv.format != "json" { return false }
-    args == ["meta:config", "--source", "raw", "--format=json"] ||
-        args == ["meta:config", "--source=raw", "--format=json"]
+@derive(Copy)
+enum RawRequest { MissingView, LogLevel }
+
+fn raw_log_level_args(args: Vec<str>) -> bool {
+    args == ["meta:config", "get", "logLevel", "--source", "raw", "--format=json"] ||
+        args == ["meta:config", "get", "logLevel", "--source=raw", "--format=json"]
+}
+
+fn raw_json_request(args: Vec<str>, inv: Invocation) -> Option<RawRequest> {
+    if inv.command != "meta:config" || inv.format != "json" { return .None }
+    if args == ["meta:config", "--source", "raw", "--format=json"] ||
+        args == ["meta:config", "--source=raw", "--format=json"] { return .Some(.MissingView) }
+    if raw_log_level_args(args) { return .Some(.LogLevel) }
+    .None
+}
+
+// Recognize only a complete single-entry document. Return a fixed SDK spelling,
+// never an authored slice, and strip only the explicitly supported whitespace.
+priv fn raw_log_level(document: str) -> Option<str> {
+    let prefix = "logLevel: "
+    if document.len() > 256 || !document.starts_with(prefix) { return .None }
+    let end = document.len()
+    if document.ends_with("\r\n") { end = end - 2 }
+    else if document.ends_with("\n") { end = end - 1 }
+    let start = prefix.len()
+    while start < end && document.byte(start) == 32 { start = start + 1 }
+    while end > start && document.byte(end-1) == 32 { end = end - 1 }
+    match document[start..end] {
+        "none" => .Some("none"),
+        "error" => .Some("error"),
+        "warn" => .Some("warn"),
+        "info" => .Some("info"),
+        "debug" => .Some("debug"),
+        "trace" => .Some("trace"),
+        _ => .None,
+    }
 }
 
 priv fn raw_profile() -> bool needs { EnvironmentNames } {
@@ -50,16 +84,60 @@ priv fn raw_root() -> Option<str> needs { std.sys.Env } {
     .Some("$home/.config/lando")
 }
 
-fn raw_installation(inv: Invocation) -> support.Response needs { RawObservation, EnvironmentNames, std.sys.Env } {
+fn raw_installation(inv: Invocation, request: RawRequest) -> support.Response needs { RawObservation, EnvironmentNames, std.sys.Env } {
     if !(std.os.target() is .Linux) || !raw_profile() { return unsupported(inv) }
     let .Some(root) = raw_root() else { return unsupported(inv) }
     if root.len() > 1024 || !root.starts_with("/") || root != std.path.normalize(root) ||
         root.ends_with("/") || ui.redactor([]).text(root) != root { return unsupported(inv) }
     for part in root.split("/") { if ui.secret_field(part) { return unsupported(inv) } }
     for c in root.chars() { if c < 32 || c == 127 { return unsupported(inv) } }
-    let missing = RawObservation.missing(root)
-    if missing != 1 { return unsupported(inv) }
-    let .Ok(value) = try std.json.Value.parse("{\"format\":\"json\",\"raw\":{}}") else { return unsupported(inv) }
+    let payload = match request {
+        .MissingView => {
+            if RawObservation.missing(root) != 1 { return unsupported(inv) }
+            "{\"format\":\"json\",\"raw\":{}}"
+        },
+        .LogLevel => {
+            let bytes = [0u8; 256]
+            let size = RawObservation.document(root, mut bytes)
+            if size == 0 || size > bytes.len() { return unsupported(inv) }
+            let .Ok(document) = try std.bytes.to_str(bytes[..size]) else { return unsupported(inv) }
+            let .Some(level) = raw_log_level(document) else { return unsupported(inv) }
+            "{\"subcommand\":\"get\",\"key\":\"logLevel\",\"value\":\"$level\",\"format\":\"json\"}"
+        },
+    }
+    let .Ok(value) = try std.json.Value.parse(payload) else { return unsupported(inv) }
     let .Ok(result) = try ui.redactor([]).success("meta:config", value) else { return unsupported(inv) }
     support.line(ui.json_envelope(result))
+}
+
+test "raw log level recognizes only complete public documents" {
+    for level in ["none", "error", "warn", "info", "debug", "trace"] {
+        assert raw_log_level("logLevel: $level") == .Some(level.clone())
+        assert raw_log_level("logLevel:   $level  \r\n") == .Some(level.clone())
+        assert raw_log_level("logLevel: $level\n") == .Some(level.clone())
+    }
+    for document in ["", "logLevel:", "logLevel: ", "logLevel:warn", " logLevel: warn",
+        "logLevel: \twarn", "logLevel: warn\t", "logLevel: WARN", "logLevel: 'warn'",
+        "logLevel: \"warn\"", "logLevel: null", "logLevel: warning", "logLevel: warn # comment",
+        "logLevel: warn\r", "logLevel: warn\n\n", "logLevel: warn\n---\n",
+        "logLevel: warn\nlogLevel: debug", "logLevel: warn\npassword: synthetic-canary",
+        "password: synthetic-canary\nlogLevel: warn", "logLevel: warn "] {
+        assert raw_log_level(document).is_none()
+    }
+}
+
+test "raw JSON dispatch admits only canonical fixed argument shapes" {
+    let inv = Invocation { command: "meta:config", format: "json" }
+    assert raw_json_request(["meta:config", "--source=raw", "--format=json"], inv) is .Some(.MissingView)
+    assert raw_json_request(["meta:config", "get", "logLevel", "--source", "raw", "--format=json"], inv) is .Some(.LogLevel)
+    assert raw_json_request(["meta:config", "get", "logLevel", "--source=raw", "--format=json"], inv) is .Some(.LogLevel)
+    let refused: Vec<Vec<str>> = [
+        ["config", "get", "logLevel", "--source=raw", "--format=json"],
+        ["meta:config", "get", "color", "--source=raw", "--format=json"],
+        ["meta:config", "get", "logLevel", "--source=resolved", "--format=json"],
+        ["meta:config", "get", "logLevel", "--source=raw", "--format=json", "--json=value"],
+    ]
+    for args in refused {
+        assert raw_json_request(args, inv).is_none()
+    }
 }
