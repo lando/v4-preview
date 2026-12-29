@@ -245,7 +245,8 @@ switch (command) {
       await fixture.render();
 
       const result = await runPowerShell(
-        "function Start-Sleep { $global:held.Dispose() }; & $env:FIXTURE_INSTALLER",
+        // Still waits: Windows can be scanning the same file when the test lets go of it.
+        "function Start-Sleep { $global:held.Dispose(); Microsoft.PowerShell.Utility\\Start-Sleep @args }; & $env:FIXTURE_INSTALLER",
         fixture,
         { FIXTURE_SHELLENV: holdDownload, LANDO_INSTALL_SKIP_SETUP: "1" },
       );
