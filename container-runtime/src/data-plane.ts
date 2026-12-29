@@ -1442,7 +1442,7 @@ const phaseRemediation = (phase: ArchivePhase, stderr: string, input: ArchiveFai
     case "publish":
       return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
-      if (input.cause !== undefined)
+      if (input.cause instanceof VolumeOperationError && input.cause.operation === "restoreVolume")
         return `The new contents are installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to remove the previous copy.`;
       return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
   }
@@ -1530,9 +1530,6 @@ const runArchiveHelper = (
       replaced: helper.replaced,
     });
   return staged.confirmEngine.pipe(
-    mapFailures((cause, role) =>
-      helper.phase === "dispose" && role === undefined ? failure({ cause }) : cause,
-    ),
     Effect.andThen(
       collectHelperOutcome(
         options,
@@ -1544,6 +1541,9 @@ const runArchiveHelper = (
         },
         helper.onZeroExit,
       ),
+    ),
+    mapFailures((cause, role) =>
+      helper.phase === "dispose" && role === undefined ? failure({ cause }) : cause,
     ),
     Effect.flatMap((outcome) => (outcome.exitCode === 0 ? Effect.void : Effect.fail(failure(outcome)))),
   );

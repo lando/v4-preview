@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { identityRedactor } from "@lando/sdk/command-result";
+import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
 import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { AppId, type VolumeSnapshotRef } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { makeProviderDataPlane, volumeWitnessImage } from "../src/data-plane.ts";
+import { transportFailure } from "../src/engine-errors.ts";
+import { snapshotEngineRemediation } from "../src/snapshot-engine.ts";
 import { inspectPodmanSnapshot } from "../src/snapshot-images.ts";
+import { ContainerTransportError } from "../src/transport-error.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -190,25 +193,24 @@ test.each([
   },
 );
 
-test.each(["changed", "unknown"])(
+test.each(["changed", "unknown", "unreachable"])(
   "restore leaves only disposal pending when the engine is %s after publication",
   async (state) => {
     const { engine, plane, change } = managed("a");
     const snapshot = await Effect.runPromise(Effect.scoped(plane.snapshotVolume(capture)));
+    const reset = new ContainerTransportError({ kind: "read", operation: "create", message: "ECONNRESET" });
     let commits = 0;
-    const result = await Effect.runPromise(
-      Effect.scoped(
-        plane.restoreVolume(
-          { snapshot, target: volume, expectedTargetGeneration: "gen-1" },
-          {
-            onCommit: () => {
-              commits++;
-              change(state === "changed" ? "b" : "");
-            },
-          },
-        ),
-      ).pipe(Effect.result),
-    );
+    const onCommit = () => {
+      commits++;
+      if (state !== "unreachable") return change(state === "changed" ? "b" : "");
+      const context = { providerId: "lando", env: {}, remediation: reset.remediation };
+      engine.fail("container.create", transportFailure(context, "run.create", reset));
+      engine.observers.set("container.create", () =>
+        engine.fail("container.delete", { status: 500, body: "" }),
+      );
+    };
+    const restore = { snapshot, target: volume, expectedTargetGeneration: "gen-1" };
+    const exit = await Effect.runPromiseExit(Effect.scoped(plane.restoreVolume(restore, { onCommit })));
 
     expect(commits).toBe(1);
     const calls = engine.containers.history.map(({ config }) =>
@@ -217,16 +219,26 @@ test.each(["changed", "unknown"])(
     expect(calls.map(({ kind }) => kind)).toEqual(["snapshot-capture", "snapshot-extract", "publish"]);
     const publication = calls.at(-1);
     if (publication?.kind !== "publish") throw new Error("Missing snapshot publication");
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        _tag: "VolumeOperationError",
-        operation: "restoreVolume",
-        store: volume.store,
-        details: { phase: "dispose", replaced: `.lando-replaced-${publication.id}` },
-        cause: { _tag: "VolumeOperationError" },
-      },
+    if (!Exit.isFailure(exit)) throw new Error("Expected disposal to fail");
+    const { kind, error, additionalErrors } = failureOutcomeFromCause(exit.cause);
+    expect(kind).toBe("typed");
+    expect(error).toMatchObject({
+      _tag: "VolumeOperationError",
+      operation: "restoreVolume",
+      store: volume.store,
+      details: { phase: "dispose", replaced: `.lando-replaced-${publication.id}` },
+      cause:
+        state === "unreachable"
+          ? { _tag: "ProviderUnavailableError", operation: "run.create", cause: reset }
+          : { _tag: "VolumeOperationError" },
+      remediation: expect.stringContaining("`lando start`"),
     });
+    if (state === "unreachable") {
+      expect(error).not.toMatchObject({ remediation: expect.stringContaining(snapshotEngineRemediation) });
+      expect(additionalErrors).toMatchObject([
+        { role: "cleanup", error: { _tag: "ProviderUnavailableError", operation: "run.create.remove" } },
+      ]);
+    } else expect(error).toMatchObject({ remediation: expect.stringContaining(snapshotEngineRemediation) });
   },
 );
 
