@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gitWorktrees } from "@lando/git/worktrees";
 import { withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { MAX_COMMAND_WARNING_BYTES } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -26,13 +27,14 @@ const git = (cwd: string, ...args: string[]) => {
 };
 
 test.each([
-  "provider failure",
-  "skipped route withdrawal",
-  "partial volume removal",
-  "interruption",
+  { outcome: "provider failure", removeGitWorktree: true },
+  { outcome: "skipped route withdrawal", removeGitWorktree: true },
+  { outcome: "partial volume removal", removeGitWorktree: false },
+  { outcome: "partial volume removal", removeGitWorktree: true },
+  { outcome: "interruption", removeGitWorktree: true },
 ] as const)(
-  "worktree destroy retains the checkout and reports teardown diagnostics once after %s",
-  async (outcome) => {
+  "worktree destroy retains the checkout and reports diagnostics once after $outcome (removeGitWorktree: $removeGitWorktree)",
+  async ({ outcome, removeGitWorktree }) => {
     const repo = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-destroy-")));
     try {
       const root = AbsolutePath.make(`${repo}-linked`);
@@ -52,7 +54,9 @@ test.each([
       );
       git(repo, "worktree", "add", "--detach", root);
       try {
-        const harness = makeHarness({ proxyAvailable: false });
+        const volumes = outcome === "partial volume removal";
+        const proxyAvailable = volumes && removeGitWorktree;
+        const harness = makeHarness({ proxyAvailable });
         const warnings = makeCommandWarnings();
         const failure = new ProviderUnavailableError({
           providerId: "lando",
@@ -61,7 +65,7 @@ test.each([
           remediation: "Restart the provider and retry.",
         });
         const cleanupDefect = new Error("Provider cleanup failed");
-        const { exit, notices } = await Effect.runPromise(
+        const { exit, notices, trees } = await Effect.runPromise(
           Effect.gen(function* () {
             const events = yield* EventService;
             const started = yield* Deferred.make<void>();
@@ -117,9 +121,7 @@ test.each([
                 }),
             });
             const destroy = destroyAppWorktree(
-              outcome === "partial volume removal"
-                ? { name: root, volumes: true }
-                : { name: root, removeGitWorktree: true, force: true },
+              { name: root, volumes, removeGitWorktree, force: removeGitWorktree },
               () => Effect.void,
             ).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
             const exit =
@@ -131,7 +133,7 @@ test.each([
                     return yield* Fiber.await(fiber);
                   })
                 : yield* Effect.exit(destroy);
-            return { exit, notices: yield* events.query("message.warn") };
+            return { exit, notices: yield* events.query("message.warn"), trees: yield* gitWorktrees(repo) };
           }).pipe(
             Effect.provideService(CommandWarnings, warnings),
             Effect.provide(Events.layerRuntime),
@@ -141,14 +143,18 @@ test.each([
           ),
         );
 
+        const linked = trees.filter(({ main, prunable }) => !main && !prunable);
+        expect(linked.map(({ path }) => path)).toEqual([root]);
         expect((await stat(root)).isDirectory()).toBe(true);
-        const codes = [outcome === "interruption" ? "TEST_CLEANUP" : "LANDO_ROUTES_NOT_WITHDRAWN"];
+        const codes = proxyAvailable
+          ? []
+          : [outcome === "interruption" ? "TEST_CLEANUP" : "LANDO_ROUTES_NOT_WITHDRAWN"];
         expect(notices.map(({ code }) => code)).toEqual(codes);
         expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual(codes);
         expect(await Effect.runPromise(warnings.omitted)).toBe(
           outcome === "provider failure" || outcome === "interruption" ? 1 : 0,
         );
-        if (outcome === "partial volume removal") {
+        if (outcome === "partial volume removal" && !removeGitWorktree) {
           expect(Exit.isSuccess(exit)).toBe(true);
           if (Exit.isFailure(exit)) return;
           expect(exit.value).toMatchObject({
@@ -169,6 +175,7 @@ test.each([
             expect(errors).toHaveLength(1);
             expect(errors[0]).toBe(failure);
             break;
+          case "partial volume removal":
           case "skipped route withdrawal":
             expect(errors).toMatchObject([{ _tag: "AppWorktreeError", reason: "teardown-incomplete" }]);
             break;
