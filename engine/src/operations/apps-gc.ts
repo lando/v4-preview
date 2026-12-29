@@ -15,7 +15,7 @@ import { runMissingTeardown } from "./destroy-execute.ts";
 import { removeRecoveryOnly } from "./destroy-snapshots.ts";
 import { MissingAppRoot, MissingRootScan, UnreadableRootRecord } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
-import { prepareRootRecovery, recoveryRuntimeBlocker } from "./missing-root-recovery.ts";
+import { prepareRecoveryOwners, prepareRootRecovery } from "./missing-root-recovery.ts";
 import {
   type ObservedProviderScan,
   type OrphanOutcome,
@@ -236,7 +236,25 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
           // installed; anything engine-held stays blocked on that provider.
           const hostOnly = isHostOnlyRoot(candidate);
           if (!hostOnly) yield* prepareOwners(candidate.providers);
-          const current = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
+          const inventory = scanMissingAppRoots({ commandCachesOf: candidate.root });
+          const matches = (record: MissingAppRoot | undefined, scan: Effect.Success<typeof inventory>) =>
+            record !== undefined &&
+            evidenceDigest(candidate) === evidenceDigest(record) &&
+            identities.get(candidate.root) === scan.identities.get(candidate.root);
+          const changed = {
+            outcome: "retained" as const,
+            reason: "Evidence changed after confirmation; run apps:gc again.",
+          };
+          // Only confirmed holdings authorize startup. A newly running engine can reveal more,
+          // so the full teardown checks below must use inventory taken after that startup.
+          if (recovery?.snapshots.some(({ provider }) => provider !== undefined)) {
+            const before = yield* inventory;
+            const record = before.candidates.find((row) => row.root === candidate.root);
+            if (!record?.runtimeObserved || !matches(record, before)) return changed;
+            const blocker = yield* prepareRecoveryOwners(candidate.root, recovery.approval);
+            if (blocker) return blocker;
+          }
+          const current = yield* inventory;
           const failedScan = current.scans.find(
             (scan) => candidate.providers.includes(scan.providerId) && scan.errorTag !== undefined,
           );
@@ -287,16 +305,19 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               outcome: "retained" as const,
               reason: `Records for this root on ${record.providers.join(", ")} could not be verified: the engine did not answer or its records could not be classified. Start or reconnect that engine and rerun \`lando apps:gc --prune\`.`,
             };
+          if (!matches(record, current)) return changed;
           if (
-            evidenceDigest(candidate) !== evidenceDigest(record) ||
-            identities.get(candidate.root) !== current.identities.get(candidate.root)
+            recovery?.snapshots.some(
+              ({ provider }) =>
+                provider !== undefined &&
+                !current.scans.some((scan) => scan.providerId === provider && scan.complete),
+            )
           )
             return {
               outcome: "retained" as const,
-              reason: "Evidence changed after confirmation; run apps:gc again.",
+              reason:
+                "Could not verify all snapshot providers. Check `lando doctor` and retry `lando apps:gc`.",
             };
-          const blocker = yield* recoveryRuntimeBlocker(recovery, current.scans);
-          if (blocker) return blocker;
           // Never let destroy rediscover unconfirmed snapshots or archives, even under --purge.
           const { providerId: _filter, purgeSnapshots: _purge, ...cleanup } = options;
           const destroyed = yield* runMissingTeardown(

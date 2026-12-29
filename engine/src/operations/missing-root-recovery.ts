@@ -1,13 +1,17 @@
 import { isAbsolute } from "node:path";
-import { prepareConfirmedRecovery, recoveryInventory } from "@lando/data-mover/recovery-catalog";
+import {
+  prepareConfirmedRecovery,
+  recoveryInventory,
+  recoveryRecordingOwners,
+} from "@lando/data-mover/recovery-catalog";
 import { isPathWithin } from "@lando/paths";
-import { type AbsolutePath, type AppRef, ProviderId } from "@lando/sdk/schema";
+import type { AbsolutePath, AppRef } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { Effect, Option } from "effect";
-import { runtimeOnline } from "../providers/runtime-observation.ts";
+import { Effect, Option, Result } from "effect";
+import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { readTeardownSeed } from "./landofile-events.ts";
-import type { MissingAppRoot, MissingRootScan, UnreadableRootRecord } from "./missing-app-root-schema.ts";
+import type { MissingAppRoot, UnreadableRootRecord } from "./missing-app-root-schema.ts";
 
 const canonicalOwner = (root: AbsolutePath) =>
   canonicalMissingAppRoot(root).pipe(
@@ -63,35 +67,40 @@ export const readRootRecovery = Effect.fnUntraced(function* (only?: AbsolutePath
       approval,
       approveCommand: `lando apps:gc --prune --approve ${approval}`,
     };
-    records.push({ root, apps, recovery });
+    records.push({ root, apps, recovery, recordingOwners: recoveryRecordingOwners(snapshots) });
   }
   return { records, unreadable };
 });
 
-/** Reuse the general teardown scan. Backup-only cleanup observes just the recording engines, never starts them. */
-export const recoveryRuntimeBlocker = Effect.fnUntraced(function* (
-  recovery: MissingAppRoot["recovery"],
-  scans?: readonly MissingRootScan[],
-) {
-  if (!recovery) return;
-  const registry = yield* RuntimeProviderRegistry;
-  for (const id of new Set(recovery.snapshots.map(({ provider }) => provider))) {
-    if (id === undefined) continue;
-    const scan = scans?.find((scan) => scan.providerId === id);
-    const ready =
-      scans === undefined
-        ? yield* runtimeOnline(yield* registry.select(ProviderId.make(id)))
-        : scan?.complete;
-    if (ready) continue;
-    const action =
-      scan?.remediation ??
-      (id === "lando"
-        ? "Start or reconnect the recording engine (`lando setup` if `lando` is your selected provider)."
-        : "Start or reconnect the recording engine.");
+/** Re-read under the app lock. A recording provider is not necessarily an app teardown owner. */
+export const prepareRecoveryOwners = Effect.fnUntraced(function* (root: AbsolutePath, approval: string) {
+  const current = yield* readRootRecovery(root);
+  const confirmed = current.records.find((row) => row.root === root && row.recovery.approval === approval);
+  if (!confirmed)
     return {
       outcome: "retained" as const,
-      reason: `Lando could not verify the snapshots on ${id}. Backup cleanup does not start runtimes. ${action} Run \`lando apps:gc\` to review the backups again.`,
+      reason: "Recovery records changed after confirmation; run apps:gc again.",
     };
+  const { recordingOwners } = confirmed;
+  if (!recordingOwners)
+    return {
+      outcome: "retained" as const,
+      reason:
+        "A snapshot does not match its image reference. Restore the original records and retry apps:gc.",
+    };
+  if (recordingOwners.size === 0) return;
+  yield* readTeardownSeed(root);
+  const registry = yield* RuntimeProviderRegistry;
+  for (const id of recordingOwners) {
+    const retained = (message: string) => ({
+      outcome: "retained" as const,
+      reason: `Lando could not prepare the recording engine for ${id}: ${message} Check \`lando doctor\`, then review the backups with \`lando apps:gc\` again.`,
+    });
+    const selected = yield* Effect.result(registry.select(id));
+    if (Result.isFailure(selected)) return retained(selected.failure.message);
+    if (selected.success.id !== id) return retained("The selected provider does not match the record.");
+    const prepared = yield* Effect.result(prepareTeardownOwners([selected.success], "backup"));
+    if (Result.isFailure(prepared)) return retained(prepared.failure.message);
   }
 });
 

@@ -41,19 +41,8 @@ const changed = () =>
     remediation: "Run `lando apps:gc` again and review the remaining checkpoints and snapshots.",
   });
 
-const prepareNativeRemoval = Effect.fnUntraced(function* (
-  installation: { readonly identity: string; readonly dataRoot: string },
-  registry: typeof RuntimeProviderRegistry.Service,
-  info: SnapshotSidecar,
-) {
-  const native = info.native;
-  const failure = (cause: unknown) =>
-    new DataTransferError({
-      operation: "verify-snapshot",
-      message: `Cannot verify the recording provider or ownership of snapshot ${info.id}.`,
-      remediation: `Reconnect the recording engine for ${native?.provider} and review \`lando apps:gc\` again.`,
-      cause,
-    });
+const nativeRecoveryReference = (info: SnapshotSidecar) => {
+  const { native } = info;
   if (
     native === undefined ||
     native.id !== info.id ||
@@ -64,7 +53,36 @@ const prepareNativeRemoval = Effect.fnUntraced(function* (
     native.digest !== info.digest ||
     native.sizeBytes !== info.sizeBytes
   )
-    return yield* Effect.fail(failure("Invalid native reference."));
+    return undefined;
+  return native;
+};
+
+/** No startup authority if even one sidecar disagrees with its native reference. */
+export const recoveryRecordingOwners = (snapshots: readonly SnapshotSidecar[]) => {
+  const owners = new Set<ProviderId>();
+  for (const info of snapshots) {
+    if (info.native === undefined) continue;
+    const native = nativeRecoveryReference(info);
+    if (!native) return undefined;
+    owners.add(ProviderId.make(native.provider));
+  }
+  return owners;
+};
+
+const prepareNativeRemoval = Effect.fnUntraced(function* (
+  installation: { readonly identity: string; readonly dataRoot: string },
+  registry: typeof RuntimeProviderRegistry.Service,
+  info: SnapshotSidecar,
+) {
+  const native = nativeRecoveryReference(info);
+  const failure = (cause: unknown) =>
+    new DataTransferError({
+      operation: "verify-snapshot",
+      message: `Cannot verify the recording provider or ownership of snapshot ${info.id}.`,
+      remediation: `Reconnect the recording engine for ${info.native?.provider} and review \`lando apps:gc\` again.`,
+      cause,
+    });
+  if (native === undefined) return yield* Effect.fail(failure("Invalid native reference."));
   const provider = yield* registry.select(ProviderId.make(native.provider)).pipe(mapFailures(failure));
   if (
     provider.id !== native.provider ||

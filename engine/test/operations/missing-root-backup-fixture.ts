@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeDataMoverService } from "@lando/data-mover/service";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
@@ -81,20 +81,23 @@ const backup = async (base: string, harness: ReturnType<typeof makeHarness>) => 
     sizeBytes: 7,
     createdAt: DateTime.makeUnsafe(0),
   };
-  const directory = join(paths.ownerSnapshotsDir(owner.ownerKey), info.store.store);
-  const archive = join(directory, `${info.id}.tar`);
-  const sidecar = join(directory, `${info.id}.json`);
-  const writeSnapshot = (snapshot: SnapshotInfo) =>
-    writeFile(
+  const writeSnapshot = async (snapshot: SnapshotInfo) => {
+    const directory = join(paths.ownerSnapshotsDir(snapshot.owner.ownerKey), snapshot.store.store);
+    const sidecar = join(directory, `${snapshot.id}.json`);
+    await mkdir(directory, { recursive: true });
+    await writeFile(
       sidecar,
       JSON.stringify({
         version: SNAPSHOT_INFO_VERSION,
         data: Schema.encodeSync(SnapshotInfo)(snapshot),
       }),
     );
-  await mkdir(directory, { recursive: true });
+    return sidecar;
+  };
+  const sidecar = await writeSnapshot(info);
+  const directory = dirname(sidecar);
+  const archive = join(directory, `${info.id}.tar`);
   await writeFile(archive, "payload");
-  await writeSnapshot(info);
   const access = await Effect.runPromise(
     PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
   );
