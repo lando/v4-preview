@@ -170,7 +170,15 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
     }
     let app = lint_field(doc, item, "name")
     if doc.nodes.len() > 1024 { return unsupported(inv) }
-    if !lint_static(doc, item, app) { return lint_image(inv, mut doc, item, app, path) }
+    if !lint_static(doc, item, app) {
+        if doc.get(item, "services") is .Some(group) {
+            let services = doc.nodes[group]
+            if services.keys.len() == 1 && doc.get(services.children[0], "networks").is_some() {
+                return network_lint(inv, doc, item, app, path, content)
+            }
+        }
+        return lint_image(inv, mut doc, item, app, path)
+    }
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, item, mut report)
     if decoded.is_none() || report.truncated || report.inconclusive || !report.issues.is_empty() { return unsupported(inv) }

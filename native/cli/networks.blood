@@ -1,0 +1,187 @@
+namespace lando
+
+priv fn network_key(key: str) -> bool {
+    key != "constructor" && static_slug(key) && std.text.is_ascii_alpha(key.byte(0)) && view_atom(key) && !key.starts_with("lando")
+}
+
+// Plain lowercase repositories and optional simple tags only. An invalid
+// image can preempt the effective network checks.
+priv fn network_image(image: str) -> bool {
+    if image.is_empty() || image.len() > 128 { return false }
+    let parts = image.split(":")
+    if parts.len() > 2 || parts[0].is_empty() { return false }
+    for part in parts[0].split("/") {
+        if !static_slug(part) || !view_atom(part) { return false }
+    }
+    if parts.len() == 1 { return true }
+    let tag = parts[1]
+    view_atom(tag) && tag.byte(0) != '-' && tag.byte(0) != '.'
+}
+
+priv fn network_declarations(doc: config.Document, root: u64) -> Option<Vec<app.NetworkDeclaration>> {
+    let rows: Vec<app.NetworkDeclaration> = []
+    let .Some(id) = doc.get(root, "networks") else { return .Some(rows) }
+    let group = doc.nodes[id]
+    if group.kind != .Object || group.keys.len() > 16 { return .None }
+    for i in 0..group.keys.len() {
+        let key = group.keys[i]
+        let child = group.children[i]
+        let item = doc.nodes[child]
+        if !network_key(key) || item.kind != .Object { return .None }
+        let row = app.NetworkDeclaration { key: key.clone() }
+        for field in item.keys {
+            if field == "external" {
+                let .Some(flag) = doc.get(child, field) else { return .None }
+                if doc.nodes[flag].kind != .Bool || doc.nodes[flag].text != "true" { return .None }
+                row.external = true
+            } else if field == "driver" && lint_field(doc, child, field) == "bridge" {
+                row.driver = true
+            } else if field == "name" && view_atom(lint_field(doc, child, field)) {
+                row.named = true
+            } else { return .None }
+        }
+        // Never infer physical identity or collision freedom for renamed external networks.
+        if row.external && row.named { return .None }
+        rows.push(move row)
+    }
+    .Some(rows)
+}
+
+priv fn attachment_findings(doc: config.Document, root: u64) -> Vec<app.NetworkFinding> {
+    let .Some(rows) = network_declarations(doc, root) else { return [] }
+    let .Some(id) = doc.get(root, "services") else { return [] }
+    let group = doc.nodes[id]
+    if group.keys.len() != 1 { return [] }
+    let service = group.keys[0]
+    let child = group.children[0]
+    if !network_key(service) || doc.nodes[child].keys.len() != 3 || lint_field(doc, child, "type") != "compose" { return [] }
+    if !network_image(lint_field(doc, child, "image")) { return [] }
+    let .Some(nets) = doc.get(child, "networks") else { return [] }
+    let attached = doc.nodes[nets]
+    if attached.kind == .Array {
+        if attached.children.is_empty() || attached.children.len() > 16 { return [] }
+        let joined: Vec<str> = []
+        for member in attached.children {
+            let value = doc.nodes[member]
+            if value.kind != .String || !network_key(value.text) || joined.contains(value.text) { return [] }
+            joined.push(value.text.clone())
+        }
+        return app.networkFindings(rows, service, joined)
+    }
+    if attached.keys.len() != 1 { return [] }
+    let key = attached.keys[0]
+    let options = doc.nodes[attached.children[0]]
+    if !network_key(key) || options.keys.len() != 1 { return [] }
+    let field = options.keys[0]
+    let value = doc.nodes[options.children[0]]
+    if field == "ipv4_address" && (value.kind != .String || !view_atom(value.text)) { return [] }
+    if field == "use_service_name_alias" && value.kind != .Bool { return [] }
+    let .Some(issue) = app.rejectedAttachment(service, key, field) else { return [] }
+    [issue]
+}
+
+@derive(std.Json)
+priv struct NetworkSource {
+    file: str,
+    layer: str = "canonical",
+    path: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct NetworkViolation {
+    rule: str,
+    severity: str = "error",
+    path: Vec<str>,
+    message: str,
+    suggestion: str,
+    line: u64,
+    column: u64,
+    scopes: Vec<str>,
+    source: NetworkSource,
+}
+
+// Array joins normalize to a map. The member has no authored key, so its
+// source and location point at the parent networks field.
+priv fn locate_network(doc: config.Document, root: u64, lines: Vec<str>, issue: app.NetworkFinding) -> Option<NetworkViolation> {
+    let id = root
+    let parts: Vec<str> = []
+    for part in issue.path {
+        if doc.nodes[id].kind == .Array { break }
+        let .Some(next) = doc.get(id, part) else { return .None }
+        id = next
+        parts.push(part.clone())
+    }
+    let node = doc.nodes[id]
+    if node.line == 0 || node.line > lines.len() || parts.is_empty() { return .None }
+    let row = lines[node.line-1]
+    let key = parts[parts.len()-1]
+    if !row.trim().starts_with("$key:") { return .None }
+    let .Ok(offset) = try row.find(key) else { return .None }
+    .Some(NetworkViolation {
+        rule: if issue.fragment { "landofile.compose-rejection" } else { "landofile.network" },
+        path: issue.path.clone(), message: issue.message.clone(), suggestion: issue.suggestion.clone(),
+        line: node.line, column: offset+1,
+        scopes: [if issue.fragment { "fragment" } else { "effective" }],
+        source: NetworkSource { file: node.file.clone(), path: parts },
+    })
+}
+
+// Negative diagnostics only. The existing lint command owns discovery,
+// isolation, bounded reads and parsing. Never promote a clean subset to valid.
+fn network_lint(inv: Invocation, doc: config.Document, root: u64, name: str, file: str, content: str) -> support.Response {
+    if !lint_app_name(name) { return unsupported(inv) }
+    for key in doc.nodes[root].keys {
+        if key != "name" && key != "services" && key != "networks" { return unsupported(inv) }
+    }
+    for marker in ["&", "*", "!", "<<", "$", "\t", "\r", "|", ">"] {
+        if content.contains(marker) { return unsupported(inv) }
+    }
+    let findings = attachment_findings(doc, root)
+    if findings.is_empty() { return unsupported(inv) }
+    let lines = content.lines()
+    let violations: Vec<NetworkViolation> = []
+    for issue in findings {
+        let .Some(row) = locate_network(doc, root, lines, issue) else { return unsupported(inv) }
+        violations.push(move row)
+    }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("app", name)
+    out.field_str("file", file)
+    out.field_str("landofile", file)
+    out.field("valid", false)
+    out.field("violations", violations)
+    out.key("skipped")
+    out.begin_array()
+    if findings[0].fragment {
+        out.begin_object()
+        out.field_str("stage", "resolve")
+        out.field_str("reason", "earlier-errors")
+        out.field("source", NetworkSource { file: file.clone(), path: [] })
+        out.field_str("message", "Resolve checks and final planning did not run because no effective Landofile was available.")
+        out.end_object()
+    }
+    out.begin_object()
+    out.field_str("stage", "planning")
+    out.field_str("reason", "earlier-errors")
+    out.field_str("message", "Final planning did not run because earlier checks reported errors.")
+    out.end_object()
+    out.end_array()
+    out.end_object()
+    let .Ok(value) = try std.json.Value.parse(out.finish()) else { return unsupported(inv) }
+    let .Ok(envelope) = try ui.redactor([]).success("app:config:lint", value) else { return unsupported(inv) }
+    support.Response { text: ui.json_envelope(envelope), status: 1 }
+}
+
+test "network checks preserve declaration and join order and implicit default" {
+    let yaml = "name: example\nnetworks:\n  shared: {external: true, driver: bridge}\n  default: {}\n  db: {name: mine}\nservices:\n  api:\n    type: compose\n    image: busybox:1\n    networks: [db, z, shared, default, a]\n"
+    let doc = config.document()
+    let root = config.parse(mut doc, ".lando.yml", "canonical", yaml)?
+    let issues = attachment_findings(doc, root)
+    assert issues.len() == 5
+    assert issues[0].path[2] == "driver"
+    assert issues[1].path[1] == "default"
+    assert issues[2].path[2] == "name"
+    assert issues[3].path[3] == "z"
+    assert issues[4].path[3] == "a"
+}

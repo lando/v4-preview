@@ -200,3 +200,23 @@ available. Only Linux x86-64 has been exercised.
 - `node-env.mjs` and `node-facts.mjs` compare compiled programs using
   synthetic in-memory observations against the SDK expression evaluator
   and Node inference helper. They receive an empty process environment.
+
+## Static network errors
+
+The JSON lint command uses `networkFindings` for declaration and attachment
+errors and `rejectedAttachment` for Compose fragment errors. The adapter
+accepts one Compose service with a simple image, at most 16 declarations
+and 16 unique list joins, or a single rejected attachment field.
+It requires an unambiguous same-line source key for each finding. An undeclared
+join in a block list has no such key and is refused. Renamed external
+networks, other service settings and clean inputs
+to this diagnostic subset remain unsupported. An empty finding list
+does not prove validity, network availability or readiness.
+
+From the bootstrapped reference checkout at
+`48d4e918701ed311fcef13826167c09619fdc4f2`, run
+`bun /path/to/native/app/network-guide.mjs REFERENCE_BINARY NATIVE_BINARY`.
+The harness reads the guide AST including hidden steps and passes only
+fixed lint arguments to the binaries. Four negative scenarios cover 19
+invocations. The other two scenarios are excluded. Guide and synthetic
+checks are separate from the official acceptance matrix.
