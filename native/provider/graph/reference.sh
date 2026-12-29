@@ -22,6 +22,10 @@ if grep -q 'NEEDED.*libcurl' "$stage/elf"; then
     exit 1
 fi
 mkdir -p "$stage/native/provider/selection" "$stage/core/src/runtime" "$stage/doctororacle" "$stage/selection"
+mkdir -p "$stage/native/provider/identity" "$stage/identity" "$stage/identityoracle"
+cp ../identity/reference.mjs "$stage/native/provider/identity/"
+cp ../identity/*.blood "$stage/identity/"
+cp ../identity/caller.blood.in "$stage/identityoracle/main.blood"
 cp ../selection/reference.mjs "$stage/native/provider/selection/"
 cp ../selection/*.blood "$stage/selection/"
 cp ../selection/caller.blood.in "$stage/doctororacle/main.blood"
@@ -49,8 +53,12 @@ mkdir -p node_modules/@lando
 for package in "${packages[@]}"; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
-echo 'Workspace { toolchain: "0.0.26", members: ["selection", "doctororacle"] }' >workspace.blood
+echo 'Workspace { toolchain: "0.0.26", members: ["selection", "doctororacle", "identity", "identityoracle"] }' >workspace.blood
 echo 'Package { name: "doctororacle", entry: "doctororacle.main", caps: [.Stdio], deps: [Dep { name: "selection" }] }' >doctororacle/package.blood
+echo 'Package { name: "identityoracle", entry: "identityoracle.main", caps: [.Stdio], deps: [Dep { name: "identity" }] }' >identityoracle/package.blood
+blood --frozen build identityoracle.main --release --offline -o "$stage/identity-bin"
+bun build --compile --external @typescript/typescript6 native/provider/identity/reference.mjs --outfile "$stage/identity-reference"
+env -i "$stage/identity-reference" "$stage/identity-bin"
 blood --frozen build doctororacle.main --release --offline -o "$stage/doctor"
 bun build --compile --external @typescript/typescript6 native/provider/selection/reference.mjs --outfile "$stage/doctor-reference"
 env -i "$stage/doctor-reference" "$stage/doctor"

@@ -1,0 +1,18 @@
+namespace identityoracle
+
+@derive(std.Json)
+struct Case { libpod: bool, data: std.json.Value }
+
+@derive(std.Json)
+struct Report { source: identity.Source, fingerprint: str }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(65536) ?? return 2
+    let input = std.json.decode<Case>(bytes.to_str() ?? return 2) ?? return 2
+    let evidence = identity.observe(if input.libpod { .LibpodInfo } else { .DockerInfo }, input.data)
+    let json = if evidence is .Some(item) {
+        std.json.encode(Report { source: identity.source(item), fingerprint: identity.fingerprint(item) })
+    } else { "null" }
+    std.sys.Stdio.write_out_no_sigpipe(json) ?? return 1
+    0
+}

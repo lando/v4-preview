@@ -1,0 +1,113 @@
+namespace identity
+
+@derive(Copy)
+pub enum Dialect { DockerInfo, LibpodInfo }
+
+@derive(Copy, std.Json)
+pub enum Source { DockerId, PodmanNativeTuple, PodmanCompatibleTuple }
+
+pub struct Evidence {
+    source: Source
+    fingerprint: str
+}
+
+pub fn source(evidence: Evidence) -> Source { evidence.source }
+pub fn fingerprint(evidence: Evidence) -> str { evidence.fingerprint.clone() }
+
+@derive(Copy, std.Json)
+pub enum Comparison {
+    Unknown
+    MixedEngineKinds
+    DockerIdAgreement
+    DockerIdChange
+    PodmanTupleAgreement
+    PodmanTupleChange
+}
+
+const MAX_FIELDS: u64 = 4096
+const MAX_COMPONENT_BYTES: u64 = 4096
+
+fn object_in_scope(value: std.json.Value) -> bool {
+    if value is .Object { keys, values } {
+        return keys.len() == values.len() && keys.len() <= MAX_FIELDS
+    }
+    false
+}
+
+fn has_buildah_marker(value: std.json.Value) -> bool {
+    if value is .Object { keys } {
+        for i in 0..keys.len() {
+            if std.buf.get(keys, i) == "BuildahVersion" { return true }
+        }
+    }
+    false
+}
+
+fn component(value: std.json.Value) -> Option<str> {
+    if value is .Str(text) {
+        if !text.is_empty() && text.len() <= MAX_COMPONENT_BYTES { return .Some(text.clone()) }
+    }
+    .None
+}
+
+fn evidence(source: Source, parts: Vec<str>) -> Option<Evidence> {
+    .Some(Evidence { source, fingerprint: std.enc.hex_str(std.crypto.sha256(std.json.encode(parts))) })
+}
+
+// Only relevant objects and components are bounded here. The caller owns raw-body
+// size, parsing/depth, duplicate-key policy, dialect choice, and observation provenance.
+pub fn observe(dialect: Dialect, data: std.json.Value) -> Option<Evidence> {
+    if !object_in_scope(data) { return .None }
+    let absent = std.json.Value.Null
+    match dialect {
+        .LibpodInfo => {
+            let host = data.get("host") ?? return .None
+            let store = data.get("store") ?? return .None
+            if !object_in_scope(host) || !object_in_scope(store) { return .None }
+            let hostname = component(host.get("hostname") ?? absent) ?? return .None
+            let graph_root = component(store.get("graphRoot") ?? absent) ?? return .None
+            evidence(.PodmanNativeTuple, ["podman", hostname, graph_root])
+        }
+        .DockerInfo => {
+            if has_buildah_marker(data) {
+                let hostname = component(data.get("Name") ?? absent) ?? return .None
+                let graph_root = component(data.get("DockerRootDir") ?? absent) ?? return .None
+                return evidence(.PodmanCompatibleTuple, ["podman", hostname, graph_root])
+            }
+            let id = component(data.get("ID") ?? absent) ?? return .None
+            evidence(.DockerId, ["docker", id])
+        }
+    }
+}
+
+// Agreement records only an equal legacy identifier or weak legacy tuple.
+pub fn compare(left: Option<Evidence>, right: Option<Evidence>) -> Comparison {
+    let a = left ?? return .Unknown
+    let b = right ?? return .Unknown
+    let a_docker = a.source is .DockerId
+    let b_docker = b.source is .DockerId
+    if a_docker != b_docker { return .MixedEngineKinds }
+    let equal = a.fingerprint == b.fingerprint
+    if a_docker { return if equal { .DockerIdAgreement } else { .DockerIdChange } }
+    if equal { .PodmanTupleAgreement } else { .PodmanTupleChange }
+}
+
+test "Docker aliases share an ID, changed IDs differ, and incomplete evidence stays unknown" {
+    let first = observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"ID":"id","Name":"machine-a"}"#)?)
+    let alias = observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"ID":"id","Name":"machine-b","DockerRootDir":"/other"}"#)?)
+    let replaced = observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"ID":"other","Name":"machine-a"}"#)?)
+    assert compare(first, alias) is .DockerIdAgreement
+    assert compare(first, replaced) is .DockerIdChange
+    assert compare(first, .None) is .Unknown
+}
+
+test "Podman native and compatible views share only the legacy tuple" {
+    let native = observe(.LibpodInfo, std.json.decode<std.json.Value>(r#"{"host":{"hostname":"pod"},"store":{"graphRoot":"/data","runRoot":"/run"}}"#)?)
+    let compat = observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"BuildahVersion":null,"Name":"pod","DockerRootDir":"/data","ID":"random"}"#)?)
+    let changed = observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"BuildahVersion":false,"Name":"renamed","DockerRootDir":"/data"}"#)?)
+    let docker = observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"ID":"random"}"#)?)
+    assert compare(native, compat) is .PodmanTupleAgreement
+    assert compare(native, changed) is .PodmanTupleChange
+    assert compare(native, docker) is .MixedEngineKinds
+    assert observe(.DockerInfo, std.json.decode<std.json.Value>(r#"{"BuildahVersion":null,"ID":"random"}"#)?) is .None
+}
