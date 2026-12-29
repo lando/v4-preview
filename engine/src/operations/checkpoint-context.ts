@@ -4,6 +4,7 @@ import { AppCheckpointConflictError } from "@lando/sdk/errors";
 import {
   type AppIdentity,
   type AppPlanBase,
+  type AppliedAppPlan,
   planAppIdentity,
   planDataId,
   plannedFileSyncSessions,
@@ -47,7 +48,7 @@ export const withCheckpointOwnerLock = <A, E, R>(owner: AppIdentity, body: Effec
   withAppMutationLock({ kind: "user", id: owner.ownerKey, root: owner.appRoot }, body);
 
 export type CheckpointTarget = {
-  readonly plan: AppPlanBase;
+  readonly plan: AppliedAppPlan;
   readonly provider: RuntimeProviderShape;
 };
 

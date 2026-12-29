@@ -60,7 +60,9 @@ The archive size counts the bytes saved at capture, not the space a restore need
 
 ## Restore a checkpoint
 
-**A restore replaces the current data in every store the checkpoint holds.** `--yes` skips the confirmation:
+**A restore replaces the current data in the selected stores.** Before you confirm, check the checkpoint id and label, which stores will change, which services share them, and whether Lando will save a backup. Even with `--service`, replacing a shared store affects every service that uses it.
+
+If the stores or the services that use them change while you decide, Lando stops without restoring anything. Run the command again to review the new selection. `--yes` skips the confirmation:
 
 ```sh
 lando checkpoint:restore before-migration --yes
@@ -195,6 +197,7 @@ A checkpoint is built from the same snapshots [`db:snapshot`](./db-import-export
         <Verify command="lando redis-cli get greeting" expect={{ stdout: { regex: "hello" } }} />
         <Run command={`lando psql -v ON_ERROR_STOP=1 -c "DROP TABLE notes;"`} />
         <Run command="lando redis-cli set greeting changed" />
+        <Verify command="lando checkpoint:restore before-migration --service database --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"steps\":\\[.*pre-restore.*before-migration.*--database--", not: { regex: "--cache--" } } }} />
       </Step>
     </Hidden>
     <Step name="restore">

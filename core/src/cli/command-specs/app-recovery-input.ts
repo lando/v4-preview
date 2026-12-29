@@ -21,4 +21,4 @@ export const requireAppCommandArg = Effect.fnUntraced(function* (
 });
 
 export const confirmSelectedAppMutation = (input: unknown, commandId: string) => (message: string) =>
-  confirmCommand(input, { commandId, message, steps: [message] });
+  confirmCommand(input, { commandId, message, steps: message.split("\n") });

@@ -1,6 +1,7 @@
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
-import type { AppCheckpointInfo } from "@lando/sdk/schema";
+import { type AppCheckpointInfo, type AppliedAppPlan, planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import type { CheckpointTarget } from "./checkpoint-context.ts";
 import { type CheckpointStore, checkpointMemberStore, defaultCheckpointStores } from "./checkpoint-stores.ts";
 
 type Selection = {
@@ -123,3 +124,58 @@ export const selectCheckpointRestore = Effect.fnUntraced(function* (
   );
   return selected;
 });
+
+// Compare raw targets, never their redacted display names. The same SQLite path and volume
+// can name a different file if the app mount or the covering volume moves.
+export const checkpointRestoreIdentity = (plan: AppliedAppPlan, stores: readonly CheckpointStore[]) => {
+  const { appRoot, dataRoot } = planAppIdentity(plan);
+  return JSON.stringify({
+    app: plan.id,
+    appRoot,
+    dataRoot,
+    data: planDataId(plan),
+    provider: plan.provider,
+    engine: plan.engineIdentity?.fingerprint,
+    stores: stores.map((store) => ({
+      ...store,
+      scope: plan.stores.find(({ name }) => name === store.physical)?.scope,
+      mounts: store.holders.map((holder) =>
+        plan.services[holder]?.mounts.flatMap((mount) => {
+          if (mount.type === "volume" && mount.store === store.physical)
+            return [[mount.type, mount.target, mount.subpath]];
+          if (
+            store.kind === "sqlite" &&
+            holder === store.service &&
+            mount.type === "bind" &&
+            mount.role === "app"
+          )
+            return [[mount.type, mount.target, mount.source]];
+          return [];
+        }),
+      ),
+    })),
+  });
+};
+
+export const requireApprovedRestore = (
+  approved: string,
+  checkpointId: string,
+  { plan, provider }: CheckpointTarget,
+  stores: readonly CheckpointStore[],
+) => {
+  // Placement allows reconciliation with a replacement at the same endpoint. Consent does not.
+  const changedEngine =
+    plan.engineIdentity !== undefined &&
+    provider.engineIdentity !== undefined &&
+    plan.engineIdentity.fingerprint !== provider.engineIdentity.fingerprint;
+  if (!changedEngine && provider.id === plan.provider && approved === checkpointRestoreIdentity(plan, stores))
+    return Effect.void;
+  return Effect.fail(
+    new AppCheckpointConflictError({
+      checkpointId,
+      reason: "selection-changed",
+      message: "The restore target changed while you were confirming it. Nothing was restored.",
+      remediation: "Run the restore again to review the current stores and services.",
+    }),
+  );
+};

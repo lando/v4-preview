@@ -13,7 +13,7 @@ import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } fro
 import { type ResolvedCheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
 import { type RestorePhase, checkpointRestoreFailure, undoCommand } from "./checkpoint-restore-failure.ts";
 import { assertQuietCheckpointVolumes, withCheckpointSuspension } from "./checkpoint-runtime.ts";
-import { selectCheckpointRestore } from "./checkpoint-selection.ts";
+import { requireApprovedRestore, selectCheckpointRestore } from "./checkpoint-selection.ts";
 import { checkpointHolders, checkpointStores, sqlParticipant } from "./checkpoint-stores.ts";
 import { withRecoveryEvents } from "./recovery-events.ts";
 import { stopSelectedAppServices } from "./stop-selection.ts";
@@ -28,6 +28,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
   checkpoint: AppCheckpointInfo,
   target: ResolvedCheckpointTarget,
   input: RestoreAppCheckpointOptions,
+  approved?: string,
 ) {
   const { plan, provider } = target;
   const storeError = (message: string, reason: string, cause?: unknown) =>
@@ -44,6 +45,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
   const inventory = yield* checkpointStores(plan);
   const selection = yield* selectCheckpointRestore(checkpoint, inventory, input.services ?? []);
   const stores = selection.map(({ store }) => store);
+  if (approved !== undefined) yield* requireApprovedRestore(approved, checkpoint.id, target, stores);
   const participant = stores.some(({ kind }) => kind !== "volume") ? yield* sqlParticipant() : undefined;
   const snapshots = new Map(
     yield* Effect.forEach(checkpoint.members, ({ handle }) =>

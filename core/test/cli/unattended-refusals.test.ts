@@ -251,7 +251,11 @@ const commands: Readonly<
   },
   "app:checkpoint:restore": {
     argv: [checkpointLabel, "--no-snapshot"],
-    steps: [/^Restore checkpoint [\da-f-]+ without capturing a recovery checkpoint\?$/u],
+    steps: [
+      /--no-snapshot/u,
+      /[\da-f-]{36}.*confirmation-fixture/u,
+      /lando-storage-fixture--files--\S+.*\bfiles\b/u,
+    ],
     prepare: () => checkpoint("app:checkpoint:restore"),
   },
   "app:config:migrate": { steps: [/^Apply [\w-]+ at /u], prepare: configMigrate },

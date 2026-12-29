@@ -113,7 +113,7 @@ export const checkpointRestoreSpec = {
           ...(services.length === 0 ? {} : { services }),
           noSnapshot: booleanFlag(flags, "no-snapshot"),
         },
-        confirmSelectedAppMutation(input, restoreId),
+        booleanFlag(flags, "yes") ? undefined : confirmSelectedAppMutation(input, restoreId),
       ),
     );
   }),
