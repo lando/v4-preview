@@ -10,7 +10,7 @@ priv fn public_runtime(node: config.Node) -> bool {
 
 // This branch admits only a requested scalar. A legacy recipe string and a
 // recipe record have distinct selectors. Neither causes recipe expansion.
-fn model_path(doc: config.Document, root: u64, source: str, selector: str) -> bool {
+fn model_path(doc: config.Document, root: u64, source: str, parts: Vec<str>) -> bool {
     if doc.nodes.len() > 128 || !lint_app_name(lint_field(doc, root, "name")) { return false }
     let found = false
     for key in doc.nodes[root].keys {
@@ -19,20 +19,20 @@ fn model_path(doc: config.Document, root: u64, source: str, selector: str) -> bo
         if key == "name" { continue }
         if key == "runtime" {
             if source != "merged" || !public_runtime(node) { return false }
-            if selector == "runtime" { found = true }
+            if parts == ["runtime"] { found = true }
         } else if key == "recipe" {
             if source != "merged" { return false }
             if node.kind == .String {
                 if !app.recipeIds().contains(node.text) { return false }
-                if selector == "recipe" { found = true }
+                if parts == ["recipe"] { found = true }
             } else {
                 if node.keys != ["id"] || !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
-                if selector == "recipe.id" { found = true }
+                if parts == ["recipe", "id"] { found = true }
             }
         } else if key == "primary" {
             let .Some(group) = doc.get(root, "services") else { return false }
             if node.kind != .String || !doc.nodes[group].keys.contains(node.text) { return false }
-            if selector == "primary" { found = true }
+            if parts == ["primary"] { found = true }
         } else if key == "services" {
             if node.kind != .Object || node.keys.is_empty() || node.keys.len() > 16 { return false }
             let types: Vec<str> = []
@@ -43,7 +43,7 @@ fn model_path(doc: config.Document, root: u64, source: str, selector: str) -> bo
                 if !static_slug(name) || !std.text.is_ascii_alpha(name.byte(0)) || !view_atom(name) ||
                     name.starts_with("lando") || name == "constructor" || doc.nodes[child].keys != ["type"] ||
                     !types.contains(lint_field(doc, child, "type")) { return false }
-                if selector == "services.$name.type" { found = true }
+                if parts == ["services", name.clone(), "type"] { found = true }
             }
         } else { return false }
     }

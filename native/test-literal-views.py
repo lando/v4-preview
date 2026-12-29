@@ -190,7 +190,7 @@ def guards():
         yield f"{stage}/trust", {CANONICAL: doc}, [*argv, "--trust-project"]
         yield f"{stage}/broad", {CANONICAL: doc}, [*argv[:-3], "--format=json"]
         yield f"{stage}/wildcard", {CANONICAL: doc}, [*argv[:-2], "services.*.type", "--format=json"]
-        yield f"{stage}/yaml", {CANONICAL: doc}, [*argv[:-1], "--format=yaml"]
+        yield f"{stage}/yaml", {CANONICAL: invalid["lookup"]}, [*argv[:-1], "--format=yaml"]
 
 
 def main():

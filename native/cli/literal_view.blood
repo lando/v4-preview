@@ -21,22 +21,22 @@ fn literal_layer(content: str) -> bool {
 
 // Independently check every sibling, including the base layer. Only the
 // selected scalar can be an expression. No settings or generated services.
-priv fn literal_model(doc: config.Document, root: u64, selector: str, source: str) -> bool {
+priv fn literal_model(doc: config.Document, root: u64, parts: Vec<str>, source: str) -> bool {
     let name = lint_field(doc, root, "name")
     if !lint_app_name(name) || !view_atom(name) { return false }
-    let matched = selector == "name"
+    let matched = parts == ["name"]
     for key in doc.nodes[root].keys {
         if key == "name" { continue }
         let .Some(id) = doc.get(root, key) else { return false }
         let node = doc.nodes[id]
         if key == "recipe" {
-            if source == "resolved" || selector != "recipe.id" || node.keys != ["id"] ||
+            if source == "resolved" || parts != ["recipe", "id"] || node.keys != ["id"] ||
                 !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
             matched = true
         } else if key == "primary" {
             let .Some(group) = doc.get(root, "services") else { return false }
             if node.kind != .String || !doc.nodes[group].keys.contains(node.text) { return false }
-            if selector == "primary" { matched = true }
+            if parts == ["primary"] { matched = true }
         } else if key == "services" {
             if node.kind != .Object || node.keys.is_empty() || node.keys.len() > 16 { return false }
             for i in 0..node.keys.len() {
@@ -47,7 +47,7 @@ priv fn literal_model(doc: config.Document, root: u64, selector: str, source: st
                 if doc.nodes[child].keys == ["type"] {
                     let kind = lint_field(doc, child, "type")
                     if kind != "node:22" && kind != "postgres" { return false }
-                    if selector == "services.$service.type" { matched = true }
+                    if parts == ["services", service.clone(), "type"] { matched = true }
                 } else if doc.nodes[child].keys == ["image"] {
                     let image = lint_field(doc, child, "image")
                     if image != "node:22" && image != "busybox" { return false }
@@ -60,11 +60,12 @@ priv fn literal_model(doc: config.Document, root: u64, selector: str, source: st
 
 // A second layer may supply only the primary choice. This keeps the
 // declaration graph identical and prevents an override hiding private data.
-fn literal_stage(mut doc: config.Document, lower: Option<u64>, item: u64, selector: str, source: str) -> Option<u64> {
+fn literal_stage(mut doc: config.Document, lower: Option<u64>, item: u64, selector: str,
+                 parts: Vec<str>, source: str) -> Option<u64> {
     if doc.nodes.len() > 128 { return .None }
     let root = item
     if lower is .Some(base) {
-        if selector != "primary" || doc.nodes[item].keys != ["primary"] ||
+        if parts != ["primary"] || doc.nodes[item].keys != ["primary"] ||
             doc.get(base, "primary").is_some() { return .None }
         let .Ok(folded) = try config.merge(mut doc, base, item) else { return .None }
         root = folded
@@ -74,7 +75,7 @@ fn literal_stage(mut doc: config.Document, lower: Option<u64>, item: u64, select
     let authored = doc.nodes[target].text.clone()
     let .Some(value) = literal_scalar(authored) else { return .None }
     doc.nodes[target].text = value.clone()
-    if !literal_model(doc, root, selector, source) { return .None }
+    if !literal_model(doc, root, parts, source) { return .None }
     let .Ok(tree) = try std.json.Value.parse(config.json(doc, root, false)) else { return .None }
     let .Ok(public) = try ui.redactor([]).value(tree) else { return .None }
     if public != tree { return .None }

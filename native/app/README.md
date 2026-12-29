@@ -229,7 +229,7 @@ this field, including numeric 4. A merged result says nothing about validity.
 The native inspection accepts only 3, 4 and the literal labels `v3`, `v4`,
 `legacy`, `invalid` and `wrong`. It refuses resolved runtime records.
 
-The same JSON path support covers a stock scalar `recipe` or an ID-only
+The same selector support covers a stock scalar `recipe` or an ID-only
 `recipe.id` record, a literal `primary` pointing to a declared service, and
 `services.NAME.type` for type-only services from the bundled registry.
 Recipe inspection neither expands the recipe nor accepts it as resolved.
@@ -277,3 +277,21 @@ Together the two checks cover two of eleven scenarios. The remaining nine
 cover environment and tooling selectors, portable YAML, config edits, four
 secret and redaction scenarios, and two environment assignment cases.
 No guide scripts or library actions are dispatched by these checks.
+
+## Public scalar selectors and YAML
+
+Both inspections above accept `get` or `--path` with JSON or YAML output.
+For example, `lando app:config get 'services["api"].type' --source merged --format=yaml`
+selects the same field as `--path services.api.type`. The envelope preserves
+the submitted selector. A quoted key containing a dot is one key, and a map
+key such as `["0"]` is distinct from a list index such as `[0]`. The shared
+serializer preserves scalar types and distinguishes null from a missing value
+where the authored view permits a missing path. Unknown model paths and
+empty selectors are refused.
+
+Run `python3 native/test-scalar-yaml.py SOURCE REFERENCE_BINARY` to compare
+both formats and parse the YAML envelopes as YAML 1.1. Run
+`python3 native/test-portable-boundaries.py SOURCE` for the read-only refusal
+checks from the selector and portable YAML scenarios. They require environment
+or tooling data, and the latter also requires writing a document back.
+These checks do not attempt the write or count either scenario as supported.

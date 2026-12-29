@@ -136,9 +136,9 @@ def refusals():
     yield "large", INVALID + b"#" + b"a" * 16384, command("runtime"), None
     many = b"".join(f"  api{i}: {{type: postgres}}\n".encode() for i in range(17))
     yield "many-services", INVALID + b"services:\n" + many, command("runtime"), None
-    yield "get", INVALID, ["app:config", "get", "runtime", "--source=merged", "--format=json"], None
+    yield "get", INVALID, ["app:config", "get", "runtime", "--source=resolved", "--format=json"], None
     yield "raw", INVALID, command("runtime", "raw"), None
-    yield "yaml", INVALID, command("runtime", fmt="yaml"), None
+    yield "yaml", INVALID, command(None, fmt="yaml"), None
     yield "broad", INVALID, command(None), None
     yield "unknown-selector", INVALID, command("missing"), None
     yield "layer", INVALID, command("runtime"), ".lando.local.yml"
