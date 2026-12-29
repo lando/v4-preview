@@ -1,5 +1,5 @@
 import { requireCheckpointNotRetiring, verifyCheckpointMember } from "@lando/data-mover/checkpoints";
-import { annotateFailureContext, causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { annotateFailureContext, mapFailures } from "@lando/sdk/command-result";
 import { AppCheckpointRestoreError } from "@lando/sdk/errors";
 import {
   type AppCheckpointInfo,
@@ -11,6 +11,7 @@ import { DataMover, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
 import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
 import { type ResolvedCheckpointTarget, withCheckpointVolumes } from "./checkpoint-context.ts";
+import { type RestorePhase, checkpointRestoreFailure, undoCommand } from "./checkpoint-restore-failure.ts";
 import { assertQuietCheckpointVolumes, withCheckpointSuspension } from "./checkpoint-runtime.ts";
 import { selectCheckpointRestore } from "./checkpoint-selection.ts";
 import { checkpointHolders, checkpointStores, sqlParticipant } from "./checkpoint-stores.ts";
@@ -22,8 +23,6 @@ export type RestoreAppCheckpointOptions = {
   readonly services?: readonly string[];
   readonly noSnapshot?: boolean;
 };
-
-const undoCommand = (recovery: AppCheckpointInfo) => `lando app:checkpoint:restore ${recovery.id}`;
 
 export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(function* (
   checkpoint: AppCheckpointInfo,
@@ -101,8 +100,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
         stores.flatMap((store) => (store.kind === "sqlite" ? [] : [store.store])),
       );
       let recovery: AppCheckpointInfo | undefined;
-      let mutationStarted = false;
-      let mutationFinished = false;
+      let phase: RestorePhase = "preparing";
       const restored = new Set<string>();
       const leftStopped = new Set<ServiceName>();
       const progress = () => ({
@@ -111,28 +109,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
         restored: [...restored],
       });
       const fail = (cause: unknown) =>
-        new AppCheckpointRestoreError({
-          checkpointId: checkpoint.id,
-          ...(recovery === undefined ? {} : { recoveryCheckpointId: recovery.id }),
-          reason: mutationFinished
-            ? "resume-failed"
-            : mutationStarted
-              ? "restore-incomplete"
-              : "restore-preparation",
-          message: mutationFinished
-            ? `Checkpoint ${checkpoint.id} was restored, but not every service resumed and became ready.`
-            : mutationStarted
-              ? `Checkpoint ${checkpoint.id} was not fully restored. Suspended services were left stopped.`
-              : `Checkpoint ${checkpoint.id} could not be prepared for restore.`,
-          remediation: mutationFinished
-            ? "Run `lando start` to resume the affected services."
-            : mutationStarted
-              ? recovery === undefined
-                ? "Recover the affected stores before starting services. No recovery checkpoint was requested."
-                : `Run \`${undoCommand(recovery)}\` before starting the affected services.`
-              : (causeRemediation(cause) ?? "Fix the reported failure and retry the checkpoint restore."),
-          cause,
-        });
+        checkpointRestoreFailure({ checkpointId: checkpoint.id, recovery, phase }, cause);
       const databases: DatabaseCapture[] = [];
       const admittedServers = new Map<ServiceName, ServiceRuntimeInfo>();
       const restore = withCheckpointSuspension(
@@ -160,7 +137,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
               keepStopped.pipe(
                 Effect.andThen(
                   Effect.sync(() => {
-                    mutationStarted = true;
+                    phase = "publishing";
                     for (const name of affected()) leftStopped.add(name);
                   }),
                 ),
@@ -200,7 +177,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
               allowResume.pipe(
                 Effect.tap(() =>
                   Effect.sync(() => {
-                    mutationFinished = true;
+                    phase = "resuming";
                   }),
                 ),
               ),
@@ -238,11 +215,10 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
           Effect.gen(function* () {
             const outcome = yield* Effect.exit(interruptible(run));
             if (Exit.isSuccess(outcome)) return outcome.value;
-            const incomplete = mutationStarted && !mutationFinished;
             return yield* Effect.failCause(
               annotateFailureContext(outcome.cause, {
                 ...progress(),
-                ...(incomplete ? { stoppedServices: [...leftStopped] } : {}),
+                ...(phase === "publishing" ? { stoppedServices: [...leftStopped] } : {}),
               }),
             );
           }),
