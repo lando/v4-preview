@@ -5,7 +5,7 @@ import {
   deleteCheckpoint,
   listCheckpoints,
   publishCheckpoint,
-  recoverCheckpointRemovals,
+  resolveCheckpointRemoval,
   verifyCheckpointMember,
 } from "@lando/data-mover/checkpoints";
 import { AppCheckpointInfo } from "@lando/sdk/schema";
@@ -27,7 +27,7 @@ test("version 1 manifests retain their pins and a version 1 retirement can finis
       expect((yield* verifyCheckpointMember(checkpoint, handle)).checkpointRefs).toEqual([checkpoint.id]);
 
       yield* Effect.promise(() => writeFile(`${path}.removing.json`, legacy));
-      yield* recoverCheckpointRemovals(f.owner);
+      yield* deleteCheckpoint(yield* resolveCheckpointRemoval(f.owner, checkpoint.id));
       expect(yield* listCheckpoints(f.owner)).toEqual([]);
       expect(f.artifacts.has(handle.id)).toBe(false);
       expect(yield* Effect.promise(() => Bun.file(`${path}.removing.json`).exists())).toBe(false);

@@ -6,8 +6,8 @@ import {
   deleteCheckpoint,
   listCheckpoints,
   publishCheckpoint,
-  recoverCheckpointRemovals,
   resolveCheckpoint,
+  resolveCheckpointRemoval,
   verifyCheckpointMember,
 } from "@lando/data-mover/checkpoints";
 import { DataTransferError, StateStoreError } from "@lando/sdk/errors";
@@ -211,7 +211,7 @@ test("a durable retirement retries the last shared member without relisting the 
 
       expect(yield* listCheckpoints(f.owner)).toEqual([]);
       expect(f.artifacts.has(handle.id)).toBe(true);
-      yield* recoverCheckpointRemovals(f.owner);
+      yield* deleteCheckpoint(yield* resolveCheckpointRemoval(f.owner, second.id));
       expect(f.artifacts.has(handle.id)).toBe(false);
     }),
   ));

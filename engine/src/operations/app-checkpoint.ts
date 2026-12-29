@@ -1,17 +1,10 @@
-import {
-  deleteCheckpoint,
-  listCheckpoints,
-  recoverCheckpointRemovals,
-  resolveCheckpoint,
-  resolveCheckpointRemoval,
-} from "@lando/data-mover/checkpoints";
+import { listCheckpoints, resolveCheckpoint, resolveCheckpointRemoval } from "@lando/data-mover/checkpoints";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { AppCheckpointConflictError } from "@lando/sdk/errors";
 import { quoteProjectText } from "@lando/sdk/renderer";
 import {
   type AppCheckpointInfo,
   type AppCheckpointListResult,
-  type AppCheckpointRemovalResult,
   type AppIdentity,
   planAppIdentity,
   planDataId,
@@ -27,6 +20,7 @@ import {
   withCheckpointTarget,
   withCheckpointVolumes,
 } from "./checkpoint-context.ts";
+import { applyCheckpointRemovals, planCheckpointPrune } from "./checkpoint-removal.ts";
 import { type RestoreAppCheckpointOptions, restoreCheckpoint } from "./checkpoint-restore.ts";
 import {
   type CreateAppCheckpointOptions,
@@ -202,8 +196,7 @@ export const removeAppCheckpoint = Effect.fn("AppCheckpoint.remove")(function* <
   const owner = yield* checkpointOwner();
   const checkpoint = yield* withCheckpointOwnerLock(owner, resolveCheckpointRemoval(owner, input.reference));
   yield* confirm?.(`Remove checkpoint ${checkpoint.id} and its unshared snapshots?`) ?? Effect.void;
-  yield* withCheckpointOwnerLock(owner, deleteCheckpoint(checkpoint));
-  return { removed: [checkpoint.id] } satisfies AppCheckpointRemovalResult;
+  return yield* applyCheckpointRemovals(owner, { selected: [checkpoint], pending: [] });
 });
 
 export const pruneAppCheckpoints = Effect.fn("AppCheckpoint.prune")(function* <E = never, R = never>(
@@ -217,18 +210,11 @@ export const pruneAppCheckpoints = Effect.fn("AppCheckpoint.prune")(function* <E
       remediation: "Specify a valid count with --keep-latest.",
     });
   const owner = yield* checkpointOwner();
-  const current = yield* withCheckpointOwnerLock(owner, listCheckpoints(owner));
   const kind = input.recovery === true ? "pre-restore" : "manual";
-  const selected = current.filter(({ recoveryReason }) => recoveryReason === kind).slice(input.keepLatest);
-  const removed = selected.map(({ id }) => id);
-  if (selected.length > 0)
-    yield* confirm?.(`Remove ${kind} checkpoints ${removed.join(", ")} and their unshared snapshots?`) ??
-      Effect.void;
-  yield* withCheckpointOwnerLock(
-    owner,
-    Effect.forEach(selected, deleteCheckpoint, { discard: true }).pipe(
-      Effect.andThen(recoverCheckpointRemovals(owner, kind)),
-    ),
-  );
-  return { removed } satisfies AppCheckpointRemovalResult;
+  const plan = yield* withCheckpointOwnerLock(owner, planCheckpointPrune(owner, kind, input.keepLatest));
+  if (plan.selected.length > 0 && confirm) {
+    const ids = plan.selected.map(({ id }) => id);
+    yield* confirm(`Remove ${kind} checkpoints ${ids.join(", ")} and their unshared snapshots?`);
+  }
+  return yield* applyCheckpointRemovals(owner, plan);
 });

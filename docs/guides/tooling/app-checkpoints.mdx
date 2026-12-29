@@ -166,7 +166,11 @@ lando checkpoint:prune --recovery --keep-latest 1
 lando checkpoint:list
 ```
 
-`--keep-latest` is required. Without `--recovery`, only checkpoints you created count. With `--recovery`, only `pre-restore` checkpoints count. A count of `0` deletes every checkpoint **of that kind**. Prune also finishes interrupted deletions you already confirmed for that kind. Keep the backup you need to undo a restore.
+`--keep-latest` is required. Without `--recovery`, only checkpoints you created count. With `--recovery`, only `pre-restore` checkpoints count. A count of `0` deletes every checkpoint **of that kind**. Keep the backup you need to undo a restore.
+
+Prune also finishes interrupted deletions you already confirmed for that kind. They don't count toward `--keep-latest`, even if they still appear in `checkpoint:list`.
+
+With `--format=json`, `result.removed` includes every deletion the command finished, including retries. If the command fails partway through, `error.context.removed` lists the completed deletions and `error.context.cleanupPending` lists any checkpoint it removed but couldn't finish cleaning up.
 
 Taking or restoring a checkpoint never finishes an interrupted deletion. If a checkpoint you want to restore is already pending removal, choose a different one.
 

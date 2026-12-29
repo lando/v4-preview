@@ -1,13 +1,42 @@
 import { expect, test } from "bun:test";
-import { copyFile, writeFile } from "node:fs/promises";
+import { copyFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { Effect, Exit } from "effect";
 import {
   pruneAppCheckpoints,
   removeAppCheckpoint,
   restoreAppCheckpoint,
 } from "../../src/operations/app-checkpoint.ts";
 import { withApp } from "./checkpoint-fixture.ts";
+
+test("a prune cannot retire an unconfirmed manifest after its journal disappears", () =>
+  withApp(async ({ capture, list, paths, provide, snapshots }) => {
+    const pending = await capture();
+    const selected = await capture();
+    const directory = join(paths.checkpointsDir, pending.owner.ownerKey);
+    const journal = join(directory, `${pending.id}.removing.json`);
+    await copyFile(join(directory, `${pending.id}.json`), journal);
+
+    const outcome = await Effect.runPromiseExit(
+      provide(
+        pruneAppCheckpoints({ keepLatest: 0 }, (question) => {
+          expect(question).toContain(selected.id);
+          expect(question).not.toContain(pending.id);
+          return Effect.promise(() => unlink(journal));
+        }),
+      ),
+    );
+    if (!Exit.isFailure(outcome)) throw new Error("Missing retirement journal was ignored.");
+    expect(failureOutcomeFromCause(outcome.cause)).toMatchObject({
+      error: { reason: "manifest-mismatch", checkpointId: pending.id },
+      failureContext: { removed: [selected.id], cleanupPending: [] },
+    });
+    expect((await list()).checkpoints).toEqual([pending]);
+    expect((await snapshots()).map(({ id }) => id).sort()).toEqual(
+      pending.members.map(({ handle }) => handle.id).sort(),
+    );
+  }));
 
 test.each(["capture", "restore"] as const)(
   "an unrelated %s succeeds while a prior checkpoint retirement cannot remove its members",

@@ -62,6 +62,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/checkpoint-context.ts",
       "engine/src/operations/checkpoint-observation.ts",
       "engine/src/operations/checkpoint-order.ts",
+      "engine/src/operations/checkpoint-removal.ts",
       "engine/src/operations/checkpoint-restore.ts",
       "engine/src/operations/checkpoint-runtime.ts",
       "engine/src/operations/checkpoint-selection.ts",

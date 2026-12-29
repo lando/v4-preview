@@ -6,7 +6,7 @@ import {
   listCheckpoints,
   preflightSnapshotRemovals,
   publishCheckpoint,
-  recoverCheckpointRemovals,
+  resolveCheckpointRemoval,
   verifyCheckpointMember,
 } from "@lando/data-mover/checkpoints";
 import { StateStoreError, VolumeOperationError } from "@lando/sdk/errors";
@@ -247,7 +247,8 @@ test("retirement binds a legacy member before deletion and settles absence only 
 
     runtime.interrupt = false;
     runtime.engine = foreign;
-    expect(await run(recoverCheckpointRemovals(f.owner).pipe(Effect.result))).toMatchObject({
+    const retry = resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.flatMap(deleteCheckpoint));
+    expect(await run(retry.pipe(Effect.result))).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "DataTransferError" },
     });
@@ -255,7 +256,7 @@ test("retirement binds a legacy member before deletion and settles absence only 
     expect(removed).toHaveLength(1);
 
     runtime.engine = recording;
-    await run(recoverCheckpointRemovals(f.owner));
+    await run(retry);
     expect(await Bun.file(journal).exists()).toBe(false);
     expect(await run(readSnapshot(f, handle))).toBeUndefined();
   }));

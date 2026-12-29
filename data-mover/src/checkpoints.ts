@@ -35,27 +35,29 @@ const entries = Effect.fnUntraced(function* (
 ) {
   const suffix = kind === "manifest" ? ".json" : ".removing.json";
   const directory = yield* checkpointOwnerDirectory(access, owner);
-  const files = yield* readSnapshotDirectory(directory);
-  return yield* Effect.forEach(
-    files.filter(
-      ({ name }) => name.endsWith(suffix) && (kind === "retirement" || !name.endsWith(".removing.json")),
-    ),
-    ({ name }) =>
-      checkpointEntry(access, { owner, id: name.slice(0, -suffix.length) }, kind).pipe(
-        Effect.flatMap(({ read }) => read),
-      ),
-  );
+  const records: AppCheckpointInfo[] = [];
+  for (const { name } of yield* readSnapshotDirectory(directory)) {
+    if (!name.endsWith(suffix) || (kind === "manifest" && name.endsWith(".removing.json"))) continue;
+    const entry = yield* checkpointEntry(access, { owner, id: name.slice(0, -suffix.length) }, kind);
+    const record = yield* entry.read;
+    if (record !== null) records.push(record);
+  }
+  return records;
 });
 
 export const listCheckpoints = Effect.fn("DataMover.listCheckpoints")(function* (owner: AppIdentity) {
   const access = yield* persistence;
-  return (yield* entries(access, owner, "manifest"))
-    .filter((entry) => entry !== null)
-    .toSorted(
-      (left, right) =>
-        DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt) ||
-        left.id.localeCompare(right.id),
-    );
+  return (yield* entries(access, owner, "manifest")).toSorted(
+    (left, right) =>
+      DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt) ||
+      left.id.localeCompare(right.id),
+  );
+});
+
+export const listCheckpointRetirements = Effect.fn("DataMover.listCheckpointRetirements")(function* (
+  owner: AppIdentity,
+) {
+  return yield* entries(yield* persistence, owner, "retirement");
 });
 
 export const resolveCheckpoint = Effect.fn("DataMover.resolveCheckpoint")(function* (
@@ -198,6 +200,11 @@ export const publishCheckpoint = Effect.fn("DataMover.publishCheckpoint")(functi
 /** The caller holds the owner app mutation lock while removing the exact confirmed manifest. */
 export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function* (
   checkpoint: AppCheckpointInfo,
+  removal?: {
+    readonly resume: boolean;
+    readonly onRetired: (id: string) => void;
+    readonly onComplete: (id: string) => void;
+  },
 ) {
   const access = yield* persistence;
   const mover = yield* DataMover;
@@ -206,14 +213,18 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
   const current = yield* entry.read;
   const pending = yield* retirement.read;
   if (
-    (current === null && pending === null) ||
+    (pending === null && (current === null || removal?.resume)) ||
     (current !== null && !sameCheckpoint(current, checkpoint)) ||
     (pending !== null && !sameCheckpoint(pending, checkpoint))
   )
     return yield* changedCheckpoint(checkpoint);
   yield* preflightSnapshotRemovals({ checkpoint, retired: current === null });
   yield* advanceCheckpointEntry(retirement.bucket, "remember", checkpoint);
-  yield* advanceCheckpointEntry(entry.bucket, "remove", checkpoint);
+  // Record each local commit before cancellation can hide it. Provider cleanup stays interruptible.
+  yield* advanceCheckpointEntry(entry.bucket, "remove", checkpoint).pipe(
+    Effect.tap(() => Effect.sync(() => removal?.onRetired(checkpoint.id))),
+    Effect.uninterruptible,
+  );
   for (const { handle } of checkpoint.members) {
     yield* mover.removeSnapshot(handle).pipe(
       Effect.catchTag("SnapshotNotFoundError", () => Effect.void),
@@ -222,18 +233,10 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
       ),
     );
   }
-  yield* advanceCheckpointEntry(retirement.bucket, "complete", checkpoint);
-});
-
-/** Retry only previously confirmed retirements, while holding the owner app mutation lock. */
-export const recoverCheckpointRemovals = Effect.fn("DataMover.recoverCheckpointRemovals")(function* (
-  owner: AppIdentity,
-  kind?: AppCheckpointInfo["recoveryReason"],
-) {
-  const access = yield* persistence;
-  for (const record of yield* entries(access, owner, "retirement"))
-    if (record !== null && (kind === undefined || record.recoveryReason === kind))
-      yield* deleteCheckpoint(record);
+  yield* advanceCheckpointEntry(retirement.bucket, "complete", checkpoint).pipe(
+    Effect.tap(() => Effect.sync(() => removal?.onComplete(checkpoint.id))),
+    Effect.uninterruptible,
+  );
 });
 
 export const hasCheckpointsToPurge = Effect.fn("DataMover.hasCheckpointsToPurge")(function* (
@@ -251,14 +254,12 @@ export const purgeCheckpointManifests = Effect.fn("DataMover.purgeCheckpointMani
   const manifests = yield* entries(access, owner, "manifest");
   const retirements = yield* entries(access, owner, "retirement");
   for (const record of manifests) {
-    if (record === null) continue;
     const { bucket } = yield* checkpointEntry(access, record);
     yield* advanceCheckpointEntry(bucket, "remove", record);
   }
   for (const record of retirements) {
-    if (record === null) continue;
     const { bucket } = yield* checkpointEntry(access, record, "retirement");
     yield* advanceCheckpointEntry(bucket, "complete", record);
   }
-  return manifests.some((record) => record !== null) || retirements.some((record) => record !== null);
+  return manifests.length > 0 || retirements.length > 0;
 });
