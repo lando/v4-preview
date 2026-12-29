@@ -686,6 +686,8 @@ jobs:
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
+          # An advisory published upstream must not block unrelated changes. The nightly run keeps Composer's check on.
+          LANDO_CONFIG__SERVICE_DEFAULTS__ENVIRONMENT: '{"COMPOSER_POLICY_ADVISORIES_BLOCK":"0"}'
           # A pull request checks out its merge commit, whose first parent is the current base branch.
           CI_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
@@ -851,6 +853,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-darwin-arm64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -906,6 +909,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-darwin-x64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -961,6 +965,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-linux-arm64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -1016,6 +1021,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-linux-x64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -1071,6 +1077,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-windows-x64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando-windows-x64.exe
           compile-all-os: 'true'
       - name: Check notices and smoke test binary
@@ -1123,6 +1130,7 @@ jobs:
           codegen: 'true'
           container-helper: 'true'
           compile-target: bun-windows-arm64
+          compile-version: 4.0.0-dev.${{ github.run_number }}
           compile-outfile: dist/lando-windows-arm64.exe
           compile-all-os: 'true'
       - name: Check notices and smoke test binary

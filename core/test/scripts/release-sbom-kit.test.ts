@@ -44,8 +44,7 @@ describe("release SBOM", () => {
 
         await Bun.write(join(dist, "lando-library.tgz"), "library");
         await Bun.write(join(dist, "install.sh"), "installer");
-        await Bun.write(join(dist, "key.asc"), "trust");
-        await Bun.$`${process.execPath} ${script} --version ${version} --manifest manifest.json --artifact binary:${name} --artifact library:lando-library.tgz --artifact installer:install.sh --artifact trust-root:key.asc`
+        await Bun.$`${process.execPath} ${script} --version ${version} --manifest manifest.json --artifact binary:${name} --artifact library:lando-library.tgz --artifact installer:install.sh`
           .cwd(dist)
           .quiet();
 
@@ -86,6 +85,12 @@ describe("release SBOM", () => {
           ({ name }) => !name.startsWith("@lando/") && name !== "bun" && name !== "go-stdlib",
         );
         expect(npm.map(key).sort()).toEqual([...expected].sort());
+        expect(
+          npm
+            .filter(({ name }) => name.startsWith("@sigstore/"))
+            .map(({ name }) => name)
+            .sort(),
+        ).toEqual(["@sigstore/bundle", "@sigstore/core", "@sigstore/protobuf-specs", "@sigstore/verify"]);
 
         for (const name of [
           "@lando/core",
@@ -112,7 +117,7 @@ describe("release SBOM", () => {
         }
         expect(components.map(key)).toContain(`bun@${Bun.version}`);
         expect(components.some(({ name }) => name === "go-stdlib")).toBe(true);
-        for (const file of ["lando-library.tgz", "install.sh", "key.asc"]) {
+        for (const file of ["lando-library.tgz", "install.sh"]) {
           const other = await Bun.file(join(dist, artifacts[file].sbom.path)).json();
           expect(other.components.map(key)).toEqual(
             file === "lando-library.tgz" ? [`@lando/core@${version}`, `@lando/sdk@${version}`] : [],

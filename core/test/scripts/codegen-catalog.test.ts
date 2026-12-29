@@ -71,6 +71,7 @@ if (!isCodegenCatalogModule(importedCatalogModule)) {
 const { CODEGEN_CATALOG, groupCodegenWaves, resolveCodegenCommand } = importedCatalogModule;
 const catalog = CODEGEN_CATALOG;
 const expectedCatalogRows = [
+  ["sigstore-trusted-root", "derived", "build-sigstore-trusted-root.ts", "repo"],
   ["author-dependency-worker", "derived", "build-author-dependency-worker.ts", "repo"],
   ["build-guide-scenarios", "derived", "build-guide-scenarios.ts", "repo"],
   ["build-recipe-readmes", "derived", "build-recipe-readmes.ts", "repo"],

@@ -144,7 +144,6 @@ describe("CI selection", () => {
     "engine/src/planner/file-sync.ts",
     "engine/src/plugins/file-sync-policy.ts",
     "engine/src/lifecycle/service-certificates.ts",
-    "engine/src/update/windows.ts",
     "scripts/assemble-runtime-bundle.ts",
     "scripts/build-runtime-bundle.ts",
     "scripts/runtime-bundle-sources.ts",
@@ -771,6 +770,8 @@ describe("platform build path selection", () => {
   });
 
   test.each([
+    "engine/src/install/swap-file.ts",
+    "engine/src/install/windows-file.ts",
     "engine/src/runtime/libc.ts",
     "engine/src/scratch-app/backup-exclusion.ts",
     "state-store/src/native-lock.ts",
@@ -783,6 +784,8 @@ describe("platform build path selection", () => {
     "core/test/build/host-execution-compiled.integration.test.ts",
     "core/test/build/opentui-compiled-acceptance.integration.test.ts",
     "core/test/build/renderer-output-compiled.integration.test.ts",
+    "core/test/scripts/install-windows.test.ts",
+    "core/test/scripts/install-windows-compiled.integration.test.ts",
     "core/test/build/fixtures/opentui-loader-probe-preload.ts",
     "core/test/build/fixtures/plugin-authoring-project.ts",
     "core/src/plugins/authoring-kit/install.ts",
@@ -812,6 +815,9 @@ describe("platform build path selection", () => {
     "scripts/compiled-binary-source-receipt.ts",
     "scripts/smoke-windows-binary.ts",
     "scripts/check-compiled-binary-notices.ts",
+    "scripts/install.ps1",
+    "scripts/install.sh",
+    "scripts/render-installers.ts",
   ])("selects every platform build for %s", (path) => {
     // Given / When: classify a platform job's script or compiled-test input.
     const selection = pullRequest([path]);

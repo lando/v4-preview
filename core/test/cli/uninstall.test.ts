@@ -25,7 +25,7 @@ const uninstall = (options: Parameters<typeof uninstallEffect>[0]) =>
 const seedInstall = (userDataRoot: string, binary: string, profiles: readonly string[] = []) => {
   mkdirSync(dirname(binary), { recursive: true });
   writeFileSync(binary, "lando4 executable", { mode: 0o755 });
-  const legacy = join(dirname(binary), "lando");
+  const legacy = join(dirname(binary), "legacy-lando");
   writeFileSync(legacy, "hostile lando3 executable", { mode: 0o755 });
   const state = join(dirname(binary), ".lando");
   mkdirSync(state, { mode: 0o700 });
@@ -40,11 +40,13 @@ const seedInstall = (userDataRoot: string, binary: string, profiles: readonly st
       data: {
         executable: {
           path: binary,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          size: bytes.length,
-          channel: "stable",
-          platform: "linux-x64",
-          releaseVersion: "4.2.0",
+          builds: [
+            {
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+              size: bytes.length,
+              version: "4.2.0",
+            },
+          ],
         },
         shellProfiles: profiles.map((path) => ({ path, blockSha256: "a".repeat(64) })),
       },
@@ -241,7 +243,7 @@ describe("meta:uninstall", () => {
   test("dry-run renders every uninstall step and previews the default keep-data mode", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
-      const fixture = seedInstall(userDataRoot, join(root, "lando4"));
+      const fixture = seedInstall(userDataRoot, join(root, "lando"));
       rmSync(userDataRoot, { recursive: true, force: true });
       const providerRuntime = join(userDataRoot, "providers", "provider-lando");
       const result = await Effect.runPromise(
@@ -596,7 +598,7 @@ describe("meta:uninstall", () => {
 
   test("skips foreign binaries under the managed bin directory without an install record", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
-    const binary = join(userDataRoot, "bin", "lando4");
+    const binary = join(userDataRoot, "bin", "lando");
     const fixture = seedInstall(userDataRoot, binary);
     rmSync(fixture.record);
     try {
@@ -646,7 +648,7 @@ describe("meta:uninstall", () => {
       const mutagen = join(userDataRoot, "bin", process.platform === "win32" ? "mutagen.exe" : "mutagen");
       const agents = join(userDataRoot, "bin", "mutagen-agents");
       const globalState = join(userDataRoot, "global");
-      const binary = join(userDataRoot, "bin", "lando4");
+      const binary = join(userDataRoot, "bin", "lando");
       for (const path of [runtime, agents, globalState, userCacheRoot]) mkdirSync(path, { recursive: true });
       writeFileSync(mutagen, "mutagen", "utf-8");
       const fixture = seedInstall(userDataRoot, binary);
@@ -682,7 +684,7 @@ describe("meta:uninstall", () => {
   test("confirmed --purge removes owned data and cache roots", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
-      const binary = join(root, "external", "lando4");
+      const binary = join(root, "external", "lando");
       mkdirSync(join(userDataRoot, "global"), { recursive: true });
       mkdirSync(userCacheRoot, { recursive: true });
       const fixture = seedInstall(userDataRoot, binary);
@@ -710,7 +712,7 @@ describe("meta:uninstall", () => {
   test("record-owned binary outside managed bin is removed during confirmed purge", async () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
-      const binary = join(root, "usr-local-bin", "lando4");
+      const binary = join(root, "usr-local-bin", "lando");
       mkdirSync(userDataRoot, { recursive: true });
       const fixture = seedInstall(userDataRoot, binary);
 
@@ -743,7 +745,7 @@ describe("meta:uninstall", () => {
     const { root, userDataRoot, userCacheRoot } = makeRoots();
     try {
       const runtime = join(userDataRoot, "providers", "provider-lando");
-      const binary = join(root, "bin", "lando4");
+      const binary = join(root, "bin", "lando");
       const mutagen = join(userDataRoot, "bin", process.platform === "win32" ? "mutagen.exe" : "mutagen");
       mkdirSync(runtime, { recursive: true });
       mkdirSync(join(userDataRoot, "bin"), { recursive: true });
@@ -1404,7 +1406,7 @@ describe("meta:uninstall", () => {
       const foreignProfile = join(root, "foreign.profile");
       const original = readFileSync(customProfilePath, "utf8");
       for (const path of [...recordedProfiles, foreignProfile]) writeFileSync(path, original);
-      const fixture = seedInstall(userDataRoot, join(root, "external", "lando4"), recordedProfiles);
+      const fixture = seedInstall(userDataRoot, join(root, "external", "lando"), recordedProfiles);
       const expectedProfile =
         "export USER_LINE=keep-me\n# >>> LANDO shellenv >>>\nexport LANDO3_LINE=leave-me\n# <<< LANDO shellenv <<<\nexport AFTER=still-here\n";
       const dry = await Effect.runPromise(

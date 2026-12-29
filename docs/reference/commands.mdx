@@ -1526,6 +1526,18 @@ Flags:
 | --- | --- |
 | `--service, -s` | Stop a specific global service (repeatable). |
 
+## `lando meta:install`
+
+Install the running Lando binary.
+
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--allow-downgrade` | Allow replacing a newer installed version. |
+| `--dir` | Install into this directory instead of the default. |
+
 ## `lando meta:mcp`
 
 Serve the Model Context Protocol over stdio, or --list the effective tool catalog.
@@ -1874,8 +1886,9 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--channel` | Release channel to resolve. (one of `stable`, `next`, `dev`) |
-| `--dry-run` | Verify update metadata without replacing the binary. |
+| `--dry-run` | Preview the update or rollback without replacing the binary. |
 | `--only` | Update only core or installed npm and Git plugins. (one of `core`, `plugins`) |
+| `--rollback` | Restore the previous installed Lando binary. |
 | `--trust-git` | Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit. |
 
 ## `lando meta:version`

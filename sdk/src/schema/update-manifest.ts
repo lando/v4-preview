@@ -12,6 +12,7 @@ export const UpdateManifestPlatform = Schema.Literals([
   "linux-x64",
   "linux-arm64",
   "windows-x64",
+  "windows-arm64",
 ]);
 export type UpdateManifestPlatform = typeof UpdateManifestPlatform.Type;
 
@@ -43,14 +44,9 @@ export const UpdateManifestBinaries = Schema.Struct({
   "linux-x64": UpdateManifestBinary,
   "linux-arm64": UpdateManifestBinary,
   "windows-x64": UpdateManifestBinary,
+  "windows-arm64": UpdateManifestBinary,
 });
 export type UpdateManifestBinaries = typeof UpdateManifestBinaries.Type;
-
-export const UpdateManifestChecksums = Schema.Struct({
-  url: UpdateManifestHttpsUrl,
-  signature: UpdateManifestHttpsUrl,
-});
-export type UpdateManifestChecksums = typeof UpdateManifestChecksums.Type;
 
 export const UpdateManifestSchema = Schema.Struct({
   channel: UpdateChannel,
@@ -58,7 +54,6 @@ export const UpdateManifestSchema = Schema.Struct({
   released: Schema.DateTimeUtcFromString,
   minimum: UpdateManifestSemver,
   binaries: UpdateManifestBinaries,
-  checksums: UpdateManifestChecksums,
   notes: UpdateManifestHttpsUrl,
 });
 export type UpdateManifestSchema = typeof UpdateManifestSchema.Type;

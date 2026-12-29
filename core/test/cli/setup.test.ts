@@ -2048,7 +2048,7 @@ describe("meta:setup command", () => {
       JSON.stringify({
         version: 1,
         data: {
-          executable: { path: binary, sha256, size: 16, channel: "stable", platform: "linux-x64" },
+          executable: { path: binary, builds: [{ sha256, size: 16, version: "4.2.0" }] },
           shellProfiles: [],
         },
       }),
@@ -2260,19 +2260,16 @@ describe("meta:setup command", () => {
 
   test
     .skipIf(process.platform === "win32" || process.getuid?.() === 0)
-    .each(["unwritable profile", "invalid install record"])(
+    .each(["unwritable profile", "unrepresentable PATH entry"])(
     "fails setup when shell profile integration hits an %s",
     async (reason) => {
-      const userDataRoot = await mkdtemp(join(tmpdir(), "lando-setup-readiness-profile-fail-"));
+      const root = await mkdtemp(join(tmpdir(), "lando-setup-readiness-profile-fail-"));
+      const userDataRoot = join(root, reason === "unwritable profile" ? "data" : "data:other");
       const locked = join(userDataRoot, "locked-profile");
       try {
-        // Given either a profile the user cannot write or a corrupt install record.
-        await writeFile(locked, "keep\n", { mode: 0o444 });
-        const detail = reason === "unwritable profile" ? locked : "Install record is not valid JSON.";
-        if (reason === "invalid install record") {
-          await mkdir(join(userDataRoot, "install"));
-          await writeFile(join(userDataRoot, "install", "record.json"), "{");
-        }
+        await mkdir(userDataRoot);
+        await writeFile(locked, "keep\n", { mode: reason === "unwritable profile" ? 0o444 : 0o644 });
+        const detail = reason === "unwritable profile" ? locked : join(userDataRoot, "bin");
         const provider = { ...TestRuntimeProvider, id: "lando", setup: () => Effect.void };
         const registry = makeTestRuntimeProviderRegistry({
           list: Effect.succeed([ProviderId.make("lando")]),
@@ -2326,7 +2323,7 @@ describe("meta:setup command", () => {
         expect(sidecar).toHaveLength(1);
         expect(sidecar[0]?.evidence).not.toContain(detail);
       } finally {
-        await rm(userDataRoot, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
       }
     },
   );

@@ -2,7 +2,6 @@
 import { describe, expect, test } from "bun:test";
 
 const EXPECTED_RUNTIME_EXPORTS = [
-  "UpdateChecksumSignatureVerificationError",
   "UpdateChecksumVerificationError",
   "UpdateDowngradeError",
   "UpdateLaunchProbeError",
@@ -12,15 +11,11 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "UpdatePermissionError",
   "UpdateResultSchema",
   "UpdateSignatureVerificationError",
-  "buildWindowsReplacementScript",
   "checkCoreReplacement",
   "defaultFetchManifestBytes",
-  "guardCoreReplacement",
-  "makeUpdateHandoff",
   "planUpdates",
   "resolveUpdateManifestUrl",
-  "runWindowsReplacementProcess",
-  "scheduleWindowsReplacement",
+  "rollbackUpdate",
   "update",
   "updateChannelForVersion",
 ] as const;
@@ -35,27 +30,15 @@ const EXPECTED_TYPE_EXPORTS = [
   "PluginUpdateRunInput",
   "PluginUpdateRunResult",
   "PluginUpdateRunner",
-  "StoredUpdateResult",
-  "UpdateChecksumSignatureInput",
-  "UpdateChecksumSignatureVerifier",
   "UpdateError",
-  "UpdateExecve",
-  "UpdateExecveInput",
-  "UpdateHandoff",
   "UpdateManifestFetcher",
   "UpdateManifestSignatureInput",
   "UpdateManifestSignatureVerifier",
   "UpdateOptions",
   "UpdatePlan",
   "UpdatePlanRow",
-  "UpdateRename",
   "UpdateResult",
   "UpdateSelection",
-  "UpdateSelfUpdateOptions",
-  "UpdateWindowsReplacement",
-  "UpdateWindowsReplacementInput",
-  "UpdateWindowsReplacementSpawnInput",
-  "UpdateWindowsReplacementSpawner",
 ] as const;
 
 describe("@lando/engine/operations/update barrel export surface", () => {

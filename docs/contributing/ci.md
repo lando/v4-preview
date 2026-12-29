@@ -137,11 +137,11 @@ PRs that change what starting an app on Windows needs also run `runtime-bundle-w
 
 Pushes to `main`, manual `ci` dispatches, and pull requests changing the root `.bun-version` or a platform build path run broad hosted coverage, including all six binary artifacts required by the release workflow. Platform build paths include the tests assigned to `build-*` jobs in `scripts/test-selections.ts`, their local support modules and fixtures, the platform build and smoke scripts, the native libc binding module `engine/src/runtime/libc.ts`, the Time Machine exclusion that uses it, `engine/src/scratch-app/backup-exclusion.ts`, and `managed-file/src/staged-create.ts`, which moves a new project into place, with its tests. Other unit tests under `core/test/build/` use the normal `runtime` profile. Each POSIX build lane round-trips those bindings natively and checks that the binary hands a shared pipe back in blocking mode; Windows has no such flag, so those checks skip there. The toolchain rule applies even when the PR also changes other paths. Nightly and the scheduled evidence workflows own deep live suites and platform journeys. Use manual `ci` dispatch when another PR needs the broad hosted checks before merge.
 
-First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
+First attempts for main pushes share a CI concurrency group. GitHub lets the running check finish and keeps only the newest pending push. Superseded pending commits do not get their own checks or dev prerelease. When CI succeeds on the latest commit of the burst, `.github/workflows/release.yml` publishes the dev prerelease for that commit. The prerelease takes its number from that CI run, so `v4.0.0-dev.N` matches what `lando --version` prints and a later build always has a higher number. A main rerun keeps its own group so it cannot displace a pending push. PRs cancel older runs for the same PR; merge-group and manual runs have separate groups for each run.
 
 For pushes to `main`, the `report-failure` job in `ci.yml` waits for every job the `ci` check validates, plus `ci` and `deploy-docs`. It reports any result other than `success` or `skipped`, including a runner lost before its first step, even though CI reruns that attempt automatically. It comments on the oldest open issue titled exactly `main CI failure` and opens one assigned to `AaronFeledy` only when none is open. When every job passes, it closes the open issue with a link to the green run, so the next failure starts a new one. It leaves the issue open if a newer push to `main` has already failed, and a failed close only logs a warning, so the green run still gets its dev prerelease. A run cancelled as a whole, including a pending push replaced by a newer one, files nothing. Pull request, merge-queue, and manual runs never report.
 
-Only the reporter receives `issues: write` (with `actions: read` to quote job logs). If you change how failures are reported, check the separate `report-failure` jobs in `ci.yml`, `nightly.yml`, and `_maintenance.yml`.
+Only the reporter receives `issues: write` (with `actions: read` to quote job logs). Scheduled workflows share a separate reporter, `.github/workflows/_report-failure.yml`. If you change how failures are reported, check both.
 
 General Linux tests run on Ubuntu 26.04. Portable Linux x64 binaries still build on Ubuntu 24.04 for their older glibc baseline. The focused install/use/uninstall lifecycle also keeps Ubuntu 24.04 coverage without duplicating the broad test suite.
 
@@ -433,14 +433,17 @@ On failure, the test looks for a simpler input that still fails. Share the commi
 
 ## Dependency maintenance
 
-Renovate keeps Bun packages and GitHub Actions current through the Mend Renovate GitHub App. Its configuration is `.github/renovate.json`, and its Dependency Dashboard issue lists every open, approval-gated, and errored update. Renovate pushes branches as an app, so pull-request CI runs on its PRs like any other.
+Renovate keeps Bun packages, GitHub Actions, the npm packages pinned in guides, the Next.js scaffolder, and the Toolbox image current through the Mend Renovate GitHub App. Its configuration is `.github/renovate.json`, and its Dependency Dashboard issue lists every open, approval-gated, and errored update. Renovate pushes branches as an app, so pull-request CI runs on its PRs like any other.
 
 Renovate proposes updates early on Mondays, Central time, and waits until a release is three days old:
 
-- Minor and patch updates arrive as one `Bun packages` PR and one `GitHub Actions` PR. Each major update gets its own PR.
+- Minor and patch updates arrive as separate groups: `Bun packages`, `GitHub Actions`, and `Guide npm packages`. Major updates get separate PRs.
+- `create-astro`, `sv`, and Prisma major updates wait for approval on the Dependency Dashboard. No scenario runs the first two, so add one to the page before you approve a bump. The Prisma packages move together, and the page's checks name the major version.
 - Security fixes for direct Bun dependencies and `overrides` arrive outside the weekly schedule, from the OSV advisory database.
 - Bun and Effect upgrades wait until you approve them on the Dependency Dashboard. A Bun PR moves `.bun-version`, `constraints.bun` in the Renovate configuration, every `engines.bun`, and `@types/bun` together. Finish it by updating the [runtime-bundle builder pins](#update-the-builder-pins), `BUN_LICENSE_PIN` in `scripts/compiled-binary-notices.ts`, and the Bun version the contributor docs name. For Effect, follow the [Effect upgrade checks](#effect-upgrade-checks).
 - `@opentui/core` stays on 0.8.0 until upstream ships a native build without FFmpeg.
+
+Renovate updates the Toolbox recipe's Debian 12 slim tag and image index digest together in a dedicated PR. PR CI starts a newly scaffolded Toolbox app and runs Bash in it; moving to another Debian family requires a compatibility review.
 
 Every third-party action in `.github/workflows/*.yml` and `.github/actions/*/action.yml` is pinned to a full commit SHA labeled with its release: `owner/repo@<commit> # vX.Y.Z`. `core/test/build/workflow-job-env-contexts.test.ts` fails when a workflow or local composite action uses an unpinned third-party action or a broken local reference. Renovate moves pins directly in the workflows and local composite actions, and also proposes a fix when a pin's commit stops matching its release tag. Renovate never edits runner labels, job containers, or action inputs. To add an action or move a pin yourself, edit the YAML directly.
 
@@ -459,6 +462,8 @@ The `stock-artifact-age-canary` workflow runs weekly. Dispatch it from the defau
 Only the serialized default-branch workflow job receives `issues: write` and passes `--reconcile-issue`. It maintains one bot-owned `Stock artifact freshness report` issue, updating it only when the findings fingerprint (actionable findings and incomplete lookups) changes, ignoring day-count drift, reopening it when findings recur, preserving it without overwriting or closing on major upstream, total-registry, or guide-registry lookup outages, and closing it only when every image, upstream check, and guide-image check is clean with no lookup failures. Running `bun run scripts/stock-artifact-age-canary.ts` locally without `--reconcile-issue` is read-only. The report is advisory: age is not a security verdict, and a registry or upstream-feed failure is not evidence that an image is current. The canary does not change pins, pull images into an app, or run on pull requests.
 
 The report covers bundled service defaults and catalog versions, including the stock PHP Apache, FPM, and CLI base images. It does not inspect custom or derived app images. For a digest pin, such as Tomcat, it checks the image at that digest rather than the mutable tag, and it verifies registry config blobs against their SHA-256 digest before reading their creation timestamp.
+
+Toolbox is a recipe image, not a stock service image. WP-CLI is a tool Lando installs on top of a stock PHP image. Neither appears in this report. The [WP-CLI workflow](#update-the-wp-cli-pin) checks its release checksum, tag commit, and PHP compatibility before raising a PR.
 
 For a stock image bump, confirm the new reference exists for each supported container architecture, then start an isolated app and exercise the service over its normal protocol. For a stateful service, write data on the old image, rebuild with the new one, and verify that the same data is readable. Record the versions, provider, and result in the PR. A passing plan test proves the selected reference, not that the image starts or can open existing data.
 
@@ -613,9 +618,31 @@ To add an extension, add its recipe to `php-extension-catalog.ts`, run the updat
 
 The nightly `php-extensions` job builds the whole catalog on the oldest, default, and newest PHP versions on both architectures. On every PHP version it also checks that the image loads exactly the extensions the catalog says it does.
 
+## Update the WP-CLI pin
+
+A stock PHP service with `framework: wordpress` installs one pinned WP-CLI release as `wp`. To look for a newer release, run the network updater from the repository root:
+
+```bash
+bun run update:wp-cli
+```
+
+The updater verifies the committed PHAR against its SHA-256 checksum before looking for updates. It then picks the newest stable release from the WP-CLI GitHub releases and checks that the downloaded PHAR matches the release asset's SHA-256 digest. It resolves the release tag to a commit and reads `composer.json` at that commit to confirm the release allows every supported PHP version. It does not downgrade or fall back when the newest candidate lacks a verified PHAR. If the release search reaches its page limit without seeing a release at least as new as the current pin, it fails. It writes `plugins/service-lando/src/services/php-wp-cli.ts` only if the pin changes.
+
+Set `GITHUB_TOKEN` or `GH_TOKEN` to authenticate the GitHub API requests (for example `GH_TOKEN="$(gh auth token)" bun run update:wp-cli`). The updater never sends the token with the PHAR download. If GitHub rate-limits an unauthenticated run, the error names both variables.
+
+With Docker running, check the pin locally:
+
+```bash
+bun run scripts/check-wp-cli-build.ts
+```
+
+The check adds the PHP `zip` extension to the stock PHP CLI image for every supported PHP version, runs Lando's WP-CLI install step on it, and confirms `wp --version` reports the pinned release. It then downloads a fresh WordPress, prints its version, verifies the core checksums, and creates a `wp-config.php`. None of that needs a database.
+
+The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
+
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
@@ -629,7 +656,7 @@ If `publish` fails after it pushed, for example while it creates the PR, rerun t
 
 Because merging `main` alone never pushes, a rolling branch falls behind `main` until its proposal changes. That is safe: the merge queue tests every PR against current `main`. A conflict between `main` and the branch shows up the next time `bump` merges them, and the run files an automation failure issue.
 
-The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, and PHP extension PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
+The PR's CI picks its profile from the owned paths. Tomcat, Node, Xdebug, PHP extension, and WP-CLI PRs get the `providers` profile, which runs the service-lando live integration tests on Linux x64. Compose and test-timings PRs get the `runtime` profile. Other platforms run these paths in nightly after the PR merges.
 
 If you close a rolling PR without merging it, the next run opens a new one while the branch still differs from `main`. Delete the branch as well to start the proposal over from `main`.
 
@@ -746,7 +773,7 @@ Broad `main` and manual CI runs build and smoke all six binaries. A PR that sele
 - `build-linux-arm64` on `ubuntu-24.04-arm` → `lando-linux-arm64`
 - `build-linux-x64` on `ubuntu-24.04` → `lando-linux-x64`
 - `build-windows-x64` on `windows-2022` → `lando-windows-x64`
-- `build-windows-arm64` on `windows-11-arm` → `lando-windows-arm64` (`lando update` on win-arm64 still maps to the published `windows-x64` update-manifest key; the 5-key schema is unchanged)
+- `build-windows-arm64` on `windows-11-arm` → `lando-windows-arm64`
 
 ```bash
 bun run build
@@ -1193,6 +1220,8 @@ bun run test:selection nightly-provider-e2e
 
 A failed cell uploads `guide-e2e-diagnostics-<platform>-shard<n>` or `provider-lando-e2e-diagnostics-<platform>` with the `lando doctor` report, the Podman service log, Lando's logs, and recent journal output. Diagnostics are collected before teardown, so `lando doctor` reports on the running provider. Guide cells also include the internal transcripts, where a failed scenario [records its service logs](./guide-authoring.md#where-a-scenario-ends-up).
 
+Every scheduled workflow reports its failures through `.github/workflows/_report-failure.yml`, in an issue titled `<workflow> automation failure`. `core/test/build/workflow-job-env-contexts.test.ts` fails when a scheduled workflow has a job the reporter doesn't cover.
+
 On scheduled runs on `main`, the `report-failure` job in `nightly.yml` waits for every other job and reports any result other than `success` or `skipped`, even when other dependencies were skipped. It lists a timeout as `(timed out or cancelled)` and a lost runner as `(abandoned)`. It files nothing if no job failed, the whole run was cancelled, the run was dispatched manually, or it ran on another branch.
 
 The reporter searches open issues for the exact title `nightly automation failure`, comments on the oldest match, and creates an issue assigned to `AaronFeledy` only when none is open. A scheduled run where every job passes closes the open issue, unless a newer scheduled run has already failed. The issue or comment names the failed jobs, links the workflow run, and quotes the failing step's last log lines for up to five failed jobs. Only the reporter receives `issues: write` (with `actions: read` to read those logs); the workflow keeps `contents: read`.
@@ -1359,11 +1388,25 @@ Isolate `LANDO_USER_CONF_ROOT`, `LANDO_USER_DATA_ROOT`, and `LANDO_USER_CACHE_RO
 
 ## Install, use, and uninstall on compatibility hosts
 
-The scheduled/manual `install-lifecycle` workflow runs one lifecycle on Ubuntu 24.04 (`linux-x64`). It accepts only `main`. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
+The `install-lifecycle` workflow runs on Ubuntu 24.04 (`linux-x64`). Scheduled runs use `main`. To test a change before merging, dispatch the workflow from a branch of this repository. It does not run on pull requests. macOS and Windows self-hosted runner coverage is deferred until those runners exist.
 
-The scenario installs the current compiled payload outside the checkout through the real installer, checks checksum and installer ownership, runs setup, starts nginx, checks its HTTP response through `lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies removal of the executable, install record, runtime directory, and Windows machine registration. Each run uploads its JSON evidence, including failures.
+The scenario renders the release installer against a local mirror and installs
+the current compiled binary outside the checkout. It checks the embedded
+checksum and install ownership. Before setup, it builds a newer binary,
+terminates replacement after the install record is written, checks that the
+old executable still runs, retries, rolls back with `lando update --rollback`,
+then reapplies the update.
 
-Distribution signatures use an explicitly labeled test-only verifier fixture. This checks installer publication and ownership with real SHA256, not release-signature validity. Signature trust remains covered independently by installer tests.
+The scenario runs setup, starts nginx, checks its HTTP response through
+`lando exec`, destroys the app, and runs `uninstall --yes --purge`. It verifies
+removal of the executable, install record, runtime directory, and, on Windows,
+machine registration. Each run uploads its JSON evidence, including failures.
+
+Only scheduled runs open, update, or close the `install-lifecycle automation failure` issue. Manual runs upload the same evidence.
+
+The update step supplies local compiled bytes at the executable replacement
+boundary. It does not fetch a remote manifest or prove release-signature trust;
+the signature verification tests cover that separately.
 
 Do not run this purge scenario on a workstation or shared runtime. Isolated Lando roots keep their managed runtime, private runtime directory, and pause process apart, but the socket-proxy helper under `/etc` and cgroups delegation are host-global, and the scenario checks that no other Lando owns them. The script requires `LANDO_LIFECYCLE_FRESH_RUNNER=1` and rejects existing host integration and Lando resources before installation. Inspect the command and prerequisites with `bun run scripts/install-lifecycle-journey.ts --help`.
 

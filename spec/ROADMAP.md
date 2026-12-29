@@ -41,7 +41,7 @@ RC is the first stage that requires production signing, notarization, SBOM, SLSA
 
 Exit when every §17.9 binary-shipping item is green on the release platforms and two RC iterations have zero blocker bugs.
 
-Status (2026-11-05): signing, notarization, SBOM, provenance, and cosign stages exist in the manual signed-release orchestrator and are credential-gated; CI wires none of them. Installer scripts and `lando update` exist. The live install surface is GitHub Release artifacts, as unsigned dev prereleases only; the `get.lando.dev` installers and `update.lando.dev` channel manifests are not live.
+Status (2026-12-28): signing, notarization, SBOM, provenance, and cosign stages exist in the manual signed-release orchestrator and are credential-gated; CI wires none of them. `meta:install`, the per-release `install.sh` and `install.ps1`, and `lando update` exist. The live install surface is GitHub Release binaries and the installers attached to the same release, as unsigned dev prereleases only. `update.lando.dev` channel manifests are not live, and `get.lando.dev` serves no Lando 4 installer and is not an install surface (§17.7).
 
 ### 4.0 GA
 
@@ -116,7 +116,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | `apps:gc` orphaned data roots | §8.2 + §5.3.1 | Built | Reports and, with per-row consent, removes containers and networks left by a deleted data root on a local engine (#3681); named volumes are never removed by this rule (§5.3.1), and deleted managed runtimes' port forwarders are out of scope. |
 | Recovery snapshot before a storage reset | §6.5.2, §10.11.2 | Not started | The reset takes no snapshot; the follow-up is #2898. A design must settle: capture that fails closed, including with no container to prove the mount; a retention budget that does not evict SQL recovery points; seeding judged against the server version observed on the fresh volume; which credentials win after a physical seed; and stores with no series contract. |
 | §14.2 extension constraints: OS-keychain store, persistent agent, explicit `global:` dependencies, service-type `topLevelAlias` | §14.2 | Not started | Each has its trigger condition in §14.2. |
-| Install surfaces beyond GitHub Releases and `get.lando.dev` | §17.7 | Not started | Outside the current install contract; adding one extends §17.7 and §17.8. |
+| Install surfaces beyond GitHub Release binaries and their attached installers | §17.7 | Not started | Outside the current install contract; adding one extends §17.7 and §17.8. |
 
 ### Agent-based development
 

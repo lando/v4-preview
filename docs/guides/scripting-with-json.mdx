@@ -187,11 +187,10 @@ between `stdout` and `stderr` from collected output.
 
 The plugin and update commands that run Bun for you emit the same envelope
 under `--format=json` or `--format=yaml`: `meta:plugin:test`,
-`meta:plugin:build`, `meta:plugin:publish`, `plugin:add`, `plugin:remove`,
-and `update`. Without a format
-flag those managed commands show live progress through the renderer and keep
-their completion summaries, except `plugin:remove`, which collects quietly in
-both modes. Managed children don't read your stdin.
+`meta:plugin:build`, `meta:plugin:publish`, `plugin:add`, and `update`.
+Without a format flag, those managed commands show live progress through the
+renderer and keep their completion summaries. Managed children don't read
+your stdin.
 
 ### Which error a Bun-backed command reports
 
@@ -201,7 +200,7 @@ with Lando's usual nonzero exit.
 | Situation | Tag and fields |
 | --- | --- |
 | Child ran and exited nonzero (`bun`, `x`, direct `meta:plugin:test` or `meta:plugin:build`, the final `meta:plugin:publish` child) | `ok: false`, `result.exitCode`, `error._tag: LandoCommandError` |
-| A managed plugin operation failed: `resolve`, `download`, `verify`, `extract`, `postinstall`, or `remove` | `PluginPackageOperationError` with `operation`, the package spec, and `exitCode` only when a child exited nonzero; the CLI exits `1` |
+| A managed plugin operation failed: `resolve`, `download`, `verify`, `extract`, or `postinstall` | `PluginPackageOperationError` with `operation`, the package spec, and `exitCode` only when a child exited nonzero; the CLI exits `1` |
 | A plugin install, update, link, unlink, or remove was refused for safety or state reasons | `PluginOperationError` with `commandId`, optional `pluginName`, and `reason` (`unsafe-destination`, `version-exists`, `manifest-changed`, `linked-conflict`, `update-stale`, `trust-revoked`, `git-approval-required`, `referenced-by-app`, `lock`, or `io`) |
 | Publish's prerequisite rebuild or retest exited nonzero | `PluginPublishValidationError`, before any publish result exists |
 | Working directory or launcher could not be prepared | `FileIoError`, before any child starts |
