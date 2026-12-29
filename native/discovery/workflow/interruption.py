@@ -39,6 +39,9 @@ pub fn main() -> u8 needs {{ std.sys.Env, std.sys.Fs, std.sys.Stdio }} {{
         conf: "{work}/home/conf", installation: .Some(host) }}
     let version = "4.0.0-dev+48d4e9187"
     let args = std.os.args()
+    if args.len() == 2 && args[0] == "plan" {{
+        return discovery.transaction_probe(paths, version, args[1])
+    }}
     if args == ["refresh"] {{
         let result: Option<discovery.Manifest> = try discovery.refresh_static(paths, ".", version)
         return if result.is_some() {{ 0 }} else {{ 1 }}
@@ -62,11 +65,40 @@ pub fn main() -> u8 needs {{ std.sys.Env, std.sys.Fs, std.sys.Stdio }} {{
         assert (b"\nuninstall\t" in run(*tab, "1", "lando", "uninst")) == uninstall
         assert before == snapshot(work)
 
+    def capture():
+        def identity(path):
+            st = path.lstat()
+            return f"{st.st_dev}:{st.st_ino}"
+
+        observed, planned = run("plan", "").decode().split()
+        sample = {"observed": observed, "custody": ",".join(map(identity, (app, base, named.parent, tooling.parent)))}
+        for kind, path in (("named", named), ("tooling", tooling)):
+            old = path.with_name("commands.bin")
+            sample[kind + "_legacy"] = identity(old) + ":" + hashlib.sha256(old.read_bytes()).hexdigest()
+            sample[kind + "_dir"] = str(path.parent)
+            sample[kind + "_id"] = identity(path) if path.exists() else ""
+            sample[kind + "_hash"] = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else ""
+        return sample, planned
+
+    def check_step(before, expected):
+        stable = snapshot(work)
+        reply = run("plan", json.dumps([before, capture()[0]]))
+        assert reply == expected.encode(), (reply, expected)
+        assert stable == snapshot(work)
+
+    empty, initial = capture()
+    check_step(empty, f"named {initial} refuse")
     run("refresh")
+    first, _ = capture()
+    assert first["named_hash"] == initial
+    check_step(first, "current")
     prior = tooling.read_bytes()
     assert named.read_bytes() == prior
     tabs(b"lint\n", b"db\nweb\n", False)
     source.write_bytes(APP[".lando.yml"].replace(b"lint:", b"lintnew:"))
+    check_step(first, "refuse")
+    before, planned = capture()
+    check_step(before, f"named {planned} refuse")
     mode = stat.S_IMODE(tooling.parent.stat().st_mode)
     try:
         tooling.parent.chmod(0o500)
@@ -77,15 +109,27 @@ pub fn main() -> u8 needs {{ std.sys.Env, std.sys.Fs, std.sys.Stdio }} {{
         assert "lintnew" in [t["name"] for t in json.loads(updated)["manifest"]["tasks"]]
     finally:
         tooling.parent.chmod(mode)
+    partial, _ = capture()
+    assert planned == partial["named_hash"]
+    check_step(before, f"named {planned} tooling")
+    check_step(partial, f"tooling {planned} refuse")
     tabs(b"", b"", True)
     run("refresh")
     assert named.read_bytes() == tooling.read_bytes() == updated
     tabs(b"lintnew\n", b"db\nweb\n", True)
+    check_step(partial, f"tooling {planned} current")
+    check_step(capture()[0], "current")
     named.unlink()
+    missing, _ = capture()
     tabs(b"lintnew\n", b"db\nweb\n", True)
     assert not named.exists()
     run("refresh")
     assert named.read_bytes() == tooling.read_bytes() == updated
+    # The old publisher also replaced untouched tooling with identical bytes.
+    assert capture()[0]["tooling_id"] != missing["tooling_id"]
+    check_step(missing, f"named {planned} refuse")
+    check_step(capture()[0], "current")
+    print("Plan matched compiler bytes, interruption, explicit retry, repair and conservative refusal controls")
     print("Second save failed after named update, 12 read-only replies, both LCAC files preserved, retry converged")
 
 

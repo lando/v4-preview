@@ -1,0 +1,79 @@
+namespace discovery
+
+// Test peer only. The Python fixture owns all objects and captures identities.
+// Report a decision and the hash of the exact proposed bytes, never write.
+@derive(std.Json)
+priv struct Sample {
+    observed: str, custody: str, named_dir: str, tooling_dir: str, named_legacy: str, tooling_legacy: str,
+    named_id: str, named_hash: str, tooling_id: str, tooling_hash: str
+}
+
+priv fn sample_slot(id: str, hash: str) -> NativeSlot {
+    if id.is_empty() { return .Absent }
+    .Owned(SlotPin { identity: id.clone(), hash: hash.clone() })
+}
+
+priv fn sample_view(frame: Sample) -> CacheObservation {
+    CacheObservation { custody: frame.custody.clone(), observed: frame.observed.clone(),
+        named_dir: frame.named_dir.clone(), tooling_dir: frame.tooling_dir.clone(),
+        named: sample_slot(frame.named_id, frame.named_hash),
+        tooling: sample_slot(frame.tooling_id, frame.tooling_hash),
+        named_legacy: frame.named_legacy.clone(), tooling_legacy: frame.tooling_legacy.clone() }
+}
+
+priv fn step_name(step: CacheStep) -> str {
+    match step {
+        .Refuse => "refuse",
+        .Current => "current",
+        .Pending(p) => if p.destination == .Named { "named" } else { "tooling" },
+    }
+}
+
+priv fn controls(g: Generation, intent: CacheIntent) -> bool {
+    let view = intent.before.clone()
+    let changed = view.clone()
+    changed.observed = digest("different source")
+    if commit_intent(intent, changed).is_some() || !(stage_generation(g, changed) is .Refuse) { return false }
+    changed = view.clone()
+    changed.named = .Foreign
+    if !(stage_generation(g, changed) is .Refuse) { return false }
+    changed = view.clone()
+    changed.tooling = .Unknown
+    if !(stage_generation(g, changed) is .Refuse) { return false }
+    changed = view.clone()
+    changed.named = .Owned(SlotPin { identity: "mixed", hash: digest("unrelated") })
+    if view.tooling is .Owned(_) && !(stage_generation(g, changed) is .Refuse) { return false }
+    changed = view.clone()
+    changed.tooling_legacy.push("changed")
+    if commit_intent(intent, changed).is_some() { return false }
+    changed = view.clone()
+    changed.custody.push("replacement")
+    if commit_intent(intent, changed).is_some() { return false }
+    if view.tooling is .Owned(pin) {
+        changed = view.clone()
+        changed.tooling = .Owned(SlotPin { identity: "new inode", hash: pin.hash.clone() })
+        if commit_intent(intent, changed).is_some() { return false }
+    }
+    true
+}
+
+pub fn transaction_probe(paths: Roots, version: str, input: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(g) = prepare_generation(paths, ".", version) else { return 1 }
+    if input.is_empty() { return output("${g.observed} ${digest(g.body)}") }
+    let .Ok(samples) = try std.json.decode<Vec<Sample>>(input) else { return 1 }
+    if samples.len() != 2 { return 1 }
+    let before = sample_view(samples[0])
+    let after = sample_view(samples[1])
+    let step = stage_generation(g, before)
+    let .Pending(intent) = step else { return output(step_name(step)) }
+    if !controls(g, intent) { return 1 }
+    let .Some(save) = commit_intent(intent, before) else { return 1 }
+    if save.expected != before || save.destination != intent.destination { return 1 }
+    if !(settle_generation(intent, .None, after) is .Refuse) { return 1 }
+    let id = if intent.destination == .Named { samples[1].named_id.clone() } else { samples[1].tooling_id.clone() }
+    let result = settle_generation(intent, .Some(id.clone()), after)
+    let late = after.clone()
+    late.named_legacy.push("changed")
+    if !(settle_generation(intent, .Some(id.clone()), late) is .Refuse) { return 1 }
+    output("${step_name(step)} ${digest(save.body)} ${step_name(result)}")
+}
