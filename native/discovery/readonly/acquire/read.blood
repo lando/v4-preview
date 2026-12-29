@@ -1,0 +1,96 @@
+namespace discovery
+
+pub extern service Startup {
+    fn names(mut out: [u8]) -> u64 = "lando_environment_names_v1"
+    fn directory(path: [u8], missing: u64) -> u64 = "lando_directory"
+    fn tooling(cache: [u8], key: [u8], mut out: [u8]) -> u64 = "lando_tooling"
+}
+
+// Only root settings can affect this literal, bundled-only projection.
+// Do not read arbitrary environment values, including the profile path.
+priv fn startup_roots() -> Option<Roots> needs { Startup, std.sys.Env } {
+    let bytes = [0u8; 65536]
+    let n = Startup.names(mut bytes)
+    if n == 0 || n > bytes.len() || bytes[n-1] != 10 { return .None }
+    let .Ok(text) = try std.bytes.to_str(bytes[..n]) else { return .None }
+    let keys: Vec<str> = []
+    let seen = Set.new<str>()
+    for key in text.lines() {
+        if key.is_empty() || !safe_text(key) || !seen.insert(key.clone()) { return .None }
+        if key == "LANDO_CONFIG__TELEMETRY__ENABLED" {
+            let .Ok(.Some(flag)) = try std.sys.Env.var_strict(key) else { return .None }
+            if flag != "0" && flag != "false" { return .None }
+        } else if key != "LANDO_SHELL_PROFILE" { keys.push(key.clone()) }
+    }
+    for key in ["HOME", "USERPROFILE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "LANDO_USER_CACHE_ROOT", "LANDO_CONFIG__USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT",
+        "LANDO_CONFIG__USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_CONFIG__USER_CONF_ROOT",
+        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT"] {
+        let .Ok(value) = try std.sys.Env.var_strict(key) else { return .None }
+        if value.is_some() != seen.contains(key) { return .None }
+        if value is .Some(path) && (!path.starts_with("/") || !safe_text(path) ||
+            path != std.path.normalize(path) || path == "/") { return .None }
+    }
+    let direct = variable("LANDO_SYSTEM_PLUGIN_ROOT", "")
+    let system = variable("LANDO_CONFIG__SYSTEM_PLUGIN_ROOT", variable("LANDO_SYSTEM_PLUGIN_ROOT", "/usr/local/share/lando"))
+    if !direct.is_empty() && direct != system { return .None }
+    let .Some(p) = roots() else { return .None }
+    let paths = with_installation(p, Installation { system_plugin_root: system.clone(),
+        environment_names: keys, complete: true })
+    if system_plugins(paths).is_none() { return .None }
+    for absent in [paths.data.clone(), paths.conf.clone(), system] {
+        if Startup.directory(absent, 1) != 1 { return .None }
+    }
+    .Some(paths)
+}
+
+priv fn read_tooling(cache: str, root: str) -> Option<str> needs { Startup } {
+    let bytes = [0u8; 1048576]
+    let size = Startup.tooling(cache, digest(root)[0..12], mut bytes)
+    if size == 0 || size > bytes.len() { return .None }
+    let .Ok(body) = try std.bytes.to_str(bytes[..size]) else { return .None }
+    .Some(body)
+}
+
+priv fn acquire_index(version: str) -> Option<Index> needs { Startup, std.sys.Fs, std.sys.Env } {
+    let .Some(paths) = startup_roots() else { return .None }
+    let .Ok(.Some(root)) = try find_app(".", paths.data) else { return .None }
+    if Startup.directory(root, 0) != 1 { return .None }
+    let .Some(body) = read_tooling(paths.cache, root) else { return .None }
+    // Admit one literal layer. No cache field selects a dependency to open.
+    let checks = layers()
+    for extra in [".lando", ".lando.lock.yml", "package.json", ".yarnrc.yml"] { checks.push(extra.clone()) }
+    for item in checks {
+        let path = "$root/$item"
+        if item == ".lando.yml" {
+            let .Ok(info) = try std.sys.Fs.lstat(path) else { return .None }
+            if !(info.kind is .File) || info.len > 1048576 { return .None }
+        } else {
+            let .Err(e) = try std.sys.Fs.lstat(path) else { return .None }
+            if !(e.kind is .NotFound) { return .None }
+        }
+    }
+    // A forged record can recompute its own digest. Independently project
+    // the authored source before decoding or exposing any cached metadata.
+    let .Some(g) = prepare_generation(paths, ".", version) else { return .None }
+    if g.body != body || g.tooling != index_dir(paths, root) { return .None }
+    let .Ok(record) = try std.json.decode<Record>(body) else { return .None }
+    let .Some(last) = read_tooling(paths.cache, root) else { return .None }
+    if last != body || record.root != root { return .None }
+    let .Ok(now) = try snapshot(paths, root, static_dependencies()) else { return .None }
+    if now != g.observed { return .None }
+    .Some(Index { status: "fresh", root, manifest: record.manifest })
+}
+
+pub fn invocation_completion(args: Vec<str>, version: str) -> u8 needs { Startup, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let pos = at(args, 3)
+    let i = (try std.num.parse_u64(pos)).ok() ?? 0u64
+    let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
+    if args.len() < 5 || args[0] != "__internal:complete" || args[1] != "1" || !shells.contains(args[2]) ||
+        pos.len() > 6 || i == 0 || pos != "$i" || i > args.len()-4 {
+        return complete_readonly(args, version, .None)
+    }
+    let view = acquire_index(version)
+    let index = view ?? Index { status: "unproven" }
+    output(answer(args.slice(5, 4+i), at(args, 4+i), index))
+}
