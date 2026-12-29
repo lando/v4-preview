@@ -123,8 +123,14 @@ export const cases: readonly GuideCase[] = [
     tags: ["worktree", "git"],
     layer: "scenario",
     timeout: 120_000,
-    run: (context) =>
+    run: (rawContext) =>
       Effect.gen(function* () {
+        // Pin LANDO_PROVIDER so a live-guide runner's env does not override this test-provider scenario.
+        const context: typeof rawContext = {
+          ...rawContext,
+          runCli: (argv, options) =>
+            rawContext.runCli(argv, { ...options, env: { ...options?.env, LANDO_PROVIDER: "test" } }),
+        };
         const shop = yield* repository(context, "shop");
         const feature = join(context.testDir, "shop-feature");
         // The scenario registry lists "test"; both routed apps and their shared router must use it.
