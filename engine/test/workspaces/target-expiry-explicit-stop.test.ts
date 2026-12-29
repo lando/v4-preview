@@ -126,3 +126,38 @@ test.each(["pending", "confirmed"] as const)(
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     ),
 );
+
+test("an explicit stop settles without dispatching an owner stop after reconciling an out-of-band stop", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      let stopCalls = 0;
+      const h = yield* fixture({
+        after: ({ entry, workspace }) =>
+          Effect.sync(() => {
+            if (workspace.id === "one" && entry.step === "stop") stopCalls += 1;
+          }),
+      });
+      const create = h.create("one");
+      const { name, machine, scope, workspaceId } = create;
+      yield* h.run(create);
+      h.running.delete(workspaceId);
+
+      const stopped = yield* h.run({
+        method: "stop",
+        requestId: "stop-after-oob",
+        generation: 1,
+        name,
+        machine,
+        scope,
+        workspaceId,
+      });
+
+      expect(stopped).toMatchObject({
+        requestId: "stop-after-oob",
+        delivery: "settled",
+        workspace: { state: "stopped", generation: 2 },
+      });
+      expect(stopped.workspace?.claim).toBeUndefined();
+      expect(stopCalls).toBe(0);
+    }).pipe(Effect.scoped),
+  ));
