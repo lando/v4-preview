@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitHeadInfo } from "../src/worktrees.ts";
 import { worktreeFixture as fixture } from "./worktree-fixture.ts";
@@ -7,6 +7,7 @@ import { worktreeFixture as fixture } from "./worktree-fixture.ts";
 fixture(
   "observes checkpoint Git metadata without updating the index",
   async ({ parent, root, head, git, run }) => {
+    expect(await run(gitHeadInfo(root))).toEqual({ head, branch: "trunk", dirty: false });
     await git(root, "checkout", "--detach", "HEAD");
     await writeFile(join(root, "tracked.txt"), "modified\n");
     const index = join(root, ".git", "index");
@@ -14,5 +15,41 @@ fixture(
     expect(await run(gitHeadInfo(root))).toEqual({ head, dirty: true });
     expect(await readFile(index)).toEqual(indexContents);
     expect(await run(gitHeadInfo(parent))).toBeUndefined();
+  },
+);
+
+fixture("reports a parent edit without running status in the submodule", async ({ root, head, git, run }) => {
+  const child = join(root, "module");
+  await git(root, "clone", "--quiet", "--", root, child);
+  await git(root, "update-index", "--add", "--cacheinfo", `160000,${head},module`);
+  await git(root, "commit", "--quiet", "-m", "Track module");
+  const parentHead = await git(root, "rev-parse", "HEAD");
+
+  // Only the child requires this filter. No command is installed, so recursive status would fail.
+  await git(child, "config", "filter.child.required", "true");
+  await writeFile(join(child, ".gitattributes"), "tracked.txt filter=child\n");
+  await writeFile(join(child, "tracked.txt"), "replaced\n");
+  await writeFile(join(root, "tracked.txt"), "edited\n");
+  expect(await run(gitHeadInfo(root))).toEqual({ head: parentHead, branch: "trunk", dirty: true });
+});
+
+fixture(
+  "reports gitlink changes but cannot certify submodule contents as clean",
+  async ({ root, head, git, run }) => {
+    const app = join(root, "app");
+    const child = join(root, "module");
+    await mkdir(app);
+    await git(root, "update-index", "--add", "--cacheinfo", `160000,${head},module`);
+    await git(root, "commit", "--quiet", "-m", "Track module");
+    const parentHead = await git(root, "rev-parse", "HEAD");
+    await git(root, "clone", "--quiet", "--", root, child);
+    const dirty = { head: parentHead, branch: "trunk", dirty: true };
+    expect(await run(gitHeadInfo(app))).toEqual(dirty);
+    await git(root, "add", "module");
+    expect(await run(gitHeadInfo(app))).toEqual(dirty);
+
+    await git(root, "commit", "--quiet", "-m", "Update module");
+    await writeFile(join(child, "untracked"), "local edit\n");
+    expect(await run(gitHeadInfo(app))).toBeUndefined();
   },
 );
