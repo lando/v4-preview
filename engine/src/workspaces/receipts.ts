@@ -36,7 +36,7 @@ export const recoveryAccess = (state: TargetState, { method, scope }: WorkspaceI
     : "resume";
 
 export const recoveryActions = (
-  intent: WorkspaceIntent,
+  intent: Pick<WorkspaceIntent, "workspaceId" | "requestId" | "method">,
   access: RecoveryAccess = "resume",
 ): readonly WorkspaceAction[] => {
   const actions: readonly WorkspaceAction[] = [

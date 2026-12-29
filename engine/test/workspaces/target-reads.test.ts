@@ -6,6 +6,60 @@ import { ADVISORY_LOCK_SUFFIX } from "@lando/state-store/lock";
 import { Deferred, Effect, Fiber } from "effect";
 import { commit, fixture } from "./target-fixture.ts";
 
+test.each([
+  { method: "create", revoke: "before", next: ["inspect"] },
+  { method: "start", revoke: "before", next: ["inspect"] },
+  { method: "start", revoke: "during runtime", next: ["inspect"] },
+  { method: "start", revoke: "during HEAD", next: ["inspect"] },
+  { method: "stop", revoke: "before", next: [] },
+  { method: "remove", revoke: "before", next: [] },
+] as const)(
+  "status for an unknown $method when the offer is revoked $revoke observation",
+  ({ method, revoke, next }) =>
+    Effect.gen(function* () {
+      let interleave: Effect.Effect<void> | undefined;
+      const offer = { label: "project", generation: "first" };
+      const scope = { installationId: "peer", projectId: "clone", offer };
+      const origin = { origin: "ssh", installationId: scope.installationId } as const;
+      const h = yield* fixture({
+        observe: () =>
+          revoke === "during runtime"
+            ? interleave?.pipe(Effect.as({ runtime: "stopped", drained: true } as const))
+            : undefined,
+        head: () =>
+          (revoke === "during HEAD" ? (interleave ?? Effect.void) : Effect.void).pipe(Effect.as(commit)),
+      });
+      const create = { ...h.create("one"), scope };
+      yield* h.target.publishOffer({
+        ...offer,
+        repository: h.repository,
+        maxWorkspaces: 2,
+        maxTransferBytes: create.maxTransferBytes,
+        requireWorkspaceTrust: false,
+        allow: [],
+      });
+      const { name, machine, workspaceId } = create;
+      if (method === "create") {
+        yield* h.run({ ...h.create("keeper"), scope }, origin);
+      } else {
+        yield* h.run(create, origin);
+        yield* h.run(
+          { method: "stop", requestId: "stop", generation: 1, name, machine, workspaceId, scope },
+          origin,
+        );
+      }
+      const revocation = h.target.revokeOffer(offer.label).pipe(Effect.orDie, Effect.asVoid);
+      if (revoke === "before") yield* revocation;
+      else interleave = revocation;
+      const requestId = "unanswered";
+
+      const status = yield* h.target.status({ origin, scope, workspaceId, requestId, method });
+
+      expect(status.pending).toEqual({ requestId, method, delivery: "unknown" });
+      expect(status.next.map(({ kind }) => kind)).toEqual([...next]);
+    }).pipe(Effect.scoped, Effect.runPromise),
+);
+
 test("status denies a Windows device name rather than returning unknown delivery", () =>
   Effect.gen(function* () {
     const h = yield* fixture();

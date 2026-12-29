@@ -12,7 +12,7 @@ import {
 } from "./intent.ts";
 import type { TargetBucket } from "./journal.ts";
 import { failureError, info, nextActions, recoveryAccess, recoveryActions } from "./receipts.ts";
-import { allowedScope, requestIn, sameScope, workspaceIn } from "./selectors.ts";
+import { allowedScope, offerIn, requestIn, sameScope, workspaceIn } from "./selectors.ts";
 import type { TargetState, TargetWorkspace } from "./state.ts";
 import type { TargetLocks } from "./target-locks.ts";
 import { settledOutcome } from "./target-request-schema.ts";
@@ -158,12 +158,29 @@ export const makeTargetReads = (context: TargetContext) => ({
             Effect.result,
           )
         : undefined;
-    const activation = request?.intent.method === "create" || request?.intent.method === "start";
-    const next = !request
-      ? []
-      : journal && activation && !failure
-        ? yield* observedActions(context.bucket, request.intent, journal.generation)
-        : nextActions(request.intent, journal, { workspace: base, access: failure ? "inspect" : "resume" });
+    const unknown =
+      !request && input.requestId !== undefined && input.method !== undefined
+        ? { requestId: input.requestId, method: input.method, delivery: "unknown" as const }
+        : undefined;
+    let next: WorkspaceStatus["next"] = [];
+    if (request) {
+      const { intent } = request;
+      const activation = intent.method === "create" || intent.method === "start";
+      next =
+        journal && activation && !failure
+          ? yield* observedActions(context.bucket, intent, journal.generation)
+          : nextActions(intent, journal, { workspace: base, access: failure ? "inspect" : "resume" });
+    } else if (state && (unknown?.method === "create" || unknown?.method === "start")) {
+      const offer = offerIn(state, input.scope.offer);
+      if (offer) {
+        // An offer can be revoked (and retired with its last workspace) during observation.
+        const latest = offer.state === "active" && base ? yield* context.bucket.get : state;
+        if (!latest || offerIn(latest, offer)?.state !== "active") {
+          const { requestId, method } = unknown;
+          next = recoveryActions({ workspaceId: input.workspaceId, requestId, method }, "inspect");
+        }
+      }
+    }
     return {
       workspaceId: input.workspaceId,
       ...(base
@@ -195,11 +212,7 @@ export const makeTargetReads = (context: TargetContext) => ({
                 : { completed: request.result.completed, ...(superseded ? { outcome: "stale" } : {}) }),
             },
           }
-        : input.requestId === undefined || input.method === undefined
-          ? {}
-          : {
-              pending: { requestId: input.requestId, method: input.method, delivery: "unknown" },
-            }),
+        : unknown && { pending: unknown }),
       next,
     };
   }),
