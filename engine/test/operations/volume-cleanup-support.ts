@@ -8,7 +8,7 @@ import { switchableEngine } from "@lando/container-runtime/testing/seeded-engine
 import { identityRedactor } from "@lando/sdk/command-result";
 import { StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { StateStore, type StateStoreShape } from "@lando/sdk/services";
+import { StateStore, type StateStoreShape, physicalVolumeLockKey } from "@lando/sdk/services";
 import { databaseMigrationUnsettled, recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeTestStateStore, recordInterruptedPublication } from "@lando/state-store/testing";
@@ -26,6 +26,7 @@ type Fault =
   | "volume-initialization"
   | "volume-publication"
   | "publication-read"
+  | "foreign-journal"
   | "other-owner"
   | "other-generation"
   | "unknown-generation";
@@ -76,6 +77,7 @@ export const fixture = async (fault: Fault, shared = false, cause?: Cause.Cause<
         yield* recordInterruptedPublication(store, {
           nativeName: dbStore,
           ...(fault === "unknown-generation" ? {} : identity),
+          ...(fault === "foreign-journal" && { ownerRoot: AbsolutePath.make("/other") }),
           key,
           engine,
           operation: "restore-native",
@@ -101,6 +103,7 @@ export const fixture = async (fault: Fault, shared = false, cause?: Cause.Cause<
         blocked &&
         fault === "publication-read" &&
         spec.namespace === "volume-publication" &&
+        spec.key === `${physicalVolumeLockKey(key)}.json` &&
         !volumes.has(dbStore)
       )
         return failure;

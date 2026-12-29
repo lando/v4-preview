@@ -167,11 +167,20 @@ export const skippedSharedCache = (
 };
 
 /** The skip fields that keep a protecting failure's tag and remediation in machine output. */
-export const protectedSkip = (error: {
-  readonly _tag: string;
-  readonly message: string;
-  readonly remediation: string;
-}) => ({ reason: error.message, errorTag: error._tag, remediation: error.remediation });
+export const protectedSkip = (error: ProviderError) => {
+  const { _tag: errorTag, message: reason, remediation } = error;
+  return { reason, errorTag, remediation };
+};
+
+export const skippedCacheRemoval = (volume: VolumeDeletion, error?: ProviderError | StateStoreError) => {
+  if (error?._tag === "VolumeOperationError") {
+    // Human destroy summaries print only the reason and supply the final period.
+    const reason = isNewerVersionStoreError(error.cause) ? error.remediation : error.message;
+    return { ...protectedSkip(error), ...skippedVolume(volume, reason.replace(/\.$/u, "")) };
+  }
+  const busy = error?._tag === "StateStoreError" && error.lockFailure === "timeout";
+  return skippedVolume(volume, busy ? "in use" : "shared cache could not be safely removed");
+};
 
 export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   runtime: TeardownVolumeRuntime,
@@ -247,16 +256,8 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
   for (const candidate of snapshot
     .filter((volume) => volume.shared)
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
-    const skip = (error: ProviderError | StateStoreError) => {
-      const busy = error._tag === "StateStoreError" && error.lockFailure === "timeout";
-      if (error._tag === "VolumeOperationError" && isNewerVersionStoreError(error.cause)) {
-        // Human destroy summaries print only the reason and supply the final period.
-        const kept = skippedVolume(candidate, error.remediation.replace(/\.$/u, ""));
-        skipped.push({ ...kept, errorTag: error._tag, remediation: error.remediation });
-      } else
-        skipped.push(skippedVolume(candidate, busy ? "in use" : "shared cache could not be safely removed"));
-      return Effect.void;
-    };
+    const skip = (error: ProviderError | StateStoreError) =>
+      Effect.sync(() => skipped.push(skippedCacheRemoval(candidate, error)));
     yield* work([candidate]).pipe(
       Effect.catchTag("StateStoreError", skip),
       Effect.catchIf((error) => !isVolumeCleanupPending(error), skip),

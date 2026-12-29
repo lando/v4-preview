@@ -16,6 +16,7 @@ import {
   type VolumeDeletionCandidate,
   matchesSharedCache,
   protectedSkip,
+  skippedCacheRemoval,
   skippedSharedCache,
   skippedVolume,
   snapshotVolumeDeletion,
@@ -23,7 +24,7 @@ import {
 import { STORAGE_SCOPE_LABEL, volumeClassFromLabels } from "./volume-classes.ts";
 import { GLOBAL_CACHE_OWNER, ownedVolumeLockTier, volumeOwnershipLabels } from "./volume-ownership.ts";
 import { teardownVolumeFailure } from "./volume-removal.ts";
-import { teardownRemovalEngine } from "./volume-removal-engine.ts";
+import { isVolumeCleanupPending, teardownRemovalEngine } from "./volume-removal-engine.ts";
 
 type Inventory = NonNullable<
   Effect.Success<ReturnType<ReturnType<typeof makeResourceOwnershipStore>["loadOwned"]>>
@@ -55,7 +56,7 @@ const settleAbsentInventoryVolume = Effect.fnUntraced(
         const response = yield* engine.runtime
           .request({ method: "GET", path: `/volumes/${encodeURIComponent(nativeName)}` })
           .pipe(mapFailures((cause) => engine.refusal?.(cause) ?? cause));
-        if (response.status === 200) return "changed" as const;
+        if (response.status === 200) return skippedVolume(deletion, "volume changed after enumeration");
         if (response.status !== 404) {
           if (engine.refusal) return yield* engine.refusal();
           return "unverified" as const;
@@ -70,12 +71,16 @@ const settleAbsentInventoryVolume = Effect.fnUntraced(
       }),
     );
   },
-  (effect) =>
+  (effect, _runtime, volume) =>
     effect.pipe(
       Effect.catchTag("StateStoreError", () => Effect.succeed("unverified" as const)),
       Effect.catchIf(
         (error) => error._tag !== "VolumeOperationError" || error.operation !== "removeVolume",
         () => Effect.succeed("unverified" as const),
+      ),
+      Effect.catchIf(
+        (error) => volume.shared && !isVolumeCleanupPending(error),
+        (error) => Effect.succeed(skippedCacheRemoval(volume, error)),
       ),
     ),
 );
@@ -198,28 +203,18 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
     );
     switch (observed.kind) {
       case "absent": {
-        const absent = yield* settleAbsentInventoryVolume(volumeRuntime, volume);
-        switch (absent) {
-          case "absent": {
-            const retire = input.store.retire(root, resource);
-            yield* shared ? retire.pipe(Effect.catch(() => Effect.void)) : retire;
-            break;
-          }
-          case "changed":
-            skipped.push(skippedVolume(volume, "volume changed after enumeration"));
-            break;
-          case "unverified":
-            if (shared) {
-              skipped.push(skippedVolume(volume, "shared cache could not be safely removed"));
-              break;
-            }
-            return yield* teardownVolumeFailure(
-              volumeRuntime.ctx,
-              `Could not confirm that volume ${resource.nativeName} is still absent.`,
-            );
-          default:
-            return absent satisfies never;
+        const settlement = yield* settleAbsentInventoryVolume(volumeRuntime, volume);
+        if (settlement === "absent") {
+          const retire = input.store.retire(root, resource);
+          yield* shared ? retire.pipe(Effect.catch(() => Effect.void)) : retire;
+          break;
         }
+        if (settlement === "unverified" && !shared)
+          return yield* teardownVolumeFailure(
+            volumeRuntime.ctx,
+            `Could not confirm that volume ${resource.nativeName} is still absent.`,
+          );
+        skipped.push(settlement === "unverified" ? skippedCacheRemoval(volume) : settlement);
         break;
       }
       case "candidate":
