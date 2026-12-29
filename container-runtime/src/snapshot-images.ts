@@ -12,7 +12,7 @@ import {
 import { deleteSnapshotImage, inspectSnapshotImage, requestImageId } from "./snapshot-image-store.ts";
 
 export { captureSnapshotImage } from "./snapshot-capture.ts";
-export { snapshotObservation } from "./snapshot-engine.ts";
+export { snapshotObservation, snapshotRecoveryAdvice, snapshotRestoreEngine } from "./snapshot-engine.ts";
 export { listNativeSnapshots } from "./snapshot-image-store.ts";
 
 export const snapshotObservationGuard = Effect.fnUntraced(function* (connection: SnapshotEngine) {

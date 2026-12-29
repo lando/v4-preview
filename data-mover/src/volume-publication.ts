@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { interruptedPublicationRefusalText } from "@lando/container-runtime/interrupted-publication";
+import { snapshotRestoreEngine } from "@lando/container-runtime/snapshot-images";
 import { mapFailures } from "@lando/sdk/command-result";
 import { DataTransferError } from "@lando/sdk/errors";
 import type { VolumeRef, VolumeRestoreSpec } from "@lando/sdk/schema";
@@ -61,6 +63,7 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
       .locateVolume(input.target)
       .pipe(mapFailures((cause) => providerFailure("locateVolume", cause)));
     yield* check;
+    const engine = input.operation === "restore-native" ? yield* snapshotRestoreEngine : undefined;
     const transactionId = randomUUID();
     const startedAt = yield* DateTime.now;
     const begun = yield* Effect.gen(function* () {
@@ -78,13 +81,24 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
           ? {}
           : { generation: located.identity.generation, ownerRoot: located.identity.ownerRoot }),
         providerId: ProviderId.make(input.provider.id),
+        ...(engine === undefined ? {} : { engine }),
         transactionId,
         operation: input.operation,
         ...(input.snapshotId === undefined ? {} : { snapshotId: input.snapshotId }),
         startedAt,
       });
     }).pipe(mapFailures(recordFailure));
-    if (!begun) return yield* Effect.fail(recordFailure(undefined));
+    if (!begun) {
+      const { remediation } = interruptedPublicationRefusalText({
+        kind: "refused",
+        reason: "engine-unverified",
+      });
+      return yield* new DataTransferError({
+        message: "Lando could not verify the engine of an unfinished restore on this volume.",
+        operation: "record-publication",
+        remediation,
+      });
+    }
     yield* input.onCommitting ?? Effect.void;
   });
   let committed = false;

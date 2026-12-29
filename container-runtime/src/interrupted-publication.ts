@@ -1,4 +1,4 @@
-import { causeRemediation } from "@lando/sdk/command-result";
+import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ProviderCapabilityError } from "@lando/sdk/errors";
 import { type AppPlanBase, PortablePath, type VolumeRef } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
@@ -15,6 +15,11 @@ import { prepareSnapshotHelper } from "./data-version-records.ts";
 import { volumeHoldersAdvice } from "./ephemeral-data-helpers.ts";
 import { dataHelperImage } from "./helper-images.ts";
 import { type QuietVolumeHolder, blockingVolumeHolders } from "./quiet-volume.ts";
+import {
+  CurrentPublicationEngine,
+  type PublicationEngineCheck,
+  snapshotRecoveryAdvice,
+} from "./snapshot-engine.ts";
 import {
   VOLUME_ARCHIVE_MOUNT,
   type VolumeArchiveReconcileVerdict,
@@ -38,6 +43,7 @@ export type InterruptedPublicationRefusal = { readonly kind: "refused" } & (
       readonly cause?: unknown;
     }
   | { readonly reason: "volume-moved" }
+  | { readonly reason: "engine-unverified" }
   | { readonly reason: "lock-not-held" }
 );
 
@@ -71,6 +77,11 @@ export const interruptedPublicationRefusalText = (
     return advice === undefined || continueWith === undefined ? advice : `${advice} Then ${next}.`;
   };
   switch (refusal.reason) {
+    case "engine-unverified":
+      return {
+        reason: "Lando could not verify the engine that began the restore",
+        remediation: `${snapshotRecoveryAdvice} Then ${continueWith ?? "run `lando start` to finish it"}.`,
+      };
     case "held":
       return volumeHoldersAdvice(refusal.holders, next);
     case "helper-unavailable":
@@ -154,14 +165,27 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
 
   const held = yield* Effect.result(requireExclusiveVolumeLock(coordinationKey));
   if (Result.isFailure(held)) return refuse({ reason: "lock-not-held" });
+  const engine = record?.engine;
+  const unverified = refuse({ reason: "engine-unverified" });
+  if (record?.engine && record.providerId !== provider.id) return unverified;
+  // A provider wrapper can change clients between calls. Require fresh proof
+  // from the client that actually made each observation, even for absence.
+  const guarded = Effect.fnUntraced(function* <A, E>(action: Effect.Effect<A, E>) {
+    if (!engine) return yield* Effect.result(action);
+    const check: PublicationEngineCheck = { identity: engine };
+    const result = yield* Effect.result(action.pipe(Effect.provideService(CurrentPublicationEngine, check)));
+    if (!check.confirm || !(yield* Effect.isSuccess(check.confirm))) return undefined;
+    return result;
+  });
   // A record that cannot be cleared costs one more helper run later; the volume itself is settled.
   const clear = (operation: "reconcile" | "retire") =>
     volumePublication(stateStore, coordinationKey).pipe(
-      Effect.flatMap((publication) => publication[operation](held.success)),
+      Effect.flatMap((publication) => publication[operation](held.success, engine && { engine })),
       Effect.catch((cause) => Effect.logWarning("Could not clear the volume publication record.", cause)),
     );
 
-  const observed = yield* Effect.result(provider.locateVolume(ref));
+  const observed = yield* guarded(provider.locateVolume(ref));
+  if (!observed) return unverified;
   if (Result.isFailure(observed))
     return refuse({ reason: "observation-failed", step: "volume", cause: observed.failure });
   const locator = observed.success;
@@ -186,23 +210,25 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   // Acquire the image first: a pull can be slow, and nothing slow may follow the holder check.
   const prepared = yield* Effect.result(prepareSnapshotHelper(provider));
   if (Result.isFailure(prepared)) return refuse({ reason: "helper-unavailable", cause: prepared.failure });
-  const holders = yield* Effect.result(provider.volumeHolders(ref, { reclaimStaleHelpers: true }));
-  if (Result.isFailure(holders))
-    return refuse({ reason: "observation-failed", step: "holders", cause: holders.failure });
-  const blocking = yield* Effect.result(
-    blockingVolumeHolders({
-      provider,
-      plans: [plan, ...ownPlans],
-      store: ref.store,
-      holders: holders.success,
-      purpose: "replace",
+  const blocking = yield* guarded(
+    Effect.gen(function* () {
+      const holders = yield* provider
+        .volumeHolders(ref, { reclaimStaleHelpers: true })
+        .pipe(mapFailures((cause) => refuse({ reason: "observation-failed", step: "holders", cause })));
+      return yield* blockingVolumeHolders({
+        provider,
+        plans: [plan, ...ownPlans],
+        store: ref.store,
+        holders,
+        purpose: "replace",
+      }).pipe(mapFailures((cause) => refuse({ reason: "observation-failed", step: "container", cause })));
     }),
   );
-  if (Result.isFailure(blocking))
-    return refuse({ reason: "observation-failed", step: "container", cause: blocking.failure });
+  if (!blocking) return unverified;
+  if (Result.isFailure(blocking)) return blocking.failure;
   if (blocking.success.length > 0) return refuse({ reason: "held", holders: blocking.success });
 
-  const ran = yield* Effect.result(
+  const ran = yield* guarded(
     Effect.scoped(
       provider.run({
         owner: { app: plan.id, plan },
@@ -221,6 +247,7 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
       }),
     ),
   );
+  if (!ran) return unverified;
   if (Result.isFailure(ran)) return refuse({ reason: "helper-failed", cause: ran.failure });
   const { exitCode, stdout, stderr } = ran.success;
   const outcome = exitCode === 0 ? parseVolumeArchiveReconcileVerdict(stdout) : undefined;

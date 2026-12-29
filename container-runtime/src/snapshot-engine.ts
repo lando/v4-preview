@@ -29,8 +29,27 @@ export const CurrentSnapshotObservation = Context.Reference<SnapshotObservation 
 export const snapshotObservation = (source: SnapshotObservation["source"] | undefined) =>
   Effect.provideService(CurrentSnapshotObservation, source === undefined ? undefined : { source });
 
+// Restore inspection also binds legacy images that had no engine on their sidecar.
+export const snapshotRestoreEngine = Effect.map(CurrentSnapshotObservation, (observation) =>
+  observation && observation.source !== "capture"
+    ? (observation.source.engine ?? observation.identity)
+    : undefined,
+);
+
+/** One recovery call. The actual data-plane client must supply its own live check. */
+export interface PublicationEngineCheck {
+  readonly identity: EngineIdentity;
+  confirm?: Effect.Effect<void, ProviderError>;
+}
+
+export const CurrentPublicationEngine = Context.Reference<PublicationEngineCheck | undefined>(
+  "@lando/container-runtime/CurrentPublicationEngine",
+  { defaultValue: () => undefined },
+);
+
 export const snapshotEngineRemediation =
   "Lando can't distinguish a host rename from a different engine. Reconnect the original Podman engine with its original hostname and storage path (graphRoot).";
+export const snapshotRecoveryAdvice = `Do not repeat the restore. ${snapshotEngineRemediation}`;
 
 export const verificationFailure = (
   { providerId, store }: SnapshotEngine,

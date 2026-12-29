@@ -105,7 +105,7 @@ const SETTLE_TIMEOUT = "30 seconds";
  */
 export const settleOwnRestore = Effect.fnUntraced(function* (
   finish: Effect.Effect<InterruptedPublicationResult>,
-): Effect.fn.Return<ReplacementOutcome | undefined> {
+): Effect.fn.Return<ReplacementOutcome | "engine-unverified" | undefined> {
   // Interruptible even though the caller is not, so that the timeout can end it.
   const settled = yield* Effect.interruptible(finish).pipe(Effect.timeoutOption(SETTLE_TIMEOUT));
   if (Option.isNone(settled)) return undefined;
@@ -121,7 +121,7 @@ export const settleOwnRestore = Effect.fnUntraced(function* (
       yield* Effect.logWarning(
         `Could not finish the restore: ${interruptedPublicationRefusalText(result).reason}.`,
       );
-      return undefined;
+      return result.reason === "engine-unverified" ? result.reason : undefined;
     default:
       return absurd(result);
   }

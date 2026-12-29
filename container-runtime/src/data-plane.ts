@@ -33,6 +33,7 @@ import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
+import { CurrentPublicationEngine, confirmSnapshotEngine, snapshotRestoreEngine } from "./snapshot-engine.ts";
 import {
   captureSnapshotImage,
   listNativeSnapshots,
@@ -696,21 +697,21 @@ const SnapshotHelperEngine = Context.Reference<Effect.Effect<void, ProviderError
 const confirmHelperEngine = Effect.flatten(SnapshotHelperEngine);
 const staleSweepStarted = new WeakSet<ProviderDataPlaneOptions>();
 
+const guardHelperRemoval =
+  (send: NonNullable<DataPlaneApiClient["request"]>) => (input: DataPlaneHttpRequest) =>
+    input.method === "DELETE" ? confirmHelperEngine.pipe(Effect.andThen(() => send(input))) : send(input);
+
 const ensureStaleHelperSweep = (options: ProviderDataPlaneOptions): Effect.Effect<void> =>
   Effect.suspend(() => {
     if (staleSweepStarted.has(options)) return Effect.void;
     staleSweepStarted.add(options);
     const send = options.api.request;
     if (!send) return Effect.void;
-    return sweepStaleDataHelpers(
-      (input) =>
-        input.method === "DELETE" ? confirmHelperEngine.pipe(Effect.andThen(() => send(input))) : send(input),
-      {
-        providerId: options.providerId,
-        redactor: options.redactor,
-        ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
-      },
-    );
+    return sweepStaleDataHelpers(guardHelperRemoval(send), {
+      providerId: options.providerId,
+      redactor: options.redactor,
+      ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
+    });
   });
 
 type WitnessMountSource = NonNullable<EphemeralRunSpec["mountsFrom"]>;
@@ -1746,8 +1747,19 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   const snapshotEngine = (store: string) => ({ ...options, store });
   const onHelperEngine = (confirm: Effect.Effect<void, ProviderError>) =>
     Effect.provideService(SnapshotHelperEngine, confirm.pipe(redactFailures(options.redactor)));
+  // Recovery may be running in a different process, long after the snapshot was
+  // inspected. Fence even a bare 404, and use this client through helper cleanup.
+  const onPublicationEngine = <A, R>(action: Effect.Effect<A, ProviderError, R>) =>
+    Effect.gen(function* () {
+      const check = yield* CurrentPublicationEngine;
+      if (!check) return yield* action;
+      const confirm = confirmSnapshotEngine({ ...options, identity: check.identity }, "restoreVolume");
+      yield* confirm.pipe(redactFailures(options.redactor));
+      check.confirm = confirm;
+      return yield* action.pipe(onHelperEngine(confirm));
+    });
   // A publication callback can resolve a different client than the one staging
-  // the snapshot. Check the client that will actually launch the witness.
+  // the snapshot. Even a label-only observation can supply the journal generation.
   const onObservationEngine =
     (store: string | undefined) =>
     <A>(observe: Effect.Effect<A, ProviderError>) =>
@@ -1756,7 +1768,14 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         const guard = yield* snapshotObservationGuard(snapshotEngine(store)).pipe(
           redactFailures(options.redactor),
         );
-        return yield* guard === undefined ? observe : observe.pipe(onHelperEngine(guard));
+        if (!guard) return yield* observe;
+        const confirm = (yield* snapshotRestoreEngine)
+          ? guard.pipe(redactFailures(options.redactor))
+          : Effect.void;
+        yield* confirm;
+        const result = yield* observe.pipe(onHelperEngine(guard));
+        yield* confirm;
+        return result;
       });
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
@@ -1882,6 +1901,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     ) =>
       locateVolume(observation, ref, lookup).pipe(
         onObservationEngine(lookup?.metadataOnly ? undefined : ref.store),
+        onPublicationEngine,
       ),
     volumeHolders: ((ref, lookup?) => {
       const read = readVolumeHolders(
@@ -1909,13 +1929,15 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         Effect.flatMap((holders) => {
           const helpers = holders.filter((holder) => holder.helper === true);
           if (helpers.length === 0) return Effect.succeed(holders);
-          return removeAllStaleVolumeHolders(options.api.request, {
+          const send = options.api.request;
+          return removeAllStaleVolumeHolders(send && guardHelperRemoval(send), {
             providerId: options.providerId,
             holders: helpers,
             redactor: options.redactor,
             ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
           }).pipe(Effect.andThen(read));
         }),
+        onPublicationEngine,
       );
     }) satisfies RuntimeProviderShape["volumeHolders"],
     observeVolume: (target: MountedVolumeTarget) => observeMountedVolume(observation, target),
@@ -1930,6 +1952,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           stdout: textDecoder.decode(stdout),
           stderr,
         })),
+        onPublicationEngine,
       ),
     runStream: (spec: EphemeralRunSpec): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> =>
       Stream.unwrap(

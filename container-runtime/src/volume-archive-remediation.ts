@@ -1,5 +1,5 @@
 import { VolumeOperationError } from "@lando/sdk/errors";
-import { snapshotEngineRemediation } from "./snapshot-engine.ts";
+import { snapshotRecoveryAdvice } from "./snapshot-engine.ts";
 import { runtimeRemediation } from "./transport-error.ts";
 
 export type ArchivePhase = "extract" | "publish" | "dispose";
@@ -27,11 +27,11 @@ export const phaseRemediation = (phase: ArchivePhase, stderr: string, input: Arc
         : runtimeRemediation;
     case "publish":
       if (input.exitCode === 0)
-        return `The new contents may already be installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to finish the swap.`;
+        return `The new contents may already be installed. ${snapshotRecoveryAdvice} Then run \`lando start\` to finish the swap.`;
       return `${outOfSpace(stderr) ? "Free disk space, then run" : "Run"} \`lando start\` to finish the swap.`;
     case "dispose":
       if (input.cause instanceof VolumeOperationError && input.cause.operation === "restoreVolume")
-        return `The new contents are installed. Do not repeat the restore. ${snapshotEngineRemediation} Then run \`lando start\` to remove the previous copy.`;
+        return `The new contents are installed. ${snapshotRecoveryAdvice} Then run \`lando start\` to remove the previous copy.`;
       return "The new contents are installed, so do not repeat the restore. The next `lando start` removes the previous copy.";
     default:
       return phase satisfies never;

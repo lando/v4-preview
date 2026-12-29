@@ -8,7 +8,8 @@ import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { identityRedactor } from "@lando/sdk/command-result";
 import { snapshotHandle } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
-import { Effect } from "effect";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
+import { Effect, Exit } from "effect";
 import { runScoped, store, withCatalog } from "./catalog-fixture.ts";
 
 const generation = "00000000-0000-4000-8000-000000000001";
@@ -72,13 +73,20 @@ test.each([
   "legacy lock locator",
   "publication locator",
   "redirected publication locator",
+  "redirected label-only locator",
   "final list",
   "unchanged",
 ])("native restore confines adopted target observations to the recording engine: %s", (when) =>
   withCatalog(async (f) => {
     const { engine, provider, foreign, change, switchOnWitness } = managed(f.owner.appRoot);
-    const redirected = when === "redirected publication locator" ? managed(f.owner.appRoot) : undefined;
+    const redirected = when.startsWith("redirected") ? managed(f.owner.appRoot) : undefined;
     redirected?.change();
+    if (when === "redirected label-only locator") {
+      redirected?.engine.assets.volumes.set(store.store, {
+        Name: store.store,
+        Labels: { "dev.lando.volume-owner": f.owner.appRoot, "dev.lando.volume-instance": "replacement" },
+      });
+    }
     let staged = false;
     let restoring = false;
     const mover = f.mover(
@@ -133,6 +141,29 @@ test.each([
     );
   }),
 );
+
+test("the publication of a legacy image keeps the engine proven by inspection", () =>
+  withCatalog(async (f) => {
+    const { provider, change } = managed(f.owner.appRoot);
+    const mover = f.mover(f.provider(provider));
+    const handle = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
+    const info = await runScoped(mover.resolveSnapshot(handle.id, {}));
+    if (!info.native?.engine) throw new Error("Expected a bound native capture");
+    const { engine, ...legacy } = info.native;
+    await f.put({ ...info, native: legacy });
+    const { coordinationKey } = await runScoped(provider.locateVolume(store));
+
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(mover.restore(handle, store, { onCommit: change })),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(await runScoped(readVolumePublication(f.stateStore, coordinationKey))).toMatchObject({
+      engine,
+      operation: "restore-native",
+      snapshotId: handle.id,
+    });
+  }));
 
 test("a missing legacy image cannot authorize an adopted target witness", () =>
   withCatalog(async (f) => {
