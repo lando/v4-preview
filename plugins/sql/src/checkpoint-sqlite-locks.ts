@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { type SqlCommandFailedError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipantRestore, SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import { planAppIdentity } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
@@ -24,7 +24,7 @@ type HeldLock = {
       readonly snapshotId: string;
       readonly helper: SqliteHelperContext;
       readonly mutation: Mutation;
-      readonly publish?: Effect.Effect<void, SqlCommandFailedError>;
+      readonly publish?: Effect.Effect<void, SqlRecoveryUnavailableError>;
     }
 );
 
@@ -160,7 +160,7 @@ const withOneLock = <A, E, R>(request: LockRequest, body: Effect.Effect<A, E, R>
               return yield* Effect.raceFirst(restore, locked.mutation.exited);
             }),
           ),
-        { mutation: true },
+        { mutation: "checkpoint-restore" },
       ),
     );
   }).pipe(

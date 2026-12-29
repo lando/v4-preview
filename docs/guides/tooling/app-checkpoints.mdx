@@ -108,7 +108,11 @@ If a declared SQLite file is gone and you don't need a backup of the other store
 lando checkpoint:restore before-migration --no-snapshot --yes
 ```
 
-This works when the file's folder is your app folder mounted straight from the host, not a volume and not a file-synced copy. Lando creates the file only when it can prove nothing else can write to it while it appears, and it never replaces a file that turned up in the meantime. If it can't prove that, the restore fails. The restored file starts in SQLite's rollback-journal mode (`journal_mode=DELETE`), so turn WAL back on if your app expects it.
+The file must be under your app folder mounted directly from the host, not on a volume or a file-synced copy. Lando locks the restored file before it appears and never replaces a file that turned up in the meantime. If Lando can't verify the lock, the restore fails. The file starts in SQLite's rollback-journal mode (`journal_mode=DELETE`), so turn WAL back on if your app expects it.
+
+Only the owner can read or write the new file (`0600`). Lando creates it as the service's [project user](../services/file-ownership.mdx). Without a project user, Lando uses the service's non-root `user:` if it specifies both a numeric UID and GID, for example `user: "100:101"`. Otherwise, including when the service uses a name or the image's default user, Lando uses the owner of the nearest existing folder. If your app runs as a different user, it may not be able to open the restored file.
+
+The account creating the file needs permission to write to and enter the folder. Lando creates missing folders only if that account also owns the app folder. Otherwise, the folders must already exist. Restoring an existing database keeps its owner.
 
 Without `--no-snapshot`, the restore fails with `AppCheckpointRestoreError` and the `reason` `restore-preparation`, because a missing file has no data to save in the `pre-restore` checkpoint. The nested `SqlRecoveryUnavailableError` gives a `lando db:restore` command that puts that one file back. Run it, then restore the checkpoint again.
 

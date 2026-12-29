@@ -1,5 +1,7 @@
+import { serviceProjectUserMapping } from "@lando/container-runtime/project-user-realization";
 import { sqliteContainerPath, sqliteMountAt } from "@lando/data-mover/sqlite-mount";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import { type AppPlanBase, isRootContainerUser } from "@lando/sdk/schema";
 
 import type { SqlFileTarget } from "./target.ts";
 import type { SqlPlanService } from "./views.ts";
@@ -86,10 +88,43 @@ export const requireSqliteCoveringMount = (
   return covering;
 };
 
-/** Accept only ownership returned by the read-only helper inspection. */
+/** Names and bare uids can resolve differently in the helper and service images. */
 export const sqliteHelperUser = (ownership: string): string | undefined => {
   const user = ownership.trim();
   if (!/^\d+:\d+$/u.test(user)) return undefined;
   const [uid, gid] = user.split(":").map(Number);
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? user : undefined;
+};
+
+export const sqliteHelperIdentity = (
+  inspection: string,
+  target: SqlFileTarget,
+  services: AppPlanBase["services"] | undefined,
+  checkpoint: boolean,
+) => {
+  const existed = !inspection.startsWith("missing\n");
+  const owner = sqliteHelperUser(existed ? inspection : inspection.slice("missing\n".length));
+  if (owner === undefined)
+    return new SqlRecoveryUnavailableError({
+      message: `Cannot establish SQLite ownership for ${target.name}.`,
+      service: target.name,
+      reason: "The helper returned invalid numeric uid:gid.",
+      remediation: "Check the database path and permissions, then retry.",
+    });
+  if (existed) return { existed, user: owner };
+
+  const service = Object.values(services ?? {}).find((service) => service.name === target.name);
+  if (service?.projectUser !== undefined) {
+    const { uid, gid } = service.projectUser;
+    const usernsMode =
+      serviceProjectUserMapping(service) === "userns-keep-id" ? `keep-id:uid=${uid},gid=${gid}` : undefined;
+    return { existed, user: `${uid}:${gid}`, usernsMode };
+  }
+  // A checkpoint publishes a 0600 inode. Group access to the directory does not
+  // let the service open a file created as the directory owner.
+  if (checkpoint && service?.processUser.source === "user") {
+    const writer = sqliteHelperUser(service.processUser.user);
+    if (writer !== undefined && !isRootContainerUser(writer)) return { existed, user: writer };
+  }
+  return { existed, user: owner };
 };

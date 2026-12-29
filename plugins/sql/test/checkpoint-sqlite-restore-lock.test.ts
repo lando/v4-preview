@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { sqliteHelperImage } from "@lando/container-runtime/data-plane";
 import { snapshotArchivePath, sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeLandoPaths } from "@lando/paths";
+import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -24,30 +25,49 @@ import { checkpointMember } from "../src/checkpoint-target.ts";
 import { packSqliteTarFile, unpackSqliteTarFile } from "../src/sqlite-archive.ts";
 import { hostSqliteRunner, runHostSqlite as sqlite } from "./support/host-sqlite.ts";
 
-const hostSqlite = Bun.which("sqlite3");
+const foreignWriter = process.getuid?.() === 100 ? "101:200" : "100:200";
+const cases = [
+  { captureRecovery: true },
+  { captureRecovery: false },
+  { captureRecovery: true, volume: true },
+  { captureRecovery: false, volume: true },
+  { captureRecovery: false, interrupt: true },
+  { captureRecovery: false, damaged: true },
+  { captureRecovery: false, missing: true },
+  { captureRecovery: false, missing: true, nested: true },
+  { captureRecovery: false, missing: true, nested: true, user: foreignWriter },
+  { captureRecovery: false, missing: true, nested: true, mode: 0o500 },
+  { captureRecovery: false, missing: true, nested: true, mode: 0o600 },
+  { captureRecovery: false, missing: true, cancelAtLink: true },
+  { captureRecovery: false, missing: true, externalCreates: true },
+  { captureRecovery: false, missing: true, interrupt: true },
+  { captureRecovery: true, missing: true },
+];
+const runnable = cases.filter(({ mode }) => mode === undefined || process.getuid?.() !== 0);
 
-test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
-  { captureRecovery: true, interrupt: false, missing: false, externalCreates: false },
-  { captureRecovery: false, interrupt: false, missing: false, externalCreates: false },
-  { captureRecovery: true, interrupt: false, missing: false, externalCreates: false, volume: true },
-  { captureRecovery: false, interrupt: false, missing: false, externalCreates: false, volume: true },
-  { captureRecovery: false, interrupt: true, missing: false, externalCreates: false },
-  { captureRecovery: false, interrupt: false, missing: false, externalCreates: false, damaged: true },
-  { captureRecovery: false, interrupt: false, missing: true, externalCreates: false },
-  { captureRecovery: false, interrupt: false, missing: true, externalCreates: false, cancelAtLink: true },
-  { captureRecovery: false, interrupt: false, missing: true, externalCreates: true },
-  { captureRecovery: false, interrupt: true, missing: true, externalCreates: false },
-  { captureRecovery: true, interrupt: false, missing: true, externalCreates: false },
-])(
+test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(runnable)(
   "checkpoint restore excludes external SQLite writers (%p)",
-  async ({ captureRecovery, interrupt, missing, externalCreates, volume, damaged, cancelAtLink }) => {
+  async ({ captureRecovery, interrupt, missing, externalCreates, volume, damaged, ...options }) => {
+    const { nested, user, mode, cancelAtLink } = options;
     const root = AbsolutePath.make(makeProcessTestDir("lando-checkpoint-sqlite-lock-"));
     const service = ServiceName.make("appserver");
-    const path = volume ? "data/site.sqlite" : "site.sqlite";
+    const path = volume || nested ? "data/site.sqlite" : "site.sqlite";
     const db = join(root, path);
+    const source = nested ? join(root, "source.sqlite") : db;
     if (volume) await mkdir(dirname(db));
+    if (mode !== undefined) await mkdir(dirname(db), { mode });
     const store = sqliteSnapshotStore(path);
     const data = { name: "app-data", kind: "data", scope: "app" } as const;
+    const app = {
+      type: "bind",
+      source: root,
+      target: PortablePath.make(root),
+      role: "app",
+      realization: "passthrough",
+      readOnly: false,
+    } as const;
+    const target = PortablePath.make(dirname(db));
+    const storage = { type: "volume", store: data.name, target, readOnly: false } as const;
     const plan = makeExecutableAppPlanFixture({
       root,
       id: AppId.make("app"),
@@ -56,40 +76,16 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
         [service]: makeServicePlanFixture({
           name: service,
           type: "php:8.3",
+          ...(user === undefined ? {} : { user }),
           sqlite: { path },
-          mounts: [
-            {
-              type: "bind",
-              source: root,
-              target: PortablePath.make(root),
-              role: "app",
-              realization: "passthrough",
-              readOnly: false,
-            },
-            ...(volume
-              ? [
-                  {
-                    type: "volume" as const,
-                    store: data.name,
-                    target: PortablePath.make(dirname(db)),
-                    readOnly: false,
-                  },
-                ]
-              : []),
-          ],
+          mounts: volume ? [app, storage] : [app],
         }),
       },
     });
     const owner = planAppIdentity(plan);
     const paths = makeLandoPaths({ userDataRoot: join(root, "state"), env: {} });
-    expect(
-      (
-        await sqlite(
-          db,
-          `${missing ? "PRAGMA journal_mode=WAL;" : ""} CREATE TABLE state(value TEXT); INSERT INTO state VALUES ('checkpoint');`,
-        )
-      ).code,
-    ).toBe(0);
+    const create = "CREATE TABLE state(value TEXT); INSERT INTO state VALUES ('checkpoint');";
+    expect((await sqlite(source, missing ? `PRAGMA journal_mode=WAL; ${create}` : create)).code).toBe(0);
     const address = {
       owner,
       store: { app: plan.id, store },
@@ -98,8 +94,8 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
     };
     const archive = await Effect.runPromise(snapshotArchivePath(paths, address));
     await mkdir(dirname(archive), { recursive: true });
-    const packed = await Effect.runPromise(packSqliteTarFile(db, archive, address.format));
-    if (missing) await Bun.file(db).delete();
+    const packed = await Effect.runPromise(packSqliteTarFile(source, archive, address.format));
+    if (missing) await Bun.file(source).delete();
     else expect((await sqlite(db, "UPDATE state SET value='before restore';")).code).toBe(0);
     const snapshot = SnapshotInfo.make({
       ...address,
@@ -127,15 +123,10 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
             if (missing) {
               yield* Effect.promise(async () => {
                 await expect(lstat(db)).rejects.toMatchObject({ code: "ENOENT" });
-                if (externalCreates)
-                  expect(
-                    (
-                      await sqlite(
-                        db,
-                        "CREATE TABLE state(value TEXT); INSERT INTO state VALUES ('external');",
-                      )
-                    ).code,
-                  ).toBe(0);
+                if (externalCreates) {
+                  const external = "CREATE TABLE state(value TEXT); INSERT INTO state VALUES ('external');";
+                  expect((await sqlite(db, external)).code).toBe(0);
+                }
               });
               if (interrupt) return yield* Effect.interrupt;
               yield* restoreCheckpointSqlite(restore, member);
@@ -191,6 +182,14 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
       ),
       { signal: controller.signal },
     );
+    if (nested && (user !== undefined || mode !== undefined)) {
+      if (!Exit.isFailure(outcome)) throw new Error("The restore accepted an unsafe parent.");
+      expect(Cause.squash(outcome.cause)).toBeInstanceOf(SqlRecoveryUnavailableError);
+      expect(progress).toEqual([]);
+      if (mode === undefined) await expect(lstat(dirname(db))).rejects.toMatchObject({ code: "ENOENT" });
+      else expect(await readdir(dirname(db))).toEqual([]);
+      return;
+    }
     if (damaged) {
       expect(Exit.isFailure(outcome)).toBe(true);
       expect(progress).toEqual([]);
@@ -229,7 +228,9 @@ test.skipIf(process.platform !== "linux" || hostSqlite === null).each([
     });
     if (missing) {
       expect((await sqlite(db, "PRAGMA main.journal_mode;")).value).toBe("delete");
-      expect((await readdir(root)).sort()).toEqual([path, "state"]);
+      expect((await lstat(db)).mode & 0o777).toBe(0o600);
+      if (nested) expect(await readdir(dirname(db))).toEqual(["site.sqlite"]);
+      expect((await readdir(root)).sort()).toEqual([nested ? "data" : path, "state"]);
     }
     if (captureRecovery) {
       if (!Exit.isSuccess(outcome) || outcome.value === undefined)

@@ -13,7 +13,7 @@ import { dumpTransferError } from "./dump-transfer-error.ts";
 import type { SqlRuntimeObservationDeps } from "./runtime-observation.ts";
 import { removeSqliteHelperScratch } from "./sqlite-helper-files.ts";
 import { checkedSqliteHelper } from "./sqlite-helper-run.ts";
-import { requireSqliteCoveringMount, sqliteContainerPath, sqliteHelperUser } from "./sqlite-mount.ts";
+import { requireSqliteCoveringMount, sqliteContainerPath, sqliteHelperIdentity } from "./sqlite-mount.ts";
 import type { SqlFileTarget } from "./target.ts";
 import type { SqlPlanService } from "./views.ts";
 
@@ -104,12 +104,15 @@ const discardScratch = (...scratch: Parameters<typeof removeSqliteHelperScratch>
     ),
   );
 
+type SqliteHelperMode = boolean | "checkpoint-restore";
+
 export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function* (
   deps: SqliteHelperDeps,
   service: SqlPlanService,
   target: SqlFileTarget,
-  mutation = false,
+  mode: SqliteHelperMode = false,
 ) {
+  const mutation = mode !== false;
   const covering = requireSqliteCoveringMount(service, target, mutation);
   if (covering instanceof SqlRecoveryUnavailableError) return yield* Effect.fail(covering);
   const dbPath = sqliteContainerPath(service, target);
@@ -166,33 +169,14 @@ export const prepareSqliteHelper = Effect.fn("Sql.prepareSqliteHelper")(function
       (reason) => Effect.fail(sqliteDatabasePathError(target, reason)),
     ),
   );
-  const existed = !inspected.stdout.startsWith("missing\n");
-  // A database this helper creates belongs to the project user. An existing
-  // file keeps its observed owner, which is what makes the file editable at all.
-  const projectUser = Object.values(deps.applied.services ?? {}).find(
-    (service) => String(service.name) === target.name,
-  )?.projectUser;
-  // A new database belongs to the project user. Its ids only mean the
-  // project identity inside the service container's user namespace, so the
-  // helper must borrow that exact keep-id mapping as well.
-  const creatingProjectUser = existed ? undefined : projectUser;
-  const user =
-    creatingProjectUser === undefined
-      ? sqliteHelperUser(existed ? inspected.stdout : inspected.stdout.slice("missing\n".length))
-      : `${creatingProjectUser.uid}:${creatingProjectUser.gid}`;
-  const usernsMode =
-    creatingProjectUser === undefined
-      ? undefined
-      : `keep-id:uid=${creatingProjectUser.uid},gid=${creatingProjectUser.gid}`;
-  if (user === undefined)
-    return yield* Effect.fail(
-      new SqlRecoveryUnavailableError({
-        message: `Cannot establish SQLite ownership for ${target.name}.`,
-        service: target.name,
-        reason: "The helper returned invalid numeric uid:gid.",
-        remediation: "Check the database path and permissions, then retry.",
-      }),
-    );
+  const identity = sqliteHelperIdentity(
+    inspected.stdout,
+    target,
+    deps.applied.services,
+    mode === "checkpoint-restore",
+  );
+  if (identity instanceof SqlRecoveryUnavailableError) return yield* identity;
+  const { existed, user, usernsMode } = identity;
   const scratchParent = join(
     deps.paths.ownerSnapshotsDir(planAppIdentity(deps.applied).ownerKey),
     "sqlite-helper",
@@ -243,7 +227,7 @@ export const withSqliteHelper = <A, E, R>(
   service: SqlPlanService,
   target: SqlFileTarget,
   body: (helper: SqliteHelperContext) => Effect.Effect<A, E, R>,
-  options?: { readonly recoveryFile?: () => string | undefined; readonly mutation?: boolean },
+  options?: { readonly recoveryFile?: () => string | undefined; readonly mutation?: SqliteHelperMode },
 ) =>
   Effect.acquireUseRelease(
     prepareSqliteHelper(deps, service, target, options?.mutation),

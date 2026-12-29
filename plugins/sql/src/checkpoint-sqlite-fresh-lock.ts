@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
+import { mapFailures } from "@lando/sdk/command-result";
 import { SqlCommandFailedError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotInfo } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { stageSqliteCheckpoint } from "./checkpoint-sqlite-payload.ts";
+import { checkpointSqlFailure } from "./checkpoint-target.ts";
 import { type SqliteHelperContext, runSqliteHelper } from "./sqlite-helper.ts";
 import { lockSqliteMutation } from "./sqlite-mutation-session.ts";
 import type { SqliteSnapshotDeps } from "./sqlite-snapshot.ts";
 import type { SqlFileTarget } from "./target.ts";
 
-const prepareParent = `
+// A writer may use a shared directory but must not create a directory the checkout
+// owner cannot clean up. Compare uids as seen in the writer's namespace.
+const sqliteFreshDestination = `
 parent=\${1%/*}
 [ -n "$parent" ] || parent=/
 path=$parent
@@ -18,13 +22,18 @@ while [ "$path" != / ]; do
   path=\${path%/*}
   [ -n "$path" ] || path=/
 done
-mkdir -p "$parent"
+path=$parent
+while [ ! -e "$path" ]; do
+  path=\${path%/*}
+  [ -n "$path" ] || path=/
+done
+[ -d "$path" ] && [ -w "$path" ] && [ -x "$path" ] || exit 74
+if [ "$path" != "$parent" ]; then
+  [ "$(stat -c %u "$2")" -eq "\${3%:*}" ] || exit 75
+  mkdir -p "$parent"
+fi
 cd -P "$parent"
 [ "$(pwd -P)" = "$parent" ]
-`;
-
-const sqliteFreshDestination = `
-${prepareParent}
 name=./\${1##*/}
 for file in "$name" "$name-wal" "$name-shm" "$name-journal"; do
   [ ! -e "$file" ] && [ ! -L "$file" ] || exit 73
@@ -44,31 +53,42 @@ export const lockFreshSqliteCheckpoint = Effect.fn("Sql.lockFreshSqliteCheckpoin
   const alias = posix.join(directory, "probe.sqlite");
   const run = (command: readonly string[], captureStdout = false) =>
     runSqliteHelper(deps, target, helper, command, { captureStdout });
-  yield* Effect.acquireRelease(
+  // sqliteContainerPath appends the declared relative path to the direct app bind.
+  const checkout = helper.dbPath.slice(0, -target.path.length);
+  const atDestination = (command: "sqlite-stage" | "sqlite-publish-locked") =>
     run([
       "sh",
       "-eu",
       "-c",
-      `${sqliteFreshDestination}\nmkdir -m 700 "$2"`,
-      "sqlite-stage",
+      sqliteFreshDestination + (command === "sqlite-stage" ? 'mkdir -m 700 "$4"' : 'ln -T "$4" "$name"'),
+      command,
       helper.dbPath,
-      directory,
-    ]),
-    () =>
-      run([
-        "sh",
-        "-eu",
-        "-c",
-        'rm -f "$1" "$2"; rmdir "$3"',
-        "sqlite-discard",
-        alias,
-        staged,
-        directory,
-      ]).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not remove the staged SQLite checkpoint file.", cause),
-        ),
+      checkout,
+      helper.user,
+      command === "sqlite-stage" ? directory : staged,
+    ]).pipe(
+      Effect.asVoid,
+      mapFailures((cause) => {
+        if (cause.exitCode !== 74 && cause.exitCode !== 75) return checkpointSqlFailure(target.name, cause);
+        return new SqlRecoveryUnavailableError({
+          message: `Cannot create SQLite file ${target.path}.`,
+          service: target.name,
+          reason:
+            cause.exitCode === 74
+              ? `The SQLite writer ${helper.user} cannot write to or traverse the destination directory.`
+              : `Creating directories as ${helper.user} would leave them owned by a different user than the checkout.`,
+          remediation:
+            "Use a project user mapped to the checkout owner, or an existing directory writable and searchable by the service user.",
+          cause,
+        });
+      }),
+    );
+  yield* Effect.acquireRelease(atDestination("sqlite-stage"), () =>
+    run(["sh", "-eu", "-c", 'rm -f "$1" "$2"; rmdir "$3"', "sqlite-discard", alias, staged, directory]).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not remove the staged SQLite checkpoint file.", cause),
       ),
+    ),
   );
   yield* run(["cp", payload, staged]);
   yield* run(["chmod", "0600", staged]);
@@ -126,14 +146,6 @@ export const lockFreshSqliteCheckpoint = Effect.fn("Sql.lockFreshSqliteCheckpoin
   return {
     mutation,
     // The stage name must remain until the scoped connection to that inode is closed.
-    publish: run([
-      "sh",
-      "-eu",
-      "-c",
-      `${sqliteFreshDestination}\nln -T "$2" "$name"`,
-      "sqlite-publish-locked",
-      helper.dbPath,
-      staged,
-    ]).pipe(Effect.asVoid),
+    publish: atDestination("sqlite-publish-locked"),
   };
 });

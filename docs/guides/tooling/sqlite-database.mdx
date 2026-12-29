@@ -105,7 +105,7 @@ Before changing an existing database, Lando captures a recovery snapshot under t
 
 If the operation fails and Lando cannot resume the service or verify its readiness, the command keeps the operation's error primary and adds a warning with `lando start` as the fix. The warning does not prove the service is stopped. With `--format=json`, that warning is in `warnings` with code `LANDO_SERVICE_NOT_RESUMED` and the service under `context.service`.
 
-When the database file does not exist yet, import, restore, and reset create it along with any missing parent directories, owned like the nearest existing directory. No recovery snapshot is taken because there was nothing to protect, and the result says so with `recoverySkipped: "database-missing"`.
+When the database file doesn't exist yet, `db:import`, `db:restore`, and `db:reset` create it and any missing parent directories as the service's [project user](../services/file-ownership.mdx). Without a project user, Lando uses the owner of the nearest existing directory. There's nothing to back up, so the result says `recoverySkipped: "database-missing"`. [Restoring a missing file from an app checkpoint](./app-checkpoints.mdx#restore-a-sqlite-file-that-is-missing) has different ownership and directory requirements.
 
 ## Prune saved snapshots
 

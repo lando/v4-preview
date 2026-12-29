@@ -1,0 +1,48 @@
+import { afterEach, expect, test } from "bun:test";
+import { PROJECT_USER_MAPPING_EXTENSION_KEY } from "@lando/container-runtime/project-user-realization";
+import { ServiceName } from "@lando/sdk/schema";
+import { makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { withSqliteHelper } from "../src/sqlite-helper.ts";
+import { cleanupSqlTestDeps } from "./support/fakes.ts";
+import { sqlitePayloadFixture } from "./support/sqlite-payload.ts";
+
+afterEach(cleanupSqlTestDeps);
+
+const writer = { user: "501:200" };
+const projectUser = { name: "www-data", uid: 33, gid: 34 };
+const renumbered = {
+  user: "33:34",
+  projectUser: { name: "501", uid: 501, gid: 20 },
+  processUser: { source: "project-user", user: "501:20" },
+  extensions: { [PROJECT_USER_MAPPING_EXTENSION_KEY]: "image-renumber" },
+} as const;
+
+test.each([
+  { plan: writer, expected: "501:200" },
+  { plan: writer, exists: true, expected: "100:200" },
+  { plan: writer, ordinary: true, expected: "100:200" },
+  { plan: {}, expected: "100:200" },
+  { plan: { user: "www-data" }, expected: "100:200" },
+  { plan: { user: "501" }, expected: "100:200" },
+  { plan: { user: "0:0" }, expected: "100:200" },
+  { plan: { projectUser }, expected: "33:34", namespace: "keep-id:uid=33,gid=34" },
+  { plan: { projectUser }, exists: true, expected: "100:200" },
+  { plan: renumbered, expected: "501:20" },
+])("SQLite uses the service writer only for new checkpoint files (%p)", async (row) => {
+  const { deps, target } = await sqlitePayloadFixture({ exists: row.exists === true });
+  const sqlite = deps.sqlite;
+  const service = deps.plan.services[target.name];
+  if (sqlite === undefined || service === undefined) throw new TypeError("Expected a SQLite service.");
+  const planned = makeServicePlanFixture({ name: ServiceName.make(target.name), ...row.plan });
+  const identity = await Effect.runPromise(
+    withSqliteHelper(
+      { ...sqlite, applied: { ...sqlite.applied, services: { [planned.name]: planned } } },
+      service,
+      target,
+      ({ spec }) => Effect.succeed({ user: spec.user, namespace: spec.usernsMode }),
+      { mutation: row.ordinary ? true : "checkpoint-restore" },
+    ),
+  );
+  expect(identity).toEqual({ user: row.expected, namespace: row.namespace });
+});
