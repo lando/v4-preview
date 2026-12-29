@@ -65,7 +65,7 @@ export const privateFileDebug = (stage: string, detail = ""): void => {
 const POWERSHELL_RELATIVE_PATH = ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"] as const;
 const PWSH_RELATIVE_PATH = ["PowerShell", "7", "pwsh.exe"] as const;
 const MAX_RESPONSE_BYTES = 4_096;
-// A new PowerShell process may need to load the security module before replying.
+// A new PowerShell process pays its cold start before replying.
 const DEFAULT_COLD_START_TIMEOUT_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -76,13 +76,13 @@ const windowsPowerShellWorkerEnv = (
   const childEnv = Object.fromEntries(
     Object.entries(env).filter(([key]) => key.toLowerCase() !== "psmodulepath"),
   );
-  // PowerShell 5.1 must load its own Security module. A parent pwsh session can
-  // prepend PowerShell 7 modules, whose TypeData breaks Set-Acl during autoload.
+  // PowerShell 5.1 must not inherit a parent pwsh session's module path:
+  // PowerShell 7 modules prepended there break 5.1 module autoload.
   childEnv.PSModulePath = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules");
   return childEnv;
 };
 
-const aclAssertions = (inheritance: string, read = "Get-Acl -LiteralPath $path") =>
+const aclAssertions = (inheritance: string, read: string) =>
   `
 $actual = ${read}
 $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
@@ -95,26 +95,37 @@ const NO_INHERITANCE = "[Security.AccessControl.InheritanceFlags]::None";
 const DIRECTORY_INHERITANCE =
   "$([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)";
 const FILE_ACL_ASSERTIONS = aclAssertions(NO_INHERITANCE, "Read-FileAcl $path");
-const DIRECTORY_ACL_ASSERTIONS = aclAssertions(DIRECTORY_INHERITANCE);
+const DIRECTORY_ACL_ASSERTIONS = aclAssertions(DIRECTORY_INHERITANCE, "Read-DirectoryAcl $path");
 
 const FILE_ACL_OPERATIONS = `
 $isCore = $PSVersionTable.PSEdition -eq 'Core'
 if ($isCore) { Add-Type -AssemblyName System.IO.FileSystem.AccessControl }
 $accessSection = [Security.AccessControl.AccessControlSections]::Access
-$specialFile = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint
+# ACL reads and writes go through .NET, never the ACL cmdlets. In the
+# guide scenario on Windows x64 (PR #4455) this script, spawned after
+# the parent consumed its stdin pipe to EOF, hung between the security
+# module preload and the readiness announcement; the only cmdlet in
+# that span was the cmdlet read in the request-directory assertions, the
+# same shape as the earlier stream-read hangs in that context, while
+# native tests without stdin consumption passed. .NET access-control
+# APIs follow reparse points to their target, as the cmdlets did,
+# and need no SeSecurityPrivilege to replace an already-protected
+# directory ACL, which the write cmdlet did.
 function Read-FileAcl([string]$path) {
-  if (([IO.File]::GetAttributes($path) -band $specialFile) -ne 0) {
-    return Get-Acl -LiteralPath $path
-  }
   if ($isCore) {
     return [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($path), $accessSection)
   }
   return [IO.File]::GetAccessControl($path, $accessSection)
 }
+function Read-DirectoryAcl([string]$path) {
+  if ($isCore) {
+    return [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($path), $accessSection)
+  }
+  return [IO.Directory]::GetAccessControl($path, $accessSection)
+}
 function Test-PrivateDirectory([string]$path) {
   return ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::Directory) -ne 0
 }
-# Set-Acl needs SeSecurityPrivilege to replace the ACL of a directory that is already protected.
 function Write-DirectoryAcl([string]$path, $acl) {
   if ($isCore) {
     [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($path), $acl)
@@ -122,10 +133,8 @@ function Write-DirectoryAcl([string]$path, $acl) {
     [IO.Directory]::SetAccessControl($path, $acl)
   }
 }
-function Write-FileAcl([string]$path, $acl, [IO.FileAttributes]$attributes) {
-  if (($attributes -band $specialFile) -ne 0) {
-    Set-Acl -LiteralPath $path -AclObject $acl
-  } elseif ($isCore) {
+function Write-FileAcl([string]$path, $acl) {
+  if ($isCore) {
     [IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]::new($path), $acl)
   } else {
     [IO.File]::SetAccessControl($path, $acl)
@@ -134,24 +143,26 @@ function Write-FileAcl([string]$path, $acl, [IO.FileAttributes]$attributes) {
 `.trim();
 
 export const OWNER_ONLY_FILE_ACL_BODY = `
-$attributes = [IO.File]::GetAttributes($path)
-$acl = New-Object Security.AccessControl.FileSecurity
+$acl = [Security.AccessControl.FileSecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
-$rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)
+$rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)
 $acl.SetAccessRule($rule)
-Write-FileAcl $path $acl $attributes
+Write-FileAcl $path $acl
 ${FILE_ACL_ASSERTIONS}
 `.trim();
 
 export const VERIFY_OWNER_ONLY_FILE_ACL_BODY = FILE_ACL_ASSERTIONS;
 
 /** Directories made private by an earlier Lando grant this user alone too, but new entries do not inherit it. */
-const VERIFY_DIRECTORY_ACL_BODY = aclAssertions(`@(${NO_INHERITANCE}, ${DIRECTORY_INHERITANCE})`);
+const VERIFY_DIRECTORY_ACL_BODY = aclAssertions(
+  `@(${NO_INHERITANCE}, ${DIRECTORY_INHERITANCE})`,
+  "Read-DirectoryAcl $path",
+);
 const DIRECTORY_ACL_BODY = `
 if (-not (Test-PrivateDirectory $path)) { throw 'Expected a private directory.' }
-$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl = [Security.AccessControl.DirectorySecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
-$rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, [Security.AccessControl.FileSystemRights]::FullControl, ${DIRECTORY_INHERITANCE}, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
+$rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, [Security.AccessControl.FileSystemRights]::FullControl, ${DIRECTORY_INHERITANCE}, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
 $acl.SetAccessRule($rule)
 Write-DirectoryAcl $path $acl
 ${DIRECTORY_ACL_ASSERTIONS}
@@ -179,19 +190,10 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
 Write-WorkerDebugStage 'identity-done'
 ${FILE_ACL_OPERATIONS}
 Write-WorkerDebugStage 'operations-defined'
-# Load the security module before the operation, so module autoload does
-# not surface as an operation refusal. (The PR #4403 native
-# first-operation failures turned out to be spawn ENAMETOOLONG from the
-# oversized -EncodedCommand, fixed by the compressed bootstrap in the
-# parent; the preload stays as cheap insurance.)
-try {
-  Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
-  Write-WorkerDebugStage 'security-module-loaded'
-} catch {
-  $moduleErrorType = 'unknown'
-  try { $moduleErrorType = $_.Exception.GetType().Name } catch { }
-  Write-WorkerDebugStage "security-module-failed error-type=$moduleErrorType"
-}
+# No security-module cmdlets are used anywhere below, so
+# there is no security-module preload: ACL work is .NET-only (see
+# FILE_ACL_OPERATIONS), which also removes the module autoload from
+# the cold-start path.
 # Persistent worker: requests arrive as files dropped in a per-worker
 # request directory, answers are JSON lines on stdout. PowerShell never
 # reads a request from a stream. Every stream variant hung in the guide
@@ -228,14 +230,17 @@ $workerWriter.AutoFlush = $true
 if ([String]::IsNullOrWhiteSpace($requestDir) -or [String]::IsNullOrWhiteSpace($workerToken) -or $parentPid -le 0 -or -not [IO.Directory]::Exists($requestDir)) { exit 1 }
 try {
   $path = $requestDir
+  Write-WorkerDebugStage 'request-dir-acl-start'
   ${DIRECTORY_ACL_BODY}
+  Write-WorkerDebugStage 'request-dir-acl-done'
 } catch {
   $errorType = 'unknown'
   try { $errorType = $_.Exception.GetType().Name } catch { }
   Write-WorkerDebugStage "request-dir-acl-failed error-type=$errorType"
   exit 1
 }
-$workerWriter.WriteLine((@{ ready = $true } | ConvertTo-Json -Compress))
+Write-WorkerDebugStage 'ready-write-start'
+$workerWriter.WriteLine('{"ready":true}')
 $workerWriter.Flush()
 Write-WorkerDebugStage 'ready'
 $polls = 0
@@ -243,10 +248,13 @@ while ($true) {
   if (-not [IO.Directory]::Exists($requestDir)) { exit 0 }
   $polls += 1
   # Orphan guard: if the parent died without closing us, do not linger.
-  if (($polls % 100) -eq 0 -and $null -eq (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { exit 0 }
-  $requestFiles = @([IO.Directory]::GetFiles($requestDir, 'request-*.json') | Sort-Object)
+  if (($polls % 100) -eq 0) {
+    try { [Diagnostics.Process]::GetProcessById($parentPid).Dispose() } catch { exit 0 }
+  }
+  $requestFiles = [IO.Directory]::GetFiles($requestDir, 'request-*.json')
+  [Array]::Sort($requestFiles)
   if ($requestFiles.Count -eq 0) {
-    Start-Sleep -Milliseconds 10
+    [Threading.Thread]::Sleep(10)
     continue
   }
   foreach ($requestFile in $requestFiles) {
@@ -262,7 +270,7 @@ while ($true) {
       $id = [string]$request.id
       $operation = [string]$request.operation
       $pathBase64 = [string]$request.pathBase64
-      if ([String]::IsNullOrWhiteSpace($id) -or [String]::IsNullOrWhiteSpace($pathBase64)) { throw 'Invalid private file request.' }
+      if ($id -notmatch '^[0-9]+$' -or [String]::IsNullOrWhiteSpace($pathBase64)) { throw 'Invalid private file request.' }
       $path = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($pathBase64))
       if ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($path)) -cne $pathBase64 -or $path.Contains([char]0) -or [String]::IsNullOrWhiteSpace($path)) { throw 'Invalid private file path encoding.' }
       Write-WorkerDebugStage "request operation=$operation id=$id"
@@ -280,7 +288,7 @@ while ($true) {
       } else {
         throw 'Invalid private file operation.'
       }
-      $workerWriter.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
+      $workerWriter.WriteLine('{"id":"' + $id + '","ok":true}')
       $workerWriter.Flush()
       Write-WorkerDebugStage "response-written id=$id ok=true"
     } catch {
@@ -292,7 +300,7 @@ while ($true) {
       Write-WorkerDebugStage "request-error error-type=$errorType"
       if (-not [String]::IsNullOrWhiteSpace($id)) {
         try {
-          $workerWriter.WriteLine((@{ id = $id; ok = $false; error = $errorType } | ConvertTo-Json -Compress))
+          $workerWriter.WriteLine('{"id":"' + $id + '","ok":false,"error":"' + $errorType + '"}')
           $workerWriter.Flush()
           Write-WorkerDebugStage "response-written id=$id ok=false"
         } catch { }

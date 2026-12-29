@@ -71,9 +71,24 @@ describe("owner-only private file access", () => {
     expect(worker.commands[0]?.join(" ")).not.toContain(path);
     expect(worker.requests).toEqual([{ id: "1", operation: "enforce", path }]);
     expect(OWNER_ONLY_FILE_ACL_BODY).toContain("SetAccessRuleProtection($true, $false)");
-    expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Write-FileAcl $path $acl $attributes");
+    expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Write-FileAcl $path $acl");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.File]::GetAccessControl($path, $accessSection)");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "[IO.Directory]::GetAccessControl($path, $accessSection)",
+    );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.FileSystemAclExtensions]::GetAccessControl");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Security.AccessControl.FileSecurity]::new()");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Security.AccessControl.DirectorySecurity]::new()");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "[Security.AccessControl.FileSystemAccessRule]::new(",
+    );
+    // ACL work is .NET-only: on Windows x64 the worker spawned after the
+    // parent consumed stdin to EOF hung before readiness with the ACL
+    // cmdlet read as the only cmdlet in that span (PR #4455), so neither
+    // ACL cmdlet nor the security module may come back.
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Get-Acl");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Set-Acl");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Microsoft.PowerShell.Security");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
       "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
     );
@@ -94,18 +109,16 @@ describe("owner-only private file access", () => {
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
       "[IO.Directory]::GetFiles($requestDir, 'request-*.json')",
     );
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("Start-Sleep -Milliseconds 10");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Threading.Thread]::Sleep(10)");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("TcpListener");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain(".ReadLine()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Read-WorkerLine");
-    // The security module loads before readiness; a refusal carries the
-    // script exception type name (never its message, which can carry
-    // the path).
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("Import-Module Microsoft.PowerShell.Security");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("error = $errorType");
+    // A refusal carries the script exception type name (never its
+    // message, which can carry the path).
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain('"error":"\' + $errorType');
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
