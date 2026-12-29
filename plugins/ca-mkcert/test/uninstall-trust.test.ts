@@ -359,40 +359,62 @@ describe("local CA uninstall step", () => {
   test("linux uninstall lists the same Gecko databases as discovery, including profiles without profiles.ini", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
     const home = join(dir, "home");
+    const xdgConfig = join(home, "xdg-config");
     const forks = [
-      { name: "Firefox", legacy: [".mozilla", "firefox"] as const, xdg: ["mozilla", "firefox"] as const },
-      { name: "Zen", legacy: [".zen"] as const, xdg: ["zen"] as const },
-      { name: "LibreWolf", legacy: [".librewolf"] as const, xdg: ["librewolf", "librewolf"] as const },
-      { name: "Floorp", legacy: [".floorp"] as const, xdg: ["floorp"] as const },
-      { name: "Waterfox", legacy: [".waterfox"] as const, xdg: undefined },
+      {
+        name: "Firefox",
+        legacy: [".mozilla", "firefox"] as const,
+        xdg: ["mozilla", "firefox"] as const,
+        flatpakId: "org.mozilla.firefox",
+      },
+      { name: "Zen", legacy: [".zen"] as const, xdg: ["zen"] as const, flatpakId: "app.zen_browser.zen" },
+      {
+        name: "LibreWolf",
+        legacy: [".librewolf"] as const,
+        xdg: ["librewolf", "librewolf"] as const,
+        flatpakId: "io.gitlab.librewolf-community",
+      },
+      {
+        name: "Floorp",
+        legacy: [".floorp"] as const,
+        xdg: ["floorp"] as const,
+        flatpakId: "one.ablaze.floorp",
+      },
+      {
+        name: "Waterfox",
+        legacy: [".waterfox"] as const,
+        xdg: undefined,
+        flatpakId: "net.waterfox.waterfox",
+      },
     ];
     const discovered: string[] = [];
     const unregistered: string[] = [];
-    for (const fork of forks) {
-      const registered = join(home, ...fork.legacy, "r.default");
-      const extra = join(home, ...fork.legacy, "orphan.default");
+    const addPair = async (root: string, registeredName: string, orphanName: string, iniName: string) => {
+      const registered = join(root, registeredName);
+      const extra = join(root, orphanName);
       await mkdir(registered, { recursive: true });
       await mkdir(extra, { recursive: true });
       await writeFile(join(registered, "cert9.db"), "");
       await writeFile(join(extra, "cert9.db"), "");
       await writeFile(
-        join(home, ...fork.legacy, "profiles.ini"),
-        "[Profile0]\nName=registered\nIsRelative=1\nPath=r.default\n",
+        join(root, "profiles.ini"),
+        `[Profile0]\nName=${iniName}\nIsRelative=1\nPath=${registeredName}\n`,
       );
-      discovered.push(posix.join(home, ...fork.legacy, "r.default"));
-      unregistered.push(posix.join(home, ...fork.legacy, "orphan.default"));
+      discovered.push(posix.join(root, registeredName));
+      unregistered.push(posix.join(root, orphanName));
+    };
+    for (const fork of forks) {
+      await addPair(join(home, ...fork.legacy), "r.default", "orphan.default", "registered");
       if (fork.xdg !== undefined) {
-        const xdgRegistered = join(home, ".config", ...fork.xdg, "x.default");
-        await mkdir(xdgRegistered, { recursive: true });
-        await writeFile(join(xdgRegistered, "cert9.db"), "");
-        await writeFile(
-          join(home, ".config", ...fork.xdg, "profiles.ini"),
-          "[Profile0]\nName=xdg\nIsRelative=1\nPath=x.default\n",
-        );
-        discovered.push(posix.join(home, ".config", ...fork.xdg, "x.default"));
+        await addPair(join(xdgConfig, ...fork.xdg), "x.default", "orphan.default", "xdg");
+      }
+      const flatpak = join(home, ".var", "app", fork.flatpakId);
+      await addPair(join(flatpak, ...fork.legacy), "f.default", "orphan.default", "flatpak");
+      if (fork.xdg !== undefined) {
+        await addPair(join(flatpak, "config", ...fork.xdg), "fx.default", "orphan.default", "flatpak-xdg");
       }
     }
-    const env = { CAROOT: caroot, HOME: home, PATH: "" };
+    const env = { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: xdgConfig, PATH: "" };
     const found = await discoverNssDatabases(env, "linux");
     const normalize = (dir: string) => posix.join(dir, ".");
     const foundDirs = found.map(({ dir }) => normalize(dir)).sort();
@@ -404,11 +426,10 @@ describe("local CA uninstall step", () => {
       new Set(["Firefox", "Zen", "LibreWolf", "Floorp", "Waterfox"]),
     );
     const step = await plan("linux", { env, ...realHomeAccess(home) });
+    expect(step.status).toBe("manual");
     for (const db of [...discovered, ...unregistered]) {
       expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${db}`)} -n '${NICKNAME}'\``);
     }
-    expect(step.detail).not.toContain("removed");
-    expect(step.detail).not.toContain("deletes the browser");
   });
 
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
