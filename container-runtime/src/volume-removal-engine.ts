@@ -2,6 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import type { EngineIdentity, VolumeIdentity } from "@lando/sdk/schema";
 import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
+import { storeErrorRemediation } from "@lando/state-store";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Context, Effect, Option } from "effect";
@@ -46,7 +47,10 @@ export const volumeRemovalEngine = Effect.fnUntraced(function* (providerId: stri
       operation: "removeVolume",
       store: nativeName,
       message: `Lando could not verify removal of volume ${nativeName} on the engine that recorded its restore.`,
-      remediation: outage === undefined ? snapshotRecoveryAdvice : publicationOutageAdvice(outage),
+      remediation:
+        outage === undefined
+          ? storeErrorRemediation(cause, snapshotRecoveryAdvice)
+          : publicationOutageAdvice(outage),
       cause: outage ?? cause,
     });
   };

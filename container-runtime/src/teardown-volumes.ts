@@ -8,6 +8,7 @@ import {
   noVolumesRemoved,
 } from "@lando/sdk/schema";
 import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
+import { isNewerVersionStoreError } from "@lando/state-store";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
 import { Context, Effect, Option, Schema } from "effect";
 import type { DataPlaneApiClient } from "./data-plane.ts";
@@ -247,14 +248,15 @@ export const deleteVolumeSnapshot = Effect.fnUntraced(function* (
     yield* work([candidate]).pipe(
       Effect.catch((error) =>
         Effect.sync(() => {
-          skipped.push(
-            skippedVolume(
-              candidate,
-              error._tag === "StateStoreError" && error.lockFailure === "timeout"
-                ? "in use"
-                : "shared cache could not be safely removed",
-            ),
-          );
+          if (error._tag === "VolumeOperationError" && isNewerVersionStoreError(error.cause)) {
+            // Human destroy summaries print only the reason and supply the final period.
+            const kept = skippedVolume(candidate, error.remediation.replace(/\.$/u, ""));
+            skipped.push({ ...kept, errorTag: error._tag, remediation: error.remediation });
+            return;
+          }
+          const busy = error._tag === "StateStoreError" && error.lockFailure === "timeout";
+          const reason = busy ? "in use" : "shared cache could not be safely removed";
+          skipped.push(skippedVolume(candidate, reason));
         }),
       ),
     );
