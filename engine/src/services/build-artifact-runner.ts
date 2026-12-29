@@ -76,14 +76,22 @@ export const runProviderBuild = Effect.fn("RuntimeProvider.buildArtifact")(funct
 });
 
 /** Projects a realized artifact onto the service, keeping the caller's provenance and never inventing it. */
-export const serviceWithArtifact = (service: ServicePlan, artifact: RealizedArtifact): ServicePlan => {
-  return retainCreateArtifactIdentity(service, {
-    ...service,
-    artifact: {
-      kind: "ref",
-      ref: artifact.ref,
-      ...(artifact.digest === undefined ? {} : { digest: artifact.digest }),
-      ...(artifact.origin === undefined ? {} : { origin: artifact.origin }),
+export const serviceWithArtifact = (
+  service: ServicePlan,
+  artifact: RealizedArtifact,
+  contextDigest?: string,
+): ServicePlan => {
+  return retainCreateArtifactIdentity(
+    service,
+    {
+      ...service,
+      artifact: {
+        kind: "ref",
+        ref: artifact.ref,
+        ...(artifact.digest === undefined ? {} : { digest: artifact.digest }),
+        ...(artifact.origin === undefined ? {} : { origin: artifact.origin }),
+      },
     },
-  });
+    contextDigest,
+  );
 };

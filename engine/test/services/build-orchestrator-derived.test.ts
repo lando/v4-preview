@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
+import { matchesArtifactSource } from "@lando/container-runtime/artifact-input";
 import { makeLandoPaths } from "@lando/paths";
 import { AbsolutePath, ServiceName, type ServicePlan } from "@lando/sdk/schema";
 import {
@@ -85,7 +86,10 @@ test("a cold worker-only build records the source image without adding the sourc
       "web",
     ]);
     expect(Object.keys(built.plan.services)).toEqual(["worker"]);
-    expect(built.plan.services[worker.name]).toMatchObject({
+    const realized = built.plan.services[worker.name];
+    if (realized === undefined) throw new TypeError("Missing built worker.");
+    expect(await Effect.runPromise(matchesArtifactSource(realized, worker))).toBe(true);
+    expect(realized).toMatchObject({
       name: "worker",
       command: ["bin/jobs"],
       provenance: { derivedFrom: "web" },

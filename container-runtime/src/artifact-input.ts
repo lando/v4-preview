@@ -1,6 +1,7 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
-import type { ServicePlan } from "@lando/sdk/schema";
-import { Predicate } from "effect";
+import type { AbsolutePath, ServicePlan } from "@lando/sdk/schema";
+import { Context, Effect, Predicate } from "effect";
+import { buildContextContentDigest } from "./build-context.ts";
 
 const CREATE_ARTIFACT_IDENTITY = "@lando/container-runtime/create-artifact";
 
@@ -55,27 +56,67 @@ const artifactInputIdentity = (service: ServicePlan): string =>
 const retainedSource = (service: ServicePlan, identity: string) => {
   const retained = service.extensions[CREATE_ARTIFACT_IDENTITY];
   return Predicate.isObject(retained) && typeof retained.source === "string" && retained.realized === identity
-    ? retained.source
+    ? {
+        source: retained.source,
+        contextDigest: typeof retained.contextDigest === "string" ? retained.contextDigest : undefined,
+      }
     : undefined;
 };
 
 export const createArtifactIdentity = (service: ServicePlan): string => {
   const identity = artifactInputIdentity(service);
-  return retainedSource(service, identity) ?? identity;
+  return retainedSource(service, identity)?.source ?? identity;
 };
 
-/** A retained source is evidence only for the exact output it was projected onto. */
-export const matchesArtifactSource = (realized: ServicePlan, desired: ServicePlan): boolean =>
-  retainedSource(realized, artifactInputIdentity(realized)) === artifactInputIdentity(desired) &&
-  canonicalJson(artifactBuildSettings(realized)) === canonicalJson(artifactBuildSettings(desired));
+export const retainedBuildContextDigest = (service: ServicePlan) =>
+  retainedSource(service, artifactInputIdentity(service))?.contextDigest;
 
-export const retainCreateArtifactIdentity = (source: ServicePlan, realized: ServicePlan): ServicePlan => ({
+const DesiredContexts = Context.Reference<Map<AbsolutePath, string> | undefined>(
+  "@lando/container-runtime/DesiredContexts",
+  { defaultValue: () => undefined },
+);
+
+/** Validation and replacement use the same desired inputs, never a previous restore's observations. */
+export const withArtifactSourceSnapshot = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => Effect.provideService(body, DesiredContexts, new Map<AbsolutePath, string>()));
+
+/** A retained source is evidence only for the exact output it was projected onto. */
+export const matchesArtifactSource = Effect.fnUntraced(function* (
+  realized: ServicePlan,
+  desired: ServicePlan,
+) {
+  const retained = retainedSource(realized, artifactInputIdentity(realized));
+  if (
+    retained?.source !== artifactInputIdentity(desired) ||
+    canonicalJson(artifactBuildSettings(realized)) !== canonicalJson(artifactBuildSettings(desired))
+  )
+    return false;
+  if (desired.artifact?.kind !== "build") return true;
+  if (retained.contextDigest === undefined) return false;
+  const { context } = desired.artifact;
+  const contexts = yield* DesiredContexts;
+  const observed = contexts?.get(context);
+  if (observed !== undefined) return observed === retained.contextDigest;
+  const digest = yield* Effect.tryPromise(() => buildContextContentDigest(context)).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (digest !== retained.contextDigest) return false;
+  contexts?.set(context, digest);
+  return true;
+});
+
+export const retainCreateArtifactIdentity = (
+  source: ServicePlan,
+  realized: ServicePlan,
+  contextDigest?: string,
+): ServicePlan => ({
   ...realized,
   extensions: {
     ...realized.extensions,
     [CREATE_ARTIFACT_IDENTITY]: {
       source: createArtifactIdentity(source),
       realized: artifactInputIdentity(realized),
+      ...(contextDigest === undefined ? {} : { contextDigest }),
     },
   },
 });

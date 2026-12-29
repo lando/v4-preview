@@ -1,3 +1,4 @@
+import { withArtifactSourceSnapshot } from "@lando/container-runtime/artifact-input";
 import { requireCheckpointNotRetiring, verifyCheckpointMember } from "@lando/data-mover/checkpoints";
 import { annotateFailureContext, mapFailures } from "@lando/sdk/command-result";
 import { AppCheckpointRestoreError } from "@lando/sdk/errors";
@@ -225,7 +226,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
         "checkpoint-restore",
         Effect.uninterruptibleMask((interruptible) =>
           Effect.gen(function* () {
-            const outcome = yield* Effect.exit(interruptible(run));
+            const outcome = yield* Effect.exit(interruptible(withArtifactSourceSnapshot(run)));
             if (Exit.isSuccess(outcome)) return outcome.value;
             return yield* Effect.failCause(annotateFailureContext(outcome.cause, progress()));
           }),

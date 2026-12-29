@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import { retainCreateArtifactIdentity } from "@lando/container-runtime/create-fingerprint";
+import { buildContextContentDigest } from "@lando/container-runtime/image-build";
 import { makeLandoPaths } from "@lando/paths";
 import { AppCheckpointConflictError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, PortablePath, ServiceName } from "@lando/sdk/schema";
@@ -79,6 +81,8 @@ test.each([
     }[family];
     const derived = source.startsWith("derived") || source === "base-retagged";
     const root = AbsolutePath.make(harness.root);
+    const context = AbsolutePath.make(join(root, "context"));
+    if (built) await Bun.write(join(context, "Dockerfile"), `FROM ${refName}\n`);
     const desired = makeExecutableAppPlanFixture({
       root,
       stores: [{ name: store, kind: "data", scope: "service" }],
@@ -87,9 +91,7 @@ test.each([
           name: service,
           type: family,
           artifact:
-            built || source === "new-build"
-              ? { kind: "build", context: root }
-              : { kind: "ref", ref: refName },
+            built || source === "new-build" ? { kind: "build", context } : { kind: "ref", ref: refName },
           ...(derived && {
             extensions: {
               "@lando/core/service-features": { buildSteps: [{ phase: "build", command: "touch /marker" }] },
@@ -122,15 +124,14 @@ test.each([
     const produced = "lando-build-database";
     const database = desired.services[service];
     if (database === undefined) throw new Error("Missing database fixture.");
+    const artifact = { kind: "ref", ref: produced, origin: "build" } as const;
+    const digest = built ? await buildContextContentDigest(context) : undefined;
     const plan = makeExecutableAppPlanFixture({
       ...desired,
       services: {
         [service]:
           built || derived
-            ? retainCreateArtifactIdentity(database, {
-                ...database,
-                artifact: { kind: "ref", ref: produced, origin: "build" },
-              })
+            ? retainCreateArtifactIdentity(database, { ...database, artifact }, digest)
             : { ...database, artifact: { kind: "ref", ref: refName } },
       },
     });

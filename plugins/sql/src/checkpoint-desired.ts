@@ -47,12 +47,12 @@ export const desiredCheckpointServer = Effect.fn("Sql.desiredCheckpointServer")(
   if (
     built &&
     (serviceImagePlatform(selected) !== serviceImagePlatform(previous) ||
-      !matchesArtifactSource(previous, selected))
+      !(yield* matchesArtifactSource(previous, selected)))
   )
     return yield* recoveryUnavailable(
       service,
       "The applied image does not prove the database build selected by the Landofile.",
-      "Check the image and its build steps, then apply the intended configuration with `lando start` before retrying.",
+      "Check the image, build context and build steps, then apply the intended configuration with `lando start` before retrying.",
     );
   // An authored Dockerfile has no selected registry image. Use the series its build last ran with.
   const last = previous.dataVersion?.series;
