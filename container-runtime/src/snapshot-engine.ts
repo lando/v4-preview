@@ -1,7 +1,7 @@
 import { VolumeOperationError } from "@lando/sdk/errors";
-import type { EngineIdentity } from "@lando/sdk/schema";
+import type { EngineIdentity, VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Context, Effect } from "effect";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { podmanEngineIdentity } from "./engine-identity.ts";
 
@@ -13,6 +13,21 @@ export type SnapshotEngine = Pick<ProviderDataPlaneOptions, "api" | "providerId"
   readonly expectedEngine?: EngineIdentity;
 };
 export type BoundSnapshotEngine = SnapshotEngine & { readonly identity: EngineIdentity };
+
+// One DataMover operation, from its initial volume listing to provider capture or
+// restore. Never retain this binding on the provider, which can outlive the engine.
+interface SnapshotObservation {
+  readonly source: "capture" | VolumeSnapshotRef;
+  identity?: EngineIdentity;
+}
+
+export const CurrentSnapshotObservation = Context.Reference<SnapshotObservation | undefined>(
+  "@lando/container-runtime/CurrentSnapshotObservation",
+  { defaultValue: () => undefined },
+);
+
+export const snapshotObservation = (source: SnapshotObservation["source"] | undefined) =>
+  Effect.provideService(CurrentSnapshotObservation, source === undefined ? undefined : { source });
 
 export const snapshotEngineRemediation =
   "Lando can't distinguish a host rename from a different engine. Reconnect the original Podman engine with its original hostname and storage path (graphRoot).";

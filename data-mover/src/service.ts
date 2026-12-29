@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { APP_ROOT_LABEL, SNAPSHOT_STORE_LABEL } from "@lando/container-runtime/labels";
+import { snapshotObservation } from "@lando/container-runtime/snapshot-images";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
@@ -536,8 +537,9 @@ type VolumeEndpointRef = { readonly app: AppId; readonly store: string };
 const volumeLockRequestFor = (
   provider: Context.Service.Shape<typeof RuntimeProvider>,
   ref: VolumeEndpointRef,
+  options?: Parameters<RuntimeProviderShape["locateVolume"]>[1],
 ): Effect.Effect<{ readonly key: string; readonly name: string }, DataTransferError> =>
-  provider.locateVolume(ref).pipe(
+  provider.locateVolume(ref, options).pipe(
     mapFailures((cause) => providerFailure("locateVolume", cause)),
     Effect.map((locator) => ({ key: locator.coordinationKey, name: locator.nativeName })),
   );
@@ -1189,7 +1191,12 @@ export const makeDataMoverService = (
           provider.capabilities.volumeSnapshot === "native" &&
           imageByDefault);
       const format = opts?.format ?? "tar.zst";
-      const volumeLock = yield* volumeLockRequestFor(provider, store);
+      const volumeLock = yield* volumeLockRequestFor(
+        provider,
+        store,
+        useNative ? { metadataOnly: true } : undefined,
+      );
+      const onSourceEngine = snapshotObservation(useNative ? "capture" : undefined);
       const snapshotId = randomUUID();
       let rollbackNative: VolumeSnapshotRef | undefined;
       let rollbackArchive: string | undefined;
@@ -1204,9 +1211,10 @@ export const makeDataMoverService = (
           }),
         );
         const createdAt = yield* DateTime.now;
-        const sources = yield* provider
-          .listVolumes({ app: store.app, store: store.store })
-          .pipe(mapFailures((cause) => providerFailure("listVolumes", cause)));
+        const sources = yield* provider.listVolumes({ app: store.app, store: store.store }).pipe(
+          onSourceEngine,
+          mapFailures((cause) => providerFailure("listVolumes", cause)),
+        );
         const { source, owner: sourceOwner } = yield* snapshotSourceOwner(sources, store, snapshotId);
         const owner = {
           ...sourceOwner,
@@ -1267,6 +1275,7 @@ export const makeDataMoverService = (
                         },
                       }),
                     ).pipe(
+                      onSourceEngine,
                       Effect.tap((ref) =>
                         Effect.sync(() => {
                           rollbackNative = ref;
@@ -1525,9 +1534,14 @@ export const makeDataMoverService = (
             ),
           ),
         );
-      const target = yield* observeTarget();
+      const onTargetEngine = snapshotObservation(info.native);
+      const target = yield* observeTarget().pipe(onTargetEngine);
       yield* requireSnapshotTargetOwner(info, target);
-      const volumeLock = yield* volumeLockRequestFor(provider, store);
+      const volumeLock = yield* volumeLockRequestFor(
+        provider,
+        store,
+        info.native ? { metadataOnly: true } : undefined,
+      );
 
       if (info.native === undefined) {
         const archiveFormat = info.format ?? "tar";
@@ -1712,6 +1726,7 @@ export const makeDataMoverService = (
                 Effect.andThen(callerBeforeCommit.pipe(Effect.provideContext(callerContext))),
               ),
             ).pipe(
+              onTargetEngine,
               mapFailures((cause) =>
                 cause._tag === "CallerBeforeCommitFailure"
                   ? cause

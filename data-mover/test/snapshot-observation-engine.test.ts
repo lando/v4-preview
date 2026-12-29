@@ -1,0 +1,186 @@
+import { expect, test } from "bun:test";
+import {
+  dataHelperImage,
+  makeProviderDataPlane,
+  volumeWitnessImage,
+} from "@lando/container-runtime/data-plane";
+import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
+import { identityRedactor } from "@lando/sdk/command-result";
+import { snapshotHandle } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { runScoped, store, withCatalog } from "./catalog-fixture.ts";
+
+const generation = "00000000-0000-4000-8000-000000000001";
+
+const managed = (ownerRoot: string) => {
+  const { engine } = seededEngine(makeExecutableAppPlanFixture(), []);
+  engine.assets.volumes.set(store.store, { Name: store.store, Driver: "local" });
+  engine.containers.behavior = {
+    stdout: new TextEncoder().encode(JSON.stringify({ version: 1, ownerRoot, generation })),
+  };
+  let hostname = "original";
+  const change = () => {
+    hostname = "replacement";
+  };
+  const foreign: string[] = [];
+  engine.observers.set("container.create", () => {
+    if (hostname === "replacement") foreign.push("create");
+  });
+  let switchOnPull = false;
+  const plane = makeProviderDataPlane({
+    providerId: "lando",
+    endpointNamespace: "/managed.sock",
+    capabilities: { volumeSnapshot: "native" },
+    redactor: identityRedactor,
+    api: {
+      ...engine.api,
+      info: Effect.sync(() => ({ host: { hostname }, store: { graphRoot: "/storage" } })),
+    },
+    pullHelperImage: (ref) =>
+      Effect.sync(() => {
+        if (ref === volumeWitnessImage.ref) {
+          if (hostname === "replacement") foreign.push("acquire witness");
+          if (switchOnPull) change();
+          return volumeWitnessImage;
+        }
+        return dataHelperImage;
+      }),
+  });
+  return {
+    engine,
+    provider: {
+      id: "lando",
+      listVolumes: plane.listVolumes,
+      locateVolume: plane.locateVolume,
+      snapshotVolume: plane.snapshotVolume,
+      restoreVolume: plane.restoreVolume,
+      removeVolumeSnapshot: plane.removeVolumeSnapshot,
+    },
+    foreign,
+    change,
+    switchOnWitness: () => {
+      switchOnPull = true;
+    },
+  };
+};
+
+test.each([
+  "initial list",
+  "witness acquisition",
+  "lock locator",
+  "legacy lock locator",
+  "publication locator",
+  "redirected publication locator",
+  "final list",
+  "unchanged",
+])("native restore confines adopted target observations to the recording engine: %s", (when) =>
+  withCatalog(async (f) => {
+    const { engine, provider, foreign, change, switchOnWitness } = managed(f.owner.appRoot);
+    const redirected = when === "redirected publication locator" ? managed(f.owner.appRoot) : undefined;
+    redirected?.change();
+    let staged = false;
+    let restoring = false;
+    const mover = f.mover(
+      f.provider({
+        ...provider,
+        locateVolume: (ref, options) => {
+          if (staged && redirected) return redirected.provider.locateVolume(ref, options);
+          if (restoring && when.endsWith(staged ? "publication locator" : "lock locator")) change();
+          return provider.locateVolume(ref, options);
+        },
+      }),
+    );
+    const handle = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
+    if (when === "legacy lock locator") {
+      const info = await runScoped(mover.resolveSnapshot(handle.id, {}));
+      if (!info.native?.engine) throw new Error("Expected a bound native capture");
+      const { engine: _oldBinding, ...legacy } = info.native;
+      await f.put({ ...info, native: legacy });
+    }
+    restoring = true;
+    engine.observers.set("container.attach", () => {
+      staged = true;
+    });
+    if (when === "initial list") change();
+    if (when === "witness acquisition") switchOnWitness();
+    if (when === "final list") {
+      engine.observers.set("volume.list", () => {
+        if (staged) change();
+      });
+    }
+    let committed = false;
+
+    const result = await runScoped(
+      mover
+        .restore(handle, store, {
+          onCommit: () => {
+            committed = true;
+          },
+        })
+        .pipe(Effect.result),
+    );
+
+    expect([...foreign, ...(redirected?.foreign ?? [])]).toEqual([]);
+    expect(committed).toBe(when === "unchanged");
+    expect(result).toMatchObject(
+      when === "unchanged"
+        ? { _tag: "Success" }
+        : {
+            _tag: "Failure",
+            failure: { _tag: "DataTransferError", cause: { _tag: "VolumeOperationError" } },
+          },
+    );
+  }),
+);
+
+test("a missing legacy image cannot authorize an adopted target witness", () =>
+  withCatalog(async (f) => {
+    const { engine, provider } = managed(f.owner.appRoot);
+    const info = {
+      ...f.info(),
+      digest: `sha256:${"a".repeat(64)}`,
+      sourceVolumeGeneration: generation,
+    };
+    await f.put({
+      ...info,
+      native: {
+        provider: "lando",
+        id: info.id,
+        format: "native",
+        digest: info.digest,
+        sizeBytes: info.sizeBytes,
+      },
+    });
+
+    const result = await runScoped(
+      f.mover(f.provider(provider)).restore(snapshotHandle(info), store).pipe(Effect.result),
+    );
+
+    expect(engine.containers.history).toHaveLength(0);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+  }));
+
+test.each(["created source", "adopted source", "witness acquisition"])(
+  "native capture refuses a switch while establishing source ownership: %s",
+  (when) =>
+    withCatalog(async (f) => {
+      const { engine, provider, foreign, change, switchOnWitness } = managed(f.owner.appRoot);
+      if (when === "created source") {
+        engine.assets.volumes.set(store.store, {
+          Name: store.store,
+          Labels: { "dev.lando.volume-owner": f.owner.appRoot, "dev.lando.volume-instance": generation },
+        });
+      }
+      engine.observers.set("volume.list", when === "witness acquisition" ? switchOnWitness : change);
+      const mover = f.mover(f.provider(provider));
+
+      const result = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }).pipe(Effect.result));
+
+      expect(foreign).toEqual([]);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "DataTransferError", cause: { _tag: "VolumeOperationError" } },
+      });
+    }),
+);

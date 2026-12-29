@@ -2,17 +2,46 @@ import type { VolumeSnapshotInspection, VolumeSnapshotRef } from "@lando/sdk/sch
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { PodmanApiClient } from "./engine-api.ts";
-import { type SnapshotEngine, confirmSnapshotEngine, verificationFailure } from "./snapshot-engine.ts";
+import {
+  CurrentSnapshotObservation,
+  type SnapshotEngine,
+  bindSnapshotEngine,
+  confirmSnapshotEngine,
+  verificationFailure,
+} from "./snapshot-engine.ts";
 import { deleteSnapshotImage, inspectSnapshotImage, requestImageId } from "./snapshot-image-store.ts";
 
 export { captureSnapshotImage } from "./snapshot-capture.ts";
+export { snapshotObservation } from "./snapshot-engine.ts";
 export { listNativeSnapshots } from "./snapshot-image-store.ts";
+
+export const snapshotObservationGuard = Effect.fnUntraced(function* (connection: SnapshotEngine) {
+  const observation = yield* CurrentSnapshotObservation;
+  if (!observation) return;
+  const { source } = observation;
+  if (source === "capture") {
+    const engine = yield* bindSnapshotEngine(connection, "snapshotVolume", observation.identity);
+    observation.identity = engine.identity;
+    return confirmSnapshotEngine(engine, "snapshotVolume");
+  }
+  // Only a witness needs a helper before provider restore verifies the image.
+  return Effect.gen(function* () {
+    const identity = source.engine ?? observation.identity;
+    if (identity) return yield* confirmSnapshotEngine({ ...connection, identity }, "restoreVolume");
+    yield* restoreSnapshotImage(connection, source);
+  });
+});
 
 export const restoreSnapshotImage = Effect.fnUntraced(function* (
   connection: SnapshotEngine,
   snapshot: VolumeSnapshotRef,
 ) {
-  const { engine, digest } = yield* inspectSnapshotImage(connection, snapshot, "restoreVolume");
+  const observation = yield* CurrentSnapshotObservation;
+  const { engine, digest } = yield* inspectSnapshotImage(
+    connection,
+    observation?.identity && !snapshot.engine ? { ...snapshot, engine: observation.identity } : snapshot,
+    "restoreVolume",
+  );
   if (!digest)
     return yield* Effect.fail(
       verificationFailure(
@@ -21,6 +50,7 @@ export const restoreSnapshotImage = Effect.fnUntraced(function* (
         "The saved snapshot image is missing from the local engine.",
       ),
     );
+  if (observation) observation.identity ??= engine.identity;
   return { image: requestImageId(digest), confirmEngine: confirmSnapshotEngine(engine, "restoreVolume") };
 });
 

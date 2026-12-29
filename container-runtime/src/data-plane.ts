@@ -39,6 +39,7 @@ import {
   listNativeSnapshots,
   removeSnapshotImage,
   restoreSnapshotImage,
+  snapshotObservationGuard,
 } from "./snapshot-images.ts";
 import { removeAllStaleVolumeHolders, sweepStaleDataHelpers } from "./stale-data-helpers.ts";
 import { makeAttachDecoder } from "./streams.ts";
@@ -1765,6 +1766,18 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   const snapshotEngine = (store: string) => ({ ...options, store });
   const onHelperEngine = (confirm: Effect.Effect<void, ProviderError>) =>
     Effect.provideService(SnapshotHelperEngine, confirm.pipe(redactFailures(options.redactor)));
+  // A publication callback can resolve a different client than the one staging
+  // the snapshot. Check the client that will actually launch the witness.
+  const onObservationEngine =
+    (store: string | undefined) =>
+    <A>(observe: Effect.Effect<A, ProviderError>) =>
+      Effect.gen(function* () {
+        if (store === undefined) return yield* observe;
+        const guard = yield* snapshotObservationGuard(snapshotEngine(store)).pipe(
+          redactFailures(options.redactor),
+        );
+        return yield* guard === undefined ? observe : observe.pipe(onHelperEngine(guard));
+      });
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
       providerId: options.providerId,
@@ -1886,7 +1899,10 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     locateVolume: (
       ref: Parameters<RuntimeProviderShape["locateVolume"]>[0],
       lookup?: Parameters<RuntimeProviderShape["locateVolume"]>[1],
-    ) => locateVolume(observation, ref, lookup),
+    ) =>
+      locateVolume(observation, ref, lookup).pipe(
+        onObservationEngine(lookup?.metadataOnly ? undefined : ref.store),
+      ),
     volumeHolders: ((ref, lookup?) => {
       const read = readVolumeHolders(
         (input) => request(options, "volumeHolders", input),
@@ -2201,6 +2217,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             ),
           );
         }),
+        onObservationEngine(filter.store),
       )) satisfies RuntimeProviderShape["listVolumes"],
     removeVolume: ((ref, expectedGeneration) => {
       const volume = volumeName(ref.store);

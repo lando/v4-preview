@@ -15,6 +15,7 @@ import {
   VOLUME_SNAPSHOT_LABEL,
 } from "./labels.ts";
 import {
+  CurrentSnapshotObservation,
   type SnapshotEngine,
   bindSnapshotEngine,
   confirmSnapshotEngine,
@@ -46,7 +47,8 @@ export const captureSnapshotImage = Effect.fnUntraced(function* (
   const failure = (reason?: number | string) => verificationFailure(connection, "snapshotVolume", reason);
   if (!id || !api.request) return yield* Effect.fail(failure());
   const request = api.request;
-  const engine = yield* bindSnapshotEngine(connection, "snapshotVolume");
+  const observed = (yield* CurrentSnapshotObservation)?.identity;
+  const engine = yield* bindSnapshotEngine(connection, "snapshotVolume", observed);
   const confirmEngine = confirmSnapshotEngine(engine, "snapshotVolume");
   const labels = {
     // Volume ownership labels prove a live volume's owner; they must never appear on an image.
