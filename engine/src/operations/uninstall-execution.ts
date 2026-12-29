@@ -746,8 +746,9 @@ export const executeUninstall = async (
   // rejecting the whole promise.
   let reportPath: string | undefined;
   if (failed) {
+    // A cleared root goes away with the lock, unless the install record stayed for a retry.
     const reportTarget =
-      !dataRootCleared && existsSync(userDataRoot)
+      existsSync(recordFile) || (!dataRootCleared && existsSync(userDataRoot))
         ? uninstallReportPath(userDataRoot)
         : await fallbackUninstallReportPath(options.reportFallbackDir);
     try {
