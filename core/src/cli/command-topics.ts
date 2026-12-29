@@ -11,6 +11,8 @@ export const COMMAND_TOPICS = {
   "app:includes": { description: "Manage the app's includes lockfile." },
   "app:storage": { description: "Inspect, reset, and prune this app's data volumes." },
   storage: { description: "Inspect, reset, and prune this app's data volumes." },
+  "app:worktree": { description: "Manage isolated Lando apps in linked Git worktrees." },
+  worktree: { description: "Manage isolated Lando apps in linked Git worktrees." },
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },

@@ -747,6 +747,8 @@ Steps are string commands or objects containing `cmd`, `task`, `lando`, `defer`,
 
 Direct and indirect cycles return `ToolingCommandCycleError`. Effective bootstrap is the transitive maximum of declared and nested command requirements. Nested invocations publish the target's `cli-<id>-init|run|error` events with fresh `invocationId` and parent correlation, but MUST NOT independently trigger foreground completion presentation. Output shares the parent `Renderer`; `silent` suppresses renderer events, not logs. Interruption propagates. The step calls the canonical Effect program directly and does not reparse argv.
 
+An event command that can mutate another checkout MUST be refused if event admission cannot pin the physical checkout that the command will change. Project trust and `flags.yes` do not override this refusal. `app:worktree:list` is read-only and needs no host approval. `app:worktree:create` (including adoption) and `app:worktree:destroy` MUST be refused before dispatch: creation can derive a sibling path, and destruction can resolve a name through Git's worktree list. Lint and runtime use the same refusal policy, including for commands resolved from templates.
+
 This producer contract is stable; the nested-correlation and notification-suppression rules are proven through MCP dispatch.
 
 #### 8.5.3 Variables and environment

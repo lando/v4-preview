@@ -24,6 +24,8 @@ const expectedTopics = {
   "app:includes": { description: "Manage the app's includes lockfile." },
   "app:storage": { description: "Inspect, reset, and prune this app's data volumes." },
   storage: { description: "Inspect, reset, and prune this app's data volumes." },
+  "app:worktree": { description: "Manage isolated Lando apps in linked Git worktrees." },
+  worktree: { description: "Manage isolated Lando apps in linked Git worktrees." },
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },
@@ -134,6 +136,7 @@ describe("cold-path topic and all help", () => {
       "checkpoint",
       ["checkpoint:create", "checkpoint:list", "checkpoint:prune", "checkpoint:remove", "checkpoint:restore"],
     ],
+    ["worktree", ["worktree:create", "worktree:destroy", "worktree:list"]],
   ] as const)("the top-level alias namespace %s is a topic listing its commands", (topic, commands) => {
     // Given a namespace formed only by top-level aliases of built-in commands
     // When its topic help renders

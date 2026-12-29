@@ -1,94 +1,200 @@
 import { expect } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ProcessRunner } from "@lando/sdk/services";
-import { gitHeadInfo } from "../src/worktrees.ts";
+import {
+  gitAddWorktree,
+  gitRemoveWorktree,
+  gitWorktrees,
+  requireRemovableWorktree,
+  worktreeIncarnation,
+} from "../src/worktrees.ts";
 import { worktreeFixture as fixture } from "./worktree-fixture.ts";
 
-// Have the host Git reject the option just as Git before 2.38 would.
-const withoutFormat = (runner: ProcessRunner["Service"]): ProcessRunner["Service"] => ({
-  ...runner,
-  run: (request) =>
-    runner.run({
-      ...request,
-      args: request.args.includes("ls-files")
-        ? request.args.map((arg) => (arg.startsWith("--format") ? "--unsupported-format" : arg))
-        : request.args,
-    }),
-});
-
-fixture("keeps clean metadata for mode-like filenames on older Git", async ({ root, git, run }) => {
-  const name = process.platform === "win32" ? "160000 file" : "160000 file\t160000 name\n160000 fake";
-  await writeFile(join(root, name), "ordinary file\n");
-  await git(root, "add", ".");
-  await git(root, "commit", "--quiet", "-m", "Track ordinary file");
-  const head = await git(root, "rev-parse", "HEAD");
-  expect(await run(gitHeadInfo(root), withoutFormat)).toEqual({ head, branch: "trunk", dirty: false });
-});
-
-fixture("skips status when Git ignores filter overrides", async ({ root, git, run }) => {
-  await git(root, "config", "filter.parent.required", "true");
-  let attemptedStatus = false;
-  const info = await run(gitHeadInfo(root), (runner) => ({
-    ...runner,
-    run: (request) => {
-      if (request.args.includes("status")) attemptedStatus = true;
-      return runner.run({ ...request, env: { ...request.env, GIT_CONFIG_COUNT: "0" } });
-    },
-  }));
-  expect(attemptedStatus).toBe(false);
-  expect(info).toBeUndefined();
-});
-
 fixture(
-  "observes checkpoint Git metadata without updating the index",
-  async ({ parent, root, head, git, run }) => {
-    expect(await run(gitHeadInfo(root))).toEqual({ head, branch: "trunk", dirty: false });
-    await git(root, "checkout", "--detach", "HEAD");
-    await writeFile(join(root, "tracked.txt"), "modified\n");
-    const index = join(root, ".git", "index");
-    const indexContents = await readFile(index);
-    expect(await run(gitHeadInfo(root))).toEqual({ head, dirty: true });
-    expect(await readFile(index)).toEqual(indexContents);
-    expect(await run(gitHeadInfo(parent))).toBeUndefined();
+  "a Git index refresh preserves the checkout proof but replacing its admin directory does not",
+  async ({ parent, root, git, run }) => {
+    const path = join(parent, "next");
+    const tree = await run(gitAddWorktree({ root, path, branch: "work" }));
+    const proof = worktreeIncarnation(tree, join(root, ".git"));
+    const before = await run(proof);
+    await git(path, "update-index", "--refresh");
+    expect(await run(proof)).toEqual(before);
+    const admin = await git(path, "rev-parse", "--absolute-git-dir");
+    const old = join(parent, "old-admin");
+    await rename(admin, old);
+    await mkdir(admin);
+    for (const name of await readdir(old)) await rename(join(old, name), join(admin, name));
+    expect(await run(proof)).not.toEqual(before);
+    await writeFile(join(admin, "gitdir"), `${join(root, ".git")}\n`);
+    await expect(run(proof)).rejects.toMatchObject({ reason: "worktree-changed" });
   },
 );
 
-fixture("reports a parent edit without running status in the submodule", async ({ root, head, git, run }) => {
-  const child = join(root, "module");
-  await git(root, "clone", "--quiet", "--", root, child);
-  await git(root, "update-index", "--add", "--cacheinfo", `160000,${head},module`);
-  await git(root, "commit", "--quiet", "-m", "Track module");
-  const parentHead = await git(root, "rev-parse", "HEAD");
-
-  // Only the child requires this filter. No command is installed, so recursive status would fail.
-  await git(child, "config", "filter.child.required", "true");
-  await writeFile(join(child, ".gitattributes"), "tracked.txt filter=child\n");
-  await writeFile(join(child, "tracked.txt"), "replaced\n");
-  await writeFile(join(root, "tracked.txt"), "edited\n");
-  expect(await run(gitHeadInfo(root))).toEqual({ head: parentHead, branch: "trunk", dirty: true });
-});
+fixture(
+  "creates a clean linked checkout and removes it even when invoked from that checkout",
+  async ({ parent, root, head, git, run }) => {
+    const path = join(parent, "next");
+    const target = await run(gitAddWorktree({ root, path, branch: "work", fromRef: "refs/heads/trunk" }));
+    expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+    expect(await run(gitWorktrees(path))).toEqual([
+      { path: root, head, branch: "trunk", main: true },
+      { path, head, branch: "work", main: false },
+    ]);
+    await run(gitRemoveWorktree({ root: path, target, force: false }));
+    expect(await Bun.file(join(path, "tracked.txt")).exists()).toBe(false);
+    expect(await git(root, "rev-parse", "refs/heads/work")).toBe(head);
+  },
+);
 
 fixture(
-  "reports gitlink changes but cannot certify submodule contents as clean",
-  async ({ root, head, git, run }) => {
-    const app = join(root, "app");
-    const child = join(root, "module");
-    await mkdir(app);
-    await writeFile(join(app, "first.txt"), "ordinary file\n");
-    await git(root, "add", "app");
-    await git(root, "update-index", "--add", "--cacheinfo", `160000,${head},module`);
-    await git(root, "commit", "--quiet", "-m", "Track module");
-    const parentHead = await git(root, "rev-parse", "HEAD");
-    await git(root, "clone", "--quiet", "--", root, child);
-    const dirty = { head: parentHead, branch: "trunk", dirty: true };
-    expect(await run(gitHeadInfo(app))).toEqual(dirty);
-    await git(root, "add", "module");
-    expect(await run(gitHeadInfo(app))).toEqual(dirty);
-
-    await git(root, "commit", "--quiet", "-m", "Update module");
-    await writeFile(join(child, "untracked"), "local edit\n");
-    expect(await run(gitHeadInfo(app))).toBeUndefined();
-    expect(await run(gitHeadInfo(app), withoutFormat)).toBeUndefined();
+  "preserves newline and trailing space in Git worktree paths and lock reasons",
+  async ({ parent, root, head, git, run }) => {
+    const path = join(parent, "checkout\nbranch refs/heads/fake ");
+    await git(root, "worktree", "add", "--detach", path);
+    await git(root, "worktree", "lock", "--reason", "busy\nprunable", path);
+    expect(await run(gitWorktrees(root))).toEqual([
+      { path: root, head, branch: "trunk", main: true },
+      { path, head, main: false, locked: true },
+    ]);
   },
+  true,
+);
+
+fixture(
+  "does not run Git hooks, filesystem monitors, or filters during create or removal",
+  async ({ parent, root, git, run }) => {
+    const path = join(parent, "preview");
+    const marker = join(parent, "executed");
+    const hook = join(parent, "post-checkout");
+    await writeFile(hook, `#!/bin/sh\necho ran > '${marker}'\n`, { mode: 0o755 });
+    await writeFile(join(root, ".gitattributes"), "tracked.txt filter=example=driver\n");
+    await git(root, "add", ".gitattributes");
+    await git(root, "commit", "--quiet", "-m", "Custom attributes");
+    await git(root, "config", "core.hooksPath", parent);
+    await git(root, "config", "core.fsmonitor", hook);
+    await git(root, "config", "filter.example=driver.smudge", `'${hook}'`);
+    await git(root, "config", "filter.example=driver.required", "true");
+    const config = await readFile(join(root, ".git", "config"));
+
+    const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+    await run(requireRemovableWorktree({ root, target, force: false }));
+    await run(gitRemoveWorktree({ root, target, force: false }));
+    expect(await Bun.file(marker).exists()).toBe(false);
+    expect(await readFile(join(root, ".git", "config"))).toEqual(config);
+  },
+  true,
+);
+
+fixture(
+  "rejects nonempty, symlinked, Git administrative, and stale destinations",
+  async ({ parent, root, git, run }) => {
+    const occupied = join(parent, "occupied");
+    const alias = join(parent, "alias");
+    const stale = join(parent, "stale");
+    await mkdir(occupied);
+    await writeFile(join(occupied, "note"), "preserve me");
+    await symlink(occupied, alias, "dir");
+    await git(root, "worktree", "add", "--detach", stale);
+    await rm(stale, { recursive: true });
+    for (const path of [occupied, alias, join(alias, "new"), join(root, ".git", "objects", "new"), stale]) {
+      await expect(run(gitAddWorktree({ root, path, branch: "unused" }))).rejects.toMatchObject({
+        _tag: "AppWorktreeError",
+        reason: "invalid-destination",
+      });
+    }
+    expect(await readFile(join(occupied, "note"), "utf8")).toBe("preserve me");
+    expect(await git(root, "branch", "--list", "unused")).toBe("");
+  },
+  true,
+);
+
+fixture(
+  "opens an existing branch without resetting it and rejects option-like or conflicting refs",
+  async ({ parent, root, head, git, run }) => {
+    const path = join(parent, "branch");
+    await git(root, "branch", "existing");
+    await git(root, "commit", "--quiet", "--allow-empty", "-m", "Different HEAD");
+    for (const [branch, fromRef, reason] of [
+      ["--force", undefined, "invalid-branch"],
+      ["@{-1}", undefined, "invalid-branch"],
+      ["existing", "--all", "invalid-ref"],
+      ["existing", "HEAD", "branch-conflict"],
+    ] as const) {
+      await expect(
+        run(gitAddWorktree({ root, path, branch, ...(fromRef ? { fromRef } : {}) })),
+      ).rejects.toMatchObject({ reason });
+    }
+    expect(await run(gitAddWorktree({ root, path, branch: "existing" }))).toEqual({
+      path,
+      head,
+      branch: "existing",
+      main: false,
+    });
+    expect(await git(root, "rev-parse", "refs/heads/existing")).toBe(head);
+  },
+);
+
+fixture(
+  "refuses Git-stale records and a changed revision even with force",
+  async ({ parent, root, git, run }) => {
+    const path = join(parent, "stale");
+    const target = await run(gitAddWorktree({ root, path, branch: "stale" }));
+    await git(path, "commit", "--quiet", "--allow-empty", "-m", "Changed after review");
+    await expect(run(gitRemoveWorktree({ root, target, force: true }))).rejects.toMatchObject({
+      reason: "changed",
+    });
+    const head = await git(path, "rev-parse", "HEAD");
+    await rm(path, { recursive: true });
+    await expect(
+      run(gitRemoveWorktree({ root, target: { ...target, head }, force: true })),
+    ).rejects.toMatchObject({
+      reason: "stale-worktree",
+    });
+    expect(await run(gitWorktrees(root))).toContainEqual({ ...target, head, prunable: true });
+  },
+);
+
+fixture(
+  "compares an unmerged checkout to main HEAD rather than the caller and rechecks before removal",
+  async ({ parent, root, git, run }) => {
+    const caller = join(parent, "caller");
+    const path = join(parent, "target");
+    await git(root, "worktree", "add", "-b", "caller", caller);
+    await git(caller, "commit", "--quiet", "--allow-empty", "-m", "Not in main");
+    const target = await run(gitAddWorktree({ root: caller, path, branch: "target" }));
+    const input = { root: caller, target, force: false };
+    await expect(run(requireRemovableWorktree(input))).rejects.toMatchObject({ reason: "unmerged" });
+    await git(root, "merge", "--ff-only", target.head);
+    await run(requireRemovableWorktree(input));
+    await writeFile(join(path, "untracked"), "do not lose");
+    await expect(run(gitRemoveWorktree(input))).rejects.toMatchObject({ reason: "dirty" });
+    expect(await readFile(join(path, "untracked"), "utf8")).toBe("do not lose");
+    await run(gitRemoveWorktree({ ...input, force: true }));
+    expect(await Bun.file(join(path, "untracked")).exists()).toBe(false);
+  },
+);
+
+fixture(
+  "refuses the main checkout, locked worktrees, and a replaced Git pointer even with force",
+  async ({ parent, root, head, git, run }) => {
+    const path = join(parent, "locked");
+    const target = await run(gitAddWorktree({ root, path, branch: "locked" }));
+    const input = { root, target, force: true };
+    await git(root, "worktree", "lock", path);
+    await expect(run(gitRemoveWorktree(input))).rejects.toMatchObject({ reason: "locked" });
+    await expect(
+      run(gitRemoveWorktree({ ...input, target: { path: root, head, branch: "trunk", main: false } })),
+    ).rejects.toMatchObject({ reason: "main-checkout" });
+
+    await git(root, "worktree", "unlock", path);
+    const pointer = join(path, ".git");
+    const original = join(parent, "pointer");
+    await rename(pointer, original);
+    await symlink(original, pointer, "file");
+    expect(await run(gitWorktrees(root))).toContainEqual({ ...target, prunable: true });
+    await expect(run(gitRemoveWorktree(input))).rejects.toMatchObject({ reason: "changed" });
+    expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+  },
+  true,
 );

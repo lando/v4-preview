@@ -10,7 +10,8 @@ import { TeardownProvider } from "../providers/app-placement.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { type SnapshotPurge, makeSnapshotPurgeSelection } from "./destroy-snapshots.ts";
-import { type LandofileEventPlan, resolveLandofileEventPlan } from "./landofile-events.ts";
+import { resolveDestroySteps } from "./destroy-steps.ts";
+import type { LandofileEventPlan } from "./landofile-events.ts";
 import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import type { RetirementReceipt } from "./superseded-realizations.ts";
@@ -186,8 +187,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     leftoverRoots.length === 0
   )
     return yield* Effect.fail(desiredResult.failure);
-  const authored =
-    applied !== undefined && retained === undefined ? yield* resolveLandofileEventPlan(applied) : undefined;
+  const authored = yield* resolveDestroySteps(root, retained === undefined ? applied : undefined, options);
   if (desired !== undefined) yield* registry.readAppliedPlanStrict(desired.plan);
   const target = retained ?? applied;
   const evidenceRefs = uniqueDestroyRefs([

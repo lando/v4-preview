@@ -130,6 +130,8 @@ test("a failed post event cannot turn restore cancellation into a subscriber err
 test.each([
   ["checkpoint-create", "pre-checkpoint-create", "post-checkpoint-create"],
   ["checkpoint-restore", "pre-checkpoint-restore", "post-checkpoint-restore"],
+  ["worktree-create", "pre-worktree-create", "post-worktree-create"],
+  ["worktree-destroy", "pre-worktree-destroy", "post-worktree-destroy"],
 ] as const)("%s brackets the operation with typed events", async (operation, pre, post) => {
   const observed = await Effect.runPromise(
     Effect.gen(function* () {

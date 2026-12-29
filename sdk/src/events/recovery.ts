@@ -25,9 +25,23 @@ export type PreCheckpointRestoreEvent = typeof PreCheckpointRestoreEvent.Type;
 export const PostCheckpointRestoreEvent = post("post-checkpoint-restore");
 export type PostCheckpointRestoreEvent = typeof PostCheckpointRestoreEvent.Type;
 
+export const PreWorktreeCreateEvent = pre("pre-worktree-create");
+export type PreWorktreeCreateEvent = typeof PreWorktreeCreateEvent.Type;
+export const PostWorktreeCreateEvent = post("post-worktree-create");
+export type PostWorktreeCreateEvent = typeof PostWorktreeCreateEvent.Type;
+
+export const PreWorktreeDestroyEvent = pre("pre-worktree-destroy");
+export type PreWorktreeDestroyEvent = typeof PreWorktreeDestroyEvent.Type;
+export const PostWorktreeDestroyEvent = post("post-worktree-destroy");
+export type PostWorktreeDestroyEvent = typeof PostWorktreeDestroyEvent.Type;
+
 export const recoveryEventMembers = [
   PreCheckpointCreateEvent,
   PostCheckpointCreateEvent,
   PreCheckpointRestoreEvent,
   PostCheckpointRestoreEvent,
+  PreWorktreeCreateEvent,
+  PostWorktreeCreateEvent,
+  PreWorktreeDestroyEvent,
+  PostWorktreeDestroyEvent,
 ] as const;

@@ -81,7 +81,7 @@ const withOneLock = <A, E, R>(request: LockRequest, body: Effect.Effect<A, E, R>
   const { input } = request;
   return Effect.gen(function* () {
     const member = yield* checkpointMember(input);
-    if (member.kind !== "sqlite")
+    if (member.kind !== "sqlite" || (request.mode === "restore" && request.input.seed))
       return yield* checkpointSqlFailure(
         input.service,
         new Error("Checkpoint locks require a same-owner SQLite target."),

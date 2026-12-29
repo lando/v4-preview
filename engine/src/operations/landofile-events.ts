@@ -3,21 +3,50 @@ import { presentLandofileLayers, representativeLandofileLayer } from "@lando/lan
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { LandofileEventsSkippedError, LandofileValidationError } from "@lando/sdk/errors";
+import { LandofileValidationError, StateStoreError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
-import { type AppPlan, type LandofileEventsOutcome, formatValidationIssuePath } from "@lando/sdk/schema";
+import {
+  type AbsolutePath,
+  type AppPlan,
+  type LandofileEventsOutcome,
+  formatValidationIssuePath,
+} from "@lando/sdk/schema";
 import {
   AppPlanner,
   EventService,
-  InteractionService,
   LandofileService,
   type RuntimeProviderRegistry,
+  type StateStore,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
-import type { UnavailableTeardownStep } from "./events.ts";
+import { applicableTeardownHooks } from "./event-step-availability.ts";
+import { readProvision } from "./worktree-provision.ts";
+
+const unreadableAdvice =
+  "Check `lando worktree:list`. Restore access to the worktree seed record or recover it from a backup before removing data.";
+
+type TeardownSeedCheck = Effect.Effect<"absent" | "unfinished" | "unreadable", StateStoreError, StateStore>;
+
+/** Only hook sourcing during a retaining operation can tolerate an unreadable record. */
+export const readTeardownSeed = Effect.fnUntraced(function* (root: AbsolutePath) {
+  const record = yield* readProvision(root).pipe(
+    mapFailures((error) =>
+      error.reason === "decode" ? new StateStoreError({ ...error, remediation: unreadableAdvice }) : error,
+    ),
+  );
+  if (record === null) return "absent" as const;
+  if (record.appRoot !== root)
+    return yield* new StateStoreError({
+      operation: "get",
+      reason: "path",
+      message: "The worktree seed record belongs to a different app root.",
+      remediation: unreadableAdvice,
+    });
+  return "unfinished" as const;
+});
 
 type LandofileEventSource =
   | { readonly kind: "plan"; readonly plan: AppPlan }
@@ -25,6 +54,7 @@ type LandofileEventSource =
       readonly kind: "skip";
       readonly level: "info" | "warn";
       readonly reason: string;
+      readonly remediation?: string;
       /** Loader or planner text; it may quote authored values, so it is published only redacted. */
       readonly detail?: string;
     };
@@ -99,8 +129,8 @@ export interface LandofileEventPlan {
   /** The plan whose steps the operation runs; carries no events when they were skipped. */
   readonly plan: AppPlan;
   readonly outcome: LandofileEventsOutcome;
-  /** `warn` when a Landofile is present but unusable; `info` when there is none to use. */
-  readonly skipLevel?: "info" | "warn";
+  /** Missing Landofiles are informational. Warnings require confirmation before removing data. */
+  readonly skip?: { readonly level: "info" | "warn"; readonly remediation: string | undefined };
 }
 
 /** A resolved event plan whose skip notice, if any, is published only by `announce`. */
@@ -121,18 +151,42 @@ export interface PreparedLandofileEventPlan {
  */
 export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
+  operation: "stop" | "destroy" = "stop",
+  provision: TeardownSeedCheck = readTeardownSeed(target.root).pipe(
+    Effect.catch(() => Effect.succeed("unreadable" as const)),
+  ),
 ): Effect.fn.Return<
   PreparedLandofileEventPlan,
-  never,
-  AppPlanner | LandofileService | RuntimeProviderRegistry
+  StateStoreError,
+  AppPlanner | LandofileService | RuntimeProviderRegistry | StateStore
 > {
   // Only a plan that still holds the Landofile it was planned from may claim its steps ran. A
   // target marked applied keeps that field after teardown repoints its plan at the provider record.
-  if (hasCapturedLandofile(target))
-    return { resolved: { plan: target.plan, outcome: { status: "ran" } }, announce: Effect.void };
-  const source = yield* planLandofileEvents(target);
-  if (source.kind === "plan")
-    return { resolved: { plan: source.plan, outcome: { status: "ran" } }, announce: Effect.void };
+  let source: LandofileEventSource = hasCapturedLandofile(target)
+    ? { kind: "plan", plan: target.plan }
+    : yield* planLandofileEvents(target);
+  if (source.kind === "plan") {
+    const run = {
+      resolved: { plan: source.plan, outcome: { status: "ran" as const } },
+      announce: Effect.void,
+    };
+    if (target.app.kind !== "user" || applicableTeardownHooks(source.plan, operation).length === 0)
+      return run;
+    const seed = yield* provision;
+    if (seed === "absent") return run;
+    source = {
+      kind: "skip",
+      level: "warn",
+      reason:
+        seed === "unreadable"
+          ? "Lando cannot verify the worktree seed record and hooks could write to incomplete data"
+          : "the worktree seed is unfinished and hooks could write to incomplete data",
+      remediation:
+        seed === "unreadable"
+          ? unreadableAdvice
+          : "Check `lando worktree:list` and preserve any data you need before removing volumes.",
+    };
+  }
   const redaction = yield* Effect.serviceOption(RedactionService);
   const values = planRedactionValues(target.plan);
   // Without a redactor the loader text stays out of the notice rather than risk leaking a value.
@@ -154,6 +208,7 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
             code: "LANDO_EVENTS_SKIPPED",
             message: body,
             remediation:
+              source.remediation ??
               "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
             context: { app: String(target.plan.id), reason },
           },
@@ -168,96 +223,19 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
     resolved: {
       plan: { ...target.plan, events: {} },
       outcome: { status: "skipped", reason },
-      skipLevel: source.level,
+      skip: { level: source.level, remediation: source.remediation },
     },
     announce,
   };
 });
 
 /** `prepareLandofileEventPlan`, publishing its skip notice right away. */
-export const resolveLandofileEventPlan = Effect.fnUntraced(function* (target: ResolvedAppTarget) {
-  const prepared = yield* prepareLandofileEventPlan(target);
+export const resolveLandofileEventPlan = Effect.fnUntraced(function* (
+  target: ResolvedAppTarget,
+  operation: "stop" | "destroy" = "stop",
+  provision?: TeardownSeedCheck,
+) {
+  const prepared = yield* prepareLandofileEventPlan(target, operation, provision);
   yield* prepared.announce;
   return prepared.resolved;
-});
-
-/** Why a data-removing destroy would run without some of its Landofile steps, and how to keep them. */
-export interface DestroyStepGap {
-  /** Leads the prompt and error, for example "Landofile events cannot run". */
-  readonly summary: string;
-  readonly reason: string;
-  readonly remediation: string;
-}
-
-/** The gap left by a present Landofile that cannot source hooks, which may declare a `pre-destroy` backup step. */
-export const landofileEventsGap = (outcome: LandofileEventsOutcome): DestroyStepGap | undefined =>
-  outcome.status === "skipped"
-    ? {
-        summary: "Landofile events cannot run",
-        reason: outcome.reason,
-        remediation:
-          "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
-      }
-    : undefined;
-
-/** The gap left by teardown steps whose services are down, do not exist, or can't be used. */
-export const unavailableTeardownStepsGap = (
-  steps: ReadonlyArray<UnavailableTeardownStep>,
-): DestroyStepGap | undefined => {
-  if (steps.length === 0) return undefined;
-  const fixes = new Set(steps.flatMap((step) => (step.cause === "down" ? [] : [step.remediation])));
-  const rerun = "rerun with --yes to remove the data without them.";
-  return {
-    summary: "Some Landofile event steps cannot run",
-    reason: steps
-      .map((step) => {
-        const label = `events.${step.event}[${step.index}]`;
-        switch (step.cause) {
-          case "unresolved-service":
-            return `Lando can't use the \`service\` of ${label}: ${step.reason.replace(/\.$/u, "")}`;
-          case "unknown-service":
-            return `${label} needs service ${step.service}, but this app has no such service`;
-          case "down":
-            return `${label} needs service ${step.service}, which is not running`;
-          default:
-            return step satisfies never;
-        }
-      })
-      .join("; "),
-    remediation: [
-      ...fixes,
-      steps.some(({ cause }) => cause === "down")
-        ? `Run \`lando start\` so those steps can run, or ${rerun}`
-        : `Or ${rerun}`,
-    ].join(" "),
-  };
-};
-
-/**
- * When destroy would also remove data without some of its steps, that is a decision for the
- * caller: `--yes` accepts it, an interactive session is asked, and anything else fails closed.
- */
-export const confirmDestroyWithoutSteps = Effect.fnUntraced(function* (
-  gap: DestroyStepGap | undefined,
-  yes: boolean,
-): Effect.fn.Return<void, LandofileEventsSkippedError> {
-  if (yes || gap === undefined) return;
-  const skippedError = (message: string) =>
-    new LandofileEventsSkippedError({ message, reason: gap.reason, remediation: gap.remediation });
-  const interaction = yield* Effect.serviceOption(InteractionService);
-  if (Option.isNone(interaction) || !(yield* interaction.value.isInteractive)) {
-    return yield* skippedError(`${gap.summary} (${gap.reason}), and this destroy removes data.`);
-  }
-  const confirmed = yield* interaction.value
-    .confirm({
-      message: `${gap.summary} (${gap.reason}). Remove this app's data without them?`,
-      default: false,
-    })
-    .pipe(
-      Effect.scoped,
-      Effect.catch(() => Effect.succeed(false)),
-    );
-  if (!confirmed) {
-    return yield* skippedError("Destroy cancelled. The app was not changed.");
-  }
 });

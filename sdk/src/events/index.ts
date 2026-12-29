@@ -21,8 +21,12 @@ export * from "./provider.ts";
 export {
   PostCheckpointCreateEvent,
   PostCheckpointRestoreEvent,
+  PostWorktreeCreateEvent,
+  PostWorktreeDestroyEvent,
   PreCheckpointCreateEvent,
   PreCheckpointRestoreEvent,
+  PreWorktreeCreateEvent,
+  PreWorktreeDestroyEvent,
 } from "./recovery.ts";
 export * from "./renderer.ts";
 export * from "./rich-render.ts";

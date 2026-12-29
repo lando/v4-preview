@@ -12,6 +12,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { DateTime, Effect } from "effect";
+import { seedTargetStore } from "../../src/operations/checkpoint-seed-selection.ts";
 import {
   selectCheckpointRestore,
   selectCheckpointStores,
@@ -228,4 +229,33 @@ test("persisted homes and global stores stay excluded, and even SQLite inherits 
     selectCheckpointStores(stores, { stores: [sqlite], allowAgentState: true }),
   );
   expect(explicit).toMatchObject([{ service: alpha, store: sqlite, kind: "sqlite", physical: agent }]);
+});
+
+test("seed pairing matches the source owner's destination and subpath even when the target has another primary holder", async () => {
+  const source = makeAppPlanFixture({
+    services: {
+      [beta]: makeServicePlanFixture({ name: beta, mounts: [{ ...mount("old", "/data"), subpath: "db" }] }),
+    },
+    stores: [{ name: "old", kind: "data", scope: "app" }],
+  });
+  const target = makeAppPlanFixture({
+    services: {
+      [alpha]: makeServicePlanFixture({ name: alpha, mounts: [mount("new", "/shared")] }),
+      [beta]: makeServicePlanFixture({ name: beta, mounts: [{ ...mount("new", "/data"), subpath: "db" }] }),
+    },
+    stores: [{ name: "new", kind: "data", scope: "app" }],
+  });
+  const [member] = await Effect.runPromise(checkpointStores(source));
+  if (member === undefined) throw new Error("Missing source volume.");
+  const candidates = await Effect.runPromise(checkpointStores(target));
+  const match = await Effect.runPromise(seedTargetStore(target, member, candidates));
+  expect(match).toMatchObject({ service: alpha, physical: "new", holders: [alpha, beta] });
+  const other = makeAppPlanFixture({
+    ...target,
+    services: { [beta]: makeServicePlanFixture({ name: beta, mounts: [mount("new", "/data")] }) },
+  });
+  const refusal = await Effect.runPromise(
+    Effect.flip(seedTargetStore(other, member, await Effect.runPromise(checkpointStores(other)))),
+  );
+  expect(refusal.reason).toBe("store-incompatible");
 });

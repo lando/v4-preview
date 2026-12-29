@@ -28,6 +28,7 @@ import { readJournal } from "./accelerated-start-journal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { appliedStateTarget } from "./applied-state-target.ts";
 import { type CheckpointStore, checkpointSqliteTargets, sqlParticipant } from "./checkpoint-stores.ts";
+import { type CheckpointAction, requireWorktreeCheckpoint } from "./worktree-seed-guard.ts";
 
 export const checkpointOwner = Effect.fn("AppCheckpoint.owner")(function* () {
   return yield* resolveAppIdentity((yield* findAppRoot()) ?? (yield* discoveryCwd()));
@@ -79,7 +80,7 @@ const unsafeSuspension = (plan: AppPlanBase) =>
       "Finish any pending start. Set `appMount.accelerate: false` on accelerated services in this app, then run `lando start` to apply ordinary bind mounts before retrying.",
   });
 
-const requireOrdinarySuspensionPlan = Effect.fnUntraced(function* (plan: AppPlanBase) {
+export const requireOrdinarySuspensionPlan = Effect.fnUntraced(function* (plan: AppPlanBase) {
   const { pending } = yield* readJournal(userAppRef(plan));
   if (
     (pending !== null && pending.phase !== "completed") ||
@@ -89,15 +90,20 @@ const requireOrdinarySuspensionPlan = Effect.fnUntraced(function* (plan: AppPlan
     return yield* unsafeSuspension(plan);
 });
 
-const requireOrdinarySuspensionRuntime = Effect.fnUntraced(function* ({ plan, provider }: CheckpointTarget) {
+export const requireOrdinarySuspensionRuntime = Effect.fnUntraced(function* ({
+  plan,
+  provider,
+}: CheckpointTarget) {
   const sync = yield* provider.inspectAppliedFileSync?.(plan) ?? Effect.succeed(undefined);
   if (sync !== undefined && sync.status !== "ordinary") return yield* unsafeSuspension(plan);
 });
 
 export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(function* <A, E, R>(
   owner: AppIdentity,
+  action: CheckpointAction,
   body: (target: CheckpointTarget) => Effect.Effect<A, E, R>,
 ) {
+  const verifySeed = yield* requireWorktreeCheckpoint(owner, action);
   const registry = yield* RuntimeProviderRegistry;
   const plan = yield* registry.resolveAppliedPlan(owner.appRoot, undefined, "exact");
   if (plan === undefined || planAppIdentity(plan).ownerKey !== owner.ownerKey)
@@ -117,6 +123,7 @@ export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(functi
   yield* requireOwningEngine(selected, resolved.app.kind, [plan]);
   yield* requireOrdinarySuspensionPlan(plan);
   const provider = yield* prepareProvider(selected);
+  if (verifySeed !== undefined) yield* verifySeed(plan, provider);
   yield* requireOrdinarySuspensionRuntime({ plan, provider });
   return yield* withResolvedCwd(
     owner.appRoot,

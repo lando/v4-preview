@@ -44,6 +44,8 @@ Lando asks for your approval before a step reaches your host, including through 
 
 A step that works with [this app's checkpoints](../tooling/app-checkpoints.mdx) needs no host approval. Restoring or removing a checkpoint still requires `flags: {yes: true}` on the step. Pruning needs it only when there are checkpoints to remove.
 
+You can use `lando: app:worktree:list` without host approval. An event step can't create, adopt, or destroy a [Git worktree app](../tooling/git-worktrees.mdx), even after `lando app:trust`. The step's approval can't guarantee which checkout a name or path will select. Run `lando worktree:create` or `lando worktree:destroy` yourself from the app directory instead.
+
 `lando start` asks once, before it starts anything, about every step that is new or changed. That includes the steps that `lando stop` and `lando destroy` run later, and any file, folder, or setting that needs approval too. If you answer no, nothing starts. Moving a step within its event, adding a comment, or switching back to a branch you approved earlier doesn't ask again.
 
 If you change a step after the app started, `lando stop` or `lando destroy` asks about it before it stops or removes anything. If you answer no, or there's no terminal to ask in, a `pre-` step that isn't approved stops the command, and your app keeps running. A `post-` step that isn't approved doesn't run, and the command reports the failure after your app has stopped or is gone.
@@ -267,6 +269,18 @@ for (const services of [[web, app], [app, web]]) {
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.path[0] == "events") | [.path[2], .reason]]'`} expectExit={1} expect={{ stdout: "[[3,\"needs-yes\"],[4,\"needs-yes\"]]\n" }} />
     </Step>
   </Scenario>
+  <Scenario id="worktree-event-approval" render={false} reason="Events may list worktrees but cannot change another checkout, even through a template or with confirmation.">
+    <Step name="reject-templated-checkout">
+      <UseFixture name="events-stopped-service" />
+      <Run command={`lando app:config:set events.pre-start '[{lando: "{{ item.command }}", for: {matrix: {command: [app:worktree:create], name: [feature]}}, args: {name: feature}, flags: {path: "../{{ item.name }}", adopt: true, copy-local: true}}]' --type yaml`} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando start --jq '[.error._tag, (.error.remediation | contains("lando app:worktree:create "))]'`} expectExit={1} expect={{ stdout: "[\"LandofileEventStepFailedError\",true]\n" }} />
+    </Step>
+    <Step name="check-worktree-steps">
+      <Run command="lando app:config:set events.pre-start '[{lando: app:worktree:list}, {lando: app:worktree:create, args: {name: feature}}, {lando: app:worktree:destroy, args: {name: feature}, flags: {yes: true}}]' --type yaml" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.path[0] == "events") | [.path[2], .reason]]'`} expectExit={1} expect={{ stdout: "[[1,\"refused-command\"],[2,\"refused-command\"]]\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="command-step-result-redaction" render={false} reason="Regression for #3202 and #3724: CLI command event steps render through the active CLI renderer with the same result redaction policy as direct commands, and stay silent on machine stdout.">
     <Step name="run-command-step-start">
       <Run runtime="library" displayCode="lando start" code={`{
@@ -408,6 +422,8 @@ What it does not have:
 
 The temporary container gets the service's [secret files](../config/secret-files.mdx), so their sources must be available when the step runs.
 
+One case is stricter about the image. In a worktree [seeded from a checkpoint](../tooling/git-worktrees.mdx#seed-the-worktrees-database), a database service must open its data with the exact image the checkpoint was taken on. That holds for an ephemeral step on that service too, even when the step runs before the database has ever started. If the service's image is a different one, the step fails instead of opening the seeded data.
+
 `ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
 
 ## Handle a failed step
@@ -427,6 +443,8 @@ Lando masks secrets in event output. The result of a `lando:` step is masked as 
 If that root has no Landofile, Lando prints an info notice and skips the Landofile and host-event steps. If the Landofile cannot load, or describes a different app, app root, or provider, Lando prints a warning, coded `LANDO_EVENTS_SKIPPED` in `--format=json`, and skips those steps. This also applies when you target an app with `--root`. The operation can still stop or destroy the recorded app, subject to the data-removal check below. Ownership checks and recovery of an unfinished start still fail when Lando cannot establish that cleanup is safe.
 
 **Check backup hooks before removing data.** If a Landofile is present but unusable, or a `pre-destroy` or `pre-stop` step's service is not running, doesn't exist, or can't be resolved, a backup step in those events might not run. Lando asks before proceeding without those steps when `lando destroy` would delete data volumes, snapshots, or caches. That includes plain `lando destroy`, which deletes data volumes by default. Fix the Landofile or the step's `service`, or start the service, to run the steps. Pass `--yes` only if you intend to remove data without them. Without a terminal to ask in, `lando destroy` refuses before this check with `CommandConfirmationError` unless you pass `--yes`; a library caller that removes data without `yes` and cannot be asked gets `LandofileEventsSkippedError` before the app changes. This extra confirmation does not apply when the root has no Landofile.
+
+If Lando skips steps because a [worktree seed was interrupted](../tooling/git-worktrees.mdx#retry-an-interrupted-create), check `lando worktree:list` before removing data. Editing the Landofile won't make those steps run. If Lando can't verify the seed record, use `lando stop` or `lando destroy --keep-data` in the worktree without any purge flags.
 
 For scripts, inspect the result of `lando stop --format=json` or `lando destroy --format=json`. When the operation tears down an app whose steps could have run, [`landofileEvents`](../../reference/schemas/landofile-events-outcome.mdx) contains:
 

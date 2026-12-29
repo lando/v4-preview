@@ -83,6 +83,7 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
             service: store.service,
             store: store.store,
             snapshot,
+            seed: false,
             ...(store.kind === "sql" && desiredPlan !== undefined ? { desiredPlan } : {}),
           };
           if (store.kind === "volume") {
@@ -210,6 +211,11 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
           if (entry.kind !== "participant") continue;
           const admission = yield* entry.participant.validate(entry.request);
           switch (admission.kind) {
+            case "seed":
+              return yield* storeError(
+                "An in-place restore requires a restore admission.",
+                "snapshot-participant",
+              );
             case "sql":
               admittedServers.set(entry.request.service, admission.runtime);
               break;

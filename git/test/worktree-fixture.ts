@@ -17,8 +17,8 @@ type Fixture = {
   ) => Promise<A>;
 };
 
-export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promise<void>) =>
-  test.skipIf(Bun.which("git") === null)(name, async () => {
+export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promise<void>, unixOnly = false) =>
+  test.skipIf(Bun.which("git") === null || (unixOnly && process.platform === "win32"))(name, async () => {
     const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-")));
     try {
       const root = join(parent, "repo");

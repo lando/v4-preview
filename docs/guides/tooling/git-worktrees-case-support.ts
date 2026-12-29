@@ -1,0 +1,159 @@
+import { expect } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { AppWorktreeInfo, AppWorktreeListResult } from "@lando/core/schema";
+import { Effect, Schema } from "effect";
+import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+
+type Context = Parameters<GuideCase["run"]>[0];
+type Worktree = typeof AppWorktreeInfo.Encoded;
+
+// The route is one the main checkout claims by name, so a worktree has to move off it.
+export const landofile = `primary: web
+services:
+  web:
+    type: node:22
+    port: 8080
+    routes:
+      - hostname: shop.lndo.site
+        scheme: http
+  database:
+    type: postgres
+`;
+
+const Envelope = Schema.Struct({
+  result: Schema.optionalKey(Schema.Unknown),
+  error: Schema.optionalKey(
+    Schema.Struct({
+      _tag: Schema.String,
+      reason: Schema.optionalKey(Schema.String),
+      appRoot: Schema.optionalKey(Schema.String),
+      cause: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+});
+const decodeEnvelope = Schema.decodeUnknownSync(Schema.fromJsonString(Envelope));
+const decodeWorktree = Schema.decodeUnknownSync(Schema.toEncoded(AppWorktreeInfo));
+const decodeWorktrees = Schema.decodeUnknownSync(Schema.toEncoded(AppWorktreeListResult));
+
+/** Git reads no host configuration, so a contributor's hooks, signing, and identity stay out. */
+const gitEnv = (context: Context) => ({
+  GIT_CONFIG_GLOBAL: join(context.testDir, "gitconfig"),
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Guide",
+  GIT_AUTHOR_EMAIL: "guide@example.invalid",
+  GIT_COMMITTER_NAME: "Guide",
+  GIT_COMMITTER_EMAIL: "guide@example.invalid",
+});
+
+export const git = (context: Context, cwd: string, ...args: readonly string[]) => {
+  const run = Bun.spawnSync(["git", ...args], { cwd, env: { PATH: process.env.PATH, ...gitEnv(context) } });
+  expect(run.exitCode, run.stderr.toString()).toBe(0);
+  return run.stdout.toString().trim();
+};
+
+export const write = (path: string, text: string) => Effect.promise(() => Bun.write(path, text));
+export const read = (path: string) => Effect.promise(() => Bun.file(path).text());
+
+/** A committed main checkout in the scenario directory. `ignoreLocal` commits the page's `.gitignore` rule, and `files` are committed with it. */
+export const repository = Effect.fnUntraced(function* (
+  context: Context,
+  name: string,
+  options: {
+    readonly landofile?: string;
+    readonly ignoreLocal?: boolean;
+    readonly files?: Readonly<Record<string, string>>;
+  } = {},
+) {
+  const root = join(context.testDir, name);
+  yield* Effect.promise(() => mkdir(root, { recursive: true }));
+  yield* write(gitEnv(context).GIT_CONFIG_GLOBAL, "");
+  git(context, root, "init", "--quiet", "--initial-branch=main");
+  yield* write(join(root, ".lando.yml"), options.landofile ?? landofile);
+  if (options.ignoreLocal !== false) yield* write(join(root, ".gitignore"), ".lando.local.yml\n");
+  for (const [path, text] of Object.entries(options.files ?? {})) yield* write(join(root, path), text);
+  git(context, root, "add", ".");
+  git(context, root, "commit", "--quiet", "--message", "Add the app");
+  return root;
+});
+
+export const lando = (context: Context, cwd: string, args: readonly string[]) =>
+  context.runCli(["lando", "--format=json", ...args], { cwd, env: gitEnv(context) });
+
+export const succeed = Effect.fnUntraced(function* (context: Context, cwd: string, args: readonly string[]) {
+  const run = yield* lando(context, cwd, args);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  // Read on demand: lifecycle commands succeed without a single-document result.
+  return { result: () => decodeEnvelope(run.stdout).result, events: run.events };
+});
+
+/** The tagged error of a refused command. */
+export const refuse = Effect.fnUntraced(function* (context: Context, cwd: string, args: readonly string[]) {
+  const run = yield* lando(context, cwd, args);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(1);
+  return decodeEnvelope(run.stdout).error;
+});
+
+export const create = (context: Context, cwd: string, args: readonly string[]) =>
+  succeed(context, cwd, ["worktree:create", ...args]).pipe(
+    Effect.map(({ result, events }) => ({ worktree: decodeWorktree(result()), events })),
+  );
+
+/** Every checkout the repository lists, keyed by folder name so host path spelling does not matter. */
+export const list = (context: Context, cwd: string) =>
+  succeed(context, cwd, ["worktree:list"]).pipe(
+    Effect.map(
+      ({ result }) =>
+        new Map<string, Worktree>(
+          decodeWorktrees(result()).worktrees.map((row) => [basename(row.path), row]),
+        ),
+    ),
+  );
+
+export const linkedPaths = (context: Context, root: string) =>
+  git(context, root, "worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => basename(line));
+
+export const localOverrides: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", { ignoreLocal: false });
+    const local = `services:
+  web:
+    environment:
+      LOCAL_ONLY: main-checkout
+events:
+  pre-start:
+    - service: ":host"
+      cmd: pwd > hook-cwd
+`;
+    yield* write(join(shop, ".lando.local.yml"), local);
+
+    const plain = yield* create(context, shop, ["plain"]);
+    expect(plain.events.some((event) => event._tag === "message.warn")).toBe(true);
+    const withoutCopy = yield* read(join(context.testDir, "shop-plain", ".lando.local.yml"));
+    expect(withoutCopy).toMatch(/^name: "?shop-plain"?$/m);
+    expect(withoutCopy).not.toContain("LOCAL_ONLY");
+
+    const { worktree } = yield* create(context, shop, ["copied", "--copy-local"]);
+    const target = worktree.path;
+    const withCopy = yield* read(join(target, ".lando.local.yml"));
+    expect(withCopy).toMatch(/^name: "?shop-copied"?$/m);
+    expect(withCopy).toContain("LOCAL_ONLY: main-checkout");
+    expect(yield* read(join(shop, ".lando.local.yml"))).toBe(local);
+
+    // Copying a local host step does not copy approval, even with the caller's --trust-project.
+    const args = ["copied", "--adopt", "--path", target, "--start"];
+    yield* succeed(context, shop, ["app:trust"]);
+    expect(yield* refuse(context, shop, ["worktree:create", ...args, "--trust-project"])).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      appRoot: target,
+    });
+    expect(existsSync(join(target, "hook-cwd"))).toBe(false);
+    yield* succeed(context, target, ["app:trust"]);
+    yield* create(context, shop, args);
+    expect((yield* read(join(target, "hook-cwd"))).trim()).toBe(target);
+    expect(existsSync(join(shop, "hook-cwd"))).toBe(false);
+  });

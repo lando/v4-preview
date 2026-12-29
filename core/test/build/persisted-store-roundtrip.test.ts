@@ -51,6 +51,15 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     name: "demo",
     appRoot: "/tmp/app",
   },
+  "worktree-provision": {
+    name: "demo-feature",
+    appRoot: "/tmp/demo-feature",
+    request: SHA256_HEX,
+    source: SHA256_HEX,
+    target: SHA256_HEX,
+    phase: "seeded",
+    proof: { stores: ["database", "files"], digest: SHA256_HEX },
+  },
   "credential-convergence-failures": {
     services: ["database"],
   },

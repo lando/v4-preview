@@ -68,4 +68,45 @@ export const APP_RECOVERY_COMMAND_META = [
       yes: yesFlag("Skip confirmation of the restore."),
     },
   },
+  {
+    ...appCommand,
+    id: "app:worktree:create",
+    summary: "Create or adopt a Git worktree as an isolated Lando app.",
+    args: { name: Args.string({ description: "Worktree name.", required: true }) },
+    flags: {
+      branch: Flags.string({ description: "Git branch to check out or create." }),
+      "from-ref": Flags.string({ description: "Starting Git ref for a new branch (default: HEAD)." }),
+      path: Flags.string({ description: "Worktree directory (default: a sibling of the current checkout)." }),
+      adopt: Flags.boolean({ description: "Configure an existing linked Git worktree at --path." }),
+      "copy-local": Flags.boolean({ description: "Copy the source app's local YAML overrides." }),
+      start: Flags.boolean({ description: "Start the worktree app." }),
+      profile: Flags.string({ description: "Service profile to select (repeatable).", multiple: true }),
+      "seed-data": Flags.boolean({ description: "Seed the worktree from the source app's data." }),
+      "from-checkpoint": Flags.string({ description: "Seed the worktree from this source app checkpoint." }),
+    },
+  },
+  {
+    ...appCommand,
+    id: "app:worktree:destroy",
+    destructive: "always",
+    summary: "Destroy a worktree's Lando app, optionally removing the Git worktree.",
+    args: { name: Args.string({ description: "Worktree name or exact path.", required: true }) },
+    flags: {
+      "remove-git-worktree": Flags.boolean({ description: "Also remove the linked Git worktree." }),
+      force: Flags.boolean({
+        description: "Allow removal of a dirty or unmerged worktree. Does not skip confirmation.",
+      }),
+      volumes: Flags.boolean({ description: "Also remove the worktree app's data volumes." }),
+      purge: Flags.boolean({
+        description: "Also purge the worktree app's volumes, snapshots, and checkpoints.",
+      }),
+      yes: yesFlag("Skip confirmation of the selected worktree and teardown actions."),
+    },
+  },
+  {
+    ...appCommand,
+    id: "app:worktree:list",
+    summary: "List Git worktrees and their Lando app status, routes, and connections.",
+    mcpAllowed: true,
+  },
 ] as const satisfies readonly BuiltInCommandMeta[];

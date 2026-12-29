@@ -48,6 +48,10 @@ Every published entry point in `core/package.json#exports` declares both TypeScr
 | `@lando/core/docs/variant` | Guide-variant string encoding and file-suffix helpers for docs pipelines. |
 | `@lando/core/docs/redactions` | Public transcript redaction helpers for docs pipelines. |
 
+## Worktree apps
+
+A runtime from `openLandoRuntime` exposes `runtime.worktrees.create`, `list`, and `destroy` for [git worktree apps](./guides/tooling/git-worktrees.mdx). They live on the runtime because creating a worktree makes a second app. `destroy` never asks for confirmation, so get the user's consent in your host first. With just `volumes` or `purge`, it deletes the app's data even when the checkout has uncommitted or unmerged work. Those refusals apply only to `removeGitWorktree: true` without `force`. The main checkout is always refused. See [Manage worktree apps](./guides/library/embedding-runtime.mdx#manage-worktree-apps).
+
 ## Global config
 
 Each runtime keeps its own configuration snapshot. `makeLandoRuntime` reads configuration when its layer builds; later file or environment changes do not update that runtime. Create a new runtime to load those changes.

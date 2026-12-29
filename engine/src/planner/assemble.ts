@@ -480,6 +480,7 @@ function* assemblePlan(
     fileSystem,
     localCaSource: localCaSource(trust, leafLocation),
     serviceNoProxy: trust.noProxy,
+    worktreeIsolation: known.isolation,
   });
   if (primary !== undefined && !Object.hasOwn(finalized.services, primary))
     return yield* Effect.die(
@@ -531,6 +532,7 @@ function* assemblePlan(
           gpgForward: gpgAgentIntent.forward,
           capabilities: providerCapabilities,
           folderNamed: landofileNameSource(authoredLandofile).kind === "folder",
+          worktreeIsolation: known.isolation,
         }),
         ...(requiredGlobalServices.length === 0
           ? {}

@@ -78,6 +78,11 @@ export {
   restoreAppCheckpoint,
 } from "@lando/engine/operations/app-checkpoint";
 export * from "@lando/engine/operations/app-config-lint";
+export {
+  createAppWorktree,
+  destroyAppWorktree,
+  listAppWorktrees,
+} from "@lando/engine/operations/app-worktree";
 export * from "@lando/engine/operations/check";
 export * from "@lando/engine/operations/config";
 export * from "@lando/engine/operations/destroy";
@@ -120,6 +125,7 @@ export * from "./commands/app-config-migrate";
 export * from "./commands/app-config-translate";
 export * from "./commands/app-includes-update";
 export * from "./commands/app-includes-verify";
+export * from "./commands/app-worktree";
 export * from "./commands/check";
 export * from "./commands/config";
 export * from "./commands/destroy";

@@ -1,0 +1,160 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withAppDiscovery } from "@lando/landofile/operation-discovery";
+import { MAX_COMMAND_WARNING_BYTES } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { MessageWarnEvent } from "@lando/sdk/events";
+import { AbsolutePath, ProviderId, planAppIdentity } from "@lando/sdk/schema";
+import { EventService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  TestRuntimeProvider,
+  makeAppliedAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber } from "effect";
+import { destroyAppWorktree } from "../../src/operations/app-worktree.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import * as Events from "../../src/services/event-service.ts";
+import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import { makeHarness } from "./destroy-progress-topology-support.ts";
+
+const git = (cwd: string, ...args: string[]) => {
+  const result = Bun.spawnSync(["git", ...args], { cwd });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+};
+
+test.each(["provider failure", "skipped route withdrawal", "interruption"] as const)(
+  "worktree destroy retains the checkout and reports teardown diagnostics once after %s",
+  async (outcome) => {
+    const repo = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-destroy-")));
+    try {
+      const root = AbsolutePath.make(`${repo}-linked`);
+      git(repo, "init", "-q");
+      git(
+        repo,
+        "-c",
+        "user.name=Lando Test",
+        "-c",
+        "user.email=lando@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "Initial commit",
+      );
+      git(repo, "worktree", "add", "--detach", root);
+      try {
+        const harness = makeHarness({ proxyAvailable: false });
+        const warnings = makeCommandWarnings();
+        const failure = new ProviderUnavailableError({
+          providerId: "lando",
+          operation: "destroy",
+          message: "Provider destroy failed",
+          remediation: "Restart the provider and retry.",
+        });
+        const cleanupDefect = new Error("Provider cleanup failed");
+        const { exit, notices } = await Effect.runPromise(
+          Effect.gen(function* () {
+            const events = yield* EventService;
+            const started = yield* Deferred.make<void>();
+            const warn = (body: string, code?: string) =>
+              events
+                .publish(MessageWarnEvent.make({ body, code, timestamp: DateTime.nowUnsafe() }))
+                .pipe(Effect.ignore);
+            const oversized = warn("x".repeat(MAX_COMMAND_WARNING_BYTES));
+            const plan = makeAppliedAppPlanFixture({
+              root,
+              provider: ProviderId.make("lando"),
+              identity: planAppIdentity({ root }),
+            });
+            let applied = true;
+            const registry = makeTestRuntimeProviderRegistry({
+              resolveAppliedPlan: (at) => Effect.sync(() => (applied && at === root ? plan : undefined)),
+              appliedPlansFor: (at) => Effect.sync(() => (applied && at === root ? [plan] : [])),
+              select: () =>
+                Effect.succeed({
+                  ...TestRuntimeProvider,
+                  id: "lando",
+                  bringDown: () => {
+                    switch (outcome) {
+                      case "provider failure":
+                        return oversized.pipe(Effect.andThen(Effect.fail(failure)));
+                      case "interruption":
+                        return oversized.pipe(
+                          Effect.andThen(Deferred.succeed(started, undefined)),
+                          Effect.andThen(Effect.never),
+                          Effect.onInterrupt(() =>
+                            warn("Interrupted provider cleanup", "TEST_CLEANUP").pipe(
+                              Effect.andThen(Effect.die(cleanupDefect)),
+                            ),
+                          ),
+                        );
+                      case "skipped route withdrawal":
+                        return Effect.sync(() => {
+                          applied = false;
+                          return { kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } };
+                        });
+                    }
+                  },
+                }),
+            });
+            const destroy = destroyAppWorktree(
+              { name: root, removeGitWorktree: true, force: true },
+              () => Effect.void,
+            ).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
+            const exit =
+              outcome === "interruption"
+                ? yield* Effect.gen(function* () {
+                    const fiber = yield* Effect.forkChild(destroy);
+                    yield* Deferred.await(started).pipe(Effect.timeout("2 seconds"));
+                    yield* Fiber.interrupt(fiber);
+                    return yield* Fiber.await(fiber);
+                  })
+                : yield* Effect.exit(destroy);
+            return { exit, notices: yield* events.query("message.warn") };
+          }).pipe(
+            Effect.provideService(CommandWarnings, warnings),
+            Effect.provide(Events.layerRuntime),
+            (effect) => withAppDiscovery(repo, effect),
+            Effect.provide(BunProcessRunner.layer),
+            Effect.provide(harness.layer),
+          ),
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isSuccess(exit)) return;
+        const errors = exit.cause.reasons.filter(Cause.isFailReason).map(({ error }) => error);
+        switch (outcome) {
+          case "provider failure":
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toBe(failure);
+            break;
+          case "skipped route withdrawal":
+            expect(errors).toMatchObject([{ _tag: "AppWorktreeError", reason: "teardown-incomplete" }]);
+            break;
+          case "interruption":
+            expect(exit.cause.reasons.filter(Cause.isInterruptReason)).toHaveLength(1);
+            expect(exit.cause.reasons.filter(Cause.isDieReason).map(({ defect }) => defect)).toEqual([
+              cleanupDefect,
+            ]);
+            expect(errors).toEqual([]);
+            break;
+        }
+        expect((await stat(root)).isDirectory()).toBe(true);
+        const codes = [outcome === "interruption" ? "TEST_CLEANUP" : "LANDO_ROUTES_NOT_WITHDRAWN"];
+        expect(notices.map(({ code }) => code)).toEqual(codes);
+        expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual(codes);
+        expect(await Effect.runPromise(warnings.omitted)).toBe(
+          outcome === "skipped route withdrawal" ? 0 : 1,
+        );
+      } finally {
+        await rm(root, { force: true, recursive: true });
+      }
+    } finally {
+      await rm(repo, { force: true, recursive: true });
+    }
+  },
+);

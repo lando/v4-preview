@@ -10,6 +10,7 @@ import { LandofileValidationError, causeMessage } from "@lando/sdk/errors";
 import {
   type AbsolutePath,
   type AppIdentity,
+  type AppRef,
   type LandofileShape,
   type LoadScopedLandofile,
   type ProviderId,
@@ -62,10 +63,16 @@ import { contributionId, resolveHostFacts } from "./service-types.ts";
 import type { ToolingServiceContribution } from "./tooling-composition.ts";
 import { toolingAndEventIssues } from "./tooling-event-issues.ts";
 import { materializeWholeDocument, pendingAfterSeeds } from "./whole-document-expressions.ts";
+import {
+  WORKTREE_ISOLATION_KEY,
+  decodeWorktreeIsolation,
+  isolateWorktreeRoutes,
+} from "./worktree-isolation.ts";
 
 export interface KnownEventSetInput<P extends ProviderPlacement | undefined, E> {
   readonly identity?: AppIdentity | undefined;
   readonly dataName?: string;
+  readonly kind?: AppRef["kind"] | undefined;
   readonly landofile: LoadScopedLandofile;
   readonly pluginRegistry: Context.Service.Shape<typeof PluginRegistry>;
   readonly configService: Context.Service.Shape<typeof ConfigService> | undefined;
@@ -240,6 +247,14 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     appSlug,
     nativeSlug,
   });
+  const { isolation, issues: isolationIssues } = decodeWorktreeIsolation(
+    input.kind === undefined || input.kind === "user" ? landofile[WORKTREE_ISOLATION_KEY] : undefined,
+  );
+  const { routes, issues: routeIsolationIssues } = isolateWorktreeRoutes(
+    validated.routes,
+    isolation,
+    defaultDomain,
+  );
   // A generated HTTPS route makes an owned Apache-style launcher demand its own
   // certificate. Decide once here so endpoint projection, assembly, cache
   // identity, and tooling all read the same effective `certs` value.
@@ -247,7 +262,7 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     ...seeds,
     services: applyRouteDemandedCertificates({
       services: seeds.services,
-      routes: validated.routes,
+      routes,
       routerEnabled: routerEnabledFrom(globalConfig?.router, landofile.router),
     }),
   };
@@ -267,9 +282,15 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     host,
     env: materialized.context.env,
     gpgForward: resolveGpgAgentIntent({ landofile, globalConfig }).forward,
-    routes: validated.routes,
+    routes,
   });
-  const issues = [...seeds.issues, ...primaryIssues, ...validated.issues, ...projection.issues];
+  const issues = [
+    ...seeds.issues,
+    ...primaryIssues,
+    ...validated.issues,
+    ...[...isolationIssues, ...routeIsolationIssues].map((issue) => attributePlannerIssue(provenance, issue)),
+    ...projection.issues,
+  ];
   const resolution = {
     ...effectiveSeeds,
     primaryElection,
@@ -305,7 +326,8 @@ const resolveLandofile = Effect.fn("AppPlanner.resolve")(function* <
     hostProvider,
     placement,
     manifests,
-    routes: validated.routes,
+    routes,
+    isolation,
     canonicalFile: input.file,
     toolingResolution: resolveEffectiveTooling({
       landofile,

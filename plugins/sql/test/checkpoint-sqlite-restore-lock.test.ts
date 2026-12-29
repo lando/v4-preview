@@ -98,7 +98,7 @@ test.skipIf(process.platform !== "linux" || Bun.which("sqlite3") === null).each(
       createdAt: DateTime.makeUnsafe("2026-12-28T00:00:00Z"),
       metadata: { service, family: "sqlite", path, version: "3.45.1", recoveryReason: "manual" },
     });
-    const request = { plan, service, store, snapshot };
+    const request = { plan, service, store, snapshot, seed: false };
     if (damaged) await Bun.write(archive, "damaged");
     const controller = new AbortController();
     const run = hostSqliteRunner(plan.provider);

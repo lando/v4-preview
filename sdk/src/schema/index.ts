@@ -18,6 +18,7 @@ export * from "./app-checkpoints.ts";
 export * from "./app-feature-selection.ts";
 export * from "./app-plan.ts";
 export * from "./app-results.ts";
+export * from "./app-worktrees.ts";
 export * from "./applied-state.ts";
 export * from "./artifact-refresh.ts";
 export * from "./artifacts.ts";

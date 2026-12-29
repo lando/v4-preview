@@ -36,7 +36,12 @@ import { processRunnerFor } from "../_support/process-runner.ts";
 import { atApp, storageTestApp, withUnusedDbVolumes } from "../_support/storage-reset-cli.ts";
 import { currentTestPlan } from "../_support/value-contracts.ts";
 import { makeMigrationFixture, managedLandofile } from "./fixtures/recipe-migrations.ts";
-import { checkpointId, checkpointLabel, prepareRecoveryRefusals } from "./fixtures/recovery-refusals.ts";
+import {
+  checkpointId,
+  checkpointLabel,
+  linkedPath,
+  prepareRecoveryRefusals,
+} from "./fixtures/recovery-refusals.ts";
 import { makePoweroffFixture } from "./poweroff-support.ts";
 
 type Runnable = Effect.Effect<unknown, unknown>;
@@ -58,7 +63,7 @@ beforeAll(async () => {
   await Effect.runPromise(Effect.scoped(withUnusedDbVolumes(app)) as Runnable);
   await Effect.runPromise(Effect.scoped(atApp(app, globalStart())) as Runnable);
   await leaveMissingApp();
-  recovery = await prepareRecoveryRefusals(app);
+  recovery = await prepareRecoveryRefusals(app, directory);
 }, 60_000);
 afterAll(async () => {
   await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -300,6 +305,14 @@ const commands: Readonly<
       "Start files on fresh storage.",
     ],
     prepare: () => inApp("app:storage:reset"),
+  },
+  "app:worktree:destroy": {
+    argv: [linkedPath, "--remove-git-worktree", "--force", "--purge"],
+    steps: [/delete its snapshots and checkpoints; forcibly remove its Git checkout/u],
+    prepare: () => ({
+      run: (input) => atApp(recovery.worktree, specRun("app:worktree:destroy", input)),
+      state: recovery.worktreeState,
+    }),
   },
   "apps:gc": {
     argv: ["--prune"],

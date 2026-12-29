@@ -62,7 +62,7 @@ export const withVolumeTransfer = Effect.fnUntraced(function* <A, E, R>(
     readonly source?: VolumeRef;
     readonly target?: VolumeRef;
   },
-  body: Effect.Effect<A, E, R>,
+  body: (targetLock: TransferVolume | undefined) => Effect.Effect<A, E, R>,
 ): Effect.fn.Return<A, E | DataTransferError | StateStoreError, R> {
   const { provider, source, target } = input;
   const from = source && (yield* volumeLockRequestFor(provider, source, "source"));
@@ -76,7 +76,7 @@ export const withVolumeTransfer = Effect.fnUntraced(function* <A, E, R>(
     requests,
     withVolumeTransactions(
       requests.map((request) => request.key),
-      withTransferEngine(stateStore, provider, requests, body),
+      withTransferEngine(stateStore, provider, requests, body(to)),
     ),
   );
 });

@@ -24,6 +24,8 @@ const methods = [
   "validate",
   "withRestoreLocks",
   "restore",
+  "validateSeedSource",
+  "seed",
 ] as const satisfies readonly (keyof SnapshotParticipant)[];
 
 const isParticipant = (value: unknown): value is SnapshotParticipant =>

@@ -794,6 +794,62 @@ Flags:
 | --- | --- |
 | `--revoke` | Remove the project's saved host approvals. |
 
+## `lando app:worktree:create`
+
+Create or adopt a Git worktree as an isolated Lando app.
+
+Aliases: `lando worktree:create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `name` | Worktree name. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--adopt` | Configure an existing linked Git worktree at --path. |
+| `--branch` | Git branch to check out or create. |
+| `--copy-local` | Copy the source app's local YAML overrides. |
+| `--from-checkpoint` | Seed the worktree from this source app checkpoint. |
+| `--from-ref` | Starting Git ref for a new branch (default: HEAD). |
+| `--path` | Worktree directory (default: a sibling of the current checkout). |
+| `--profile` | Service profile to select (repeatable). |
+| `--seed-data` | Seed the worktree from the source app's data. |
+| `--start` | Start the worktree app. |
+
+## `lando app:worktree:destroy`
+
+Destroy a worktree's Lando app, optionally removing the Git worktree.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando worktree:destroy`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `name` | Worktree name or exact path. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--force` | Allow removal of a dirty or unmerged worktree. Does not skip confirmation. |
+| `--purge` | Also purge the worktree app's volumes, snapshots, and checkpoints. |
+| `--remove-git-worktree` | Also remove the linked Git worktree. |
+| `--volumes` | Also remove the worktree app's data volumes. |
+| `--yes, -y` | Skip confirmation of the selected worktree and teardown actions. |
+
+## `lando app:worktree:list`
+
+List Git worktrees and their Lando app status, routes, and connections.
+
+Aliases: `lando worktree:list`
+
 ## `lando apps:create`
 
 Create project files from a bundled, local, or files-only Git template.
