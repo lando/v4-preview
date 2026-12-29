@@ -301,7 +301,7 @@ serialization at runtime. Re-run the differential suite on every refresh.
 Run `python3 -B test-static-guides.py --baseline /absolute/path/to/lando`
 on Linux with the same version stamp for both executables. Optionally pass
 `--candidate PATH` to select another native build. The runner pins the
-two MDX files and reads seven named scenarios, including hidden steps and
+two MDX files and reads eight named scenarios, including hidden steps and
 repeat invocations. It compares exit status, stdout and stderr from the
 same temporary installation directory. It never executes emitted snippets.
 
@@ -310,6 +310,17 @@ the reference CLI. This does not enable process execution. Root JSON help
 still refuses because it requires plugin and project observations. The
 NDJSON log diagnostic covers one unknown long flag before log collection.
 No log streaming or jq evaluation runs.
+
+For `version` and `meta:version`, bare `--json` conflicts with `--jq`
+before the format compatibility check. Both conflicts exit 2. NDJSON
+carries one result frame. Other conflict diagnostics use JSON. Requests
+that need to evaluate a filter remain unavailable. Format conflicts echo
+only core, bun or platform keys. Ordinary unknown-key diagnostics also
+permit the public examples `foo`, `foo.bar`, `unknown` and
+`not-a-real-key`. Other unknown version keys refuse because the reference
+includes the full field list in errors. Selection failures with nonempty
+diagnostic values and JSON list, field or filter requests also refuse to
+avoid exposing invalid flag or environment values.
 
 `shellenv --shell=NAME --format=json` requires Linux, the same restricted
 host profile as static lint, an explicit absent data root, and a readable

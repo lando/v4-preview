@@ -1,9 +1,43 @@
 namespace lando
 
+priv fn version_keys() -> Vec<str> { ["core", "bun", "platform"] }
+
+// The reference rejects list mode before checking the selected format.
+// Never evaluate or interpolate a filter, including on the success path.
+fn version_conflict(inv: Invocation) -> support.Response {
+    if inv.json_list && inv.has_jq {
+        let doc = ui.Envelope {
+            command: "cli:json-control",
+            outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
+                tag: "JsonJqConflictError", message: "Cannot combine --jq with bare --json.",
+                remediation: "cannot use --jq with bare --json; pass --json key1,key2 or omit --json",
+            } }),
+        }
+        let text = if inv.format == "ndjson" { ui.result_frame(doc) } else { ui.json_envelope(doc) }
+        return support.Response { text, status: 2 }
+    }
+    if inv.format == "json" || inv.format == "yaml" { return unsupported(inv) }
+    let keys = version_keys()
+    for field in inv.fields {
+        if !keys.contains(field) { return unsupported(inv) }
+    }
+    let response = projection_error(inv, [], "format_conflict")
+    if inv.format == "ndjson" {
+        response.text = "{\"_tag\":\"result\",\"envelope\":${response.text}}"
+    }
+    response
+}
+
 priv fn structured_version(inv: Invocation) -> support.Response {
-    let keys: Vec<str> = ["core", "bun", "platform"]
+    let keys = version_keys()
     if inv.json_list { return support.line(std.json.encode(keys)) }
     let fields = if inv.fields.is_empty() { keys.clone() } else { inv.fields.clone() }
+    // Unknown-key diagnostics echo the entire request. Permit only the
+    // public negative examples from the guide and CLI comparison corpus.
+    for field in fields {
+        if !keys.contains(field) && field != "not-a-real-key" && field != "foo" &&
+            field != "foo.bar" && field != "unknown" { return unsupported(inv) }
+    }
     let result = ""
     let seen: Vec<str> = []
     for key in fields {
@@ -38,7 +72,7 @@ fn print_version(inv: Invocation, host: ui.Host) -> support.Response needs { std
     if inv.format == "json" || inv.format == "yaml" || inv.format == "text" && inv.json_list {
         return structured_version(inv)
     }
-    if !inv.fields.is_empty() { return projection_error(inv, [], "format_conflict") }
+    if !inv.fields.is_empty() { return version_conflict(inv) }
     if inv.format == "text" { return support.line(version()) }
     unsupported_format("meta:version", inv)
 }

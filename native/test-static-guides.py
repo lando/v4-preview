@@ -14,7 +14,7 @@ GUIDES = {
     "scripting-with-json": (
         "48e9dc529e20418dc5ab03e2fa59789bc6455183c505285c4ec5b0cd5c80c41b",
         ["list-version-json-keys", "reject-unadvertised-formats", "streaming-commands-offer-ndjson",
-         "read-flag-placement-from-help", "help-refuses-table-and-ndjson"],
+         "reject-json-jq-conflicts", "read-flag-placement-from-help", "help-refuses-table-and-ndjson"],
     ),
     "cli/shell-completion": (
         "74ec667c51e53dd1a5c9f181776d825645cce186b494ea308c9a373fd637f4b9",
@@ -53,6 +53,7 @@ def verify(result, step, context):
 def exercise(reference, candidate, root):
     # The compiled reference embeds its own executable directory in shellenv.
     exact = total = complete = 0
+    added = 0
     for name, steps in scenarios():
         passed = True
         work = root / name
@@ -62,10 +63,16 @@ def exercise(reference, candidate, root):
             tag = re.search(r'errorTag="(\w+)"', step)
             if tag:
                 for status, out, err in (expected, actual):
-                    require(status == 2 and tag[1].encode() in out + err, name + " error tag")
+                    if name == "reject-json-jq-conflicts":
+                        require(not err and json.loads(out)["error"]["_tag"] == tag[1], name + " error tag")
+                    else:
+                        require(status == 2 and tag[1].encode() in out + err, name + " error tag")
                 continue
-            command = re.search(r'command="lando ([a-zA-Z0-9: =-]+)"', step)[1]
+            command = re.search(r'command="lando ([a-zA-Z0-9: .=-]+)"', step)[1]
             args = command.split()
+            if "--jq" in args:
+                require(command in ("version --json --jq .", "version --format=ndjson --jq ."),
+                        "Only pinned pre-execution conflicts are allowed")
             expected = run(reference, args, work, env)
             actual = run(candidate, args, work, env)
             total += 1
@@ -77,10 +84,48 @@ def exercise(reference, candidate, root):
             verify(actual, step, command)
             require(actual == expected, command + " differs from reference")
             exact += 1
+            added += name == "reject-json-jq-conflicts"
         complete += passed
         print(name, "pass" if passed else "incomplete")
-    print(f"{exact}/{total} exact, {complete}/7 complete")
-    require((exact, total, complete) == (30, 31, 6), "Unexpected guide counts")
+    print(f"{exact}/{total} exact, {complete}/8 complete including {added} new conflict checks")
+    require((exact, total, complete, added) == (34, 35, 7, 4), "Unexpected guide counts")
+
+
+def conflicts(reference, candidate, root):
+    work = root / "conflicts"
+    work.mkdir()
+    env = environment(str(work))
+    # The reference must reject every one of these before jq evaluation.
+    cases = [
+        "--json --jq=. --format=" + fmt for fmt in ("text", "table", "ndjson", "json", "yaml")
+    ] + [
+        "--jq . --json", "--json=core --json --jq .", "--format=table --jq .",
+        "--format=text --jq=.", "--format=ndjson --json=core", "--format=ndjson --json=core --jq .",
+        "--json --json=platform,core --format=ndjson --jq=.", "--format=json --format=ndjson --jq .",
+    ]
+    for case in cases:
+        args = ["version", *case.split()]
+        expected = run(reference, args, work, env)
+        require(expected[0] == 2 and not expected[2] and run(candidate, args, work, env) == expected, case)
+    print(len(cases), "exact conflict precedence controls")
+
+    # Never give the reference an executable filter or a private field.
+    for case in ["--jq .", "--json=core --jq .", "--format=yaml --jq .", "-j --jq .",
+                 "--json=private_canary", "--json=core,private_canary", "--json=private_canary,",
+                 "--format=ndjson --json=private_canary --jq .", "--json=private_canary --format=text",
+                 "--format=yaml --json=private_canary --jq ."]:
+        status, out, err = run(candidate, ["version", *case.split()], work, env)
+        require(status == 2 and b"private_canary" not in out + err and
+                (b"NativeUnsupportedError" in out or b"unavailable" in err), case)
+    for flags in [["--json"], ["--format=ndjson"]]:
+        require(run(candidate, ["version", *flags, "--jq", "private_canary"], work, env) ==
+                run(candidate, ["version", *flags, "--jq", "."], work, env), "filter leaked")
+    for key in ["LANDO_RENDERER", "LANDO_COLOR", "LANDO_LOG_LEVEL"]:
+        for flags in [["--json", "--jq", "."], ["--json=core"], ["--format=ndjson", "--jq=."]]:
+            status, out, err = run(candidate, ["version", *flags], work, env | {key: "private_canary"})
+            require(status == 2 and b"private_canary" not in out + err and b"NativeUnsupportedError" in out,
+                    key)
+    print("10 unsupported requests, 2 filter and 9 environment non-disclosure checks passed")
 
 
 def controls(candidate, root):
@@ -128,4 +173,5 @@ if __name__ == "__main__":
             expected = run(reference, argv, folder, env)
             require(expected[0] == 0 and expected == run(candidate, argv, folder, env), alias)
         print("6 shell aliases matched")
+        conflicts(reference, candidate, root)
         controls(candidate, root)

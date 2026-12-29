@@ -28,14 +28,25 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return route(args[0], args) ?? unsupported(Invocation {})
     }
     let inv = parse(args, host)
-    if !inv.error.is_empty() { return selection_error(inv) }
+    if !inv.error.is_empty() {
+        // Selection errors precede conflicts and can contain an unreviewed
+        // flag or environment value. Never serialize it with a projection.
+        if !inv.value.is_empty() && (inv.flag == "--json" || inv.has_jq ||
+            inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
+        return selection_error(inv)
+    }
     if inv.command == "help" && inv.version {
         for arg in args {
             if arg == "--" { break }
             if arg == "-v" || arg == "-V" || arg == "--version" { return flag_error("cli:help", arg, inv) }
         }
     }
-    if inv.has_jq { return unsupported(inv) }
+    if inv.has_jq {
+        if canonical(inv.command) != "meta:version" || inv.help || inv.version || !inv.rest.is_empty() {
+            return unsupported(inv)
+        }
+        return version_conflict(inv)
+    }
     if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
     if inv.command == "experimental:config:fold" { return fold(inv) }
     if inv.help && inv.rest.is_empty() && !inv.command.is_empty() && inv.command != "help" &&

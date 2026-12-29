@@ -257,6 +257,12 @@ The incomplete scenario includes `help -hh --format=json`. Static descriptors
 cannot substantiate the reference's discovered plugin and tooling status.
 The [runner](test-static-guides.py) requires an explicit refusal for this call.
 
+The subsequent Linux x64 release build also matched the four invocations
+in `reject-json-jq-conflicts`, including the repeated NDJSON assertion.
+The expanded sample totals 34/35 exact and 7/8 complete. The original seven
+remain at 30/31 and 6/7. Thirteen additional conflict comparisons and
+21 refusal or disclosure checks are separate. No filter was evaluated.
+
 ### Installed help integration boundary
 
 A disposable root build using the published V1 SDK matched nine text
