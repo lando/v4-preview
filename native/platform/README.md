@@ -297,3 +297,19 @@ check. Keep the version-matched reference comparison for byte parity.
 The local compiler path supports Linux and Apple Silicon macOS. Intel Mac
 requires the cross-built package handoff. Windows needs a separate ConPTY
 fixture. Help has no cancellation protocol.
+
+### Linux packaged raw observation
+
+Run the opt-in probe with a trusted packaged executable from the repository root:
+
+```sh
+python3 -I -B native/platform/ci/raw.py /path/to/lando --tmpdir /tmp
+```
+
+Use an ordinary non-root account without permitted capabilities on Linux with
+`openat2` available. The probe creates its own private directory on tmpfs,
+ext4, XFS or Btrfs and uses only synthetic configuration roots. Build with
+target Linux UAPI headers that provide `linux/openat2.h`, `linux/capability.h`
+and the `SYS_openat2` and `SYS_capget` syscall constants. Missing build-time
+prerequisites can select a stub that returns unsupported, which this probe
+detects. Record any execution through an emulation wrapper as emulated.
