@@ -60,6 +60,7 @@ import type { AppPlanSanitizer } from "../services/plan-sanitizer.ts";
 import type { TemplateEngine } from "../template/index.ts";
 import type { ExecutableCommandLoader } from "./command.ts";
 import type { LandoPluginContext, PluginStateStore } from "./index.ts";
+import type { SnapshotParticipant } from "./snapshot-participant.ts";
 
 export type RuntimeProviderFactoryRequirements =
   | PathsService
@@ -324,6 +325,7 @@ export interface LandoPluginModule {
   readonly runtimeProviders?: ReadonlyMap<ProviderId, RuntimeProviderContribution>;
   readonly renderers?: ReadonlyMap<string, RendererContribution>;
   readonly commands?: ReadonlyMap<string, ExecutableCommandLoader>;
+  readonly snapshotParticipant?: () => Promise<SnapshotParticipant>;
   readonly configTranslators?: ReadonlyMap<string, ConfigTranslatorLoader>;
   readonly fileSyncEngines?: ReadonlyMap<string, FileSyncEngineContribution>;
   readonly certificateAuthorities?: ReadonlyMap<string, CertificateAuthorityContributionLayer>;

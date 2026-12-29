@@ -9,6 +9,7 @@ import {
   RESOURCE_OWNERSHIP_VERSION,
   ResourceOwnershipInventory,
 } from "../../container-runtime/src/resource-ownership.ts";
+import { CHECKPOINT_VERSION, checkpointTransitions } from "../../data-mover/src/checkpoint-store.ts";
 import {
   GLOBAL_RECONCILIATION_VERSION,
   GlobalReconciliationState,
@@ -79,6 +80,7 @@ import {
   transitions as windowsSyncHelperTransitions,
 } from "../../plugins/provider-lando/src/windows-sync-helper-receipt.ts";
 import { SqliteSnapshotInfo } from "../../plugins/sql/src/sqlite-snapshot.ts";
+import { AppCheckpointInfo } from "../../sdk/src/schema/app-checkpoints.ts";
 import { SNAPSHOT_INFO_VERSION, SnapshotInfo } from "../../sdk/src/schema/data-transfer.ts";
 import { HostChangeReceipts } from "../../sdk/src/schema/host-change.ts";
 import { VolumeInitializationRecord } from "../../sdk/src/schema/volume-initialization.ts";
@@ -369,6 +371,17 @@ export const INTERNAL_PERSISTED_STORES = [
     source: { file: "container-runtime/src/resource-ownership.ts", schema: "Inventory" },
     lifecycle: "none",
     appOwnership: { retiredBy: "provider teardown, per resource it removes", foundBy: "resourceOwnership" },
+  },
+  {
+    id: "app-checkpoint",
+    schema: AppCheckpointInfo,
+    version: CHECKPOINT_VERSION,
+    source: { file: "data-mover/src/checkpoint-store.ts", schema: "AppCheckpointInfo" },
+    lifecycle: { presence: checkpointTransitions },
+    appOwnership: {
+      retiredBy: "app checkpoint removal or --purge-snapshots",
+      foundBy: { notNeeded: "checkpoints outlive their app until purged" },
+    },
   },
   {
     id: "snapshot-sidecar",

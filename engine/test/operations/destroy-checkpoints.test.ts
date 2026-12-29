@@ -1,0 +1,228 @@
+import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { listCheckpoints, publishCheckpoint } from "@lando/data-mover/checkpoints";
+import { makeDataMoverService } from "@lando/data-mover/service";
+import { makeLandoPaths } from "@lando/paths";
+import {
+  AbsolutePath,
+  AppId,
+  ProviderId,
+  SNAPSHOT_INFO_VERSION,
+  ServiceName,
+  SnapshotInfo,
+  type VolumeSnapshotArtifact,
+  planAppIdentity,
+  snapshotHandle,
+} from "@lando/sdk/schema";
+import { DataMover, PathsService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
+import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { makeStateStore } from "@lando/state-store/service";
+import { DateTime, Effect, Schema } from "effect";
+import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
+import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { byTag, makeHarness } from "./destroy-progress-topology-support.ts";
+
+const catalog = async (base: string, providerRegistry?: typeof RuntimeProviderRegistry.Service) => {
+  const paths = makeLandoPaths({ userDataRoot: join(base, "state") });
+  const access = await Effect.runPromise(
+    PrivateFileAccessService.pipe(Effect.provide(PrivateFileAccessService.layer)),
+  );
+  const stateStore = makeStateStore({ privateFileAccess: access, roots: paths.roots });
+  const mover = makeDataMoverService(
+    Effect.succeed(TestRuntimeProvider),
+    { publish: () => Effect.void, redactText: (text) => text },
+    { paths, stateStore, privateFileAccess: access, ...(providerRegistry && { providerRegistry }) },
+  );
+  const put = async (info: SnapshotInfo) => {
+    const directory = join(paths.ownerSnapshotsDir(info.owner.ownerKey), info.store.store);
+    const sidecar = join(directory, `${info.id}.json`);
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      sidecar,
+      JSON.stringify({ version: SNAPSHOT_INFO_VERSION, data: Schema.encodeSync(SnapshotInfo)(info) }),
+    );
+    return { sidecar, archive: join(directory, `${info.id}.tar`) };
+  };
+  return { paths, stateStore, mover, put };
+};
+
+test.each([true, false])(
+  "an orphaned root retains checkpoints until purge (snapshot still present: %s)",
+  async (available) => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "lando-destroy-checkpoint-")));
+    const harness = makeHarness();
+    try {
+      const root = AbsolutePath.make(join(base, "missing-app"));
+      const { paths, stateStore, mover, put } = await catalog(base);
+      const owner = planAppIdentity({ root });
+      const app = AppId.make("orphan");
+      const info: SnapshotInfo = {
+        owner,
+        id: randomUUID(),
+        store: { app, store: "database" },
+        digest: new Bun.CryptoHasher("sha256").update("payload").digest("hex"),
+        sizeBytes: 7,
+        createdAt: DateTime.makeUnsafe(0),
+      };
+      const { archive, sidecar } = await put(info);
+      await writeFile(archive, "payload");
+      const handle = snapshotHandle(info);
+      const checkpoint = {
+        id: randomUUID(),
+        owner,
+        dataName: app,
+        recoveryReason: "manual",
+        createdAt: DateTime.makeUnsafe(0),
+        members: [{ service: ServiceName.make("database"), store: info.store.store, handle }],
+      } as const;
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* publishCheckpoint(checkpoint);
+          yield* destroyAppAtRoot(root, { volumes: true, yes: true });
+          expect((yield* listCheckpoints(owner)).map(({ id }) => id)).toEqual([checkpoint.id]);
+          expect(yield* Effect.promise(() => Bun.file(archive).exists())).toBe(true);
+          if (!available) yield* Effect.promise(() => Promise.all([unlink(sidecar), unlink(archive)]));
+
+          const purged = yield* destroyAppAtRoot(root, { purgeSnapshots: true, yes: true });
+
+          expect(purged).toMatchObject({ outcome: "destroyed", snapshotsRemoved: available ? 1 : 0 });
+          expect(yield* listCheckpoints(owner)).toEqual([]);
+          expect(yield* mover.listSnapshots({ ownerKey: owner.ownerKey })).toEqual([]);
+          expect(yield* Effect.promise(() => Bun.file(archive).exists())).toBe(false);
+        }).pipe(
+          Effect.provideService(DataMover, mover),
+          Effect.provideService(PathsService, paths),
+          Effect.provideService(StateStore, stateStore),
+          Effect.provide(harness.layer),
+        ),
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+      await rm(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["missing root", "provider-scoped destroy"] as const)(
+  "purge validates every recording engine for the root before opening the destroy bracket: %s",
+  async (scenario) => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "lando-destroy-native-")));
+    const harness = makeHarness();
+    try {
+      const root = AbsolutePath.make(join(base, "shop"));
+      if (scenario === "provider-scoped destroy") await mkdir(root);
+      const owner = planAppIdentity({ root });
+      const app = AppId.make("shop");
+      const original = { endpoint: "/run/managed", fingerprint: "engine-a" };
+      const runtime = { engine: original, running: true, preparations: 0 };
+      const removed: string[] = [];
+      const images: VolumeSnapshotArtifact[] = [];
+      const registry = makeTestRuntimeProviderRegistry({
+        select: (id) =>
+          Effect.succeed({
+            ...TestRuntimeProvider,
+            id: String(id),
+            getStatus: Effect.sync(() => ({
+              state: id === "lando" && !runtime.running ? ("idle" as const) : ("running" as const),
+            })),
+            ensureReady: Effect.sync(() => {
+              if (id === "lando") {
+                runtime.running = true;
+                runtime.preparations++;
+              }
+            }),
+            listVolumeSnapshots: () => Effect.succeed(images.filter(({ ref }) => ref.provider === id)),
+            inspectVolumeSnapshot: (snapshot) =>
+              Effect.sync(() => ({
+                engine: id === "lando" ? runtime.engine : original,
+                status:
+                  (id !== "lando" || runtime.running) &&
+                  images.some(({ ref }) => ref.id === snapshot.id && ref.provider === id)
+                    ? ("present" as const)
+                    : ("absent" as const),
+              })),
+            removeVolumeSnapshot: (ref) => Effect.sync(() => void removed.push(ref.id)),
+          }),
+      });
+      const { paths, stateStore, mover, put } = await catalog(base, registry);
+      const member = async (provider: string, store: string) => {
+        const native = {
+          provider,
+          id: store,
+          engine: original,
+          digest: `sha256:${store}`,
+          sizeBytes: 7,
+          format: "native",
+        } as const;
+        const info = {
+          owner,
+          id: store,
+          store: { app, store },
+          digest: native.digest,
+          sizeBytes: native.sizeBytes,
+          native,
+          createdAt: DateTime.makeUnsafe(0),
+        };
+        await put(info);
+        images.push({ ref: native, createdAt: info.createdAt, labels: {} });
+        return { service: ServiceName.make(store), store, handle: snapshotHandle(info) };
+      };
+      const checkpoint = {
+        id: randomUUID(),
+        owner,
+        dataName: app,
+        recoveryReason: "manual",
+        createdAt: DateTime.makeUnsafe(0),
+        members: [await member("other", "cache"), await member("lando", "database")],
+      } as const;
+      const destroy = (purgeSnapshots: boolean) =>
+        scenario === "missing root"
+          ? destroyAppAtRoot(root, { purgeSnapshots, yes: true })
+          : withResolvedCwd(
+              root,
+              destroyApp({ purgeSnapshots, providerId: ProviderId.make("other"), yes: true }),
+            );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* publishCheckpoint(checkpoint);
+          runtime.engine = { ...original, fingerprint: "engine-b" };
+          runtime.running = false;
+          yield* destroy(false);
+          expect(yield* listCheckpoints(owner)).toEqual([checkpoint]);
+          expect(runtime.running).toBe(false);
+
+          const refused = yield* destroy(true).pipe(Effect.result);
+
+          expect(byTag(harness.events, "pre-destroy")).toEqual([]);
+          expect(refused).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+          expect(runtime.preparations).toBe(1);
+          expect(removed).toEqual([]);
+          expect(yield* listCheckpoints(owner)).toEqual([checkpoint]);
+          expect((yield* mover.listSnapshots({})).map((info) => info.checkpointRefs)).toEqual([
+            [checkpoint.id],
+            [checkpoint.id],
+          ]);
+          runtime.engine = original;
+          runtime.running = false;
+          expect(yield* destroy(true)).toMatchObject({ snapshotsRemoved: 2 });
+          expect(runtime.preparations).toBe(2);
+          expect(removed.sort()).toEqual(["cache", "database"]);
+          expect(yield* listCheckpoints(owner)).toEqual([]);
+        }).pipe(
+          Effect.provideService(DataMover, mover),
+          Effect.provideService(PathsService, paths),
+          Effect.provideService(StateStore, stateStore),
+          Effect.provideService(RuntimeProviderRegistry, registry),
+          Effect.provide(harness.layer),
+        ),
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+      await rm(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);

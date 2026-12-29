@@ -2,7 +2,13 @@ import { sourceImagePull } from "@lando/container-runtime/image-ensure";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import { resolveInvocationDirectory } from "@lando/paths/host-directory";
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
-import { FileIoError, PlanReplanRequiredError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
+import {
+  CommandConfirmationError,
+  FileIoError,
+  PlanReplanRequiredError,
+  SqlRecoveryUnavailableError,
+} from "@lando/sdk/errors";
+import type { SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import {
   AbsolutePath,
   AppId,
@@ -10,7 +16,9 @@ import {
   type ServiceDataVersion,
   ServiceName,
   type ServicePlan,
+  type SnapshotHandle,
   isIdleRunStatus,
+  planAppIdentity,
   stampDataVersionImage,
 } from "@lando/sdk/schema";
 import {
@@ -41,9 +49,9 @@ import { providerSqlExec } from "./dispatch.ts";
 import { type DbCommandInput, executeDbCommand } from "./execute.ts";
 import { makeDatabaseVolumeDeps, makeOfflineSeriesReader } from "./retained-target.ts";
 import { type SqlRuntimeObservation, recoveryUnavailable } from "./runtime-observation.ts";
-import { resolveSqlTarget } from "./target.ts";
+import { type SqlServerTarget, resolveSqlTarget, sqlCandidates } from "./target.ts";
 import { toSqlAddressPlan, toSqlLandofile, toSqlPlan } from "./views.ts";
-import { failedSeedResetTarget } from "./volume-target.ts";
+import { databaseMount, failedSeedResetTarget } from "./volume-target.ts";
 
 const ADDRESS_ONLY_ACTIONS = new Set<DbCommandInput["action"]>(["restore", "snapshots", "prune"]);
 
@@ -64,7 +72,7 @@ const imageDataVersion = (
   if (series.imageVersion === undefined || image?.kind !== "ref") return Effect.succeed(dataVersion);
   const { ref } = image;
   // Only a build makes its image, so there is nothing to download.
-  const pull = built || service.pullPolicy === "never" ? "never" : policy;
+  const pull = built || service.pullPolicy === "never" || policy === "never" ? "never" : "missing";
   return provider.pullArtifact(sourceImagePull(service, ref, pull)).pipe(
     Effect.map((read) => stampDataVersionImage(dataVersion, read)),
     Effect.catch((cause) =>
@@ -75,7 +83,17 @@ const imageDataVersion = (
   );
 };
 
-export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
+type ParticipantCommand = SnapshotParticipantTarget & {
+  readonly target: SqlServerTarget;
+  readonly provider: RuntimeProviderShape;
+  readonly onCapture?: (handle: SnapshotHandle) => void;
+};
+
+const runCommand = Effect.fn("Sql.runDbCommand")(function* (
+  input: DbCommandInput,
+  participant?: ParticipantCommand,
+  confirm?: CommandConfirmation["Service"]["require"],
+) {
   yield* validateExportCompression(input);
   const cwd = yield* RuntimeCwd;
   const hostEnvironment = (yield* HostEnvironment) ?? {};
@@ -93,7 +111,6 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
   const registry = yield* RuntimeProviderRegistry;
   const mover = yield* DataMover;
   const readiness = yield* ServiceReadiness;
-  const confirmation = yield* CommandConfirmation;
   const events = yield* EventService;
   const stateStore = yield* StateStore;
   const paths = yield* PathsService;
@@ -118,6 +135,20 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
     (planned.identity?.appRoot ?? planned.root) === (discovered.identity?.appRoot ?? discovered.root)
       ? planned
       : undefined;
+  if (
+    participant !== undefined &&
+    (applied === undefined ||
+      applied.provider !== participant.plan.provider ||
+      planAppIdentity(applied).appRoot !== planAppIdentity(participant.plan).appRoot ||
+      applied.services[participant.service]?.mounts.some(
+        (mount) => mount.type === "volume" && mount.store === participant.store,
+      ) !== true)
+  )
+    return yield* recoveryUnavailable(
+      participant.service,
+      "The applied database is not the checkpoint target.",
+      "Apply the intended database configuration and retry.",
+    );
 
   const resolvedPlan =
     applied !== undefined
@@ -134,6 +165,25 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
           );
   const { activePlan, planSource, plan } = resolvedPlan;
 
+  if (participant !== undefined) {
+    const service = plan.services[participant.service];
+    if (
+      service === undefined ||
+      databaseMount(service)?.store !== participant.store ||
+      !sqlCandidates(plan).some(
+        (target) =>
+          target.kind === "server" &&
+          target.name === participant.service &&
+          target.family === participant.target.family,
+      )
+    )
+      return yield* recoveryUnavailable(
+        participant.service,
+        "The applied database family or data mount differs from the checkpoint target.",
+        "Apply the intended database configuration and retry.",
+      );
+  }
+
   if (applied !== undefined) {
     yield* requireAppliedSqliteTargets(
       { landofile: authored, plan, providerId: applied.provider },
@@ -141,13 +191,15 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
     );
   }
 
-  const earlyTarget = resolveSqlTarget(plan, input.service);
-  if (earlyTarget._tag === "Failure") return yield* Effect.fail(earlyTarget.failure);
-  if (planSource === "desired" && earlyTarget.success.kind === "file") {
+  const earlyTarget = participant === undefined ? resolveSqlTarget(plan, input.service) : undefined;
+  if (earlyTarget?._tag === "Failure") return yield* Effect.fail(earlyTarget.failure);
+  const target = participant?.target ?? earlyTarget?.success;
+  if (target === undefined) return yield* Effect.die("SQL target did not resolve.");
+  if (planSource === "desired" && target.kind === "file") {
     return yield* Effect.fail(noAppliedPlan());
   }
 
-  const provider = yield* registry.select(activePlan);
+  const provider = participant?.provider ?? (yield* registry.select(activePlan));
   if (applied !== undefined) {
     // The applied plan names the engine that holds the database. A different engine answers
     // "no such container", which must never pass for an absent one.
@@ -175,7 +227,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
       environmentResolver,
       prepareServiceTransfer: (input) => mover.prepareServiceTransfer(input),
       read: (from) => mover.read(from),
-      snapshot: (store, opts) => Effect.scoped(mover.snapshot(store, opts)),
+      snapshot: (store, opts, onCommit) => Effect.scoped(mover.snapshot(store, opts, onCommit)),
       restore: (handle, store, opts) => Effect.scoped(mover.restore(handle, store, opts)),
       listSnapshots: (filter) => mover.listSnapshots(filter),
       resolveSnapshot: (reference, scope) => mover.resolveSnapshot(reference, scope),
@@ -238,7 +290,7 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
           catch: () =>
             new SqlRecoveryUnavailableError({
               message: `Cannot resolve source path ${path}.`,
-              service: earlyTarget.success.name,
+              service: target.name,
               reason: "The selected source path does not exist or is not accessible.",
               remediation: "Pass an existing app root with --from-path.",
             }),
@@ -376,15 +428,34 @@ export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCo
           ? Effect.fail(
               new SqlRecoveryUnavailableError({
                 message: "Shared volume initialization state is unavailable.",
-                service: earlyTarget.success.name,
+                service: target.name,
                 reason: "The data mover does not provide initialization state.",
                 remediation: "Use a data mover that supports generation-bound initialization.",
               }),
             )
           : mover.volumeInitialization(identity),
-      confirm: confirmation.require,
+      confirm:
+        confirm ??
+        ((request) =>
+          Effect.fail(
+            new CommandConfirmationError({
+              message: request.message,
+              reason: "non-interactive",
+              commandId: `db:${input.action}`,
+              flag: "yes",
+              remediation: "Run the database command explicitly if confirmation is required.",
+            }),
+          )),
       publish: (event) => events.publish(event),
     },
     input,
+    { target, ...(participant?.onCapture === undefined ? {} : { onCapture: participant.onCapture }) },
   ).pipe(Effect.provideService(RuntimeProvider, provider));
 }, Effect.scoped);
+
+export const runParticipantCommand = runCommand;
+
+export const runDbCommand = Effect.fn("Sql.runDbCommand")(function* (input: DbCommandInput) {
+  const confirmation = yield* CommandConfirmation;
+  return yield* runCommand(input, undefined, confirmation.require);
+});

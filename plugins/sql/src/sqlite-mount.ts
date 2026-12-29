@@ -1,8 +1,10 @@
+import { sqliteContainerPath, sqliteMountAt } from "@lando/data-mover/sqlite-mount";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 
-import { posixCovers, posixJoin } from "./sqlite-path.ts";
 import type { SqlFileTarget } from "./target.ts";
-import type { SqlPlanMount, SqlPlanService } from "./views.ts";
+import type { SqlPlanService } from "./views.ts";
+
+export { sqliteContainerPath };
 
 export type SqliteCoveringMount =
   | { readonly kind: "bind"; readonly source: string; readonly target: string; readonly readOnly: boolean }
@@ -13,24 +15,11 @@ export type SqliteCoveringMount =
       readonly subpath?: string;
     };
 
-const targetDepth = (target: string): number =>
-  target.split("/").filter((segment) => segment.length > 0).length;
-
-export const sqliteContainerPath = (service: SqlPlanService, target: SqlFileTarget): string | undefined => {
-  const appMount = service.mounts.find((mount) => mount.type === "bind" && mount.role === "app");
-  if (appMount === undefined) return undefined;
-  return posixJoin(appMount.target, target.path);
-};
-
 export const coveringSqliteMount = (
   service: SqlPlanService,
   filePath: string,
 ): SqliteCoveringMount | { readonly kind: "tmpfs"; readonly target: string } | undefined => {
-  let match: SqlPlanMount | undefined;
-  for (const mount of service.mounts) {
-    if (!posixCovers(mount.target, filePath)) continue;
-    if (match === undefined || targetDepth(mount.target) >= targetDepth(match.target)) match = mount;
-  }
+  const match = sqliteMountAt(service, filePath);
   if (match === undefined) return undefined;
   if (match.type === "tmpfs") return { kind: "tmpfs", target: match.target };
   if (match.type === "bind") {

@@ -22,7 +22,8 @@
     "./repository": "./src/repository.ts",
     "./repository-request": "./src/repository-request.ts",
     "./transport": "./src/transport.ts",
-    "./transport-error": "./src/transport-error.ts"
+    "./transport-error": "./src/transport-error.ts",
+    "./worktrees": "./src/worktrees.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "git"],

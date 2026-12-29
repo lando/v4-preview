@@ -1667,10 +1667,10 @@ export const makeDataMoverService = (
         }),
         Effect.flatMap((remove) =>
           Effect.forEach(remove, (info) =>
-            removeCatalogSnapshot(persistence, selectedProvider, snapshotHandle(info)).pipe(
-              Effect.as(info.id),
+            removeCatalogSnapshot(persistence, selectedProvider, snapshotHandle(info), { prune: true }).pipe(
+              Effect.map((deleted) => (deleted ? info.id : undefined)),
             ),
-          ),
+          ).pipe(Effect.map((ids) => ids.filter((id) => id !== undefined))),
         ),
       ),
     ),

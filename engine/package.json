@@ -104,6 +104,7 @@
     "./operations/accelerated-start-inventory": "./src/operations/accelerated-start-inventory.ts",
     "./operations/accelerated-start-journal": "./src/operations/accelerated-start-journal.ts",
     "./operations/agent-skills": "./src/operations/agent-skills.ts",
+    "./operations/app-checkpoint": "./src/operations/app-checkpoint.ts",
     "./operations/app-config-lint": "./src/operations/app-config-lint.ts",
     "./operations/app-config-result": "./src/operations/app-config-result.ts",
     "./operations/app-config-view": "./src/operations/app-config-view.ts",

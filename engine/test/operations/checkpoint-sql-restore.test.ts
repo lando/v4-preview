@@ -1,0 +1,169 @@
+import { expect, test } from "bun:test";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { Effect, Exit } from "effect";
+import { createAppCheckpoint, restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
+import { withApp } from "./checkpoint-fixture.ts";
+import { beta, storeB } from "./checkpoint-plan-fixture.ts";
+
+test("a stopped server with no image series cannot publish a disk-only checkpoint", () =>
+  withApp(async ({ faults, provide, list, runtimes, snapshots, stop }) => {
+    await stop(beta);
+    faults.denySuspend = true;
+    const before = await runtimes();
+    const outcome = await Effect.runPromise(provide(createAppCheckpoint()).pipe(Effect.result));
+    expect(outcome).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        _tag: "AppCheckpointConflictError",
+        cause: { _tag: "SqlRecoveryUnavailableError", service: beta },
+        remediation: expect.stringContaining("lando start"),
+      },
+    });
+    expect(await snapshots()).toEqual([]);
+    expect(await list()).toEqual({ checkpoints: [] });
+    expect(await runtimes()).toEqual(before);
+  }, "postgres-unstamped"));
+
+test("restore refuses an unusable disk-only undo point before replacing any store", () =>
+  withApp(async ({ capture, faults, list, provide, runtimes, snapshots, stop }) => {
+    const source = await capture();
+    await stop(beta);
+    faults.denySuspend = true;
+    const before = await runtimes();
+    const members = await snapshots();
+    const result = await Effect.runPromiseExit(provide(restoreAppCheckpoint({ reference: source.id })));
+    if (!Exit.isFailure(result)) throw new Error("Restore published an unusable recovery checkpoint.");
+    expect(failureOutcomeFromCause(result.cause)).toMatchObject({
+      error: {
+        _tag: "AppCheckpointRestoreError",
+        reason: "restore-preparation",
+        remediation: expect.stringContaining("lando start"),
+        cause: { cause: { _tag: "SqlRecoveryUnavailableError", service: beta } },
+      },
+      failureContext: { restored: [] },
+    });
+    expect(await snapshots()).toEqual(members);
+    expect((await list()).checkpoints.map(({ id }) => id)).toEqual([source.id]);
+    expect(await runtimes()).toEqual(before);
+  }, "postgres-unstamped"));
+
+test("a disk record from another series cannot become a recovery checkpoint", () =>
+  withApp(async ({ capture, faults, provide, runtimes, snapshots, stop }) => {
+    const source = await capture();
+    await stop(beta);
+    faults.databaseRecord = "15";
+    const before = await runtimes();
+    const members = await snapshots();
+    const outcome = await Effect.runPromise(
+      provide(restoreAppCheckpoint({ reference: source.id })).pipe(Effect.result),
+    );
+    expect(outcome).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        reason: "restore-preparation",
+        cause: { cause: { _tag: "SqlRecoveryUnavailableError", service: beta } },
+      },
+    });
+    expect(await snapshots()).toEqual(members);
+    expect(await runtimes()).toEqual(before);
+  }, "postgres"));
+
+test("without an image series, a running server must match both the observed version and the image", () =>
+  withApp(async ({ capture, faults, provide }) => {
+    const checkpoint = await capture();
+    for (const [version, image] of [
+      ["16.7", "fixture-image"],
+      [undefined, "fixture-image"],
+      ["16.4", "other-image"],
+    ] as const) {
+      faults.databaseVersion = version;
+      faults.databaseImage = image;
+      const outcome = await Effect.runPromise(
+        provide(restoreAppCheckpoint({ reference: checkpoint.id, noSnapshot: true })).pipe(Effect.result),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SqlRecoveryUnavailableError", service: beta },
+      });
+    }
+    faults.databaseVersion = "16.4";
+    faults.databaseImage = "fixture-image";
+    const result = await Effect.runPromise(provide(restoreAppCheckpoint({ reference: checkpoint.id })));
+    expect(result.restored).toContain(storeB);
+    expect(result.recovery).toBeDefined();
+  }, "postgres-unstamped"));
+
+test.each([
+  { noSnapshot: false, version: "11.4.5-MariaDB", image: "older-image" },
+  { noSnapshot: true, version: "11.4.5-MariaDB", image: "older-image" },
+  { noSnapshot: true, version: "11.4.5-MariaDB", image: "fixture-image" },
+  { noSnapshot: true, version: "11.3.7-MariaDB", image: "other-series" },
+  { noSnapshot: true, version: "11.4.6-MySQL", image: "wrong-family" },
+])(
+  "MariaDB $version ($image) refuses the checkpoint before suspension (noSnapshot: $noSnapshot)",
+  ({ noSnapshot, version, image }) =>
+    withApp(async ({ capture, faults, provide, runtimes, snapshots }) => {
+      const checkpoint = await capture();
+      const before = await runtimes();
+      const members = await snapshots();
+      faults.databaseImage = image;
+      faults.databaseVersion = version;
+      faults.denySuspend = true;
+
+      const outcome = await Effect.runPromise(
+        provide(restoreAppCheckpoint({ reference: checkpoint.id, noSnapshot })).pipe(Effect.result),
+      );
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SqlRecoveryUnavailableError", service: beta },
+      });
+      expect(await snapshots()).toEqual(members);
+      expect(await runtimes()).toEqual(before);
+    }, "mariadb"),
+);
+
+test.each([
+  ["postgres", "16.7"],
+  ["mariadb", "11.4.7-MariaDB"],
+] as const)(
+  "the %s recovery checkpoint records the running patch, not the source snapshot or disk series",
+  (family, version) =>
+    withApp(async ({ capture, faults, provide, runtimes, snapshots }) => {
+      const checkpoint = await capture();
+      faults.databaseVersion = version;
+      faults.databaseImage = "updated-image";
+      const before = await runtimes();
+
+      const result = await Effect.runPromise(provide(restoreAppCheckpoint({ reference: checkpoint.id })));
+      const undo = result.recovery?.members.find(({ store }) => store === storeB);
+      expect((await snapshots()).find(({ id }) => id === undo?.handle.id)?.metadata).toMatchObject({
+        family,
+        version,
+        imageIdentity: "updated-image",
+      });
+      expect(await runtimes()).toEqual(before);
+    }, family),
+);
+
+test.each(["stopped", "empty response", "query failure"])(
+  "the verified disk record allows recovery and undo (%s)",
+  (state) =>
+    withApp(async ({ capture, faults, provide, runtimes, snapshots, stop }) => {
+      const checkpoint = await capture();
+      if (state === "stopped") await stop(beta);
+      else faults.databaseVersion = state === "empty response" ? "" : undefined;
+      const before = await runtimes();
+
+      const result = await Effect.runPromise(provide(restoreAppCheckpoint({ reference: checkpoint.id })));
+      if (result.recovery === undefined) throw new Error("Restore did not create an undo checkpoint.");
+      const undo = result.recovery.members.find(({ store }) => store === storeB);
+      const metadata = (await snapshots()).find(({ id }) => id === undo?.handle.id)?.metadata;
+      expect(metadata?.dataVersion).toEqual({ label: "PostgreSQL", source: "record", series: "16" });
+      expect(metadata?.version).toBeUndefined();
+      const reverted = await Effect.runPromise(
+        provide(restoreAppCheckpoint({ reference: result.recovery.id, noSnapshot: true })),
+      );
+      expect(reverted.restored).toContain(storeB);
+      expect(await runtimes()).toEqual(before);
+    }, "postgres"),
+);

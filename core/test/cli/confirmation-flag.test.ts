@@ -170,6 +170,8 @@ describe("registry-wide confirmation flags", () => {
     for (const ids of Object.values(asks)) ids.sort();
     expect(asks).toEqual({
       always: [
+        "app:checkpoint:remove",
+        "app:checkpoint:restore",
         "app:destroy",
         "app:pull",
         "app:push",
@@ -178,6 +180,7 @@ describe("registry-wide confirmation flags", () => {
         "meta:global:destroy",
       ],
       "when-needed": [
+        "app:checkpoint:prune",
         "app:config:migrate",
         "app:storage:prune",
         "apps:gc",

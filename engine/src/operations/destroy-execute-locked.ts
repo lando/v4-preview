@@ -38,7 +38,7 @@ import {
   destroyWorkerOwners,
   withdrawDestroyRoutes,
 } from "./destroy-provider.ts";
-import { purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
+import { purgeCheckpoints, purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
 import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
@@ -224,8 +224,9 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       if (purgesSnapshots) {
         yield* tree.startTask("snapshots");
         yield* Effect.gen(function* () {
+          const checkpointsRemoved = yield* purgeCheckpoints(plan.leftoverRoots);
           snapshotsRemoved = yield* removeSnapshots(plan.snapshots);
-          leftoversRemoved = yield* purgeSnapshotLeftovers(plan.leftoverRoots);
+          leftoversRemoved = (yield* purgeSnapshotLeftovers(plan.leftoverRoots)) || checkpointsRemoved;
         }).pipe(Effect.tapError(() => tree.failTask("snapshots")));
         yield* tree.completeTask("snapshots");
       }

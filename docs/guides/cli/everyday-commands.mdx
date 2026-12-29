@@ -243,7 +243,9 @@ With `--format=json`, read `result.builtImages`. `removed` counts the images rem
 
 If Lando can't remove one of these files, the command still succeeds and prints a `LANDO_APP_RECORD_NOT_REMOVED` warning that names the path and what to do about it.
 
-Snapshots stay with plain `destroy` and `--volumes`. **`--purge` also deletes this folder's catalogued snapshots and their provider-stored data**, even when an earlier destroy left only ownership inventory. Selection uses the volume owner's canonical app root, not the app name, so another worktree's snapshots stay untouched. Native data is removed through the provider that recorded each snapshot; a failed deletion leaves its catalog entry available for retry.
+Snapshots and [app checkpoints](../tooling/app-checkpoints.mdx) stay with plain `destroy` and `--volumes`. **`--purge` also deletes this folder's checkpoints, its catalogued snapshots, and their provider-stored data**, even when an earlier destroy left only ownership inventory. This includes backups on other providers even if you pass `--provider`. Another worktree's snapshots stay untouched because Lando selects backups by app folder, not app name.
+
+Before teardown, Lando checks each container image snapshot with the provider that saved it. If Lando can't verify the recorded engine, the purge stops before `pre-destroy`. Reconnect the original engine and retry. If a deletion fails later, the snapshot's catalog entry stays available for retry.
 
 Cache cleanup is independent of data and snapshot deletion. To remove caches and built images during teardown while keeping your database, run:
 

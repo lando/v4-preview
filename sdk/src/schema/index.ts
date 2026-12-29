@@ -14,6 +14,7 @@ export { override, reset } from "../landofile/merge-directives.ts";
 export * from "./agent-env.ts";
 export * from "./agent-forwarding.ts";
 export * from "./app-change-preview.ts";
+export * from "./app-checkpoints.ts";
 export * from "./app-feature-selection.ts";
 export * from "./app-plan.ts";
 export * from "./app-results.ts";

@@ -4,6 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
+  type AppCheckpointInfo,
   SNAPSHOT_INFO_VERSION,
   type SnapshotFilter,
   type SnapshotHandle,
@@ -13,6 +14,7 @@ import {
 } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, StateStoreShape } from "@lando/sdk/services";
 import { type Context, DateTime, Effect, Schema } from "effect";
+import { liveCheckpointRefs } from "./checkpoint-store.ts";
 import {
   type SnapshotAddress,
   containedSnapshotPath,
@@ -43,7 +45,7 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
       onCorrupt: "fail",
       // Migrator receives only older envelopes; the store refuses newer before this runs.
       onVersionMismatch: (raw, version) => {
-        if (version === 1 || version === 2 || version === 3 || version === 4)
+        if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5)
           return Schema.decodeUnknownSync(SnapshotInfo)(raw);
         throw new StateStoreError({
           reason: "version",
@@ -55,6 +57,17 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
       },
     })
     .pipe(mapFailures((cause) => stateFailure("open", cause)));
+});
+
+const committedSnapshotInfo = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  info: SnapshotInfo,
+  manifests: Map<string, AppCheckpointInfo | null>,
+) {
+  if (info.checkpointRefs === undefined) return info;
+  const live = yield* liveCheckpointRefs(persistence, info, manifests);
+  const { checkpointRefs: _, ...snapshot } = info;
+  return live.length === 0 ? snapshot : { ...snapshot, checkpointRefs: live };
 });
 
 export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
@@ -134,6 +147,7 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
           .map((entry) => entry.name)
       : [filter.ownerKey];
   const infos: SnapshotInfo[] = [];
+  const manifests = new Map<string, AppCheckpointInfo | null>();
   for (const ownerKey of owners) {
     const ownerDir = yield* containedSnapshotPath(persistence.paths, [ownerKey]);
     for (const store of yield* readSnapshotDirectory(ownerDir)) {
@@ -155,7 +169,8 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
         ) {
           return yield* Effect.fail(stateFailure("read-sidecar", bucket.path));
         }
-        if (snapshotMatches(info, filter)) infos.push(info);
+        if (snapshotMatches(info, filter))
+          infos.push(yield* committedSnapshotInfo(persistence, info, manifests));
       }
     }
   }

@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { preflightSnapshotRemovals } from "@lando/data-mover/checkpoints";
 import type { DestroyAppError, DestroyAppOptions } from "@lando/sdk/app";
 import { AppResolveError, FileSyncStopError } from "@lando/sdk/errors";
 import type { PreDestroyEvent } from "@lando/sdk/events";
@@ -7,6 +8,7 @@ import { type AppliedOrphanGroup, RuntimeProviderRegistry } from "@lando/sdk/ser
 import { Effect, Result } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
+import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { ownedSnapshots, snapshotLeftoverRoots, snapshotRemoval } from "./destroy-snapshots.ts";
@@ -38,7 +40,7 @@ export type TeardownPlan = {
   /** The root's workers that serve a provider this scoped teardown leaves alone. */
   readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
   readonly snapshots: ReadonlyArray<ReturnType<typeof snapshotRemoval>>;
-  /** Roots whose uncataloged snapshot archives a purge deletes too. */
+  /** Roots whose checkpoint manifests or uncataloged snapshot archives a purge deletes too. */
   readonly leftoverRoots: ReadonlyArray<AbsolutePath>;
   readonly followUpOrphans: boolean;
   readonly options: DestroyAppOptions;
@@ -97,6 +99,11 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const snapshotPurgeRoots = options.purgeSnapshots === true ? (request.snapshotRoots ?? [root]) : [];
   const snapshots = yield* ownedSnapshots(snapshotPurgeRoots);
   const leftoverRoots = yield* snapshotLeftoverRoots(snapshotPurgeRoots);
+  yield* preflightSnapshotRemovals({
+    snapshots,
+    prepare: (provider) =>
+      request.preparedOwners.has(provider.id) ? Effect.void : prepareTeardownOwners([provider]),
+  });
   const scopedProvider = yield* TeardownProvider;
   // With nothing else recorded, a worker here is one an earlier teardown could not stop. A scoped
   // teardown always looks, because the root's workers may serve the app on another provider.

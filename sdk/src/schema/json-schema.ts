@@ -11,6 +11,12 @@ import {
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
 import { PreviewAppResult, PreviewedSecret } from "./app-change-preview.ts";
+import {
+  AppCheckpointInfo,
+  AppCheckpointListResult,
+  AppCheckpointRemovalResult,
+  AppCheckpointRestoreResult,
+} from "./app-checkpoints.ts";
 import { AppPlan } from "./app-plan.ts";
 import {
   CheckAppResult,
@@ -177,6 +183,10 @@ const rawPublicSchemaRegistry = schemaRegistry({
   DeprecationNotice,
   // External wire, CLI, MCP, plugin & recipe contracts
   AppPlan,
+  AppCheckpointInfo,
+  AppCheckpointListResult,
+  AppCheckpointRemovalResult,
+  AppCheckpointRestoreResult,
   CommandResultEnvelope,
   CommandWarningCode,
   StreamFrame,

@@ -9,6 +9,7 @@ import {
   getJsonSchema,
   publicSchemaRegistry,
 } from "../../src/schema/index.ts";
+import { checkpointContractFixtures } from "./app-checkpoint-fixtures.ts";
 
 const ISO_TIMESTAMP = "2026-06-14T00:00:00.000Z";
 const PUBLIC_SCHEMA_CONTRACT_TEST_FILE = "sdk/test/schema/public-schema-contracts.test.ts";
@@ -18,6 +19,7 @@ export type PublicSchemaContractFixture = {
 };
 
 export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
+  AppCheckpointInfo: "sdk/test/schema/app-checkpoints.test.ts",
   AppPlan: "sdk/test/schema/app-plan.test.ts",
   ExecutionArtifactRef: "sdk/test/execution/contracts.test.ts",
   ExecutionObservation: "sdk/test/execution/contracts.test.ts",
@@ -182,6 +184,7 @@ const materializeJsonSchemaFixture = (root: JsonSchemaNode, node: JsonSchemaNode
 };
 
 const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
+  ...checkpointContractFixtures,
   ExecutionArtifactRef: {
     artifactId: "artifact-1",
     digest: `sha256:${"a".repeat(64)}`,

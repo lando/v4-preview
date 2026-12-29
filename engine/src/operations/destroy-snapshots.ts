@@ -1,3 +1,4 @@
+import { hasCheckpointsToPurge, purgeCheckpointManifests } from "@lando/data-mover/checkpoints";
 import { hasSnapshotLeftovers, removeSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
 import { PreparedSnapshotOwner } from "@lando/data-mover/snapshot-removal";
 import {
@@ -46,14 +47,24 @@ export const removeSnapshots = Effect.fn("AppOperation.removeSnapshots")(functio
   return removed;
 });
 
-/** The roots that own uncataloged archives, which no other evidence reveals. */
+/** The roots that own checkpoints or uncataloged archives, which no other evidence reveals. */
 export const snapshotLeftoverRoots = Effect.fn("AppOperation.snapshotLeftoverRoots")(function* (
   roots: ReadonlyArray<AbsolutePath>,
 ) {
   const paths = yield* PathsService;
   return yield* Effect.filter(roots, (root) =>
-    hasSnapshotLeftovers({ paths }, appIdentityKey("owner", root)),
+    Effect.gen(function* () {
+      if (yield* hasCheckpointsToPurge(planAppIdentity({ root }))) return true;
+      return yield* hasSnapshotLeftovers({ paths }, appIdentityKey("owner", root));
+    }),
   );
+});
+
+export const purgeCheckpoints = Effect.fn("AppOperation.purgeCheckpoints")(function* (
+  roots: ReadonlyArray<AbsolutePath>,
+) {
+  const removed = yield* Effect.forEach(roots, (root) => purgeCheckpointManifests(planAppIdentity({ root })));
+  return removed.includes(true);
 });
 
 /** Delete the uncataloged archives of these roots and report whether this purge deleted any. */

@@ -43,6 +43,7 @@ export const manifest = Schema.decodeSync(PluginManifest)({
 export const plugin = definePlugin({
   name: manifest.name,
   manifest,
+  snapshotParticipant: () => import("./snapshot-participant.ts").then((module) => module.snapshotParticipant),
   commands: new Map([
     ["db:import", () => import("./commands/import.ts").then((module) => module.spec)],
     ["db:export", () => import("./commands/export.ts").then((module) => module.spec)],

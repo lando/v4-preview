@@ -61,14 +61,14 @@ const canonicalPath = async (path: string): Promise<string> => {
   }
 };
 
-export const containedSnapshotPath = Effect.fnUntraced(function* (
-  paths: Pick<LandoPaths, "snapshotsDir">,
-  segments: ReadonlyArray<string>,
+export const containedCatalogPath = Effect.fnUntraced(function* (
+  directory: string,
+  segments: readonly string[],
 ) {
   yield* Effect.forEach(segments, requireSafeSegment);
   return yield* Effect.tryPromise({
     try: async () => {
-      const root = await canonicalPath(resolve(paths.snapshotsDir));
+      const root = await canonicalPath(resolve(directory));
       const path = join(root, ...segments);
       const canonical = await canonicalPath(path);
       if (!isPathWithin(root, canonical)) throw stateFailure("validate-path", path);
@@ -77,6 +77,9 @@ export const containedSnapshotPath = Effect.fnUntraced(function* (
     catch: (cause) => stateFailure("validate-path", cause),
   });
 });
+
+export const containedSnapshotPath = (paths: Pick<LandoPaths, "snapshotsDir">, segments: readonly string[]) =>
+  containedCatalogPath(paths.snapshotsDir, segments);
 
 export const snapshotPaths = Effect.fn("DataMover.snapshotPaths")(function* (
   paths: Pick<LandoPaths, "snapshotsDir">,

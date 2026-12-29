@@ -47,6 +47,24 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
+    feature: "app-checkpoints",
+    guide: "docs/guides/tooling/app-checkpoints.mdx",
+    sources: [
+      "core/src/cli/command-specs/app-checkpoint.ts",
+      "core/src/cli/commands/app-checkpoint.ts",
+      "data-mover/src/checkpoints.ts",
+      "data-mover/src/checkpoint-store.ts",
+      "data-mover/src/checkpoint-verify.ts",
+      "engine/src/operations/app-checkpoint.ts",
+      "engine/src/operations/checkpoint-capture.ts",
+      "engine/src/operations/checkpoint-context.ts",
+      "engine/src/operations/checkpoint-restore.ts",
+      "engine/src/operations/checkpoint-runtime.ts",
+      "engine/src/operations/checkpoint-selection.ts",
+      "engine/src/operations/checkpoint-stores.ts",
+    ],
+  },
+  {
     feature: "app-name",
     guide: "docs/guides/landofile/app-name-edge-cases.mdx",
     sources: [

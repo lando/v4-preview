@@ -3,32 +3,18 @@ import { randomUUID } from "node:crypto";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent, commandWarningEvent } from "@lando/sdk/events";
-import { runProbe } from "@lando/sdk/probe";
 import { ServiceName } from "@lando/sdk/schema";
-import { type Cause, DateTime, Duration, Effect, Fiber, Queue, Stream } from "effect";
+import { DateTime, Effect } from "effect";
 import type { SqlCommandDeps } from "./command-types.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
-import {
-  type SqliteHelperContext,
-  requireSqliteDatabaseHeader,
-  runSqliteHelper,
-  sqliteScratchFile,
-  withSqliteHelper,
-} from "./sqlite-helper.ts";
-import {
-  requireSqliteIntegrity,
-  sqliteCompletionReceiptSql,
-  sqliteIntegritySql,
-} from "./sqlite-integrity.ts";
-import { sqliteMutationPrelude, sqliteResetSql } from "./sqlite-mutation-control.ts";
+import { type SqliteHelperContext, runSqliteHelper, withSqliteHelper } from "./sqlite-helper.ts";
+import { lockSqliteMutation } from "./sqlite-mutation-session.ts";
 import { sqliteRecoveryFailure } from "./sqlite-recovery-failure.ts";
 import { sqliteRetentionSelection } from "./sqlite-retention.ts";
 import { type SqliteSnapshotDeps, persistSqliteSnapshot, sqliteSnapshotVolume } from "./sqlite-snapshot.ts";
 import { withSuspendedSqlite } from "./sqlite-suspension.ts";
 import type { SqlFileTarget } from "./target.ts";
 import { type SqlPlanService, sqlPlanIdentity } from "./views.ts";
-
-const sqlString = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 export const mutateSqlite = Effect.fn("Sql.mutateSqlite")(function* (
   deps: SqlCommandDeps,
@@ -64,85 +50,18 @@ export const mutateSqlite = Effect.fn("Sql.mutateSqlite")(function* (
                 "sqlite-create",
                 helper.dbPath,
               ]);
-            const backup = sqliteScratchFile(helper, ".sqlite");
-            const version = sqliteScratchFile(helper, ".version");
-            const ready = sqliteScratchFile(helper, ".ready");
-            const completed = sqliteScratchFile(helper, ".completed");
-            const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-            yield* Effect.addFinalizer(() => Queue.end(input));
-            yield* Queue.offer(
-              input,
-              new TextEncoder().encode(
-                sqliteMutationPrelude(
-                  helper.existed ? backup.target : undefined,
-                  version.target,
-                  ready.target,
-                ),
-              ),
-            );
-            const runner = yield* Effect.forkScoped(
-              runSqliteHelper(sqlite, target, helper, ["sqlite3", "-bail", "-ifexists", helper.dbPath], {
-                stdinStream: Stream.toAsyncIterable(Stream.fromQueue(input)),
-              }),
-            );
-            const waiting = runProbe(
-              {
-                id: `sqlite-capture:${target.name}`,
-                policy: { maxAttempts: 600, delay: Duration.millis(50), timeout: Duration.seconds(30) },
-                classify: { success: (exists) => (exists === true ? "green" : "red"), failure: () => "red" },
-              },
-              Effect.promise(() => Bun.file(ready.host).exists()),
-            ).pipe(
-              Effect.flatMap((probe) =>
-                probe.outcome === "green"
-                  ? Effect.void
-                  : Effect.fail(
-                      new SqlRecoveryUnavailableError({
-                        message: `Cannot establish exclusive SQLite recovery for ${target.name}.`,
-                        service: target.name,
-                        reason:
-                          "The helper did not finish lock acquisition and recovery capture before the deadline.",
-                        remediation:
-                          "Close SQLite clients and check helper permissions and disk space, then retry. --yes and --force cannot bypass this check.",
-                      }),
-                    ),
-              ),
-            );
-            yield* Effect.raceFirst(
-              waiting,
-              Fiber.join(runner).pipe(
-                Effect.flatMap(() =>
-                  Effect.fail(
-                    new SqlRecoveryUnavailableError({
-                      message: "SQLite helper exited before recovery was ready.",
-                      service: target.name,
-                      reason: "No recovery handshake was received.",
-                      remediation: "Inspect the helper error and retry.",
-                    }),
-                  ),
-                ),
-              ),
-            );
-            if (helper.existed) {
-              yield* requireSqliteDatabaseHeader(
-                backup.host,
-                target.name,
-                "SQLite recovery capture is invalid.",
-              );
-              yield* requireSqliteIntegrity(sqlite, target, helper, backup.target);
+            const locked = yield* lockSqliteMutation({
+              sqlite,
+              target,
+              helper,
+              captureRecovery: helper.existed,
+            });
+            const { backup } = locked;
+            if (backup !== undefined) {
               captured = true;
               recoveryScratch = backup.host;
-              const engineVersion = yield* Effect.tryPromise({
-                try: () => Bun.file(version.host).text(),
-                catch: (cause) =>
-                  new SqlRecoveryUnavailableError({
-                    message: "Cannot read SQLite version.",
-                    service: target.name,
-                    reason: String(cause),
-                    remediation: "Check snapshot scratch permissions.",
-                  }),
-              });
-              yield* persistSqliteSnapshot(sqlite, deps.plan, target, backup.host, engineVersion.trim(), {
+              const engineVersion = yield* backup.version;
+              yield* persistSqliteSnapshot(sqlite, deps.plan, target, backup.host, engineVersion, {
                 id,
                 recoveryReason: operation,
               });
@@ -154,39 +73,7 @@ export const mutateSqlite = Effect.fn("Sql.mutateSqlite")(function* (
                 }),
               );
             }
-            // The helper is still waiting for stdin with its exclusive engine lock held.
-            // Shell dot-command arguments are generated scratch paths, never authored database names.
-            const sql =
-              source === undefined
-                ? sqliteResetSql(sqliteScratchFile(helper, ".reset.sql").target)
-                : `.restore ${JSON.stringify(source)}\n`;
-            yield* Queue.offer(
-              input,
-              new TextEncoder().encode(
-                `${sql}\n${sqliteIntegritySql}\n.output ${JSON.stringify(completed.target)}\n${sqliteCompletionReceiptSql(sqlString(id))}\n.output stdout\n.quit\n`,
-              ),
-            );
-            yield* Queue.end(input);
-            yield* Fiber.join(runner);
-            const receipt = yield* Effect.tryPromise({
-              try: () => Bun.file(completed.host).text(),
-              catch: (cause) =>
-                new SqlRecoveryUnavailableError({
-                  message: "Cannot verify SQLite mutation completion.",
-                  service: target.name,
-                  reason: String(cause),
-                  remediation: "Check database state before retrying.",
-                }),
-            });
-            if (receipt.trim() !== id)
-              return yield* Effect.fail(
-                new SqlRecoveryUnavailableError({
-                  message: "SQLite mutation did not produce its completion receipt.",
-                  service: target.name,
-                  reason: "The helper did not acknowledge the final SQL statements.",
-                  remediation: "Check database state before retrying.",
-                }),
-              );
+            yield* locked.commit(id, source);
             verified = true;
             return catalogued ? id : undefined;
           }),

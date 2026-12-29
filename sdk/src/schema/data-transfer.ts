@@ -388,11 +388,11 @@ export const SnapshotHandle = Schema.Struct({
 export type SnapshotHandle = typeof SnapshotHandle.Type;
 
 /**
- * StateStore version of the DataMover snapshot sidecar. Version 5 adds the native
- * recording engine. Earlier versions added offline-volume metadata (4), data-series
- * evidence (3) and SQLite metadata (2). All decode unchanged.
+ * StateStore version of the DataMover snapshot sidecar. Version 6 adds checkpoint
+ * references. Earlier versions added the native recording engine (5), offline-volume
+ * metadata (4), data-series evidence (3) and SQLite metadata (2). All decode unchanged.
  */
-export const SNAPSHOT_INFO_VERSION = 5;
+export const SNAPSHOT_INFO_VERSION = 6;
 
 /**
  * Persisted snapshot sidecar record.
@@ -408,6 +408,9 @@ export const SnapshotInfo = Schema.Struct({
   label: Schema.optionalKey(Schema.String),
   labels: Schema.optionalKey(LabelMap),
   native: Schema.optionalKey(VolumeSnapshotRef),
+  checkpointRefs: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+    description: "App checkpoint IDs protecting this snapshot independently of retention limits.",
+  }),
   metadata: Schema.optionalKey(SnapshotMetadata).annotate({
     description: "Database compatibility and recovery metadata recorded at creation.",
   }),
@@ -474,10 +477,11 @@ export type PrunePolicy = typeof PrunePolicy.Type;
  * automatic retention, and eligible only for explicit recovery pruning.
  */
 export const snapshotInPruneBucket = (
-  snapshot: Pick<SnapshotInfo, "metadata">,
+  snapshot: Pick<SnapshotInfo, "metadata" | "checkpointRefs">,
   recovery: boolean,
   includeUpgrade = false,
 ): boolean => {
+  if (snapshot.checkpointRefs?.length) return false;
   const reason = snapshot.metadata?.recoveryReason;
   if (reason === "upgrade") return recovery && includeUpgrade;
   const manual = reason === undefined || reason === "manual";

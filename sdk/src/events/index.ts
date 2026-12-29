@@ -18,6 +18,12 @@ export * from "./message.ts";
 export * from "./notify.ts";
 export * from "./open.ts";
 export * from "./provider.ts";
+export {
+  PostCheckpointCreateEvent,
+  PostCheckpointRestoreEvent,
+  PreCheckpointCreateEvent,
+  PreCheckpointRestoreEvent,
+} from "./recovery.ts";
 export * from "./renderer.ts";
 export * from "./rich-render.ts";
 export * from "./scratch.ts";

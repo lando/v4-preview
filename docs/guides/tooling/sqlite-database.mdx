@@ -61,6 +61,8 @@ lando db:snapshots --service appserver
 
 A snapshot belongs to this app folder, service, and database path. It contains the selected database file, including committed WAL content, and nothing else from that directory. Lando records the SQLite version for information and verifies each archive against its recorded digest and size before using it.
 
+An [app checkpoint](./app-checkpoints.mdx) can save a declared SQLite database alongside other data stores. If the file lives on a named volume, [select the database file instead of the whole volume](./app-checkpoints.mdx#save-a-sqlite-file-on-a-named-volume).
+
 Lando compresses snapshots with zstd, including the recovery snapshots it takes for you. Pass `--compression gzip` or `--compression none` to `db:snapshot` to store that snapshot in a different format. Older uncompressed snapshots still restore.
 
 ## Import a dump or database file
