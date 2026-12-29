@@ -1,64 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
 import { snapshotArchivePath, sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
-import { StateStore } from "@lando/sdk/services";
-import { readVolumePublication } from "@lando/state-store/volume-publication";
-import { Effect, Stream } from "effect";
+import { Effect } from "effect";
 import { createAppCheckpoint, restoreAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
-import { recordInterruptedPublication } from "../../src/testing/state-store.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { alpha, beta, peer, storeA, storeB } from "./checkpoint-plan-fixture.ts";
-import { beforeDeclaration, busy, busyFile, file } from "./checkpoint-sqlite-fixture.ts";
-
-type App = Parameters<Parameters<typeof withApp>[0]>[0];
-
-const archive = (payload: string) => new Bun.Archive({ payload }).bytes();
-
-const writePayload = async (app: App, store: string, value: string) => {
-  const target = { app: app.applied.id, store, scope: "app" } as const;
-  await Effect.runPromise(
-    Effect.scoped(
-      app.provider.importVolume({
-        target,
-        archive: Stream.make(await archive(value)),
-        beforeCommit: Effect.void,
-      }),
-    ),
-  );
-  return async () => {
-    const chunks = await Effect.runPromise(
-      Effect.scoped(Stream.runCollect(app.provider.exportVolume(target))),
-    );
-    return (await new Bun.Archive(Buffer.concat(chunks)).files()).get("payload")?.text();
-  };
-};
-
-const cutShort = async (app: App, store: string, generation?: string) => {
-  const target = { app: app.applied.id, store, scope: "app" } as const;
-  const { coordinationKey, nativeName, identity } = await Effect.runPromise(
-    app.provider.locateVolume(target),
-  );
-  if (identity === undefined) throw new Error("Missing fixture volume.");
-  const state = await Effect.runPromise(app.provide(StateStore));
-  await Effect.runPromise(
-    recordInterruptedPublication(state, {
-      key: coordinationKey,
-      nativeName,
-      providerId: app.applied.provider,
-      generation: generation ?? identity.generation,
-      ownerRoot: identity.ownerRoot,
-    }),
-  );
-  return () => Effect.runPromise(readVolumePublication(state, coordinationKey));
-};
-
-const recoverableSwap = async (app: App) => {
-  await app.stop(alpha);
-  await app.stop(peer);
-  const current = await writePayload(app, storeA, "torn");
-  const record = await cutShort(app, storeA);
-  app.faults.staging = { store: storeA, archive: await archive("settled") };
-  return { current, record };
-};
+import { archive, cutShort, recoverableSwap, writePayload } from "./checkpoint-publication-fixture.ts";
+import { beforeDeclaration, busy, busyFile, file, savedSqliteFile } from "./checkpoint-sqlite-fixture.ts";
 
 test.each(["manual", "pre-restore"] as const)(
   "%s capture saves only the settled bytes of the selected volume and leaves its holders stopped",
@@ -207,33 +154,90 @@ test.each([
     }, layout),
 );
 
-test.each([file, sqliteSnapshotStore("data/peer.sqlite")])(
-  "file-only capture waits for SQLite lock %s before recovering the shared backing volume",
-  (store) =>
+const sibling = sqliteSnapshotStore("data/peer.sqlite");
+
+test.each([
+  { layout: "sqlite-siblings", store: file },
+  { layout: "sqlite-siblings", store: sibling },
+  { layout: "sqlite-siblings-subpath", store: sibling },
+] as const)(
+  "file-only capture waits for SQLite lock $store before recovering the shared backing volume ($layout)",
+  ({ layout, store }) =>
     withApp(async (app) => {
       const { current, record } = await recoverableSwap(app);
       const capture = createAppCheckpoint({ stores: [file] }).pipe(busyFile(app.applied, store));
       const failure = await Effect.runPromise(app.provide(capture).pipe(Effect.flip));
-      expect(failure).toMatchObject({ reason: "checkpoint-capture", cause: { cause: busy } });
+      expect(failure).toMatchObject({
+        reason: "checkpoint-capture",
+        cause: { _tag: "SqlRecoveryUnavailableError", service: store === file ? alpha : peer, cause: busy },
+      });
       expect(await current()).toBe("torn");
       expect(await record()).toMatchObject({ state: "publishing" });
       expect(await app.snapshots()).toEqual([]);
-    }, "sqlite-siblings"),
+    }, layout),
 );
 
-test("file-only capture settles the volume even when the SQLite helper is unavailable", () =>
+test.each(["sqlite-on-volume", "sqlite-siblings-subpath"] as const)(
+  "file-only capture settles the volume even when the SQLite helper is unavailable (%s)",
+  (layout) =>
+    withApp(async (app) => {
+      const { current, record } = await recoverableSwap(app);
+      const capture = createAppCheckpoint({ stores: [file] });
+      const failure = await Effect.runPromise(app.provide(capture).pipe(Effect.flip));
+      expect(failure).toMatchObject({
+        reason: "checkpoint-capture",
+        cause: { _tag: "SqlRecoveryUnavailableError", service: "sqlite" },
+      });
+      expect(await current()).toBe("settled");
+      expect(await record()).toBeNull();
+      expect(await app.snapshots()).toEqual([]);
+    }, layout),
+);
+
+test.each([false, true])(
+  "file restore takes the subpath sibling's lock only for settlement (noSnapshot: %s)",
+  (noSnapshot) =>
+    withApp(async (app) => {
+      const saved = await Effect.runPromise(app.provide(savedSqliteFile(app.applied)));
+      const { current, record } = await recoverableSwap(app);
+      const restore = restoreAppCheckpoint({ reference: saved.id, noSnapshot });
+      const blocked = restore.pipe(busyFile(app.applied, sibling));
+      const failure = await Effect.runPromise(app.provide(blocked).pipe(Effect.flip));
+      expect(failure).toMatchObject({
+        reason: "restore-preparation",
+        cause: { _tag: "SqlRecoveryUnavailableError", service: peer, cause: busy },
+      });
+      expect(await current()).toBe("torn");
+      expect(await record()).toMatchObject({ state: "publishing" });
+
+      const helperUnavailable = {
+        reason: "restore-preparation",
+        cause: { _tag: "SqlRecoveryUnavailableError", service: "sqlite" },
+      };
+      expect(await Effect.runPromise(app.provide(restore).pipe(Effect.flip))).toMatchObject(
+        helperUnavailable,
+      );
+      expect(await current()).toBe("settled");
+      expect(await record()).toBeNull();
+      expect(await Effect.runPromise(app.provide(blocked).pipe(Effect.flip))).toMatchObject(
+        helperUnavailable,
+      );
+      expect((await app.list()).checkpoints.map(({ id }) => id)).toEqual([saved.id]);
+    }, "sqlite-siblings-subpath"),
+);
+
+test("an unrelated --no-snapshot restore leaves a busy SQLite volume's pending swap alone", () =>
   withApp(async (app) => {
+    const saved = await Effect.runPromise(app.provide(createAppCheckpoint({ stores: [storeB] })));
     const { current, record } = await recoverableSwap(app);
-    const capture = createAppCheckpoint({ stores: [file] });
-    const failure = await Effect.runPromise(app.provide(capture).pipe(Effect.flip));
-    expect(failure).toMatchObject({
-      reason: "checkpoint-capture",
-      cause: { _tag: "SqlRecoveryUnavailableError", service: "sqlite" },
-    });
-    expect(await current()).toBe("settled");
-    expect(await record()).toBeNull();
-    expect(await app.snapshots()).toEqual([]);
-  }, "sqlite-on-volume"));
+    const pending = await record();
+    const restore = restoreAppCheckpoint({ reference: saved.id, noSnapshot: true });
+    const result = await Effect.runPromise(app.provide(restore.pipe(busyFile(app.applied, sibling))));
+    expect(result.restored).toEqual([storeB]);
+    expect(result.recovery).toBeUndefined();
+    expect(await current()).toBe("torn");
+    expect(await record()).toEqual(pending);
+  }, "sqlite-siblings-subpath"));
 
 test.each([false, true])(
   "legacy SQLite volume refusal precedes even a recoverable swap (noSnapshot: %s)",

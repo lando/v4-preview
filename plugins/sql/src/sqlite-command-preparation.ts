@@ -1,6 +1,5 @@
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { ServiceName, type SnapshotFilter, type SnapshotInfo } from "@lando/sdk/schema";
-import { physicalVolumeLockKey } from "@lando/sdk/services";
 import { Effect } from "effect";
 
 import type { BoundDbCommandInput } from "./command-paths.ts";
@@ -17,6 +16,7 @@ import { publishTree } from "./progress.ts";
 import { pruneQuestion } from "./prune-question.ts";
 import { DEFAULT_SNAPSHOT_KEEP_LATEST } from "./snapshot-retention.ts";
 import { resolveSnapshotSource } from "./snapshot-source.ts";
+import { sqliteCommandLockKey } from "./sqlite-command-lock.ts";
 import { sqlitePruneSelection } from "./sqlite-retention.ts";
 import { sqliteSnapshotVolume } from "./sqlite-snapshot.ts";
 import type { SqlFileTarget } from "./target.ts";
@@ -132,7 +132,6 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
           ...(input.dump.stdio?._tag === "stdin" ? { stdin: input.dump.stdio.stream } : {}),
         })
       : undefined;
-  const lockKey = physicalVolumeLockKey(`sql-sqlite:${owner.ownerKey}:${store.store}`);
   return {
     service,
     sqlite,
@@ -144,6 +143,6 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     pruneCandidates,
     progress,
     dump,
-    lockKey,
+    lockKey: sqliteCommandLockKey(owner, store.store),
   };
 });

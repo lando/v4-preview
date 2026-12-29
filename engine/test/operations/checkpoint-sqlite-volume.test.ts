@@ -12,7 +12,14 @@ import {
 } from "../../src/operations/app-checkpoint.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { alpha, beta, peer, storeA, storeB } from "./checkpoint-plan-fixture.ts";
-import { beforeDeclaration, busy, busyFile, file, path } from "./checkpoint-sqlite-fixture.ts";
+import {
+  beforeDeclaration,
+  busy,
+  busyFile,
+  file,
+  path,
+  savedSqliteFile,
+} from "./checkpoint-sqlite-fixture.ts";
 
 const conflict = {
   _tag: "AppCheckpointConflictError",
@@ -47,6 +54,34 @@ test("an unsupported SQLite subpath still protects the volume without suggesting
     expect(result.remediation).toContain(path);
     expect(result.remediation).not.toContain(`--store ${file}`);
   }, "sqlite-subpath"));
+
+test.each(["capture", "restore", "restore without backup"] as const)(
+  "direct SQLite %s still refuses a volume subpath before suspending holders",
+  (operation) =>
+    withApp(async ({ applied, faults, provide, runtimes, snapshots }) => {
+      const before = await runtimes();
+      faults.denySuspend = true;
+      const saved = await Effect.runPromise(provide(savedSqliteFile(applied)));
+      const failure =
+        operation === "capture"
+          ? await Effect.runPromise(provide(createAppCheckpoint({ stores: [file] })).pipe(Effect.flip))
+          : await Effect.runPromise(
+              provide(
+                restoreAppCheckpoint({
+                  reference: saved.id,
+                  noSnapshot: operation === "restore without backup",
+                }),
+              ).pipe(Effect.flip),
+            );
+      expect(failure).toMatchObject({
+        _tag: "SqlRecoveryUnavailableError",
+        service: alpha,
+        reason: expect.stringContaining("subpath"),
+      });
+      expect(await runtimes()).toEqual(before);
+      expect(await snapshots()).toMatchObject([{ checkpointRefs: [saved.id] }]);
+    }, "sqlite-subpath"),
+);
 
 test("file-only capture still waits for the SQLite command lock before suspending holders", () =>
   withApp(async ({ applied, faults, provide, snapshots, runtimes }) => {

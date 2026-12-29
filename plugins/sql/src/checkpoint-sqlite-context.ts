@@ -1,27 +1,30 @@
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import { isIdleRunStatus, planAppIdentity } from "@lando/sdk/schema";
-import { PathsService, RuntimeProvider, StateStore, physicalVolumeLockKey } from "@lando/sdk/services";
+import { PathsService, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import type { SqliteCheckpointMember } from "./checkpoint-target.ts";
 import { requireSqliteCoveringMount } from "./sqlite-mount.ts";
 
-export const sqliteCheckpointContext = Effect.fn("Sql.checkpointSqliteContext")(function* (
-  input: SnapshotParticipantTarget,
-  member: SqliteCheckpointMember,
-  mode: "capture" | "restore",
-) {
-  const { plan, service, store } = input;
-  const { plannedService, target } = member;
-  const owner = planAppIdentity(plan);
-  const refuse = (reason: string) =>
+export const sqliteCheckpointRefusal =
+  ({ service, target }: SqliteCheckpointMember, mode: "capture" | "restore") =>
+  (reason: string) =>
     new SqlRecoveryUnavailableError({
       message: `Cannot ${mode} checkpoint database ${target.path} on ${service}.`,
       service,
       reason,
       remediation: "Use a private, writable SQLite path declared on the target service.",
     });
+
+export const admitSqliteCheckpoint = Effect.fnUntraced(function* (
+  { plan }: SnapshotParticipantTarget,
+  member: SqliteCheckpointMember,
+  mode: "capture" | "restore",
+) {
+  const { plannedService, target } = member;
+  const owner = planAppIdentity(plan);
+  const refuse = sqliteCheckpointRefusal(member, mode);
   const covering = requireSqliteCoveringMount(plannedService, target, mode !== "capture");
   if (covering instanceof SqlRecoveryUnavailableError) return yield* covering;
   const appBind = plannedService.mounts.find(
@@ -46,6 +49,16 @@ export const sqliteCheckpointContext = Effect.fn("Sql.checkpointSqliteContext")(
     )
       return yield* refuse("The SQLite file is not on private storage available for this operation.");
   }
+  return { owner, refuse, directBind };
+});
+
+export const sqliteCheckpointContext = Effect.fn("Sql.checkpointSqliteContext")(function* (
+  input: SnapshotParticipantTarget,
+  member: SqliteCheckpointMember,
+  mode: "capture" | "restore",
+) {
+  const { plan, service } = input;
+  const { refuse, directBind } = yield* admitSqliteCheckpoint(input, member, mode);
   const paths = yield* PathsService;
   const stateStore = yield* StateStore;
   const provider = yield* RuntimeProvider;
@@ -79,6 +92,5 @@ export const sqliteCheckpointContext = Effect.fn("Sql.checkpointSqliteContext")(
         ),
       ),
   };
-  const lockKey = physicalVolumeLockKey(`sql-sqlite:${owner.ownerKey}:${store}`);
-  return { deps, lockKey, refuse, owner, directBind };
+  return { deps, refuse, directBind };
 });

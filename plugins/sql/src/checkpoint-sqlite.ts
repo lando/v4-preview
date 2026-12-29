@@ -3,7 +3,7 @@ import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipantRestore, SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import type { SnapshotHandle } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { sqliteCheckpointContext } from "./checkpoint-sqlite-context.ts";
+import { admitSqliteCheckpoint, sqliteCheckpointContext } from "./checkpoint-sqlite-context.ts";
 import { heldSqliteLock, stoppedSqliteContainer } from "./checkpoint-sqlite-locks.ts";
 import { stageVerifiedSqliteCheckpoint } from "./checkpoint-sqlite-payload.ts";
 import type { SqliteCheckpointMember } from "./checkpoint-target.ts";
@@ -36,10 +36,10 @@ export const captureCheckpointSqlite = Effect.fn("Sql.captureCheckpointSqlite")(
       { onCommit: input.onCommit, recoveryReason: "restore" },
     );
   }
-  const { deps } = held.context;
-  const { stopped, verify } = yield* stoppedSqliteContainer(held.context);
+  const context = yield* sqliteCheckpointContext(input, member, "capture");
+  const { stopped, verify } = yield* stoppedSqliteContainer(context);
   const snapshot = yield* createSqliteSnapshot(
-    { ...deps, inspect: () => Effect.succeed(stopped) },
+    { ...context.deps, inspect: () => Effect.succeed(stopped) },
     member.sqlPlan,
     member.plannedService,
     member.target,
@@ -53,7 +53,7 @@ export const validateCheckpointSqlite = Effect.fn("Sql.validateCheckpointSqlite"
   input: SnapshotParticipantRestore,
   member: SqliteCheckpointMember,
 ) {
-  const { owner } = yield* sqliteCheckpointContext(input, member, "restore");
+  const { owner } = yield* admitSqliteCheckpoint(input, member, "restore");
   yield* requireSqliteCompatibleSnapshot(input.snapshot, {
     ...owner,
     service: input.service,

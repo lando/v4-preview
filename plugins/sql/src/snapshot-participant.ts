@@ -18,6 +18,7 @@ import {
   restoreCheckpointSqlite,
   validateCheckpointSqlite,
 } from "./checkpoint-sqlite.ts";
+import { admitSqliteCheckpoint } from "./checkpoint-sqlite-context.ts";
 import { withSqliteCaptureLocks, withSqliteRestoreLocks } from "./checkpoint-sqlite-locks.ts";
 import {
   type SqlCheckpointMember,
@@ -86,6 +87,7 @@ export const snapshotParticipant: SnapshotParticipant = {
       const failure = (cause: unknown) => checkpointSqlFailure(input.service, cause);
       switch (member.kind) {
         case "sqlite":
+          yield* admitSqliteCheckpoint(input, member, "capture");
           return (onCommit: OnCommit) =>
             captureCheckpointSqlite({ ...input, onCommit }, member).pipe(mapFailures(failure));
         case "sql": {

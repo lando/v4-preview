@@ -2,10 +2,12 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { type SqlCommandFailedError, SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipantRestore, SnapshotParticipantTarget } from "@lando/sdk/plugins";
 import { planAppIdentity } from "@lando/sdk/schema";
+import { StateStore } from "@lando/sdk/services";
 import { Context, Effect } from "effect";
-import { sqliteCheckpointContext } from "./checkpoint-sqlite-context.ts";
+import { sqliteCheckpointContext, sqliteCheckpointRefusal } from "./checkpoint-sqlite-context.ts";
 import { lockFreshSqliteCheckpoint } from "./checkpoint-sqlite-fresh-lock.ts";
 import { checkpointMember, checkpointSqlFailure } from "./checkpoint-target.ts";
+import { sqliteCommandLockKey } from "./sqlite-command-lock.ts";
 import { type SqliteHelperContext, runSqliteHelper, withSqliteHelper } from "./sqlite-helper.ts";
 import { lockSqliteMutation } from "./sqlite-mutation-session.ts";
 
@@ -13,11 +15,11 @@ type TargetContext = Effect.Success<ReturnType<typeof sqliteCheckpointContext>>;
 type Mutation = Effect.Success<ReturnType<typeof lockSqliteMutation>>;
 type HeldLock = {
   readonly service: SnapshotParticipantTarget["service"];
-  readonly context: TargetContext;
 } & (
   | { readonly mode: "capture" }
   | {
       readonly mode: "restore";
+      readonly context: TargetContext;
       readonly verify: ReturnType<typeof verifyStopped>;
       readonly snapshotId: string;
       readonly helper: SqliteHelperContext;
@@ -84,22 +86,23 @@ const withOneLock = <A, E, R>(request: LockRequest, body: Effect.Effect<A, E, R>
         input.service,
         new Error("Checkpoint locks require a same-owner SQLite target."),
       );
-    const context = yield* sqliteCheckpointContext(input, member, request.mode);
-    const { deps, lockKey, refuse } = context;
     const current = yield* SQLiteLocks;
     const key = keyFor(input);
-    if (current.has(key)) return yield* refuse("The same SQLite file was selected more than once.");
+    if (current.has(key)) {
+      const refuse = sqliteCheckpointRefusal(member, request.mode);
+      return yield* refuse("The same SQLite file was selected more than once.");
+    }
+    const lockKey = sqliteCommandLockKey(planAppIdentity(input.plan), input.store);
     const underLock = (lock: HeldLock) =>
       body.pipe(Effect.provideService(SQLiteLocks, new Map(current).set(key, lock)), Effect.exit);
+    // Settling a backing volume also locks unselected files whose mounts a helper cannot borrow.
     if (request.mode === "capture")
-      return yield* deps.stateStore.withLock(
+      return yield* (yield* StateStore).withLock(
         lockKey,
-        underLock({
-          mode: "capture",
-          service: input.service,
-          context,
-        }),
+        underLock({ mode: "capture", service: input.service }),
       );
+    const context = yield* sqliteCheckpointContext(input, member, "restore");
+    const { deps } = context;
     const { stopped, verify } = yield* stoppedSqliteContainer(context);
     const {
       captureRecovery,

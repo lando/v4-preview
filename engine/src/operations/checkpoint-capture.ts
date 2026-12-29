@@ -56,7 +56,9 @@ export const prepareCheckpointCapture = Effect.fn("AppCheckpoint.prepareCapture"
             .prepareCapture({ plan, service: entry.service, store: entry.store }, input.recoveryReason)
             .pipe(
               mapFailures((cause) =>
-                captureError(`Could not prepare ${entry.store} for ${entry.service}.`, cause),
+                input.recoveryReason === "manual" && entry.kind === "sqlite"
+                  ? cause
+                  : captureError(`Could not prepare ${entry.store} for ${entry.service}.`, cause),
               ),
               Effect.map((capture) => ({ entry, capture })),
             ),

@@ -23,13 +23,15 @@ export type CheckpointLayout =
   | "sqlite-on-volume"
   | "sqlite-subpath"
   | "sqlite-siblings"
+  | "sqlite-siblings-subpath"
   | "postgres"
   | "postgres-unstamped"
   | "mariadb";
 
 export const checkpointPlan = (root: AbsolutePath, layout: CheckpointLayout) => {
   const service = (name: ServiceName, store: string) =>
-    (layout.startsWith("sqlite-") && name === alpha) || (layout === "sqlite-siblings" && name === peer)
+    (layout.startsWith("sqlite-") && name === alpha) ||
+    (layout.startsWith("sqlite-siblings") && name === peer)
       ? makeServicePlanFixture({
           name,
           provider: checkpointProvider,
@@ -48,7 +50,9 @@ export const checkpointPlan = (root: AbsolutePath, layout: CheckpointLayout) => 
               store,
               target: PortablePath.make("/app/data"),
               readOnly: false,
-              ...(layout === "sqlite-subpath" ? { subpath: "nested" } : {}),
+              ...(layout === "sqlite-subpath" || (layout === "sqlite-siblings-subpath" && name === peer)
+                ? { subpath: "nested" }
+                : {}),
             },
           ],
         })
