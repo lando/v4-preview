@@ -2,9 +2,11 @@
 
 This Linux experiment has no shipping entry, publication path or manifest
 change. The scratch build uses the CLI build stamp, CLI names-only scanner,
-discovery's existing static compiler and generation planner, and the reviewed
-openat2 and procfs helpers from installed/handles/observe.c. Compile lookup.c
-as one translation unit. Do not separately link observe.c into this experiment.
+discovery's static compiler, Config's ordinary() from cli/raw_observation.c
+and openat2 and procfs helpers from installed/handles/observe.c. Compile
+lookup.c as one translation unit. Both C sources are included directly.
+Extract a shared internal helper with the CLI owner before linking these
+components into a single executable, to avoid duplicate symbols.
 
 ## Three inputs
 
@@ -13,16 +15,25 @@ as one translation unit. Do not separately link observe.c into this experiment.
    profile path as opaque. Neither setting affects supported literal metadata.
    Refuse unknown LANDO_ overrides. Resolve direct and nested aliases, XDG
    and home defaults. Directories are hints. The reader derives device,
-   inode and effective owner from the opened objects and refuses elevated
-   or mismatched credentials. It requires absent config, data and system
+   inode and effective owner from opened objects. Before startup observation
+   and directory walks it requires matching nonzero real/effective UID and
+   GID, a successful zero AT_SECURE result and successful capget with both
+   permitted words zero. It requires absent config, data and system
    roots for this narrow subset, including no installed plugin registry.
-2. Actual cwd. Discover the app, then derive the tooling directory from the
-   first 12 lowercase SHA-256 digits of its absolute root. Only one ordinary
-   .lando.yml and no .lando directory, lock or package markers are supported.
+2. Actual cwd or its immediate parent. Verify getcwd and the working
+   directory identity against the opened hierarchy. Reject nested markers
+   or a stop file before ascending. Pin one user-owned, single-link regular
+   .lando.yml with no group or other write bits, bounded to 1 MiB. Read via
+   procfs and check the pinned object and pathname again. Require absence
+   of other layers, .lando, lock and package markers. The source receipt
+   contains little-endian mtime in ns, device and inode pairs for app and
+   source, and the exact YAML bytes. Only the mtime and YAML digest enter
+   the static-3 stamp. Derive the tooling key from the first 12 lowercase
+   SHA-256 digits of the absolute app root.
 3. The compiled version. Rebuild the expected static-3 record from authored
-   bytes and actual dependencies. Match canonical bytes before decoding the
-   cache, compare the full root, reacquire the record and recheck the source
-   observation. Cached identity, a recomputable proof, CLI arguments and
+   bytes and observed absences. Require full canonical byte equality. Use
+   the reprojected manifest and recheck roots, record bytes and the full
+   source receipt before returning suggestions. Cached identity, a recomputable proof, CLI arguments and
    caller-supplied descriptors never establish permission.
 
 Only apps/tooling-<key>/commands.v1.json is consumed. No named copy or LCAC
@@ -50,10 +61,13 @@ or recomputed records, unsupported installations and non-regular files.
 The broader-mode check is conditional on creation umask. No chmod is used.
 
 This is a conservative correctness baseline. Reprojecting YAML increases
-Tab cost. No cold-start target has been demonstrated. Source discovery and
-the compiler still use path-based APIs. Directory and record checks are
-observations, without continuous custody or an atomic snapshot. The two
-record reads can accept an identical-byte replacement between reads.
+Tab cost. No cold-start target has been demonstrated. The reader shares
+Config's process admission only. Its directory policy allows read and
+search bits for other users and accepts overlay. The absence checks and
+two receipt comparisons do not provide continuous custody or an atomic
+snapshot. An identical-byte cache replacement can pass between reads.
+Source identity covers the app and file, with no guarantee against inode
+reuse, changes reverted between samples or changes after the final check.
 The filesystem allowlist is limited to ext4, tmpfs, Btrfs, XFS and overlay
 types and cannot attest an overlay's backing store. Run only in disposable
 local trees. Windows and macOS are unsupported. Production dispatch and

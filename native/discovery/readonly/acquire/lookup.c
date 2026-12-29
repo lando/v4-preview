@@ -1,8 +1,17 @@
 // Standalone Linux reader. Reuse the reviewed openat2 and procfs helpers
 // in one translation unit. No descriptor or identity arrives over the CLI.
 #include "observe.c"
+#include "raw_observation.c"
+
+uint64_t lando_admit(void) {
+#if defined(LANDO_HANDLES) && defined(RAW_LINUX)
+    return ordinary();
+#else
+    return 0;
+#endif
+}
+
 #ifdef LANDO_HANDLES
-#include <sys/auxv.h>
 
 static int local(int fd) {
     struct statfs fs;
@@ -21,8 +30,7 @@ static int local(int fd) {
 // ancestor is allowed only under the same administrative owner as /.
 static int walk(const uint8_t *path, size_t len, int missing) {
     if (!path || len < 2 || len > 4095 || path[0] != '/' || path[len-1] == '/' ||
-        memchr(path, 0, len) || !getuid() || getuid() != geteuid() ||
-        getgid() != getegid() || getauxval(AT_SECURE)) return -1;
+        memchr(path, 0, len) || !lando_admit()) return -1;
     char buf[4096];
     memcpy(buf, path, len);
     buf[len] = 0;
@@ -122,6 +130,111 @@ uint64_t lando_tooling(const uint8_t *cache, size_t len, const uint8_t *key, siz
     return ok ? size : 0;
 #else
     (void)cache; (void)len; (void)key; (void)n; (void)out; (void)capacity;
+    return 0;
+#endif
+}
+
+
+#ifdef LANDO_HANDLES
+static int source_absent(int dir, int nested) {
+    static const char *const markers[] = {
+        ".lando.base.yml", ".lando.base.ts", ".lando.dist.yml", ".lando.dist.ts",
+        ".lando.upstream.yml", ".lando.upstream.ts", ".lando.ts",
+        ".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts",
+        ".lando", ".lando.lock.yml", "package.json", ".yarnrc.yml"
+    };
+    struct stat st;
+    for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); i++) {
+        if (!fstatat(dir, markers[i], &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+            return 0;
+    }
+    if (nested && (!fstatat(dir, ".lando.yml", &st, AT_SYMLINK_NOFOLLOW) ||
+                   errno != ENOENT ||
+                   !fstatat(dir, ".lando.stop", &st, AT_SYMLINK_NOFOLLOW) ||
+                   errno != ENOENT)) return 0;
+    return 1;
+}
+
+static int source_dir(int fd, struct stat *st) {
+    return fd >= 0 && !fstat(fd, st) && S_ISDIR(st->st_mode) &&
+           st->st_uid == geteuid() && !(st->st_mode & 022);
+}
+
+static int cwd_matches(const char *path, const struct stat *before) {
+    char current[4096];
+    struct stat st;
+    return getcwd(current, sizeof(current)) && !strcmp(path, current) &&
+           !stat(".", &st) && equal(before, &st);
+}
+
+static void wire_u64(uint8_t *out, uint64_t n) {
+    for (size_t i = 0; i < 8; i++, n >>= 8) out[i] = (uint8_t)n;
+}
+#endif
+
+uint64_t lando_source(const uint8_t *root, size_t len, uint8_t *out, size_t capacity) {
+#ifdef LANDO_HANDLES
+    enum { header = 40 };
+    char cwd[4096];
+    if (!out || capacity <= header || !root || len < 2 || len >= sizeof(cwd) ||
+        !lando_admit() || !getcwd(cwd, sizeof(cwd)) || strlen(cwd) < len ||
+        memcmp(cwd, root, len)) return 0;
+    const char *child = NULL;
+    if (cwd[len]) {
+        if (cwd[len] != '/' || !cwd[len+1] || strchr(cwd+len+1, '/')) return 0;
+        child = cwd + len + 1;
+    }
+
+    int dir = walk(root, len, 0);
+    int nested = -1, file = -1, current = -1, next = -1;
+    uint64_t length = 0;
+    struct stat base, working, before, after;
+    if (!source_dir(dir, &base)) goto done;
+    working = base;
+    if (child) {
+        nested = owned_dir(dir, child);
+        if (!source_dir(nested, &working) || !source_absent(nested, 1)) goto done;
+    }
+    if (!cwd_matches(cwd, &working) || !source_absent(dir, 0)) goto done;
+    file = pin(dir, ".lando.yml");
+    if (file < 0 || fstat(file, &before) || !S_ISREG(before.st_mode) ||
+        before.st_nlink != 1 || before.st_uid != geteuid() || (before.st_mode & 022) ||
+        before.st_size <= 0 || before.st_size > 1048576 ||
+        (uint64_t)before.st_size > capacity - header) goto done;
+    if (before.st_mtim.tv_sec < 0 ||
+        (uint64_t)before.st_mtim.tv_sec > (UINT64_MAX - 999999999) / 1000000000) goto done;
+    uint64_t stamp = (uint64_t)before.st_mtim.tv_sec * 1000000000 + before.st_mtim.tv_nsec;
+    if (!stamp || !read_pin(file, out + header, before.st_size, &before)) goto done;
+
+    current = walk(root, len, 0);
+    if (!source_dir(current, &after) || !equal(&base, &after) ||
+        !source_absent(current, 0)) goto done;
+    if (child) {
+        next = owned_dir(current, child);
+        if (!source_dir(next, &after) || !equal(&working, &after) ||
+            !source_absent(next, 1)) goto done;
+    }
+    int again = pin(current, ".lando.yml");
+    int ok = again >= 0 && !fstat(again, &after) && equal(&before, &after);
+    if (again >= 0) close(again);
+    if (!ok || !cwd_matches(cwd, &working) ||
+        !source_dir(current, &after) || !equal(&base, &after)) goto done;
+
+    wire_u64(out, stamp);
+    wire_u64(out + 8, base.st_dev);
+    wire_u64(out + 16, base.st_ino);
+    wire_u64(out + 24, before.st_dev);
+    wire_u64(out + 32, before.st_ino);
+    length = header + (uint64_t)before.st_size;
+done:
+    if (next >= 0) close(next);
+    if (current >= 0) close(current);
+    if (file >= 0) close(file);
+    if (nested >= 0) close(nested);
+    if (dir >= 0) close(dir);
+    return length;
+#else
+    (void)root; (void)len; (void)out; (void)capacity;
     return 0;
 #endif
 }

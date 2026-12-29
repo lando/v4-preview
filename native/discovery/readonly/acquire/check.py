@@ -28,13 +28,14 @@ def build(work):
     shutil.copy(DISC.parent / "config/package.lock", work)
     (work / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.26", members: ["discovery", "config"] }')
-    for path in [HERE / "lookup.c", HERE / "read.blood", DISC / "workflow/transaction.blood",
+    for path in [HERE / "lookup.c", HERE / "read.blood",
                  DISC / "installed/handles/observe.c", DISC / "installed/handles/observe.h",
-                 DISC.parent / "cli/names.c"]:
+                 DISC.parent / "cli/names.c", DISC.parent / "cli/raw_observation.c"]:
         shutil.copy(path, host)
     manifest = host / "package.blood"
     manifest.write_text(manifest.read_text().rstrip().removesuffix("}") +
-        '    ffi: Ffi { symbols: ["lando_environment_names_v1", "lando_directory", "lando_tooling"], '
+        '    ffi: Ffi { symbols: ["lando_environment_names_v1", "lando_directory", "lando_tooling", '
+        '"lando_admit", "lando_source"], '
         'common: Link { c_sources: ["lookup.c", "names.c"] } }\n}\n')
     stamp = (DISC.parent / "cli/stamp.blood").read_text()
     assert f'fn version() -> str {{ "{VERSION}" }}' in stamp
@@ -47,10 +48,80 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     for flag in ([], ["-DLANDO_NO_HANDLES"]):
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", *flag,
                         "-fsyntax-only", "lookup.c"], cwd=host, check=True)
+    admission_control(work, host)
     binary = work / "reader"
     for args in (["check"], ["lint", "discovery"], ["build", "discovery.driver.main", "--release", "-o", binary]):
         subprocess.run(["blood", "--frozen", *args], cwd=work, check=True)
     return binary
+
+
+def admission_control(work, host):
+    source = work / "admission.c"
+    source.write_text("""#include "lookup.c"
+#include <stdarg.h>
+
+static int scenario;
+long __wrap_syscall(long number, ...) {
+    if (number != SYS_capget || scenario == 3) {
+        errno = ENOSYS;
+        return -1;
+    }
+    va_list args;
+    va_start(args, number);
+    (void)va_arg(args, struct __user_cap_header_struct *);
+    struct __user_cap_data_struct *caps =
+        va_arg(args, struct __user_cap_data_struct *);
+    va_end(args);
+    if (scenario != 0) caps[scenario - 1].permitted = 1;
+    return 0;
+}
+
+int main(void) {
+    if (lando_admit() != 1) return 1;
+    for (scenario = 1; scenario <= 3; scenario++) {
+        if (lando_admit() != 0) return 2;
+    }
+    return 0;
+}
+""")
+    binary = work / "admission"
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", host,
+                    source, "-Wl,--wrap=syscall", "-o", binary], check=True)
+    subprocess.run([binary], env={}, check=True, timeout=5)
+    print("Admission accepted empty permitted capabilities and refused both nonempty words and capget failure")
+
+
+def receipt_control(work):
+    host = work / "discovery"
+    source = work / "receipt.c"
+    source.write_text("""#include "lookup.c"
+#include <stdio.h>
+
+int main(void) {
+    char cwd[4096];
+    static uint8_t out[1048616];
+    if (!getcwd(cwd, sizeof(cwd)) ||
+        lando_source((const uint8_t *)cwd, strlen(cwd), out, sizeof(out)) <= 40) return 1;
+    return fwrite(out + 8, 1, 32, stdout) == 32 ? 0 : 2;
+}
+""")
+    binary = work / "receipt"
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", host,
+                    source, "-o", binary], check=True)
+    app = work / "receipt app"
+    app.mkdir()
+    landofile = app / ".lando.yml"
+    authored = APP[".lando.yml"]
+    landofile.write_bytes(authored)
+    stamp = landofile.stat()
+    first = subprocess.check_output([binary], cwd=app, env={}, timeout=5)
+    landofile.rename(app / "original.yml")
+    landofile.write_bytes(authored)
+    os.utime(landofile, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert landofile.read_bytes() == authored and landofile.stat().st_mtime_ns == stamp.st_mtime_ns
+    second = subprocess.check_output([binary], cwd=app, env={}, timeout=5)
+    assert len(first) == len(second) == 32 and first != second
+    print("Source identity changed after replacement with identical bytes and mtime")
 
 
 def fixture_record(app, env, cache, task="lint"):
@@ -203,6 +274,34 @@ def controls(work, binary):
     path.unlink()
     saved.rename(path)
     probe(env, True)
+    nested = app / "nested"
+    nested.mkdir()
+    probe(env, True, cwd=nested)
+    for name in (".lando.stop", ".lando.local.yml", ".lando.yml"):
+        blocker = nested / name
+        blocker.write_bytes(APP[".lando.yml"])
+        probe(env, cwd=nested)
+        blocker.unlink()
+    deep = nested / "deeper"
+    deep.mkdir()
+    probe(env, cwd=deep)
+    original = source.with_suffix(".saved")
+    source.rename(original)
+    source.symlink_to(original)
+    probe(env)
+    source.unlink()
+    os.link(original, source)
+    probe(env)
+    source.unlink()
+    os.mkfifo(source)
+    probe(env)
+    source.unlink()
+    source.write_bytes(b"x" * 1048577)
+    probe(env)
+    source.unlink()
+    original.rename(source)
+    probe(env, True, cwd=nested)
+    print("Source symlink, hardlink, FIFO, size bound, nested stop, shadow and depth refusals passed")
     before = snapshot(root)
     assert subprocess.run([binary, "app:cache:refresh", "--format=json"], cwd=app, env=env,
                           capture_output=True, timeout=5).returncode == 2
@@ -210,11 +309,24 @@ def controls(work, binary):
     print("Root selection, alias conflict, installation, forged proof, symlink, hardlink, FIFO and bounds passed")
 
 
+def ordinary_linux():
+    if sys.platform != "linux" or not os.getuid() or os.getuid() != os.geteuid():
+        return False
+    if not os.getgid() or os.getgid() != os.getegid():
+        return False
+    with open("/proc/self/status", encoding="ascii") as status:
+        for line in status:
+            if line.startswith("CapPrm:"):
+                return int(line.split()[1], 16) == 0
+    return False
+
+
 if __name__ == "__main__":
-    if not __debug__ or os.getuid() == 0 or sys.platform != "linux":
-        raise SystemExit("Requires non-root Linux and assertions")
+    if not __debug__ or not ordinary_linux():
+        raise SystemExit("Requires ordinary non-root Linux without permitted capabilities and with assertions")
     with TemporaryDirectory(dir="/tmp") as tmp:
         work = Path(tmp)
         binary = build(work)
+        receipt_control(work)
         exercise(work, binary)
         controls(work, binary)
