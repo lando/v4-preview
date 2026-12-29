@@ -8,7 +8,14 @@ import { Cause, Clock, Deferred, Effect, Exit, Fiber, Result } from "effect";
 
 import { ADVISORY_LOCK_SUFFIX, LockHolder, acquireAdvisoryLockAt } from "../../src/lock.ts";
 import { lockTestAccess } from "./lock-test-access.ts";
-import { capturingEventLayer, runWithScope, sentinelPath, withAdvisoryLock } from "./native-lock-support.ts";
+import {
+  capturingEventLayer,
+  runWithScope,
+  sentinelPath,
+  sourceHolderCommand,
+  spawnHolder,
+  withAdvisoryLock,
+} from "./native-lock-support.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> => Effect.runPromise(effect);
 
@@ -441,6 +448,43 @@ test("a different fiber waits for the held lock and then acquires it", async () 
     expect(beforeRelease._tag).toBe("None");
     expect((await Effect.runPromise(Deferred.poll(secondEntered)))._tag).toBe("Some");
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a lock released during the last wait is taken instead of timing out", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lando-state-lock-"));
+  const path = sentinelPath(dir, "held");
+  const holder = await spawnHolder(sourceHolderCommand(), path);
+  try {
+    let stalledFor = 0n;
+    const acquired = Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
+      const monotonicTimeNanosUnsafe = () => clock.monotonicTimeNanosUnsafe() + stalledFor;
+      return yield* acquireAdvisoryLockAt(path, "waiter", {
+        privateFileAccess: lockTestAccess,
+        timeoutMs: 5_000,
+      }).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+          currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+          monotonicTimeNanosUnsafe,
+          monotonicTimeNanos: Effect.sync(monotonicTimeNanosUnsafe),
+          // The holder leaves while the host is stalled past the waiter's whole budget.
+          sleep: () =>
+            Effect.promise(async () => {
+              holder.release();
+              await holder.exited;
+              stalledFor = 60_000_000_000n;
+            }),
+        }),
+      );
+    });
+    expect(await runWithScope(acquired)).toEqual({ token: expect.any(String) });
+  } finally {
+    holder.release();
+    await holder.exited;
     await rm(dir, { recursive: true, force: true });
   }
 });

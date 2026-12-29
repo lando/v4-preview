@@ -260,6 +260,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "cli-uninstall",
+    guide: "docs/guides/setup/uninstall-and-purge.mdx",
+    sources: [
+      "core/src/cli/commands/uninstall.ts",
+      "engine/src/operations/uninstall.ts",
+      "engine/src/operations/uninstall-plan.ts",
+      "engine/src/operations/uninstall-plan-order.ts",
+      "engine/src/operations/uninstall-plan-steps.ts",
+    ],
+  },
+  {
     feature: "cli-update",
     guide: "docs/guides/update/channels-and-manifests.mdx",
     sources: ["engine/src/install/replace-executable.ts", "engine/src/update/operation.ts"],

@@ -135,6 +135,18 @@ test("--trust-project keeps the approval for the Git credentials an include need
   expect(later.status, later.output).toBe(0);
 }, 60_000);
 
+test("--trust-project keeps the Git approval when a routed task answers help", async () => {
+  const project = await makeProject({ ".lando.yml": `name: private\n${include}` });
+
+  const help = await project.run("--trust-project", "sync", "--help", "--format=json");
+
+  expect(help.status, help.output).toBe(0);
+  expect(JSON.parse(help.output)).toMatchObject({
+    result: { target: { typeable: "sync", source: "tooling" } },
+  });
+  expect(await project.approvals()).toContain("git");
+}, 60_000);
+
 test("--trust-project works for a TypeScript project with a Git include", async () => {
   const project = await makeProject({
     ".lando.ts": 'export default { name: "typed", includes: [{ source: "$SOURCE", path: "part.yml" }] };',

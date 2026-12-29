@@ -94,7 +94,7 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
   const roots = (globalPaths ?? makeLandoPaths(context)).roots;
-  yield* admitProjectTypeScript(root, files, (request) =>
+  const admission = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
       : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
@@ -104,5 +104,16 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
     Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
   );
+  // A preview saves no approval, so it takes no lock.
+  if (
+    context.heldProjectApprovals === undefined &&
+    input.dispatcherGlobals !== undefined &&
+    context.projectApprovalPrompt?.dryRun === undefined
+  ) {
+    const { withUserDataInUse } = yield* Effect.promise(() => import("./command-in-use"));
+    yield* withUserDataInUse(admission, context);
+  } else {
+    yield* admission;
+  }
   return reviewed;
 });

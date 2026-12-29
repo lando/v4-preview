@@ -2,9 +2,10 @@ import { readdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { makeLandoPaths, sanitizeAppName } from "@lando/paths";
+import { causeMessage, isErrnoCode } from "@lando/sdk/errors";
 import type { AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
-import { Cause, Effect } from "effect";
+import { Cause, Effect, Schema } from "effect";
 import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
 import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
 import { removeHostProxyRunDirectory, resetHostProxyRunDirectory } from "./run-directory.ts";
@@ -123,60 +124,101 @@ export const removeOwnedHostProxyWorkerState = (
     Effect.asVoid,
   );
 
-export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(
-  function* (
-    userDataRoot: string,
-    options: Omit<TerminateHostProxyWorkerOptions, "paths"> & {
-      readonly removeDir?: (path: string) => Promise<void>;
-    },
-  ): Effect.fn.Return<void, never> {
-    const paths = makeLandoPaths({ userDataRoot });
-    const removeDir = (dir: string) =>
-      Effect.promise(() => removeHostProxyRunDirectory(dir, options.privateFileAccess, options.removeDir));
-    const entries = yield* Effect.promise(() =>
-      readdir(paths.hostProxyRunRoot, { withFileTypes: true }).catch(() => []),
-    );
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const runDir = resolve(paths.hostProxyRunRoot, entry.name);
-      if (
-        entry.name.endsWith("-ssh-agent") ||
-        entry.name.endsWith("-gpg-agent") ||
-        runDir === resolve(paths.tunnelRunDir)
-      )
-        continue;
-      const recordPath = resolve(runDir, "worker.json");
-      yield* withDetachedWorkerLock(
-        {
-          path: recordPath,
-          label: "host-proxy-worker",
-          paths: { userDataRoot },
-          privateFileAccess: options.privateFileAccess,
-        },
-        Effect.fnUntraced(function* (claim) {
-          if (!(yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess))) {
-            yield* changeWorkerClaim(claim, "reap-stale", removeDir(runDir));
-            return;
-          }
-          const record = yield* readWorkerRecordAt(recordPath);
-          if (record === undefined) {
-            const legacyRecord = yield* readLegacyWorkerRecordAt(recordPath);
-            if (legacyRecord === undefined) return;
-            const state = yield* readWorkerRecordStateAt(recordPath);
-            if (state._tag !== "legacy" || state.appRoot === null) return;
-            const legacyDir =
-              state.appRoot === undefined
-                ? resolve(paths.hostProxyRunRoot, sanitizeAppName(legacyRecord.appId))
-                : resolve(paths.hostProxyRunDir(legacyRecord.appId, state.appRoot));
-            if (legacyDir !== runDir) return;
-            yield* terminateControlRecord(legacyRecord, { ...options, claim }, removeDir(legacyDir));
-            return;
-          }
-          if (resolve(paths.hostProxyRunDir(record.appId, record.appRoot)) !== runDir) return;
-          yield* terminateControlRecord(record, { ...options, claim }, removeDir(runDir));
-        }),
-      ).pipe(Effect.catch(() => Effect.void));
-    }
+const WorkerSweepFailure = Schema.Struct({ path: Schema.String, detail: Schema.String });
+type WorkerSweepFailure = typeof WorkerSweepFailure.Type;
+
+class HostProxyWorkerSweepError extends Schema.TaggedError<HostProxyWorkerSweepError>()(
+  "HostProxyWorkerSweepError",
+  {
+    message: Schema.String,
+    failures: Schema.NonEmptyArray(WorkerSweepFailure),
+    remediation: Schema.String,
   },
-  Effect.catch(() => Effect.void),
-);
+) {}
+
+const sweepError = (failures: readonly [WorkerSweepFailure, ...WorkerSweepFailure[]]) =>
+  new HostProxyWorkerSweepError({
+    message: `Host-proxy cleanup failed: ${failures.map(({ path, detail }) => `${path}: ${detail}`).join("; ")}`,
+    failures,
+    remediation: "Resolve the listed host-proxy cleanup failures, then retry.",
+  });
+
+export const terminateOwnedHostProxyWorkersInRoot = Effect.fnUntraced(function* (
+  userDataRoot: string,
+  options: Omit<TerminateHostProxyWorkerOptions, "paths"> & {
+    readonly removeDir?: (path: string) => Promise<void>;
+  },
+): Effect.fn.Return<void, HostProxyWorkerSweepError> {
+  const paths = makeLandoPaths({ userDataRoot });
+  const removeDir = (dir: string) =>
+    Effect.promise(() => removeHostProxyRunDirectory(dir, options.privateFileAccess, options.removeDir));
+  const entries = yield* Effect.tryPromise({
+    try: () => readdir(paths.hostProxyRunRoot, { withFileTypes: true }),
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.catch((cause) =>
+      isErrnoCode(cause, "ENOENT")
+        ? Effect.succeed([])
+        : Effect.fail(sweepError([{ path: paths.hostProxyRunRoot, detail: causeMessage(cause) }])),
+    ),
+  );
+  const failures: WorkerSweepFailure[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const runDir = resolve(paths.hostProxyRunRoot, entry.name);
+    if (
+      entry.name.endsWith("-ssh-agent") ||
+      entry.name.endsWith("-gpg-agent") ||
+      runDir === resolve(paths.tunnelRunDir)
+    )
+      continue;
+    const recordPath = resolve(runDir, "worker.json");
+    yield* withDetachedWorkerLock(
+      {
+        path: recordPath,
+        label: "host-proxy-worker",
+        paths: { userDataRoot },
+        privateFileAccess: options.privateFileAccess,
+      },
+      Effect.fnUntraced(function* (claim) {
+        if (!(yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess))) {
+          yield* changeWorkerClaim(claim, "reap-stale", removeDir(runDir));
+          return;
+        }
+        const record = yield* readWorkerRecordAt(recordPath);
+        if (record === undefined) {
+          const legacyRecord = yield* readLegacyWorkerRecordAt(recordPath);
+          if (legacyRecord === undefined) return;
+          const state = yield* readWorkerRecordStateAt(recordPath);
+          if (state._tag !== "legacy" || state.appRoot === null) return;
+          const legacyDir =
+            state.appRoot === undefined
+              ? resolve(paths.hostProxyRunRoot, sanitizeAppName(legacyRecord.appId))
+              : resolve(paths.hostProxyRunDir(legacyRecord.appId, state.appRoot));
+          if (legacyDir !== runDir) return;
+          yield* terminateControlRecord(legacyRecord, { ...options, claim }, removeDir(legacyDir));
+          return;
+        }
+        if (resolve(paths.hostProxyRunDir(record.appId, record.appRoot)) !== runDir) return;
+        yield* terminateControlRecord(record, { ...options, claim }, removeDir(runDir));
+      }),
+    ).pipe(
+      Effect.orDie,
+      Effect.catchCause((cause) => {
+        const error = Cause.squash(cause);
+        // Uninstall stops every later removal when it sees this refusal.
+        const refused =
+          typeof error === "object" &&
+          error !== null &&
+          "_tag" in error &&
+          error._tag === "UninstallProtectedPathError";
+        if (refused || Cause.hasInterrupts(cause)) return Effect.failCause(cause);
+        return Effect.sync(() => {
+          failures.push({ path: runDir, detail: causeMessage(error) });
+        });
+      }),
+    );
+  }
+  const [first, ...rest] = failures;
+  if (first !== undefined) return yield* Effect.fail(sweepError([first, ...rest]));
+});
