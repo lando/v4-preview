@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dataHelperImage } from "@lando/container-runtime/data-plane";
 import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
 import {
   APP_LABEL,
   APP_ROOT_LABEL,
@@ -17,39 +16,20 @@ import {
 } from "@lando/container-runtime/labels";
 import { encodeUstarHeader } from "@lando/container-runtime/tar";
 import { volumeSnapshotCaptureCommand } from "@lando/container-runtime/volume-archive";
-import * as BunDataMover from "@lando/data-mover/service";
-import { makePluginStateStore } from "@lando/engine/plugins/context-state";
-import * as BunProcessRunner from "@lando/engine/services/process-runner";
-import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
-import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { makeLandoPaths } from "@lando/paths";
-import { makePodmanApiClient, layer as providerLayer } from "@lando/provider-lando";
-import { RedactionService } from "@lando/redaction/service";
+import { makePodmanApiClient } from "@lando/provider-lando";
 import { DataTransferError, VolumeOperationError } from "@lando/sdk/errors";
+import { PortablePath, type VolumeSnapshotRef, appIdentityKey } from "@lando/sdk/schema";
 import {
-  AbsolutePath,
-  AppId,
-  PortablePath,
-  ProviderId,
-  type VolumeSnapshotRef,
-  appIdentityKey,
-} from "@lando/sdk/schema";
-import {
-  DataMover,
-  EventService,
   type ExecResult,
-  type LandoEvent,
-  PathsService,
   type ProviderError,
   RuntimeProvider,
-  RuntimeProviderRegistry,
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import * as StateStoreLayer from "@lando/state-store/service";
-import { Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect";
-import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
+import { readVolumePublication } from "@lando/state-store/volume-publication";
+import { Cause, Effect, Exit, Fiber, Schema, type Scope, Stream } from "effect";
+import { snapshotFixture } from "./support/volume-snapshot-fixture.ts";
 
 // Live proof for the provider data plane (#1448): snapshot, restore, and removal run against the
 // real engine behind the live socket, with every resource uniquely named and removed on exit.
@@ -59,7 +39,6 @@ import { ownerOnlyFileAccess } from "./private-file-access.ts";
 const live = resolveLiveProviderSocket();
 const textEncoder = new TextEncoder();
 const unique = () => crypto.randomUUID().slice(0, 8);
-const absolute = (path: string) => Schema.decodeUnknownSync(AbsolutePath)(path);
 const nativeSnapshotImage = (id: string) => `localhost/lando-volume-snapshot:${id.toLowerCase()}`;
 
 const stdinOf = (text: string): AsyncIterable<Uint8Array> => ({
@@ -79,90 +58,9 @@ const imageLabels = Schema.fromJsonString(
   }),
 );
 
-const silentEvents = Layer.succeed(
-  EventService,
-  EventService.of({
-    publish: () => Effect.void,
-    subscribe: () => Stream.empty,
-    subscribeQueue: Queue.unbounded<LandoEvent>(),
-    waitFor: () => Effect.die("live snapshot test does not wait for events"),
-    subscribeWithHistory: () => Effect.never,
-    waitForAny: () => Effect.die("live snapshot test does not wait for events"),
-    query: () => Effect.succeed([]),
-  }),
-);
-
-const passthroughRedaction = RedactionService.layer;
-
-const stateStoreLayer = StateStoreLayer.layer.pipe(Layer.provide(BunProcessRunner.layer));
-
-/**
- * The live provider for one test: a uniquely named app and volume, an applied-plan-free owner plan
- * injected into every helper run, and scoped finalizers that remove the volume and temp directory.
- */
 const liveFixture = Effect.gen(function* () {
-  const socketPath = live?.socketPath ?? "";
-  const base = yield* RuntimeProvider.pipe(
-    Effect.provide(
-      providerLayer({
-        sanitizeAppliedPlan: stripHostProxyRunLando,
-        platform: "linux",
-        socketPath,
-        podmanApi: makePodmanApiClient(socketPath),
-        appliedPlanState: makePluginStateStore(
-          makeTestStateStore().service,
-          AbsolutePath.make(join(tmpdir(), `lando-vol-snapshot-${crypto.randomUUID()}`)),
-          ownerOnlyFileAccess,
-        ),
-      }),
-    ),
-  );
-  const suffix = unique();
-  const app = AppId.make(`snaprt-${suffix}`);
-  const store = `snaprt-data-${suffix}`;
-  const appRoot = absolute(`/tmp/lando-snaprt-${suffix}`);
-  const plan = makeAppPlanFixture({
-    id: app,
-    name: String(app),
-    slug: String(app),
-    root: appRoot,
-    provider: ProviderId.make(base.id),
-    services: {},
-    stores: [{ name: store, scope: "app", kind: "data" }],
-    identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
-  });
-  const helperImages: string[] = [];
-  const pulledDigests: Array<string | undefined> = [];
-  // Mounted data-store runs need the owning plan; supply it instead of applying (and starting) an app.
-  const provider = RuntimeProvider.of({
-    ...base,
-    pullArtifact: (spec) =>
-      base.pullArtifact(spec).pipe(Effect.tap((ref) => Effect.sync(() => pulledDigests.push(ref.digest)))),
-    run: (spec) => {
-      helperImages.push(spec.image);
-      return base.run({ ...spec, owner: { ...spec.owner, app, plan } });
-    },
-    runStream: (spec) => {
-      helperImages.push(spec.image);
-      return base.runStream({ ...spec, owner: { ...spec.owner, app, plan } });
-    },
-  });
-  const root = yield* Effect.acquireRelease(
-    Effect.promise(() => mkdtemp(join(tmpdir(), "lando-vol-snapshot-roundtrip-"))),
-    (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
-  );
-  yield* Effect.addFinalizer(() =>
-    provider.listVolumes({ app, store }).pipe(
-      Effect.flatMap((volumes) =>
-        Effect.forEach(
-          volumes.filter((volume) => volume.ref.store === store && volume.instanceId !== undefined),
-          (volume) => provider.removeVolume(volume.ref, volume.instanceId ?? ""),
-          { discard: true },
-        ),
-      ),
-      Effect.orDie,
-    ),
-  );
+  const fx = yield* snapshotFixture(live?.socketPath ?? "");
+  const { provider, store } = fx;
   const helper = yield* provider.pullArtifact({ ref: dataHelperImage.ref, policy: "missing" });
   const write = (text: string) =>
     provider
@@ -228,30 +126,14 @@ const liveFixture = Effect.gen(function* () {
     provider.removeVolumeSnapshot === undefined
       ? Effect.die(new Error("provider cannot remove volume snapshots"))
       : provider.removeVolumeSnapshot(snapshot);
-  const generation = provider.listVolumes({ app, store }).pipe(
-    Effect.map((volumes) => volumes.find((volume) => volume.ref.store === store)?.instanceId),
-    Effect.flatMap((instanceId) =>
-      instanceId === undefined
-        ? Effect.die(new Error(`volume ${store} has no generation`))
-        : Effect.succeed(instanceId),
-    ),
-  );
   return {
-    socketPath,
-    provider,
-    app,
-    store,
-    appRoot,
-    root,
-    helperImages,
-    pulledDigests,
+    ...fx,
     write,
     read,
     writeTree,
     readTree,
     mutateTree,
     removeSnapshot,
-    generation,
   };
 });
 
@@ -374,6 +256,90 @@ describe("live volume snapshot round trip", () => {
     180_000,
   );
 
+  test.skipIf(live === undefined)(
+    "DataMover recovers a forced native restore without replay after interruption at commit",
+    async () => {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const fx = yield* liveFixture;
+            const { provider, volume, stateStore, lock, plan } = fx;
+            const engine = podmanEngineIdentity(
+              yield* makePodmanApiClient(fx.socketPath).info,
+              fx.socketPath,
+            );
+            if (!engine || !provider.inspectVolumeSnapshot)
+              throw new TypeError("Cannot verify native images");
+            const mover = yield* fx.mover;
+            const ownerKey = appIdentityKey("owner", fx.appRoot);
+            yield* fx.write("snapshotted");
+
+            // Retire the source image before recovery, so replaying the restore cannot pass.
+            const native = yield* Effect.gen(function* () {
+              const handle = yield* Effect.acquireRelease(
+                mover.snapshot(volume, { volumeSnapshot: "native" }),
+                (handle) => mover.removeSnapshot(handle).pipe(Effect.orDie),
+              );
+              const { native } = yield* mover.resolveSnapshot(handle.id, { ownerKey, ...volume });
+              if (!native) throw new TypeError("Expected a native snapshot");
+              expect(native).toMatchObject({
+                id: handle.id,
+                format: "native",
+                provider: "lando",
+                engine: { fingerprint: engine.fingerprint },
+              });
+              yield* fx.write("after-snapshot");
+              expect(yield* fx.read).toBe("after-snapshot");
+
+              // onCommit runs after verified installation, before disposal of the previous contents.
+              const restore = yield* Effect.withFiber((fiber) =>
+                mover.restore(handle, volume, { onCommit: () => fiber.interruptUnsafe() }),
+              ).pipe(Effect.scoped, Effect.forkChild);
+              const exit = yield* Fiber.await(restore);
+              if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
+                return yield* Effect.failCause(exit.cause);
+              expect(Exit.isFailure(exit)).toBe(true);
+              return native;
+            }).pipe(Effect.scoped, Effect.provideService(RuntimeProvider, provider));
+
+            expect(yield* provider.inspectVolumeSnapshot(native)).toEqual({ engine, status: "absent" });
+            const journal = readVolumePublication(stateStore, lock.key);
+            expect(yield* journal).toMatchObject({
+              state: "publishing",
+              operation: "restore-native",
+              providerId: "lando",
+              snapshotId: native.id,
+              generation: yield* fx.generation,
+              engine: { fingerprint: engine.fingerprint },
+            });
+            const recovery = yield* withPhysicalVolumeLock(
+              stateStore,
+              lock,
+              finishInterruptedPublication({
+                stateStore,
+                provider,
+                plan,
+                ref: volume,
+                coordinationKey: lock.key,
+              }),
+            );
+            expect(recovery).toEqual({
+              kind: "reconciled",
+              operation: "restore-native",
+              outcome: "finished-swap",
+            });
+            expect(yield* journal).toBeNull();
+            expect(yield* fx.read).toBe("snapshotted");
+            const entries = yield* helperFor(fx, fx.store, "ls -1A /data");
+            expect(entries.exitCode).toBe(0);
+            expect(entries.stdout).not.toMatch(/^\.lando-(import|installing|replaced)-/m);
+          }),
+        ),
+      );
+    },
+    180_000,
+  );
+
   test.each(["tar", "tar.gz", "tar.zst"] as const).skipIf(live === undefined)(
     "DataMover copy-mode snapshot and restore run the pinned data helper (%s)",
     async (format) => {
@@ -381,41 +347,12 @@ describe("live volume snapshot round trip", () => {
         Effect.scoped(
           Effect.gen(function* () {
             const fx = yield* liveFixture;
-            const volume = { app: fx.app, store: fx.store };
-            const paths = makeLandoPaths({
-              userDataRoot: join(fx.root, "data"),
-              userCacheRoot: join(fx.root, "cache"),
-              userConfRoot: join(fx.root, "conf"),
-              env: {},
-            });
-
-            const mover = yield* DataMover.pipe(
-              Effect.provide(
-                BunDataMover.layer.pipe(
-                  Layer.provide(
-                    Layer.mergeAll(
-                      stateStoreLayer,
-                      silentEvents,
-                      passthroughRedaction,
-                      Layer.succeed(PathsService, PathsService.of(paths)),
-                      Layer.succeed(
-                        RuntimeProviderRegistry,
-                        makeTestRuntimeProviderRegistry({
-                          list: Effect.succeed([ProviderId.make(fx.provider.id)]),
-                          select: () => Effect.succeed(fx.provider),
-                        }),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
+            const { volume, paths } = fx;
+            const mover = yield* fx.mover;
 
             // Given: a volume holding a directory tree. Host paths stay out of this case:
             // DataMover confines them to a discovered app root, and this temp tree has none.
             yield* fx.writeTree;
-            fx.helperImages.length = 0;
-            fx.pulledDigests.length = 0;
 
             // When: a copy-mode snapshot is taken, the volume changes, and the snapshot is restored.
             const handle = yield* mover
