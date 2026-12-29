@@ -2376,6 +2376,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     logicalPlan,
     options.ctx,
     options.userDataRoot,
+    (options.dialect ?? libpodLifecycleDialect).engine,
   );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const deps = bringUpDeps(api, options, plan);
@@ -2992,6 +2993,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     target.service,
     options.ctx,
     options.userDataRoot,
+    (options.dialect ?? libpodLifecycleDialect).engine,
   );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const service = plan.services[target.service];

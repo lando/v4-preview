@@ -247,7 +247,10 @@ export const makeMachine = (
           ...plan,
           services: {
             ...plan.services,
-            [database]: { ...db, artifact: { kind: "build", context: plan.root } },
+            [database]: {
+              ...db,
+              artifact: { kind: "build", context: plan.root, specInline: "FROM scratch" },
+            },
           },
           primaryService: plan.primaryService,
         });

@@ -182,6 +182,7 @@ test.each([
       ),
     );
     const layer = Layer.mergeAll(
+      approvedProjectsLayer,
       ContainerHelperAssetsLayer.layer.pipe(Layer.provide(dependencies)),
       dependencies,
       EnvironmentValueResolverLayer.layer.pipe(Layer.provide(dependencies)),
@@ -301,4 +302,5 @@ test.each([
   },
 );
 
+import { approvedProjectsLayer } from "../_support/project-approval.ts";
 import { emptyToolingInput } from "../_support/tooling-input.ts";

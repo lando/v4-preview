@@ -3,6 +3,7 @@ import { type AppPlan, ServiceName } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { makeHarness, plan, web } from "./start-progress-topology-support.ts";
 
 test("scoped rebuild passes resolved service secrets only through transient provider options", async () => {
@@ -44,7 +45,7 @@ test("scoped rebuild passes resolved service secrets only through transient prov
         root: secretPlan.root,
         app: { kind: "user", id: secretPlan.id, root: secretPlan.root },
       },
-    ).pipe(Effect.provide(harness.layer)),
+    ).pipe(Effect.provide(approvedProjectsLayer), Effect.provide(harness.layer)),
   );
 
   expect(applied?.environment).toMatchObject({ web: { PLAIN: "visible", TOKEN: "resolved-canary" } });

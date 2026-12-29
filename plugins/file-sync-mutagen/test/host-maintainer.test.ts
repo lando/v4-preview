@@ -118,8 +118,9 @@ test.each([
 });
 
 test.skipIf(process.platform !== "linux")("sees a process that runs the installed binary", async () => {
-  const install = await makeInstall("/bin/sleep");
-  const child = Bun.spawn([install.binary, "60"]);
+  // Not `/bin/sleep`: Ubuntu's coreutils picks the tool by file name, so a renamed copy exits at once.
+  const install = await makeInstall("/bin/sh");
+  const child = Bun.spawn([install.binary, "-c", "read _"], { stdin: "pipe" });
   try {
     const result = await teardown(install, {
       ...mutagenDaemonHost,

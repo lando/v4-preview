@@ -380,9 +380,10 @@ test("the managed global Landofile needs explicit approval at its own root", asy
       code: 0,
       output: { result: { valid: true } },
     });
-    expect(await invoke(sibling, "global:config", "validate", "--trust-project")).toMatchObject({
-      code: 1,
-      output: { error: { _tag: "HostApprovalRequiredError", appRoot: sibling } },
+    // A global command neither reads nor approves the project it is run from.
+    expect(await invoke(sibling, "global:config", "validate")).toMatchObject({
+      code: 0,
+      output: { result: { valid: true } },
     });
     const approvals = Bun.file(join(env.LANDO_USER_CONF_ROOT, "host-approvals.json"));
     expect(await approvals.text()).not.toContain("script:probe.bun.sh");

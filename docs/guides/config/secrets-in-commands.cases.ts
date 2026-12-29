@@ -90,6 +90,7 @@ export const cases: readonly GuideCase[] = [
         expect(errorsIn(lint.stdout)).toMatchObject([
           { path: ["tooling", "connect", "cmd"], message, suggestion: fix },
         ]);
+        expect((yield* context.runCli("lando app:trust")).exitCode).toBe(0);
         const refresh = yield* context.runCli("lando app:cache:refresh");
         expect(refresh.exitCode, refresh.stderr).toBe(0);
         const unrelated = yield* context.runCli("lando unrelated --trust-project", { env: quotedEnv });

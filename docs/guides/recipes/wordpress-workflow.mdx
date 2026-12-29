@@ -328,6 +328,7 @@ Add `node` next to `appserver`, point `lando npm` at the theme with tooling
     <Hidden reason="A secret-store password with shell characters reaches wp-config.php and never the terminal">
       <Step name="wp-config-secret-password">
         <Run command="lando app:config:set services.database.creds.password '${secret:WP_DEMO_DB}'" />
+        <Run command="lando app:trust" />
         <Verify command="lando wp-config --force --skip-check" env={{ LANDO_SECRET_WP_DEMO_DB: "s3cret $HOME & 100%" }} expect={{ stdout: { regex: "Success: Generated", not: { regex: "s3cret" } }, stderr: { not: { regex: "s3cret" } } }} />
         <Verify command={`lando exec appserver -- sh -c 'test "$(grep -cF "s3cret \\$HOME & 100%" wp-config.php)" = 1'`} env={{ LANDO_SECRET_WP_DEMO_DB: "s3cret $HOME & 100%" }} />
         <Run command="lando app:config:unset services.database.creds.password" />

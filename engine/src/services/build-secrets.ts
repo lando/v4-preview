@@ -44,7 +44,7 @@ export const openBuildSecrets = Effect.fnUntraced(function* (
           remediation: "Supply the environment value resolver in the runtime bootstrap.",
         });
       const sources = Object.values(plan.services).flatMap((service) => service.buildSecrets ?? []);
-      if (sources.some(({ source }) => source.kind === "file")) yield* recheckProjectExposure(plan);
+      if (sources.length > 0) yield* recheckProjectExposure(plan);
       return yield* Effect.provideService(resolver.value.openSession(), Scope.Scope, scope);
     }),
   );

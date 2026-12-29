@@ -255,7 +255,7 @@ Policy and service configuration are independent: `meta:global:config` view, get
 
 #### 20.7.1 Top-level alias reservation
 
-The `global:` prefix is reserved under §8.1.2. Plugin aliases using it fail with `CommandAliasConflictError`. User `commandAliases.custom:` MAY remap a plugin alias claim; canonical `meta:global:*` ids remain callable.
+Every `global:*` name is reserved for `meta:global:*` under §8.1.2. Plugin aliases using it fail with `CommandAliasConflictError`. User `commandAliases.custom:` MAY remap a plugin alias claim; canonical `meta:global:*` ids remain callable.
 
 ### 20.8 Networking and discovery
 

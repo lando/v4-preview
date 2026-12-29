@@ -38,7 +38,7 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
 
 const longHarness = { timeout: 180_000 };
 
-describe("release acceptance criteria 1-9 on linux-x64", () => {
+describe.skipIf(!isLinuxX64)("release acceptance criteria 1-9 on linux-x64", () => {
   test(
     "criterion 1: release rehearsal writes checksum manifests and compiled binary reports version on linux-x64",
     async () => {
@@ -51,12 +51,10 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
       expect(nightly).toContain("bun run scripts/dist-bundle.ts dist/bundle");
       expect(nightly).toContain("bun run scripts/dist-bundle.ts --verify dist/bundle");
       expect(nightly).toContain("./dist/bundle/lando-linux-x64 --version");
-      if (isLinuxX64) {
-        await expectPassingSpotCheck(
-          "core/test/build/compile.test.ts",
-          "compiles through the packaged wrapper without a post-processing step",
-        );
-      }
+      await expectPassingSpotCheck(
+        "core/test/build/compile.test.ts",
+        "compiles through the packaged wrapper without a post-processing step",
+      );
     },
     longHarness,
   );

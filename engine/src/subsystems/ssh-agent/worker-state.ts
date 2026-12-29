@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { RootOverrides } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
-import { SshAgentTransportError, errnoCode } from "@lando/sdk/errors";
+import { SshAgentTransportError, UninstallProtectedPathError, errnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import type { AgentSocketKind, AppRef } from "@lando/sdk/schema";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
@@ -231,14 +231,7 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
           : (options.removeDir?.(dir) ?? rm(dir, { recursive: true, force: true })),
       catch: (cause) => {
         // A purge refusal must not become a best-effort cleanup failure.
-        if (
-          typeof cause === "object" &&
-          cause !== null &&
-          "_tag" in cause &&
-          cause._tag === "UninstallProtectedPathError"
-        ) {
-          throw cause;
-        }
+        if (cause instanceof UninstallProtectedPathError) throw cause;
         return stateError(cause);
       },
     }),

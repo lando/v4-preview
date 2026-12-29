@@ -366,6 +366,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_ENV_FILE_WAITING: {
+    summary: "An env file is a named pipe, and the program that writes it has not written it yet.",
+    remediation: "Unlock the password manager that writes the file, or start the program that does.",
+    context: { file: "Path of the env file." },
+    owner: "@lando/engine",
+  },
   LANDO_EVENTS_SKIPPED: {
     summary: "Lando could not load the app's Landofile events during teardown.",
     remediation: "Check the reported reason and the Landofile at the recorded app root.",

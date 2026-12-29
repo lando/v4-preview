@@ -227,6 +227,8 @@ From the app directory, run `lando app:config:lint --format=json` to check the c
 
 `tls.ca.inherit` decides whether this service also trusts the CAs in your global config, and
 `outboundProxy.inherit` decides whether it gets the global proxy.
+If the proxy comes from a host variable and its URL contains credentials, a project that opts in needs
+[approval to read that variable](./project-approval.mdx#approve-environment-access).
 
 To decide for the whole app, set the same keys once under `serviceDefaults`:
 

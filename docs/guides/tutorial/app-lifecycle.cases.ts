@@ -133,6 +133,7 @@ export const cases: readonly GuideCase[] = [
           ),
         );
 
+        expect((yield* context.runCli("lando app:trust")).exitCode).toBe(0);
         const report = Effect.fnUntraced(function* (command: string, exitCode: number) {
           const before = yield* reports(cache);
           const run = yield* context.runCli(command, { env });
@@ -483,6 +484,7 @@ services:
 `,
           ),
         );
+        expect((yield* context.runCli("lando app:trust")).exitCode).toBe(0);
         const text = yield* context.runCli("lando start --dry-run");
         expect(text.exitCode, text.stderr).toBe(0);
         expect(text.stdout).toContain(
