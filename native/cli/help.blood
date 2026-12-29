@@ -68,9 +68,13 @@ priv fn help_rows(rows: Vec<sdk.HelpTerm>) -> Vec<ui.HelpRow> {
     result
 }
 
+fn compiled_snapshot() -> sdk.Metadata fails { sdk.DiscoveryError } {
+    sdk.register_metadata(1, .CompiledOnly, occupied_commands().split(" "))?
+}
+
 // Only exact metadata requests reach this adapter. No plugin is activated.
 fn compiled_metadata(id: str, help: bool, inv: Invocation) -> support.Response {
-    let .Ok(snapshot) = try sdk.register_metadata(1, .CompiledOnly, occupied_commands().split(" ")) else {
+    let .Ok(snapshot) = try compiled_snapshot() else {
         return unsupported(inv)
     }
     if help && (inv.format == "json" || inv.format == "yaml") {
@@ -94,6 +98,42 @@ fn compiled_metadata(id: str, help: bool, inv: Invocation) -> support.Response {
     let request: Vec<str> = [id.clone(), "--json"]
     let .Ok(text) = try sdk.command_metadata(snapshot, request) else { return unsupported(inv) }
     support.line(text)
+}
+
+test "compiled help uses the same declarations as the bundled inventory" {
+    let snapshot = compiled_snapshot()?
+    let .Ok(page) = try std.json.decode<Page>(page_data("--all")) else { assert false; return }
+    assert page.sections.len() == 1 && page.sections[0].title == "ALL"
+    let declared: Vec<str> = []
+    let providers: Vec<str> = []
+    for plugin in sdk.list_bundled(snapshot) {
+        for group in plugin.groups {
+            if group.kind != "providers" { continue }
+            for id in group.ids { providers.push(id.clone()) }
+        }
+        for command in plugin.commands {
+            declared.push(command.id.clone())
+            let bundled = sdk.bundled_page(snapshot, command.id.clone())?
+            assert bundled.summary == command.summary
+            let matches = 0u64
+            for row in page.sections[0].rows {
+                if row.term == command.id {
+                    assert row.summary == command.summary
+                    matches += 1
+                }
+            }
+            assert matches == 1
+        }
+    }
+    let routed = compiled_commands().split(" ")
+    declared.sort()
+    routed.sort()
+    assert declared == routed
+    providers.sort()
+    assert providers == ["docker", "lando", "podman"]
+    assert sdk.contribution_owner(snapshot, "providers", "docker")? == "@lando/provider-docker"
+    assert sdk.contribution_owner(snapshot, "providers", "podman")? == "@lando/provider-podman"
+    assert sdk.contribution_owner(snapshot, "providers", "lando")? == "@lando/provider-lando"
 }
 
 // Both fields have passed the SDK's independent public-text approval.
