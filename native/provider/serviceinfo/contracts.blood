@@ -1,0 +1,43 @@
+namespace serviceinfo
+
+fn defaults() -> Policy {
+    Policy { scheduler: .Native, healthcheck: .Configured, readiness: .Unset, source: .Unrecorded, target: .Service }
+}
+
+test "native verdict does not imply startup readiness" {
+    let run = Run { binding: .Matched, status: .Running, completionIntent: false, health: .Some(.Healthy) }
+    let summary = project(defaults(), run)?
+    assert summary.status == "running" && summary.health == "healthy"
+    assert summary.readiness == "not-observed" && summary.source == "healthcheck"
+}
+
+test "unverified identity suppresses runtime evidence while retaining policy" {
+    let run = Run {
+        binding: .Unverified, status: .Running, completionIntent: false,
+        health: .Some(.Healthy), restartCount: .Some(7),
+    }
+    let summary = project(defaults(), run)?
+    assert summary.status == "unknown" && summary.health == "unknown"
+    assert summary.fields.len() == 2 && summary.source == "healthcheck"
+}
+
+test "identity conflict refuses even a reported absence" {
+    let run = Run { binding: .Conflict, status: .Absent, completionIntent: false }
+    assert (try project(defaults(), run)).is_err()
+}
+
+test "only intentional successful exit means completed" {
+    let run = Run { binding: .Matched, status: .Exited, completionIntent: true, exitCode: .Some(0) }
+    assert project(defaults(), run)?.status == "completed"
+    run.exitCode = .None
+    assert project(defaults(), run)?.status == "stopped"
+}
+
+test "refuse contradictory runtime details and invalid policy" {
+    let run = Run { binding: .Matched, status: .Exited, completionIntent: false, health: .Some(.Starting) }
+    assert (try project(defaults(), run)).is_err()
+    run.health = .None
+    let policy = defaults()
+    policy.target = .Host
+    assert (try project(policy, run)).is_err()
+}

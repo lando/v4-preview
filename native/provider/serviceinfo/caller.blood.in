@@ -1,0 +1,14 @@
+namespace infooracle
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Input { policy: serviceinfo.Policy, run: serviceinfo.Run }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(8192) ?? return 2
+    let document = bytes.to_str() ?? return 2
+    let input = std.json.decode<Input>(document) ?? return 2
+    let result = serviceinfo.project(input.policy, input.run) ?? return 3
+    std.sys.Stdio.write_out_no_sigpipe(std.json.encode(result)) ?? return 1
+    0
+}

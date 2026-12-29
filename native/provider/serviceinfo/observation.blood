@@ -1,0 +1,154 @@
+namespace serviceinfo
+
+// Caller resolves the service and any readiness execution user before projection.
+// No command text, endpoint, label or host configuration is needed here.
+@derive(Copy, Eq, std.Json)
+pub enum Binding { Matched, Unverified, Conflict }
+@derive(Copy, Eq, std.Json)
+pub enum Status { Absent, Created, Running, Paused, Restarting, Exited, Dead, Removing, Unknown }
+@derive(Copy, Eq, std.Json)
+pub enum Health { Starting, Healthy, Unhealthy }
+@derive(Copy, Eq, std.Json)
+pub enum Scheduler { Native, Lando, None }
+@derive(Copy, Eq, std.Json)
+pub enum Check { Unset, Disabled, Configured }
+@derive(Copy, Eq, std.Json)
+pub enum Source { Authored, Contributed, Unrecorded }
+@derive(Copy, Eq, std.Json)
+pub enum Target { Service, Host }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Policy {
+    pub scheduler: Scheduler
+    pub healthcheck: Check
+    pub readiness: Check
+    pub source: Source
+    pub target: Target
+    pub serviceUser: Option<str> = .None
+    pub readinessUser: Option<str> = .None
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Run {
+    pub binding: Binding
+    pub status: Status
+    pub completionIntent: bool
+    pub health: Option<Health> = .None
+    pub exitCode: Option<i64> = .None
+    pub restartCount: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Refusal { Identity, InconsistentRun, InvalidPolicy, InvalidUser }
+
+@derive(std.Json)
+pub struct Field { pub label: str, pub value: str }
+
+@derive(std.Json)
+pub struct Summary {
+    pub status: str
+    pub health: str
+    pub readiness: str
+    pub source: str
+    pub fields: Vec<Field>
+}
+
+// SDK ContainerUser grammar, including numeric uid:gid.
+fn validUser(value: str) -> bool {
+    let start = true
+    let group = false
+    for c in value.chars() {
+        if c == 58 {
+            if start || group { return false }
+            group = true
+            start = true
+            continue
+        }
+        let word = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95
+        if !word && (start || c != 45 && c != 46) { return false }
+        start = false
+    }
+    !start
+}
+
+fn validate(policy: Policy, run: Run) fails { Refusal } {
+    if run.binding == .Conflict { fail .Identity }
+    if run.health != .None && run.status != .Running ||
+        run.exitCode != .None && run.status != .Exited ||
+        run.restartCount != .None && run.status == .Absent { fail .InconsistentRun }
+    if run.restartCount is .Some(n) && n > 9007199254740991 { fail .InconsistentRun }
+    if run.exitCode is .Some(code) && (code < -9007199254740991 || code > 9007199254740991) { fail .InconsistentRun }
+    if policy.readiness == .Unset && (policy.source != .Unrecorded || policy.target != .Service) ||
+        policy.readinessUser != .None && (policy.readiness != .Configured || policy.target == .Host) {
+        fail .InvalidPolicy
+    }
+    if policy.serviceUser is .Some(user) && !validUser(user) { fail .InvalidUser }
+    if policy.readinessUser is .Some(user) && !validUser(user) { fail .InvalidUser }
+}
+
+fn status(run: Run) -> str {
+    if run.binding != .Matched { return "unknown" }
+    match run.status {
+        .Running => "running",
+        .Paused => "paused",
+        .Restarting => "restarting",
+        .Exited => if run.completionIntent && run.exitCode == .Some(0) { "completed" } else { "stopped" },
+        .Absent | .Created | .Dead | .Removing => "stopped",
+        .Unknown => "unknown",
+    }
+}
+
+fn health(policy: Policy, run: Run) -> str {
+    if policy.healthcheck == .Disabled { return "not-monitored" }
+    if run.binding != .Matched || policy.scheduler == .None { return "unknown" }
+    let .Some(verdict) = run.health else { return "unknown" }
+    match verdict { .Starting => "starting", .Healthy => "healthy", .Unhealthy => "unhealthy" }
+}
+
+fn origin(policy: Policy) -> str {
+    if policy.readiness == .Unset {
+        return if policy.healthcheck == .Unset { "none" } else { "healthcheck" }
+    }
+    match policy.source { .Authored => "authored", .Contributed => "contributed", .Unrecorded => "unknown" }
+}
+
+fn execution(policy: Policy) -> str {
+    if policy.target == .Host { return "host, current CLI user" }
+    if policy.readinessUser is .Some(user) { return "service, user $user" }
+    if policy.serviceUser is .Some(user) { return "service, user $user" }
+    "service, image user"
+}
+
+pub fn project(policy: Policy, run: Run) -> Summary fails { Refusal } {
+    validate(policy, run)?
+    let verdict = health(policy, run)
+    let label = match verdict {
+        "not-monitored" => "not monitored", "unknown" => "not observed", _ => verdict.clone(),
+    }
+    let check = if policy.readiness == .Unset { policy.healthcheck } else { policy.readiness }
+    let source = origin(policy)
+    let readiness = match check {
+        .Unset => "not-configured", .Disabled => "disabled", .Configured => "not-observed",
+    }
+    let description = match check {
+        .Unset => "not configured",
+        .Disabled => "disabled",
+        .Configured => {
+            let suffix = match source {
+                "healthcheck" => "; from healthcheck", "contributed" => "; service default",
+                "unknown" => "; source not recorded", _ => "",
+            }
+            "configured, not observed (${execution(policy)}$suffix)"
+        },
+    }
+    let fields: Vec<Field> = [
+        Field { label: "health", value: label },
+        Field { label: "readiness", value: description },
+    ]
+    if run.binding == .Matched && run.restartCount is .Some(count) && count > 0 {
+        fields.push(Field { label: "restarts", value: "$count" })
+    }
+    Summary { status: status(run), health: verdict, readiness, source, fields }
+}
