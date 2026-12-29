@@ -1,10 +1,10 @@
 namespace sdk
 
 test "ownership, admission and terminal transitions are scoped to a session" {
-    assert (try register_commands(1, ["greeting", "external"], [])).is_err()
-    assert (try register_commands(1, ["greeting", "greeting"], [])).is_err()
-    assert (try register_commands(1, ["greeting"], ["demo:about"])).is_err()
-    assert (try register_commands(1, ["collision"], [])).is_err()
+    assert registration_refused(1, ["greeting", "external"], [])
+    assert registration_refused(1, ["greeting", "greeting"], [])
+    assert registration_refused(1, ["greeting"], ["demo:about"])
+    assert registration_refused(1, ["collision"], [])
     let session = register_commands(1, ["greeting"], [])?
     let call = CommandCall { invocation: 1, owner: "other", command: "demo:greet", argument: .Name("Ada") }
     assert (try begin_command(mut session, call, [])).is_err()
@@ -18,33 +18,50 @@ test "ownership, admission and terminal transitions are scoped to a session" {
     let many: Vec<Notice> = []
     for _ in 0..9 { many.push(.DefaultApplied) }
     assert (try begin_command(mut session, call, many)).is_err()
-    let init = begin_command(mut session, call, [])?
+    let .Ok(init) = try begin_command(mut session, call, []) else {
+        let _ = cancel_and_close(move session)
+        assert false
+        return
+    }
     assert init._tag == "cli-demo:greet-init"
     call.invocation = 2
     call.argument = .Name("Other")
     assert (try begin_command(mut session, call, [])).is_err()
     assert (try finish_command(mut session, 2, .Cancel(.Sigint))).is_err()
-    assert (try close_commands(mut session)).is_err()
-    let done = finish_command(mut session, 1, .Run)?
+    let .Some(active) = close_commands(move session) else {
+        assert false
+        return
+    }
+    let .Ok(done) = try finish_command(mut active, 1, .Run) else {
+        let _ = cancel_and_close(move active)
+        assert false
+        return
+    }
     match command_verdict(done) {
         .Message(message) => assert message == "Hello, Ada!",
         _ => assert false,
     }
     assert command_envelope(done).contains("Hello, Ada!")
-    assert (try finish_command(mut session, 1, .Run)).is_err()
+    assert (try finish_command(mut active, 1, .Run)).is_err()
     call.invocation = 1
-    assert (try begin_command(mut session, call, [])).is_err()
+    assert (try begin_command(mut active, call, [])).is_err()
     call.invocation = 2
     call.argument = .Name("never-echo-this")
-    let next = begin_command(mut session, call, [])?
+    let .Ok(next) = try begin_command(mut active, call, []) else {
+        let _ = cancel_and_close(move active)
+        assert false
+        return
+    }
     assert next.invocationId == "2"
-    let stopped = finish_command(mut session, 2, .Cancel(.Sigint))?
+    let .Ok(stopped) = try finish_command(mut active, 2, .Cancel(.Sigint)) else {
+        let _ = cancel_and_close(move active)
+        assert false
+        return
+    }
     assert command_exit(stopped) == 130
     assert !command_envelope(stopped).contains("never-echo-this")
-    assert (try finish_command(mut session, 2, .Run)).is_err()
-    close_commands(mut session)?
-    call.invocation = 3
-    assert (try begin_command(mut session, call, [])).is_err()
+    assert (try finish_command(mut active, 2, .Run)).is_err()
+    assert closed(move active)
 }
 
 test "bounded name validation and notice capacity have distinct admission limits" {
@@ -57,13 +74,21 @@ test "bounded name validation and notice capacity have distinct admission limits
     call.invocation = 1
     call.argument = .Name("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef")
     assert (try begin_command(mut session, call, notices)).is_ok()
-    let valid = finish_command(mut session, 1, .Run)?
+    let .Ok(valid) = try finish_command(mut session, 1, .Run) else {
+        let _ = cancel_and_close(move session)
+        assert false
+        return
+    }
     assert command_exit(valid) == 0
     call.invocation = 2
     call.argument = .Name("")
     assert (try begin_command(mut session, call, [])).is_ok()
-    let invalid = finish_command(mut session, 2, .Run)?
+    let .Ok(invalid) = try finish_command(mut session, 2, .Run) else {
+        let _ = cancel_and_close(move session)
+        assert false
+        return
+    }
     assert command_exit(invalid) == 2
     assert terminal_event(invalid).failureTag == "CommandInputValidationError"
-    close_commands(mut session)?
+    assert closed(move session)
 }

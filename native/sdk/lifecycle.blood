@@ -19,9 +19,9 @@ pub enum Verdict { Message(str), InvalidName, Interrupted(Interruption) }
 
 priv struct Pending { command: Command, name: str, notices: Vec<Notice> }
 
-pub struct CommandSession {
+pub linear struct CommandSession {
     priv registry: Registry, priv last: u64 = 0
-    priv pending: Option<Pending> = .None, priv closed: bool = false
+    priv pending: Option<Pending> = .None
 }
 
 // Compact event projection. Deliberately excludes argv, cwd and user data.
@@ -44,7 +44,7 @@ pub fn register_commands(api: u64, enabled: Vec<str>, occupied: Vec<str>) -> Com
 // Only a bound owner can initialize. Admission failures publish no events.
 pub fn begin_command(mut session: CommandSession, call: CommandCall, notices: Vec<Notice>)
     -> CommandEvent fails { Refusal } {
-    if session.closed || session.pending.is_some() || call.invocation <= session.last ||
+    if session.pending.is_some() || call.invocation <= session.last ||
         call.owner.len() > 64 || call.command.len() > 96 || notices.len() > 8 { fail .CommandRefused }
     for binding in session.registry.commands {
         if binding.owner != call.owner || binding.command.id != call.command { continue }
@@ -72,6 +72,12 @@ pub fn finish_command(mut session: CommandSession, invocation: u64, decision: De
     -> Completion fails { Refusal } {
     let .Some(pending) = session.pending else { fail .CommandRefused }
     if session.last != invocation { fail .CommandRefused }
+    let done = complete(pending, invocation, decision)
+    session.pending = .None
+    done
+}
+
+priv fn complete(pending: Pending, invocation: u64, decision: Decision) -> Completion {
     let command = pending.command.id.clone()
     let verdict: Verdict = match decision {
         .Cancel(reason) => .Interrupted(reason),
@@ -80,15 +86,23 @@ pub fn finish_command(mut session: CommandSession, invocation: u64, decision: De
             .None => .InvalidName,
         },
     }
-    let notices = pending.notices.clone()
-    session.pending = .None
-    Completion { command, invocation, verdict, notices }
+    Completion { command, invocation, verdict, notices: pending.notices.clone() }
 }
 
-pub fn close_commands(mut session: CommandSession) fails { Refusal } {
-    if session.pending.is_some() || session.closed { fail .CommandRefused }
-    session.registry.commands = []
-    session.closed = true
+// A busy close returns the sole owner. The caller must finish or cancel it.
+pub fn close_commands(move session: CommandSession) -> Option<CommandSession> {
+    if session.pending.is_some() { return .Some(move session) }
+    let CommandSession { registry, last, pending } = session
+    .None
+}
+
+// For host failure paths, including failed delivery of an init event.
+pub fn cancel_and_close(move session: CommandSession) -> Option<Completion> {
+    let CommandSession { registry, last, pending } = session
+    match pending {
+        .None => .None,
+        .Some(call) => .Some(complete(call, last, .Cancel(.Cancelled))),
+    }
 }
 
 pub fn command_verdict(done: Completion) -> Verdict { done.verdict.clone() }

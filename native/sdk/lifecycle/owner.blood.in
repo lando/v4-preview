@@ -1,0 +1,26 @@
+namespace owner
+
+// A failed exclusive borrow leaves ownership with this caller.
+priv fn wrong_id(mut session: sdk.CommandSession) -> sdk.Completion fails { sdk.Refusal } {
+    sdk.finish_command(mut session, 2, .Run)?
+}
+
+pub fn main() -> u8 {
+    let .Ok(session) = try sdk.register_commands(1, ["greeting"], []) else { return 10 }
+    let call = sdk.CommandCall { invocation: 1, owner: "greeting", command: "demo:greet", argument: .Name("Ada") }
+    let .Ok(init) = try sdk.begin_command(mut session, call, [.DefaultApplied]) else {
+        let _ = sdk.cancel_and_close(move session)
+        return 11
+    }
+    // NEGATIVE
+    if (try wrong_id(mut session)).is_ok() {
+        let _ = sdk.cancel_and_close(move session)
+        return 12
+    }
+    let .Some(recovered) = sdk.close_commands(move session) else { return 13 }
+    let .Some(done) = sdk.cancel_and_close(move recovered) else { return 14 }
+    let event = sdk.terminal_event(done)
+    if event.invocationId != init.invocationId || event.failureTag != "Interrupted" { return 15 }
+    if !sdk.command_envelope(done).contains("default-applied") || sdk.command_exit(done) != 1 { return 16 }
+    0
+}

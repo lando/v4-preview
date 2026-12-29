@@ -1,6 +1,6 @@
 # Command session V1
 
-The host owns one sequential session per policy snapshot. Registration
+The host owns a linear session for each sequential command stream. Registration
 selects only declarations already compiled into the SDK. The shipping
 allowlist is empty. An installed manifest, discovered page, invocation or
 owner string cannot add commands. The two existing declaration shapes
@@ -23,16 +23,33 @@ same pure Blood implementation as `sdk.invoke`.
    Call `finish_command(mut session, invocation, decision)` with `.Run` or
    `.Cancel(reason)`. Only the current invocation can finish. Cancellation
    skips the handler. A bounded but empty or nonalphabetic name fails
-   validation during a run. Closing or changing the active call ID is
-   refused until the current call finishes.
+   validation during a run. Begin and finish borrow the session exclusively.
+   A failed borrow operation leaves the owner and pending call intact.
 4. Read `command_verdict`, `command_exit`, `terminal_event` and
    `command_envelope` from the opaque completion. These projections do
    not rerun the handler. The host publishes events and writes any output.
    The SDK neither receives OS signals nor owns process exit or streams.
-5. Call `close_commands(mut session)` when idle. Repeated finish and close
-   calls fail. These guarantees apply to one session value. A host must
-   serialize access, avoid cloning active sessions and own delivery,
-   idempotency across processes and cancellation before admission.
+5. Call `close_commands(move session)`. This replaces the old mutable
+   close API. Idle close consumes the session and returns `.None`.
+   Busy close returns `.Some(active)` with the same pending call. The
+   caller must handle this linear option and use the returned owner
+   for any subsequent finish or close.
+6. To abandon work on an error path, call `cancel_and_close(move session)`.
+   This always consumes ownership. An idle session yields `.None`. A
+   pending call yields its cancelled completion with the original invocation
+   ID and warnings, without running the handler. The probe deliberately
+   discards this completion if init delivery itself fails.
+
+Blood 0.0.26 enforces consumption of this linear type on checked exits,
+including early returns and failure propagation. A host that handles
+errors outside a helper can lend it `mut session` and recover the owner
+after the helper returns or fails. Calling `?` while owning the session
+requires accounting for that owner on the error path.
+
+The guarantee applies to a single session. Independent registrations
+can use the same invocation number. Completions can be read repeatedly
+or dropped. Event delivery, retries, crash recovery and cross-session
+idempotency remain host responsibilities.
 
 | Decision or outcome | Event suffix | Failure tag | Exit |
 | --- | --- | --- | --- |
@@ -82,3 +99,12 @@ The isolated probe has argv and stdio. Both SDK builds have zero
 capabilities. The first uses the empty shipping allowlist. The second
 uses the hash-checked test declarations and enables only greeting.
 No result counts toward installed-plugin activation or shipping help.
+
+A separate caller with no capabilities compiles and runs
+`owner.blood.in` against the same fixture SDK. It proves recovery after
+a failed borrowed finish, a busy close and consuming cancellation.
+The driver then checks the compiler diagnostic and exact source line
+for each rejected caller. These cover cloning, moving twice, reuse,
+dropping, discarding a busy close result, unhandled failure propagation,
+overlapping mutable borrows, consuming a mutable borrow without replacing
+it and mutating a shared borrow.

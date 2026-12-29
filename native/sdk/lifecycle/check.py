@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from ownership import check_owner
+
 HERE = Path(__file__).resolve().parent
 SDK = HERE.parent
 sys.path.insert(0, str(SDK.parent))
@@ -103,3 +105,4 @@ if __name__ == "__main__":
         expected = reference(root, args.source, args.bun, env)
         build(root)
         check(root, expected, env)
+        check_owner(root, env)

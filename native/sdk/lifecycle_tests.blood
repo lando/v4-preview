@@ -1,12 +1,30 @@
 namespace sdk
 
+priv fn registration_refused(api: u64, enabled: Vec<str>, occupied: Vec<str>) -> bool {
+    let .Ok(session) = try register_commands(api, enabled, occupied) else { return true }
+    let _ = cancel_and_close(move session)
+    false
+}
+
+priv fn closed(move session: CommandSession) -> bool {
+    let .Some(busy) = close_commands(move session) else { return true }
+    let _ = cancel_and_close(move busy)
+    false
+}
+
 test "registration has an explicit protocol and no implicit execution grant" {
-    assert (try register_commands(2, [], [])).is_err()
-    assert (try register_commands(1, ["@example/fx"], [])).is_err()
+    assert registration_refused(2, [], [])
+    assert registration_refused(1, ["@example/fx"], [])
     let session = register_commands(1, [], [])?
     let call = CommandCall { invocation: 1, owner: "greeting", command: "demo:greet", argument: .Name("Ada") }
     assert (try begin_command(mut session, call, [])).is_err()
     assert (try finish_command(mut session, 1, .Run)).is_err()
-    close_commands(mut session)?
-    assert (try close_commands(mut session)).is_err()
+    assert closed(move session)
+}
+
+test "cleanup after a refused begin consumes an idle session without a terminal event" {
+    let session = register_commands(1, [], [])?
+    let call = CommandCall { invocation: 1, owner: "greeting", command: "demo:about", argument: .None }
+    assert (try begin_command(mut session, call, [])).is_err()
+    assert cancel_and_close(move session).is_none()
 }
