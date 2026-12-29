@@ -27,6 +27,7 @@ import {
 } from "../lifecycle/volume-coordination.ts";
 import type { LocatedPlanVolume } from "../lifecycle/volume-location.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
+import { requireOwningEngine } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { readJournal } from "./accelerated-start-journal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
@@ -90,6 +91,7 @@ export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(functi
     });
   const resolved = yield* appliedStateTarget(plan);
   const provider = yield* registry.select(plan);
+  yield* requireOwningEngine(provider, resolved.app.kind, [plan]);
   yield* requireOrdinarySuspensionPlan(plan);
   yield* requireOrdinarySuspensionRuntime({ plan, provider });
   return yield* withResolvedCwd(
