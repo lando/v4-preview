@@ -2,13 +2,13 @@ namespace lando
 
 // Lint includes effective planning. Only accept a closed set of static inputs
 // for which local references, service choices and command ownership are known.
-priv fn lint_field(doc: config.Document, id: u64, key: str) -> str {
+fn lint_field(doc: config.Document, id: u64, key: str) -> str {
     let .Some(value) = doc.get(id, key) else { return "" }
     if doc.nodes[value].kind != .String { return "" }
     doc.nodes[value].text.clone()
 }
 
-priv fn lint_command(node: config.Node) -> bool {
+fn lint_command(node: config.Node) -> bool {
     if node.kind != .String || node.text.len() > 128 { return false }
     for part in node.text.split(" ") { if !view_atom(part) { return false } }
     true
@@ -65,7 +65,7 @@ priv fn lint_service(doc: config.Document, service: u64, app: str) -> bool {
 
 // A final standalone "key" can be part of a public project identifier.
 // Reject qualified key names and apply the stricter atom check to its stem.
-priv fn lint_app_name(app: str) -> bool {
+fn lint_app_name(app: str) -> bool {
     if !static_slug(app) || !std.text.is_ascii_alpha(app.byte(0)) || app.starts_with("global") ||
         app.starts_with("scratch") || app.starts_with("lando") || ui.secret_field(app) { return false }
     if !app.ends_with("-key") { return view_atom(app) }
@@ -110,15 +110,17 @@ priv fn lint_static(doc: config.Document, root: u64, app: str) -> bool {
     true
 }
 
-priv fn lint_result(inv: Invocation, app: str, path: str, issue: Option<config.Diagnostic>) -> support.Response {
+enum LintOutcome { Clean, Load(config.Diagnostic), Image(ImageFinding) }
+
+fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> support.Response {
     let output = std.json.Writer.new()
     output.begin_object()
     output.field_str("app", app)
     output.field_str("file", path)
     output.field_str("landofile", path)
-    output.field("valid", issue.is_none())
+    output.field("valid", issue is .Clean)
     let status = 0u8
-    if issue is .Some(problem) {
+    if issue is .Load(problem) {
         if problem.tag != "LandofileParseError" || problem.message != "YAML reads this unquoted value as a boolean." ||
             problem.line == 0 || problem.column == 0 { return unsupported(inv) }
         let source = "{\"file\":${std.json.encode(path)},\"layer\":\"canonical\",\"path\":[]}"
@@ -129,6 +131,9 @@ priv fn lint_result(inv: Invocation, app: str, path: str, issue: Option<config.D
         let .Ok(skip) = try std.json.Value.parse("[$skipped]") else { return unsupported(inv) }
         output.field("violations", row)
         output.field("skipped", skip)
+        status = 1
+    } else if issue is .Image(finding) {
+        write_image_finding(mut output, path, finding)
         status = 1
     } else {
         output.field("violations", Vec.new<str>())
@@ -155,18 +160,19 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
     let path = std.path.join(root, ".lando.yml")
     let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, 65536) else { return unsupported(inv) }
     let .Ok(content) = try bytes.to_str() else { return unsupported(inv) }
-    let doc = config.document()
+    let doc = config.marked_document()
     let item = match try config.parse(mut doc, path, "canonical", content) {
         .Ok(node) => node,
         .Err(problem) => {
             let parts = root.split("/")
-            return lint_result(inv, parts[parts.len()-1], path, .Some(problem))
+            return lint_result(inv, parts[parts.len()-1], path, .Load(problem))
         },
     }
     let app = lint_field(doc, item, "name")
-    if doc.nodes.len() > 1024 || !lint_static(doc, item, app) { return unsupported(inv) }
+    if doc.nodes.len() > 1024 { return unsupported(inv) }
+    if !lint_static(doc, item, app) { return lint_image(inv, mut doc, item, app, path) }
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, item, mut report)
     if decoded.is_none() || report.truncated || report.inconclusive || !report.issues.is_empty() { return unsupported(inv) }
-    lint_result(inv, app, path, .None)
+    lint_result(inv, app, path, .Clean)
 }

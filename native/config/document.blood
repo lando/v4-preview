@@ -100,3 +100,13 @@ priv fn atom(mut doc: Document, origin: u64, kind: Kind, text: str) -> u64 {
     child.text = text.clone()
     doc.add(move child)
 }
+
+// Opt in before parsing when a diagnostic needs the key rather than the value.
+pub fn marked_document() -> Document { Document { capture_keys: true } }
+
+// Merges, aliases and tagged input can change which key owns a finding.
+pub fn Document.direct_key(doc: Document, child: u64) -> Option<Mark> {
+    if doc.indirect { return .None }
+    let .Ok(mark) = try doc.key_marks.get(child) else { return .None }
+    .Some(mark)
+}
