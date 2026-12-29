@@ -73,6 +73,7 @@ import {
 } from "../commands/bun";
 import { presentConfigResult } from "../commands/config";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import { normalizeShellenvShell, renderShellenv, shellenvDataRoot } from "../commands/shellenv";
 import { renderSnapshotGcReport, snapshotPruneQuestion } from "../commands/snapshots-gc";
 import { renderSourceGcReport } from "../commands/sources-gc";
@@ -130,7 +131,15 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = withMaskedSelectio
   validateInput: (input) => validateConfigInput("meta:config", input),
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
-    return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
+    const options = metaConfigOptionsFromInput(input, yield* CliInvocation);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: "meta:config",
+      label: "config",
+      subcommand: options.subcommand ?? "view",
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runConfig(resolved);
   }),
   render: (result) => presentConfigResult(result),
 });

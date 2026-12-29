@@ -176,6 +176,11 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
 const indexUrlFlag = () =>
   Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
 
+/** The `--value-file` flag shared by every config `set` surface. */
+const VALUE_FILE_FLAG = Flags.string({
+  description:
+    "Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory.",
+});
 const configPath = {
   path: Flags.string({
     description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
@@ -205,12 +210,16 @@ const configSelector = {
 };
 const configVerbs = {
   set: {
-    args: { ...configKey, value: Args.string({ description: "Value to set.", required: true }) },
+    args: {
+      ...configKey,
+      value: Args.string({ description: "Value to set; omit when using --value-file.", required: false }),
+    },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: CONFIG_VALUE_TYPES,
       }),
+      "value-file": VALUE_FILE_FLAG,
       ...configDryRun,
     },
   },
@@ -283,7 +292,7 @@ const configUmbrella = (verbs: ConfigVerbs) => ({
         : "Key selector for get/set/unset/describe.",
       required: false,
     }),
-    value: Args.string({ description: "Value for set.", required: false }),
+    value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
   },
   flags: Object.fromEntries(Object.values(verbs).flatMap((verb) => Object.entries(verb.flags ?? {}))),
 });

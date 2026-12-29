@@ -85,13 +85,17 @@ export const setCandidates = (
     readonly checkedValue?: unknown;
     readonly type?: ValueType | undefined;
     readonly schema?: ConfigSchemaName | undefined;
+    /** The raw text came from a file or stdin; parse failures must not echo it. */
+    readonly redactValue?: boolean | undefined;
   },
   selected: Resolved,
 ): Result.Result<readonly (WriteIntent & { readonly value: unknown })[], LandofileWriteValidationError> => {
   const inferred = input.type === undefined ? recipeOptionKind(input) : undefined;
   const value =
     input.checkedValue === undefined
-      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file)
+      ? parseConfigValue(input.raw, input.type ?? inferred ?? "string", input.file, {
+          redactValue: input.redactValue === true,
+        })
       : Result.succeed(input.checkedValue);
   if (Result.isFailure(value) && inferred !== undefined) {
     const message = `${input.key} is a ${inferred}.`;
