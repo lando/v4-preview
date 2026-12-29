@@ -44,6 +44,7 @@ export const matchesLabels = (filters: readonly string[], labels: Readonly<Recor
 export const route = (input: DataPlaneHttpRequest) => {
   const url = new URL(input.path, "http://fake-engine");
   const parts = url.pathname.split("/").slice(1).map(decodeURIComponent);
+  if (parts[0] === "libpod" && parts[1] === "images" && input.method === "GET") parts.shift();
   const [resource, name = "", action] = parts;
   let operation: Operation | undefined;
   const key = `${input.method} ${resource} ${action ?? name}`;

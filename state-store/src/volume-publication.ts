@@ -1,10 +1,10 @@
-import { AbsolutePath, ProviderId } from "@lando/sdk/schema";
+import { AbsolutePath, EngineIdentity, ProviderId } from "@lando/sdk/schema";
 import { type StateStoreShape, type StateWrite, physicalVolumeLockKey } from "@lando/sdk/services";
 import { type TransitionEdge, defineTransitions, planTransition } from "@lando/sdk/transitions";
 import { type DateTime, Effect, Schema, absurd } from "effect";
 import { type ExclusiveVolumeLockHandle, verifyExclusiveVolumeLock } from "./volume-lock.ts";
 
-export const VOLUME_PUBLICATION_VERSION = 2 as const;
+export const VOLUME_PUBLICATION_VERSION = 3 as const;
 
 const VolumePublicationState = Schema.Literals(["publishing"]);
 type VolumePublicationLifecycleState = typeof VolumePublicationState.Type | "absent";
@@ -23,6 +23,7 @@ export const VolumePublicationRecord = Schema.Struct({
   nativeName: Schema.NonEmptyString,
   generation: Schema.optionalKey(Schema.NonEmptyString),
   ownerRoot: Schema.optionalKey(AbsolutePath),
+  engine: Schema.optionalKey(EngineIdentity),
   providerId: ProviderId,
   transactionId: Schema.NonEmptyString,
   operation: VolumePublicationOperation,
@@ -44,6 +45,7 @@ export interface VolumePublicationBeginInput {
   readonly nativeName: string;
   readonly generation?: string;
   readonly ownerRoot?: AbsolutePath;
+  readonly engine?: EngineIdentity;
   readonly providerId: ProviderId;
   readonly transactionId: string;
   readonly operation: VolumePublicationOperation;
@@ -54,8 +56,8 @@ export interface VolumePublicationBeginInput {
 type VolumePublicationWrite =
   | { readonly operation: "begin"; readonly input: VolumePublicationBeginInput }
   | { readonly operation: "settle"; readonly transactionId: string }
-  | { readonly operation: "reconcile" }
-  | { readonly operation: "retire"; readonly generation?: string };
+  | { readonly operation: "reconcile"; readonly engine?: EngineIdentity }
+  | { readonly operation: "retire"; readonly generation?: string; readonly engine?: EngineIdentity };
 
 type Write = StateWrite<VolumePublicationRecord | null, boolean>;
 const refused: Write = { _tag: "Keep", result: false };
@@ -65,6 +67,12 @@ const meetsPreconditions = (
   coordinationKey: string,
   write: VolumePublicationWrite,
 ): boolean => {
+  // A later extractor can supersede a reconciled transaction, but the socket alone
+  // proves neither that it reconciled this engine's data nor that this volume is gone.
+  if (current?.engine && write.operation !== "settle") {
+    const engine = write.operation === "begin" ? write.input.engine : write.engine;
+    if (engine?.fingerprint !== current.engine.fingerprint) return false;
+  }
   switch (write.operation) {
     case "begin":
       return true;
@@ -115,6 +123,7 @@ export const planVolumePublicationWrite = (
           nativeName: write.input.nativeName,
           ...(write.input.generation === undefined ? {} : { generation: write.input.generation }),
           ...(write.input.ownerRoot === undefined ? {} : { ownerRoot: write.input.ownerRoot }),
+          ...(write.input.engine === undefined ? {} : { engine: write.input.engine }),
           providerId: write.input.providerId,
           transactionId: write.input.transactionId,
           operation: write.input.operation,
@@ -138,8 +147,9 @@ export const planVolumePublicationWrite = (
 };
 
 const migrateVolumePublication = (raw: unknown, fromVersion: number): VolumePublicationRecord | null => {
-  if (fromVersion !== 1) throw new Error(`Unsupported volume-publication envelope version ${fromVersion}.`);
-  // v2 only adds the `upgrade` operation, which a v1 reader could not decode.
+  if (fromVersion !== 1 && fromVersion !== 2)
+    throw new Error(`Unsupported volume-publication envelope version ${fromVersion}.`);
+  // v2 added upgrades; v3 adds an optional engine binding. Never infer it from the current socket.
   return Schema.decodeUnknownSync(Schema.NullOr(VolumePublicationRecord))(raw);
 };
 
@@ -184,11 +194,11 @@ export const volumePublication = Effect.fn("StateStore.volumePublication")(funct
       writeWithHold(hold, { operation: "begin", input }),
     settle: (hold: ExclusiveVolumeLockHandle, transactionId: string) =>
       writeWithHold(hold, { operation: "settle", transactionId }),
-    reconcile: (hold: ExclusiveVolumeLockHandle) => writeWithHold(hold, { operation: "reconcile" }),
-    retire: (hold: ExclusiveVolumeLockHandle, options?: { readonly generation?: string }) =>
-      writeWithHold(hold, {
-        operation: "retire",
-        ...(options?.generation === undefined ? {} : { generation: options.generation }),
-      }),
+    reconcile: (hold: ExclusiveVolumeLockHandle, options?: { readonly engine?: EngineIdentity }) =>
+      writeWithHold(hold, { ...options, operation: "reconcile" }),
+    retire: (
+      hold: ExclusiveVolumeLockHandle,
+      options?: { readonly generation?: string; readonly engine?: EngineIdentity },
+    ) => writeWithHold(hold, { ...options, operation: "retire" }),
   };
 });

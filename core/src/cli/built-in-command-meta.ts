@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { APP_RECOVERY_COMMAND_META } from "./app-recovery-command-meta";
 import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
 import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
@@ -333,6 +334,7 @@ const RESTORE_POINT_FLAG = Flags.string({
 });
 
 const RAW_BUILT_IN_COMMAND_META = [
+  ...APP_RECOVERY_COMMAND_META,
   {
     id: "app:agent:skills:install",
     namespace: "app",
@@ -522,6 +524,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     helpGroup: "common",
     flags: {
+      "dry-run": Flags.boolean({
+        description: "Show what would be deleted and kept without tearing down the app.",
+      }),
       provider: Flags.string({
         description: "Destroy only this provider's applied app and owned resources.",
       }),
@@ -537,11 +542,11 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       purge: Flags.boolean({
-        description: "Also delete this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots and checkpoints across providers.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
-        description: "Remove cache storage volumes and built images.",
+        description: "Remove unused shared cache volumes and this app's unused built images.",
         default: false,
       }),
       yes: yesFlag("Skip the confirmation prompt."),
@@ -1072,7 +1077,8 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       purge: Flags.boolean({
         default: false,
-        description: "Delete data volumes, file-sync copies of app files, and snapshots.",
+        description:
+          "Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set.",
       }),
       "purge-caches": Flags.boolean({
         default: false,
@@ -1082,7 +1088,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing.",
       }),
       yes: yesFlag(
         "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",

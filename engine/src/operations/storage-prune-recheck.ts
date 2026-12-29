@@ -1,4 +1,5 @@
 import { AGENT_SESSION_LABEL } from "@lando/container-runtime/labels";
+import { volumeRemovalEngine } from "@lando/container-runtime/volume-removal-engine";
 import type { StoragePruneResult } from "@lando/sdk/app";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { planDataId } from "@lando/sdk/schema";
@@ -32,16 +33,20 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const reported = { store: candidate.store.name, scope: candidate.store.scope };
   const keep = (skip: PendingSkip) => ({ kind: "skipped", skip }) as const;
   const changed = keep({ ...reported, reason: "not-approved" });
-  const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider });
+  const engine = yield* volumeRemovalEngine(provider.id, candidate.identity);
+  const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider }).pipe(engine.observe);
   switch (proof.kind) {
     case "absent":
-      yield* settleGoneVolume({
-        coordinationKey: candidate.identity.coordinationKey,
-        nativeName: candidate.identity.nativeName,
-        generation: candidate.identity.generation,
-        ownerRoot: candidate.identity.ownerRoot,
-        origin: "created",
-      });
+      yield* engine.settle(
+        "absent",
+        settleGoneVolume({
+          coordinationKey: candidate.identity.coordinationKey,
+          nativeName: candidate.identity.nativeName,
+          generation: candidate.identity.generation,
+          ownerRoot: candidate.identity.ownerRoot,
+          origin: "created",
+        }),
+      );
       return keep({ ...reported, reason: "gone" });
     case "unproven":
       return keep({ ...reported, reason: "unproven", detail: proof.detail });
@@ -56,10 +61,9 @@ export const releaseCandidate = Effect.fnUntraced(function* (
     Object.hasOwn(proof.labels, AGENT_SESSION_LABEL)
   )
     return changed;
-  const holders = yield* provider.volumeHolders(
-    { app: planDataId(plan), ...reported },
-    { reclaimStaleHelpers: true },
-  );
+  const holders = yield* provider
+    .volumeHolders({ app: planDataId(plan), ...reported }, { reclaimStaleHelpers: true })
+    .pipe(engine.observe);
   const { usage, leftovers } = yield* classifyStorageHolders(owner, holders);
   switch (usage.kind) {
     case "held":

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, type VolumeIdentity, appIdentityKey } from "@lando/sdk/schema";
-import { VolumeReceipts } from "@lando/sdk/services";
+import { StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Exit } from "effect";
 import { VOLUME_INSTANCE_LABEL } from "../src/labels.ts";
@@ -21,6 +21,7 @@ const labels = {
 const key = JSON.stringify(["endpoint:test-daemon", data.name]);
 
 const recordingReceipts = () => {
+  const retired: string[] = [];
   const settledGone: VolumeIdentity[] = [];
   const settledAbsent: Array<{
     readonly coordinationKey: string;
@@ -37,7 +38,7 @@ const recordingReceipts = () => {
         settledAbsent.push(volume);
       }),
   });
-  return { service, settledGone, settledAbsent };
+  return { service, settledGone, settledAbsent, retired };
 };
 
 const destroyVolumes = (input: {
@@ -49,7 +50,7 @@ const destroyVolumes = (input: {
     readonly scope: "app" | "global";
   };
   readonly receipts?: ReturnType<typeof recordingReceipts>;
-  readonly failSettle?: "info" | "get";
+  readonly failSettle?: "info" | "get" | "http" | "lock" | "no-state";
 }) =>
   Effect.gen(function* () {
     const store = input.store ?? data;
@@ -75,7 +76,10 @@ const destroyVolumes = (input: {
               },
             ],
           }),
-        retire: () => Effect.void,
+        retire: (_root, resource) =>
+          Effect.sync(() => {
+            input.receipts?.retired.push(resource.nativeName);
+          }),
       },
       api: {
         request: ({ method, path }) =>
@@ -94,6 +98,8 @@ const destroyVolumes = (input: {
             if (path.startsWith("/volumes/")) {
               if (method === "GET") {
                 inspections += 1;
+                if (input.failSettle === "http" && inspections === 2)
+                  return Effect.succeed({ status: 503, body: "" });
                 if (input.failSettle === "get" && inspections === 2)
                   return Effect.fail(
                     new ProviderUnavailableError({
@@ -116,7 +122,19 @@ const destroyVolumes = (input: {
           }),
       },
     });
-    const effect = cleanup(root, { volumes: true, purgeCaches: shared }).pipe(Effect.provide(state.layer));
+    const clean = cleanup(root, { volumes: true, purgeCaches: shared });
+    const busy = new StateStoreError({ reason: "lock", operation: "withLock", remediation: "Retry." });
+    const effect =
+      input.failSettle === "no-state"
+        ? clean
+        : clean.pipe(
+            Effect.provideService(
+              StateStore,
+              input.failSettle === "lock"
+                ? { ...state.service, withLock: () => Effect.fail(busy) }
+                : state.service,
+            ),
+          );
     const result = yield* input.receipts === undefined
       ? effect
       : effect.pipe(Effect.provideService(VolumeReceipts, input.receipts.service));
@@ -167,19 +185,24 @@ test("an absent volume retires through settleAbsent with its key, name, and owne
   const { result } = await Effect.runPromise(destroyVolumes({ inspect: () => undefined, receipts }));
 
   expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
+  expect(result.skipped ?? []).toEqual([]);
+  expect(receipts.retired).toEqual([data.name]);
   expect(receipts.settledGone).toEqual([]);
   expect(receipts.settledAbsent).toEqual([{ coordinationKey: key, nativeName: data.name, ownerRoot: root }]);
 });
 
-test.each(["info", "get"] as const)(
-  "a failed absent-volume receipt settlement (%s) does not fail cleanup",
+test.each(["info", "get", "http", "lock", "no-state"] as const)(
+  "cleanup refuses an unverified inventory absence (%s) without settling receipts",
   async (failSettle) => {
     const receipts = recordingReceipts();
-    const { result } = await Effect.runPromise(
-      destroyVolumes({ inspect: () => undefined, receipts, failSettle }),
+    const result = await Effect.runPromise(
+      Effect.result(destroyVolumes({ inspect: () => undefined, receipts, failSettle })),
     );
-    expect(result.volumesRemoved).toEqual({ data: 0, cache: 0 });
-    expect(result.skipped ?? []).toEqual([]);
+    expect(receipts.retired).toEqual([]);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ProviderUnavailableError", operation: "bringDown.volume" },
+    });
     expect(receipts.settledGone).toEqual([]);
     expect(receipts.settledAbsent).toEqual([]);
   },

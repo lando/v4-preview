@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
+import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import {
   makeOwnedResourcesCleanup,
   makeResourceOwnershipStore,
 } from "@lando/container-runtime/provider-assembly";
+import { nativeEngineProvider, switchableEngine } from "@lando/container-runtime/testing/seeded-engine";
+import { GLOBAL_CACHE_OWNER } from "@lando/container-runtime/volume-ownership";
 import {
   AbsolutePath,
   AppId,
   type AppPlan,
+  type DataStorePlan,
   ProviderId,
   ServiceName,
   appIdentityKey,
@@ -26,8 +30,12 @@ import {
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
-import { makeTestStateStore } from "@lando/state-store/testing";
-import { volumeInitialization } from "@lando/state-store/volume-initialization";
+import { makeTestStateStore, recordInterruptedPublication } from "@lando/state-store/testing";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
+import {
+  type VolumePublicationBeginInput,
+  readVolumePublication,
+} from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
 import { SCRATCH_EXTENSION_KEY } from "../../src/scratch-app/identity.ts";
 import { cleanupScratchOwnedState } from "../../src/scratch-app/owned-cleanup.ts";
@@ -111,6 +119,66 @@ test("cleanupScratchOwnedState retires only a proven-absent volume generation an
   );
   expect(await Effect.runPromise(initialization.read)).toBeNull();
   expect(locks).toContain(physicalVolumeLockKey(identity.coordinationKey));
+});
+
+test.each([
+  ["generation only", { generation: "one" }],
+  ["owner only", { ownerRoot: GLOBAL_CACHE_OWNER }],
+  ["owner and generation", { ownerRoot: GLOBAL_CACHE_OWNER, generation: "one" }],
+] as const)("scratch cleanup keeps shared cache records (%s) but retires its own", async (_, proof) => {
+  const { service: state } = makeTestStateStore();
+  const daemon = switchableEngine();
+  const endpoint = "/test.sock";
+  const provider = nativeEngineProvider(() => daemon.engine, daemon.info, endpoint);
+  const engine = podmanEngineIdentity(await Effect.runPromise(daemon.info), endpoint);
+  if (!engine) throw new TypeError("Expected a Podman identity.");
+  const shared = { name: "lando-cache-composer", kind: "cache", scope: "global" } as const;
+  const local = { name: "scratch-cache", kind: "cache", scope: "app" } as const;
+  const plan = makeAppPlanFixture({
+    id: AppId.make("scratch-cwd-111111"),
+    root,
+    identity: planAppIdentity({ root }),
+    provider: provider.id,
+    services: {},
+    stores: [shared, local],
+  });
+  const interrupt = async (
+    { name, scope }: DataStorePlan,
+    evidence: Pick<VolumePublicationBeginInput, "ownerRoot" | "generation">,
+  ) => {
+    const { coordinationKey, nativeName } = await Effect.runPromise(
+      provider.locateVolume({ app: plan.id, store: name, scope }),
+    );
+    const { ownerRoot, generation } = evidence;
+    if (ownerRoot && generation) {
+      const identity = { coordinationKey, nativeName, ownerRoot, generation, origin: "created" as const };
+      const receipt = await Effect.runPromise(volumeInitialization(state, identity));
+      await Effect.runPromise(receipt.recordCreation);
+    }
+    const restore = { key: coordinationKey, nativeName, engine, operation: "restore-native" as const };
+    await Effect.runPromise(recordInterruptedPublication(state, { ...restore, ...evidence }));
+    return Effect.all([
+      readVolumePublication(state, coordinationKey),
+      readVolumeInitialization(state, coordinationKey),
+    ]);
+  };
+  const sharedRecords = await interrupt(shared, proof);
+  const localRecords = await interrupt(local, { ownerRoot: root, generation: "two" });
+  const before = await Effect.runPromise(sharedRecords);
+
+  const skipped = await Effect.runPromise(
+    cleanupScratchOwnedState({ plan, provider, keepVolumes: false, explicit: true }).pipe(
+      Effect.provideService(StateStore, state),
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) }),
+      ),
+    ),
+  );
+
+  expect(skipped).toEqual([]);
+  expect(await Effect.runPromise(sharedRecords)).toEqual(before);
+  expect(await Effect.runPromise(localRecords)).toEqual([null, null]);
 });
 
 test("cleanupScratchOwnedState releases a pre-#2731 cwd scratch's shared cache member from its source app's inventory (#2743)", async () => {

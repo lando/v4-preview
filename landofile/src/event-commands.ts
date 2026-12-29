@@ -27,6 +27,11 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:agent:skills:update": "never",
   "app:cache:refresh": "never",
   "app:check": "never",
+  "app:checkpoint:create": "never",
+  "app:checkpoint:list": "never",
+  "app:checkpoint:prune": "never",
+  "app:checkpoint:remove": "never",
+  "app:checkpoint:restore": "never",
   // Writes only this Landofile, whose host code has its own approval. `edit` runs the editor it is given.
   "app:config": { except: ["view", "get", "set", "unset", "validate", "describe"] },
   "app:config:describe": "never",
@@ -69,6 +74,10 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:storage:prune": "never",
   "app:storage:reset": "never",
   "app:trust": "always",
+  // Event steps can list worktrees, but Lando refuses both mutations before dispatch.
+  "app:worktree:create": "never",
+  "app:worktree:destroy": "never",
+  "app:worktree:list": "never",
   "apps:gc": { flags: ["prune"] },
   "apps:list": "never",
   "apps:poweroff": "never",

@@ -34,6 +34,7 @@ export type {
 } from "../schema/subscriber.ts";
 export type * from "./command.ts";
 export * from "./module.ts";
+export type * from "./snapshot-participant.ts";
 
 /**
  * Constrained publish-only seam onto the closed `RenderEvent` vocabulary.

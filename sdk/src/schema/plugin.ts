@@ -15,6 +15,7 @@ import { PromptType } from "./prompt.ts";
 import { ProxyCapabilities } from "./proxy.ts";
 import { DatasetContribution, RemoteSourceContribution } from "./remote-sync.ts";
 import { RendererPanelManifestEntry } from "./renderer-panel.ts";
+import { SnapshotParticipantContribution } from "./snapshot-participant-contribution.ts";
 import { SubscriberManifestEntry } from "./subscriber.ts";
 import { TunnelServiceContribution } from "./tunnel.ts";
 
@@ -320,6 +321,14 @@ export const PluginContribution = Schema.Struct({
     description:
       "ConfigTranslator implementations registered by this plugin; loaded only on explicit conversion.",
   }),
+  snapshotParticipants: Schema.optionalKey(
+    Schema.Array(SnapshotParticipantContribution).check(
+      Schema.makeFilter(
+        (participants) => new Set(participants.map(({ id }) => id)).size === participants.length,
+        { message: "Snapshot participant ids must be unique within a plugin manifest." },
+      ),
+    ),
+  ).annotate({ description: "Lazy SQL server and SQLite participants for app checkpoints." }),
   globalServices: Schema.optionalKey(Schema.Array(GlobalServiceContribution)),
   downloaders: Schema.optionalKey(Schema.Array(DownloaderContribution)),
   httpClients: Schema.optionalKey(Schema.Array(HttpClientContribution)),

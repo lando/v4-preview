@@ -208,6 +208,12 @@ test.each([
   [2, "sqlite"],
   [3, "mariadb"],
   [3, "sqlite"],
+  [4, "mariadb"],
+  [4, "sqlite"],
+  [5, "mariadb"],
+  [5, "sqlite"],
+  [6, "mariadb"],
+  [6, "sqlite"],
 ] as const)("reads version %d %s sidecar metadata unchanged", (version, family) =>
   withCatalog(async (f) => {
     const info = f.info();
@@ -262,15 +268,20 @@ test("round-trips offline-volume snapshot metadata at the current sidecar versio
 test("a sidecar that vanishes after enumeration is absent", () =>
   withCatalog(async (f) => {
     // Given a real bucket removed just before its read.
-    await f.put(f.info());
+    const info = f.info();
+    await f.put(info);
     const storage = StateStore.of({
       ...f.stateStore,
       open: (spec) =>
         f.stateStore.open(spec).pipe(
-          Effect.map((bucket) => ({
-            ...bucket,
-            get: Effect.promise(() => unlink(bucket.path)).pipe(Effect.andThen(bucket.get)),
-          })),
+          Effect.map((bucket) =>
+            spec.key === `${info.id}.json`
+              ? {
+                  ...bucket,
+                  get: Effect.promise(() => unlink(bucket.path)).pipe(Effect.andThen(bucket.get)),
+                }
+              : bucket,
+          ),
         ),
     });
     // When listing from disk.

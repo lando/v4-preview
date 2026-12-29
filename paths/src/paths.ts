@@ -273,6 +273,7 @@ export const makeLandoPathsFromRoots = (roots: LandoRoots, platform: HostPlatfor
       j(userDataRoot, "run", `${sanitizeAppName(appId)}-${appRootFingerprint(appRoot)}-${kind}-agent`),
     globalAppRoot: globalAppRootPath(userDataRoot, platform),
     snapshotsDir: j(userDataRoot, "snapshots"),
+    checkpointsDir: j(userDataRoot, "checkpoints"),
     ownerSnapshotsDir: (ownerKey: string) => j(userDataRoot, "snapshots", ownerKey),
     managedFileLedger: (appId: string) => managedFileLedgerPath(userDataRoot, appId, platform),
     scratchDir: j(userDataRoot, "scratch"),

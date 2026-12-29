@@ -1,0 +1,46 @@
+import { type SnapshotInfo, VolumeSnapshotInspection, type VolumeSnapshotRef } from "@lando/sdk/schema";
+import type { ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
+
+type NativeProvider = {
+  readonly provider: RuntimeProviderShape;
+  readonly prepare: Effect.Effect<void, ProviderError>;
+};
+
+export type SelectNative<E, R> = (native: VolumeSnapshotRef) => Effect.Effect<NativeProvider, E, R>;
+
+/** Choose an admissible probe without starting the engine or calling the provider. */
+export const planNativeProbe = Effect.fnUntraced(function* <E, R>(
+  info: SnapshotInfo,
+  native: VolumeSnapshotRef,
+  select: SelectNative<E, R>,
+) {
+  if (native.digest !== info.digest || native.sizeBytes !== info.sizeBytes) return;
+  const { provider, prepare } = yield* select(native);
+  if (provider.id !== native.provider) return;
+  const { inspectVolumeSnapshot, listVolumeSnapshots } = provider;
+  if (inspectVolumeSnapshot)
+    return Effect.gen(function* () {
+      yield* prepare;
+      const observed = yield* inspectVolumeSnapshot.call(provider, native);
+      if (!Schema.is(VolumeSnapshotInspection)(observed)) return;
+      if (native.engine && observed.engine.fingerprint !== native.engine.fingerprint) return;
+      return observed;
+    });
+  // A listing can prove presence for an unbound third-party artifact, never engine identity or absence.
+  if (native.engine || native.provider === "lando" || !listVolumeSnapshots) return;
+  return Effect.gen(function* () {
+    yield* prepare;
+    const artifacts = yield* listVolumeSnapshots.call(provider);
+    const listed = artifacts.some(
+      ({ ref }) =>
+        ref.provider === native.provider &&
+        ref.engine === undefined &&
+        ref.id === native.id &&
+        ref.format === native.format &&
+        ref.digest === native.digest &&
+        ref.sizeBytes === native.sizeBytes,
+    );
+    if (listed) return { status: "present", engine: undefined } as const;
+  });
+});

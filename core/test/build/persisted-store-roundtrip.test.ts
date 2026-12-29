@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
+import { appIdentityKey, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { INTERNAL_PERSISTED_STORES } from "../../../scripts/persisted-stores/internal-stores.ts";
 
@@ -50,6 +50,15 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "app-data-identity": {
     name: "demo",
     appRoot: "/tmp/app",
+  },
+  "worktree-provision": {
+    name: "demo-feature",
+    appRoot: "/tmp/demo-feature",
+    request: SHA256_HEX,
+    source: SHA256_HEX,
+    target: SHA256_HEX,
+    phase: "seeded",
+    proof: { stores: ["database", "files"], digest: SHA256_HEX },
   },
   "credential-convergence-failures": {
     services: ["database"],
@@ -125,6 +134,35 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     providerId: "lando",
     appIds: ["demo"],
     groups: [],
+  },
+  "app-checkpoint": (() => {
+    const ownerKey = appIdentityKey("owner", "/tmp/app");
+    return {
+      id: "00000000-0000-4000-8000-000000000000",
+      owner: { appRoot: "/tmp/app", ownerKey },
+      dataName: "demo",
+      createdAt: ISO_TIMESTAMP,
+      recoveryReason: "manual",
+      members: [
+        {
+          service: "database",
+          store: "database",
+          handle: { id: "snap-1", ownerKey, store: { app: "demo", store: "database" } },
+        },
+      ],
+    };
+  })(),
+  "apps-gc-recovery": {
+    root: "/tmp/app",
+    dataRoot: "/tmp/data",
+    checkpoints: [],
+    snapshots: [
+      {
+        ownerKey: appIdentityKey("owner", "/tmp/app"),
+        id: "snap-1",
+        store: { app: "demo", store: "database" },
+      },
+    ],
   },
   "snapshot-sidecar": {
     owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },

@@ -68,6 +68,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           workerState: group.workerState,
           appCaches: group.appCaches,
           dataIdentity: group.dataIdentity,
+          ...(group.recovery === undefined ? {} : { recovery: group.recovery }),
           ...(evidence === undefined || evidence.foreignEngines.length === 0
             ? {}
             : { foreignEngines: evidence.foreignEngines }),
@@ -82,7 +83,7 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
   return {
     candidates: results.flat(),
     unreadableJournals: journals.unreadable,
-    unreadableRecords: rootRecords.unreadable,
+    unreadableRecords: [...rootRecords.unreadable, ...(inventories.recovery?.unreadable ?? [])],
     unattributableRecords: rootRecords.unattributable,
     dataIdentityRoots: new Set(rootRecords.dataIdentities.map((record) => record.root)),
     journalProviders: new Set(journals.records.map((journal) => journal.providerId)),

@@ -23,18 +23,25 @@ const destinations = {
   mssql: "/var/opt/mssql",
 } as const satisfies Readonly<Record<SqlFamily, string>>;
 
-export const requireDatabaseMount = (
-  service: SqlPlanService,
-  app: string,
-): Effect.Effect<{ readonly store: string; readonly target: string }, VolumeNotFoundError> => {
-  const family = familyFromServiceType(service.type) ?? service.family;
+export const databaseMount = (service: SqlPlanService) => {
+  const family = service.family ?? service.connection?.family ?? familyFromServiceType(service.type);
   const destination = family === undefined ? undefined : destinations[family];
   const matches = service.storage.filter(
     (mount) => destination !== undefined && mount.target === destination,
   );
   const mount = matches[0];
   return matches.length === 1 && mount?.target !== undefined
-    ? Effect.succeed({ store: mount.store, target: mount.target })
+    ? { store: mount.store, target: mount.target }
+    : undefined;
+};
+
+export const requireDatabaseMount = (
+  service: SqlPlanService,
+  app: string,
+): Effect.Effect<{ readonly store: string; readonly target: string }, VolumeNotFoundError> => {
+  const mount = databaseMount(service);
+  return mount !== undefined
+    ? Effect.succeed(mount)
     : Effect.fail(
         new VolumeNotFoundError({
           message: `Service ${service.name} has no unambiguous database volume.`,

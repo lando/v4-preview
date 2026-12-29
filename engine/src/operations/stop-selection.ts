@@ -25,7 +25,7 @@ import { republishRetainedRoutes } from "../lifecycle/route-withdrawal.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { type PendingStart, recordedStartCommand } from "./accelerated-start-record.ts";
 import { preflightSelectedStopFileSync, quiesceSelectedStopFileSync } from "./file-sync.ts";
-import { actionableContainers, ownedContainers } from "./owned-containers.ts";
+import { type OwnedContainer, actionableContainers, ownedContainers } from "./owned-containers.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { retireUnusedGpgAgentWorker } from "./start-gpg-agent.ts";
 import { retireUnusedHostProxyWorker } from "./start-host-proxy.ts";
@@ -124,19 +124,40 @@ const warnRunningDependents = Effect.fnUntraced(function* (
   }
 });
 
-const retireWorkersForRemaining = Effect.fnUntraced(function* (
-  plan: AppPlanBase,
-  app: AppRef,
-  remaining: ReadonlySet<string>,
-  provider: RuntimeProviderShape,
+/** A checkpoint can reconcile already-stopped services without authority to stop another container. */
+export const prepareSelectedStopReconciliation = Effect.fnUntraced(function* (
+  target: { readonly plan: AppPlanBase; readonly app: AppRef; readonly provider: RuntimeProviderShape },
+  selected: ReadonlySet<string>,
+  owned: readonly OwnedContainer[],
 ) {
-  const remainingPlan: AppPlanBase = {
-    ...plan,
-    services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => remaining.has(name))),
-  };
-  yield* retireUnusedSshAgentWorker(remainingPlan, app, "stop");
-  yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true }, "stop");
-  yield* retireUnusedHostProxyWorker(remainingPlan, app, provider.capabilities, "stop");
+  const { plan, app, provider } = target;
+  const absentServices = absentPlannedServices(plan, owned);
+  const up = new Set(
+    owned.filter((service) => !isDownRunStatus(service.status)).map((service) => String(service.service)),
+  );
+  const remaining = new Set(
+    Object.keys(plan.services).filter((name) => !absentServices.has(name) && !selected.has(name)),
+  );
+  const fileSync = yield* preflightSelectedStopFileSync(plan, app, selected, absentServices, provider);
+  const keptRunning = new Set([...remaining].filter((name) => up.has(name)));
+  const reconcile = Effect.gen(function* () {
+    if (routerEnabled(plan) && plan.routes.some((route) => selected.has(String(route.service)))) {
+      yield* republishRetainedRoutes(
+        plan.routes.filter((route) => keptRunning.has(String(route.service))),
+        routeOwnerFromPlan(plan),
+        [...selected],
+      );
+    }
+    yield* quiesceSelectedStopFileSync(fileSync, provider, plan);
+    const remainingPlan: AppPlanBase = {
+      ...plan,
+      services: Object.fromEntries(Object.entries(plan.services).filter(([name]) => remaining.has(name))),
+    };
+    yield* retireUnusedSshAgentWorker(remainingPlan, app, "stop");
+    yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true }, "stop");
+    yield* retireUnusedHostProxyWorker(remainingPlan, app, provider.capabilities, "stop");
+  });
+  return { up, keptRunning, reconcile };
 });
 
 /**
@@ -150,8 +171,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
   applied: boolean,
 ) {
   const events = yield* EventService;
-  const plan = target.plan;
-  const ref = target.app;
+  const { plan, app: ref } = target;
   const selected = new Set(services.map(String));
   const registry = yield* RuntimeProviderRegistry;
   const provider = yield* registry.select(plan);
@@ -176,14 +196,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
     return refusal === undefined ? unchanged : yield* Effect.fail(refusal);
   }
 
-  const absentServices = absentPlannedServices(plan, observed);
-  const up = new Set(
-    owned.filter((service) => !isDownRunStatus(service.status)).map((service) => String(service.service)),
-  );
-  const remaining = new Set(
-    Object.keys(plan.services).filter((name) => !absentServices.has(name) && !selected.has(name)),
-  );
-  const fileSync = yield* preflightSelectedStopFileSync(plan, ref, selected, absentServices, provider);
+  const stop = yield* prepareSelectedStopReconciliation({ plan, app: ref, provider }, selected, owned);
 
   const receipts: ContainerBringDownReceipt[] = [];
   const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
@@ -229,18 +242,8 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
   }
 
   const servicesStopped = servicesTakenDown(receipts);
-  const keptRunning = new Set([...remaining].filter((name) => up.has(name)));
-  yield* warnRunningDependents(plan, new Set(servicesStopped), keptRunning);
-
-  if (routerEnabled(plan) && plan.routes.some((route) => selected.has(String(route.service)))) {
-    yield* republishRetainedRoutes(
-      plan.routes.filter((route) => keptRunning.has(String(route.service))),
-      routeOwnerFromPlan(plan),
-      [...selected],
-    );
-  }
-  yield* quiesceSelectedStopFileSync(fileSync, provider, plan);
-  yield* retireWorkersForRemaining(plan, ref, remaining, provider);
+  yield* warnRunningDependents(plan, new Set(servicesStopped), stop.keptRunning);
+  yield* stop.reconcile;
 
   return withShutdownObservations(
     withContainerReceipts(
@@ -249,7 +252,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
         outcome: servicesStopped.length > 0 ? ("stopped" as const) : ("unchanged" as const),
         runtimeState,
         servicesStopped,
-        servicesKeptRunning: [...up].filter((name) => !selected.has(name)).sort(),
+        servicesKeptRunning: [...stop.up].filter((name) => !selected.has(name)).sort(),
       },
       receipts,
     ),

@@ -1,14 +1,11 @@
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
-import { sitesUnder } from "@lando/landofile/compiled-sites";
 import {
   type EventHostSite,
   type ResolvedEventStep,
   eventStepHostSites,
   isInactiveEventStep,
-  isTemplated,
   projectScriptId,
   stepNamesHost,
-  valuesOfItems,
 } from "@lando/landofile/host-code";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -30,7 +27,6 @@ import type { ReadEnvFile } from "../planner/env-files.ts";
 import { eventHasData } from "../planner/event-names.ts";
 import type { KnownEventSetResolution } from "../planner/event-set.ts";
 import { invocationAuthorityForPlan, shownSitesForPlan } from "../planner/invocation-authority.ts";
-import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import { installedPluginCommands } from "../plugins/contribution-graph.ts";
 import type { ResolvedToolingStepLeaf } from "../tooling/step-runner-types.ts";
 import {
@@ -41,6 +37,7 @@ import {
 } from "./authorize.ts";
 import { holdsUserValues } from "./container-use.ts";
 import { collectEnvironmentExposures, isHostOnlyTask } from "./environment-exposure.ts";
+import { eventReach, stepFieldValues } from "./event-reach.ts";
 import {
   planEnvironmentGrants,
   recheckProjectExposure,
@@ -54,6 +51,8 @@ import { type HostCode, eventGrant, projectRequest, taskGrant } from "./host-cod
 import { findOutsideFiles } from "./outside-files.ts";
 import { CurrentScratchApproval } from "./scratch-approval.ts";
 import { reviewProjectScript } from "./scripts.ts";
+
+export { STOP_EVENTS } from "./event-reach.ts";
 
 /**
  * The host code of a plan. `step` is one that is about to run, with its templates filled in, so that the
@@ -196,35 +195,6 @@ export const eventStepGrants = Effect.fnUntraced(function* (
   return grants.flat();
 });
 
-/** Lando's own commands that plan the app to create it. */
-const CREATE_COMMANDS: ReadonlySet<string> = new Set([
-  "app:cache:refresh",
-  "app:rebuild",
-  "app:restart",
-  "app:start",
-  "app:storage:reset",
-]);
-
-/** The events that a stop runs. */
-export const STOP_EVENTS = ["pre-init", "post-init", "pre-stop", "post-stop"] as const;
-const DESTROY_EVENTS = [...STOP_EVENTS, "pre-destroy", "post-destroy"] as const;
-
-/** The names that `field` of a step may have when it runs, or nothing when only the run knows them. */
-const namesOf = (
-  plan: AppPlan,
-  event: string,
-  { source, sourceIndex, step }: EventStepPlan,
-  field: "lando" | "task",
-): readonly string[] | undefined => {
-  if (typeof step === "string") return [];
-  const name = field in step ? Reflect.get(step, field) : undefined;
-  if (typeof name !== "string") return [];
-  if (!isTemplated(name)) return [name];
-  const sites = invocationAuthorityForPlan(plan)?.sites ?? [];
-  const own = sitesUnder(sites, [source === "host" ? "hostEvents" : "events", event, sourceIndex]);
-  return valuesOfItems(step, field, own, eventHasData(event));
-};
-
 /**
  * Whether a step passes on a value of the user's, itself or through the task it runs in a container. The
  * hooks of that task are steps too, so they are looked at on their own.
@@ -236,7 +206,7 @@ const stepHoldsUserValues = (plan: AppPlan, event: string, entry: EventStepPlan)
   if (typeof step === "string" || !("task" in step || "lando" in step)) return own && !stepNamesHost(step);
   if (own) return true;
   const tasks = effectiveToolingForPlan(plan) ?? {};
-  const names = [namesOf(plan, event, entry, "task"), namesOf(plan, event, entry, "lando")];
+  const names = [stepFieldValues(plan, event, entry, "task"), stepFieldValues(plan, event, entry, "lando")];
   const reached = names.some((known) => known === undefined)
     ? Object.keys(tasks)
     : names.flatMap((known) => (known ?? []).map((name) => name.replace(/^app:/u, "")));
@@ -245,34 +215,6 @@ const stepHoldsUserValues = (plan: AppPlan, event: string, entry: EventStepPlan)
     return task !== undefined && !isHostOnlyTask(task) && holdsUserValues(plan, ["tooling", name]);
   });
 };
-
-/**
- * Whether a step of `events`, or of the events that it fires, may run one of those commands. When none does,
- * `seen` ends up with every event that the steps reach.
- */
-const mayCreate = (plan: AppPlan, events: readonly LandofileEventName[], seen: Set<string>): boolean =>
-  events.some((event) => {
-    if (seen.has(event)) return false;
-    seen.add(event);
-    return (plan.events?.[event] ?? []).some((entry) => {
-      if (typeof entry.step === "object" && isInactiveEventStep(entry.step)) return false;
-      const commands = namesOf(plan, event, entry, "lando");
-      // A name that only the run knows may be any of them.
-      if (commands === undefined) return true;
-      return commands.some((command) => {
-        if (CREATE_COMMANDS.has(command)) return true;
-        const task = command.replace(/^app:/u, "");
-        const fires =
-          command === "app:stop"
-            ? STOP_EVENTS
-            : command === "app:destroy"
-              ? DESTROY_EVENTS
-              : [`pre-${task}` as const, `post-${task}` as const];
-        return mayCreate(plan, fires, seen);
-      });
-    });
-  });
-
 /**
  * What a command needs before it fires `events`. A step can't ask, so this includes what a stop needs when
  * one stops the app itself, and all that a start needs when one creates it. `exposes` is what the project
@@ -282,23 +224,14 @@ export const firedEventNeeds = Effect.fnUntraced(function* (
   plan: AppPlan,
   events: readonly LandofileEventName[],
 ) {
-  const seen = new Set<string>();
-  const creates = mayCreate(plan, events, seen);
-  const lifecycle = AppLifecycleEventName.literals.filter((event) => creates || seen.has(event));
-  const fired = [...new Set([...events, ...lifecycle])];
-  // A step in a container of its own gives that container all that the service may use.
-  const uses =
-    creates ||
-    planUsesEphemeralSteps(
-      Object.fromEntries(Object.entries(plan.events ?? {}).filter(([event]) => seen.has(event))),
-    );
+  const { fired, seen, usesPlan } = eventReach(plan, events);
   // A command step fires the hooks of its task, so those run too.
   const container = [...new Set([...fired, ...seen])].some((event) =>
     (plan.events?.[event] ?? []).some((entry) => stepHoldsUserValues(plan, event, entry)),
   );
   return {
     steps: yield* eventStepGrants(plan, fired),
-    exposes: uses ? reviewedInput(plan) : undefined,
+    exposes: usesPlan ? reviewedInput(plan) : undefined,
     container,
   };
 });

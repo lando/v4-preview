@@ -1242,7 +1242,7 @@ describe("held volume removal", () => {
             return yield* withHeldVolumesRemoved({
               provider,
               volumes: [],
-              absent: [refFor("alpha")],
+              absent: [{ ref: refFor("alpha"), ownerRoot: tracked.root }],
               beforeRemove: () => Effect.void,
               recordRemoval: () => Effect.void,
               body: verifyActiveVolumeCoordination(provider).pipe(
@@ -1556,13 +1556,20 @@ describe("held volume removal", () => {
 
   test("interrupts a blocked receipt-retirement warning after recording the deletion", async () => {
     const { provider, tracked, generations } = await populated(["alpha"]);
+    const stateStore = await liveStore();
+    const { identity } = await Effect.runPromise(provider.locateVolume(refFor("alpha")));
+    if (!identity) throw new TypeError("Expected a present volume.");
+    const protectedReceipt = await Effect.runPromise(
+      volumeInitialization(stateStore, { ...identity, generation: "protected-generation" }),
+    );
+    expect(await Effect.runPromise(protectedReceipt.recordCreation)).toBe(true);
     const observing = await Effect.runPromise(Deferred.make<void>());
     const recorded: string[] = [];
     const fiber = Effect.runFork(
       withPlanVolumeCoordination({
         plan: tracked,
         provider,
-        stateStore: await liveStore(),
+        stateStore,
         body: () =>
           withHeldVolumesRemoved({
             provider,
@@ -1595,6 +1602,9 @@ describe("held volume removal", () => {
     );
     expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     expect(recorded).toEqual(["alpha"]);
+    expect((await Effect.runPromise(protectedReceipt.read))?.identity.generation).toBe(
+      "protected-generation",
+    );
     expect((await Effect.runPromise(provider.locateVolume(refFor("alpha")))).presence).toBe("absent");
   });
 

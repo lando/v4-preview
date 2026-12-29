@@ -1,6 +1,5 @@
 import { dataRootStateOf } from "@lando/container-runtime/data-root-state";
 import type { DestroyAppOptions } from "@lando/sdk/app";
-import { AppResolveError } from "@lando/sdk/errors";
 import { BuiltImageCleanup, ProviderId } from "@lando/sdk/schema";
 import { FileSystem, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
@@ -8,12 +7,13 @@ import { TeardownProvider } from "../providers/app-placement.ts";
 import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { withBuiltImageCleanupBatch } from "../services/build-image-cleanup.ts";
 import { UnreadableStartJournal, sweepCompletedAcceleratedStarts } from "./accelerated-start-inventory.ts";
-import { digest } from "./accelerated-start-record.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
-import { foreignRootReason } from "./apps-gc-foreign-reason.ts";
-import { destroyAppAtRoot } from "./destroy.ts";
+import { prepareConfirmedTeardown } from "./apps-gc-revalidation.ts";
+import { runMissingTeardown } from "./destroy-execute.ts";
+import { removeRecoveryOnly } from "./destroy-snapshots.ts";
 import { MissingAppRoot, MissingRootScan, UnreadableRootRecord } from "./missing-app-root-schema.ts";
 import { scanMissingAppRoots } from "./missing-app-roots.ts";
+import { prepareRootRecovery } from "./missing-root-recovery.ts";
 import {
   type ObservedProviderScan,
   type OrphanOutcome,
@@ -61,7 +61,7 @@ export const AppsGcReport = Schema.Struct({
   runtimeStorageOutcomes: Schema.Array(RuntimeStorageOutcomeSchema),
   unmatchedApprovals: Schema.Array(Schema.String),
   unreadableRecords: Schema.Array(UnreadableRootRecord).annotate({
-    description: "Worker-state or data-identity records the sweep could not read or attribute.",
+    description: "Worker-state, data-identity or recovery records the sweep could not read or attribute.",
   }),
   unattributableRecords: Schema.Number.annotate({
     description: "Records written before roots were recorded; they name no root and are never pruned.",
@@ -78,7 +78,7 @@ export interface AppsGcIntent {
   readonly orphansConfirmed?: boolean;
 }
 
-/** A root known only from worker, app-cache, or data-identity records, with nothing on an engine. */
+/** A root with no recorded teardown targets on an engine. */
 export const isHostOnlyRoot = (root: AppsGcReport["candidates"][number]): boolean =>
   !root.appliedState &&
   root.services.length === 0 &&
@@ -86,6 +86,13 @@ export const isHostOnlyRoot = (root: AppsGcReport["candidates"][number]): boolea
   root.cacheVolumes.length === 0 &&
   root.journals.length === 0 &&
   root.ownershipMembers.length === 0;
+
+export const isRecoveryOnlyRoot = (root: MissingAppRoot): boolean =>
+  root.recovery !== undefined &&
+  isHostOnlyRoot(root) &&
+  !root.workerState &&
+  !root.appCaches &&
+  !root.dataIdentity;
 
 const prepareOwners = Effect.fnUntraced(function* (providerIds: readonly string[]) {
   const registry = yield* RuntimeProviderRegistry;
@@ -111,7 +118,7 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
   // Each owner launches on its own: a failed launch keeps only that owner's roots unobserved, and
   // pruning those roots then fails with the launch error without blocking the others.
   const launched =
-    intent.prune === true
+    intent.prune === true && (intent.approved === undefined || options.yes === true)
       ? yield* Effect.forEach([...new Set(unobserved)], (id) =>
           prepareOwners([id]).pipe(
             Effect.as(true),
@@ -148,9 +155,6 @@ export const prepareAppsGc = Effect.fn("AppOperation.prepareAppsGc")(function* (
   };
 });
 
-const evidenceDigest = (record: typeof MissingAppRoot.Type) =>
-  digest({ ...record, runtimeObserved: undefined });
-
 const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   confirmation: {
     readonly report: AppsGcReport;
@@ -174,10 +178,17 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
         ]
       : (intent.approved ?? []),
   );
+  // The batch's interactive orphan/storage confirmation never approves backups.
+  const approvedBackups = new Set(
+    confirmed.candidates.flatMap(({ recovery }) =>
+      recovery !== undefined && intent.approved?.includes(recovery.approval) ? [recovery.approval] : [],
+    ),
+  );
   const unmatched = new Set<string>();
   for (const token of intent.approved ?? []) {
     if (
       !confirmed.orphanedDataRoots.some((row) => row.approval === token) &&
+      !approvedBackups.has(token) &&
       !confirmed.runtimeStorage.some((row) => row.approval === token)
     )
       unmatched.add(token);
@@ -193,75 +204,47 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
   const sweep = pruneMissingRoots
     ? yield* sweepCompletedAcceleratedStarts(options.providerId)
     : { removed: 0, unreadable: [] };
-  if (pruneMissingRoots)
+  if (pruneMissingRoots || approvedBackups.size > 0)
     for (const candidate of confirmed.candidates) {
+      const approved = candidate.recovery !== undefined && approvedBackups.has(candidate.recovery.approval);
+      if (!pruneMissingRoots && !approved) continue;
+      const recovery = approved || options.purgeSnapshots === true ? candidate.recovery : undefined;
+      if (candidate.recovery && isRecoveryOnlyRoot(candidate) && recovery === undefined) {
+        roots.push({
+          root: candidate.root,
+          providers: candidate.providers,
+          confirmed: false,
+          outcome: "unchanged",
+          reason: `Kept recovery data. To delete only these backups, run ${candidate.recovery.approveCommand}.`,
+        });
+        continue;
+      }
       const result = yield* withAppMutationLock(
         { id: candidate.apps[0] ?? candidate.root, root: candidate.root, kind: "user" },
         Effect.gen(function* () {
           if (yield* fs.exists(candidate.root))
             return { outcome: "retained" as const, reason: "The app folder exists again." };
-          // Revalidate against live holdings: holdings that appear only now differ from what was confirmed.
+          if (recovery !== undefined && (!pruneMissingRoots || isRecoveryOnlyRoot(candidate)))
+            return yield* removeRecoveryOnly(candidate.root, recovery.approval);
           // A host-only candidate can still retire when its recorded provider is no longer
           // installed; anything engine-held stays blocked on that provider.
           const hostOnly = isHostOnlyRoot(candidate);
           if (!hostOnly) yield* prepareOwners(candidate.providers);
-          const current = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
-          const failedScan = current.scans.find(
-            (scan) => candidate.providers.includes(scan.providerId) && scan.errorTag !== undefined,
+          const blocker = yield* prepareConfirmedTeardown(
+            { candidate, identity: identities.get(candidate.root), hostOnly },
+            recovery,
           );
-          if (failedScan !== undefined)
-            return yield* Effect.fail(
-              new AppResolveError({
-                reason: "mismatch",
-                detail: "provider-scan",
-                message: failedScan.message,
-                remediation:
-                  failedScan.remediation ?? "Repair the provider scan before retrying apps:gc --prune.",
-              }),
-            );
-          const record = current.candidates.find((record) => record.root === candidate.root);
-          if (
-            record === undefined &&
-            !hostOnly &&
-            !candidate.providers.every((id) =>
-              current.scans.some((scan) => scan.providerId === id && scan.complete),
-            )
-          )
-            return {
-              outcome: "retained" as const,
-              reason: "A recorded provider was not observed; absence of its resources cannot be verified.",
-            };
-          if (record === undefined && candidate.journals.length > 0 && current.unreadableJournals.length > 0)
-            return {
-              outcome: "retained" as const,
-              reason:
-                "An accelerated-start journal became unreadable; absence of its file-sync copies cannot be verified.",
-            };
-          if (record === undefined)
-            return { outcome: "unchanged" as const, reason: "The recorded leftovers are already absent." };
-          if (record.foreignEngines !== undefined && record.foreignEngines.length > 0)
-            return {
-              outcome: "retained" as const,
-              reason: foreignRootReason(record, record.foreignEngines),
-            };
-          // A provider that could not be observed or classified cannot prove this root is absent, and
-          // its records cannot be forgotten: forgetting needs an engine that answers.
-          if (!record.runtimeObserved)
-            return {
-              outcome: "retained" as const,
-              reason: `Records for this root on ${record.providers.join(", ")} could not be verified: the engine did not answer or its records could not be classified. Start or reconnect that engine and rerun \`lando apps:gc --prune\`.`,
-            };
-          if (
-            evidenceDigest(candidate) !== evidenceDigest(record) ||
-            identities.get(candidate.root) !== current.identities.get(candidate.root)
-          )
-            return {
-              outcome: "retained" as const,
-              reason: "Evidence changed after confirmation; run apps:gc again.",
-            };
-          // The GC provider filter scopes discovery, not permission to forget a different engine.
-          const { providerId: _filter, ...cleanup } = options;
-          const destroyed = yield* destroyAppAtRoot(candidate.root, { ...cleanup, yes: true });
+          if (blocker) return blocker;
+          // Never let destroy rediscover unconfirmed snapshots or archives, even under --purge.
+          const { providerId: _filter, purgeSnapshots: _purge, ...cleanup } = options;
+          const destroyed = yield* runMissingTeardown(
+            candidate.root,
+            { ...cleanup, yes: true },
+            recovery === undefined
+              ? undefined
+              : yield* prepareRootRecovery(candidate.root, recovery.approval),
+          );
+          const outcome = destroyed.outcome ?? "destroyed";
           const remaining = yield* scanMissingAppRoots({ commandCachesOf: candidate.root });
           if (
             !hostOnly &&
@@ -272,6 +255,11 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               reason: "Cleanup ran, but a recorded provider could not be observed to confirm completion.",
             };
           const leftovers = remaining.candidates.find((record) => record.root === candidate.root);
+          if (recovery !== undefined && leftovers?.recovery !== undefined)
+            return {
+              outcome: "retained" as const,
+              reason: "Additional recovery records were not confirmed. Run apps:gc again.",
+            };
           const keptIdentity = remaining.dataIdentityRoots.has(candidate.root)
             ? options.providerId !== undefined
               ? "the data-identity record because --provider limits cleanup"
@@ -301,6 +289,9 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
               leftovers.dataIdentity && options.volumes === true && options.providerId === undefined;
             if (!blocked && !identityUnproven) {
               const kept = [
+                ...(leftovers.recovery === undefined
+                  ? []
+                  : [`recovery data (remove only these backups with ${leftovers.recovery.approveCommand})`]),
                 ...(leftovers.dataVolumes.length === 0
                   ? []
                   : [`data volumes (${leftovers.dataVolumes.join(", ")}) because --volumes was not set`]),
@@ -325,7 +316,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
                   : []),
               ];
               return {
-                outcome: destroyed.outcome ?? "destroyed",
+                outcome,
                 reason: `Cleanup completed; kept ${kept.join("; ")}.`,
               };
             }
@@ -337,7 +328,7 @@ const pruneAppsGc = Effect.fn("AppOperation.pruneAppsGc")(function* (
             };
           }
           return {
-            outcome: destroyed.outcome ?? "destroyed",
+            outcome,
             reason:
               keptIdentity === undefined ? "Cleanup completed." : `Cleanup completed; kept ${keptIdentity}.`,
           };
