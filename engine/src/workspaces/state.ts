@@ -35,17 +35,15 @@ export type WorkspaceResources = typeof WorkspaceResources.Type;
 export const RepositoryPin = Schema.Struct({
   root: Schema.NonEmptyString,
   directoryIdentity: Schema.NonEmptyString,
-  commonDir: Schema.NonEmptyString,
 });
 export type RepositoryPin = typeof RepositoryPin.Type;
-export const WorktreePin = Schema.Struct({
+/** A workspace's own repository: its folder and the `.git` directory in it. */
+export const CheckoutPin = Schema.Struct({
   root: Schema.NonEmptyString,
   directoryIdentity: Schema.NonEmptyString,
-  gitDir: Schema.NonEmptyString,
-  registrationIdentity: Schema.NonEmptyString,
-  branch: Schema.String.check(Schema.isPattern(/^lando\/workspace\/[a-z0-9][a-z0-9-]+$/u)),
+  gitIdentity: Schema.NonEmptyString,
 });
-export type WorktreePin = typeof WorktreePin.Type;
+export type CheckoutPin = typeof CheckoutPin.Type;
 
 const Access = Schema.Literals(["agent", "preview", "host-session"]);
 const OfferState = Schema.Literals(["active", "revoked"]);
@@ -112,7 +110,7 @@ const TargetWorkspace = Schema.Struct({
   name: WorkspaceIdentifier,
   machine: WorkspaceIdentifier,
   repository: RepositoryPin,
-  worktree: Schema.optionalKey(WorktreePin),
+  checkout: Schema.optionalKey(CheckoutPin),
   commit: WorkspaceCommit,
   sandbox: Schema.optionalKey(HostAliasName),
   claim: WorkspaceClaim,

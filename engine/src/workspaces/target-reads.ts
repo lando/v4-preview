@@ -1,6 +1,5 @@
 import type { WorkspaceInfo, WorkspaceStatus } from "@lando/sdk/schema";
-import { tryWithExistingSharedLock } from "@lando/state-store/lock-probe";
-import { Clock, Effect, Option, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 import { authorize, denied, gone } from "./admission.ts";
 import type { ScopeAccess, WorkspaceSelection, WorkspaceTargetCapabilities } from "./capabilities.ts";
 import {
@@ -61,7 +60,7 @@ const observe = (context: TargetContext, input: ScopeAccess, item: TargetWorkspa
     > {
       const uses = yield* context.locks.transients.counts(item.id);
       const observation =
-        context.capabilities.lifecycle === undefined || item.worktree === undefined
+        context.capabilities.lifecycle === undefined || item.checkout === undefined
           ? undefined
           : yield* Effect.result(context.capabilities.lifecycle.observe(item));
       const runtime = observation?._tag === "Success" ? observation.success.runtime : "unknown";
@@ -73,8 +72,8 @@ const observe = (context: TargetContext, input: ScopeAccess, item: TargetWorkspa
             : item.state;
       return {
         ...info(item, { now, fresh: runtime !== "unknown" }),
-        ...(input.origin.origin === "native" && input.origin.surface === "cli" && item.worktree
-          ? { directory: item.worktree.root }
+        ...(input.origin.origin === "native" && input.origin.surface === "cli" && item.checkout
+          ? { directory: item.checkout.root }
           : {}),
         state,
         uses,
@@ -148,16 +147,8 @@ export const makeTargetReads = (context: TargetContext) => ({
           : undefined;
     const git = context.capabilities.git;
     const head =
-      item && base && !failure && git !== undefined && item.worktree !== undefined
-        ? yield* context.locks.repositorySentinel(item.repository.commonDir).pipe(
-            Effect.flatMap((path) =>
-              path === undefined
-                ? Effect.succeedNone
-                : tryWithExistingSharedLock(path, Effect.scoped(git.head(item)).pipe(guardRemovalAuthority)),
-            ),
-            Effect.map(Option.getOrUndefined),
-            Effect.result,
-          )
+      item && base && !failure && git !== undefined && item.checkout !== undefined
+        ? yield* Effect.result(Effect.scoped(git.head(item)).pipe(guardRemovalAuthority))
         : undefined;
     const unknown =
       !request && input.requestId !== undefined && input.method !== undefined

@@ -51,13 +51,13 @@ test(
         denial: denied.denial,
         receipt: { delivery: denied.context.receipt.delivery, next: denied.context.receipt.next },
         replay: replay._tag === "Failure" ? replay.failure : replay.success,
-        worktreeCreated: peer.worktrees.has(workspaceId),
+        checkoutCreated: peer.checkouts.has(workspaceId),
         recorded: yield* reopened.list,
       }).toMatchObject({
         denial: "unsupported-version",
         receipt: { delivery: "undelivered", next: [] },
         replay: { _tag: "WorkspaceRequestError", reason: "invalid-state" },
-        worktreeCreated: false,
+        checkoutCreated: false,
         recorded: [],
       });
       const created = yield* reopened.mutate(remote, peer.dispatch);
@@ -115,7 +115,7 @@ test.each(["unknown", "unfinished"] as const)(
         }
         expect("context" in prior && prior.context?.receipt).toMatchObject({
           delivery,
-          ...(delivery === "unfinished" && { completed: ["worktree", "clear-staging"] }),
+          ...(delivery === "unfinished" && { completed: ["checkout"] }),
         });
         yield* Deferred.succeed(release, undefined);
         const denied = yield* Fiber.join(first);

@@ -127,7 +127,7 @@ const stopCommand = ({ workspace, purpose }: StopTarget, token: string): StepCom
   };
 };
 
-/** The caller holds the exclusive workspace lock and the appropriate repository lock. */
+/** The caller holds the exclusive workspace lock. */
 export const maintainStop = Effect.fnUntraced(function* (
   { bucket, lifecycle }: { readonly bucket: TargetBucket; readonly lifecycle: WorkspaceLifecycleCapability },
   target: StopTarget,

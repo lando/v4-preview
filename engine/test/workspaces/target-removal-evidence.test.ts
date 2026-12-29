@@ -73,8 +73,6 @@ test.each([
       git: {
         repository: () => Effect.succeed(host.repository),
         head: () => Effect.succeed(commit),
-        perform: unexpected,
-        evidence: unexpected,
         probeSource: unexpected,
         quarantine: unexpected,
       },

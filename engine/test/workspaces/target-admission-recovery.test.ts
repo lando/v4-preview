@@ -11,7 +11,7 @@ test("a stopped pre-checkout workspace refuses a fresh start without holding a c
   check(
     Effect.gen(function* () {
       const h = yield* fixture({
-        before: ({ entry }) => (entry.step === "worktree" ? Effect.fail(crash()) : Effect.void),
+        before: ({ entry }) => (entry.step === "checkout" ? Effect.fail(crash()) : Effect.void),
       });
       const create = h.create("one");
       const { workspaceId, name, scope, machine } = create;

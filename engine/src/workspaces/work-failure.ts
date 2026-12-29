@@ -7,6 +7,7 @@ import {
 import {
   StateStoreError,
   WorkspaceExportError,
+  WorkspaceRemoveRefusedError,
   WorkspaceUncertainError,
   WorkspaceUseEndedError,
 } from "@lando/sdk/errors";
@@ -18,10 +19,10 @@ import type {
   WorkspaceLifecycleCapability,
   WorkspaceObservation,
 } from "./capabilities.ts";
-import { remediationForReceipt, uncertainRemediation } from "./guidance.ts";
+import { guidance, remediationForReceipt, uncertainRemediation } from "./guidance.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import type { TargetBucket } from "./journal.ts";
-import { failWithOwnerReceipt, primaryWorkspaceFailure } from "./owner-failure.ts";
+import { ReplayedOwnerFailure, failWithOwnerReceipt, primaryWorkspaceFailure } from "./owner-failure.ts";
 import { failureError, receipt, recordable, unavailable } from "./receipts.ts";
 import { finish, quiesced } from "./settlement.ts";
 import type { TargetJournal, TargetWorkspace } from "./state.ts";
@@ -120,6 +121,16 @@ export const presentWorkspaceFailure = (
       return error._tag === "WorkspaceExportError"
         ? new WorkspaceExportError({ ...props, remediation, reason: error.reason })
         : new WorkspaceUseEndedError({ ...props, remediation, reason: error.reason });
+    }
+    case "WorkspaceRemoveRefusedError": {
+      const [message, remediation] = guidance({ tag: "remove", reason: error.reason }, value);
+      return new WorkspaceRemoveRefusedError({
+        ...props,
+        ...(value.delivery === "settled" ? { message } : {}),
+        remediation,
+        reason: error.reason,
+        ...(error.items === undefined ? {} : { items: error.items }),
+      });
     }
     default: {
       const failure = recordable(error);
@@ -228,7 +239,9 @@ export const finishFailedStep = Effect.fnUntraced(function* (
   const reported = withObservationFailure(cause, observation.failure);
   if (value.delivery !== "settled" || failure === undefined || failure.tag === "owner")
     return yield* reportWorkCause(reported, value);
-  const controllerError = failureError(failure, value);
+  const diagnostic = primary instanceof ReplayedOwnerFailure ? undefined : workspaceDiagnostic(primary);
+  const controllerError = diagnostic && presentWorkspaceFailure(diagnostic, value);
+  if (controllerError === undefined) return yield* reportWorkCause(reported, value);
   return yield* failWithOwnerReceipt(
     mapFailureCause(reported, (error, role) =>
       error === primary && role === undefined ? controllerError : error,

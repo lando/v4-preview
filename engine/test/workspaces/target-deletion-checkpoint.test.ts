@@ -25,8 +25,7 @@ test.each(["prune refused", "destroy uncertain", "stop in between", "native with
         const releaseGuard = yield* Deferred.make<void>();
         let fail = true;
         let destroys = 0;
-        const inspected = "b".repeat(64);
-        let inspectionDigest = inspected;
+        let inspectionDigest = "b".repeat(64);
         let holdGuard = false;
         let guardRefusal: WorkspaceMachineError | WorkspaceUnavailableError | undefined;
         const unknownDestroy = scenario === "destroy uncertain";
@@ -94,7 +93,7 @@ test.each(["prune refused", "destroy uncertain", "stop in between", "native with
         if (refused._tag === "Failure")
           expect(refused.failure.remediation).toContain("workspace:remove --request");
         expect(destroys).toBe(1);
-        expect(h.worktrees.has(workspaceId)).toBe(true);
+        expect(h.checkouts.has(workspaceId)).toBe(true);
         expect(yield* h.target.status({ ...base, origin, requestId: remove.requestId })).toMatchObject({
           workspace: { state: "partial", generation: 3 },
           pending: { delivery: "unfinished", completed: unknownDestroy ? [] : ["destroy"] },
@@ -142,11 +141,10 @@ test.each(["prune refused", "destroy uncertain", "stop in between", "native with
           holdGuard = false;
           yield* Deferred.succeed(releaseGuard, undefined);
           expect(yield* Fiber.join(rechecking)).toMatchObject({
-            _tag: "Failure",
-            failure: { reason: "outcome-unknown", context: { receipt: { completed: ["destroy"] } } },
+            _tag: "Success",
+            success: { delivery: "settled", completed: ["destroy", "prune"] },
           });
-          expect(h.worktrees.has(workspaceId)).toBe(true);
-          inspectionDigest = inspected;
+          expect(h.checkouts.has(workspaceId)).toBe(false);
         }
         const resumed = yield* Effect.result(h.run(remove, hostTakeover ? h.origin : origin));
         expect(resumed).toMatchObject(
@@ -157,7 +155,7 @@ test.each(["prune refused", "destroy uncertain", "stop in between", "native with
               }
             : {
                 _tag: "Success",
-                success: { delivery: "settled", completed: ["destroy", "prune", "clear-staging"] },
+                success: { delivery: "settled", completed: ["destroy", "prune"] },
               },
         );
         if (hostTakeover) expect(yield* Effect.result(h.run(remove, origin))).toEqual(resumed);
@@ -188,8 +186,8 @@ test("a guarded changed refusal proven not to have deleted anything allows a new
 
       expect(yield* h.run({ ...remove, requestId: "guarded-repair", generation: 3 })).toMatchObject({
         delivery: "settled",
-        completed: ["destroy", "prune", "clear-staging"],
+        completed: ["destroy", "prune"],
       });
-      expect(h.worktrees.has(workspaceId)).toBe(false);
+      expect(h.checkouts.has(workspaceId)).toBe(false);
     }),
   ));

@@ -56,7 +56,7 @@ test("losing a stored dirty refusal cannot replay a successful remove while the 
       });
 
       const replay = yield* Effect.result(h.run(remove));
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
       expect([...h.deleted]).toEqual([]);
       expect(replay).toMatchObject(decodeFailure);
     }),
@@ -67,7 +67,7 @@ test.each([
   "missing completion",
   "completion is a failure",
   "completion is a stop",
-  "completion skipped staging cleanup",
+  "completion skipped a step",
   "wrong request scope",
   "wrong workspace scope",
   "wrong workspace ID",
@@ -157,13 +157,13 @@ test.each([
           tombstones: [{ ...tombstone, completingRequest: stop.requestId, completingScope: owner }],
           requests: history,
         },
-        "completion skipped staging cleanup": {
+        "completion skipped a step": {
           tombstones: [tombstone],
           requests: [
             ...history,
             {
               ...row,
-              result: { ...row.result, receipt: { ...row.result.receipt, completed: ["destroy", "prune"] } },
+              result: { ...row.result, receipt: { ...row.result.receipt, completed: ["destroy"] } },
             },
           ],
         },

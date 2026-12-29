@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { StateStoreError, WorkspaceRemoveRefusedError } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
 import type { WorkspaceOrigin } from "../../src/workspaces/capabilities.ts";
-import type { WorkspaceIntent } from "../../src/workspaces/intent.ts";
+import { type WorkspaceIntent, intentDigest } from "../../src/workspaces/intent.ts";
 import type { WorkspaceStep } from "../../src/workspaces/state.ts";
 import { commit, fixture } from "./target-fixture.ts";
 
@@ -93,7 +93,7 @@ test("reports HEAD after a dirty removal refusal without changing locks or targe
       expect(yield* snapshot).toEqual(before);
       expect(yield* Effect.result(h.run(remove))).toEqual(refusal);
       expect([...h.deleted]).toEqual([]);
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
       expect(yield* Effect.promise(() => readFile(file, "utf8"))).not.toContain("Secret owner diagnostic");
     }),
   ));
@@ -117,7 +117,7 @@ test("retains completing removal after revoked offer retirement and never replay
       expect(
         yield* Effect.result(h.run({ ...remove, preservedCommit: create.commit }, origin)),
       ).toMatchObject({ _tag: "Failure", failure: { reason: "intent-changed" } });
-      expect([...h.worktrees]).toEqual([]);
+      expect([...h.checkouts]).toEqual([]);
     }),
   ));
 
@@ -146,7 +146,7 @@ test("resuming the same SSH remove after destroy loses its acknowledgment prunes
         failure: { _tag: "StateStoreError", reason: "io" },
       });
       expect([...h.deleted]).toEqual(["one"]);
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
       const interrupted = yield* h.target.status({
         origin,
         scope: remove.scope,
@@ -161,10 +161,10 @@ test("resuming the same SSH remove after destroy loses its acknowledgment prunes
       const finished = yield* h.run(remove, origin);
       expect(finished).toMatchObject({
         delivery: "settled",
-        completed: ["destroy", "prune", "clear-staging"],
+        completed: ["destroy", "prune"],
       });
       expect(deletion).toEqual(["destroy", "prune"]);
-      expect([...h.worktrees]).toEqual([]);
+      expect([...h.checkouts]).toEqual([]);
       expect(yield* h.run(remove, origin)).toEqual(finished);
     }),
   ));
@@ -209,9 +209,180 @@ test.each([
           pending: { delivery, completed },
         });
         expect([...h.deleted]).toEqual([...removed]);
-        expect([...h.worktrees]).toEqual(["one"]);
+        expect([...h.checkouts]).toEqual(["one"]);
       }),
     ),
+);
+
+test("a refusal names what to act on without repeating the owner's message", () =>
+  check(
+    Effect.gen(function* () {
+      const items = ["refs/stash", "refs/heads/idea"];
+      const h = yield* fixture({
+        guards: () =>
+          Effect.fail(
+            new WorkspaceRemoveRefusedError({
+              reason: "unmerged",
+              message: "Commits in /private/host/checkout exist nowhere else.",
+              remediation: "Open /private/host/checkout.",
+              items,
+            }),
+          ),
+      });
+      const failure = yield* Effect.flip(h.run(yield* prepareStoppedRemoval(h)));
+
+      expect(failure).toMatchObject({
+        _tag: "WorkspaceRemoveRefusedError",
+        reason: "unmerged",
+        items,
+        context: { receipt: { delivery: "settled", workspace: { state: "stopped" } } },
+      });
+      expect(JSON.stringify(failure)).not.toContain("/private/host");
+    }),
+  ));
+
+test.each([
+  ["replaced", "Move that folder away on the host"],
+  ["recreated", "Run `lando destroy` in the workspace folder on the host"],
+  ["unmerged", "Preserve the workspace commits in another ref on the host"],
+  ["ignored", "Preserve them outside the workspace folder"],
+] as const)("an unfinished removal refused as %s says what to do before resuming it", (reason, action) =>
+  check(
+    Effect.gen(function* () {
+      const items = ["vendor/one"];
+      const refusal = new WorkspaceRemoveRefusedError({
+        reason,
+        message: "The removal can't continue.",
+        remediation: "Open /private/host/checkout.",
+        items,
+      });
+      const h = yield* fixture({
+        guards: ({ checkpoint }) =>
+          checkpoint?.completed.includes("destroy")
+            ? Effect.fail(refusal)
+            : Effect.succeed({ _tag: "Inspected", inspectionDigest: "a".repeat(64) }),
+        before: ({ entry }) => (entry.step === "prune" ? Effect.fail(changed()) : Effect.void),
+      });
+      const remove = yield* prepareStoppedRemoval(h);
+      yield* Effect.flip(h.run(remove));
+      const failure = yield* Effect.flip(h.run(remove));
+
+      expect(failure).toMatchObject({
+        _tag: "WorkspaceRemoveRefusedError",
+        reason,
+        items,
+        context: { receipt: { delivery: "unfinished", completed: ["destroy"] } },
+      });
+      expect(failure).toMatchObject({ remediation: expect.stringContaining(action) });
+      expect(failure).toMatchObject({ remediation: expect.stringContaining("original removal request") });
+      expect(failure).toMatchObject({ remediation: expect.not.stringContaining("/private/host") });
+    }),
+  ),
+);
+
+test("a destroy that refuses a changed workspace still names what changed", () =>
+  check(
+    Effect.gen(function* () {
+      const items = ["src/index.ts"];
+      const h = yield* fixture({
+        before: ({ entry }) =>
+          entry.step === "destroy"
+            ? Effect.fail(
+                new WorkspaceRemoveRefusedError({
+                  reason: "changed",
+                  message: "Changed in /private/host/checkout.",
+                  remediation: "Open /private/host/checkout.",
+                  items,
+                }),
+              )
+            : Effect.void,
+      });
+      const failure = yield* Effect.flip(h.run(yield* prepareStoppedRemoval(h)));
+
+      expect(failure).toMatchObject({
+        _tag: "WorkspaceRemoveRefusedError",
+        reason: "changed",
+        items,
+        context: { receipt: { delivery: "settled", workspace: { state: "stopped" } } },
+      });
+      expect(JSON.stringify(failure)).not.toContain("/private/host");
+    }),
+  ));
+
+test("each removal attempt deletes only the repositories confirmed for it", () =>
+  check(
+    Effect.gen(function* () {
+      let crash = true;
+      const seen: [string, readonly string[] | undefined][] = [];
+      const h = yield* fixture({
+        guards: ({ confirmedRepositories }) =>
+          Effect.sync(() => {
+            seen.push(["guard", confirmedRepositories]);
+            return { _tag: "Inspected", inspectionDigest: "a".repeat(64) };
+          }),
+        before: ({ entry, intent, confirmedRepositories }) => {
+          if (intent.method !== "remove") return Effect.void;
+          seen.push([entry.step, confirmedRepositories]);
+          if (entry.step !== "prune" || !crash) return Effect.void;
+          crash = false;
+          return Effect.fail(changed());
+        },
+      });
+      const remove = { ...(yield* prepareStoppedRemoval(h)), includeIgnored: true } as const;
+      const attempt = (confirmedRepositories: readonly string[]) =>
+        h.target.mutate({
+          origin: h.origin,
+          intent: remove,
+          digest: intentDigest(remove),
+          confirmedRepositories,
+        });
+      yield* Effect.flip(attempt(["vendor/one"]));
+      yield* attempt(["vendor/one", "vendor/two"]);
+
+      expect(seen).toEqual([
+        ["guard", ["vendor/one"]],
+        ["destroy", ["vendor/one"]],
+        ["prune", ["vendor/one"]],
+        ["guard", ["vendor/one", "vendor/two"]],
+        ["prune", ["vendor/one", "vendor/two"]],
+      ]);
+    }),
+  ));
+
+const changed = () =>
+  new WorkspaceRemoveRefusedError({
+    reason: "changed",
+    message: "The inspection no longer matches the checkout.",
+    remediation: "Inspect the checkout again before removing it.",
+  });
+
+test.each(["destroy", "prune"] as const)("a %s that stopped halfway finishes on the next attempt", (step) =>
+  check(
+    Effect.gen(function* () {
+      let attempts = 0;
+      const h = yield* fixture({
+        before: ({ entry }) => {
+          if (entry.step !== step) return Effect.void;
+          attempts += 1;
+          return attempts === 1 ? Effect.fail(changed()) : Effect.void;
+        },
+        evidence: ({ entry }) =>
+          entry.step === step ? Effect.succeed({ outcome: "incomplete" }) : undefined,
+      });
+      const remove = yield* prepareStoppedRemoval(h);
+      expect(yield* Effect.result(h.run(remove))).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          reason: "changed",
+          context: { receipt: { delivery: "unfinished", next: [{ kind: "inspect" }, { kind: "resume" }] } },
+        },
+      });
+
+      expect(yield* h.run(remove)).toMatchObject({ delivery: "settled", completed: ["destroy", "prune"] });
+      expect(attempts).toBe(2);
+      expect([...h.checkouts]).toEqual([]);
+    }),
+  ),
 );
 
 test("changed after dispatch cannot settle a remove when deletion evidence is unknown", () =>
@@ -219,16 +390,7 @@ test("changed after dispatch cannot settle a remove when deletion evidence is un
     Effect.gen(function* () {
       const h = yield* fixture({
         uncertainEvidenceFor: "destroy",
-        after: ({ entry }) =>
-          entry.step === "destroy"
-            ? Effect.fail(
-                new WorkspaceRemoveRefusedError({
-                  reason: "changed",
-                  message: "The inspection no longer matches the checkout.",
-                  remediation: "Inspect the checkout again before removing it.",
-                }),
-              )
-            : Effect.void,
+        after: ({ entry }) => (entry.step === "destroy" ? Effect.fail(changed()) : Effect.void),
       });
       const remove = yield* prepareStoppedRemoval(h);
       const result = yield* Effect.result(h.run(remove));
@@ -242,6 +404,6 @@ test("changed after dispatch cannot settle a remove when deletion evidence is un
         failure: { reason: "outcome-unknown", context: { receipt: { delivery: "unfinished" } } },
       });
       expect([...h.deleted]).toEqual(["one"]);
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
     }),
   ));

@@ -14,7 +14,7 @@ test.each(["live", "lost"] as const)(
   "a %s guard refusal cannot retire an existing workspace without a tombstone",
   (delivery) =>
     Effect.gen(function* () {
-      const { scope, storeContext, repository, origin, run, worktrees } = yield* fixture({
+      const { scope, storeContext, repository, origin, run, checkouts } = yield* fixture({
         guards: () =>
           Effect.fail(
             new WorkspaceRequestError({
@@ -51,7 +51,7 @@ test.each(["live", "lost"] as const)(
           workspaces: [{ workspaceId, state: "stopped", generation: 2 }],
         });
       }
-      expect([...worktrees]).toEqual([workspaceId]);
+      expect([...checkouts]).toEqual([workspaceId]);
       if (delivery === "live") {
         expect(yield* reopened.list).toMatchObject([{ workspaceId, state: "stopped", generation: 2 }]);
         expect(error).toMatchObject({
@@ -111,7 +111,7 @@ test.each(["typed", "annotated", "recycled"] as const)(
       if (source === "typed")
         expect(outcome.error).toMatchObject({ context: { receipt: outcome.workspaceReceipt } });
       expect(yield* client.list).toMatchObject([{ workspaceId, state: "stopped", generation: 2 }]);
-      expect([...host.worktrees]).toEqual([workspaceId]);
+      expect([...host.checkouts]).toEqual([workspaceId]);
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 
@@ -171,7 +171,7 @@ test("a late guard finalizer cannot add a removal claim to a settled refusal", (
     expect(outcome.additionalErrors).toMatchObject([
       { role: "cleanup", error: { _tag: "WorkspaceMachineError", reason: "protocol" } },
     ]);
-    expect([...host.worktrees]).toEqual([workspaceId]);
+    expect([...host.checkouts]).toEqual([workspaceId]);
   }).pipe(Effect.scoped, Effect.runPromise));
 
 test("status cannot report a recycled tombstone from an observer finalizer", () =>

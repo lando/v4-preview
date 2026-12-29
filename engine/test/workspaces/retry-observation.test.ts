@@ -130,7 +130,7 @@ test.each(["revocation", "host stop"] as const)(
         const sshOrigin = (intent: WorkspaceIntent) =>
           ({ origin: "ssh", installationId: intent.scope.installationId }) as const;
         const dispatch = (intent: WorkspaceIntent) => h.run(intent, sshOrigin(intent));
-        const checkpoint = { delivery: "unfinished", completed: ["worktree", "clear-staging"] };
+        const checkpoint = { delivery: "unfinished", completed: ["checkout"] };
         const lostReply = yield* Effect.flip(
           client.mutate(input, (intent) =>
             dispatch(intent).pipe(

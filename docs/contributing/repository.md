@@ -127,13 +127,11 @@ keeps the name and drops the request from `pendingRequests`. Without a
 snapshot, the state stays `pending` until a command such as
 `workspace:status` reports it. Don't infer `running` from the receipt alone.
 
-Status reads `headCommit` under a shared repository lock and writes nothing
-to get it. The lock file stays in place, empty, after a writer releases it,
-on POSIX too, so a later status can lock it and report the current HEAD.
-Status omits `headCommit` while another operation writes to the same
-repository, or when the lock file is missing or unsafe to use. An omitted
-value doesn't tell you that HEAD changed or that the checkout is gone, and
-it isn't something to ask the user to repair.
+Status reads `headCommit` from the workspace's own repository. It takes no
+lock, never waits, and writes nothing. Status omits `headCommit` when it can't
+read the repository, such as during an unfinished create or a removal. An
+omitted value doesn't tell you that HEAD changed or that the checkout is gone,
+and it isn't something to ask the user to repair.
 
 A failed `hello` proves `undelivered` only when the client can rule out
 every other send. If this was the only attempt, the client can report
@@ -326,10 +324,10 @@ asks again on a later visit and checks the app after resolution before
 releasing the claim.
 
 A start on a running workspace that hasn't expired doesn't restart the app.
-After approval, the target checks that the app is still running under the
-workspace and shared repository locks. Only then does it renew the expiry
-from the TTL you pass or the stored one. A replay returns the first answer
-without checking again or moving the expiry.
+After approval, the target checks under the workspace lock that the app is
+still running. Only then does it renew the expiry from the TTL you pass or
+the stored one. A replay returns the first answer without checking again or
+moving the expiry.
 
 If the check is inconclusive or exceeds the controller's deadline, the
 start answers `busy`. If the observer reports a timeout, storage error, or
@@ -371,8 +369,13 @@ check `workspace:status` before opening a new session.
 
 The controller records each step and a new operation token before it calls the
 step's owner. If the process dies before it records the result, the owner must
-answer for that exact token. Proof that the step finished lets the controller
-move on. Proof that it never ran lets the controller run it.
+answer for that exact token:
+
+- **`complete`:** the controller moves on.
+- **`not-applied`:** the step never began, so the controller runs it.
+- **`incomplete`:** the step began, nothing of it still runs, and running it
+  again finishes it. The controller runs it again. A `destroy` or `prune` that
+  stopped halfway answers this, because it only has to delete what is left.
 
 If the owner answers `unknown`, the controller leaves the workspace `partial`
 instead of repeating the step. It reports `WorkspaceUncertainError` with
@@ -385,43 +388,62 @@ started by hand, or the start may have died before its readiness checks
 passed. The lifecycle owner has to tie its proof to the token and produce it
 after readiness.
 
-Before requesting another bundle for a pending `import`, the controller
-asks the Git owner for evidence. Check the staging ref for that workspace
-against the pinned commit. Finding the commit elsewhere isn't enough.
+Before requesting another bundle for a pending `checkout`, the controller
+asks the lifecycle owner for evidence. The workspace ID is the creation
+token, and the new repository records it. A checkout is built in a hidden
+folder and moved into place in one step, with the app's managed override
+already written. So the folder at the path answers for the step:
 
-The lifecycle owner answers for the `worktree` step. A killed checkout can
-leave a branch, a locked worktree record, or a partly filled directory.
-None alone proves the step finished or never began. A late cancellation
-can even leave a complete checkout. Record any rollback leftovers under
-the step's token, verify their identity, and return `unknown` if you can't
-account for them. Don't check out a second copy or put paths in the receipt.
+- **It records this ID:** `complete`.
+- **Nothing is there:** `not-applied`. The controller runs the checkout again,
+  which clears the hidden folder a killed one left.
+- **It is another folder:** fail with `name-in-use`. The person can move it and
+  resume, and the client isn't asked for a bundle first. Never change or
+  remove that folder.
+- **It can't be read:** `unknown`.
+
+`findWorkspaceRepository` in `@lando/git/workspace-repository` looks this up.
 
 Resume treats guards and steps differently. Guards run fresh on every attempt:
 authority, approval, locks, and for a removal the stopped and clean checks.
 The list of completed steps is frozen. A resume continues after them and never
 reorders or repeats them, so a removal whose `destroy` finished doesn't
-destroy again. If a fresh guard no longer matches what an unfinished deletion
-step recorded, and the owner can't prove that step finished, the workspace
-stays `partial`.
+destroy again.
+
+A removal deletes only what its fresh guard allows. Between two attempts, the
+person can move or delete the folder, or add a commit that is preserved
+elsewhere, and the next attempt still finishes. That is why `destroy` finds
+the app by the recorded workspace instead of its folder, and why `prune`
+succeeds when the folder is gone.
+
+- **The workspace's folder** is the one in the recorded checkout, and it
+  records the workspace ID. If a create died before the checkout was recorded,
+  the ID alone decides.
+- **A folder that is neither** isn't the workspace. The guard answers
+  `Absent`, and `prune` leaves the folder alone.
+- **A folder that is only one of the two** is a copy, or a container changed
+  its record. The guard refuses it as `replaced`, and the person moves it.
+- **An app that has containers or volumes again after `destroy`** makes the
+  guard and `prune` refuse as `recreated`. `lando destroy` in the folder
+  clears them.
+- **Ignored Git repositories** need a confirmation of their own. Pass the ones
+  the person confirmed as `confirmedRepositories` with each dispatch, resumes
+  included. The guard refuses any other as `ignored`.
+- **`prune` moves the folder to a hidden place before it deletes anything.** A
+  killed one therefore never leaves half a workspace that looks like someone
+  else's folder.
+
+Put the refs or paths a refusal is about in its `items`, relative to the
+workspace folder. The controller can replace the message, because it reaches
+SSH clients and may name a path on the host. It keeps `items` in the live
+reply and drops them from the stored verdict.
 
 An unfinished removal is the only record of what was deleted, so nothing
 replaces it. A new start, stop, or remove for that workspace answers
 `invalid-state`, even with a new request ID and even on the host. Resume the
 original remove with its request ID. It continues once the fresh guards
-prove the app is stopped, file sync is drained, and the checkout still
-matches what the unfinished step recorded. A guard that changed means
-another check on the next attempt. It never erases a completed step.
-
-If `destroy` finished but the next deletion step has no token yet, a
-fresh inspection can authorize that step. It must verify the same pinned
-checkout and prove that the destroyed resources are still absent. Once a
-step has a token, a retry needs the original token, a matching inspection,
-and proof that the step never ran.
-
-If the target recorded no deletion intent at all, the journal proves that
-no deletion started. If the inspected checkout has changed or is now absent,
-the removal settles as `changed` and the workspace returns to `stopped`.
-A new removal can then run its own checks.
+prove the app is stopped, file sync is drained, and nothing in the folder
+would be lost.
 
 Forward the dispatch callback's `resume` value separately from the frozen
 intent. If the app restarted outside Workspaces during an interrupted

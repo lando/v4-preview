@@ -184,13 +184,13 @@ test.each(["lost", "offline"] as const)(
     )(),
 );
 
-test.each(["changed", "busy", "in-progress"] as const)(
+test.each(["changed", "recreated", "busy", "in-progress"] as const)(
   "%s removal failure gives inspect-only guidance when the client cannot confirm remaining actions",
   (reason) =>
     onDisk(({ open, path }) =>
       Effect.gen(function* () {
         const refusal =
-          reason === "changed"
+          reason === "changed" || reason === "recreated"
             ? new WorkspaceRemoveRefusedError({
                 reason,
                 message: "The checkout changed.",
@@ -227,12 +227,18 @@ test.each(["changed", "busy", "in-progress"] as const)(
         const { receipt } = error.context;
         expect(error._tag).toBe(refusal._tag);
         expect(error.reason).toBe(reason);
-        if (reason === "changed") expect(error.message).toBe(refusal.message);
+        if (error instanceof WorkspaceRemoveRefusedError) expect(error.message).toBe(refusal.message);
         expect(receipt).toMatchObject({ delivery: "unfinished", next: [{ kind: "inspect" }] });
         expect(outcome.workspaceReceipt).toEqual(receipt);
         expect(error.remediation).toBe(
-          reason === "changed"
-            ? remediationForReceipt(receipt, "")
+          reason === "changed" || reason === "recreated"
+            ? remediationForReceipt(
+                receipt,
+                "",
+                reason === "recreated"
+                  ? "Run `lando destroy` in the workspace folder on the host before trying to remove the workspace."
+                  : undefined,
+              )
             : guidance({ tag: "admission", reason }, receipt)[1],
         );
         expect(outcome.additionalErrors).toMatchObject([

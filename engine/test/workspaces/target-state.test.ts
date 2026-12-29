@@ -139,7 +139,7 @@ test("loss of a recorded create refusal fails closed instead of replaying succes
             failure: { _tag: "StateStoreError", reason: "decode" },
           });
         }
-        expect([...h.worktrees]).toEqual([]);
+        expect([...h.checkouts]).toEqual([]);
       }),
     ),
   ));

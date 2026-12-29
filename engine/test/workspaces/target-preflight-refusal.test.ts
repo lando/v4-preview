@@ -228,7 +228,7 @@ test.each(["resumed revocation", "first revocation", "workspace lock"] as const)
         method: "create",
         machine: intent.machine,
         delivery: first ? "unknown" : "unfinished",
-        ...(first ? {} : { completed: ["worktree", "clear-staging"] }),
+        ...(first ? {} : { completed: ["checkout"] }),
         next: [
           {
             kind: "inspect",

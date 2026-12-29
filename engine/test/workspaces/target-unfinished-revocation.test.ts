@@ -20,14 +20,14 @@ const publish = (h: Effect.Success<ReturnType<typeof fixture>>) =>
   });
 
 test.each(["active", "revoked"] as const)(
-  "unknown import evidence reports the recovery that a %s offer still allows",
+  "unknown checkout evidence reports the recovery that a %s offer still allows",
   (offerState) =>
     Effect.gen(function* () {
       const oid = "b".repeat(40);
       const h = yield* fixture({
         missingCommit: oid,
         before: ({ entry }) =>
-          entry.step === "import"
+          entry.step === "checkout"
             ? Effect.fail(
                 new StateStoreError({
                   reason: "io",
@@ -45,25 +45,23 @@ test.each(["active", "revoked"] as const)(
         receive: () => Effect.succeed({ bytes: 1, sha256: "c".repeat(64) }),
       });
       expect(yield* Effect.flip(interrupted)).toMatchObject({ _tag: "StateStoreError" });
-      const unexpected = () => Effect.die(new Error("Unproven import must stop recovery."));
+      const unexpected = () => Effect.die(new Error("An unproven checkout must stop recovery."));
       const target = yield* makeWorkspaceTarget({
         sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
         lifecycle: {
           observe: () => Effect.succeed({ runtime: "unknown" }),
           perform: unexpected,
-          evidence: unexpected,
+          evidence: () =>
+            Effect.gen(function* () {
+              if (offerState === "revoked") yield* h.target.revokeOffer(offer.label);
+              return { outcome: "unknown" } as const;
+            }),
           authorizeStart: unexpected,
           authorizeUse: unexpected,
           resolveMaintenanceStop: unexpected,
           guardRemoval: unexpected,
         },
         git: {
-          evidence: () =>
-            Effect.gen(function* () {
-              if (offerState === "revoked") yield* h.target.revokeOffer(offer.label);
-              return { outcome: "unknown" } as const;
-            }),
-          perform: unexpected,
           repository: unexpected,
           probeSource: unexpected,
           quarantine: unexpected,
@@ -210,7 +208,7 @@ test.each([
       expect(concurrent).toBeUndefined();
       expect(status).toMatchObject({
         workspace: { generation: 1, state: "partial", claim: { cpus: 2 }, pending: { requestId } },
-        pending: { requestId, delivery: "unfinished", completed: ["worktree", "clear-staging"] },
+        pending: { requestId, delivery: "unfinished", completed: ["checkout"] },
       });
       expect(status.next.map(({ kind }) => kind).sort()).toEqual([...next]);
     }).pipe(Effect.scoped, Effect.runPromise),

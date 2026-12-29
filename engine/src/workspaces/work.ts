@@ -5,21 +5,13 @@ import type {
   RemovalGuard,
   StepCommand,
   WorkspaceCapabilityError,
-  WorkspaceGitCapability,
   WorkspaceLifecycleCapability,
   WorkspaceObservation,
 } from "./capabilities.ts";
-import {
-  type TargetBucket,
-  confirmStep,
-  journalInvariant,
-  prepareStep,
-  recordRemovalAbsence,
-} from "./journal.ts";
+import { type TargetBucket, confirmStep, prepareStep } from "./journal.ts";
 import { failureError, receipt, uncertain } from "./receipts.ts";
 import { finish, quiesced, stopped } from "./settlement.ts";
 import type { TargetJournal, TargetWorkspace, WorkspaceStep } from "./state.ts";
-import type { TargetLocks } from "./target-locks.ts";
 import { workflowSteps } from "./target-workflow.ts";
 import {
   commitWorkReceipt,
@@ -32,36 +24,21 @@ import {
 export type WorkContext = {
   readonly bucket: TargetBucket;
   readonly lifecycle: WorkspaceLifecycleCapability;
-  readonly git?: WorkspaceGitCapability;
-  readonly locks?: TargetLocks;
   readonly input: AdmissionInput;
   readonly requireWorkspaceTrust: boolean;
   readonly agentAllowed: boolean;
   readonly preparation?: CreatePreparation;
   readonly removal?: RemovalGuard;
+  readonly confirmedRepositories?: readonly string[];
   readonly warnings: readonly string[];
 };
 
 type Cursor = { readonly workspace: TargetWorkspace; readonly journal: TargetJournal };
 
-const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: Cursor, next: WorkspaceStep) {
+const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: Cursor, step: WorkspaceStep) {
   const { workspace, journal } = cursor;
   const uncertainStep = () => uncertain(receipt(context.input.intent, { journal }));
-  const prepared = yield* prepareStep(context.bucket, workspace, { step: next, removal: context.removal });
-  switch (prepared.kind) {
-    case "blocked":
-      return yield* uncertainStep();
-    case "changed-before-dispatch":
-      return {
-        kind: "changed",
-        cause: Cause.fail(failureError({ tag: "remove", reason: "changed" })),
-        evidence: Effect.succeed({ outcome: "not-applied" } as const),
-      } as const;
-    case "prepared":
-      break;
-  }
-  const { entry, mode } = prepared;
-  const { step } = entry;
+  const entry = yield* prepareStep(context.bucket, workspace, step);
   const command = {
     workspace,
     entry,
@@ -71,44 +48,37 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
     agentAllowed: context.agentAllowed,
     ...(context.preparation?.source === "quarantined" ? { quarantine: context.preparation.quarantine } : {}),
     ...(context.removal === undefined ? {} : { removal: context.removal }),
+    ...(context.confirmedRepositories === undefined
+      ? {}
+      : { confirmedRepositories: context.confirmedRepositories }),
   } satisfies StepCommand<WorkspaceStep>;
   const run = Effect.fnUntraced(function* <S extends WorkspaceStep, A, E>(
     selected: S,
-    owner: {
-      readonly evidence: (value: StepCommand<S>) => ReturnType<WorkspaceLifecycleCapability["evidence"]>;
-    },
     attempt: (value: StepCommand<S>) => Effect.Effect<A, E>,
   ) {
     const narrowed = { ...command, entry: { ...entry, step: selected } };
-    if (mode !== "first") {
-      const evidence = yield* Effect.scoped(owner.evidence(narrowed));
+    if (journal.pending !== undefined) {
+      const evidence = yield* Effect.scoped(lifecycle.evidence(narrowed));
       switch (evidence.outcome) {
         case "complete":
           return { kind: "complete", completed: evidence.completed } as const;
         case "unknown":
           return yield* uncertainStep();
         case "not-applied":
+        case "incomplete":
           break;
       }
     }
     const source = context.preparation?.source;
-    if (
-      mode === "evidence-only" ||
-      (selected === "import" && (source === undefined || source === "recorded"))
-    ) {
+    if (selected === "checkout" && (source === undefined || source === "recorded")) {
       return yield* uncertainStep();
     }
     return yield* attempt(narrowed);
   });
-  const runOrdinary = <S extends Exclude<WorkspaceStep, "activate">>(
-    selected: S,
-    adapter: {
-      readonly perform: (value: StepCommand<S>) => ReturnType<WorkspaceGitCapability["perform"]>;
-      readonly evidence: (value: StepCommand<S>) => ReturnType<WorkspaceLifecycleCapability["evidence"]>;
-    },
-  ) =>
-    run(selected, adapter, (narrowed) =>
-      Effect.scoped(adapter.perform(narrowed)).pipe(
+  const { lifecycle } = context;
+  const runOrdinary = (selected: Exclude<WorkspaceStep, "activate">) =>
+    run(selected, (narrowed) =>
+      Effect.scoped(lifecycle.perform(narrowed)).pipe(
         Effect.map((completed) => ({ kind: "complete", completed }) as const),
         Effect.catchCause((cause) => {
           const primary = primaryStepFailure(cause);
@@ -123,7 +93,7 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
           return Effect.succeed({
             kind: "changed" as const,
             cause,
-            evidence: Effect.scoped(Effect.suspend(() => adapter.evidence(narrowed))),
+            evidence: Effect.scoped(Effect.suspend(() => lifecycle.evidence(narrowed))),
           });
         }),
       ),
@@ -133,20 +103,9 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
     WorkspaceCapabilityError
   > =
     step === "activate"
-      ? run(step, context.lifecycle, (command) => attemptActivation(context.lifecycle.perform(command)))
-      : step === "import" || step === "clear-staging"
-        ? context.git === undefined
-          ? Effect.fail(journalInvariant())
-          : runOrdinary(step, context.git)
-        : runOrdinary(step, context.lifecycle);
-  const result =
-    context.input.intent.method === "create" && context.locks
-      ? yield* context.locks.repository(
-          workspace.repository.commonDir,
-          step === "activate" ? "shared" : "exclusive",
-          action,
-        )
-      : yield* action;
+      ? run(step, (command) => attemptActivation(lifecycle.perform(command)))
+      : runOrdinary(step);
+  const result = yield* action;
   if (result.kind !== "complete") return result;
   return {
     kind: "advanced",
@@ -167,20 +126,9 @@ export const perform = (context: WorkContext, initial: Cursor) =>
         restore(
           Effect.gen(function* () {
             while (true) {
-              const { journal, workspace } = cursor;
-              const step = workflowSteps(journal.workflow)[journal.completed.length];
+              const { journal } = cursor;
+              const step = workflowSteps[context.input.intent.method][journal.completed.length];
               if (step === undefined) break;
-              if (step === "prune" && journal.pending === undefined && context.removal?._tag === "Absent") {
-                cursor = {
-                  workspace,
-                  journal: yield* recordRemovalAbsence(
-                    context.bucket,
-                    workspace,
-                    context.removal.proofDigest,
-                  ),
-                };
-                continue;
-              }
               const stepResult = yield* executeStep(context, cursor, step);
               if (stepResult.kind !== "advanced") return stepResult;
               cursor = stepResult.cursor;

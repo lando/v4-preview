@@ -25,7 +25,7 @@ const cleanup = new ProviderInternalError({
 });
 
 test.each([
-  "worktree step",
+  "checkout step",
   "activation step",
   "final observation",
   "final observation after a step failure",
@@ -38,7 +38,7 @@ test.each([
       remediation: "Check workspace approval.",
     });
     const store = new StateStoreError({
-      operation: when === "worktree step" ? "worktree" : when === "activation step" ? "activate" : "observe",
+      operation: when === "checkout step" ? "checkout" : when === "activation step" ? "activate" : "observe",
       reason: "io",
       remediation: "Check workspace storage.",
     });
@@ -51,10 +51,10 @@ test.each([
             return yield* Effect.failCause(
               mergeFailure(Cause.fail(providerOffline), Cause.fail(store), "cleanup"),
             );
-          if (entry.step !== "worktree" || when === "final observation") return;
+          if (entry.step !== "checkout" || when === "final observation") return;
           if (when === "activation step") return;
           attempted = true;
-          if (when === "worktree step") return yield* Effect.failCause(storageCause);
+          if (when === "checkout step") return yield* Effect.failCause(storageCause);
           if (when === "final observation after interruption")
             return yield* Effect.failCause(Cause.interrupt(7));
           return yield* providerOffline;
@@ -63,7 +63,7 @@ test.each([
         Effect.sync(() => {
           if (entry.step === "activate") attempted = true;
         }),
-      observe: () => (attempted && when !== "worktree step" ? Effect.failCause(storageCause) : undefined),
+      observe: () => (attempted && when !== "checkout step" ? Effect.failCause(storageCause) : undefined),
     });
     const intent = host.create("one");
     const result = yield* Effect.exit(host.run(intent));
@@ -78,9 +78,9 @@ test.each([
     );
     const completed =
       when === "final observation"
-        ? ["worktree", "clear-staging", "activate"]
+        ? ["checkout", "activate"]
         : when === "activation step"
-          ? ["worktree", "clear-staging"]
+          ? ["checkout"]
           : [];
     expect(outcome.workspaceReceipt).toMatchObject({
       requestId: intent.requestId,
@@ -125,13 +125,13 @@ test.each(["defect", "typed and defect"] as const)(
       expect(outcome.additionalErrors).toEqual(mode === "defect" ? [] : [{ role: "cleanup", error: defect }]);
       expect(receiptFromOwnerCause(result.cause)).toMatchObject({
         delivery: "unfinished",
-        completed: ["worktree", "clear-staging", "activate"],
+        completed: ["checkout", "activate"],
         workspace: { state: "partial", claim: { cpus: 2 } },
       });
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 
-test.each(["worktree", "activate"] as const)(
+test.each(["checkout", "activate"] as const)(
   "a failed %s keeps the step primary and adds failure of the final observation",
   (step) =>
     Effect.gen(function* () {
@@ -174,21 +174,21 @@ test.each(["worktree", "activate"] as const)(
       ]);
       expect(receiptFromOwnerCause(result.cause)).toMatchObject({
         delivery: "unfinished",
-        completed: step === "worktree" ? [] : ["worktree", "clear-staging"],
+        completed: step === "checkout" ? [] : ["checkout"],
         workspace: { state: "partial", claim: { cpus: 2 } },
       });
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 
 test.each(["defect", "interruption"] as const)(
-  "a worktree %s with typed cleanup is not replaced by workspace uncertainty",
+  "a checkout %s with typed cleanup is not replaced by workspace uncertainty",
   (mode) =>
     Effect.gen(function* () {
-      const defect = new Error("The worktree owner crashed.");
+      const defect = new Error("The checkout owner crashed.");
       const cleanup = new WorkspaceUnavailableError({
         reason: "prerequisite-missing",
-        message: "The worktree owner lost access during cleanup.",
-        remediation: "Restore worktree access.",
+        message: "The checkout owner lost access during cleanup.",
+        remediation: "Restore access to the workspace.",
       });
       const cause = mergeFailure(
         mode === "defect" ? Cause.die(defect) : Cause.interrupt(7),
@@ -196,11 +196,11 @@ test.each(["defect", "interruption"] as const)(
         "cleanup",
       );
       const host = yield* fixture({
-        before: ({ entry }) => (entry.step === "worktree" ? Effect.failCause(cause) : Effect.void),
+        before: ({ entry }) => (entry.step === "checkout" ? Effect.failCause(cause) : Effect.void),
       });
 
       const result = yield* Effect.exit(host.run(host.create("one")));
-      if (Exit.isSuccess(result)) throw new Error("Expected the worktree step to fail.");
+      if (Exit.isSuccess(result)) throw new Error("Expected the checkout step to fail.");
       const outcome = failureOutcomeFromCause(result.cause);
       if (mode === "defect") {
         expect(outcome.error).toBe(defect);
@@ -217,7 +217,7 @@ test.each(["defect", "interruption"] as const)(
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 
-test.each(["worktree", "activate"] as const)(
+test.each(["checkout", "activate"] as const)(
   "a pure %s interruption stays an interruption when the final observation fails",
   (step) =>
     Effect.gen(function* () {
@@ -238,7 +238,7 @@ test.each(["worktree", "activate"] as const)(
       const status = yield* host.target.status({ ...intent, origin: host.origin });
       expect(status.pending).toMatchObject({
         delivery: "unfinished",
-        completed: step === "worktree" ? [] : ["worktree", "clear-staging"],
+        completed: step === "checkout" ? [] : ["checkout"],
       });
     }).pipe(Effect.scoped, Effect.runPromise),
 );

@@ -28,8 +28,6 @@ const setup = (headroom: Headroom) =>
         probeSource: unexpected,
         quarantine: unexpected,
         head: unexpected,
-        perform: unexpected,
-        evidence: unexpected,
       },
     }).pipe(Effect.provide(h.storeContext));
     const intent = h.create("candidate");

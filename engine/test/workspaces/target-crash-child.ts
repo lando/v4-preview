@@ -25,7 +25,6 @@ if (import.meta.main) {
   const repo = join(root, "repo");
   const slug = `${intent.name}-${intent.workspaceId.slice(3, 11).toLowerCase()}`;
   const directory = join(root, slug);
-  const branch = `lando/workspace/${slug}`;
   const activations = join(root, "activations");
   const ready = join(root, "ready");
   const unexpected = () => Effect.die(new Error("Unexpected step in a local create"));
@@ -33,33 +32,26 @@ if (import.meta.main) {
   const capabilities: WorkspaceTargetCapabilities = {
     sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
     git: {
-      repository: () =>
-        Effect.succeed({ root: repo, commonDir: join(repo, ".git"), directoryIdentity: "main" }),
+      repository: () => Effect.succeed({ root: repo, directoryIdentity: "main" }),
       probeSource: () => Effect.succeed({ objects: "present" }),
-      perform: ({ entry }) =>
-        entry.step === "clear-staging" ? Effect.succeed({ step: entry.step }) : unexpected(),
       head: () => Effect.sync(() => git(directory, "rev-parse", "HEAD")),
       quarantine: unexpected,
-      evidence: unexpected,
     },
     lifecycle: {
       perform: ({ entry, workspace }) =>
         Effect.promise(async () => {
           switch (entry.step) {
-            case "worktree": {
-              git(repo, "worktree", "add", "-q", "-b", branch, directory, workspace.commit);
-              const gitDir = git(directory, "rev-parse", "--absolute-git-dir");
+            case "checkout":
+              git(root, "clone", "-q", "--no-local", repo, directory);
+              git(directory, "switch", "-qc", workspace.name, workspace.commit);
               return {
                 step: entry.step,
-                worktree: {
+                checkout: {
                   root: directory,
-                  gitDir,
-                  branch,
                   directoryIdentity: String(statSync(directory).ino),
-                  registrationIdentity: String(statSync(gitDir).ino),
+                  gitIdentity: String(statSync(join(directory, ".git")).ino),
                 },
               };
-            }
             case "activate":
               appendFileSync(activations, `${workspace.id}:${workspace.generation}\n`);
               writeFileSync(ready, entry.token, { flag: "wx" });
@@ -81,7 +73,7 @@ if (import.meta.main) {
         Effect.sync(() => {
           if (
             entry.step !== "activate" ||
-            workspace.worktree?.root !== directory ||
+            workspace.checkout?.root !== directory ||
             readFileSync(ready, "utf8") !== entry.token
           )
             return { outcome: "unknown" };
@@ -93,7 +85,7 @@ if (import.meta.main) {
             },
           };
         }),
-      authorizeStart: (workspace) => (workspace.worktree?.root === directory ? Effect.void : unexpected()),
+      authorizeStart: (workspace) => (workspace.checkout?.root === directory ? Effect.void : unexpected()),
       resolveMaintenanceStop: unexpected,
       authorizeUse: unexpected,
       guardRemoval: unexpected,

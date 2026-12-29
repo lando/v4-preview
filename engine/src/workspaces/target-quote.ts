@@ -88,13 +88,6 @@ export const makeTargetQuote =
             ) {
               return unchanged;
             }
-            if (
-              released &&
-              expiryRequired &&
-              (yield* context.locks.repositoryReadContended(workspace.repository.commonDir))
-            ) {
-              return unchanged;
-            }
             const current: TargetWorkspace =
               adopted || abandonedWithClaim
                 ? {

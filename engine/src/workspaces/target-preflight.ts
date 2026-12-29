@@ -35,7 +35,6 @@ import { quiesced } from "./settlement.ts";
 import type { TargetWorkspace } from "./state.ts";
 import { maintainStop } from "./stop-maintenance.ts";
 import { scopedMutationReceipt } from "./target-finalization.ts";
-import type { TargetLocks } from "./target-locks.ts";
 import { getState, recordRefusal, respond, unavailabilityReceipt } from "./target-response.ts";
 import {
   hasStateStoreFailure,
@@ -219,14 +218,14 @@ export const prepareExisting = Effect.fnUntraced(function* (
   found: Extract<Lookup, { _tag: "New" | "Resume" }>,
   context: {
     readonly lifecycle: WorkspaceLifecycleCapability;
-    readonly locks: TargetLocks;
     readonly requireWorkspaceTrust: boolean;
     readonly agentAllowed: boolean;
+    readonly confirmedRepositories?: readonly string[];
   },
 ) {
   const { workspace } = found;
   const { intent, origin } = input;
-  const { lifecycle } = context;
+  const { lifecycle, ...conditions } = context;
   const journal = found._tag === "Resume" ? found.journal : undefined;
   if (
     workspace !== undefined &&
@@ -234,12 +233,7 @@ export const prepareExisting = Effect.fnUntraced(function* (
       journal?.pending?.step === "activate" ||
       journal?.completed.includes("activate"))
   ) {
-    const approval = lifecycle.authorizeStart(workspace, context);
-    if (intent.method === "create") {
-      yield* context.locks.repository(workspace.repository.commonDir, "shared", approval);
-    } else {
-      yield* approval;
-    }
+    yield* lifecycle.authorizeStart(workspace, conditions);
   }
   if (intent.method !== "remove") return undefined;
   if (workspace === undefined) return yield* journalInvariant();
@@ -248,8 +242,7 @@ export const prepareExisting = Effect.fnUntraced(function* (
     return yield* failureError({ tag: "remove", reason: "not-stopped" });
   }
   return yield* lifecycle.guardRemoval({
-    requireWorkspaceTrust: context.requireWorkspaceTrust,
-    agentAllowed: context.agentAllowed,
+    ...conditions,
     workspace,
     origin,
     intent,

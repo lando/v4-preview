@@ -18,12 +18,12 @@ import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
 import type {
   Activation,
+  CheckoutPin,
   JournalEntry,
   RepositoryPin,
   TargetJournal,
   TargetWorkspace,
   WorkspaceStep,
-  WorktreePin,
 } from "./state.ts";
 
 export type WorkspaceOrigin =
@@ -73,16 +73,22 @@ export type BundleManifest = { readonly bytes: number; readonly sha256: string }
 export type BundleReceiver = (
   request: TransferRequest,
 ) => Effect.Effect<BundleManifest, WorkspaceControllerError, Scope.Scope>;
+/** "Absent": no folder at the path is this workspace. Whatever else is there is left alone. */
 export type RemovalGuard =
   | { readonly _tag: "Inspected"; readonly inspectionDigest: string }
-  | { readonly _tag: "Absent"; readonly proofDigest: string };
+  | { readonly _tag: "Absent" };
 export type CompletedStep =
-  | { readonly step: "import" | "clear-staging" | "stop" | "destroy" | "prune" }
-  | { readonly step: "worktree"; readonly worktree: WorktreePin }
+  | { readonly step: "stop" | "destroy" | "prune" }
+  | { readonly step: "checkout"; readonly checkout: CheckoutPin }
   | { readonly step: "activate"; readonly activation: Activation & { readonly routes?: readonly string[] } };
-export type StepEvidence =
+export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }
   | { readonly outcome: "complete"; readonly completed: CompletedStep };
+/**
+ * "not-applied": the step never began. "incomplete": it began, nothing of it still runs, and running
+ * it again finishes it.
+ */
+export type StepEvidence = StopEvidence | { readonly outcome: "incomplete" };
 
 export type StepCommand<S extends WorkspaceStep> = {
   readonly entry: JournalEntry & { readonly step: S };
@@ -93,6 +99,8 @@ export type StepCommand<S extends WorkspaceStep> = {
   readonly agentAllowed: boolean;
   readonly quarantine?: { readonly path: string };
   readonly removal?: RemovalGuard;
+  /** Ignored Git repositories the person confirmed deleting, relative to the workspace folder. */
+  readonly confirmedRepositories?: readonly string[];
 };
 
 type Result<A, E = WorkspaceCapabilityError> = Effect.Effect<A, E, Scope.Scope>;
@@ -100,22 +108,17 @@ export type WorkspaceUseAuthorization = {
   /**
    * Re-read the exact direct or inherited approval record and digests that authorized this use.
    * Return false when that grant is no longer valid, or true if no grant was needed.
-   * This check is read-only, does no Git work or repo locking, and outlives the authorization scope.
+   * This check is read-only, does no Git work, and outlives the authorization scope.
    */
   readonly check: Result<boolean>;
 };
 
-type StepOwner<S extends WorkspaceStep> = {
-  /** `perform` returning success proves completion, not just dispatch. */
-  readonly perform: (command: StepCommand<S>) => Result<CompletedStep>;
-  /** Token-specific evidence; "not-applied" proves the step did not begin changing resources. */
-  readonly evidence: (command: StepCommand<S>) => Result<StepEvidence>;
-};
-
-export interface WorkspaceGitCapability extends StepOwner<"import" | "clear-staging"> {
-  // Import can use a verified commit already in the pinned repo, but must still prove its own staged ref.
+export interface WorkspaceGitCapability {
   readonly repository: (canonicalRoot: string) => Result<RepositoryPin>;
-  /** Verifies the pinned repository; on present objects also checks the commit tree for app plugins. */
+  /**
+   * Verifies the pinned repository. Refuses a shallow clone as `incomplete-history`, because `checkout`
+   * would refuse it after the upload. On present objects also checks the commit tree for app plugins.
+   */
   readonly probeSource: (repository: RepositoryPin, commit: string) => Result<SourceProbe>;
   /** Verifies object, ref, size, digest and app-plugin policy in quarantine; never writes the offered repo. */
   readonly quarantine: (input: {
@@ -124,24 +127,47 @@ export interface WorkspaceGitCapability extends StepOwner<"import" | "clear-stag
     readonly transfer: TransferRequest;
     readonly manifest: BundleManifest;
   }) => Result<{ readonly path: string }>;
-  /** Inert inspection verifying the recorded worktree and common-directory pins. */
+  /** Reads the workspace's own HEAD, verifying its recorded pin. Takes no lock, waits for none, writes nothing. */
   readonly head: (workspace: TargetWorkspace) => Result<string>;
 }
 
-type LifecycleStep = "worktree" | "activate" | "stop" | "destroy" | "prune";
-
-export interface WorkspaceLifecycleCapability extends Pick<StepOwner<LifecycleStep>, "evidence"> {
+export interface WorkspaceLifecycleCapability {
+  /**
+   * Returning success proves completion, not just dispatch.
+   *
+   * - `checkout` creates the workspace's repository from the pinned repository, plus `quarantine` when
+   *   given. The folder appears in one step, with the app's managed override in it, and records the
+   *   workspace ID. Any other folder at the path is refused as `name-in-use` and left alone.
+   * - `destroy` deletes the app's resources. Find them by the recorded workspace: its folder can be gone.
+   * - `prune` deletes the workspace's folder, if it is there, and what an unfinished `checkout` left. It
+   *   refuses as `recreated` while the app has resources again. It moves the folder to a hidden place in
+   *   one rename and deletes it there, so a killed one never leaves half a workspace at the path.
+   *
+   * `destroy` and `prune` each hold the app root mutation lock from start to end. Under it they first
+   * repeat the guard, and refuse as `changed` when it no longer gives `removal`.
+   */
   readonly perform: {
     (command: StepCommand<"activate">): Result<CompletedStep, WorkspaceActivationError>;
-    (command: StepCommand<Exclude<LifecycleStep, "activate">>): Result<CompletedStep>;
+    (command: StepCommand<Exclude<WorkspaceStep, "activate">>): Result<CompletedStep>;
   };
+  /**
+   * Token-specific evidence.
+   *
+   * - A `checkout` is complete when the folder at its path records this workspace, "not-applied" when
+   *   nothing is there, and "unknown" when that can't be read. For any other folder, fail with
+   *   `name-in-use`.
+   * - An interrupted `destroy` or `prune` with something left to delete is "incomplete", never "unknown",
+   *   once the app root mutation lock proves that nothing of it still runs. A `prune` is complete when no
+   *   folder at the path is this workspace and nothing hidden is left.
+   */
+  readonly evidence: (command: StepCommand<WorkspaceStep>) => Result<StepEvidence>;
   /**
    * Resolves a pending maintenance stop under the app root mutation lock. Verify the pinned app and
    * fence delayed effects before finishing any remaining shutdown or drain for the same token.
    * Return existing completion without repeating it, "not-applied" only if never started, or "unknown"
    * if the owner cannot safely fence or continue it. Record completion against this token.
    */
-  readonly resolveMaintenanceStop: (command: StepCommand<"stop">) => Result<StepEvidence>;
+  readonly resolveMaintenanceStop: (command: StepCommand<"stop">) => Result<StopEvidence>;
   /** Read-only approval/agent gate when reusing an existing activation instead of calling activate. */
   readonly authorizeStart: (
     workspace: TargetWorkspace,
@@ -154,15 +180,28 @@ export interface WorkspaceLifecycleCapability extends Pick<StepOwner<LifecycleSt
   readonly observe: (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
   /**
    * Checks exact-root ownership, stopped/drained state and Git/preservation guards. No deletion.
-   * If a checkpoint records or proves an applied destroy, refuse unless the destroyed resources
-   * are still absent. The original guard cannot authorize pruning a recreated app.
+   * On the machine that holds the project, first bring the workspace's commits home as a fetch does,
+   * under the workspace lock already held.
+   *
+   * The folder at the path is this workspace when it is the one in the checkout pin and it records the
+   * workspace ID. Without a pin, because a create died before saving it, the ID alone decides.
+   *
+   * - The pinned folder without the ID, which a container can change, or the ID in another folder, such
+   *   as a copy: refuse as `replaced`.
+   * - Neither, or nothing there: "Absent". A folder that can't be read is a failure, never "Absent".
+   * - The checkpoint has a completed `destroy` and the app has resources again: refuse as `recreated`.
+   * - `includeIgnored` with an ignored Git repository that `confirmedRepositories` lacks: refuse as
+   *   `ignored`.
+   *
+   * Name what to act on in the refusal's `items`. The message can be replaced, and `items` go to SSH
+   * clients too, so never put a host path in them.
    */
   readonly guardRemoval: (
     command: Omit<StepCommand<"destroy">, "entry"> & {
       readonly checkpoint?: TargetJournal;
     },
   ) => Result<RemovalGuard>;
-  /** Authorizes dynamic use policy under the shared repository lock, even on an out-of-band start. */
+  /** Authorizes dynamic use policy, even on an out-of-band start. */
   readonly authorizeUse: (
     workspace: TargetWorkspace,
     policy: {

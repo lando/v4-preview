@@ -88,13 +88,13 @@ test("a revoked offer denies the retry without settling the recorded create", ()
           receipt: {
             delivery: "unfinished",
             requestId: intent.requestId,
-            completed: ["worktree", "clear-staging"],
+            completed: ["checkout"],
           },
         },
       });
       expect(status.pending).toMatchObject({
         delivery: "unfinished",
-        completed: ["worktree", "clear-staging"],
+        completed: ["checkout"],
       });
     }),
   ));
@@ -167,7 +167,7 @@ test("a refusal honors a request ID another workspace recorded while the guard w
               Effect.fail(
                 new WorkspaceRemoveRefusedError({
                   reason: "dirty",
-                  message: "Dirty worktree.",
+                  message: "The workspace has uncommitted changes.",
                   remediation: "Preserve changes.",
                 }),
               ),

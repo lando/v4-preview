@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { AdmissionInput, CreatePreparation } from "./admission.ts";
-import type { BundleReceiver, WorkspaceGitCapability } from "./capabilities.ts";
+import type { BundleReceiver, WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./capabilities.ts";
 import { WorkspaceCommit, type WorkspaceIntent } from "./intent.ts";
 import type { TargetBucket } from "./journal.ts";
 import { failureError, unavailable, uncertain } from "./receipts.ts";
@@ -24,7 +24,8 @@ export const prepareCreate = Effect.fnUntraced(function* (
       readonly agentAllowed: boolean;
     };
     readonly git: WorkspaceGitCapability;
-    readonly locks: TargetLocks;
+    readonly lifecycle: WorkspaceLifecycleCapability;
+    readonly locks: Pick<TargetLocks, "transients">;
     readonly receive?: BundleReceiver;
   },
 ): Effect.fn.Return<
@@ -42,61 +43,63 @@ export const prepareCreate = Effect.fnUntraced(function* (
       : undefined);
   if (repository === undefined) return yield* failureError({ tag: "source", reason: "not-a-repository" });
   const resume = options.resume;
-  if (resume && workflowSteps(resume.journal.workflow)[resume.journal.completed.length] !== "import") {
-    return { repository, source: "recorded" };
-  }
-  const needed = yield* options.locks.repository(
-    repository.commonDir,
-    "shared",
-    Effect.gen(function* () {
-      const entry = resume?.journal.pending;
-      if (resume && entry?.step === "import") {
-        const evidence = yield* Effect.scoped(
-          options.git.evidence({
-            workspace: resume.workspace,
-            entry: { ...entry, step: "import" },
-            intent,
-            origin,
-            requireWorkspaceTrust: resume.requireWorkspaceTrust,
-            agentAllowed: resume.agentAllowed,
-          }),
-        );
-        switch (evidence.outcome) {
-          case "complete":
-            return { _tag: "Proven" } as const;
-          case "unknown":
-            return yield* uncertain(yield* checkpointReceipt(options.bucket, input));
-          case "not-applied":
-            break;
-        }
+  if (resume) {
+    const { journal, workspace, requireWorkspaceTrust, agentAllowed } = resume;
+    if (workflowSteps.create[journal.completed.length] !== "checkout")
+      return { repository, source: "recorded" };
+    const entry = journal.pending;
+    if (entry?.step === "checkout") {
+      const evidence = yield* Effect.scoped(
+        options.lifecycle.evidence({
+          workspace,
+          entry: { ...entry, step: "checkout" },
+          intent,
+          origin,
+          requireWorkspaceTrust,
+          agentAllowed,
+        }),
+      );
+      switch (evidence.outcome) {
+        case "complete":
+          return { repository, source: "recorded" };
+        case "unknown":
+          return yield* uncertain(yield* checkpointReceipt(options.bucket, input));
+        case "not-applied":
+        case "incomplete":
+          break;
       }
-      return { _tag: "Source", source: yield* options.git.probeSource(repository, intent.commit) } as const;
-    }),
-  );
-  if (needed._tag === "Proven") return { repository, source: "recorded" };
-  const { source } = needed;
+    }
+  }
+  const source = yield* options.git.probeSource(repository, intent.commit);
   if (source.objects === "present") return { repository, source: "present" };
   if (intent.noTransfer) return yield* failureError({ tag: "source", reason: "commit-missing" });
   if (options.receive === undefined) return yield* unavailable();
-  const transfer = {
-    have: source.have.filter(Schema.is(WorkspaceCommit)).slice(0, 64),
-    maxBundleBytes: Math.min(intent.maxTransferBytes, offer?.maxTransferBytes ?? intent.maxTransferBytes),
-    stage: yield* options.locks.transients.stage,
-  };
-  const manifest = yield* options.receive(transfer);
-  if (
-    !Number.isSafeInteger(manifest.bytes) ||
-    manifest.bytes < 1 ||
-    !/^[0-9a-f]{64}$/u.test(manifest.sha256)
-  ) {
-    return yield* failureError({ tag: "source", reason: "invalid-bundle" });
-  }
-  if (manifest.bytes > transfer.maxBundleBytes)
-    return yield* failureError({ tag: "source", reason: "too-large" });
-  const quarantine = yield* options.locks.repository(
-    repository.commonDir,
-    "shared",
-    options.git.quarantine({ repository, intent, transfer, manifest }),
+  const { receive } = options;
+  const upload = Effect.fnUntraced(function* (have: readonly string[]) {
+    const transfer = {
+      have,
+      maxBundleBytes: Math.min(intent.maxTransferBytes, offer?.maxTransferBytes ?? intent.maxTransferBytes),
+      stage: yield* options.locks.transients.stage,
+    };
+    const manifest = yield* receive(transfer);
+    if (
+      !Number.isSafeInteger(manifest.bytes) ||
+      manifest.bytes < 1 ||
+      !/^[0-9a-f]{64}$/u.test(manifest.sha256)
+    ) {
+      return yield* failureError({ tag: "source", reason: "invalid-bundle" });
+    }
+    if (manifest.bytes > transfer.maxBundleBytes)
+      return yield* failureError({ tag: "source", reason: "too-large" });
+    return yield* options.git.quarantine({ repository, intent, transfer, manifest });
+  });
+  const have = source.have.filter(Schema.is(WorkspaceCommit)).slice(0, 64);
+  const quarantine = yield* upload(have).pipe(
+    // A shallow or partial clone can hold a commit without everything behind it.
+    Effect.catchIf(
+      (error) => have.length > 0 && error._tag === "WorkspaceSourceError" && error.reason === "base-missing",
+      () => upload([]),
+    ),
   );
   return { repository, source: "quarantined", quarantine };
 });

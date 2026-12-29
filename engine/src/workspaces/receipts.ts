@@ -106,7 +106,7 @@ export const info = (
   generation: item.generation,
   ...(item.reason === undefined ? {} : { reason: item.reason }),
   commit: item.commit,
-  ...(item.worktree === undefined ? {} : { branch: item.worktree.branch }),
+  ...(item.checkout === undefined ? {} : { branch: item.name }),
   ...(item.sandbox === undefined ? {} : { sandbox: item.sandbox }),
   ...(item.held ? { claim: item.claim } : {}),
   ...(item.activation === undefined

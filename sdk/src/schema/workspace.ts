@@ -75,7 +75,7 @@ export const WorkspaceInfo = Schema.Struct({
   observedAt: Schema.optionalKey(timestamp).annotate({ description: "ISO 8601 time of this observation." }),
   fresh: Schema.Boolean.annotate({ description: "True for a live observation, false for a recorded one." }),
   directory: Schema.optionalKey(Schema.String).annotate({
-    description: "Worktree directory, disclosed only to the native CLI on the hosting machine.",
+    description: "Workspace folder, disclosed only to the native CLI on the hosting machine.",
   }),
 }).annotate({ description: "Live or recorded state of one workspace in a client project." });
 export type WorkspaceInfo = typeof WorkspaceInfo.Type;

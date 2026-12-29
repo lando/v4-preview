@@ -82,13 +82,13 @@ test("does not double-spend sampled memory while another workspace is starting",
     }),
   ));
 
-test("resumes from durable evidence after interruption following the worktree side effect", () =>
+test("resumes from durable evidence after interruption after the checkout took effect", () =>
   check(
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const h = yield* fixture({
         after: ({ entry }) =>
-          entry.step === "worktree"
+          entry.step === "checkout"
             ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
             : Effect.void,
       });
@@ -105,7 +105,7 @@ test("resumes from durable evidence after interruption following the worktree si
       expect(pending.pending).toMatchObject({ delivery: "unfinished", completed: [] });
       const finished = yield* h.run(intent);
       expect(finished.workspace).toMatchObject({ state: "running", generation: 1 });
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
     }),
   ));
 
@@ -199,7 +199,7 @@ test("status never proposes resuming a superseded unfinished checkpoint", () =>
       const entered = yield* Deferred.make<void>();
       const h = yield* fixture({
         after: ({ entry }) =>
-          entry.step === "worktree"
+          entry.step === "checkout"
             ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
             : Effect.void,
       });
@@ -230,12 +230,12 @@ test("status never proposes resuming a superseded unfinished checkpoint", () =>
     }),
   ));
 
-test("reconciles an orphaned in-flight marker without repeating the completed external worktree step", () =>
+test("reconciles an orphaned in-flight marker without repeating a checkout that already happened", () =>
   check(
     Effect.gen(function* () {
       const h = yield* fixture({
         after: ({ entry }) =>
-          entry.step === "worktree"
+          entry.step === "checkout"
             ? Effect.fail(
                 new StateStoreError({ reason: "io", operation: "mutate", remediation: "Retry later." }),
               )
@@ -254,6 +254,6 @@ test("reconciles an orphaned in-flight marker without repeating the completed ex
       });
       expect(status.workspace).toMatchObject({ state: "creating", generation: 1 });
       expect((yield* h.run(create)).workspace).toMatchObject({ state: "running", generation: 1 });
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
     }),
   ));

@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import { sha256Hex } from "@lando/sdk/digest";
-import { StateStoreError, WorkspaceNotStartedError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
-import { Clock, Deferred, Effect, Fiber } from "effect";
+import { WorkspaceNotStartedError } from "@lando/sdk/errors";
+import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
@@ -24,23 +22,6 @@ const offered = Effect.fnUntraced(function* (h: Fixture, ttlMs?: number) {
   const create = { ...h.create("one"), scope, ...(ttlMs === undefined ? {} : { ttlMs }) };
   yield* h.run(create, origin);
   return { offer, create, selection: { origin, scope, workspaceId: create.workspaceId } };
-});
-
-const repositoryKey = (h: Fixture) => `repo-${sha256Hex(h.repository.commonDir)}`;
-
-const repositoryWriter = Effect.fnUntraced(function* (h: Fixture) {
-  const entered = yield* Deferred.make<void>();
-  const release = yield* Deferred.make<void>();
-  const store = yield* StateStore.pipe(Effect.provide(h.storeContext));
-  const writer = yield* Effect.forkScoped(
-    store.withLock(
-      repositoryKey(h),
-      Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
-      { mode: "exclusive", timeoutMs: 0 },
-    ),
-  );
-  yield* Deferred.await(entered);
-  return Deferred.succeed(release, undefined).pipe(Effect.andThen(Fiber.join(writer)));
 });
 
 test("revoking an SSH offer ends live exec but lets fetch finish before stop", () =>
@@ -107,7 +88,7 @@ test("revoking an SSH offer ends live exec but lets fetch finish before stop", (
   ));
 
 test.each(["revoked", "expired"] as const)(
-  "ends a live preview as %s even when its runtime probe stalls and the repository is locked",
+  "ends a live preview as %s even when its runtime probe stalls",
   (reason) =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
@@ -139,7 +120,6 @@ test.each(["revoked", "expired"] as const)(
         ),
       );
       yield* Deferred.await(entered);
-      yield* repositoryWriter(h);
       yield* TestClock.adjust("10 seconds");
       yield* TestClock.withLive(Deferred.await(reprobing).pipe(Effect.timeout("1 second")));
 
@@ -159,10 +139,6 @@ test.each(["direct", "inherited", "inspection", "predispatch"] as const)(
       const { selection } = yield* offered(h);
       const entered = yield* Deferred.make<void>();
       const closed = yield* Deferred.make<void>();
-      const rearmed = yield* Deferred.make<void>();
-      const store = yield* StateStore.pipe(Effect.provide(h.storeContext));
-      const clock = yield* Clock.Clock;
-      let contendedProbe: number | undefined;
       const root = source === "inherited" ? h.repository.root : "one";
       const grants = new Map([[root, "approved-digest"]]);
       let inspectionAllowed = true;
@@ -189,25 +165,7 @@ test.each(["direct", "inherited", "inspection", "predispatch"] as const)(
               return { check: Effect.sync(() => digest !== undefined && grants.get(root) === digest) };
             }),
         },
-      }).pipe(
-        Effect.provideService(StateStore, {
-          ...store,
-          withLock: (key, body, options) =>
-            store.withLock(key, body, options).pipe(
-              Effect.tapError((error) =>
-                key === repositoryKey(h) &&
-                options?.mode === "shared" &&
-                error instanceof StateStoreError &&
-                error.reason === "lock" &&
-                error.lockFailure === "timeout"
-                  ? Effect.gen(function* () {
-                      contendedProbe = yield* Effect.fiberId;
-                    })
-                  : Effect.void,
-              ),
-            ),
-        }),
-      );
+      }).pipe(Effect.provide(h.storeContext));
       const exec = yield* Effect.forkScoped(
         Effect.flip(
           target.withUse({ ...selection, kind: "exec" }, () =>
@@ -217,34 +175,11 @@ test.each(["direct", "inherited", "inspection", "predispatch"] as const)(
               return yield* Effect.never;
             }),
           ),
-        ).pipe(
-          Effect.provideService(Clock.Clock, {
-            ...clock,
-            sleep: (duration) =>
-              Effect.gen(function* () {
-                const wait = clock.sleep(duration);
-                if ((yield* Effect.fiberId) !== contendedProbe) return yield* wait;
-                // Register the actual next clock sleep before allowing the test to advance time.
-                const sleeper = yield* Effect.forkChild(wait, { startImmediately: true });
-                yield* Deferred.succeed(rearmed, undefined);
-                yield* Fiber.join(sleeper);
-              }),
-          }),
         ),
       );
       if (source !== "predispatch") {
         yield* Deferred.await(entered);
-        const release = yield* repositoryWriter(h);
         if (source === "inspection") inspectionAllowed = false;
-        yield* TestClock.adjust("5 seconds");
-        yield* TestClock.withLive(
-          Effect.raceFirst(Deferred.await(rearmed), Fiber.join(exec).pipe(Effect.flatMap(Effect.fail))).pipe(
-            Effect.timeout("1 second"),
-          ),
-        );
-        expect(yield* Deferred.isDone(closed)).toBe(false);
-
-        if (source === "inspection") yield* release;
         else if (source === "direct") grants.delete(root);
         else grants.set(root, "different-digest");
         yield* TestClock.adjust("5 seconds");
