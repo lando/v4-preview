@@ -63,7 +63,12 @@ const Failure = Schema.Union([
     { unsafePreserveChecks: true },
   ),
   Schema.Struct({ tag: Schema.Literal("admission"), reason: WorkspaceAdmissionError.fields.reason }),
-  Schema.Struct({ tag: Schema.Literal("request"), reason: WorkspaceRequestError.fields.reason }),
+  Schema.Struct({
+    tag: Schema.Literal("request"),
+    reason: WorkspaceRequestError.fields.reason.check(
+      Schema.makeFilter((reason) => reason !== "removed", { expected: "a recordable request reason" }),
+    ),
+  }),
   Schema.Struct({ tag: Schema.Literal("source"), reason: WorkspaceSourceError.fields.reason }),
   Schema.Struct({ tag: Schema.Literal("start"), reason: WorkspaceNotStartedError.fields.reason }),
   Schema.Struct({ tag: Schema.Literal("remove"), reason: WorkspaceRemoveRefusedError.fields.reason }),

@@ -12,6 +12,7 @@ import {
 } from "./intent.ts";
 import type { TargetBucket } from "./journal.ts";
 import { failureError, info, nextActions, recoveryAccess, recoveryActions } from "./receipts.ts";
+import { guardRemovalAuthority } from "./removal-authority.ts";
 import { allowedScope, offerIn, requestIn, sameScope, workspaceIn } from "./selectors.ts";
 import type { TargetState, TargetWorkspace } from "./state.ts";
 import type { TargetLocks } from "./target-locks.ts";
@@ -79,7 +80,7 @@ const observe = (context: TargetContext, input: ScopeAccess, item: TargetWorkspa
         uses,
       };
     }),
-  );
+  ).pipe(guardRemovalAuthority);
 
 /** Observation holds no workspace lock, so `next` comes from the latest record of the same generation. */
 const observedActions = Effect.fnUntraced(function* (
@@ -152,7 +153,7 @@ export const makeTargetReads = (context: TargetContext) => ({
             Effect.flatMap((path) =>
               path === undefined
                 ? Effect.succeedNone
-                : tryWithExistingSharedLock(path, Effect.scoped(git.head(item))),
+                : tryWithExistingSharedLock(path, Effect.scoped(git.head(item)).pipe(guardRemovalAuthority)),
             ),
             Effect.map(Option.getOrUndefined),
             Effect.result,

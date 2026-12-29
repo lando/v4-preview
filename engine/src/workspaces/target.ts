@@ -9,6 +9,7 @@ import { prepareCreate } from "./create-source.ts";
 import { WorkspaceIntent } from "./intent.ts";
 import { contention, failureError, receipt, unavailableRequest } from "./receipts.ts";
 import { reconcileOthers, reconcileWorkspace } from "./reconcile.ts";
+import { guardRemovalAuthority } from "./removal-authority.ts";
 import { offerIn } from "./selectors.ts";
 import { openWorkspaceTarget } from "./state.ts";
 import { makeTargetAdministration } from "./target-administration.ts";
@@ -52,6 +53,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     }
     let preflight: PreflightEvidence = "unread";
     let preflightWarnings: readonly string[] = [];
+    let enteredOwnerScope = false;
     const failures = makePreflightFailures(bucket, input);
     return yield* Effect.gen(function* () {
       const initial = yield* getState(bucket, input);
@@ -83,6 +85,8 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
             let found = lookup(before, input);
             preflight = found;
             if (found._tag === "Replay" || found._tag === "Failed") return yield* respond(found, input);
+            // From here through scope cleanup, the workspace lock prevents a concurrent tombstone.
+            enteredOwnerScope = true;
             const workspace = found.workspace;
             const visit = workspace && (yield* reconcileWorkspace(reconciliation, before, workspace));
             const warnings =
@@ -232,7 +236,13 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
           preflight = found;
         },
       });
-    }).pipe(Effect.catchCause((cause) => failures.report(cause, preflight, preflightWarnings)));
+    }).pipe(
+      Effect.catchCause((cause) => {
+        const reported = failures.report(cause, preflight, preflightWarnings);
+        // Scoped owner finalizers can fail after the verdict was formed.
+        return enteredOwnerScope ? reported.pipe(guardRemovalAuthority) : reported;
+      }),
+    );
   });
   return {
     mutate,

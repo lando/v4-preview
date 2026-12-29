@@ -17,9 +17,10 @@ import type {
   WorkspaceUseKind,
 } from "./capabilities.ts";
 import { contention, failureError, unavailable } from "./receipts.ts";
+import { guardRemovalAuthority } from "./removal-authority.ts";
 import { offerIn } from "./selectors.ts";
 import { quiesced, stopped } from "./settlement.ts";
-import type { TargetWorkspace } from "./state.ts";
+import type { TargetState, TargetWorkspace } from "./state.ts";
 import { type TargetContext, scopedWorkspace } from "./target-reads.ts";
 
 type Mode = "export" | WorkspaceUseKind;
@@ -112,10 +113,8 @@ export const makeTargetUses = (context: TargetContext) => ({
     const permission: "preview" | "host-session" | undefined =
       kind === "preview" ? "preview" : kind === "attach" && input.hostSession ? "host-session" : undefined;
     const access = { ...input, retirement, ...(permission === undefined ? {} : { permission }) };
-    const run = Effect.scoped(
-      Effect.gen(function* () {
-        const state = yield* context.bucket.get;
-        const workspace = yield* scopedWorkspace(state, input, retirement);
+    const runWorkspace = Effect.fnUntraced(
+      function* (workspace: TargetWorkspace, state: TargetState | null) {
         const denial = authorize(state, access);
         if (denial !== undefined) return yield* failureError(denial);
         const offer = state && offerIn(state, workspace.scope.offer);
@@ -225,8 +224,15 @@ export const makeTargetUses = (context: TargetContext) => ({
             );
           }
         }
-      }),
+      },
+      Effect.scoped,
+      guardRemovalAuthority,
     );
+    const run = Effect.gen(function* () {
+      const state = yield* context.bucket.get;
+      const workspace = yield* scopedWorkspace(state, input, retirement);
+      return yield* runWorkspace(workspace, state);
+    });
     const result = yield* context.locks.workspace(
       input.workspaceId,
       kind === "export" ? "exclusive" : "shared",

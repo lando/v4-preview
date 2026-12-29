@@ -2,6 +2,7 @@ import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import type { Headroom, ScopeAccess, WorkspaceOrigin } from "./capabilities.ts";
 import { capacity, requestedClaim } from "./capacity.ts";
 import { type WorkspaceIntent, intentDigest } from "./intent.ts";
+import { gone } from "./removal-authority.ts";
 import {
   allowedScope,
   currentRequestIn,
@@ -30,7 +31,8 @@ export const denied = (
   denial: NonNullable<Extract<TargetFailure, { tag: "machine" }>["denial"]>,
 ): TargetFailure => ({ tag: "machine", reason: "denied", denial });
 export const invalidState = { tag: "request", reason: "invalid-state" } as const;
-export const gone = { tag: "request", reason: "removed" } as const;
+export { gone };
+
 const stale = { tag: "request", reason: "stale" } as const;
 
 export const authorize = (

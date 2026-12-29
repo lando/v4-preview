@@ -13,6 +13,7 @@ import {
 import { WorkspaceReceipt } from "@lando/sdk/schema";
 import type { ProviderError, ProviderSelectionError } from "@lando/sdk/services";
 import { Cause, Effect, Schema } from "effect";
+import { normalizeRemovalCause } from "./removal-authority.ts";
 
 export type WorkspaceOwnerError =
   | ProviderError
@@ -115,7 +116,7 @@ export const primaryWorkspaceFailure = <E>(cause: Cause.Cause<E>): E | undefined
 };
 
 export const failWithOwnerReceipt = <E>(cause: Cause.Cause<E>, receipt: WorkspaceReceipt) =>
-  Effect.failCause(annotateWorkspaceReceipt(cause, receipt));
+  Effect.failCause(annotateWorkspaceReceipt(normalizeRemovalCause(cause), receipt));
 
 export const receiptFromOwnerCause = <E>(cause: Cause.Cause<E>): WorkspaceReceipt | undefined =>
   failureOutcomeFromCause(cause).workspaceReceipt;

@@ -8,6 +8,7 @@ import { expiryDue } from "./expiry.ts";
 import { WorkspaceIntent } from "./intent.ts";
 import { failureError, unavailable } from "./receipts.ts";
 import { probeWorkspace } from "./reconcile.ts";
+import { guardRemovalAuthority } from "./removal-authority.ts";
 import { currentRequestIn } from "./selectors.ts";
 import { observedReconciliation, quiesced } from "./settlement.ts";
 import { type TargetWorkspace, initialTargetState } from "./state.ts";
@@ -37,7 +38,7 @@ export const makeTargetQuote =
         if (found._tag === "Replay") return yield* failureError({ tag: "request", reason: "invalid-state" });
         const { sampleHeadroom, lifecycle } = context.capabilities;
         if (sampleHeadroom === undefined || lifecycle === undefined) return yield* unavailable();
-        const sample = yield* sampleHeadroom;
+        const sample = yield* sampleHeadroom.pipe(guardRemovalAuthority);
         const budget = budgetFor(state, sample);
         const requested = requestedClaim(state, intent, sample);
         const mode = input.origin.origin === "native" ? "local" : "named";
@@ -64,7 +65,9 @@ export const makeTargetQuote =
             const uses = yield* context.locks.transients.counts(workspace.id);
             if (Object.values(uses).some((count) => typeof count === "number" && count > 0)) return unchanged;
             if (yield* context.locks.reconciliationContended(workspace.id)) return unchanged;
-            const { observation } = yield* probeWorkspace(lifecycle, workspace, "bounded");
+            const { observation } = yield* probeWorkspace(lifecycle, workspace, "bounded").pipe(
+              guardRemovalAuthority,
+            );
             const { held, operation } = observedReconciliation(
               workspace,
               observation,

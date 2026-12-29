@@ -4,7 +4,6 @@ import {
   WorkspaceNotFoundError,
   WorkspaceNotStartedError,
   WorkspaceRemoveRefusedError,
-  WorkspaceRequestError,
   WorkspaceSourceError,
   WorkspaceUnavailableError,
   WorkspaceUncertainError,
@@ -15,6 +14,7 @@ import type { WorkspaceCapabilityError } from "./capabilities.ts";
 import { guidance, unavailableRemediation, uncertainRemediation } from "./guidance.ts";
 import type { WorkspaceIntent } from "./intent.ts";
 import { ReplayedOwnerFailure, recordOwnerFailure } from "./owner-failure.ts";
+import { presentRequestFailure, recordRequestFailure } from "./removal-authority.ts";
 import { offerIn } from "./selectors.ts";
 import type {
   RecordedInfo,
@@ -166,7 +166,7 @@ const presentFailure = (failure: TargetFailure, value?: WorkspaceReceipt, diagno
     case "admission":
       return new WorkspaceAdmissionError({ ...props, reason: failure.reason });
     case "request":
-      return new WorkspaceRequestError({ ...props, reason: failure.reason });
+      return presentRequestFailure(failure, props);
     case "machine":
       return new WorkspaceMachineError({
         ...props,
@@ -189,7 +189,7 @@ export const recordable = (error: WorkspaceCapabilityError): TargetFailure | und
     case "WorkspaceAdmissionError":
       return { tag: "admission", reason: error.reason };
     case "WorkspaceRequestError":
-      return { tag: "request", reason: error.reason };
+      return recordRequestFailure(error.reason);
     case "WorkspaceMachineError":
       return {
         tag: "machine",
