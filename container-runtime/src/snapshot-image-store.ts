@@ -153,7 +153,14 @@ export const inspectSnapshotImage = Effect.fnUntraced(function* (
   const image = yield* readSnapshotImage(engine, snapshot.id, operation);
   if (!image) {
     if (snapshot.provider === "lando" && snapshot.engine === undefined)
-      return yield* Effect.fail(failure("The original engine of this missing snapshot is unknown."));
+      return yield* new VolumeOperationError({
+        providerId: connection.providerId,
+        operation,
+        store: connection.store,
+        message: "This older snapshot has no recorded engine, and Lando couldn't find its image here.",
+        remediation:
+          "Reconnect the engine that still holds the original snapshot image. If the image is permanently gone, Lando can't verify its engine and must keep the catalog entry.",
+      });
     if (operation !== "restoreVolume")
       yield* requireMissingImage(engine, { id: snapshot.id, digest: snapshot.digest }, operation);
     return { engine, digest: undefined };
