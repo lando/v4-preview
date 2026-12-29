@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { mkdir, open, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
-import { type InertGitHost, gitFs, optionalStat } from "./inert-git.ts";
+import { type InertGitHost, alternateObjects, gitFs, optionalStat } from "./inert-git.ts";
 import { repositoryError } from "./repository-error.ts";
 import type { PinnedGit } from "./worktree-pin.ts";
 
@@ -105,4 +105,62 @@ export const personalSettings = Effect.fnUntraced(function* (
     }
   }
   return { XDG_CONFIG_HOME: xdg };
+});
+
+export const openWorktreeView = Effect.fnUntraced(function* (
+  host: InertGitHost,
+  repo: PinnedGit,
+  options: { readonly head: string },
+) {
+  const { directory, pin, config } = repo;
+  const dir = join(directory, "view");
+  const format = repo.objectFormat;
+  const core = [
+    `repositoryformatversion=${format === "sha256" ? "1" : "0"}`,
+    "untrackedcache=false",
+    "bare=false",
+    ...(yield* contentSettings(config, [
+      "filemode",
+      "ignorecase",
+      "symlinks",
+      "precomposeunicode",
+      "longpaths",
+    ])),
+  ];
+  yield* Effect.uninterruptible(
+    gitFs(async () => {
+      await mkdir(dir, { mode: 0o700 });
+      for (const name of ["objects", "objects/pack", "refs", "info"])
+        await mkdir(join(dir, name), { mode: 0o700 });
+      await writeFile(
+        join(dir, "config"),
+        `[core]\n${core.join("\n")}\n${format === "sha256" ? "[extensions]\nobjectformat=sha256\n" : ""}`,
+        { mode: 0o600 },
+      );
+      await writeFile(join(dir, "HEAD"), `${options.head}\n`, { mode: 0o600 });
+    }, "Could not prepare the private Git view."),
+  );
+  yield* copyRegular(join(pin.commonDir, "info", "exclude"), join(dir, "info", "exclude"));
+  // Attributes influence bytes even without a driver. No driver config enters this view.
+  yield* copyRegular(join(pin.commonDir, "info", "attributes"), join(dir, "info", "attributes"));
+  const personal = yield* personalSettings(host, repo, join(dir, "xdg"));
+  const selectors = {
+    GIT_DIR: dir,
+    GIT_WORK_TREE: pin.root,
+    ...personal,
+  };
+  const alternate = { GIT_ALTERNATE_OBJECT_DIRECTORIES: alternateObjects(pin.commonDir) };
+  const index = (name: string) =>
+    repo.git({
+      ...selectors,
+      ...alternate,
+      GIT_INDEX_FILE: join(dir, name),
+    });
+  return {
+    dir,
+    git: index("index"),
+    index,
+    isolated: repo.git(selectors),
+    ignoreCase: gitBoolean(config.get("core.ignorecase") ?? "false") === "true",
+  };
 });

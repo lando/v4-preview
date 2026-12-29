@@ -29,7 +29,7 @@ export const removeGitFolder = async (path: string): Promise<void> => {
 
 export const gitStages = makeStageClaims(
   "Git staging entry",
-  (prefix) => /^git-session$/u.test(prefix),
+  (prefix) => /^git-(?:session|bundle)$/u.test(prefix),
   removeGitFolder,
 );
 

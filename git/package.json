@@ -16,11 +16,14 @@
     "bun": ">=1.5.0"
   },
   "exports": {
+    "./bundle": "./src/bundle.ts",
+    "./commits": "./src/commits.ts",
     "./git-file-states": "./src/git-file-states.ts",
     "./ignore-rules": "./src/ignore-rules.ts",
     "./inert-git": "./src/inert-git.ts",
     "./linked-worktree": "./src/linked-worktree.ts",
     "./ref": "./src/ref.ts",
+    "./ref-mutation": "./src/ref-mutation.ts",
     "./repository": "./src/repository.ts",
     "./repository-error": "./src/repository-error.ts",
     "./repository-request": "./src/repository-request.ts",
