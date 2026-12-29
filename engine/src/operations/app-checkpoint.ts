@@ -34,7 +34,7 @@ import {
   selectCheckpointRestore,
   selectCheckpointStores,
 } from "./checkpoint-selection.ts";
-import { checkpointStores } from "./checkpoint-stores.ts";
+import { checkpointStores, withCheckpointParticipant } from "./checkpoint-stores.ts";
 import { withRecoveryEvents } from "./recovery-events.ts";
 
 type Confirm<E, R> = (description: string) => Effect.Effect<void, E, R>;
@@ -58,7 +58,7 @@ export const createAppCheckpoint = Effect.fn("AppCheckpoint.create")(function* (
           ),
         );
       }),
-    ),
+    ).pipe(withCheckpointParticipant),
   );
 });
 
@@ -128,7 +128,7 @@ export const listAppCheckpoints = Effect.fn("AppCheckpoint.list")(function* () {
     listCheckpoints(owner).pipe(Effect.flatMap(describeCheckpoints)),
   );
   return { checkpoints } satisfies AppCheckpointListResult;
-});
+}, withCheckpointParticipant);
 
 const previewRestore = Effect.fnUntraced(function* (
   checkpoint: AppCheckpointInfo,
@@ -187,7 +187,7 @@ export const restoreAppCheckpoint = Effect.fn("AppCheckpoint.restore")(function*
     owner,
     withCheckpointTarget(owner, (target) => restoreCheckpoint(checkpoint, target, input, preview?.identity)),
   );
-});
+}, withCheckpointParticipant);
 
 export const removeAppCheckpoint = Effect.fn("AppCheckpoint.remove")(function* <E = never, R = never>(
   input: { readonly reference: string },

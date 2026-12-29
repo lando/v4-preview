@@ -33,12 +33,7 @@ import { prepareProvider } from "../providers/prepared.ts";
 import { readJournal } from "./accelerated-start-journal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { appliedStateTarget } from "./applied-state-target.ts";
-import {
-  type CheckpointStore,
-  checkpointSqliteTargets,
-  sqlParticipant,
-  withCheckpointParticipant,
-} from "./checkpoint-stores.ts";
+import { type CheckpointStore, checkpointSqliteTargets, sqlParticipant } from "./checkpoint-stores.ts";
 
 export const checkpointOwner = Effect.fn("AppCheckpoint.owner")(function* () {
   return yield* resolveAppIdentity((yield* findAppRoot()) ?? (yield* discoveryCwd()));
@@ -103,7 +98,6 @@ export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(functi
   return yield* withResolvedCwd(
     owner.appRoot,
     Effect.suspend(() => body({ plan, provider, resolved })).pipe(
-      withCheckpointParticipant,
       Effect.provideService(RuntimeProvider, provider),
       Effect.provideService(RuntimeCwd, owner.appRoot),
     ),
