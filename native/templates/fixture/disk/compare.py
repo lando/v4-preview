@@ -49,6 +49,12 @@ def reference_suite(stage, *, dry_run_only):
                        check=True, cwd=ROOT, stdout=out, timeout=30)
     subprocess.run(["blood", "--frozen", "build", "preview.main", "--release", "-o", "suite/preview"],
                    cwd=stage, check=True, timeout=120)
+    if dry_run_only:
+        # Also exercise the public Stdio planner, independently of the CLI probe.
+        for filename in ("main.blood", "package.blood"):
+            shutil.copyfile(ROOT / "preview" / filename, stage / "preview" / filename)
+        subprocess.run(["blood", "--frozen", "build", "preview.main", "--release", "-o", "suite/planner"],
+                       cwd=stage, check=True, timeout=120)
     return isolated_suite(suite, "readonly" if dry_run_only else "cases", WEB.encode())
 
 

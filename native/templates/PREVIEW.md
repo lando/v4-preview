@@ -26,8 +26,9 @@ an empty service selects the primary, web or first service, or leaves Redis
 unbound if none exist. For Mailpit leave service empty.
 
 The restricted LF-terminated root grammar accepts name, optional
-`lando: "^4"`, optional primary, up to 32 services and at most one final
-include for this instance, in that order. Use the two-space layout in
+`lando: "^4"`, optional primary, up to 32 services in any top-level order. Each
+field may occur only once. One include for this instance may follow as the
+final field. Service order and original bytes are preserved. Use the layout in
 `test_add_reference.py`. Services require type and may have acyclic
 depends_on, Mailpit mailFrom false, LOG_LEVEL debug or synthetic Redis
 URLs. This parser does no general schema or service validation. It refuses

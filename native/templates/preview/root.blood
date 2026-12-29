@@ -112,26 +112,31 @@ priv fn read_service(lines: Vec<str>, mut cursor: u64) -> Service fails { Invali
 fn parse_root(text: str) -> Root fails { Invalid } {
     if text.len() > 16384 || !text.ends_with("\n") || text.contains("\r") || !std.text.is_ascii(text) { fail .Input }
     let lines = std.text.lines(text)
-    if lines.is_empty() || !lines[0].starts_with("name: ") { fail .Input }
-    let root = Root { name: identifier(lines[0][6..].clone())? }
-    let cursor = 1u64
-    if cursor < lines.len() && lines[cursor] == "lando: \"^4\"" { cursor += 1 }
+    let root = Root { name: "" }
+    let cursor = 0u64
+    let versioned = false
     let names = Vec.new<str>()
-    if cursor < lines.len() && lines[cursor].starts_with("primary: ") {
-        root.primary = identifier(lines[cursor][9..].clone())?
+    while cursor < lines.len() && lines[cursor] != "includes:" {
+        let field = lines[cursor]
         cursor += 1
+        if field.starts_with("name: ") && root.name.is_empty() {
+            root.name = identifier(field[6..].clone())?
+        } else if field == "lando: \"^4\"" && !versioned {
+            versioned = true
+        } else if field.starts_with("primary: ") && root.primary.is_empty() {
+            root.primary = identifier(field[9..].clone())?
+        } else if field == "services:" && root.services.is_empty() {
+            while cursor < lines.len() && lines[cursor].starts_with("  ") {
+                if names.len() >= 32 { fail .Input }
+                let service = read_service(lines, mut cursor)?
+                if names.contains(service.name) { fail .Input }
+                names.push(service.name.clone())
+                root.services.push(service)
+            }
+            if root.services.is_empty() { fail .Input }
+        } else { fail .Input }
     }
-    if cursor < lines.len() && lines[cursor] == "services:" {
-        cursor += 1
-        while cursor < lines.len() && lines[cursor].starts_with("  ") {
-            if names.len() >= 32 { fail .Input }
-            let service = read_service(lines, mut cursor)?
-            if names.contains(service.name) { fail .Input }
-            names.push(service.name.clone())
-            root.services.push(service)
-        }
-        if root.services.is_empty() { fail .Input }
-    }
+    if root.name.is_empty() { fail .Input }
     if !root.primary.is_empty() && !names.contains(root.primary) { fail .Input }
     // A missing dependency or cycle leaves a nonempty set with no ready node.
     let ready = Vec.new<str>()

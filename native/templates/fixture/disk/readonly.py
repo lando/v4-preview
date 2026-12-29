@@ -148,6 +148,34 @@ def compare(fixture, name, mask, web, fragment):
     return fragment, refused
 
 
+def reordered(fixture, name, text):
+    from cases import invoke, same
+
+    work = fixture.root / "shop"
+    work.mkdir(mode=0o700)
+    root = work / ".lando.yml"
+    root.write_bytes(text.encode())
+    root.chmod(0o600)
+    view, ids = acquire(fixture.root, name)
+    args = ["create", name, "--add", "--no-interactive", "--format=json", "--dry-run"]
+    plan = invoke(fixture, work, args)["result"]
+    require(acquire(fixture.root, name) == (view, ids), "reference mutation")
+    for key in ("project", "destination"):
+        require(plan[key] == str(work), "reference destination")
+        plan[key] = work.name
+    request = dict(template=name, project=work.name, instance=name, service="", files=view["files"])
+    proc = fixture.run("/suite/planner", work, [], wire(request))
+    require(proc.returncode == 0 and not proc.stderr, "planner failed")
+    actual = json.loads(proc.stdout)
+    require(actual["ok"] is True and actual["applyEnabled"] is False and same(actual["result"], plan),
+            ("reordered plan mismatch", name, text))
+    for write, row in zip(actual["writes"], plan["files"], strict=True):
+        data = write["content"].encode()
+        require(write["path"] == row["path"] and sha256(data).hexdigest() == row["digest"]
+                and len(data) == row["byteLength"], "proposed bytes")
+    require(acquire(fixture.root, name) == (view, ids), "planner mutation")
+
+
 def main():
     if os.getpid() != 1 or os.getcwd() != "/suite":
         raise RuntimeError("private supervisor required")
@@ -160,7 +188,7 @@ def main():
     web = sys.stdin.buffer.read(1024)
     require(web == b"name: shop\nservices:\n  web:\n    type: node:22\n", "fixture")
     unsafe = unsafe_cases(Fixture)
-    matched = refused = 0
+    matched = refused = layouts = 0
     for name in ("redis", "mailpit"):
         fragment = None
         for mask in range(4):
@@ -169,8 +197,18 @@ def main():
                 fragment, count = compare(fixture, name, mask, web, fragment)
                 matched += 1
                 refused += count
+        for text in (
+            'lando: "^4"\nname: shop\n',
+            "services:\n  api:\n    type: node:22\nname: store\n",
+            'primary: jobs\nlando: "^4"\n' + web.decode() + "  jobs:\n    type: php:8.4\n",
+            web.decode() + '  inbox:\n    type: mailpit\nprimary: web\nlando: "^4"\n',
+        ):
+            fixture = Fixture()
+            with fixture:
+                reordered(fixture, name, text)
+                layouts += 1
     require(not os.listdir("/tmp"), "leftover fixture")
-    print(json.dumps(dict(matched=matched, refused=refused, unsafe=unsafe)))
+    print(json.dumps(dict(matched=matched, layouts=layouts, refused=refused, unsafe=unsafe)))
 
 
 if __name__ == "__main__":

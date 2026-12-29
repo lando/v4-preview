@@ -1,5 +1,6 @@
 """No reference binary or project access needed to test the snapshot boundary."""
 from hashlib import sha256
+from itertools import permutations
 import json
 from pathlib import Path
 import subprocess
@@ -83,6 +84,22 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(self.invoke(request(name, linked))["writes"], [fragment])
             self.assertEqual(self.invoke(request(name, root, original))["writes"], [merged])
             self.refuse(request(name, root, entry("changed\n", path)), "TemplateConflictError")
+
+    def test_root_field_order(self):
+        services = "services:\n  web:\n    type: node:22\n  jobs:\n    type: php:8.4\n"
+        fields = ("name: store\n", 'lando: "^4"\n', "primary: jobs\n", services)
+        for order in permutations(fields):
+            text = "".join(order)
+            wire = self.invoke(request("redis", entry(text)))
+            self.assertEqual(wire["result"]["answers"], {"service": "jobs"})
+            self.assertEqual(wire["result"]["lando"]["app"], "store")
+            merged = wire["writes"][1]["content"]
+            self.assertEqual(merged, text + "includes:\n  - .lando/redis.yml\n")
+            self.assertEqual(self.invoke(request("redis", entry(merged)))["writes"], wire["writes"][:1])
+        for duplicate in (*fields[:3], "services:\n  other:\n    type: php\n"):
+            self.refuse(request("redis", entry("".join(fields) + duplicate)))
+        self.refuse(request("redis", entry(services + "primary: web\n")))
+        self.refuse(request("redis", entry(services + "name: shop\nprimary: missing\n")))
 
     def test_missing(self):
         for name in DIGESTS:
