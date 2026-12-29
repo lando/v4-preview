@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Effect } from "effect";
 import {
   gitAddWorktree,
   gitRemoveWorktree,
@@ -31,6 +32,32 @@ fixture(
 );
 
 fixture(
+  "refuses a same-branch replacement after Git reports a clean final status",
+  async ({ parent, root, git, run }) => {
+    const path = join(parent, "reviewed");
+    const target = await run(gitAddWorktree({ root, path, branch: "feature" }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const input = { root, target, reviewed, force: false };
+    await run(requireRemovableWorktree(input));
+    let checks = 0;
+    const remove = run(gitRemoveWorktree(input), (runner) => ({
+      ...runner,
+      run: (request) =>
+        Effect.gen(function* () {
+          const result = yield* runner.run(request);
+          if (request.cwd === path && request.args.includes("status") && ++checks === 2) {
+            yield* Effect.promise(() => git(root, "worktree", "remove", path));
+            yield* Effect.promise(() => git(root, "worktree", "add", path, "feature"));
+          }
+          return result;
+        }),
+    }));
+    await expect(remove).rejects.toMatchObject({ reason: "worktree-changed", path });
+    expect(await git(path, "rev-parse", "HEAD")).toBe(target.head);
+  },
+);
+
+fixture(
   "creates a clean linked checkout and removes it even when invoked from that checkout",
   async ({ parent, root, head, git, run }) => {
     const path = join(parent, "next");
@@ -40,7 +67,8 @@ fixture(
       { path: root, head, branch: "trunk", main: true },
       { path, head, branch: "work", main: false },
     ]);
-    await run(gitRemoveWorktree({ root: path, target, force: false }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    await run(gitRemoveWorktree({ root: path, target, reviewed, force: false }));
     expect(await Bun.file(join(path, "tracked.txt")).exists()).toBe(false);
     expect(await git(root, "rev-parse", "refs/heads/work")).toBe(head);
   },
@@ -78,8 +106,10 @@ fixture(
 
     const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
     expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
-    await run(requireRemovableWorktree({ root, target, force: false }));
-    await run(gitRemoveWorktree({ root, target, force: false }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const input = { root, target, reviewed, force: false };
+    await run(requireRemovableWorktree(input));
+    await run(gitRemoveWorktree(input));
     expect(await Bun.file(marker).exists()).toBe(false);
     expect(await readFile(join(root, ".git", "config"))).toEqual(config);
   },
@@ -140,14 +170,15 @@ fixture(
   async ({ parent, root, git, run }) => {
     const path = join(parent, "stale");
     const target = await run(gitAddWorktree({ root, path, branch: "stale" }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     await git(path, "commit", "--quiet", "--allow-empty", "-m", "Changed after review");
-    await expect(run(gitRemoveWorktree({ root, target, force: true }))).rejects.toMatchObject({
+    await expect(run(gitRemoveWorktree({ root, target, reviewed, force: true }))).rejects.toMatchObject({
       reason: "changed",
     });
     const head = await git(path, "rev-parse", "HEAD");
     await rm(path, { recursive: true });
     await expect(
-      run(gitRemoveWorktree({ root, target: { ...target, head }, force: true })),
+      run(gitRemoveWorktree({ root, target: { ...target, head }, reviewed, force: true })),
     ).rejects.toMatchObject({
       reason: "stale-worktree",
     });
@@ -163,7 +194,8 @@ fixture(
     await git(root, "worktree", "add", "-b", "caller", caller);
     await git(caller, "commit", "--quiet", "--allow-empty", "-m", "Not in main");
     const target = await run(gitAddWorktree({ root: caller, path, branch: "target" }));
-    const input = { root: caller, target, force: false };
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const input = { root: caller, target, reviewed, force: false };
     await expect(run(requireRemovableWorktree(input))).rejects.toMatchObject({ reason: "unmerged" });
     await git(root, "merge", "--ff-only", target.head);
     await run(requireRemovableWorktree(input));
@@ -180,7 +212,8 @@ fixture(
   async ({ parent, root, head, git, run }) => {
     const path = join(parent, "locked");
     const target = await run(gitAddWorktree({ root, path, branch: "locked" }));
-    const input = { root, target, force: true };
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const input = { root, target, reviewed, force: true };
     await git(root, "worktree", "lock", path);
     await expect(run(gitRemoveWorktree(input))).rejects.toMatchObject({ reason: "locked" });
     await expect(

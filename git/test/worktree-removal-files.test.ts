@@ -8,6 +8,7 @@ import {
   gitRemoveWorktree,
   readWorktreeLocalForRemoval,
   requireRemovableWorktree,
+  worktreeIncarnation,
 } from "../src/worktrees.ts";
 import { worktreeFixture } from "./worktree-fixture.ts";
 
@@ -26,7 +27,8 @@ worktreeFixture(
     const file = join(path, "private", "note.txt");
     await mkdir(join(path, "private"));
     await writeFile(file, "keep me");
-    const current = { ...input, target: { ...target, head } };
+    const reviewed = await run(worktreeIncarnation({ ...target, head }, join(root, ".git")));
+    const current = { ...input, target: { ...target, head }, reviewed };
     expect(await git(path, "status", "--porcelain")).toBe("");
     await expect(run(requireRemovableWorktree(current))).rejects.toMatchObject({ reason: "dirty" });
     await expect(run(gitRemoveWorktree(current))).rejects.toMatchObject({ reason: "dirty" });
@@ -64,10 +66,12 @@ for (const kind of ["ignored", "unignored"] as const) {
         await writeFile(file, content);
         const local = await run(readWorktreeLocalForRemoval(path));
         if (local === undefined) throw new Error("Fixture has no regular local override.");
-        const input = { root, target, force: false, managedLocal: local.proof };
+        const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+        const input = { root, target, reviewed, force: false, managedLocal: local.proof };
         await run(requireRemovableWorktree(input));
 
         let checkedStatus = false;
+        let attemptedRemoval = false;
         const lateFile = join(path, "late.txt");
         const exit = await run(Effect.exit(gitRemoveWorktree(input)), (runner) => ({
           ...runner,
@@ -83,6 +87,7 @@ for (const kind of ["ignored", "unignored"] as const) {
                 checkedStatus = true;
               }
               if (request.args.includes("remove")) {
+                attemptedRemoval = true;
                 if (changedHead)
                   yield* Effect.promise(() =>
                     git(path, "commit", "--quiet", "--allow-empty", "-m", "New HEAD"),
@@ -94,7 +99,7 @@ for (const kind of ["ignored", "unignored"] as const) {
               }
               if (
                 failure === "unverified" &&
-                checkedStatus &&
+                attemptedRemoval &&
                 request.cwd === path &&
                 request.args.includes("rev-parse")
               )
@@ -137,7 +142,8 @@ for (const kind of ["ignored", "unignored"] as const) {
       await expect(run(requireRemovableWorktree(input))).rejects.toMatchObject({ reason: "dirty" });
       const local = await run(readWorktreeLocalForRemoval(path));
       if (local === undefined) throw new Error("Fixture has no regular local override.");
-      const proven = { ...input, managedLocal: local.proof };
+      const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+      const proven = { ...input, reviewed, managedLocal: local.proof };
       await run(requireRemovableWorktree(proven));
       expect(await readFile(file, "utf8")).toBe("name: generated\n");
       await run(gitRemoveWorktree(proven));
@@ -160,7 +166,8 @@ for (const kind of ["ignored", "unignored"] as const) {
         await writeFile(file, "name: generated\n");
         const local = await run(readWorktreeLocalForRemoval(path));
         if (local === undefined) throw new Error("Fixture has no regular local override.");
-        const input = { root, target, force: false, managedLocal: local.proof };
+        const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+        const input = { root, target, reviewed, force: false, managedLocal: local.proof };
         if (phase === "removal") await run(requireRemovableWorktree(input));
 
         await writeFile(file, "name: edited\n");
@@ -195,7 +202,10 @@ worktreeFixture(
     const head = await git(path, "rev-parse", "HEAD");
     await git(root, "merge", "--ff-only", head);
     await writeFile(join(path, "private.txt"), "keep me");
-    await expect(run(gitRemoveWorktree({ ...input, target: { ...target, head } }))).rejects.toMatchObject({
+    const reviewed = await run(worktreeIncarnation({ ...target, head }, join(root, ".git")));
+    await expect(
+      run(gitRemoveWorktree({ ...input, target: { ...target, head }, reviewed })),
+    ).rejects.toMatchObject({
       reason: "dirty",
     });
     expect(await readFile(file, "utf8")).toBe("name: modified\n");
@@ -216,7 +226,8 @@ worktreeFixture(
     if (local === undefined) throw new Error("Fixture has no regular local override.");
     await rm(localFile);
     await symlink(file, localFile);
-    const input = { root, target, force: false, managedLocal: local.proof };
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const input = { root, target, reviewed, force: false, managedLocal: local.proof };
     await expect(run(gitRemoveWorktree(input))).rejects.toMatchObject({ reason: "dirty" });
     expect(await readFile(join(path, ".lando.local.yml"), "utf8")).toBe("name: user\n");
   },
@@ -235,8 +246,9 @@ worktreeFixture(
     await rename(localFile, join(parent, "original.yml"));
     await writeFile(localFile, local.content);
 
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     await expect(
-      run(gitRemoveWorktree({ root, target, force: false, managedLocal: local.proof })),
+      run(gitRemoveWorktree({ root, target, reviewed, force: false, managedLocal: local.proof })),
     ).rejects.toMatchObject({ reason: "dirty" });
     expect(await readFile(localFile, "utf8")).toBe("name: generated\n");
   },

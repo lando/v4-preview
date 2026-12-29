@@ -160,6 +160,9 @@ events:
   pre-start:
     - service: ":host"
       cmd: pwd > hook-cwd
+  pre-destroy:
+    - service: ":host"
+      cmd: pwd >> teardown-cwd
 `;
     yield* write(join(shop, ".lando.local.yml"), local);
 
@@ -188,4 +191,20 @@ events:
     yield* create(context, shop, args);
     expect((yield* read(join(target, "hook-cwd"))).trim()).toBe(target);
     expect(existsSync(join(shop, "hook-cwd"))).toBe(false);
+
+    const destroy = ["worktree:destroy", target, "--yes"];
+    yield* succeed(context, target, ["app:trust", "--revoke"]);
+    expect(yield* refuse(context, shop, [...destroy, "--trust-project"])).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      appRoot: target,
+    });
+    expect(existsSync(join(target, "teardown-cwd"))).toBe(false);
+    expect((yield* list(context, shop)).get("shop-copied")?.status).toBe("active");
+
+    yield* succeed(context, target, ["app:trust"]);
+    const nested = join(shop, "nested");
+    yield* write(join(nested, ".lando.yml"), landofile);
+    yield* succeed(context, nested, destroy);
+    expect((yield* read(join(target, "teardown-cwd"))).trim()).toBe(target);
+    expect((yield* list(context, shop)).get("shop-copied")?.status).toBe("stopped");
   });

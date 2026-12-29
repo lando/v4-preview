@@ -95,7 +95,7 @@ export const verifyLinkedWorktree = Effect.fnUntraced(function* (
     return yield* unverifiedWorktree(tree.path, tree.main);
 });
 
-export const inWorktree = <A, E, R>(path: string, body: Effect.Effect<A, E, R>) =>
+const inWorktree = <A, E, R>(path: string, body: Effect.Effect<A, E, R>) =>
   withAppDiscovery(path, body.pipe(Effect.provideService(RuntimeCwd, path)));
 
 /** Capture the directory before checking its Git registration or reading its Landofile. */

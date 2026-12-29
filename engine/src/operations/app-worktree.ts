@@ -1,4 +1,10 @@
-import { type GitWorktree, gitRemoveWorktree, requireRemovableWorktree } from "@lando/git/worktrees";
+import {
+  type GitWorktree,
+  gitRemoveWorktree,
+  requireRemovableWorktree,
+  verifyWorktreeIncarnation,
+  worktreeIncarnation,
+} from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
 import { AppWorktreeError } from "@lando/sdk/errors";
@@ -14,6 +20,7 @@ import { Effect } from "effect";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
+import { canonicalAppRoot } from "./app-root-identity.ts";
 import { appliedStateTarget } from "./applied-state-target.ts";
 import { destroyApp } from "./destroy.ts";
 import { observeHostInventory } from "./host-inventory.ts";
@@ -22,7 +29,8 @@ import { proveWorktreeLocal, readLocalWorktree } from "./worktree-local.ts";
 import { observeWorktrees } from "./worktree-observation.ts";
 import {
   type WorktreeRepository,
-  inWorktree,
+  inWorktreeTarget,
+  pinWorktreeTarget,
   readWorktreeRepository,
   verifyLinkedWorktree,
   withWorktreeRepository,
@@ -77,6 +85,9 @@ const preflightDestroy = Effect.fnUntraced(function* (
   target: GitWorktree,
   input: DestroyWorktreeOptions,
 ) {
+  const root = AbsolutePath.make(target.path);
+  const source = yield* canonicalAppRoot((yield* findAppRoot()) ?? repository.checkout.path);
+  const pinned = yield* pinWorktreeTarget(AbsolutePath.make(source), root);
   yield* verifyLinkedWorktree(repository, target);
   if (input.removeGitWorktree === true && isPathWithin(target.path, repository.cwd))
     return yield* new AppWorktreeError({
@@ -85,7 +96,8 @@ const preflightDestroy = Effect.fnUntraced(function* (
       message: "Cannot remove the Git worktree containing the calling directory.",
       remediation: "Change to a different checkout before removing the Git worktree.",
     });
-  if (input.removeGitWorktree !== true) return undefined;
+  const reviewed = yield* worktreeIncarnation(target, repository.commonDir);
+  if (input.removeGitWorktree !== true) return { pinned, reviewed };
   const force = input.force === true;
   const managedLocal = force ? undefined : yield* proveWorktreeLocal(target.path);
   const removal = {
@@ -95,7 +107,7 @@ const preflightDestroy = Effect.fnUntraced(function* (
     ...(managedLocal === undefined ? {} : { managedLocal }),
   };
   yield* requireRemovableWorktree(removal);
-  return removal;
+  return { pinned, reviewed, removal };
 });
 
 const destroyExactWorktree = Effect.fnUntraced(function* (
@@ -155,7 +167,8 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
 ) {
   const repository = yield* readWorktreeRepository();
   const target = yield* selectWorktree(repository, input.name);
-  yield* preflightDestroy(repository, target, input);
+  const { pinned, reviewed, removal } = yield* preflightDestroy(repository, target, input);
+  const root = pinned.targetRoot;
   const consequences = [
     "remove the app's containers and routes",
     ...(input.volumes === true || input.purge === true ? ["delete its app-owned data volumes"] : []),
@@ -176,16 +189,16 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
     withAppMutationLock(
       { kind: "user", id: target.path, root: target.path },
       Effect.gen(function* () {
-        // Recheck the reviewed checkout and keep that file proof through final removal.
-        const removal = yield* preflightDestroy(current, target, input);
-        const root = AbsolutePath.make(target.path);
-        if (input.removeGitWorktree === true && input.force !== true)
-          yield* inWorktree(root, refuseWorktreeTeardownHooks(root));
+        yield* verifyLinkedWorktree(current, target);
+        if (removal !== undefined) yield* requireRemovableWorktree(removal);
+        yield* verifyWorktreeIncarnation(target, current.commonDir, reviewed);
+        if (removal !== undefined && !removal.force)
+          yield* inWorktreeTarget(pinned, refuseWorktreeTeardownHooks(root));
         return yield* withRecoveryEvents(
           "worktree-destroy",
           Effect.gen(function* () {
-            yield* inWorktree(root, destroyExactWorktree(root, input, yes));
-            if (removal !== undefined) yield* gitRemoveWorktree(removal);
+            yield* inWorktreeTarget(pinned, destroyExactWorktree(root, input, yes));
+            if (removal !== undefined) yield* gitRemoveWorktree({ ...removal, reviewed });
             return {
               path: target.path,
               removedGitWorktree: input.removeGitWorktree === true,

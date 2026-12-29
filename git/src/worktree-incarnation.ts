@@ -10,6 +10,13 @@ import {
   worktreeProblem,
 } from "./worktree-repository.ts";
 
+const checkoutChanged = (path: string) =>
+  worktreeProblem(path, {
+    reason: "worktree-changed",
+    message: "Cannot verify the original Git checkout and its registration.",
+    remediation: "Inspect the linked checkout and its Git registration before retrying.",
+  });
+
 /** Git reuses both the branch and the admin path after remove/add. The directory's
  * mtime and ctime, unlike its birth time, also change on an ordinary index refresh. */
 export const worktreeIncarnation = Effect.fnUntraced(function* (
@@ -18,11 +25,7 @@ export const worktreeIncarnation = Effect.fnUntraced(function* (
   fromRef?: string,
 ) {
   const { path, main, branch, head } = tree;
-  const changed = worktreeProblem(path, {
-    reason: "worktree-changed",
-    message: "Cannot verify the original Git checkout and its registration.",
-    remediation: "Inspect the linked checkout and its Git registration before retrying.",
-  });
+  const changed = checkoutChanged(path);
   const git = worktreeGit(yield* ProcessRunner, path);
   const admin = main ? commonDir : yield* linkedWorktreeGitDir(path, commonDir, git);
   if (admin === undefined || (yield* resolveWorktreeRef(git, path, "HEAD")) !== head) return yield* changed;
@@ -57,4 +60,22 @@ export const worktreeIncarnation = Effect.fnUntraced(function* (
     files,
     revision: fromRef === undefined ? undefined : yield* resolveWorktreeRef(git, path, fromRef),
   };
+});
+
+export type WorktreeIncarnation = Effect.Success<ReturnType<typeof worktreeIncarnation>>;
+
+export const verifyWorktreeIncarnation = Effect.fnUntraced(function* (
+  tree: GitWorktree,
+  commonDir: string,
+  reviewed: WorktreeIncarnation,
+) {
+  const current = yield* worktreeIncarnation(tree, commonDir);
+  if (
+    current.path !== reviewed.path ||
+    current.branch !== reviewed.branch ||
+    current.head !== reviewed.head ||
+    current.files.length !== reviewed.files.length ||
+    current.files.some((value, index) => value !== reviewed.files[index])
+  )
+    return yield* checkoutChanged(tree.path);
 });

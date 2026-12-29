@@ -1,7 +1,12 @@
 import { expect } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { gitAddWorktree, gitRemoveWorktree, requireRemovableWorktree } from "../src/worktrees.ts";
+import {
+  gitAddWorktree,
+  gitRemoveWorktree,
+  requireRemovableWorktree,
+  worktreeIncarnation,
+} from "../src/worktrees.ts";
 import { worktreeFixture } from "./worktree-fixture.ts";
 
 for (const layout of [
@@ -22,7 +27,8 @@ for (const layout of [
       await git(root, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", "--", source, name);
       await git(root, "commit", "--quiet", "-m", "Track local submodule");
       const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
-      const input = { root, target, force: false };
+      const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+      const input = { root, target, reviewed, force: false };
       await run(requireRemovableWorktree(input));
       switch (layout) {
         case "populated":

@@ -3,6 +3,7 @@ import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { isLiteralGitRef } from "./ref.ts";
 import { requireWorktreeDestination } from "./worktree-destination.ts";
+import { type WorktreeIncarnation, verifyWorktreeIncarnation } from "./worktree-incarnation.ts";
 import {
   type ManagedWorktreeLocalProof,
   requireRemovableFiles,
@@ -24,7 +25,7 @@ import { requireNoWorktreeSubmodules } from "./worktree-submodules.ts";
 
 export { requireWorktreeDestinationPath } from "./worktree-destination.ts";
 export { gitHeadInfo } from "./worktree-head.ts";
-export { worktreeIncarnation } from "./worktree-incarnation.ts";
+export { verifyWorktreeIncarnation, worktreeIncarnation } from "./worktree-incarnation.ts";
 export { type ManagedWorktreeLocalProof, readWorktreeLocalForRemoval } from "./worktree-removal-files.ts";
 export type { GitWorktree } from "./worktree-repository.ts";
 
@@ -207,23 +208,27 @@ const removable = Effect.fnUntraced(function* ({ root, target, force, managedLoc
 
 export const requireRemovableWorktree = (input: RemoveWorktree) => removable(input).pipe(Effect.asVoid);
 
-export const gitRemoveWorktree = Effect.fnUntraced(function* (input: RemoveWorktree) {
+export const gitRemoveWorktree = Effect.fnUntraced(function* (
+  input: RemoveWorktree & { readonly reviewed: WorktreeIncarnation },
+) {
   const { checkout, commonDir, gitDir, path, runner, filters, verifyLocal } = yield* removable(input);
-  // Never repeat --force: Git then overrides worktree locks.
-  const remove = worktreeGit(runner, commonDir).checked(
-    ["--git-dir", commonDir, "worktree", "remove", ...(input.force ? ["--force"] : []), "--", path],
-    filters,
+  const verify = verifyWorktreeIncarnation(input.target, commonDir, input.reviewed).pipe(
+    Effect.provideService(ProcessRunner, runner),
   );
-  if (input.force) return yield* remove.pipe(Effect.asVoid);
-
   const checkedRemove = Effect.gen(function* () {
-    const status = yield* checkout.checked(removalStatusArgs, filters);
-    if (status !== "") return yield* worktreeFilesDirty(path);
-    yield* remove;
+    if (!input.force && (yield* checkout.checked(removalStatusArgs, filters)) !== "")
+      return yield* worktreeFilesDirty(path);
+    yield* verify;
+    // Never repeat --force: Git then overrides worktree locks.
+    yield* worktreeGit(runner, commonDir).checked(
+      ["--git-dir", commonDir, "worktree", "remove", ...(input.force ? ["--force"] : []), "--", path],
+      filters,
+    );
   });
   if (verifyLocal === undefined) return yield* checkedRemove;
+  yield* verify;
   const sameCheckout = Effect.gen(function* () {
-    if ((yield* linkedWorktreeGitDir(path, commonDir, checkout)) !== gitDir) return false;
+    yield* verify;
     const { records } = yield* worktreeRepository(input.root);
     const actual = records.find((record) => record.path === path);
     return actual?.head === input.target.head && actual.branch === input.target.branch;

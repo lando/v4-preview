@@ -270,6 +270,8 @@ The command stops the same way, before it changes anything, when tearing the app
 lando worktree:destroy feature
 ```
 
+Host steps run from `shop-feature` by default and use its approvals. If a step needs approval, review it and run `lando app:trust` in `shop-feature`. Passing `--trust-project` in `shop` doesn't approve it.
+
 Look at what the steps left in the folder and commit, move, or delete it. Then remove the folder. The app is already down, so no steps run, and Lando checks the folder as it always does:
 
 ```sh
@@ -277,6 +279,8 @@ lando worktree:destroy feature --remove-git-worktree
 ```
 
 Lando checks the folder once more after the app is gone, right before it removes the folder. If another program added or changed a file in between, the command stops with `AppWorktreeError` and keeps the folder and every file in it. This refusal comes late: the app is already torn down, along with whatever `--volumes` or `--purge` deleted. Keep or commit the new files and run the command again.
+
+Your confirmation covers only the checkout you reviewed. If someone replaces the folder or registers a new worktree at the same path, Lando stops rather than deleting the replacement, even with `--force`. Check `lando worktree:list` before you try again.
 
 Each flag removes one more thing:
 
