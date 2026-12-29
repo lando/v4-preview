@@ -7,42 +7,37 @@ extern service RawObservation {
     fn document(root: [u8], mut out: [u8]) -> u64 = "lando_raw_document_v1"
 }
 
-@derive(Copy)
-enum RawRequest { MissingView, LogLevel }
+struct RawSelectionRequest { key: str, format: str, malformed: bool }
 
-fn raw_log_level_args(args: Vec<str>) -> bool {
-    args == ["meta:config", "get", "logLevel", "--source", "raw", "--format=json"] ||
-        args == ["meta:config", "get", "logLevel", "--source=raw", "--format=json"]
-}
+enum RawRequest { MissingView, Select(RawSelectionRequest) }
 
-fn raw_json_request(args: Vec<str>, inv: Invocation) -> Option<RawRequest> {
-    if inv.command != "meta:config" || inv.format != "json" { return .None }
-    if args == ["meta:config", "--source", "raw", "--format=json"] ||
-        args == ["meta:config", "--source=raw", "--format=json"] { return .Some(.MissingView) }
-    if raw_log_level_args(args) { return .Some(.LogLevel) }
-    .None
-}
-
-// Recognize only a complete single-entry document. Return a fixed SDK spelling,
-// never an authored slice, and strip only the explicitly supported whitespace.
-priv fn raw_log_level(document: str) -> Option<str> {
-    let prefix = "logLevel: "
-    if document.len() > 256 || !document.starts_with(prefix) { return .None }
-    let end = document.len()
-    if document.ends_with("\r\n") { end = end - 2 }
-    else if document.ends_with("\n") { end = end - 1 }
-    let start = prefix.len()
-    while start < end && document.byte(start) == 32 { start = start + 1 }
-    while end > start && document.byte(end-1) == 32 { end = end - 1 }
-    match document[start..end] {
-        "none" => .Some("none"),
-        "error" => .Some("error"),
-        "warn" => .Some("warn"),
-        "info" => .Some("info"),
-        "debug" => .Some("debug"),
-        "trace" => .Some("trace"),
-        _ => .None,
+// Match the exact invocation before parsing globals. The key can be private
+// or resemble a global flag, so it must never reach renderer initialization.
+fn raw_selection_request(args: Vec<str>) -> Option<RawSelectionRequest> {
+    if args.len() < 3 || args[0] != "meta:config" || args[1] != "get" { return .None }
+    let raw = false
+    let format = ""
+    for i in 2..args.len() {
+        if args[i] == "--source=raw" ||
+            args[i] == "--source" && i+1 < args.len() && args[i+1] == "raw" { raw = true }
+        if format.is_empty() {
+            if args[i] == "--format=json" { format = "json" }
+            if args[i] == "--format=yaml" { format = "yaml" }
+        }
     }
+    if !raw { return .None }
+    let flag = "--format=$format"
+    let exact = !format.is_empty() && (
+        args.len() == 5 && args[3] == "--source=raw" && args[4] == flag ||
+        args.len() == 6 && args[3] == "--source" && args[4] == "raw" && args[5] == flag
+    )
+    .Some(RawSelectionRequest { key: args[2].clone(), format, malformed: !exact })
+}
+
+fn raw_missing_request(args: Vec<str>, inv: Invocation) -> bool {
+    inv.command == "meta:config" && inv.format == "json" &&
+        (args == ["meta:config", "--source", "raw", "--format=json"] ||
+        args == ["meta:config", "--source=raw", "--format=json"])
 }
 
 priv fn raw_profile() -> bool needs { EnvironmentNames } {
@@ -85,59 +80,89 @@ priv fn raw_root() -> Option<str> needs { std.sys.Env } {
 }
 
 fn raw_installation(inv: Invocation, request: RawRequest) -> support.Response needs { RawObservation, EnvironmentNames, std.sys.Env } {
+    if request is .Select(selection) && !public_raw_key(selection.key) { return unsupported(inv) }
     if !(std.os.target() is .Linux) || !raw_profile() { return unsupported(inv) }
     let .Some(root) = raw_root() else { return unsupported(inv) }
     if root.len() > 1024 || !root.starts_with("/") || root != std.path.normalize(root) ||
         root.ends_with("/") || ui.redactor([]).text(root) != root { return unsupported(inv) }
     for part in root.split("/") { if ui.secret_field(part) { return unsupported(inv) } }
     for c in root.chars() { if c < 32 || c == 127 { return unsupported(inv) } }
-    let payload = match request {
+    let value = match request {
         .MissingView => {
             if RawObservation.missing(root) != 1 { return unsupported(inv) }
-            "{\"format\":\"json\",\"raw\":{}}"
+            let .Ok(value) = try std.json.Value.parse("{\"format\":\"json\",\"raw\":{}}") else { return unsupported(inv) }
+            value
         },
-        .LogLevel => {
+        .Select(selected) => {
             let bytes = [0u8; 256]
             let size = RawObservation.document(root, mut bytes)
             if size == 0 || size > bytes.len() { return unsupported(inv) }
             let .Ok(document) = try std.bytes.to_str(bytes[..size]) else { return unsupported(inv) }
-            let .Some(level) = raw_log_level(document) else { return unsupported(inv) }
-            "{\"subcommand\":\"get\",\"key\":\"logLevel\",\"value\":\"$level\",\"format\":\"json\"}"
+            let .Some(selection) = selected_raw(document, selected.key) else { return unsupported(inv) }
+            let result = std.json.Writer.new()
+            result.begin_object()
+            result.field_str("subcommand", "get")
+            result.field_str("key", selected.key)
+            if selection.value is .Some(value) { result.field("value", value) }
+            result.field_str("format", selected.format)
+            result.end_object()
+            let .Ok(value) = try std.json.Value.parse(result.finish()) else { return unsupported(inv) }
+            value
         },
     }
-    let .Ok(value) = try std.json.Value.parse(payload) else { return unsupported(inv) }
     let .Ok(result) = try ui.redactor([]).success("meta:config", value) else { return unsupported(inv) }
+    if inv.format == "yaml" {
+        let document: Option<str> = try ui.yaml_envelope(result)
+        let .Some(yaml) = document else { return unsupported(inv) }
+        return support.line(yaml)
+    }
     support.line(ui.json_envelope(result))
 }
 
-test "raw log level recognizes only complete public documents" {
-    for level in ["none", "error", "warn", "info", "debug", "trace"] {
-        assert raw_log_level("logLevel: $level") == .Some(level.clone())
-        assert raw_log_level("logLevel:   $level  \r\n") == .Some(level.clone())
-        assert raw_log_level("logLevel: $level\n") == .Some(level.clone())
+test "raw selected dispatch matches only canonical shapes before checking the key" {
+    let .Some(json) = raw_selection_request(["meta:config", "get", "logLevel", "--source", "raw", "--format=json"]) else { assert false; return }
+    assert json.key == "logLevel" && json.format == "json" && !json.malformed
+    let .Some(yaml) = raw_selection_request(["meta:config", "get", "router.enabled", "--source=raw", "--format=yaml"]) else { assert false; return }
+    assert yaml.key == "router.enabled" && yaml.format == "yaml" && !yaml.malformed
+    for key in ["private-canary", "--help"] {
+        let .Some(request) = raw_selection_request(["meta:config", "get", key.clone(), "--source=raw", "--format=json"]) else { assert false; return }
+        assert request.key == key
     }
-    for document in ["", "logLevel:", "logLevel: ", "logLevel:warn", " logLevel: warn",
-        "logLevel: \twarn", "logLevel: warn\t", "logLevel: WARN", "logLevel: 'warn'",
-        "logLevel: \"warn\"", "logLevel: null", "logLevel: warning", "logLevel: warn # comment",
-        "logLevel: warn\r", "logLevel: warn\n\n", "logLevel: warn\n---\n",
-        "logLevel: warn\nlogLevel: debug", "logLevel: warn\npassword: synthetic-canary",
-        "password: synthetic-canary\nlogLevel: warn", "logLevel: warn "] {
-        assert raw_log_level(document).is_none()
+    let refused: Vec<Vec<str>> = [
+        ["config", "get", "logLevel", "--source=raw", "--format=json"],
+        ["meta:config", "get", "logLevel", "--source=resolved", "--format=json"],
+        ["meta:config", "--source=raw", "--format=yaml"],
+    ]
+    for args in refused { assert raw_selection_request(args).is_none() }
+}
+
+test "raw selected dispatch refuses appended global flags before parsing" {
+    let .Some(json) = raw_selection_request(["meta:config", "get", "logLevel", "--source=raw", "--format=json", "--log-level=synthetic-canary"]) else { assert false; return }
+    assert json.format == "json" && json.malformed
+    let .Some(yaml) = raw_selection_request(["meta:config", "get", "logLevel", "--source", "raw", "--format=yaml", "--log-level=synthetic-canary"]) else { assert false; return }
+    assert yaml.format == "yaml" && yaml.malformed
+    let .Some(inserted) = raw_selection_request(["meta:config", "get", "logLevel", "--source", "raw", "--log-level=synthetic-canary", "--format=yaml"]) else { assert false; return }
+    assert inserted.format == "yaml" && inserted.malformed
+}
+
+test "raw selected dispatch refuses missing and unsupported formats as text" {
+    let malformed: Vec<Vec<str>> = [
+        ["meta:config", "get", "--source=raw"],
+        ["meta:config", "get", "logLevel", "--source=raw", "--log-level=synthetic-canary"],
+        ["meta:config", "get", "logLevel", "--source=raw", "--format="],
+        ["meta:config", "get", "logLevel", "--source=raw", "--format=ndjson"],
+        ["meta:config", "get", "logLevel", "--source=raw", "--format", "yaml"],
+    ]
+    for args in malformed {
+        let .Some(request) = raw_selection_request(args.clone()) else { assert false; return }
+        assert request.malformed && request.format.is_empty()
     }
 }
 
-test "raw JSON dispatch admits only canonical fixed argument shapes" {
+test "raw full view dispatch remains JSON only" {
     let inv = Invocation { command: "meta:config", format: "json" }
-    assert raw_json_request(["meta:config", "--source=raw", "--format=json"], inv) is .Some(.MissingView)
-    assert raw_json_request(["meta:config", "get", "logLevel", "--source", "raw", "--format=json"], inv) is .Some(.LogLevel)
-    assert raw_json_request(["meta:config", "get", "logLevel", "--source=raw", "--format=json"], inv) is .Some(.LogLevel)
-    let refused: Vec<Vec<str>> = [
-        ["config", "get", "logLevel", "--source=raw", "--format=json"],
-        ["meta:config", "get", "color", "--source=raw", "--format=json"],
-        ["meta:config", "get", "logLevel", "--source=resolved", "--format=json"],
-        ["meta:config", "get", "logLevel", "--source=raw", "--format=json", "--json=value"],
-    ]
-    for args in refused {
-        assert raw_json_request(args, inv).is_none()
-    }
+    assert raw_missing_request(["meta:config", "--source=raw", "--format=json"], inv)
+    assert raw_missing_request(["meta:config", "--source", "raw", "--format=json"], inv)
+    assert !raw_missing_request(["config", "--source=raw", "--format=json"], inv)
+    assert !raw_missing_request(["meta:config", "--source=raw", "--format=yaml"], inv)
 }

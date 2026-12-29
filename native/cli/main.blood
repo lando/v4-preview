@@ -27,6 +27,11 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
+    if raw_selection_request(args) is .Some(request) {
+        let inv = Invocation { command: "meta:config", format: request.format.clone() }
+        if request.malformed { return unsupported(inv) }
+        return raw_installation(inv, .Select(request))
+    }
     let inv = parse(args, host)
     if !inv.error.is_empty() {
         // Selection errors precede conflicts and can contain an unreviewed
@@ -83,7 +88,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return unsupported(inv)
     }
     if id == "meta:config" {
-        if raw_json_request(args, inv) is .Some(request) { return raw_installation(inv, request) }
+        if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
         return describe_installation(args, inv)
     }
     if id == "app:config:lint" { return lint(inv) }
@@ -116,7 +121,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     if !args.is_empty() && args[0] == "__internal:complete" { return discovery.run(args, version()) }
     // The selected raw route checks environment names before using any
     // admitted values. Keep renderer selection from reading ambient settings.
-    let host = if raw_log_level_args(args) { ui.Host {} } else { ui.host() }
+    let host = if !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
     if cold(args, host) {
         host.settings.renderer = ""
         // Bare help in core/bin/lando.ts uses only the physical stdout width.

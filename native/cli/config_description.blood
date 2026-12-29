@@ -2,7 +2,7 @@ namespace lando
 
 // Only the compiled installation schema enters this decoder. An invocation
 // selects an exact public path. It cannot supply a schema or a display label.
-priv fn setting_description(path: str) -> Option<str> {
+fn setting_description(path: str) -> Option<str> {
     for row in installation_schema().lines() {
         let .Ok(tab) = try row.find("\t") else { return .None }
         if row[..tab] != path { continue }
