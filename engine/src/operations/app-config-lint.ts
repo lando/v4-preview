@@ -47,6 +47,7 @@ import { declaredCapabilitiesFrom } from "../planner/capability-source.ts";
 import { providerAlternatives } from "../planner/compose-capabilities.ts";
 import { readAppDataIdentity } from "../planner/data-identity.ts";
 import { invalidServiceDnsNameReason } from "../planner/dns-name-validation.ts";
+import { withEnvFilesReadOnce } from "../planner/env-file-reader.ts";
 import { eventContainerAvailabilityIssues } from "../planner/event-availability-issues.ts";
 import { readEventCommandInputs } from "../planner/event-command-inputs.ts";
 import { eventHostChoiceIssues } from "../planner/event-host-choices.ts";
@@ -76,7 +77,7 @@ import { lintProjectHostCode } from "../project-approval/host-code-lint.ts";
 import { lintLandofileSnapshot } from "../services/landofile-live.ts";
 import { lintBunShellScripts } from "./app-config-lint-scripts.ts";
 import { makeCandidateReads } from "./candidate-file-system.ts";
-import { lintEnvFiles, snapshotLintFileSystem } from "./config-lint-env-files.ts";
+import { lintEnvFiles } from "./config-lint-env-files.ts";
 import {
   planMayHaveFrameworkEnvShadow,
   readFrameworkEnvConfig,
@@ -169,9 +170,11 @@ export const appConfigLint = Effect.fn("AppOperation.configLint")(function* (
   PluginRegistry
 > {
   const { candidate, ...lintOptions } = options;
-  if (candidate === undefined) return yield* lintConfig(lintOptions, undefined);
+  if (candidate === undefined) return yield* withEnvFilesReadOnce(lintConfig(lintOptions, undefined));
   const reads = makeCandidateReads();
-  return yield* lintConfig({ ...lintOptions, candidate: candidate.landofile }, candidate, reads).pipe(
+  return yield* withEnvFilesReadOnce(
+    lintConfig({ ...lintOptions, candidate: candidate.landofile }, candidate, reads),
+  ).pipe(
     Effect.provideService(FileSystem, reads.fileSystem),
     Effect.provideService(PlanningInputs, reads.inputs),
   );
@@ -308,9 +311,7 @@ const lintConfig = Effect.fnUntraced(function* (
   const loadUnavailable = diagnostic?.unavailable ?? [];
   const pluginRegistry = yield* PluginRegistry;
   const configService = Option.getOrUndefined(yield* Effect.serviceOption(ConfigService));
-  const fileSystem = yield* snapshotLintFileSystem(
-    Option.getOrUndefined(yield* Effect.serviceOption(FileSystem)),
-  );
+  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem));
   const pathsService = Option.getOrUndefined(yield* Effect.serviceOption(PathsService));
   const identity =
     candidate === undefined
@@ -371,10 +372,8 @@ const lintConfig = Effect.fnUntraced(function* (
   const envFindings = yield* lintEnvFiles(
     envDocument,
     snapshot.landofilePath,
-    fileSystem,
     landofile.document,
     unavailable,
-    reads?.isRefusal,
   );
   const unreadFiles = () =>
     new Set([...snapshot.skipFacts.refused, ...(reads?.refusals() ?? []).map(({ path }) => path)]);
@@ -536,9 +535,7 @@ const lintConfig = Effect.fnUntraced(function* (
       resolution: { ...resolution, placement },
       mode: "validate",
     }).pipe(Effect.provideService(FileSyncPolicy, policy));
-    const planned = yield* (
-      fileSystem === undefined ? planning : planning.pipe(Effect.provideService(FileSystem, fileSystem))
-    ).pipe(Effect.result);
+    const planned = yield* planning.pipe(Effect.result);
     if (Result.isFailure(planned)) {
       const { failure } = planned;
       if (failure._tag === "PlanningInputUnavailableError") [skip] = planningSkips({ errors: false });

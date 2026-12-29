@@ -258,6 +258,7 @@
     "./runtime/libc": "./src/runtime/libc.ts",
     "./runtime/managed-provider-machine": "./src/runtime/managed-provider-machine.ts",
     "./runtime/observability": "./src/runtime/observability.ts",
+    "./runtime/operation-scope": "./src/runtime/operation-scope.ts",
     "./runtime/process-signals": "./src/runtime/process-signals.ts",
     "./runtime/runtime-layer-factory": "./src/runtime/runtime-layer-factory.ts",
     "./runtime/runtime-options": "./src/runtime/runtime-options.ts",

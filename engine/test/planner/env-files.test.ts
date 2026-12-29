@@ -3,19 +3,20 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 
+import { EnvFileReader } from "../../src/planner/env-file-reader.ts";
 import { loadTopLevelEnvFiles } from "../../src/planner/env-files.ts";
 
 test("an env file path starts at the project or at the home folder, as a mount's does", async () => {
   const read: string[] = [];
-  const fileSystem = {
-    readText: (path: string) => Effect.sync(() => `N=${read.push(path)}\n`),
-  } as never;
   const { inputs } = await Effect.runPromise(
     loadTopLevelEnvFiles({
       appRoot: "/app",
       envFiles: ["./a.env", "../b.env", "~/c.env", "/d.env"],
-      fileSystem,
-    }),
+    }).pipe(
+      Effect.provideService(EnvFileReader, (path) =>
+        Effect.sync(() => ({ text: `N=${read.push(path)}\n`, location: path })),
+      ),
+    ),
   );
   const paths = ["/app/a.env", "/b.env", join(homedir(), "c.env"), "/d.env"];
   expect(read).toEqual(paths);
@@ -26,16 +27,16 @@ test("an env file path starts at the project or at the home folder, as a mount's
 
 describe("env file validation issues", () => {
   test("keeps the parse diagnostic instead of a bare line label", async () => {
-    const fileSystem = {
-      readText: () => Effect.succeed("NOT VALID\n"),
-    } as never;
     const result = await Effect.runPromise(
       Effect.result(
         loadTopLevelEnvFiles({
           appRoot: "/app",
           envFiles: [".env"],
-          fileSystem,
-        }),
+        }).pipe(
+          Effect.provideService(EnvFileReader, (path) =>
+            Effect.succeed({ text: "NOT VALID\n", location: path }),
+          ),
+        ),
       ),
     );
     expect(Result.isFailure(result)).toBe(true);
