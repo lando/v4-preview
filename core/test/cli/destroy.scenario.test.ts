@@ -65,6 +65,7 @@ import { destroySpec, runDestroyCommand } from "../../src/cli/command-specs/app-
 import { commandErrorMessage } from "../../src/cli/compiled-runtime.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { withCwd } from "../_support/temp-cwd.ts";
+import { makeDestroySnapshots } from "./destroy-snapshot-fixture.ts";
 import { type RunResult, runSource } from "./subprocess-support.ts";
 
 const providerId = ProviderId.make("lando");
@@ -198,7 +199,7 @@ const makeDestroyLayer = (
   const plannedApp = options.plannedApp ?? plan;
   const appliedFileSync = options.appliedFileSync;
   const stateStore = makeTestStateStore();
-  const removedSnapshots: string[] = [];
+  const snapshots = makeDestroySnapshots(options.removeSnapshotEffect);
 
   const events: string[] = [];
   const publishedEvents: Array<{ readonly _tag: string; readonly [key: string]: unknown }> = [];
@@ -240,14 +241,7 @@ const makeDestroyLayer = (
             }),
         }
       : {}),
-    removeVolumeSnapshot: (snapshot) =>
-      (options.removeSnapshotEffect ?? Effect.void).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            removedSnapshots.push(snapshot.id);
-          }),
-        ),
-      ),
+    ...snapshots.operations,
     ...(appliedFileSync === undefined
       ? {}
       : { inspectAppliedFileSync: () => Effect.succeed(appliedFileSync) }),
@@ -512,7 +506,8 @@ const makeDestroyLayer = (
     volumes,
     evidenceRoots,
     stateStore: stateStore.service,
-    removedSnapshots,
+    removedSnapshots: snapshots.removedSnapshots,
+    snapshotImages: snapshots.images,
     mutations,
   };
 };
@@ -538,7 +533,7 @@ const runDestroyCli = (
 };
 
 const seedSnapshot = async (
-  _harness: ReturnType<typeof makeDestroyLayer>,
+  harness: ReturnType<typeof makeDestroyLayer>,
   dataRoot: string,
   input: { readonly id: string; readonly sourceRoot?: string; readonly appId?: string },
 ) => {
@@ -589,6 +584,7 @@ const seedSnapshot = async (
       yield* bucket.set(info);
     }).pipe(Effect.provide(DiskStateStore.layer)),
   );
+  if (info.native) harness.snapshotImages.set(info.id, info.native);
   return { info, sidecar };
 };
 
@@ -1186,11 +1182,11 @@ describe("lando destroy", () => {
   test("snapshot purge failure preserves retry handles and prevents provider teardown", async () => {
     await withTempCwd(async (dataRoot) => {
       const failure = new ProviderUnavailableError({
-        providerId: "docker",
+        providerId,
         operation: "removeVolumeSnapshot",
         message: "offline",
         remediation:
-          "Install or start the `docker` provider and confirm it can perform `removeVolumeSnapshot`.",
+          "Install or start the `lando` provider and confirm it can perform `removeVolumeSnapshot`.",
       });
       const harness = makeDestroyLayer({
         userDataRoot: dataRoot,
@@ -1200,7 +1196,10 @@ describe("lando destroy", () => {
       const result = await Effect.runPromise(
         destroyApp({ purgeSnapshots: true }).pipe(Effect.provide(harness.layer), Effect.result),
       );
-      expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "DataTransferError", cause: failure },
+      });
       expect(harness.destroyCalls).toEqual([]);
       expect(harness.events).not.toContain("post-destroy");
       expect(harness.publishedEvents.find((event) => event._tag === "pre-destroy")).toMatchObject({
