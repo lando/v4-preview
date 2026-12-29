@@ -1,5 +1,6 @@
 import { DownloadFetchError } from "@lando/sdk/errors";
 
+import { formatRetryAfterWait } from "./downloader-retry-after.ts";
 import { isTransientHttpStatus } from "./downloader-transient.ts";
 
 export interface DownloadSource {
@@ -25,7 +26,8 @@ const trustObservation = (cause: DownloadFetchError["trustCause"], code: string)
 };
 
 export const failureObservation = (
-  error: Pick<DownloadFetchError, "reason" | "transportCode" | "status" | "trustCause">,
+  error: Pick<DownloadFetchError, "reason" | "transportCode" | "status" | "trustCause" | "retryAfterMs">,
+  options?: { readonly includeRetryAfter?: boolean },
 ): string => {
   const code = error.transportCode === undefined ? "" : ` (${error.transportCode})`;
   switch (error.reason ?? "transport") {
@@ -48,7 +50,11 @@ export const failureObservation = (
     case "redirect":
       return "the redirect was refused";
     case "http-status":
-      return `the origin returned HTTP ${error.status}`;
+      return error.retryAfterMs === undefined ||
+        error.retryAfterMs <= 0 ||
+        options?.includeRetryAfter === false
+        ? `the origin returned HTTP ${error.status}`
+        : `the origin returned HTTP ${error.status} and asked Lando to wait ${formatRetryAfterWait(error.retryAfterMs)}`;
     case "transport":
       return `the transport failed${code}`;
   }
@@ -56,7 +62,7 @@ export const failureObservation = (
 
 const failureRemediation = (
   source: DownloadSource,
-  error: Pick<DownloadFetchError, "reason" | "status">,
+  error: Pick<DownloadFetchError, "reason" | "status" | "retryAfterMs">,
 ): string => {
   switch (error.reason ?? "transport") {
     case "connection-reset":
@@ -78,6 +84,8 @@ const failureRemediation = (
         return "The file isn't at that URL; check the source URL, update Lando, or report the missing file.";
       if (error.status === 401 || error.status === 403)
         return "The origin refused the download; check proxy or registry credentials.";
+      if (error.retryAfterMs !== undefined && error.retryAfterMs > 0)
+        return `The origin asked Lando to wait ${formatRetryAfterWait(error.retryAfterMs)} before retrying; wait at least that long, then try again.`;
       if (isTransientHttpStatus(error.status)) return "The origin is having trouble; wait a moment.";
       return `Inspect HTTP status ${error.status} from ${source.origin}; fix the origin response or request.`;
     case "redirect":
@@ -89,7 +97,10 @@ const failureRemediation = (
 
 export const fetchFailure = (
   source: DownloadSource,
-  failure: Pick<DownloadFetchError, "reason" | "transportCode" | "status" | "trustCause" | "cause"> & {
+  failure: Pick<
+    DownloadFetchError,
+    "reason" | "transportCode" | "status" | "trustCause" | "cause" | "retryAfterMs"
+  > & {
     readonly detail?: string;
     readonly remediation?: string;
   },

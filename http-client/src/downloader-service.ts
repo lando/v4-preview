@@ -130,6 +130,18 @@ export const makeDownloaderService = (
       );
 
     const fetchBody = Effect.fnUntraced(function* () {
+      // Error mapping is synchronous, so the failure instant is captured in
+      // a tap just before mapping: a Retry-After HTTP-date is dated from
+      // when the response arrived, not from when the attempt started.
+      let failureAt = yield* Clock.currentTimeMillis;
+      const stampFailure = Clock.currentTimeMillis.pipe(
+        Effect.tap((now) =>
+          Effect.sync(() => {
+            failureAt = now;
+          }),
+        ),
+        Effect.asVoid,
+      );
       const headers = HttpClient.withScope(http)
         .get(
           request.url,
@@ -141,8 +153,9 @@ export const makeDownloaderService = (
         )
         .pipe(
           Effect.provideService(RequestPolicy, policy),
+          Effect.tapCause(() => stampFailure),
           mapFailures((error: HttpClientError.HttpClientError) =>
-            mapHttpClientError(error, source, tokenRedactor),
+            mapHttpClientError(error, source, tokenRedactor, failureAt),
           ),
         );
       const response = yield* network
@@ -159,11 +172,17 @@ export const makeDownloaderService = (
             }),
           )
         : headers;
-      const httpError = statusError(response.status, source);
+      const httpError = statusError(
+        response.status,
+        source,
+        response.headers,
+        yield* Clock.currentTimeMillis,
+      );
       if (httpError !== undefined) return yield* Effect.fail(httpError);
       const body = response.stream.pipe(
+        Stream.tapCause(() => stampFailure),
         mapStreamFailures((error: HttpClientError.HttpClientError) =>
-          mapHttpClientError(error, source, tokenRedactor),
+          mapHttpClientError(error, source, tokenRedactor, failureAt),
         ),
       );
       return tapProgress(
@@ -195,10 +214,11 @@ export const makeDownloaderService = (
       reason: string,
       nextAttempt: number,
       maxAttempts: number,
+      waitMs?: number,
     ) {
       const sink = yield* CurrentTaskDetail;
       const timestamp = yield* DateTime.now;
-      const notice = build.retryNotice({ reason, nextAttempt, maxAttempts, timestamp });
+      const notice = build.retryNotice({ reason, nextAttempt, maxAttempts, timestamp, waitMs });
       yield* sink === undefined ? events.publish(notice) : sink(notice.body);
     });
 

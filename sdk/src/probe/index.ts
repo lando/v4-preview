@@ -39,7 +39,10 @@ export const RetryPolicy = Schema.Struct({
   backoff: Schema.optionalKey(Schema.Literals(["fixed", "exponential"])),
   /** Exponential multiplier applied per attempt; default 2. */
   factor: Schema.optionalKey(Schema.Number),
-  /** Cap on a single inter-attempt delay; default unbounded. */
+  /**
+   * Cap on a single policy inter-attempt delay; default unbounded. Does not
+   * cap a {@link ProbeSpec.requestedDelay}, which may exceed it.
+   */
   maxDelay: Schema.optionalKey(Schema.DurationFromMillis),
   /** Full jitter applied to each delay; default false. */
   jitter: Schema.optionalKey(Schema.Boolean),
@@ -81,12 +84,33 @@ export const ProbeSpec = Schema.Struct({
 });
 
 /**
- * A probe specification: an id for events/transcripts, the retry policy, and an
- * optional verdict classifier.
+ * One completed attempt, handed to {@link ProbeSpec.requestedDelay}. Exactly
+ * one of `value` / `error` is present, mirroring how the attempt settled.
+ */
+export type ProbeAttempt =
+  | { readonly outcome: ProbeOutcome; readonly value: unknown; readonly error?: undefined }
+  | { readonly outcome: ProbeOutcome; readonly value?: undefined; readonly error: unknown };
+
+/**
+ * A probe specification: an id for events/transcripts, the retry policy, and
+ * optional verdict classifier and requested-delay callbacks. Neither callback
+ * is part of the decoded wire form.
  */
 export interface ProbeSpec extends Schema.Schema.Type<typeof ProbeSpec> {
   /** Optional verdict classifier; defaults to success ⇒ green, failure ⇒ red. */
   readonly classify?: ClassifyFn | undefined;
+  /**
+   * Optional minimum wait before the next attempt, requested by the attempt
+   * itself (for example a server's `Retry-After` hint carried on its failure).
+   * The actual wait is the larger of this and the policy delay, so the policy
+   * stays a floor: a requested delay of zero never tightens the loop below
+   * the policy. A requested delay that cannot fit before the policy deadline
+   * ends the run immediately instead of sleeping toward a deadline the next
+   * attempt could not start before. Non-finite and non-positive values are
+   * ignored. {@link toSchedule} cannot honor this (a schedule never sees the
+   * attempt), so it applies the policy delay only.
+   */
+  readonly requestedDelay?: ((attempt: ProbeAttempt) => Duration.Duration | undefined) | undefined;
 }
 
 /** The terminal result of a {@link runProbe} run. Never thrown; always resolved. */
@@ -249,7 +273,14 @@ type ClassifiedAttempt<A> =
 
 /** Classify completed values, keep the final value as evidence, and propagate exceptional causes. */
 export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, R>(
-  spec: Omit<ProbeSpec, "classify"> & { readonly classify?: (value: A) => ProbeOutcome },
+  spec: Omit<ProbeSpec, "classify" | "requestedDelay"> & {
+    readonly classify?: (value: A) => ProbeOutcome;
+    /**
+     * As {@link ProbeSpec.requestedDelay}, but only the value branch ever
+     * occurs here: failures propagate instead of classifying.
+     */
+    readonly requestedDelay?: ((attempt: ProbeAttempt) => Duration.Duration | undefined) | undefined;
+  },
   attempt: Effect.Effect<A, E, R>,
 ) {
   return yield* driveProbe(
@@ -312,11 +343,22 @@ const driveProbe = Effect.fnUntraced(function* <A, E, R>(
     // No more attempts available: stop without an extra delay.
     if (attempts >= maxAttempts) break;
 
-    const wait = delayForRetryIndex(spec.policy, attempts - 1);
+    const requested = spec.requestedDelay?.(
+      last._tag === "Value"
+        ? { outcome: last.outcome, value: last.value }
+        : { outcome: last.outcome, error: last.error },
+    );
+    const requestedMs = requested === undefined ? 0 : Duration.toMillis(requested);
+    const policyWait = delayForRetryIndex(spec.policy, attempts - 1);
+    const wait = Math.max(policyWait, Number.isFinite(requestedMs) && requestedMs > 0 ? requestedMs : 0);
     if (deadline !== undefined) {
       const now = yield* Clock.currentTimeMillis;
       const remaining = deadline - now;
       if (remaining <= 0) break;
+      // A requested minimum wait that cannot fit before the deadline means
+      // the next attempt could not start in budget; stop now rather than
+      // sleeping toward the deadline for nothing.
+      if (wait >= remaining && wait > policyWait) break;
       if (wait > 0) yield* Effect.sleep(Duration.millis(Math.min(wait, remaining)));
       // After sleeping toward the deadline, the next loop guard re-checks it.
     } else if (wait > 0) {
