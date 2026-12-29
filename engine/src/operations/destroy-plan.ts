@@ -13,6 +13,7 @@ import { type SnapshotPurge, makeSnapshotPurgeSelection } from "./destroy-snapsh
 import { prepareDestroySteps } from "./destroy-steps.ts";
 import type { LandofileEventPlan } from "./landofile-events.ts";
 import { type WorkerRootRecord, workerRecordsForRoot } from "./missing-root-records.ts";
+import type { RootRecovery } from "./missing-root-recovery.ts";
 import { prepareMissingRootStartDisposal } from "./missing-root-start-disposal.ts";
 import type { RetirementReceipt } from "./superseded-realizations.ts";
 
@@ -39,6 +40,7 @@ export type TeardownPlan = SnapshotPurge & {
   /** The root's workers that serve a provider this scoped teardown leaves alone. */
   readonly otherProviderWorkers: ReadonlyArray<WorkerRootRecord>;
   readonly refreshSnapshotPurge?: ReturnType<typeof makeSnapshotPurgeSelection>;
+  readonly recovery?: RootRecovery;
   readonly followUpOrphans: boolean;
   readonly options: DestroyAppOptions;
   readonly retire?: Effect.Effect<RetirementReceipt | undefined, DestroyAppError>;

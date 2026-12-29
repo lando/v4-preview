@@ -188,7 +188,7 @@ If you are looking for a public surface or policy:
 | `RuntimeStorageRow` `apps:gc` runtime storage row schema | 08 | §8.2 |
 | `RuntimeStorageItemOutcome` `apps:gc` runtime storage item outcome schema | 08 | §8.2 |
 | `RuntimeStorageOutcome` `apps:gc` runtime storage removal outcome schema | 08 | §8.2 |
-| Missing app roots known only from ownership hints, host workers, command caches, or data identity (`apps:gc` `appCaches` / `unreadableRecords` / `unattributableRecords`, doctor `missing-app-root`) | 07 + 08 + 12 | §7.4 + §8.2 + §12.7.2 |
+| Missing app roots known only from ownership hints, host workers, command caches, data identity or retained backups (`apps:gc` `appCaches` / `recovery` / `--approve` / `unreadableRecords` / `unattributableRecords`, doctor `missing-app-root`) | 07 + 08 + 11 + 12 | §7.4 + §8.2 + §10.9 + §10.11.3 + §12.4 + §12.7.2 |
 | Host-side app record retirement (`LANDO_APP_RECORD_NOT_REMOVED`, `forgetDisposal`) | 11 + 12 | §10.6.1 + §12.4 |
 | Service `dotenv`, activation and scratch/global warnings, `ensureBlock`, and Laravel scaffold seeding | 06 + 07 + 08 + 11 | §6.2 + §6.15 + §7.3.1 + §8.8.10 + §10.13 |
 | Framework/recipe test-environment isolation: unset `RAILS_ENV`/`DJANGO_SETTINGS_MODULE`/`FLASK_APP`/`NODE_ENV`, Rails libpq variables and `app_development` default, and Symfony Doctrine test-schema isolation | 06 + 08 | §6.12.2 + §6.12.4 + §8.8.10 |
@@ -400,7 +400,7 @@ If you are looking for a public surface or policy:
 | Core `EgressProxy` (`egress: allowlist`, per-service worker, port-443 `CONNECT`, SSRF IP pinning, ephemeral egress CA, host-side `SecretStore` header injection, §7.9 approval, sandbox defaults) | 04 + 06 + 07 + 11 + 12 + 22 | §4.2 + §6.2.8 + §7.9 + §10.15 + §12.4 + §24.4 |
 | Streamable HTTP MCP (`--transport http` with mandatory bearer auth and sandbox-bridged Unix socket, `Host`/`Origin` validation, restricted sandbox allowlist) | 08 + 11 + 22 | §8.2.6 + §10.14 + §24.5 |
 | Private-by-default tunnels (`TunnelVisibility`, owning-identity auth, `Host` pinning, sensitive-target `--allow-public` guard) | 04 + 08 + 10 + 11 + 22 | §4.2 + §8.2 + §9.5 + §10.2.2 + §24.6 |
-| Multi-store app checkpoints (`app:checkpoint:*`, `AppCheckpointInfo`, `SnapshotInfo` v6, snapshot participants) over `DataMover` | 08 + 11 + 12 + 22 | §8.2 + §10.11.3 + §12.4 + §24.7 |
+| Multi-store app checkpoints (`app:checkpoint:*`, `AppCheckpointInfo`, `SnapshotInfo`, snapshot sidecar v7, snapshot participants, missing-root recovery cleanup) over `DataMover` | 08 + 11 + 12 + 22 | §8.2 + §10.11.3 + §12.4 + §24.7 |
 | Checkpoint event steps: host approval and destructive confirmation (`flags.yes`) | 07 + 08 + 11 | §7.9 + §8.5.2.1 + §10.11.3 |
 | Checkpoint publication, cancellation during readiness, and saved `checkpointId` on `resume-failed` | 11 | §10.11.3 |
 | Checkpoint admission, interrupted volume publication, and SQL version checks before suspension | 11 + 12 | §10.7 + §10.11.1 + §10.11.3 + §12.7.1 |

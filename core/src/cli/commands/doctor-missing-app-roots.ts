@@ -52,7 +52,8 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
     );
   // A root found only through its command cache needs no attention; `apps:gc` still lists and prunes it.
   const candidates = inventory.success.candidates.filter(
-    (root) => root.providers.length > 0 || root.workerState || root.dataIdentity,
+    (root) =>
+      root.providers.length > 0 || root.workerState || root.dataIdentity || root.recovery !== undefined,
   );
   const copiesRemovable = candidates.every((root) => root.fileSyncCopiesRemovable);
   const command = `lando apps:gc --prune${copiesRemovable ? " --volumes" : ""}${candidates.some((root) => root.cacheVolumes.length > 0) ? " --purge-caches" : ""}`;
@@ -149,13 +150,19 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
   return [
     ...scanChecks,
     ...candidates.map((record): DoctorFinding => {
+      const backups = record.recovery;
+      const reviewOnly =
+        backups !== undefined && record.providers.length === 0 && !record.workerState && !record.dataIdentity;
       const runtimeGuidance = record.runtimeObserved
         ? ""
         : " Its runtime was not observed, so containers and volumes may be missing from this list.";
       const cleanup = copiesRemovable
         ? "Otherwise, this command cleans up all missing app roots and deletes their data volumes, including file-sync copies of app files; drop --volumes to keep data and those copies."
         : `${record.fileSyncCopiesRemovable ? "Another missing app root has file-sync copies Lando cannot remove yet." : "Lando cannot remove this provider's file-sync copies of a deleted app yet. The copies are kept."} Run lando apps:gc --prune without --volumes to remove everything else while keeping data volumes, file-sync copies and their ownership journals; caches are kept unless --purge-caches is set.`;
-      const description = `The app folder no longer exists. If you moved the app, move it back to that path and keep using it. ${cleanup}${runtimeGuidance}`;
+      const guidance = reviewOnly
+        ? "Lando kept backups for this folder. Review them with lando apps:gc. You can leave them in place for recovery."
+        : `${cleanup}${runtimeGuidance}${backups === undefined ? "" : " This command keeps checkpoints and snapshots. Review them separately with lando apps:gc."}`;
+      const description = `The app folder no longer exists. If you moved the app, move it back to that path and keep using it. ${guidance}`;
       return warnCheck({
         name: "missing-app-root",
         subject: redact(record.root),
@@ -179,11 +186,20 @@ export const missingAppRootsDoctor = Effect.fnUntraced(function* (redact: (text:
             workerState: record.workerState ? "yes" : "",
             appCaches: record.appCaches ? "yes" : "",
             dataIdentity: record.dataIdentity ? "yes" : "",
+            checkpoints: backups?.checkpoints ?? [],
+            pendingRemovals: backups?.pendingRemovals ?? [],
+            snapshots: backups?.snapshots.map(({ id }) => id) ?? [],
           })
             .filter(([, value]) => (typeof value === "string" ? value !== "" : value.length > 0))
             .map(([key, value]) => [key, typeof value === "string" ? redact(value) : value.map(redact)]),
         ),
-        solutions: [{ kind: "manual", description: redact(description), command: redact(command) }],
+        solutions: [
+          {
+            kind: "manual",
+            description: redact(description),
+            command: redact(reviewOnly ? "lando apps:gc" : command),
+          },
+        ],
       });
     }),
     ...orphanChecks,

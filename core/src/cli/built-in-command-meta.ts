@@ -1077,7 +1077,8 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       purge: Flags.boolean({
         default: false,
-        description: "Delete data volumes, file-sync copies of app files, and snapshots.",
+        description:
+          "Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set.",
       }),
       "purge-caches": Flags.boolean({
         default: false,
@@ -1087,7 +1088,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing.",
       }),
       yes: yesFlag(
         "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",

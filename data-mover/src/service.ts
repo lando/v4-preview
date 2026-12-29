@@ -10,7 +10,6 @@ import { isPathWithin } from "@lando/paths";
 import { isProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
 import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
 import {
   ArchiveFormatError,
@@ -68,7 +67,7 @@ import {
   mapVerifiedStreamFailures,
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
-import { findRealpathAncestor, resolveStatePath } from "@lando/state-store/paths";
+import { findRealpathAncestor } from "@lando/state-store/paths";
 import {
   type PrivateFileAccess,
   PrivateFileAccessError,
@@ -128,7 +127,7 @@ import {
   requireSnapshotTargetOwner,
   snapshotSourceOwner,
 } from "./snapshot-owner.ts";
-import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
+import { snapshotArchivePath, snapshotStoreIdentity, stateFailure } from "./snapshot-paths.ts";
 import { pruneCatalogSnapshots, removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { CheckpointSeed, requireCheckpointSeedTarget, requireSnapshotSeedTarget } from "./snapshot-seed.ts";
 import { ownerOnlyWrite, replacedAccessWrite, stageVerifiedStream } from "./staged-stream.ts";
@@ -341,17 +340,6 @@ const realpathNearestExisting = async (path: string): Promise<string> => {
   if (found === null) throw new Error(`No existing ancestor for ${path}`);
   return found.realAncestor;
 };
-
-const snapshotStoreIdentity = (persistence: SnapshotPersistence) =>
-  resolveStatePath(
-    { path: absolutePath(persistence.paths.snapshotsDir) },
-    undefined,
-    "snapshot-identity",
-    "canonicalize",
-  ).pipe(
-    Effect.map(({ rootReal }) => sha256Hex(rootReal)),
-    mapFailures((cause) => stateFailure("canonicalize", cause)),
-  );
 
 const resolveAppRoot = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
   const cwdRoot = yield* findAppRoot();

@@ -1,9 +1,11 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { type LandoPaths, isPathWithin } from "@lando/paths";
+import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import { DataTransferError, StateStoreError, errnoCode } from "@lando/sdk/errors";
-import type { SnapshotHandle, SnapshotInfo } from "@lando/sdk/schema";
+import { AbsolutePath, type SnapshotHandle, type SnapshotInfo } from "@lando/sdk/schema";
+import { resolveStatePath } from "@lando/state-store/paths";
 import { Effect } from "effect";
 
 export const ownerDirectoryPattern = /^[0-9a-f]{64}$/u;
@@ -80,6 +82,17 @@ export const containedCatalogPath = Effect.fnUntraced(function* (
 
 export const containedSnapshotPath = (paths: Pick<LandoPaths, "snapshotsDir">, segments: readonly string[]) =>
   containedCatalogPath(paths.snapshotsDir, segments);
+
+export const snapshotStoreIdentity = ({ paths }: { readonly paths: LandoPaths }) =>
+  resolveStatePath(
+    { path: AbsolutePath.make(paths.snapshotsDir) },
+    undefined,
+    "snapshot-identity",
+    "canonicalize",
+  ).pipe(
+    Effect.map(({ rootReal }) => sha256Hex(rootReal)),
+    mapFailures((cause) => stateFailure("canonicalize", cause)),
+  );
 
 export const snapshotPaths = Effect.fn("DataMover.snapshotPaths")(function* (
   paths: Pick<LandoPaths, "snapshotsDir">,

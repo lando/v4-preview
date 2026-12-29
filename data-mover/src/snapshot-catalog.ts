@@ -1,10 +1,9 @@
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import type { LandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { type DataTransferError, SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
+import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
-  type AppCheckpointInfo,
   type AppIdentity,
   SNAPSHOT_INFO_VERSION,
   type SnapshotFilter,
@@ -19,8 +18,9 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { Context, DateTime, Effect, Schema } from "effect";
+import { type Context, DateTime, Effect, Schema } from "effect";
 import { liveCheckpointRefs } from "./checkpoint-store.ts";
+import { recoveryJournal } from "./recovery-journal.ts";
 import { withRetentionRead } from "./snapshot-lock.ts";
 import {
   type SnapshotAddress,
@@ -30,12 +30,19 @@ import {
   snapshotPaths,
   stateFailure,
 } from "./snapshot-paths.ts";
+import { SnapshotRetention } from "./snapshot-retention.ts";
 
 export interface SnapshotPersistence {
   readonly paths: LandoPaths;
   readonly stateStore: StateStoreShape;
   readonly providerRegistry?: Context.Service.Shape<typeof RuntimeProviderRegistry>;
 }
+
+export const SnapshotSidecar = Schema.Struct({
+  ...SnapshotInfo.fields,
+  nativeRemovalProof: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
+});
+export type SnapshotSidecar = typeof SnapshotSidecar.Type;
 
 export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
   persistence: SnapshotPersistence,
@@ -46,14 +53,13 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
     .open({
       root: { path: AbsolutePath.make(paths.store) },
       key: `${handle.id}.json`,
-      schema: SnapshotInfo,
+      schema: SnapshotSidecar,
       version: SNAPSHOT_INFO_VERSION,
       codec: "json",
       onCorrupt: "fail",
       // Migrator receives only older envelopes; the store refuses newer before this runs.
-      onVersionMismatch: (raw, version) => {
-        if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5)
-          return Schema.decodeUnknownSync(SnapshotInfo)(raw);
+      onVersionMismatch: (raw, version): SnapshotSidecar => {
+        if ([1, 2, 3, 4, 5, 6].includes(version)) return Schema.decodeUnknownSync(SnapshotInfo)(raw);
         throw new StateStoreError({
           reason: "version",
           operation: "read-snapshot",
@@ -68,18 +74,18 @@ export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
 
 const committedSnapshotInfo = Effect.fnUntraced(function* (
   persistence: SnapshotPersistence,
-  info: SnapshotInfo,
-  manifests: Map<string, AppCheckpointInfo | null>,
+  sidecar: SnapshotSidecar,
+  cache: Parameters<typeof liveCheckpointRefs>[2],
 ) {
-  if (info.checkpointRefs === undefined) return info;
-  const live = yield* liveCheckpointRefs(persistence, info, manifests);
-  const { checkpointRefs: _, ...snapshot } = info;
+  const { nativeRemovalProof: _proof, checkpointRefs, ...snapshot } = sidecar;
+  if (checkpointRefs === undefined) return snapshot;
+  const live = yield* liveCheckpointRefs(persistence, sidecar, cache);
   return live.length === 0 ? snapshot : { ...snapshot, checkpointRefs: live };
 });
 
-export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
+export const readSnapshotAt = Effect.fnUntraced(function* (
   persistence: SnapshotPersistence,
-  handle: SnapshotHandle,
+  handle: SnapshotAddress,
 ) {
   const bucket = yield* openSnapshot(persistence, handle);
   const info = yield* bucket.get.pipe(mapFailures((cause) => stateFailure("read-sidecar", cause)));
@@ -88,10 +94,19 @@ export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
     info.owner.ownerKey !== handle.ownerKey ||
     info.owner.ownerKey !== appIdentityKey("owner", info.owner.appRoot) ||
     info.id !== handle.id ||
-    info.store.store !== handle.store.store ||
-    info.store.app !== handle.store.app ||
-    info.store.scope !== handle.store.scope
+    (info.nativeRemovalProof !== undefined && info.native === undefined) ||
+    info.store.store !== handle.store.store
   )
+    return yield* Effect.fail(stateFailure("read-sidecar", "Snapshot content disagrees with its address."));
+  return info;
+});
+
+export const readSnapshot = Effect.fn("DataMover.readSnapshot")(function* (
+  persistence: SnapshotPersistence,
+  handle: SnapshotHandle,
+) {
+  const info = yield* readSnapshotAt(persistence, handle);
+  if (info !== undefined && (info.store.app !== handle.store.app || info.store.scope !== handle.store.scope))
     return yield* Effect.fail(stateFailure("read-sidecar", "Snapshot content disagrees with its address."));
   return info;
 });
@@ -138,59 +153,23 @@ const snapshotMatches = (info: SnapshotInfo, filter: SnapshotFilter): boolean =>
   (filter.createdBefore === undefined ||
     DateTime.toEpochMillis(info.createdAt) < DateTime.toEpochMillis(filter.createdBefore));
 
-const retention = Context.Reference<boolean>("@lando/data-mover/SnapshotRetention", {
-  defaultValue: () => false,
-});
-
-/** Select retention slots from settled publications without changing ordinary catalog reads. */
-export const forSnapshotRetention = Effect.provideService(retention, true);
-
-const scanSnapshotSidecars = Effect.fnUntraced(function* <A>(
+const scanSnapshotSidecars = Effect.fnUntraced(function* (
   persistence: SnapshotPersistence,
+  ownerKey: string,
   filter: SnapshotFilter,
-  project: (info: SnapshotInfo) => Effect.Effect<A, DataTransferError>,
 ) {
-  if (filter.ownerKey !== undefined) yield* requireOwnerKey(filter.ownerKey);
-  const root = yield* containedSnapshotPath(persistence.paths, []);
-  const owners =
-    filter.ownerKey === undefined
-      ? (yield* readSnapshotDirectory(root))
-          .filter(
-            (entry) =>
-              ownerDirectoryPattern.test(entry.name) && (entry.isDirectory() || entry.isSymbolicLink()),
-          )
-          .map((entry) => entry.name)
-      : [filter.ownerKey];
-  const matches: A[] = [];
-  const readOwner = Effect.fnUntraced(function* (ownerKey: string) {
-    const ownerDir = yield* containedSnapshotPath(persistence.paths, [ownerKey]);
-    for (const store of yield* readSnapshotDirectory(ownerDir)) {
-      if (!store.isDirectory() && !store.isSymbolicLink()) continue;
-      const storeDir = yield* containedSnapshotPath(persistence.paths, [ownerKey, store.name]);
-      for (const entry of yield* readSnapshotDirectory(storeDir)) {
-        if (!entry.name.endsWith(".json")) continue;
-        const id = entry.name.slice(0, -5);
-        // app/scope are content, not directory components. Validate the path before opening the bucket.
-        const address = { ownerKey, id, store: { store: store.name } };
-        const bucket = yield* openSnapshot(persistence, address);
-        const info = yield* bucket.get.pipe(mapFailures((cause) => stateFailure("read-sidecar", cause)));
-        if (info === null) continue;
-        if (
-          info.owner.ownerKey !== ownerKey ||
-          info.id !== id ||
-          info.store.store !== store.name ||
-          info.owner.ownerKey !== appIdentityKey("owner", info.owner.appRoot)
-        ) {
-          return yield* Effect.fail(stateFailure("read-sidecar", bucket.path));
-        }
-        if (snapshotMatches(info, filter)) matches.push(yield* project(info));
-      }
+  yield* requireOwnerKey(ownerKey);
+  const matches: SnapshotSidecar[] = [];
+  const ownerDir = yield* containedSnapshotPath(persistence.paths, [ownerKey]);
+  for (const store of yield* readSnapshotDirectory(ownerDir)) {
+    if (!store.isDirectory() && !store.isSymbolicLink()) continue;
+    const storeDir = yield* containedSnapshotPath(persistence.paths, [ownerKey, store.name]);
+    for (const entry of yield* readSnapshotDirectory(storeDir)) {
+      if (!entry.name.endsWith(".json")) continue;
+      const id = entry.name.slice(0, -5);
+      const info = yield* readSnapshotAt(persistence, { ownerKey, id, store: { store: store.name } });
+      if (info !== undefined && snapshotMatches(info, filter)) matches.push(info);
     }
-  });
-  const pruning = yield* retention;
-  for (const ownerKey of owners) {
-    const read = readOwner(ownerKey);
-    yield* pruning ? read.pipe(withRetentionRead(persistence.stateStore, ownerKey)) : read;
   }
   return matches;
 });
@@ -202,8 +181,8 @@ export const countSnapshotSidecars = Effect.fn("DataMover.countSnapshotSidecars"
   const access = { paths: yield* PathsService, stateStore: yield* StateStore };
   let count = 0;
   for (const { ownerKey } of owners) {
-    const ids = yield* scanSnapshotSidecars(access, { ownerKey }, (info) => Effect.succeed(info.id));
-    count += new Set(ids).size;
+    const sidecars = yield* scanSnapshotSidecars(access, ownerKey, {});
+    count += new Set(sidecars.map(({ id }) => id)).size;
   }
   return count;
 });
@@ -212,10 +191,30 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
   persistence: SnapshotPersistence,
   filter: SnapshotFilter,
 ) {
-  const manifests = new Map<string, AppCheckpointInfo | null>();
-  const infos = yield* scanSnapshotSidecars(persistence, filter, (info) =>
-    committedSnapshotInfo(persistence, info, manifests),
-  );
+  const pruning = yield* SnapshotRetention;
+  const root = yield* containedSnapshotPath(persistence.paths, []);
+  const owners =
+    filter.ownerKey === undefined
+      ? (yield* readSnapshotDirectory(root))
+          .filter(
+            (entry) =>
+              ownerDirectoryPattern.test(entry.name) && (entry.isDirectory() || entry.isSymbolicLink()),
+          )
+          .map((entry) => entry.name)
+      : [filter.ownerKey];
+  const infos: SnapshotInfo[] = [];
+  const readOwner = Effect.fnUntraced(function* (ownerKey: string) {
+    const sidecars = yield* scanSnapshotSidecars(persistence, ownerKey, filter);
+    const { pins, holds } = yield* recoveryJournal(persistence, ownerKey);
+    for (const info of sidecars) {
+      if (pruning && holds(snapshotHandle(info))) continue;
+      infos.push(yield* committedSnapshotInfo(persistence, info, pins));
+    }
+  });
+  for (const ownerKey of owners) {
+    const read = readOwner(ownerKey);
+    yield* pruning ? read.pipe(withRetentionRead(persistence.stateStore, ownerKey)) : read;
+  }
   // Directory order varies by filesystem; listings are oldest first, then by id.
   return infos.toSorted(
     (left, right) =>

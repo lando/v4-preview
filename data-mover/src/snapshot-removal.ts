@@ -4,25 +4,27 @@ import {
   ProviderId,
   type PrunePolicy,
   type SnapshotHandle,
+  type VolumeSnapshotRef,
   snapshotHandle,
   snapshotInPruneBucket,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Context, DateTime, Effect } from "effect";
+import { Context, DateTime, Effect, Schema } from "effect";
 import { liveCheckpointRefs } from "./checkpoint-store.ts";
+import { recoveryJournal } from "./recovery-journal.ts";
+import { archiveEvidence } from "./recovery-owner.ts";
 import {
   type SnapshotPersistence,
+  SnapshotSidecar,
   findSnapshotInfo,
-  forSnapshotRetention,
   listSnapshotInfos,
   openSnapshot,
   removeEmptySnapshotDirectories,
   removeSnapshotArchive,
 } from "./snapshot-catalog.ts";
-import { withSnapshotLocks } from "./snapshot-lock.ts";
+import { type SnapshotLocks, withSnapshotLocks } from "./snapshot-lock.ts";
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
-
-export { forSnapshotRetention };
+import { forSnapshotRetention } from "./snapshot-retention.ts";
 
 /** Destroy has already observed this snapshot's recording provider running. */
 export const PreparedSnapshotOwner = Context.Reference<string | undefined>(
@@ -33,6 +35,73 @@ export const PreparedSnapshotOwner = Context.Reference<string | undefined>(
 type SelectedProvider = Effect.Effect<RuntimeProviderShape, DataTransferError>;
 type RemovalError = DataTransferError | SnapshotNotFoundError;
 type Prune = { readonly prune: true };
+type RecoveryCheck = Effect.Effect<void, DataTransferError>;
+type ConfirmedNative = {
+  readonly native: VolumeSnapshotRef;
+  readonly proof: string;
+  readonly remove: (check: RecoveryCheck) => RecoveryCheck;
+};
+const sameSidecar = Schema.toEquivalence(SnapshotSidecar);
+
+export const removeLockedSnapshot = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  locks: SnapshotLocks,
+  selection: {
+    readonly info: SnapshotSidecar;
+    readonly confirmedNative: ConfirmedNative | undefined;
+    readonly archives: ReadonlyMap<string, string>;
+    readonly check: RecoveryCheck;
+  },
+) {
+  const { info, confirmedNative: removal } = selection;
+  const handle = snapshotHandle(info);
+  if (!locks.holds(handle)) return yield* Effect.fail(stateFailure("remove-snapshot", "Lock not held."));
+  const bucket = yield* openSnapshot(persistence, handle);
+  const pending =
+    removal === undefined ? info : { ...info, native: removal.native, nativeRemovalProof: removal.proof };
+  if (info.native !== undefined) {
+    if (removal === undefined) return yield* Effect.fail(stateFailure("verify-snapshot", info.id));
+    yield* selection.check;
+    // Record intent before the provider call so even a hard stop after deletion is retryable.
+    yield* bucket
+      .mutate((current) => {
+        if (current === null || !sameSidecar(current, info))
+          return Effect.fail(stateFailure("verify-sidecar", info.id));
+        return Effect.succeed(
+          info.nativeRemovalProof === undefined
+            ? ({ _tag: "Set", value: pending, result: undefined } as const)
+            : ({ _tag: "Keep", result: undefined } as const),
+        );
+      })
+      .pipe(mapFailures((cause) => stateFailure("prepare-removal", cause)));
+    yield* removal.remove(selection.check);
+  }
+  yield* bucket
+    .mutate((current) =>
+      Effect.gen(function* () {
+        if (current === null || !sameSidecar(current, pending))
+          return yield* Effect.fail(stateFailure("verify-sidecar", info.id));
+        yield* selection.check;
+        // Earlier members may have taken time to remove. Compare this copy at the point of unlink.
+        if (info.native === undefined) {
+          const path = yield* snapshotArchivePath(persistence.paths, info);
+          const evidence = yield* archiveEvidence(path);
+          if (selection.archives.get(path) !== evidence)
+            return yield* Effect.fail(stateFailure("verify-archive", info.id));
+          if (evidence !== "absent") yield* removeSnapshotArchive(path);
+        }
+        return { _tag: "Remove", result: undefined } as const;
+      }),
+    )
+    .pipe(
+      mapFailures((cause) =>
+        cause instanceof DataTransferError && cause.operation === "purge-recovery"
+          ? cause
+          : stateFailure("remove-sidecar", cause),
+      ),
+    );
+  yield* removeEmptySnapshotDirectories(persistence, info);
+});
 
 export function removeCatalogSnapshot(
   persistence: SnapshotPersistence,
@@ -54,11 +123,13 @@ export function removeCatalogSnapshot(
   const remove = withSnapshotLocks(persistence.stateStore, [handle], () =>
     Effect.gen(function* () {
       const info = yield* findSnapshotInfo(persistence, handle);
-      const refs = yield* liveCheckpointRefs(persistence, info);
+      const { pins, holds } = yield* recoveryJournal(persistence, handle.ownerKey);
+      const refs = yield* liveCheckpointRefs(persistence, info, pins);
       const bucket = yield* openSnapshot(persistence, handle);
-      if (refs.length > 0) {
+      const held = holds(handle);
+      if (held || refs.length > 0) {
         // Retiring one of several checkpoints prunes only its stale pin, not the shared archive.
-        if (refs.length !== info.checkpointRefs?.length)
+        if (refs.length > 0 && refs.length !== info.checkpointRefs?.length)
           yield* bucket
             .mutate(() =>
               Effect.succeed({
@@ -71,9 +142,13 @@ export function removeCatalogSnapshot(
         if (policy?.prune) return false;
         return yield* Effect.fail(
           new DataTransferError({
-            message: `Snapshot ${info.id} is referenced by app checkpoints.`,
+            message: held
+              ? `Snapshot ${info.id} is protected after an interrupted apps:gc cleanup.`
+              : `Snapshot ${info.id} is referenced by app checkpoints.`,
             operation: "remove-checkpoint-member",
-            remediation: "Remove the referencing app checkpoints before deleting this snapshot.",
+            remediation: held
+              ? "If the app folder is still missing, review the remaining backups with `lando apps:gc`."
+              : "Remove the referencing app checkpoints before deleting this snapshot.",
           }),
         );
       }

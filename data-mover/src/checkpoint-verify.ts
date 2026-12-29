@@ -31,6 +31,7 @@ import {
   sameCheckpoint,
   sameSnapshotHandle,
 } from "./checkpoint-store.ts";
+import { recoveryJournal } from "./recovery-journal.ts";
 import {
   type SnapshotPersistence,
   findSnapshotInfo,
@@ -186,12 +187,17 @@ export const requireCheckpointNotRetiring = Effect.fn("DataMover.requireCheckpoi
 ) {
   const access = { paths: yield* PathsService, stateStore: yield* StateStore };
   const retirement = yield* (yield* checkpointEntry(access, checkpoint, "retirement")).read;
-  if (retirement !== null)
+  const { pins } = yield* recoveryJournal(access, checkpoint.owner.ownerKey);
+  if (retirement !== null || pins.has(checkpoint.id))
     return yield* new AppCheckpointRestoreError({
       checkpointId: checkpoint.id,
       reason: "checkpoint-retired",
-      message: `Checkpoint ${checkpoint.id} has a pending removal.`,
-      remediation: "Retry checkpoint removal by exact ID, or select a different checkpoint to restore.",
+      message: pins.has(checkpoint.id)
+        ? `Checkpoint ${checkpoint.id} is held after an interrupted apps:gc cleanup.`
+        : `Checkpoint ${checkpoint.id} has a pending removal.`,
+      remediation: pins.has(checkpoint.id)
+        ? "Review the remaining backups with `lando apps:gc` or select a different checkpoint to restore."
+        : "Retry checkpoint removal by exact ID, or select a different checkpoint to restore.",
     });
 });
 

@@ -28,10 +28,6 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   `core/test/live/reclaimable-storage-live.integration.test.ts`, which needs a
  *   managed Linux runtime no guide scenario selects; the `everyday-commands` case
  *   stops at the unsupported branch before reading protections.
- * - `core/src/cli/commands/doctor-missing-app-roots.ts`: its
- *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
- *   that the doctor-walkthrough guide cannot select; its unit test covers the
- *   branch with socket fakes.
  * - `container-runtime/src/podman/seccomp.ts`: writes a private profile copy for the engine to
  *   read, and the in-memory scenario provider has no engine; its unit test covers the file.
  *
@@ -53,6 +49,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/command-specs/app-checkpoint.ts",
       "core/src/cli/commands/app-checkpoint.ts",
       "data-mover/src/checkpoints.ts",
+      "data-mover/src/checkpoint-inventory.ts",
       "data-mover/src/checkpoint-store.ts",
       "data-mover/src/checkpoint-verify.ts",
       "engine/src/operations/app-checkpoint.ts",
@@ -368,6 +365,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "data-mover/src/snapshot-retention.ts",
       "plugins/sql/src/actions.ts",
       "plugins/sql/src/checked-execution.ts",
       "plugins/sql/src/command-failure.ts",
@@ -417,6 +415,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/restore-data-series.ts",
       "plugins/sql/src/retained-target.ts",
       "plugins/sql/src/snapshot-compatibility.ts",
+      "plugins/sql/src/snapshot-retention.ts",
       "plugins/sql/src/stopped-database.ts",
       "plugins/sql/src/volume-target.ts",
     ],
@@ -483,6 +482,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-git-global-ignore",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
+  },
+  {
+    feature: "doctor-missing-app-roots",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-missing-app-roots.ts"],
   },
   {
     feature: "doctor-private-storage",
@@ -796,7 +800,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "orphaned-data-root-reclaim",
     guide: "docs/guides/cli/everyday-commands.mdx",
     sources: [
+      "data-mover/src/recovery-catalog.ts",
+      "data-mover/src/recovery-journal.ts",
+      "data-mover/src/recovery-owner.ts",
       "engine/src/operations/apps-gc.ts",
+      "engine/src/operations/apps-gc-revalidation.ts",
+      "engine/src/operations/missing-app-root-schema.ts",
+      "engine/src/operations/missing-root-candidates.ts",
+      "engine/src/operations/missing-root-recovery.ts",
+      "engine/src/operations/missing-root-sources.ts",
       "engine/src/operations/orphaned-data-roots.ts",
       "engine/src/operations/reclaimable-storage.ts",
       "engine/src/operations/reclaimable-storage-schema.ts",

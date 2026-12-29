@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { withCheckpointCapture } from "@lando/data-mover/checkpoints";
 import { DataTransferError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type SnapshotInfo, planAppIdentity, snapshotHandle } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { DateTime, Deferred, Effect, Fiber } from "effect";
 import { executeDbCommand } from "../src/run.ts";
@@ -130,4 +132,51 @@ test("a confirmed SQL prune leaves a snapshot pinned between its re-list and loc
     prunedSnapshotIds: ["ordinary-new"],
   });
   expect([...snapshots.keys()]).toEqual(["ordinary-old", "pinned"]);
+});
+
+test("a confirmed SQL prune skips a standalone snapshot held by apps-gc.json between re-list and deletion", async () => {
+  const { harness, deps, snapshot, mover } = await makeRetentionTestDeps();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const held = yield* snapshot("manual");
+      const removable = yield* snapshot("manual");
+      const owner = deps.plan.identity;
+      const userDataRoot = join(harness.root, "data");
+      const journalDir = join(userDataRoot, "checkpoints", owner.ownerKey);
+      let wroteHold = false;
+      const confirmed = yield* executeDbCommand(
+        {
+          ...deps,
+          listSnapshots: (filter) => mover.listSnapshots(filter),
+          removeSnapshot: (handle) =>
+            Effect.gen(function* () {
+              if (!wroteHold && handle.id === held.id) {
+                wroteHold = true;
+                yield* Effect.promise(async () => {
+                  await mkdir(journalDir, { recursive: true });
+                  await writeFile(
+                    join(journalDir, "apps-gc.json"),
+                    JSON.stringify({
+                      version: 1,
+                      data: {
+                        root: owner.appRoot,
+                        dataRoot: userDataRoot,
+                        checkpoints: [],
+                        snapshots: [held],
+                      },
+                    }),
+                  );
+                });
+              }
+              return yield* mover.removeSnapshot(handle);
+            }),
+        },
+        { action: "prune", keepLatest: 0 },
+      );
+
+      expect(wroteHold).toBe(true);
+      expect(confirmed.prunedSnapshotIds).toEqual([removable.id]);
+      expect((yield* mover.listSnapshots({})).map((info) => snapshotHandle(info).id)).toEqual([held.id]);
+    }).pipe(Effect.scoped),
+  );
 });

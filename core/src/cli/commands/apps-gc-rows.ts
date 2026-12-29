@@ -1,4 +1,4 @@
-import type { AppsGcReport } from "@lando/engine/operations/apps-gc";
+import { type AppsGcReport, isRecoveryOnlyRoot } from "@lando/engine/operations/apps-gc";
 import { uiRows, uiSection } from "@lando/sdk/ui";
 
 export const counted = (count: number, noun: string): string | undefined =>
@@ -61,6 +61,18 @@ const runtimeOutcomeDetail = (row: AppsGcReport["runtimeStorageOutcomes"][number
     ),
   ].join("; ") || "Nothing was removed.";
 
+export const recoveryHoldings = (
+  recovery: NonNullable<AppsGcReport["candidates"][number]["recovery"]>,
+): string =>
+  [
+    ...recovery.checkpoints.map((id) => `checkpoint ${id}`),
+    ...recovery.pendingRemovals.map((id) => `pending checkpoint removal ${id}`),
+    ...recovery.snapshots.map(
+      ({ id, store, provider, sizeBytes }) =>
+        `snapshot ${id} (${store}, ${provider ?? "archive"}, ${formatStorageBytes(sizeBytes)})`,
+    ),
+  ].join(", ") || "the journal for an interrupted backup cleanup";
+
 export const holdings = (root: AppsGcReport["candidates"][number]): string =>
   [
     counted(root.services.length, "container"),
@@ -71,6 +83,7 @@ export const holdings = (root: AppsGcReport["candidates"][number]): string =>
     root.workerState ? "worker state" : undefined,
     root.appCaches ? "app caches" : undefined,
     root.dataIdentity ? "data-identity record" : undefined,
+    root.recovery === undefined ? undefined : recoveryHoldings(root.recovery),
   ]
     .filter((part) => part !== undefined)
     .join(", ") || "recorded state only";
@@ -159,7 +172,7 @@ export const runtimeStorageSections = (report: AppsGcReport) => {
 };
 
 export const appsGcNextSteps = (report: AppsGcReport): readonly string[] | undefined => {
-  if (report.prune || report.candidates.length === 0) {
+  if (report.prune || report.candidates.every(isRecoveryOnlyRoot)) {
     const approvals = [
       ...report.orphanedDataRoots.map((row) => row.approveCommand),
       ...report.runtimeStorage.flatMap((row) =>
