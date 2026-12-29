@@ -67,9 +67,9 @@ import {
   locateVolume,
   observeMountedVolume,
   resolveNativeVolumeIdentity,
+  volumeWitnessRunners,
 } from "./volume-observation.ts";
 import { removeExactVolume, volumeRemovalHttpFailureOf } from "./volume-removal.ts";
-import { VOLUME_WITNESS_MOUNT } from "./volume-witness-helper.ts";
 
 export {
   VOLUME_OWNER_LABEL,
@@ -1734,42 +1734,29 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       remediation:
         "Use a provider with native snapshot support and a native snapshot reference, or use DataMover host archives.",
     });
-  const executeWitness = (spec: EphemeralRunSpec, witnessSource?: WitnessMountSource) =>
-    ensureHelperImage(options, "witness.image", volumeWitnessImage).pipe(
-      Effect.andThen(() => Effect.scoped(runBytes(options, spec, witnessSource))),
-      Effect.map((result) => ({
-        exitCode: result.exitCode,
-        stdout: textDecoder.decode(result.stdout),
-        stderr: result.stderr,
-      })),
-    );
-  const observation = {
+  const witnessObservation = (confirmEngine: Effect.Effect<void, ProviderError>) => ({
     ...options,
-    runWitness: (target: MountedVolumeTarget, command: readonly string[], readOnly: boolean) =>
-      executeWitness(
-        { image: volumeWitnessImage.ref, command, captureStdout: true, remove: true },
-        { containerId: target.containerId, readOnly },
+    ...volumeWitnessRunners((spec, source) =>
+      confirmEngine.pipe(
+        Effect.andThen(() => ensureHelperImage(options, "witness.image", volumeWitnessImage)),
+        Effect.andThen(confirmEngine),
+        Effect.andThen(() =>
+          Effect.scoped(runBytes(options, { ...spec, image: volumeWitnessImage.ref }, source)),
+        ),
+        Effect.map((result) => ({
+          exitCode: result.exitCode,
+          stdout: textDecoder.decode(result.stdout),
+          stderr: result.stderr,
+        })),
       ),
-    runVolumeWitness: (nativeName: string, command: readonly string[]) =>
-      executeWitness({
-        image: volumeWitnessImage.ref,
-        command,
-        captureStdout: true,
-        mounts: [
-          {
-            type: "volume",
-            store: nativeName,
-            target: PortablePath.make(VOLUME_WITNESS_MOUNT),
-            readOnly: true,
-          },
-        ],
-        remove: true,
-      }),
-  };
+    ),
+  });
+  const observation = witnessObservation(Effect.void);
   const observeExpectedIdentity = (input: {
-    readonly ref: Parameters<RuntimeProviderShape["locateVolume"]>[0];
+    readonly ref: VolumeRef;
     readonly expectedGeneration: string;
     readonly operation: "restoreVolume" | "removeVolume";
+    readonly observation: typeof observation;
   }): Effect.Effect<"absent" | "matches" | "differs", ProviderError> =>
     request(options, input.operation, {
       method: "GET",
@@ -1800,7 +1787,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         if (current === "absent") return Effect.succeed("absent" as const);
         return current.Name === volumeName(input.ref.store)
           ? resolveNativeVolumeIdentity(
-              observation,
+              input.observation,
               {
                 Name: current.Name,
                 ...(current.Driver === undefined ? {} : { Driver: current.Driver }),
@@ -1819,12 +1806,13 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           : Effect.succeed("differs" as const);
       }),
     );
-  const verifyExpectedIdentity = (input: {
-    readonly ref: Parameters<RuntimeProviderShape["locateVolume"]>[0];
-    readonly expectedGeneration: string;
-    readonly operation: "restoreVolume" | "removeVolume";
-  }) =>
-    observeExpectedIdentity(input).pipe(
+  const verifyRestoreTarget = (spec: VolumeRestoreSpec, confirmEngine: Effect.Effect<void, ProviderError>) =>
+    observeExpectedIdentity({
+      ref: spec.target,
+      expectedGeneration: spec.expectedTargetGeneration,
+      operation: "restoreVolume",
+      observation: witnessObservation(confirmEngine),
+    }).pipe(
       Effect.flatMap((state) => {
         switch (state) {
           case "matches":
@@ -1833,7 +1821,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             return Effect.fail(
               volumeError(
                 options,
-                input.operation,
+                "restoreVolume",
                 "The container engine couldn't inspect the storage volume (HTTP 404).",
                 { status: 404, body: "" },
               ),
@@ -1842,11 +1830,11 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             return Effect.fail(
               volumeError(
                 options,
-                input.operation,
+                "restoreVolume",
                 "Lando stopped because the storage volume was replaced before it could be changed.",
                 undefined,
                 undefined,
-                input.ref.store,
+                spec.target.store,
               ),
             );
           default:
@@ -2066,11 +2054,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               ),
             );
           }
-          yield* verifyExpectedIdentity({
-            ref: spec.target,
-            expectedGeneration: spec.expectedTargetGeneration,
-            operation: "restoreVolume",
-          });
+          yield* verifyRestoreTarget(spec, staged.confirmEngine);
           yield* callOptions?.beforeCommit ?? Effect.void;
           yield* commitStagedArchive(options, staged);
         });
@@ -2079,11 +2063,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           redactFailures(options.redactor),
         );
         const confirmEngine = snapshot.confirmEngine.pipe(redactFailures(options.redactor));
-        yield* verifyExpectedIdentity({
-          ref: spec.target,
-          expectedGeneration: spec.expectedTargetGeneration,
-          operation: "restoreVolume",
-        });
+        yield* verifyRestoreTarget(spec, confirmEngine);
         if (spec.overwrite === false) {
           yield* confirmEngine;
           const result = yield* runBytes(options, {
@@ -2199,7 +2179,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         },
         {
           name: volume,
-          recheck: observeExpectedIdentity({ ref, expectedGeneration, operation: "removeVolume" }),
+          recheck: observeExpectedIdentity({
+            ref,
+            expectedGeneration,
+            operation: "removeVolume",
+            observation,
+          }),
           reclaimStaleHolders: true,
         },
       ).pipe(

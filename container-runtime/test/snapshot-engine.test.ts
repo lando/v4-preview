@@ -3,7 +3,7 @@ import { identityRedactor } from "@lando/sdk/command-result";
 import { engineIdentityFor } from "@lando/sdk/engine-placement";
 import { AppId, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { makeProviderDataPlane } from "../src/data-plane.ts";
+import { makeProviderDataPlane, volumeWitnessImage } from "../src/data-plane.ts";
 import { inspectPodmanSnapshot } from "../src/snapshot-images.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -14,7 +14,7 @@ const capture = { volume, snapshotId: "saved" };
 const tag = "localhost/lando-volume-snapshot:saved";
 const identity = (host: string) => engineIdentityFor(["podman", host, "/storage"], endpoint);
 
-const managed = (initial: string) => {
+const managed = (initial: string, pullHelperImage = echoHelperPull()) => {
   const engine = new FakeEngine();
   engine.assets.volumes.set(volume.store, {
     Name: volume.store,
@@ -27,7 +27,7 @@ const managed = (initial: string) => {
     endpointNamespace: endpoint,
     capabilities: { volumeSnapshot: "native" },
     redactor: identityRedactor,
-    pullHelperImage: echoHelperPull(),
+    pullHelperImage,
     api: { ...engine.api, info },
   });
   const inspect = (snapshot: VolumeSnapshotRef) =>
@@ -128,6 +128,53 @@ test.each(["probe", "stage", "publish"])(
     expect(published).toBe(false);
     expect(engine.containers.history.some(({ imageId }) => imageId === snapshot.digest)).toBe(
       when === "publish",
+    );
+  },
+);
+
+test.each([
+  ["first inspection", 0],
+  ["second inspection", 1],
+  ["witness acquisition", 0],
+  ["unchanged", 2],
+] as const)(
+  "restore reads adopted volume witnesses only on the recording engine: %s",
+  async (when, expectedWitnesses) => {
+    const pull = echoHelperPull();
+    const { engine, plane, change } = managed("a", (ref) =>
+      pull(ref).pipe(
+        Effect.tap(() => {
+          if (ref === volumeWitnessImage.ref && when === "witness acquisition") change("b");
+          return Effect.void;
+        }),
+      ),
+    );
+    const snapshot = await Effect.runPromise(Effect.scoped(plane.snapshotVolume(capture)));
+    const generation = "00000000-0000-4000-8000-000000000001";
+    engine.assets.volumes.set(volume.store, { Name: volume.store, Driver: "local" });
+    engine.containers.behavior = {
+      stdout: new TextEncoder().encode(JSON.stringify({ version: 1, ownerRoot: "/app", generation })),
+    };
+    let inspected = 0;
+    engine.observers.set("volume.inspect", () => {
+      inspected++;
+      if (when === "first inspection" || (when === "second inspection" && inspected === 2)) change("b");
+    });
+
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        plane.restoreVolume({ snapshot, target: volume, expectedTargetGeneration: generation }),
+      ).pipe(Effect.result),
+    );
+
+    const witnesses = engine.containers.history.filter(
+      ({ config }) => config.Image === volumeWitnessImage.ref,
+    );
+    expect(witnesses).toHaveLength(expectedWitnesses);
+    expect(result).toMatchObject(
+      when === "unchanged"
+        ? { _tag: "Success" }
+        : { _tag: "Failure", failure: { _tag: "VolumeOperationError", operation: "restoreVolume" } },
     );
   },
 );
