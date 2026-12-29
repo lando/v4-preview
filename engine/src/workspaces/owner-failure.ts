@@ -12,7 +12,7 @@ import {
 } from "@lando/sdk/errors";
 import { WorkspaceReceipt } from "@lando/sdk/schema";
 import type { ProviderError, ProviderSelectionError } from "@lando/sdk/services";
-import { Cause, Effect, Schema } from "effect";
+import { Cause, Effect, Predicate, Schema } from "effect";
 import { normalizeRemovalCause } from "./removal-authority.ts";
 
 export type WorkspaceOwnerError =
@@ -120,3 +120,10 @@ export const failWithOwnerReceipt = <E>(cause: Cause.Cause<E>, receipt: Workspac
 
 export const receiptFromOwnerCause = <E>(cause: Cause.Cause<E>): WorkspaceReceipt | undefined =>
   failureOutcomeFromCause(cause).workspaceReceipt;
+
+export const hasTypedReceipt = (
+  error: unknown,
+): error is { readonly context: { readonly receipt: unknown } } =>
+  Predicate.hasProperty(error, "context") &&
+  Predicate.hasProperty(error.context, "receipt") &&
+  error.context.receipt !== undefined;

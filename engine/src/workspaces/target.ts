@@ -79,7 +79,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
       const attempt = yield* locks.workspace(
         intent.workspaceId,
         "exclusive",
-        Effect.scoped(
+        failures.scope(
           Effect.gen(function* () {
             let before = yield* getState(bucket, input);
             let found = lookup(before, input);
@@ -226,6 +226,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                 )
               : yield* insideRepo;
           }),
+          () => preflight,
         ),
       );
       if (Option.isSome(attempt)) return yield* attempt.value;

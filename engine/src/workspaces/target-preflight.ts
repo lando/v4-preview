@@ -5,7 +5,7 @@ import {
   primaryFailureReason,
 } from "@lando/sdk/command-result";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
-import { Cause, Context, Effect, Predicate } from "effect";
+import { Cause, Context, Effect } from "effect";
 import { type AdmissionInput, type Lookup, lookup, precheck } from "./admission.ts";
 import type {
   StepCommand,
@@ -18,6 +18,7 @@ import { type TargetBucket, journalInvariant } from "./journal.ts";
 import {
   ReplayedOwnerFailure,
   failWithOwnerReceipt,
+  hasTypedReceipt,
   primaryWorkspaceFailure,
   receiptFromOwnerCause,
 } from "./owner-failure.ts";
@@ -33,6 +34,7 @@ import {
 import { quiesced } from "./settlement.ts";
 import type { TargetWorkspace } from "./state.ts";
 import { maintainStop } from "./stop-maintenance.ts";
+import { scopedMutationReceipt } from "./target-finalization.ts";
 import type { TargetLocks } from "./target-locks.ts";
 import { getState, recordRefusal, respond, unavailabilityReceipt } from "./target-response.ts";
 import {
@@ -57,11 +59,6 @@ const reportPreflightCause = (cause: Cause.Cause<WorkspaceTargetError>, value: W
     value,
   );
 };
-
-const hasTypedReceipt = (error: unknown) =>
-  Predicate.hasProperty(error, "context") &&
-  Predicate.hasProperty(error.context, "receipt") &&
-  error.context.receipt !== undefined;
 
 const rejectPreflight = Effect.fnUntraced(function* (
   bucket: TargetBucket,
@@ -128,6 +125,19 @@ const pendingPreflightReceipt = <E extends { readonly _tag: string }>(
 };
 
 export const makePreflightFailures = (bucket: TargetBucket, input: AdmissionInput) => ({
+  scope: <E extends { readonly _tag: string }, R>(
+    body: Effect.Effect<WorkspaceReceipt, E, R>,
+    found: () => PreflightEvidence,
+  ) =>
+    scopedMutationReceipt(
+      body,
+      (cause) =>
+        pendingPreflightReceipt(cause, input, found()) ?? {
+          ...receipt(input.intent),
+          delivery: "unknown",
+          next: recoveryActions(input.intent, "inspect"),
+        },
+    ),
   reject:
     (found: Extract<Lookup, { _tag: "New" | "Resume" }>, warnings: readonly string[]) =>
     (cause: Cause.Cause<WorkspaceTargetError>) =>

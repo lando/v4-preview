@@ -39,6 +39,7 @@ export const fixture = (
     readonly availableMemoryBytes?: number;
     readonly missingCommit?: string;
     readonly probeSource?: WorkspaceGitCapability["probeSource"];
+    readonly quarantine?: WorkspaceGitCapability["quarantine"];
     readonly head?: WorkspaceGitCapability["head"];
     readonly resolveAgent?: WorkspaceTargetCapabilities["resolveAgent"];
     readonly resolveMaintenanceStop?: WorkspaceLifecycleCapability["resolveMaintenanceStop"];
@@ -164,7 +165,7 @@ export const fixture = (
               ? { objects: "missing", have: [commit] }
               : { objects: "present" },
           )),
-      quarantine: (input) => Effect.succeed({ path: input.transfer.stage }),
+      quarantine: settings.quarantine ?? ((input) => Effect.succeed({ path: input.transfer.stage })),
       head: settings.head ?? (() => Effect.succeed(commit)),
     };
     const capabilities: WorkspaceTargetCapabilities = {
