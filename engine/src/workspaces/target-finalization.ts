@@ -1,4 +1,5 @@
 import {
+  annotateFailureRole,
   annotateWorkspaceReceipt,
   failureOutcomeFromCause,
   mapDefectCause,
@@ -37,7 +38,7 @@ export const scopedMutationReceipt = <E, R>(
         const typed = hasTypedReceipt(error) ? error.context.receipt : undefined;
         const confirmed = workspaceReceipt ?? (Schema.is(WorkspaceReceipt)(typed) ? typed : undefined);
         if (confirmed === undefined) {
-          const combined = mergeFailure(result.cause, closed.cause, "peer");
+          const combined = mergeFailure(result.cause, closed.cause, "cleanup");
           if (Cause.hasInterruptsOnly(combined)) return yield* Effect.failCause(combined);
           value = yield* recoverReceipt(combined);
         } else {
@@ -45,7 +46,9 @@ export const scopedMutationReceipt = <E, R>(
         }
       }
       const cleanup = mapDefectCause(closed.cause, (defect) => replaceDefectReceipt(defect, value));
-      const cause = Exit.isSuccess(result) ? cleanup : mergeFailure(result.cause, cleanup, "peer");
+      const cause = Exit.isSuccess(result)
+        ? annotateFailureRole(cleanup, "cleanup")
+        : mergeFailure(result.cause, cleanup, "cleanup");
       return yield* Effect.failCause(annotateWorkspaceReceipt(cause, value));
     }),
   );

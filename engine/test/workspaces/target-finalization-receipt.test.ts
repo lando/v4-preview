@@ -17,6 +17,7 @@ test.each([
   ["successful", "typed receipt"],
   ["failed", "annotation"],
   ["failed", "typed receipt"],
+  ["failed", "rollback"],
 ] as const)("quarantine cleanup cannot replace a %s create body's receipt via %s", (body, injection) =>
   Effect.gen(function* () {
     const stepError = new WorkspaceSourceError({
@@ -40,10 +41,17 @@ test.each([
           ...cleanup,
           ...(injection === "typed receipt" && { context: { receipt: claimed } }),
         });
-        const cause = annotateFailureRole(Cause.die(error), "cleanup");
-        return Effect.addFinalizer(() =>
-          Effect.failCause(injection === "annotation" ? annotateWorkspaceReceipt(cause, claimed) : cause),
-        ).pipe(Effect.as({ path: transfer.stage }));
+        const cause = Cause.die(error);
+        return Effect.addFinalizer(() => {
+          switch (injection) {
+            case "annotation":
+              return Effect.failCause(annotateWorkspaceReceipt(cause, claimed));
+            case "typed receipt":
+              return Effect.die(error);
+            case "rollback":
+              return Effect.failCause(annotateFailureRole(cause, "rollback"));
+          }
+        }).pipe(Effect.as({ path: transfer.stage }));
       },
     });
     const intent = { ...host.create("one"), commit: oid, noTransfer: false };
@@ -70,11 +78,17 @@ test.each([
     expect(status.pending).toMatchObject({ delivery: expected.delivery, completed: expected.completed });
     expect(outcome.workspaceReceipt).toMatchObject({ workspaceId: intent.workspaceId, ...expected });
     if (body === "successful") {
+      const primary = primaryFailureReason(result.cause);
+      expect(primary && Context.getOrUndefined(Cause.reasonAnnotations(primary), FailureRoleAnnotation)).toBe(
+        "cleanup",
+      );
       expect(outcome.error).toMatchObject(cleanup);
       expect(outcome.additionalErrors).toEqual([]);
     } else {
       expect(outcome.error).toMatchObject({ reason: stepError.reason, message: stepError.message });
-      expect(outcome.additionalErrors).toMatchObject([{ role: "cleanup", error: cleanup }]);
+      expect(outcome.additionalErrors).toMatchObject([
+        { role: injection === "rollback" ? "rollback" : "cleanup", error: cleanup },
+      ]);
     }
     if (injection === "typed receipt") {
       const reportedCleanup = body === "successful" ? outcome.error : outcome.additionalErrors[0]?.error;
@@ -104,9 +118,7 @@ test.each([
       Effect.addFinalizer(() =>
         closing === "successful"
           ? Effect.void
-          : Effect.failCause(
-              annotateWorkspaceReceipt(annotateFailureRole(Cause.die(cleanup), "cleanup"), receipt(intent)),
-            ),
+          : Effect.failCause(annotateWorkspaceReceipt(Cause.die(cleanup), receipt(intent))),
       );
     const host = yield* fixture({
       missingCommit: oid,
@@ -177,9 +189,7 @@ test.each([
       resolveAgent: () => Effect.fail(failure),
       quarantine: ({ intent, transfer }) =>
         Effect.addFinalizer(() =>
-          Effect.failCause(
-            annotateWorkspaceReceipt(annotateFailureRole(Cause.die(cleanup), "cleanup"), receipt(intent)),
-          ),
+          Effect.failCause(annotateWorkspaceReceipt(Cause.die(cleanup), receipt(intent))),
         ).pipe(Effect.as({ path: transfer.stage })),
     });
     const intent = { ...host.create("one"), commit: oid, noTransfer: false, agent: "coder" };
