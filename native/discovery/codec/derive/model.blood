@@ -1,0 +1,157 @@
+namespace lcac
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Source {
+    file: str, body: str, version: str, modified: f64, generated: f64
+}
+
+priv fn sha(value: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(value))
+}
+
+priv fn identifier(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 || value.byte(0) < 97 || value.byte(0) > 122 { return false }
+    if value == "constructor" || value == "prototype" { return false }
+    for c in value.chars() {
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) { return false }
+    }
+    true
+}
+
+priv fn mapping(doc: config.Document, id: u64, allowed: Vec<str>) fails { Invalid } {
+    let node = doc.nodes[id]
+    check(node.kind == .Object && node.keys.len() <= 32)?
+    let seen = Set.new<str>()
+    for key in node.keys {
+        check(seen.insert(key.clone()) && (allowed.is_empty() || allowed.contains(key)))?
+        let .Some(child) = doc.get(id, key) else { fail Invalid {} }
+        check(doc.direct_key(child).is_some())?
+    }
+}
+
+priv fn get(doc: config.Document, id: u64, key: str) -> u64 fails { Invalid } {
+    let .Some(child) = doc.get(id, key) else { fail Invalid {} }
+    child
+}
+
+priv fn literal(doc: config.Document, id: u64) -> str fails { Invalid } {
+    let node = doc.nodes[id]
+    check(node.kind == .String && !node.text.is_empty() && node.text.len() <= 1024 && !node.text.contains("{{"))?
+    for c in node.text.chars() {
+        check(c >= 32 && c <= 126 && c != 36 && c != 96)?
+    }
+    node.text.clone()
+}
+
+priv fn simple_program(cmd: str) -> str fails { Invalid } {
+    let words = cmd.split(" ")
+    let program = words[0].clone()
+    check(identifier(program))?
+    for c in cmd.chars() {
+        check(c == 32 || c == 45 || c == 95 || c == 46 ||
+            c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122)?
+    }
+    program
+}
+
+@derive(std.Json)
+priv struct ServiceFingerprint { type: str }
+
+@derive(std.Json)
+priv struct TaskFingerprint {
+    cmd: str,
+    @std.Json(omit_empty) description: Option<str> = .None,
+    service: str
+}
+
+fn input_revision(accepts: bool) -> str {
+    // landofile/src/tooling-input-normalize.ts, empty args and flags.
+    sha("{\"acceptsArguments\":$accepts,\"args\":[],\"flags\":[],\"semanticsVersion\":1}")
+}
+
+priv fn wrapper(name: str, service: str) -> Entry {
+    let summary = if name == "psql" { "Open the PostgreSQL client for this service." }
+        else { "Run $name inside the $service service." }
+    Entry { id: "app:$name", summary, service: service.clone(),
+        revision: input_revision(true), program: name.clone(), wrapper: true }
+}
+
+fn derive(source: Source) -> Payload fails { Invalid } {
+    check(source.file.starts_with("/") && source.file.ends_with("/.lando.yml"))?
+    for part in source.file[1..].clone().split("/") {
+        check(!part.is_empty() && part != "." && part != "..")?
+        for c in part.chars() { check(c >= 32 && c <= 126 && c != 92)? }
+    }
+    check(!source.version.is_empty() && source.body.len() > 1 && source.body.len() <= 1048576)?
+    let doc = config.marked_document()
+    let .Ok(root) = try config.parse(mut doc, source.file, "canonical", source.body) else { fail Invalid {} }
+    for node in doc.nodes { check(node.directive.is_empty() && node.invalid.is_empty())? }
+    mapping(doc, root, ["name", "services", "tooling"])?
+    let name = literal(doc, get(doc, root, "name")?)?
+    check(identifier(name))?
+    let group = get(doc, root, "services")?
+    mapping(doc, group, [])?
+    let services = doc.nodes[group].keys.clone()
+    services.sort()
+    check(!services.is_empty())?
+    let revision = input_revision(true)
+    let entries: Vec<Entry> = []
+    let service_json: Vec<str> = []
+    let seen = Set.new<str>()
+    for service in services {
+        check(identifier(service))?
+        let child = get(doc, group, service)?
+        mapping(doc, child, ["type"])?
+        let kind = literal(doc, get(doc, child, "type")?)?
+        let service_key = std.json.encode(service)
+        let service_value = std.json.encode(ServiceFingerprint { type: kind.clone() })
+        service_json.push("$service_key:$service_value")
+        match kind {
+            "node:22" => {
+                for command in ["npm", "npx"] {
+                    check(seen.insert(command.clone()))?
+                    entries.push(wrapper(command, service))
+                }
+            },
+            "postgres" => {
+                check(seen.insert("psql"))?
+                entries.push(wrapper("psql", service))
+            },
+            "mailpit" => {},
+            _ => fail Invalid {},
+        }
+    }
+    let tasks = get(doc, root, "tooling")?
+    mapping(doc, tasks, [])?
+    let names = doc.nodes[tasks].keys.clone()
+    check(!names.is_empty() && entries.len() + names.len() <= 32)?
+    names.sort()
+    let task_json: Vec<str> = []
+    for task in names {
+        check(identifier(task) && seen.insert(task.clone()))?
+        let child = get(doc, tasks, task)?
+        mapping(doc, child, ["cmd", "description", "service"])?
+        let cmd = literal(doc, get(doc, child, "cmd")?)?
+        let service = literal(doc, get(doc, child, "service")?)?
+        check(services.contains(service))?
+        let description: Option<str> = if doc.get(child, "description") is .Some(id) {
+            .Some(literal(doc, id)?)
+        } else { .None }
+        let program = simple_program(cmd)?
+        let task_key = std.json.encode(task)
+        let task_value = std.json.encode(TaskFingerprint { cmd, description: description.clone(), service: service.clone() })
+        task_json.push("$task_key:$task_value")
+        entries.push(Entry { id: "app:$task", summary: description ?? "", service,
+            revision: revision.clone(), program })
+    }
+    entries.sort_by { a, b => a.id.cmp(b.id) }
+    let services_text = std.text.join(service_json, ",")
+    let tasks_text = std.text.join(task_json, ",")
+    // engine/src/cache/command-index-derive.ts canonical ordering.
+    let tooling = sha("{\"commandAliases\":null,\"includes\":null,\"services\":{$services_text},\"tooling\":{$tasks_text},\"toolingDefaults\":null,\"versionConstraints\":[]}")
+    let source_hash = sha("landofiles\0.lando.yml\0${source.body}\0\0include-lock\0\0local-includes\0")
+    Payload { version: source.version.clone(), file: source.file.clone(), name: name.clone(),
+        modified: source.modified, generated: source.generated, size: source.body.len().to_u32(),
+        content: sha("$source_hash\0$name"), tooling, fingerprint: entries_hash(entries), services, entries }
+}
