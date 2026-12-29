@@ -145,8 +145,11 @@ export const TEST_SELECTIONS = [
     noOrphans: true,
     paths: [
       "git/test/git-trust.test.ts",
+      "git/test/linked-worktree.test.ts",
       "git/test/project-config-programs.test.ts",
       "git/test/repository.test.ts",
+      "git/test/staging.test.ts",
+      "git/test/workspace-repository.test.ts",
     ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
