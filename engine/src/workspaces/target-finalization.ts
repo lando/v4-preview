@@ -5,7 +5,7 @@ import {
   mergeFailure,
 } from "@lando/sdk/command-result";
 import { WorkspaceReceipt } from "@lando/sdk/schema";
-import { type Cause, Effect, Exit, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Schema, Scope } from "effect";
 import { hasTypedReceipt } from "./owner-failure.ts";
 
 const replaceDefectReceipt = (defect: unknown, receipt: WorkspaceReceipt): unknown => {
@@ -19,7 +19,7 @@ const replaceDefectReceipt = (defect: unknown, receipt: WorkspaceReceipt): unkno
 
 export const scopedMutationReceipt = <E, R>(
   body: Effect.Effect<WorkspaceReceipt, E, R>,
-  pending: (cause: Cause.Cause<E>) => WorkspaceReceipt,
+  recoverReceipt: (cause: Cause.Cause<E>) => Effect.Effect<WorkspaceReceipt>,
 ) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
@@ -35,7 +35,14 @@ export const scopedMutationReceipt = <E, R>(
       } else {
         const { workspaceReceipt, error } = failureOutcomeFromCause(result.cause);
         const typed = hasTypedReceipt(error) ? error.context.receipt : undefined;
-        value = workspaceReceipt ?? (Schema.is(WorkspaceReceipt)(typed) ? typed : pending(result.cause));
+        const confirmed = workspaceReceipt ?? (Schema.is(WorkspaceReceipt)(typed) ? typed : undefined);
+        if (confirmed === undefined) {
+          const combined = mergeFailure(result.cause, closed.cause, "peer");
+          if (Cause.hasInterruptsOnly(combined)) return yield* Effect.failCause(combined);
+          value = yield* recoverReceipt(combined);
+        } else {
+          value = confirmed;
+        }
       }
       const cleanup = mapDefectCause(closed.cause, (defect) => replaceDefectReceipt(defect, value));
       const cause = Exit.isSuccess(result) ? cleanup : mergeFailure(result.cause, cleanup, "peer");

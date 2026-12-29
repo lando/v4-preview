@@ -5,7 +5,7 @@ import {
   primaryFailureReason,
 } from "@lando/sdk/command-result";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
-import { Cause, Context, Effect } from "effect";
+import { Cause, Context, Effect, Exit } from "effect";
 import { type AdmissionInput, type Lookup, lookup, precheck } from "./admission.ts";
 import type {
   StepCommand,
@@ -129,14 +129,23 @@ export const makePreflightFailures = (bucket: TargetBucket, input: AdmissionInpu
     body: Effect.Effect<WorkspaceReceipt, E, R>,
     found: () => PreflightEvidence,
   ) =>
-    scopedMutationReceipt(
-      body,
-      (cause) =>
-        pendingPreflightReceipt(cause, input, found()) ?? {
-          ...receipt(input.intent),
-          delivery: "unknown",
-          next: recoveryActions(input.intent, "inspect"),
-        },
+    scopedMutationReceipt(body, (cause) =>
+      Effect.gen(function* () {
+        let evidence = found();
+        if (evidence === undefined) {
+          // Work took over; inspect its committed progress while the workspace lock is still held.
+          const read = yield* Effect.exit(bucket.get);
+          if (Exit.isSuccess(read) && read.value !== null) evidence = lookup(read.value, input);
+        }
+        if (evidence !== "unread" && evidence?._tag === "Replay") return evidence.value;
+        return (
+          pendingPreflightReceipt(cause, input, evidence) ?? {
+            ...receipt(input.intent),
+            delivery: "unknown",
+            next: recoveryActions(input.intent, "inspect"),
+          }
+        );
+      }),
     ),
   reject:
     (found: Extract<Lookup, { _tag: "New" | "Resume" }>, warnings: readonly string[]) =>
