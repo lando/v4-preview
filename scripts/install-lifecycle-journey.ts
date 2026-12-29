@@ -5,6 +5,10 @@ import { delimiter, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isPathWithin, makeLandoPaths } from "@lando/paths";
 import { bounded, writeAcceptanceReport } from "./_acceptance-harness.ts";
+import {
+  assertLifecycleUninstallRefused,
+  lifecycleContentionCommand,
+} from "./install-lifecycle-journey-contention.ts";
 import { prepareLifecycleDistribution } from "./install-lifecycle-journey-install.ts";
 import {
   assertLifecyclePreflight,
@@ -151,6 +155,11 @@ services:
         build,
       );
     },
+    contention: async () => {
+      await mkdir(paths.roots.userConfRoot, { recursive: true, mode: 0o700 });
+      const argv = lifecycleContentionCommand(installed);
+      assertLifecycleUninstallRefused(await command("uninstall-in-use", argv));
+    },
     setup: async () => {
       await command("setup", [
         installed,
@@ -190,7 +199,7 @@ services:
     },
     removal: async () => {
       await assertLifecycleRemoval(
-        [installed, paths.installRecordFile, paths.runtimeDir, join(installDir, ".lando-install")],
+        [installed, paths.roots.userDataRoot, join(installDir, ".lando-install")],
         windows ? 30_000 : 0,
       );
       if (windows)

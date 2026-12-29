@@ -896,6 +896,9 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   return { api, calls };
 };
 
+// The whole suite takes up to 4 seconds on Intel Mac runners, too close to the default 5.
+const slowHostTimeoutMs = 20_000;
+
 describe("provider-lando RuntimeProvider contract", () => {
   test("fake archives resolve both bind forms and exclude volumes and unrelated targets", () => {
     const source = import.meta.filename;
@@ -929,35 +932,41 @@ describe("provider-lando RuntimeProvider contract", () => {
     expect(archiveForBindTarget(binds, "/elsewhere/strict.ini")).toBeUndefined();
   });
 
-  contractTest("passes the SDK provider contract suite", async ({ runContract }) => {
-    const fake = makeFakeApi();
-    const provider = await runContract(
-      RuntimeProvider.pipe(
-        Effect.provide(
-          makeProviderLayer({
-            sanitizeAppliedPlan: stripHostProxyRunLando,
-            platform: "linux",
-            podmanApi: fake.api,
-            socketPath: "/tmp/lando-contract-podman.sock",
-          }),
+  contractTest(
+    "passes the SDK provider contract suite",
+    async ({ runContract }) => {
+      const fake = makeFakeApi();
+      const provider = await runContract(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({
+              sanitizeAppliedPlan: stripHostProxyRunLando,
+              platform: "linux",
+              podmanApi: fake.api,
+              socketPath: "/tmp/lando-contract-podman.sock",
+            }),
+          ),
+          Effect.withSpan("construct fake Lando provider"),
         ),
-        Effect.withSpan("construct fake Lando provider"),
-      ),
-    );
+      );
 
-    await runContract(runProviderContract(provider).pipe(Effect.withSpan("SDK provider contract")));
-    await runContract(
-      runProviderVolumeCreationContract(
-        provider,
-        () =>
-          fake.calls.filter(
-            (call) => call.method === "POST" && /\/containers\/[^/]+\/start$/u.test(call.path),
-          ).length,
-      ).pipe(Effect.withSpan("volume creation contract")),
-    );
-    expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
-  });
+      await runContract(runProviderContract(provider).pipe(Effect.withSpan("SDK provider contract")));
+      await runContract(
+        runProviderVolumeCreationContract(
+          provider,
+          () =>
+            fake.calls.filter(
+              (call) => call.method === "POST" && /\/containers\/[^/]+\/start$/u.test(call.path),
+            ).length,
+        ).pipe(Effect.withSpan("volume creation contract")),
+      );
+      expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
+      expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(
+        true,
+      );
+    },
+    slowHostTimeoutMs,
+  );
 
   contractTest(
     "passes the SDK provider contract on a verified managed Linux socket",

@@ -62,6 +62,8 @@ export interface BuiltInCommandMeta {
   readonly summary: string;
   readonly description?: string;
   readonly bootstrap: LandoBootstrapLevel;
+  /** Override shared admission for commands whose declared bootstrap does not reflect their runtime. */
+  readonly inUseLock?: "shared" | "skip";
   readonly deprecated?: LandoDeprecationNotice;
   readonly mcpAllowed?: boolean;
   /** The command can destroy or overwrite durable state, and this is how it gets consent. */
@@ -1457,6 +1459,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:config",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Read or write the global Lando config.",
     description: "Read or write the global Lando config.",
@@ -1468,6 +1471,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:doctor",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
     description: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
@@ -1537,6 +1541,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:events:follow",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
     description: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
@@ -1824,6 +1829,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:mcp",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
     bootstrap: "plugins",
@@ -2195,6 +2201,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:install",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Install the running Lando binary.",
     description: "Install this Lando binary in your user bin directory or a directory you choose.",

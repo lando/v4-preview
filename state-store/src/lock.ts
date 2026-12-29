@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import { StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import type { StateLockOptions } from "@lando/sdk/services";
 import { Clock, Effect, Exit, Option, Scope } from "effect";
 import { attemptNativeLock } from "./lock-attempt.ts";
 import { lockGate } from "./lock-gate.ts";
 import { LockHolder } from "./lock-holder.ts";
+import { type LockLocation, recreateLockParent, resolveLockPath } from "./lock-location.ts";
 import { type AdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
 import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from "./lock-wait.ts";
@@ -33,16 +33,15 @@ interface NativeLockOptions extends StateLockOptions {
   /** The lock stands for a whole app, so a waiter waits for its command to finish. */
   readonly appLock?: boolean;
   readonly retainSentinel?: boolean;
+  /** Its owner may remove the parent when it releases the sentinel. */
+  readonly retiringParent?: true;
 }
-
-type LockLocation = { readonly path: string; readonly kind: "sentinel" | "target" };
 
 const acquire = Effect.fnUntraced(function* (
   location: LockLocation,
   operation: string,
   options: NativeLockOptions,
 ) {
-  const sentinel = location.kind === "sentinel" ? location.path : `${location.path}${ADVISORY_LOCK_SUFFIX}`;
   const resource = (
     options.resource ?? `Lando state file ${basename(location.path, ADVISORY_LOCK_SUFFIX)}`
   ).slice(0, 512);
@@ -70,23 +69,13 @@ const acquire = Effect.fnUntraced(function* (
           : `Lock path ${path} is ${defect}, so Lando cannot use it. Make sure no Lando command is running, remove ${path}, and retry.`,
     });
   };
-  const lockPath = yield* Effect.tryPromise({
-    try: async () => {
-      if (location.kind === "target") {
-        // Resolve the target, never the sentinel itself: symlink sentinels must still be rejected.
-        try {
-          return `${await realpath(location.path)}${ADVISORY_LOCK_SUFFIX}`;
-        } catch (cause) {
-          if (!isErrnoCode(cause, "ENOENT")) throw cause;
-        }
-      }
-      const parent = dirname(sentinel);
-      await mkdir(parent, { recursive: true, mode: 0o755 });
-      return join(await realpath(parent), basename(sentinel));
-    },
-    catch: (cause) => error(isErrnoCode(cause, "ELOOP") ? dirname(sentinel) : sentinel, cause),
+  const retiringParent = options.retiringParent === true;
+  const lockPath = yield* resolveLockPath(location, retiringParent, error);
+  if (!retiringParent) yield* enter(lockPath);
+  const recreateParent = Effect.tryPromise({
+    try: () => recreateLockParent(lockPath, retiringParent),
+    catch: (cause) => error(lockPath, cause),
   });
-  yield* enter(lockPath);
   const load = yield* NativeLockLoader;
   const openNative = yield* Effect.tryPromise({ try: load, catch: (cause) => error(lockPath, cause) });
   const start = yield* Clock.monotonicTimeNanos;
@@ -134,7 +123,6 @@ const acquire = Effect.fnUntraced(function* (
     wait.recordPhase("gate", (yield* Clock.monotonicTimeNanos) - gateStart);
   }
 
-  if (timeoutMs > 0 && (yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
   const token = randomUUID();
   let contentionObserved = false;
   let initialEnforceTracked = false;
@@ -170,7 +158,13 @@ const acquire = Effect.fnUntraced(function* (
   };
   const attempt = () =>
     attemptNativeLock(
-      { path: lockPath, mode, retainSentinel: options.retainSentinel === true, owner },
+      {
+        path: lockPath,
+        mode,
+        retainSentinel: options.retainSentinel === true,
+        retiringParent,
+        owner,
+      },
       { open: openNative, error: (cause) => error(lockPath, cause) },
       {
         enforce: () => runPermissionStep("enforce", () => options.privateFileAccess.enforce(lockPath)),
@@ -183,10 +177,19 @@ const acquire = Effect.fnUntraced(function* (
   // Operation holds can last minutes, so keep their lower steady-state poll rate.
   const maxDelay = options.wait === "operation" ? 250 : 20;
   let delay = 5;
+  let reopenAttempts = 0;
   while (true) {
     const outcome = yield* attempt();
-    if (outcome === "acquired") return { token };
-    if (outcome === "contended") {
+    if (outcome.kind === "acquired") return { token };
+    if (outcome.kind === "replaced" && retiringParent) {
+      // Losing the name is not contention and must not spend the one kernel
+      // attempt of an exclusive caller that has not yet reached the lock.
+      if (reopenAttempts++ >= 3) return yield* error(lockPath, outcome.openFailure);
+      yield* recreateParent;
+      yield* Effect.sleep(5);
+      continue;
+    }
+    if (outcome.kind === "contended") {
       contentionObserved = true;
       const record = options.refuseOnContention === undefined ? null : peekAdvisoryLockRecord(lockPath);
       if (
@@ -195,8 +198,8 @@ const acquire = Effect.fnUntraced(function* (
         (yield* options.refuseOnContention(record))
       ) {
         const reprobe = yield* attempt();
-        if (reprobe === "acquired") return { token };
-        if (reprobe === "contended" && peekAdvisoryLockRecord(lockPath)?.token === record.token) {
+        if (reprobe.kind === "acquired") return { token };
+        if (reprobe.kind === "contended" && peekAdvisoryLockRecord(lockPath)?.token === record.token) {
           const now = yield* Clock.currentTimeMillis;
           return yield* new StateStoreError({
             reason: "lock",
@@ -212,16 +215,11 @@ const acquire = Effect.fnUntraced(function* (
       }
       yield* wait.onContention();
     }
+    // Only an attempt may report a timeout: a stalled host can spend the budget with the lock free.
     const remaining = yield* wait.remaining;
     if (remaining <= 0) return yield* wait.timeout("kernel-lock");
-    if (outcome === "replaced") {
-      yield* Effect.tryPromise({
-        try: () => mkdir(dirname(lockPath), { recursive: true, mode: 0o755 }),
-        catch: (cause) => error(lockPath, cause),
-      });
-    }
+    if (outcome.kind === "replaced") yield* recreateParent;
     yield* Effect.sleep(Math.min(delay, remaining));
-    if ((yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
     delay = Math.min(maxDelay, delay * 2);
   }
 });

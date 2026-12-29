@@ -514,8 +514,8 @@ describe("host uninstall contributions", () => {
           outcome: "manual",
         },
       );
-      // Install record may still retire once binary/shell cleanup resolved; root must remain.
-      expect(existsSync(record)).toBe(false);
+      expect(existsSync(record)).toBe(true);
+      expect(readFileSync(binary, "utf8")).toBe("v4 executable");
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }

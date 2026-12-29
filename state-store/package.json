@@ -21,6 +21,7 @@
     ".": "./src/index.ts",
     "./atomic": "./src/atomic.ts",
     "./codec": "./src/codec.ts",
+    "./in-use-lock": "./src/in-use-lock.ts",
     "./lock": "./src/lock.ts",
     "./lock-holder": "./src/lock-holder.ts",
     "./lock-probe": "./src/lock-probe.ts",
