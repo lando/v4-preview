@@ -1,0 +1,60 @@
+namespace preview
+
+// The supervisor owns acquisition. This fixture has no Fs or publication grant.
+@derive(std.Json)
+struct Observation { root: str, files: Vec<Entry> }
+
+fn dry_run(args: Vec<str>, view: Observation) -> str fails { Invalid } {
+    if args.len() != 6 || (args[1] != "redis" && args[1] != "mailpit") { fail .Input }
+    let name = args[1]
+    if args != ["create", name.clone(), "--add", "--no-interactive", "--format=json", "--dry-run"] { fail .Input }
+    let parts = view.root.split("/")
+    if parts.len() != 4 || parts[0] != "" || parts[1] != "tmp" || parts[3] != "shop" ||
+        !parts[2].starts_with("lando-template-") || parts[2].len() != 23 { fail .Input }
+    for i in 15..23 {
+        let b = parts[2].byte(i)
+        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '_' { fail .Input }
+    }
+    if view.files.is_empty() || view.files.len() > 2 { fail .Input }
+    let root = view.files[0]
+    let web = "name: shop\nservices:\n  web:\n    type: node:22\n"
+    let path = ".lando/$name.yml"
+    if root.path != ".lando.yml" || root.mode != "0600" ||
+        (root.content != web && root.content != "${web}includes:\n  - $path\n") { fail .Input }
+    if view.files.len() == 2 && (view.files[1].path != path || view.files[1].mode != "0644") { fail .Input }
+    let snapshot = Snapshot {
+        template: name.clone(), project: "shop", instance: name.clone(), service: "", files: view.files.clone()
+    }
+    let batch = prepare(snapshot)?
+    let result = plan_result(snapshot, batch.app, batch.fragment, batch.changes, view.root, true)
+    "{\"apiVersion\":\"v4\",\"command\":\"apps:create\",\"ok\":true,\"result\":$result,\"warnings\":[],\"deprecations\":[]}\n"
+}
+
+priv fn project(args: Vec<str>, text: str) -> str fails { Invalid } {
+    let input = match try std.json.decode<Observation>(text) {
+        .Ok(value) => value,
+        .Err(_) => fail .Input,
+    }
+    if std.json.encode(input) != text { fail .Input }
+    dry_run(args, input)?
+}
+
+priv fn refuse() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("NativeUnsupportedError")
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let bytes = match try std.sys.Stdio.read_all_bytes(8192) {
+        .Ok(value) => value,
+        .Err(_) => return refuse(),
+    }
+    let text = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return refuse(),
+    }
+    match try project(std.os.args(), text) {
+        .Ok(line) => if (try std.sys.Stdio.write_out(line)).is_ok() { 0 } else { 1 },
+        .Err(_) => refuse(),
+    }
+}

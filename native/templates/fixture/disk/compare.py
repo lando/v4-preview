@@ -16,7 +16,8 @@ from test_preview import WEB
 PIN = "80f3adcf66fb9a8971cd01d6fd3caa59fa92f8d86e74fddb3b38ec5e0b58b348"
 
 
-def reference_suite(stage):
+def reference_suite(stage, *, dry_run_only):
+    check.require(type(dry_run_only) is bool, "explicit fixture mode required")
     source = Path(os.environ["LANDO_TEMPLATE_REFERENCE"])
     check.require(source.is_absolute() and source.is_file() and not source.is_symlink(), "regular reference required")
     suite = stage / "suite"
@@ -28,7 +29,13 @@ def reference_suite(stage):
     shutil.copyfile(ROOT / "reference_fixture.py", suite / "reference_fixture.py")
     shutil.copyfile(Path(__file__).with_name("cases.py"), suite / "cases.py")
     (stage / "preview").mkdir()
-    for name in ("main", "package", "plan", "response", "root"):
+    if dry_run_only:
+        shutil.copyfile(Path(__file__).with_name("readonly.py"), suite / "readonly.py")
+        shutil.copyfile(Path(__file__).with_name("dryrun.blood"), stage / "preview/main.blood")
+        (stage / "preview/package.blood").write_text(
+            'Package { name: "preview", entry: "preview.main", caps: [.Env, .Stdio] }\n')
+    sources = ("plan", "response", "root") if dry_run_only else ("main", "package", "plan", "response", "root")
+    for name in sources:
         filename = f"{name}.blood"
         shutil.copyfile(ROOT / "preview" / filename, stage / "preview" / filename)
     (stage / "workspace.blood").write_text('Workspace { toolchain: "0.0.26", members: ["preview"] }\n')
@@ -46,7 +53,7 @@ def reference_suite(stage):
                "--ro-bind", python, "/usr/bin/python3", "--ro-bind", stdlib, stdlib,
                "--ro-bind", suite, "/suite", "--proc", "/proc", "--dev", "/dev",
                "--size", "67108864", "--tmpfs", "/tmp", "--remount-ro", "/", "--chdir", "/suite",
-               "/usr/bin/python3", "-I", "-B", "-S", "/suite/cases.py"]
+               "/usr/bin/python3", "-I", "-B", "-S", "/suite/readonly.py" if dry_run_only else "/suite/cases.py"]
     result = subprocess.run(command, input=WEB.encode(), env={}, stdout=subprocess.PIPE,
                             check=True, timeout=120)
     return json.loads(result.stdout)
@@ -57,7 +64,7 @@ def main():
                   "Linux x86-64 fixture only, no arguments")
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
         stage = Path(directory)
-        cases = reference_suite(stage)
+        cases = reference_suite(stage, dry_run_only=False)
         disk = stage / "disk"
         disk.mkdir()
         reports = check.isolated(check.build(disk))

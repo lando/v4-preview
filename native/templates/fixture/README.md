@@ -132,3 +132,38 @@ There is no command argument for a project, template or plugin.
 This covers eight reference creates and eight successful native fixture
 outcomes, including two no-ops. It does not enable production routing,
 authorize a project, or establish general consent or ownership parity.
+
+### Read-only CLI bytes
+
+With the same pinned local reference, run
+`python3 -B -m fixture.disk.preview` from `native/templates`. This is a
+separate test executable. It runs no reference create without `--dry-run`
+and never launches the transaction probe. Both children receive the exact
+argv `create <redis|mailpit> --add --no-interactive --format=json --dry-run`
+in the same private shop directory. Compare exit status and both streams
+byte for byte, including absolute paths, field order and the final LF.
+
+The supervisor creates four disposable inputs per template. Its only seed
+from the first dry run is the digest-checked fragment text for two later
+inputs. It reads only the fixed shop directory and optional fragment
+directory via no-follow directory descriptors. It requires private
+directories, owner and file mode checks, single links, exact inventories,
+bounded reads (1,024 bytes per file), and matching metadata on recheck.
+A snapshot must match again after each dry run. Eight unsafe acquisitions
+are rejected before running either child. Fourteen additional probe cases
+check attempted apply, an extra flag, wrong root, missing and stale inputs,
+invalid UTF-8 and excess bytes.
+
+The pure Blood projection consumes argv and an observation, with an 8 KiB
+stdin limit at the test entry point. It has no filesystem service. A path
+in the supplied observation does not establish identity or authorize any
+operation. The shipping config reader folds authored layers and does not
+supply this inventory, file modes, link counts or anchor identity. A live
+reader would need to establish the authority and stability of the selected
+root and its contents independently. No shipping route is added here.
+
+Neither official workflow in `native/acceptance/cases.py` exercises this
+preview. `flow/cache` requires cache refresh and completion. `flow/edit`
+requires empty recipe initialization and local configuration changes,
+reads, a dry run and error handling. The eight comparisons add no successes
+or rows to the official matrix.
