@@ -361,7 +361,7 @@ If the service can be parked, the remediation also suggests `lando start -s <ser
 | `reason` | What happened | What to do |
 | --- | --- | --- |
 | `resume-failed` | The data was restored. A service didn't come back or didn't become ready. | Fix what the probe reports, then run `lando start`. Don't restore again. |
-| `restore-incomplete` | The restore stopped partway. Lando left the affected services stopped and won't start them for you. | Restore the `pre-restore` checkpoint the error names before you start anything. |
+| `restore-incomplete` | The restore stopped partway. Lando left the affected services stopped. | Recover the affected stores before starting services. If the error names a `pre-restore` checkpoint, run the restore command it shows. With `--no-snapshot`, there's no undo command. Use a known-good checkpoint or backup instead. |
 
 ## Inspect configuration without claiming readiness
 

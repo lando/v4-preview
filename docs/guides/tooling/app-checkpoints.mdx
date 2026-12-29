@@ -91,12 +91,12 @@ If the server is incompatible with the saved data, choose a compatible checkpoin
 
 The `pre-restore` backup records the running server's version, including the patch. If the server is stopped or doesn't answer, Lando needs the same [match between the database files and the image](#take-a-checkpoint) as for a manual checkpoint of a stopped server. If it can't verify the match, the restore stops before replacing any data.
 
-If a restore fails with `AppCheckpointRestoreError`, its `reason` says how far it got. `resume-failed` means the data is restored and a service didn't come back ready: run `lando start`. `restore-incomplete` means the restore stopped partway. Lando doesn't start services on data that is only partly restored, and the error names the `pre-restore` checkpoint. Restore that checkpoint to get back to where you were:
+If a restore fails with `AppCheckpointRestoreError`, its `reason` says how far it got. `resume-failed` means the data is restored and a service didn't come back ready: run `lando start`.
 
-```sh
-lando checkpoint:list
-lando checkpoint:restore <id> --yes
-```
+`restore-incomplete` means the restore stopped partway. Lando leaves the affected services stopped. **Don't start them until you've recovered all the affected stores.**
+
+- If the error names a `pre-restore` checkpoint, run the `lando app:checkpoint:restore <recovery-id>` command shown in the error to undo the partial restore.
+- If you used `--no-snapshot`, Lando skipped the backup, so there's no undo command. Check `lando checkpoint:list` for a known-good checkpoint that covers all the affected stores. Restore it or recover the stores from another backup.
 
 ### Restore a SQLite file that is missing
 
