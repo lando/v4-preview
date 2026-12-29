@@ -26,13 +26,19 @@ interface Claim {
   readonly directory: StageDirectory;
   readonly path: string;
   readonly resource: string;
+  /** Deletes a claimed directory. Without it, directories are left alone. */
+  readonly removeDirectory: ((path: string) => Promise<void>) | undefined;
 }
 
-/** Delete the staged file a claim covers and any temporary file beside it. */
-const removeStagedFiles = async ({ directory, path }: Claim): Promise<void> => {
+/** Delete the staged entry a claim covers and any temporary file beside it. */
+const removeStaged = async ({ directory, path, removeDirectory }: Claim): Promise<void> => {
   await directory.assertCurrent();
   const staged = basename(path, ADVISORY_LOCK_SUFFIX);
   for (const entry of await readdir(directory.path, { withFileTypes: true })) {
+    if (removeDirectory && entry.isDirectory() && entry.name === staged) {
+      await removeDirectory(join(directory.path, entry.name));
+      continue;
+    }
     if (!entry.isFile() || !entry.name.startsWith(staged)) continue;
     if (!stagedSuffixPattern.test(entry.name.slice(staged.length))) continue;
     await unlink(join(directory.path, entry.name)).catch((cause: unknown) => {
@@ -93,7 +99,7 @@ const holdClaim = Effect.fnUntraced(function* (claim: Claim, options: StateLockO
   return {
     discard: async (): Promise<void> => {
       try {
-        await removeStagedFiles(claim);
+        await removeStaged(claim);
         emptied = true;
       } catch (cause) {
         if (process.platform !== "win32") await keepClaim(claim).catch(() => undefined);
@@ -113,7 +119,7 @@ const removeAbandoned = Effect.fnUntraced(
     // A shared lock excludes the owner too, but writes nothing and never deletes the claim. Taking
     // the exclusive lock first would fail on a full disk and drop the claim of the file filling it.
     yield* lockClaim(claim, { mode: "shared", timeoutMs: 0 }).pipe(
-      Effect.andThen(deleting(() => removeStagedFiles(claim))),
+      Effect.andThen(deleting(() => removeStaged(claim))),
       Effect.scoped,
     );
     // Only the exclusive lock may delete the claim itself.
@@ -134,7 +140,11 @@ const removeAbandoned = Effect.fnUntraced(
  * The claim exists before its file and outlives it. Never remove unclaimed files: an older
  * writer that made no claims may still be using one. Only visit names this owner can generate.
  */
-export const makeStageClaims = (resource: string, accepts: (prefix: string) => boolean) => {
+export const makeStageClaims = (
+  resource: string,
+  accepts: (prefix: string) => boolean,
+  removeDirectory?: Claim["removeDirectory"],
+) => {
   const warnLeftover = (cause: unknown) =>
     Effect.logWarning(`Could not remove a leftover ${resource}.`, cause);
 
@@ -161,10 +171,12 @@ export const makeStageClaims = (resource: string, accepts: (prefix: string) => b
         return prefix !== undefined && accepts(prefix);
       }),
       (entry) =>
-        removeAbandoned({ directory, path: join(directory.path, entry.name), resource }).pipe(
-          Effect.catch(warnLeftover),
-          Effect.catchDefect(warnLeftover),
-        ),
+        removeAbandoned({
+          directory,
+          path: join(directory.path, entry.name),
+          resource,
+          removeDirectory,
+        }).pipe(Effect.catch(warnLeftover), Effect.catchDefect(warnLeftover)),
       { concurrency: 4, discard: true },
     );
   });
@@ -191,7 +203,7 @@ export const makeStageClaims = (resource: string, accepts: (prefix: string) => b
     // Even a parallel caller must discard the payload before releasing its sentinel.
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
     const claim = yield* holdClaim(
-      { directory, path: `${path}${ADVISORY_LOCK_SUFFIX}`, resource },
+      { directory, path: `${path}${ADVISORY_LOCK_SUFFIX}`, resource, removeDirectory },
       { wait: "brief" },
     ).pipe(Effect.provideService(Scope.Scope, scope));
     yield* Scope.addFinalizer(

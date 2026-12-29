@@ -87,7 +87,7 @@ export type GlobalConfigEnvironment = {
   readonly SystemRoot?: string;
 };
 
-const gitEnvironment = ({
+export const gitEnvironment = ({
   PATH,
   HOME,
   XDG_CONFIG_HOME,

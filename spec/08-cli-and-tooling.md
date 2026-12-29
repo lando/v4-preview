@@ -131,10 +131,10 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:scratch:stop` | `scratch:stop` | `scratch` | Stop selected or foreground scratch and destroy it |
 | `apps:workspace:attach` | `workspace:attach` | `minimal` | Attach interactively to a workspace sandbox, or `--host` when offered ([Workspaces](./workspaces.md) §4); never in MCP |
 | `apps:workspace:budget` | `workspace:budget` | `minimal` | Show or set local workspace CPU and memory budget plus live headroom ([Workspaces](./workspaces.md) §4) |
-| `apps:workspace:create` | `workspace:create` | `minimal` | Create and place a worktree workspace locally or over SSH with Git transfer, resource admission, and `--dry-run` ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:create` | `workspace:create` | `minimal` | Create and place a workspace locally or over SSH with Git transfer, resource admission, and `--dry-run` ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:exec` | `workspace:exec` | `minimal` | Run an argv-precise container-only command in a running workspace service ([Workspaces](./workspaces.md) §4); MCP explicit (non-interactive) |
 | `apps:workspace:export` | `workspace:export` | `minimal` | Export a stopped workspace's exact-byte Git patch to `--output` ([Workspaces](./workspaces.md) §4) |
-| `apps:workspace:fetch` | `workspace:fetch` | `minimal` | Fetch a workspace's committed Git history into local `refs/lando/workspaces/<name>` or `--branch` ([Workspaces](./workspaces.md) §4); MCP explicit without `--branch` |
+| `apps:workspace:fetch` | `workspace:fetch` | `minimal` | Fetch a workspace's commits into the project's `refs/lando/workspaces/<name>-<id8>` ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:list` | `workspace:list` | `minimal` | List project, `--all`, `--hosted`, or `--machine` workspaces ([Workspaces](./workspaces.md) §4); MCP explicit (recorded only) |
 | `apps:workspace:machine:add` | `workspace:machine:add` | `minimal` | Bind a verified SSH machine and offer to the current project ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:machine:list` | `workspace:machine:list` | `minimal` | List bound machines with last known budget, claims, and headroom ([Workspaces](./workspaces.md) §4) |

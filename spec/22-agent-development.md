@@ -165,7 +165,7 @@ Contract rules:
 - **Teardown receipt:** `AppWorktreeDestroyResult` MUST preserve the target's `DestroyAppResult` fields (§5.3.1) and add `path` and `removedGitWorktree`. Removing the checkout does not change an `unchanged` app outcome. All renderers MUST report actual removals and skipped resources, not infer them from `--volumes` or `--purge`.
 - **Library & MCP surface:** Exposed on the apps-level runtime API (`runtime.worktrees.{create,list,destroy}`, §16.3) rather than on a single `App` handle, because creating a worktree provisions a distinct app. `app:worktree:list` is default-allowed in MCP; `create` and `destroy` are excluded from sandbox MCP bridges and require explicit allowance on host MCP.
 
-Core [Workspaces](./workspaces.md) (`apps:workspace:*`) composes these worktree operations directly in `@lando/engine` to place worktree apps locally or on trusted machines over SSH with resource budgets, per-container ceilings, Git transfer, and recovery.
+Core [Workspaces](./workspaces.md) (`apps:workspace:*`) is separate from these commands. It runs each app from a standalone Git repository, not a linked worktree, so the app's containers never mount the project's repository, and places those apps locally or on trusted machines over SSH with resource budgets, per-container ceilings, Git transfer, and recovery. It reuses the isolated app setup above in `@lando/engine`.
 
 ### 24.9 Pre-trusted verification browser contract
 
