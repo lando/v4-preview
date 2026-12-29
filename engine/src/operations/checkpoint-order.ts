@@ -16,6 +16,16 @@ const dependencyCycle = (edges: readonly string[]) =>
     remediation: "Remove the cycle from depends_on and run `lando start` before retrying.",
   });
 
+// Keep paths through non-holders, but not gates requested only by unrelated consumers.
+const holderSchedule = (plan: AppPlanBase, services: readonly ServiceName[]) => {
+  const holders = new Set(services);
+  const prerequisites = new Set(holders);
+  for (const name of prerequisites) {
+    for (const edge of plan.services[name]?.dependsOn ?? []) prerequisites.add(edge.service);
+  }
+  return { holders, graph: buildServiceStartGraph(filteredPlan(plan, [...prerequisites])) };
+};
+
 export const checkpointStopOrder = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   services: readonly ServiceName[],
@@ -27,12 +37,12 @@ export const checkpointStopOrder = Effect.fnUntraced(function* (
       message: `The applied plan has no matching service for checkpoint holder ${missing}.`,
       remediation: "Run `lando start` to refresh the applied plan before retrying.",
     });
-  const graph = buildServiceStartGraph(filteredPlan(plan, services));
-  if (graph.edges.length === 0) return [...new Set(services)];
+  const { graph, holders } = holderSchedule(plan, services);
+  if (graph.edges.length === 0) return [...holders];
   const order: ServiceName[] = [];
   const schedule = yield* runDependencySchedule(graph, {
     run: ({ value }) => {
-      if (value._tag === "service") order.push(value.service.name);
+      if (value._tag === "service" && holders.has(value.service.name)) order.push(value.service.name);
       return Effect.succeed("succeeded" as const);
     },
   });
@@ -47,10 +57,11 @@ export const resumeCheckpointHolders = Effect.fnUntraced(function* <E>(
   run: (node: ServiceStartNode) => Effect.Effect<void, E>,
 ) {
   let failure: Cause.Cause<E> | undefined;
-  const graph = buildServiceStartGraph(filteredPlan(plan, services));
+  const { graph, holders } = holderSchedule(plan, services);
   const schedule = yield* runDependencySchedule(graph, {
     run: ({ value }, blockedBy) => {
       if (blockedBy.length > 0) return Effect.succeed("blocked" as const);
+      if (!holders.has(value.service.name)) return Effect.succeed("succeeded" as const);
       return Effect.exit(run(value)).pipe(
         Effect.map((exit): ScheduleOutcome => {
           if (Exit.isSuccess(exit)) return "succeeded";

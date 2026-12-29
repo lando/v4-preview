@@ -11,6 +11,14 @@ import { alpha, beta, peer } from "./checkpoint-plan-fixture.ts";
 const healthy = { service: alpha, condition: "service_healthy", required: true } as const;
 const started = { service: beta, condition: "service_started", required: true } as const;
 const completed = { service: alpha, condition: "service_completed_successfully", required: true } as const;
+const probe = {
+  kind: "command",
+  command: ["true"],
+  intervalSeconds: 0,
+  retries: 1,
+  timeoutSeconds: 3,
+} as const;
+const chain = { [peer]: started, [beta]: healthy };
 
 const withDependencies = (
   plan: AppliedAppPlan,
@@ -26,75 +34,69 @@ const withDependencies = (
         services: Object.fromEntries(
           Object.entries(plan.services).map(([key, service]) => {
             const edge = edges[service.name];
-            return [
-              key,
-              {
-                ...service,
-                dependsOn: edge ? [edge] : [],
-                readiness: {
-                  kind: "command" as const,
-                  command: ["true"],
-                  intervalSeconds: 0,
-                  retries: 1,
-                  timeoutSeconds: 3,
-                },
-              },
-            ];
+            return [key, { ...service, dependsOn: edge ? [edge] : [], readiness: probe }];
           }),
         ),
       }),
   }));
 
-test.each(["capture", "restore"] as const)(
-  "%s stops consumers first and releases them only after the requested dependency condition",
-  (operation) =>
+test.each([
+  ["capture", true],
+  ["restore", true],
+  ["capture", false],
+  ["restore", false],
+] as const)(
+  "%s orders holders across the dependency chain (middle service selected: %s)",
+  (operation, includeMiddle) =>
     withApp(async ({ applied, provider, provide, capture, exports, runtimes }) => {
       const { suspend, resume } = provider;
       if (!suspend || !resume) throw new Error("The fixture needs exact container suspension.");
       const before = await runtimes();
       const transitions: string[] = [];
+      const log = (entry: string) => Effect.sync(() => transitions.push(entry));
       const observed: RuntimeProviderShape = {
         ...provider,
-        suspend: (target, identity) =>
-          suspend(target, identity).pipe(
-            Effect.tap(() => Effect.sync(() => transitions.push(`stop ${target.service}`))),
-          ),
-        resume: (target, identity) =>
-          resume(target, identity).pipe(
-            Effect.tap(() => Effect.sync(() => transitions.push(`start ${target.service}`))),
-          ),
+        suspend: (target, id) => suspend(target, id).pipe(Effect.tap(log(`stop ${target.service}`))),
+        resume: (target, id) => resume(target, id).pipe(Effect.tap(log(`start ${target.service}`))),
       };
       const check = Effect.provideService(ServiceReadiness, {
-        wait: ({ services }) =>
-          Effect.sync(() => {
-            for (const service of services) transitions.push(`ready ${service}`);
-          }),
+        wait: ({ services }) => Effect.forEach(services, (name) => log(`ready ${name}`), { discard: true }),
       });
-      const dependencies = withDependencies(applied, observed, { [peer]: started, [beta]: healthy });
+      const dependencies = withDependencies(applied, observed, chain);
 
+      const selection = includeMiddle ? {} : { services: [peer] };
       if (operation === "capture") {
-        await Effect.runPromise(provide(createAppCheckpoint().pipe(dependencies, check)));
+        await Effect.runPromise(provide(createAppCheckpoint(selection).pipe(dependencies, check)));
       } else {
         const { id } = await capture();
-        await Effect.runPromise(provide(restoreAppCheckpoint({ reference: id }).pipe(dependencies, check)));
+        const restore = restoreAppCheckpoint({ reference: id, ...selection });
+        await Effect.runPromise(provide(restore.pipe(dependencies, check)));
       }
 
-      expect(transitions.slice(0, 7)).toEqual([
-        "stop peer",
-        "stop beta",
-        "stop alpha",
-        "start alpha",
-        "ready alpha",
-        "start beta",
-        "start peer",
-      ]);
-      expect(transitions.slice(7).sort()).toEqual(["ready beta", "ready peer"]);
-      expect(exports.map(({ running }) => running)).toEqual(
-        operation === "capture" ? [[], []] : [[], [], [], []],
-      );
+      const stops = includeMiddle ? ["stop peer", "stop beta", "stop alpha"] : ["stop peer", "stop alpha"];
+      const consumers = includeMiddle ? ["start beta", "start peer"] : ["start peer"];
+      const ordered = [...stops, "start alpha", "ready alpha", ...consumers];
+      expect(transitions.slice(0, ordered.length)).toEqual(ordered);
+      const ready = includeMiddle ? ["ready beta", "ready peer"] : ["ready peer"];
+      expect(transitions.slice(ordered.length).sort()).toEqual(ready);
+      const writers = includeMiddle ? [[], []] : [[beta]];
+      const duringExport = exports.map(({ running }) => running);
+      expect(duringExport).toEqual(operation === "capture" ? writers : [[], [], ...writers]);
       expect(await runtimes()).toEqual(before);
     }),
 );
+
+test("an unmet required gate blocks the holder beyond an unselected service", () =>
+  withApp(async ({ applied, provider, provide, faults, runtimes }) => {
+    faults.notReady = true;
+    const before = await runtimes();
+    const dependencies = withDependencies(applied, provider, chain);
+    const capture = createAppCheckpoint({ services: [peer] }).pipe(dependencies, Effect.flip);
+
+    expect(await Effect.runPromise(provide(capture))).toMatchObject({ reason: "resume-failed" });
+    const after = before.map((row) => (row.service === peer ? { ...row, status: "exited" as const } : row));
+    expect(await runtimes()).toEqual(after);
+  }));
 
 test.each(["completion", "completion and health"] as const)(
   "a fast one-shot exit satisfies only completion when consumers require %s",
