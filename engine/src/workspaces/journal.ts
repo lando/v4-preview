@@ -3,7 +3,7 @@ import { StateStoreError } from "@lando/sdk/errors";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { save } from "./admission.ts";
-import type { CompletedStep } from "./capabilities.ts";
+import type { CompletedStep, RemovalGuard } from "./capabilities.ts";
 import { iso } from "./receipts.ts";
 import { currentRequestIn, workspaceIn } from "./selectors.ts";
 import {
@@ -12,10 +12,11 @@ import {
   type TargetRequest,
   type TargetState,
   type TargetWorkspace,
+  type WorkspaceStep,
   targetRequestTransitions,
   targetWorkspaceTransitions,
 } from "./state.ts";
-import { workflowSteps } from "./target-workflow.ts";
+import { isGuardedStep, workflowSteps } from "./target-workflow.ts";
 
 export type TargetBucket = StateBucket<TargetState>;
 type WorkspaceOperation = keyof typeof targetWorkspaceTransitions.edges;
@@ -71,30 +72,70 @@ export const changeInFlight = <A>(
     }),
   );
 
+type StepPreparation =
+  | {
+      readonly kind: "prepared";
+      readonly entry: JournalEntry;
+      readonly mode: "first" | "retry" | "evidence-only";
+    }
+  | { readonly kind: "changed-before-dispatch" }
+  | { readonly kind: "blocked" };
+
 export const prepareStep = (
   bucket: TargetBucket,
   item: TargetWorkspace,
-  planned: Pick<JournalEntry, "step" | "guardDigest">,
+  planned: { readonly step: WorkspaceStep; readonly removal: RemovalGuard | undefined },
 ) =>
-  changeInFlight(bucket, item, ({ state, workspace, request, journal }) =>
+  changeInFlight<StepPreparation>(bucket, item, ({ state, workspace, request, journal }) =>
     Effect.gen(function* () {
-      if (workflowSteps(journal.workflow)[journal.completed.length] !== planned.step)
-        return yield* journalInvariant();
-      const pending = journal.pending;
-      if (pending) {
-        if (pending.step !== planned.step) return yield* journalInvariant();
-        return { _tag: "Keep", result: pending };
+      const { step, removal } = planned;
+      const { completed, pending, workflow } = journal;
+      if (workflowSteps(workflow)[completed.length] !== step) return yield* journalInvariant();
+      if (
+        (workflow.kind === "removeAbsent" || workflow.kind === "removeAbsentAfterDestroy") &&
+        (removal?._tag !== "Absent" || removal.proofDigest !== workflow.proofDigest)
+      )
+        return { _tag: "Keep", result: { kind: "blocked" } };
+      const inspectionDigest = removal?._tag === "Inspected" ? removal.inspectionDigest : undefined;
+      if (pending !== undefined) {
+        if (pending.step !== step) return yield* journalInvariant();
+        const mode =
+          isGuardedStep(step) && pending.guardDigest !== inspectionDigest ? "evidence-only" : "retry";
+        return { _tag: "Keep", result: { kind: "prepared", entry: pending, mode } };
       }
+      // Bind fresh prune authority only after destroy is confirmed, before any prune token exists.
+      const boundWorkflow =
+        workflow.kind === "remove" &&
+        step === "prune" &&
+        completed.length === 1 &&
+        completed[0] === "destroy" &&
+        inspectionDigest !== undefined
+          ? { ...workflow, inspectionDigest }
+          : workflow;
+      const guardDigest =
+        isGuardedStep(step) && boundWorkflow.kind === "remove" ? boundWorkflow.inspectionDigest : undefined;
+      if (guardDigest !== undefined && guardDigest !== inspectionDigest) {
+        const kind =
+          step === "destroy" && completed.length === 0 && removal !== undefined
+            ? "changed-before-dispatch"
+            : "blocked";
+        return { _tag: "Keep", result: { kind } };
+      }
+
       yield* requestEdge("journal", journal.state);
-      const entry: JournalEntry = { ...planned, token: randomUUID() };
+      const entry: JournalEntry = {
+        step,
+        token: randomUUID(),
+        ...(guardDigest === undefined ? {} : { guardDigest }),
+      };
       return {
         _tag: "Set",
         value: save(
           state,
-          { ...request, result: { ...journal, pending: entry } },
+          { ...request, result: { ...journal, workflow: boundWorkflow, pending: entry } },
           yield* move(workspace, "journal"),
         ),
-        result: entry,
+        result: { kind: "prepared", entry, mode: "first" },
       };
     }),
   );

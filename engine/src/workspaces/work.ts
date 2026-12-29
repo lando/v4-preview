@@ -20,7 +20,7 @@ import { failureError, receipt, uncertain } from "./receipts.ts";
 import { finish, quiesced, stopped } from "./settlement.ts";
 import type { TargetJournal, TargetWorkspace, WorkspaceStep } from "./state.ts";
 import type { TargetLocks } from "./target-locks.ts";
-import { type Workflow, isGuardedStep, workflowSteps } from "./target-workflow.ts";
+import { workflowSteps } from "./target-workflow.ts";
 import {
   commitWorkReceipt,
   failWorkCause,
@@ -42,33 +42,26 @@ export type WorkContext = {
   readonly warnings: readonly string[];
 };
 
-const removalAllows = (workflow: Workflow, step: WorkspaceStep, guard: RemovalGuard | undefined) => {
-  if (isGuardedStep(step)) {
-    return (
-      workflow.kind === "remove" &&
-      guard?._tag === "Inspected" &&
-      guard.inspectionDigest === workflow.inspectionDigest
-    );
-  }
-  return (
-    (workflow.kind !== "removeAbsent" && workflow.kind !== "removeAbsentAfterDestroy") ||
-    (guard?._tag === "Absent" && guard.proofDigest === workflow.proofDigest)
-  );
-};
-
 type Cursor = { readonly workspace: TargetWorkspace; readonly journal: TargetJournal };
 
-const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: Cursor, step: WorkspaceStep) {
+const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: Cursor, next: WorkspaceStep) {
   const { workspace, journal } = cursor;
   const uncertainStep = () => uncertain(receipt(context.input.intent, { journal }));
-  const permitted = removalAllows(journal.workflow, step, context.removal);
-  if (!permitted && (!isGuardedStep(step) || journal.pending === undefined)) return yield* uncertainStep();
-  const entry = yield* prepareStep(context.bucket, workspace, {
-    step,
-    ...(isGuardedStep(step) && journal.workflow.kind === "remove"
-      ? { guardDigest: journal.workflow.inspectionDigest }
-      : {}),
-  });
+  const prepared = yield* prepareStep(context.bucket, workspace, { step: next, removal: context.removal });
+  switch (prepared.kind) {
+    case "blocked":
+      return yield* uncertainStep();
+    case "changed-before-dispatch":
+      return {
+        kind: "changed",
+        cause: Cause.fail(failureError({ tag: "remove", reason: "changed" })),
+        evidence: Effect.succeed({ outcome: "not-applied" } as const),
+      } as const;
+    case "prepared":
+      break;
+  }
+  const { entry, mode } = prepared;
+  const { step } = entry;
   const command = {
     workspace,
     entry,
@@ -85,7 +78,7 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
     attempt: (value: StepCommand<S>) => Effect.Effect<A, E>,
   ) {
     const narrowed = { ...command, entry: { ...entry, step: selected } };
-    if (journal.pending !== undefined) {
+    if (mode !== "first") {
       const evidence = yield* Effect.scoped(evidenceFor(narrowed));
       switch (evidence.outcome) {
         case "complete":
@@ -97,7 +90,10 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
       }
     }
     const source = context.preparation?.source;
-    if (!permitted || (selected === "import" && (source === undefined || source === "recorded"))) {
+    if (
+      mode === "evidence-only" ||
+      (selected === "import" && (source === undefined || source === "recorded"))
+    ) {
       return yield* uncertainStep();
     }
     return yield* attempt(narrowed);
