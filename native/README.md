@@ -124,6 +124,15 @@ bootstrapped reference checkout for `python3 recipe_catalog.py CHECKOUT` and
 PyYAML 6 for `python3 template_catalog.py` (review stdout against
 `template_metadata.json`). Normal builds consume only the checked-in data.
 
+On a terminal, the default renderer shows bundled template descriptions in
+a panel sized to stdout. Pipes retain plain text even with forced color.
+The reference can style forced-color pipes. JSON bypasses panel layout.
+When color resolves to never (including ordinary `NO_COLOR` and `TERM=dumb`
+sessions), panels and error footers omit all ANSI styling. The reference
+retains dim and reset sequences in these modes. On Linux with Python 3.11+
+run `python3 test-template-panel.py dist/lando REFERENCE_BINARY` from this
+directory for byte comparisons and visible-text checks under opt-out.
+
 ### Describe a stock recipe
 
 In the isolated lint profile above, `recipes:describe ID -j` and redirected

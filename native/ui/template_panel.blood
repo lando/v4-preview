@@ -1,0 +1,99 @@
+namespace ui
+
+// Only the reviewed bundled catalog supplies these single-line fields.
+pub struct TemplatePanel {
+    pub title: str,
+    pub subtitle: str,
+    pub usage: str,
+    pub adds: bool,
+    pub questions: Vec<Vec<str>> = [],
+    pub values: Vec<Vec<str>> = [],
+    pub steps: Vec<Vec<str>> = [],
+    pub checks: Vec<str> = [],
+}
+
+fn panel_dim(text: str, color: bool) -> str {
+    if color { "\x1b[2m$text\x1b[22m\x1b[0m" } else { text.clone() }
+}
+
+priv fn rail(mark: str, color: bool) -> str {
+    if color { "\x1b[95m$mark\x1b[0m" } else { mark.clone() }
+}
+
+priv fn panel_section(mut lines: Vec<str>, title: str, body: Vec<str>, color: bool) {
+    let bar = rail("│", color)
+    if !title.is_empty() {
+        lines.push(bar.clone())
+        lines.push("${rail("├─", color)} ${panel_dim(title, color)}")
+    }
+    for row in body {
+        lines.push(if row.is_empty() { bar.clone() } else { "$bar $row" })
+    }
+}
+
+pub fn template_panel(view: TemplatePanel, color: bool, columns: u64) -> str {
+    let budget = if columns == 0 { 78u64 } else { std.num.max(10u64, columns) - 2 }
+    let title = truncate_width(escape_diagnostic(view.title), budget - 1)
+    let heading = if color { "\x1b[1m$title\x1b[0m" } else { title }
+    let lines: Vec<str> = ["${rail("╭─", color)} $heading"]
+    let body: Vec<str> = []
+    for line in panel_wrap(escape_diagnostic(view.subtitle), budget) { body.push(panel_dim(line, color)) }
+    body.push("")
+    let fields: Vec<str> = ["source", "use"]
+    let values: Vec<str> = ["bundled template", escape_diagnostic(view.usage)]
+    if view.adds {
+        fields.push("adds to")
+        values.push("a folder chosen when you run it (preview it with --dry-run)")
+    }
+    fields.push("approval")
+    values.push("exempt")
+    let shared = 0u64
+    for label in fields {
+        if label.len() + 11 <= budget { shared = std.num.max(shared, label.len()) }
+    }
+    for i in 0..fields.len() {
+        panel_field(mut body, fields[i], values[i], shared, budget, "", color)
+    }
+    panel_section(mut lines, "", body, color)
+    if !view.questions.is_empty() {
+        panel_section(mut lines, "Questions", panel_table(["INPUT", "TYPE", "PROMPT"], view.questions, budget, color), color)
+    }
+    if !view.values.is_empty() {
+        panel_section(mut lines, "Values", panel_table(["NAME", "EXPRESSION"], view.values, budget, color), color)
+    }
+    if !view.steps.is_empty() {
+        panel_section(mut lines, "Steps", panel_table(["ID", "KIND"], view.steps, budget, color), color)
+    }
+    if !view.checks.is_empty() {
+        let checks: Vec<str> = []
+        for message in view.checks {
+            let rows = panel_wrap("• ${escape_diagnostic(message)}", budget - 2)
+            for i in 0..rows.len() {
+                checks.push(if i == 0 { rows[i].clone() } else { "  ${rows[i]}" })
+            }
+        }
+        panel_section(mut lines, "Checks", checks, color)
+    }
+    let footer = rail("╰─", color)
+    let count = view.questions.len()
+    if count > 0 {
+        let label = if count == 1 { "1 question" } else { "$count questions" }
+        for part in panel_wrap(label, budget - 1) {
+            lines.push("$footer ${panel_dim(part, color)}")
+            footer = "  "
+        }
+    } else { lines.push(footer) }
+    std.text.join(lines, "\n")
+}
+
+test "panel inputs cannot introduce terminal controls or new rows" {
+    let view = TemplatePanel {
+        title: "Title\x1b[2J", subtitle: "First\nSecond", usage: "Test\r", adds: false,
+        questions: [["--flag", "text", "Prompt\x1b[0m"]], checks: ["Check\tinput"],
+    }
+    for width in [12u64, 34u64, 80u64] {
+        let text = template_panel(view, false, width)
+        assert !text.contains("\x1b") && !text.contains("\r") && !text.contains("\t")
+        assert !text.contains("First\nSecond")
+    }
+}

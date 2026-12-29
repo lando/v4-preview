@@ -50,38 +50,62 @@ priv fn field_text(row: std.json.Value, key: str) -> str {
     ""
 }
 
-priv fn template_text(item: TemplateInfo) -> str {
+priv fn template_view(item: TemplateInfo) -> ui.TemplatePanel {
     let meta = item.template
-    let lines: Vec<str> = [
-        "${meta.title} (${meta.id} ${meta.version})", meta.description.clone(), "Source: bundled template",
-    ]
     let uses: Vec<str> = []
     if item.target != "existing" { uses.push("new project (lando create ${meta.id} <folder>)") }
     if item.target != "new" { uses.push("add to a project (lando create ${meta.id} --add)") }
-    lines.push("Use: ${std.text.join(uses, " or ")}")
-    if !item.add_to.is_empty() { lines.push("Adds to: a folder chosen when you run it (preview it with --dry-run)") }
-    lines.push("Approval: exempt")
+    let usage = std.text.join(uses, " or ")
+    let view = ui.TemplatePanel {
+        title: meta.title.clone(), subtitle: "${meta.id} ${meta.version} · ${meta.description}",
+        usage, adds: !item.add_to.is_empty(),
+    }
     for q in item.questions {
         let value = field_text(q, "default")
         let shown = if value.contains("{{") { "chosen when you run it" } else { value }
-        lines.push("--${field_text(q, "flag")} (${field_text(q, "type")})  ${field_text(q, "message")} (default: $shown)")
+        let flag = "--${field_text(q, "flag")}"
+        let kind = field_text(q, "type")
+        let prompt = "${field_text(q, "message")} (default: $shown)"
+        view.questions.push([flag, kind, prompt])
     }
     if item.values is .Object { keys, values } {
-        for i in 0..keys.len() { lines.push("Value ${keys[i]}: ${values[i].as_str() ?? ""}") }
+        for i in 0..keys.len() {
+            let value = values[i].as_str() ?? ""
+            view.values.push([keys[i].clone(), value.clone()])
+        }
     }
     for i in 0..item.steps.len() {
         let step = item.steps[i]
         let id = field_text(step, "id")
         let label = if id.is_empty() { "${i + 1}" } else { id }
         for kind in ["files", "message", "lando"] {
-            if (try step.get(kind)).is_ok() { lines.push("Step $label: $kind") }
+            if (try step.get(kind)).is_ok() {
+                view.steps.push([label.clone(), kind.clone()])
+            }
         }
     }
-    for check in item.checks { lines.push("Check: ${field_text(check, "message")}") }
+    for check in item.checks {
+        let message = field_text(check, "message")
+        view.checks.push(message)
+    }
+    view
+}
+
+priv fn template_text(meta: TemplateIdentity, view: ui.TemplatePanel) -> str {
+    let lines: Vec<str> = [
+        "${meta.title} (${meta.id} ${meta.version})", meta.description.clone(), "Source: bundled template",
+    ]
+    lines.push("Use: ${view.usage}")
+    if view.adds { lines.push("Adds to: a folder chosen when you run it (preview it with --dry-run)") }
+    lines.push("Approval: exempt")
+    for q in view.questions { lines.push("${q[0]} (${q[1]})  ${q[2]}") }
+    for row in view.values { lines.push("Value ${row[0]}: ${row[1]}") }
+    for step in view.steps { lines.push("Step ${step[0]}: ${step[1]}") }
+    for message in view.checks { lines.push("Check: $message") }
     std.text.join(lines, "\n")
 }
 
-fn describe_template(inv: Invocation) -> support.Response {
+fn describe_template(inv: Invocation, host: ui.Host) -> support.Response needs { std.sys.Tty } {
     if inv.rest.len() != 1 || inv.has_jq || inv.json_list || !inv.fields.is_empty() ||
         inv.help || inv.version || (inv.format != "text" && inv.format != "json") { return unsupported(inv) }
     let data = template_data(inv.rest[0])
@@ -92,7 +116,12 @@ fn describe_template(inv: Invocation) -> support.Response {
             if inv.format == "json" {
                 return support.line(support.envelope("meta:templates:describe", true, template_json(item)))
             }
-            support.line(template_text(item))
+            let view = template_view(item)
+            if !host.stdout_tty || inv.policy.renderer != "lando" {
+                return support.line(template_text(item.template, view))
+            }
+            let columns = ui.columns(stdout_columns(), true, host.columns)
+            support.line(ui.template_panel(view, inv.policy.stdout.color, columns))
         },
     }
 }

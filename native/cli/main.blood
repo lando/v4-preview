@@ -74,7 +74,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { Environme
     }
     if id == "app:config:lint" { return lint(inv) }
     if id == "app:config" || id == "app:config:validate" { return authored(id, inv) }
-    if id == "meta:templates:describe" { return describe_template(inv) }
+    if id == "meta:templates:describe" { return describe_template(inv, host) }
     if id == "meta:recipes:list" || id == "meta:recipes:describe" { return recipes(id, inv) }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() { return unsupported(inv) }

@@ -1,0 +1,142 @@
+namespace ui
+
+// Single-line, already escaped static text. Unlike preview wrapping, a
+// short final piece of a long word may share its row with the next word.
+fn panel_wrap(text: str, width: u64) -> Vec<str> {
+    let budget = std.num.max(width, 1u64)
+    if std.text.str_width(text) <= budget { return [text.clone()] }
+    let lines: Vec<str> = []
+    let current = ""
+    for word in std.text.split_whitespace(text) {
+        if !current.is_empty() {
+            if std.text.str_width(current) + 1 + std.text.str_width(word) <= budget {
+                current.push(" $word")
+                continue
+            }
+            lines.push(current)
+        }
+        split_long_word(mut lines, word, budget)
+        current = lines.pop() ?? ""
+    }
+    if !current.is_empty() || lines.is_empty() { lines.push(current) }
+    lines
+}
+
+// Field values retain each ordinary space at the end of the previous
+// segment, even though ordinary prose discards it.
+fn panel_field(mut lines: Vec<str>, name: str, value: str, shared: u64, budget: u64, margin: str, color: bool) {
+    let width = budget
+    let prefix = margin.clone()
+    let label_size = std.text.str_width(name)
+    if label_size > shared {
+        let labels = panel_wrap(name, remaining(budget, 2))
+        labels[labels.len() - 1].push(" :")
+        for label in labels { lines.push("$margin${panel_dim(label, color)}") }
+    } else {
+        let pad = std.text.repeat(" ", shared - label_size)
+        let size = std.text.str_width(value)
+        if !value.contains(" ") && size > budget - shared - 3 && size <= budget {
+            lines.push("$margin${panel_dim("$name$pad :", color)}")
+        } else {
+            prefix.push(panel_dim("$name$pad : ", color))
+            width -= shared + 3
+        }
+    }
+    let indent = "$margin${std.text.repeat(" ", budget - width)}"
+    let start = 0u64
+    while start < value.len() {
+        let end = task_cut(value, start, width)
+        if end == start { end = std.text.next_grapheme(value, start) }
+        else if end < value.len() {
+            let gap = end
+            while gap > start && value.byte(gap - 1) != 32 { gap -= 1 }
+            if gap > start && !value[start..gap].trim().is_empty() { end = gap }
+        }
+        let pad = if start == 0 { prefix } else { indent }
+        lines.push("$pad${value[start..end]}")
+        start = end
+    }
+}
+
+priv fn stacked_panel(labels: Vec<str>, rows: Vec<Vec<str>>, width: u64, color: bool) -> Vec<str> {
+    let budget = std.num.max(1u64, remaining(width, 2))
+    let shared = 0u64
+    let fields: Vec<str> = []
+    for i in 1..labels.len() {
+        let name = std.text.ascii_lower_str(labels[i])
+        let size = std.text.str_width(name)
+        // Leave three cells for the separator and eight for the value.
+        if size + 11 <= budget { shared = std.num.max(shared, size) }
+        fields.push(name)
+    }
+    let lines: Vec<str> = []
+    for row in rows {
+        if !lines.is_empty() { lines.push("") }
+        for line in panel_wrap(row[0], width) { lines.push(line.clone()) }
+        for i in 1..row.len() {
+            if !row[i].is_empty() { panel_field(mut lines, fields[i - 1], row[i], shared, budget, "  ", color) }
+        }
+    }
+    lines
+}
+
+// Rectangular, left-aligned bundled template metadata. Only layouts that
+// retain columns have an uppercase heading. A stack names each field instead.
+fn panel_table(labels: Vec<str>, inputs: Vec<Vec<str>>, width: u64, color: bool) -> Vec<str> {
+    if inputs.is_empty() || labels.is_empty() { return [] }
+    // Measure and slice the same escaped strings that the grid renders.
+    let rows: Vec<Vec<str>> = []
+    for input in inputs {
+        if input.len() != labels.len() { return [] }
+        let cells: Vec<str> = []
+        for cell in input { cells.push(escape_diagnostic(cell)) }
+        rows.push(cells)
+    }
+    let columns: Vec<Column> = []
+    for label in labels { columns.push(Column { label: std.text.ascii_upper_str(label) }) }
+    let grid = table(columns, rows, "").lines
+    if grid.len() != rows.len() + 1 { return [] }
+    let fits = true
+    for line in grid { if std.text.str_width(line) > width { fits = false } }
+    if fits {
+        grid[0] = panel_dim(grid[0], color)
+        return grid
+    }
+    let last = labels.len() - 1
+    let heading = std.text.str_width(labels[last])
+    let prefix = std.text.str_width(grid[0]) - heading
+    let available = remaining(width, prefix)
+    if last == 0 || available < std.num.max(heading, std.num.min(12u64, width)) {
+        return stacked_panel(labels, rows, width, color)
+    }
+    let lines: Vec<str> = [panel_dim(grid[0], color)]
+    let indent = std.text.repeat(" ", prefix)
+    for i in 0..rows.len() {
+        let value = rows[i][last]
+        let line = grid[i + 1]
+        let left = line[0..line.len() - value.len()]
+        let parts = panel_wrap(value, available)
+        lines.push("$left${parts[0]}")
+        for j in 1..parts.len() { lines.push("$indent${parts[j]}") }
+    }
+    lines
+}
+
+test "panel table wraps the last column then stacks below twelve cells" {
+    let labels: Vec<str> = ["ID", "TITLE", "USE"]
+    let rows: Vec<Vec<str>> = [["drupal-module", "Drupal module", "new project or add to one"]]
+    assert panel_table(labels, rows, 55, false) == [
+        "ID             TITLE          USE",
+        "drupal-module  Drupal module  new project or add to one",
+    ]
+    assert panel_table(labels, rows, 42, false) == [
+        "ID             TITLE          USE",
+        "drupal-module  Drupal module  new project",
+        "                              or add to",
+        "                              one",
+    ]
+    assert panel_table(labels, rows, 41, false) == [
+        "drupal-module", "  title : Drupal module", "  use   : new project or add to one",
+    ]
+    assert panel_wrap("Web · DB · Cache", 8) == ["Web · DB", "· Cache"]
+}
