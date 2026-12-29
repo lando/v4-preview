@@ -9,10 +9,9 @@ import type {
   ComposeKeyRejectedError,
   EventError,
   LandofileLoadExpressionError,
-  OpenTargetUnresolvedError,
   ProxyError,
 } from "@lando/sdk/errors";
-import { HostProxyOpenUrlSchemeError } from "@lando/sdk/errors";
+import { HostProxyOpenUrlSchemeError, OpenTargetUnresolvedError } from "@lando/sdk/errors";
 import { PostOpenUrlEvent, PreOpenUrlEvent } from "@lando/sdk/events";
 import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
 import type { ProcessRunner } from "@lando/sdk/services";
@@ -33,7 +32,7 @@ import { appendTerminalQr } from "../terminal-qr";
 import { collectOpenConnections } from "./open-connections";
 import { diagnoseBrowserRoute, diagnoseUnresolvedOpenTarget } from "./open-diagnosis";
 import { resolveHostnameTarget } from "./open-hostname";
-import { validateOpenSelection } from "./open-input";
+import { joinOpenUrlPath, validateOpenPath, validateOpenSelection } from "./open-input";
 import { type OpenTarget, OpenTargetSchema, resolveOpenTargets } from "./open-targets";
 import { countFooter } from "./panel-counts";
 
@@ -64,6 +63,7 @@ export const isOpenableScheme = (url: string): boolean => {
 export interface OpenAppOptions {
   readonly service?: string;
   readonly hostname?: string;
+  readonly path?: string;
   readonly all?: boolean;
   readonly print?: boolean;
   readonly qr?: boolean;
@@ -77,9 +77,11 @@ export const openOptionsFromInput = (input: unknown): OpenAppOptions => {
   const flags = specFlagsOf(input);
   const service = stringFlag(flags, "service");
   const hostname = stringFlag(specArgsOf(input), "hostname");
+  const path = stringFlag(flags, "path");
   return {
     ...(service === undefined ? {} : { service }),
     ...(hostname === undefined ? {} : { hostname }),
+    ...(path === undefined ? {} : { path }),
     ...(typeof flags.all === "boolean" ? { all: flags.all } : {}),
     ...(typeof flags.print === "boolean" ? { print: flags.print } : {}),
     ...(flags.qr === true ? { qr: true } : {}),
@@ -123,6 +125,40 @@ export const openForPlan = Effect.fnUntraced(function* (
   return yield* launchOpenTargets(plan, options, targets);
 });
 
+type LaunchRow = { readonly target: OpenTarget; readonly eventUrl: string };
+
+const applyOpenPath = (
+  plan: AppPlanBase,
+  options: OpenAppOptions,
+  targets: readonly OpenTarget[],
+):
+  | { readonly ok: true; readonly rows: readonly LaunchRow[] }
+  | { readonly ok: false; readonly error: OpenAppError } => {
+  if (options.path === undefined) {
+    return { ok: true, rows: targets.map((target) => ({ target, eventUrl: target.url })) };
+  }
+  const pathError = validateOpenPath(options.path);
+  if (pathError !== undefined) return { ok: false, error: pathError };
+  const rows: LaunchRow[] = [];
+  for (const target of targets) {
+    const url = joinOpenUrlPath(target.url, options.path);
+    if (url === undefined) {
+      return {
+        ok: false,
+        error: new OpenTargetUnresolvedError({
+          message: "lando open could not apply --path to the resolved URL.",
+          remediation:
+            "Pass a path that starts with a single / and stays on the same origin as the resolved URL.",
+          app: plan.name,
+          services: Object.values(plan.services).map(({ name }) => String(name)),
+        }),
+      };
+    }
+    rows.push({ target: { ...target, url }, eventUrl: target.url });
+  }
+  return { ok: true, rows };
+};
+
 const launchOpenTargets = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   options: OpenAppOptions,
@@ -141,14 +177,18 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     }
   }
 
+  const applied = applyOpenPath(plan, options, targets);
+  if (!applied.ok) return yield* Effect.fail(applied.error);
+  const launched = applied.rows.map(({ target }) => target);
+
   if (options.print === true || options.qr === true)
-    return { app: plan.name, targets, launch: "printed" as const };
+    return { app: plan.name, targets: launched, launch: "printed" as const };
 
   const platform = options.platform ?? process.platform;
   const invocation = yield* CliInvocation;
   const env = options.env ?? invocation.env;
   if (!canOpenHost({ platform, env })) {
-    return { app: plan.name, targets, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
+    return { app: plan.name, targets: launched, launch: "headless-degraded" as const, note: HEADLESS_NOTE };
   }
 
   const explicitSelection = options.service !== undefined || options.hostname !== undefined;
@@ -156,21 +196,21 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     options.json === true &&
     !(explicitSelection && (options.ttyPresent ?? invocation.io.stdoutIsTTY) === true)
   ) {
-    return { app: plan.name, targets, launch: "printed" as const };
+    return { app: plan.name, targets: launched, launch: "printed" as const };
   }
 
   const events = yield* EventService;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: env });
   const ref = openAppRef(plan);
-  for (const target of targets) {
-    const summary = redactor.redactString(target.url);
+  for (const { target, eventUrl } of applied.rows) {
+    const summary = redactor.redactString(eventUrl);
     yield* events.publish(PreOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
     const openExit = yield* Effect.exit(openUrl(target.url, { platform }));
     yield* events.publish(PostOpenUrlEvent.make({ app: ref, url: summary, timestamp: openNow() }));
     if (Exit.isFailure(openExit)) return yield* Effect.failCause(openExit.cause);
   }
-  return { app: plan.name, targets, launch: "opened" as const };
+  return { app: plan.name, targets: launched, launch: "opened" as const };
 });
 
 type OpenAppServices =

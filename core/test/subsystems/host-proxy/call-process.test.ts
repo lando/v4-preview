@@ -92,6 +92,38 @@ test.each([
   });
 });
 
+test.each([
+  ["//s3cr3tpass.example", ["--path", "//s3cr3tpass.example"]],
+  ["/foo/../s3cr3tpass", ["--path=/foo/../s3cr3tpass"]],
+] as const)("child rejects --path %s before bootstrap", async (canary, flags) => {
+  const { call, paths } = await fixture();
+  const result = await invoke(
+    { ...call, argv: ["app:open", ...flags, "--print", "--format=json"] },
+    paths,
+    observedEntry,
+  );
+  const eventFile = Bun.file(join(paths.userDataRoot, "events.jsonl"));
+  const events = (await eventFile.exists()) ? await eventFile.text() : "";
+  expect(result.exitCode).toBe(2);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    _tag: "CommandInputValidationError",
+    target: "app:open",
+    field: "path",
+    reason: "invalid",
+  });
+  const tags = events
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line)._tag);
+  expect(tags).not.toContain("cli-app:open-init");
+  expect(tags).not.toContain("cli-app:open-error");
+  expect(tags).not.toContain("pre-host-proxy-call");
+  expect(tags).not.toContain("post-host-proxy-call");
+  expect(result.stdout + result.stderr + events).not.toContain("s3cr3tpass");
+  expect(result.stdout + result.stderr + events).not.toContain(canary);
+});
+
 test.each([false, true])(
   "child rejects a pasted URL before bootstrap (broken config: %s)",
   async (broken) => {

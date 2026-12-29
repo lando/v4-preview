@@ -6,7 +6,8 @@ import { Timestamp } from "./_shared.ts";
 /**
  * Lifecycle events published by `app:open` for every URL it opens. The `url`
  * field carries an already-redacted summary string, never a raw secret-bearing
- * query string.
+ * query string. When `--path` is set, the summary is the resolved URL before
+ * that path is applied, so a secret in the deep link never reaches the event.
  */
 
 export const PreOpenUrlEvent = Schema.TaggedStruct("pre-open-url", {

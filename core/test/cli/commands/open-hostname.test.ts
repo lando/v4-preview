@@ -336,14 +336,34 @@ test.each([
   },
 );
 
+test("appends --path under a concrete hostname a wildcard serves", async () => {
+  const { result, inspected } = run([wildcard], { hostname: "docs.x", path: "/user/login" });
+  expect(await result).toMatchObject({
+    ok: true,
+    value: { launch: "printed", targets: [{ service: "web", url: "https://docs.x:8443/user/login" }] },
+  });
+  expect(inspected).toEqual(["web"]);
+});
+
+test("appends --path under an exact hostname with a route prefix", async () => {
+  const { result } = run([{ ...exact, pathPrefix: "/dash" }], { hostname: "admin.x", path: "/user/login" });
+  expect(await result).toMatchObject({
+    ok: true,
+    value: { targets: [{ service: "admin", url: "https://admin.x:8443/dash/user/login" }] },
+  });
+});
+
 test.each([
   [{ hostname: "*.x", service: "web", all: true }, "service", "flag", "conflict"],
   [{ hostname: "docs.x", all: true }, "all", "flag", "conflict"],
+  [{ hostname: "docs.x", service: "web", path: "/user/login" }, "service", "flag", "conflict"],
   [{ hostname: "*.x" }, "hostname", "arg", "pattern"],
   [{ hostname: "https://user:s3cr3tpass@*.x.test" }, "hostname", "arg", "pattern"],
   [{ hostname: "https://user:s3cr3tpass@x.test" }, "hostname", "arg", "invalid"],
   [{ hostname: "bücher.x" }, "hostname", "arg", "invalid"],
   [{ hostname: "under_score.x" }, "hostname", "arg", "invalid"],
+  [{ path: "//s3cr3tpass.example" }, "path", "flag", "invalid"],
+  [{ hostname: "docs.x", path: "/foo/../s3cr3tpass" }, "path", "flag", "invalid"],
 ] as const)(
   "rejects invalid open input %j before contacting the router or provider",
   async (input, field, kind, reason) => {
