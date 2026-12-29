@@ -1,11 +1,47 @@
 import { afterEach, expect, test } from "bun:test";
+import { withCheckpointCapture } from "@lando/data-mover/checkpoints";
 import { DataTransferError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
-import { DateTime, Effect } from "effect";
+import { StateStore } from "@lando/sdk/services";
+import { DateTime, Deferred, Effect, Fiber } from "effect";
 import { executeDbCommand } from "../src/run.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
+import { makeRetentionTestDeps } from "./support/retention-store.ts";
 
 afterEach(cleanupSqlTestDeps);
+
+test("SQL preview excludes a checkpoint capture that rolls back before pinning its sidecar", async () => {
+  const { harness, deps, snapshot, mover, moverForRoot, stateStore } = await makeRetentionTestDeps();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const ordinary = yield* snapshot("manual");
+      const ready = yield* Deferred.make<void>();
+      const rollback = yield* Deferred.make<void>();
+      const capture = yield* Effect.gen(function* () {
+        const pending = yield* snapshot("manual");
+        yield* Deferred.succeed(ready, undefined);
+        yield* Deferred.await(rollback);
+        yield* mover.removeSnapshot(pending);
+      }).pipe(
+        withCheckpointCapture(deps.plan.identity),
+        Effect.provideService(StateStore, stateStore),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(ready);
+      const { listSnapshots } = moverForRoot(harness.root, {
+        ...stateStore,
+        withLock: (key, body, options) =>
+          Deferred.succeed(rollback, undefined).pipe(Effect.andThen(stateStore.withLock(key, body, options))),
+      });
+      const preview = yield* executeDbCommand(
+        { ...deps, listSnapshots },
+        { action: "prune", preview: true, keepLatest: 0 },
+      ).pipe(Effect.ensuring(Deferred.succeed(rollback, undefined)));
+      yield* Fiber.join(capture);
+      expect(preview.pruneCandidates).toEqual([ordinary.id]);
+    }).pipe(Effect.scoped),
+  );
+});
 
 const pin = "00000000-0000-4000-8000-000000000000";
 

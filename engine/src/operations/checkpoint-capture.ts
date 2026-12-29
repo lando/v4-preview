@@ -1,4 +1,4 @@
-import { listCheckpoints, publishCheckpoint } from "@lando/data-mover/checkpoints";
+import { listCheckpoints, publishCheckpoint, withCheckpointCapture } from "@lando/data-mover/checkpoints";
 import { gitHeadInfo } from "@lando/git/worktrees";
 import {
   annotateFailureContext,
@@ -231,5 +231,5 @@ export const captureCheckpoint = Effect.fn("AppCheckpoint.capture")(function* <E
         Exit.isFailure(cleanup) ? mergeFailure(result.cause, cleanup.cause, "rollback") : result.cause,
       );
     }),
-  );
+  ).pipe(withCheckpointCapture(owner));
 });

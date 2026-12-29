@@ -13,8 +13,9 @@ import {
   snapshotHandle,
 } from "@lando/sdk/schema";
 import type { RuntimeProviderRegistry, StateStoreShape } from "@lando/sdk/services";
-import { type Context, DateTime, Effect, Schema } from "effect";
+import { Context, DateTime, Effect, Schema } from "effect";
 import { liveCheckpointRefs } from "./checkpoint-store.ts";
+import { withRetentionRead } from "./snapshot-lock.ts";
 import {
   type SnapshotAddress,
   containedSnapshotPath,
@@ -131,6 +132,13 @@ const snapshotMatches = (info: SnapshotInfo, filter: SnapshotFilter): boolean =>
   (filter.createdBefore === undefined ||
     DateTime.toEpochMillis(info.createdAt) < DateTime.toEpochMillis(filter.createdBefore));
 
+const retention = Context.Reference<boolean>("@lando/data-mover/SnapshotRetention", {
+  defaultValue: () => false,
+});
+
+/** Select retention slots from settled publications without changing ordinary catalog reads. */
+export const forSnapshotRetention = Effect.provideService(retention, true);
+
 export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(function* (
   persistence: SnapshotPersistence,
   filter: SnapshotFilter,
@@ -148,7 +156,7 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
       : [filter.ownerKey];
   const infos: SnapshotInfo[] = [];
   const manifests = new Map<string, AppCheckpointInfo | null>();
-  for (const ownerKey of owners) {
+  const readOwner = Effect.fnUntraced(function* (ownerKey: string) {
     const ownerDir = yield* containedSnapshotPath(persistence.paths, [ownerKey]);
     for (const store of yield* readSnapshotDirectory(ownerDir)) {
       if (!store.isDirectory() && !store.isSymbolicLink()) continue;
@@ -173,6 +181,11 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
           infos.push(yield* committedSnapshotInfo(persistence, info, manifests));
       }
     }
+  });
+  const pruning = yield* retention;
+  for (const ownerKey of owners) {
+    const read = readOwner(ownerKey);
+    yield* pruning ? read.pipe(withRetentionRead(persistence.stateStore, ownerKey)) : read;
   }
   // Directory order varies by filesystem; listings are oldest first, then by id.
   return infos.toSorted(

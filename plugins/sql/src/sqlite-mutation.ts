@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { forSnapshotRetention } from "@lando/data-mover/snapshot-removal";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent, commandWarningEvent } from "@lando/sdk/events";
@@ -104,7 +105,7 @@ export const mutateSqlite = Effect.fn("Sql.mutateSqlite")(function* (
     service: ServiceName.make(target.name),
   };
   yield* Effect.gen(function* () {
-    const snapshots = yield* deps.listSnapshots(filter);
+    const snapshots = yield* deps.listSnapshots(filter).pipe(forSnapshotRetention);
     if (!snapshots.some((snapshot) => snapshot.id === id))
       return yield* Effect.fail(
         new SqlRecoveryUnavailableError({

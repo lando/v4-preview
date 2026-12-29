@@ -41,7 +41,6 @@ import {
   type DataTransferResult,
   type DataTransferSpec,
   ProviderId,
-  type PrunePolicy,
   type SnapshotHandle,
   type SnapshotInfo,
   type SnapshotRestoreOptions,
@@ -51,7 +50,6 @@ import {
   hostPlatformFamily,
   planDataId,
   snapshotHandle,
-  snapshotInPruneBucket,
 } from "@lando/sdk/schema";
 import {
   DataMover,
@@ -129,7 +127,7 @@ import {
   snapshotSourceOwner,
 } from "./snapshot-owner.ts";
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
-import { removeCatalogSnapshot } from "./snapshot-removal.ts";
+import { pruneCatalogSnapshots, removeCatalogSnapshot } from "./snapshot-removal.ts";
 import { requireSnapshotSeedTarget } from "./snapshot-seed.ts";
 import { ownerOnlyWrite, replacedAccessWrite, stageVerifiedStream } from "./staged-stream.ts";
 import {
@@ -1649,31 +1647,7 @@ export const makeDataMoverService = (
         }).removeOrphanedSnapshot(artifact),
       ),
     removeSnapshot: (handle) => removeCatalogSnapshot(persistence, selectedProvider, handle),
-    pruneSnapshots: Effect.fn("DataMover.pruneSnapshots")((policy: PrunePolicy) =>
-      listSnapshotInfos(persistence, policy.filter ?? {}).pipe(
-        Effect.map((infos) => {
-          if (policy.keepLatest === undefined) {
-            return [];
-          }
-          const retained = new Set(policy.retainSnapshotIds?.map(String));
-          return [...infos]
-            .filter((info) => snapshotInPruneBucket(info, policy.recovery === true, policy.includeUpgrade))
-            .sort(
-              (left, right) =>
-                Number(retained.has(String(right.id))) - Number(retained.has(String(left.id))) ||
-                DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-            )
-            .slice(policy.keepLatest);
-        }),
-        Effect.flatMap((remove) =>
-          Effect.forEach(remove, (info) =>
-            removeCatalogSnapshot(persistence, selectedProvider, snapshotHandle(info), { prune: true }).pipe(
-              Effect.map((deleted) => (deleted ? info.id : undefined)),
-            ),
-          ).pipe(Effect.map((ids) => ids.filter((id) => id !== undefined))),
-        ),
-      ),
-    ),
+    pruneSnapshots: (policy) => pruneCatalogSnapshots(persistence, selectedProvider, policy),
   });
 
 export const layerWithPrivateFileAccess: Layer.Layer<

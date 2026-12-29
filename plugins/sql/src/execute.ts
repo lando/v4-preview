@@ -1,3 +1,4 @@
+import { forSnapshotRetention } from "@lando/data-mover/snapshot-removal";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
@@ -362,7 +363,7 @@ export const executeDbCommand = Effect.fn("Sql.executeDbCommand")(function* (
       ...(input.sourceRoot === undefined ? {} : { sourceRoot: input.sourceRoot }),
     });
     const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
-    const snapshots = yield* rawDeps.listSnapshots(pruneFilter);
+    const snapshots = yield* rawDeps.listSnapshots(pruneFilter).pipe(forSnapshotRetention);
     const recovery = input.recovery === true;
     // Explicit recovery pruning includes upgrade restore points.
     pruneCandidates = [...snapshots]

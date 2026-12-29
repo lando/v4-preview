@@ -76,10 +76,12 @@ test("prune selected before publication skips the candidate after the checkpoint
       const delayedRemoval: StateStoreShape = {
         ...f.stateStore,
         withLock: (key, effect, options) =>
-          Deferred.succeed(selected, undefined).pipe(
-            Effect.andThen(Deferred.await(resume)),
-            Effect.andThen(f.stateStore.withLock(key, effect, options)),
-          ),
+          options?.mode === "shared"
+            ? f.stateStore.withLock(key, effect, options)
+            : Deferred.succeed(selected, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(f.stateStore.withLock(key, effect, options)),
+              ),
       };
       const prune = yield* f
         .mover(f.recording, delayedRemoval)

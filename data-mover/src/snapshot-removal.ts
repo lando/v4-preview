@@ -1,18 +1,28 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { DataTransferError, type SnapshotNotFoundError, VolumeOperationError } from "@lando/sdk/errors";
-import { ProviderId, type SnapshotHandle } from "@lando/sdk/schema";
+import {
+  ProviderId,
+  type PrunePolicy,
+  type SnapshotHandle,
+  snapshotHandle,
+  snapshotInPruneBucket,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
-import { Context, Effect } from "effect";
+import { Context, DateTime, Effect } from "effect";
 import { liveCheckpointRefs } from "./checkpoint-store.ts";
 import {
   type SnapshotPersistence,
   findSnapshotInfo,
+  forSnapshotRetention,
+  listSnapshotInfos,
   openSnapshot,
   removeEmptySnapshotDirectories,
   removeSnapshotArchive,
 } from "./snapshot-catalog.ts";
 import { withSnapshotLocks } from "./snapshot-lock.ts";
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
+
+export { forSnapshotRetention };
 
 /** Destroy has already observed this snapshot's recording provider running. */
 export const PreparedSnapshotOwner = Context.Reference<string | undefined>(
@@ -117,3 +127,26 @@ export function removeCatalogSnapshot(
     ? remove.pipe(Effect.catchTag("SnapshotNotFoundError", () => Effect.succeed(false)))
     : remove.pipe(Effect.asVoid);
 }
+
+export const pruneCatalogSnapshots = Effect.fn("DataMover.pruneSnapshots")(function* (
+  persistence: SnapshotPersistence,
+  selectedProvider: SelectedProvider,
+  policy: PrunePolicy,
+) {
+  const infos = yield* listSnapshotInfos(persistence, policy.filter ?? {}).pipe(forSnapshotRetention);
+  if (policy.keepLatest === undefined) return [];
+  const retained = new Set(policy.retainSnapshotIds?.map(String));
+  const candidates = infos
+    .filter((info) => snapshotInPruneBucket(info, policy.recovery === true, policy.includeUpgrade))
+    .sort(
+      (left, right) =>
+        Number(retained.has(right.id)) - Number(retained.has(left.id)) ||
+        DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+    )
+    .slice(policy.keepLatest);
+  const removed: string[] = [];
+  for (const info of candidates)
+    if (yield* removeCatalogSnapshot(persistence, selectedProvider, snapshotHandle(info), { prune: true }))
+      removed.push(info.id);
+  return removed;
+});

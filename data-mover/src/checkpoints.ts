@@ -18,11 +18,11 @@ import {
   openSnapshot,
   readSnapshotDirectory,
 } from "./snapshot-catalog.ts";
-import { type SnapshotLocks, withSnapshotLocks } from "./snapshot-lock.ts";
+import { type SnapshotLocks, withCheckpointCapture, withSnapshotLocks } from "./snapshot-lock.ts";
 import { stateFailure } from "./snapshot-paths.ts";
 
 export { requireCheckpointNotRetiring, verifyCheckpointMember } from "./checkpoint-verify.ts";
-export { preflightSnapshotRemovals };
+export { preflightSnapshotRemovals, withCheckpointCapture };
 
 const persistence = Effect.gen(function* () {
   return { paths: yield* PathsService, stateStore: yield* StateStore };
@@ -192,7 +192,7 @@ export const publishCheckpoint = Effect.fn("DataMover.publishCheckpoint")(functi
         ),
       ),
     );
-  });
+  }).pipe(withCheckpointCapture(checkpoint.owner));
 });
 
 /** The caller holds the owner app mutation lock while removing the exact confirmed manifest. */

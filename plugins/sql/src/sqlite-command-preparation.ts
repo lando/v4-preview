@@ -1,3 +1,4 @@
+import { forSnapshotRetention } from "@lando/data-mover/snapshot-removal";
 import { SqlRecoveryUnavailableError } from "@lando/sdk/errors";
 import { ServiceName, type SnapshotFilter, type SnapshotInfo } from "@lando/sdk/schema";
 import { Effect } from "effect";
@@ -105,7 +106,7 @@ export const prepareSqliteCommand = Effect.fn("Sql.prepareSqliteCommand")(functi
     });
     const filter = { ...sourceFilter, service: ServiceName.make(target.name) };
     const keepLatest = input.keepLatest ?? DEFAULT_SNAPSHOT_KEEP_LATEST;
-    const snapshots = yield* deps.listSnapshots(filter);
+    const snapshots = yield* deps.listSnapshots(filter).pipe(forSnapshotRetention);
     pruneFilter = filter;
     const recovery = input.recovery === true;
     pruneCandidates = sqlitePruneSelection(snapshots, keepLatest, recovery).candidates;
