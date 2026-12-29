@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { interruptedPublicationRefusalText } from "@lando/container-runtime/interrupted-publication";
+import {
+  type InterruptedPublicationRefusal,
+  interruptedPublicationRefusalText,
+} from "@lando/container-runtime/interrupted-publication";
 import {
   confirmPublicationEngine,
   currentPublicationSuccessor,
@@ -10,8 +13,13 @@ import {
 } from "@lando/container-runtime/snapshot-images";
 import { mapFailures } from "@lando/sdk/command-result";
 import { DataTransferError, VolumeOperationError } from "@lando/sdk/errors";
-import type { VolumeRef, VolumeRestoreSpec } from "@lando/sdk/schema";
-import { ProviderId } from "@lando/sdk/schema";
+import {
+  type EngineIdentity,
+  ProviderId,
+  type VolumeLocator,
+  type VolumeRef,
+  type VolumeRestoreSpec,
+} from "@lando/sdk/schema";
 import type {
   ProviderError,
   RuntimeProviderShape,
@@ -50,41 +58,79 @@ const recordFailure = (cause: unknown) =>
     cause,
   });
 
-const unverified = (error?: VolumeOperationError) => {
-  const outage = error?.operation === "verifyPublicationEngine" ? error.cause : undefined;
-  const { reason, remediation } = interruptedPublicationRefusalText(
-    outage === undefined
-      ? { kind: "refused", reason: "engine-unverified" }
-      : { kind: "refused", reason: "engine-unavailable", cause: outage },
-  );
+const engineRefusal = (
+  refusal: Extract<InterruptedPublicationRefusal, { reason: "engine-unavailable" | "engine-unverified" }>,
+) => {
+  const { reason, remediation } = interruptedPublicationRefusalText(refusal);
   return new DataTransferError({
     message: `This volume still needs recovery because ${reason}.`,
     operation: "record-publication",
     remediation,
-    ...(error === undefined ? {} : { cause: outage ?? error }),
+    ...(refusal.cause === undefined ? {} : { cause: refusal.cause }),
   });
 };
 
-/** The extractor reconciles prior transactions before staging. Bind it under the lock and gate. */
-export const withImportEngine = Effect.fnUntraced(function* <A, E, R>(
+const unavailable = (cause: unknown) =>
+  engineRefusal({ kind: "refused", reason: "engine-unavailable", cause });
+const unverified = (error?: VolumeOperationError) =>
+  error?.operation === "verifyPublicationEngine" && error.cause !== undefined
+    ? unavailable(error.cause)
+    : engineRefusal({ kind: "refused", reason: "engine-unverified", ...(error && { cause: error }) });
+
+export interface TransferVolume {
+  readonly ref: VolumeRef;
+  readonly role: "source" | "target";
+  readonly key: string;
+  readonly name: string;
+  readonly presence: VolumeLocator["presence"];
+}
+
+/** All helpers can reconcile leftovers. Bind one engine, but only supersede the target's record. */
+export const withTransferEngine = Effect.fnUntraced(function* <A, E, R>(
   stateStore: StateStoreShape,
-  { provider, target, key }: Pick<Publication, "provider" | "target"> & { readonly key: string },
+  provider: RuntimeProviderShape,
+  requests: readonly TransferVolume[],
   body: Effect.Effect<A, E, R>,
 ): Effect.fn.Return<A, E | DataTransferError, R> {
-  const record = yield* readVolumePublication(stateStore, key).pipe(mapFailures(recordFailure));
-  if (!record?.engine) return yield* body;
-  if (record.providerId !== provider.id || record.coordinationKey !== key) return yield* unverified();
+  const bound = [];
+  let identity: EngineIdentity | undefined;
+  let targetKey: string | undefined;
+  for (const request of requests) {
+    const { key, name, role } = request;
+    const record = yield* readVolumePublication(stateStore, key).pipe(mapFailures(recordFailure));
+    if (!record?.engine) continue;
+    if (
+      record.providerId !== provider.id ||
+      record.coordinationKey !== key ||
+      record.nativeName !== name ||
+      (identity && identity.fingerprint !== record.engine.fingerprint)
+    )
+      return yield* unverified();
+    identity = record.engine;
+    if (role === "target") targetKey = key;
+    bound.push(request);
+  }
+  if (!identity) return yield* body;
 
-  const locator = yield* provider.locateVolume(target, { metadataOnly: true }).pipe(
-    withPublicationEngine({ providerId: provider.id, identity: record.engine }),
-    mapFailures((cause) =>
-      cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine"
-        ? unverified(cause)
-        : providerFailure("locateVolume", cause),
-    ),
+  const binding = { providerId: provider.id, identity };
+  // A stopped runtime can supply a lock address without establishing presence. Its normal
+  // operation startup runs too late for this first live probe.
+  if (provider.ensureReady && bound.some(({ presence }) => presence === undefined))
+    yield* provider.ensureReady.pipe(mapFailures(unavailable));
+  for (const { ref, key, name } of bound) {
+    const locator = yield* provider.locateVolume(ref, { metadataOnly: true }).pipe(
+      withPublicationEngine(binding),
+      mapFailures((cause) =>
+        cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine"
+          ? unverified(cause)
+          : providerFailure("locateVolume", cause),
+      ),
+    );
+    if (locator.coordinationKey !== key || locator.nativeName !== name) return yield* unverified();
+  }
+  return yield* body.pipe(
+    publicationSuccessor(targetKey === undefined ? binding : { ...binding, key: targetKey }),
   );
-  if (locator.coordinationKey !== key) return yield* unverified();
-  return yield* body.pipe(publicationSuccessor({ key, providerId: provider.id, identity: record.engine }));
 });
 
 /**
@@ -102,7 +148,7 @@ const recorded = Effect.fnUntraced(function* <A, E, R>(
     onCommit: () => void,
   ) => Effect.Effect<A, E, R>,
 ): Effect.fn.Return<A, E | DataTransferError | VolumeOperationError, R> {
-  const successor = input.operation === "restore-native" ? undefined : yield* currentPublicationSuccessor;
+  const successor = yield* currentPublicationSuccessor;
   if (successor && successor.providerId !== input.provider.id) return yield* unverified();
   let settle: Effect.Effect<void> | undefined = successor ? undefined : Effect.void;
   const beforeCommit = Effect.fnUntraced(function* <CE, CR>(

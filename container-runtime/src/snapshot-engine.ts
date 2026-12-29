@@ -65,8 +65,8 @@ export const confirmPublicationEngine = Effect.flatMap(CurrentPublicationEngine,
   check && check.kind !== "transaction" ? (check.confirm ?? Effect.void) : Effect.void,
 );
 
-/** Carry the predecessor through admission, staging and publication, not a client's proof. */
-export const publicationSuccessor = (binding: PublicationBinding & { readonly key: string }) =>
+/** Only a bound destination has a successor key. Source-only helpers still need the engine. */
+export const publicationSuccessor = (binding: PublicationBinding) =>
   Effect.provideService(CurrentPublicationEngine, { kind: "transaction", binding });
 
 export const currentPublicationSuccessor = Effect.map(CurrentPublicationEngine, (check) =>
@@ -134,6 +134,17 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
     );
   if (recorded && identity.fingerprint !== recorded.fingerprint)
     return yield* mismatch("The snapshot engine changed.");
+  // A native helper's snapshot check replaces the generic helper check. The same live
+  // observation must satisfy both constraints, even on the first inspection of a legacy image.
+  if (operation === "snapshotVolume" || operation === "restoreVolume") {
+    const publication = (yield* CurrentPublicationEngine)?.binding;
+    if (
+      publication &&
+      (engine.providerId !== publication.providerId ||
+        identity.fingerprint !== publication.identity.fingerprint)
+    )
+      return yield* mismatch("This is not the engine that began the restore.");
+  }
   if (engine.expectedEngine && identity.fingerprint !== engine.expectedEngine.fingerprint)
     return yield* mismatch("This is not the approved snapshot engine.");
   return { ...engine, identity };
@@ -213,7 +224,7 @@ const publicationClient = Effect.fnUntraced(function* (
   const confirm = Effect.suspend(() => (proof.failure ? Effect.failCause(proof.failure) : probe));
   proof.confirm = confirm;
   yield* confirm;
-  return { kind, binding, confirm };
+  return { kind, binding, confirm, confirmedByCaller: proof === check };
 });
 
 export const onPublicationEngine = (client: PublicationClient, role: "observe" | "import" = "observe") =>
@@ -222,7 +233,7 @@ export const onPublicationEngine = (client: PublicationClient, role: "observe" |
     if (!local) return yield* action;
     // Locators and loaders inside an import must not replace the extractor's proof at beforeCommit.
     const result = yield* action.pipe(Effect.provideService(CurrentPublicationEngine, local));
-    if (local.binding.key !== undefined && role === "observe") yield* local.confirm;
+    if (!local.confirmedByCaller) yield* local.confirm;
     return result;
   });
 

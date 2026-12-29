@@ -6,7 +6,9 @@ import {
   CurrentSnapshotObservation,
   type SnapshotEngine,
   bindSnapshotEngine,
+  confirmPublicationEngine,
   confirmSnapshotEngine,
+  importingPublication,
   verificationFailure,
 } from "./snapshot-engine.ts";
 import { deleteSnapshotImage, inspectSnapshotImage, requestImageId } from "./snapshot-image-store.ts";
@@ -59,7 +61,12 @@ export const restoreSnapshotImage = Effect.fnUntraced(function* (
       ),
     );
   if (observation) observation.identity ??= engine.identity;
-  return { image: requestImageId(digest), confirmEngine: confirmSnapshotEngine(engine, "restoreVolume") };
+  // Inspection has proved both fingerprints match. Keep the publisher's proof so a
+  // failed cleanup probe cannot be forgotten when disposal checks the engine again.
+  const confirmEngine = (yield* importingPublication)
+    ? confirmPublicationEngine
+    : confirmSnapshotEngine(engine, "restoreVolume");
+  return { image: requestImageId(digest), confirmEngine };
 });
 
 export const removeSnapshotImage = Effect.fnUntraced(function* (

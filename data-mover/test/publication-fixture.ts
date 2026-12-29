@@ -63,6 +63,9 @@ export const client = (f: Catalog) => {
     locateVolume: plane.locateVolume,
     importVolume: plane.importVolume,
     exportVolume: () => Stream.make(archive),
+    snapshotVolume: plane.snapshotVolume,
+    restoreVolume: plane.restoreVolume,
+    removeVolumeSnapshot: plane.removeVolumeSnapshot,
   });
   const load = (staging: VolumeStagingMount) =>
     plane

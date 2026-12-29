@@ -8,6 +8,7 @@ import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { identityRedactor } from "@lando/sdk/command-result";
 import { snapshotHandle } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { recordInterruptedPublication } from "@lando/state-store/testing";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Exit } from "effect";
 import { runScoped, store, withCatalog } from "./catalog-fixture.ts";
@@ -71,6 +72,8 @@ test.each([
   "witness acquisition",
   "lock locator",
   "legacy lock locator",
+  "legacy image inspection",
+  "legacy after first witness",
   "publication locator",
   "redirected publication locator",
   "redirected label-only locator",
@@ -100,13 +103,25 @@ test.each([
       }),
     );
     const handle = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
-    if (when === "legacy lock locator") {
+    if (when.startsWith("legacy")) {
       const info = await runScoped(mover.resolveSnapshot(handle.id, {}));
       if (!info.native?.engine) throw new Error("Expected a bound native capture");
-      const { engine: _oldBinding, ...legacy } = info.native;
+      const { engine: binding, ...legacy } = info.native;
       await f.put({ ...info, native: legacy });
+      if (when === "legacy lock locator") {
+        const { coordinationKey: key } = await runScoped(
+          provider.locateVolume(store, { metadataOnly: true }),
+        );
+        await runScoped(
+          recordInterruptedPublication(f.stateStore, { key, nativeName: store.store, engine: binding }),
+        );
+      }
     }
     restoring = true;
+    // Without a predecessor, a legacy image gets its first engine proof during inspection,
+    // now after lock lookup and before the first witness.
+    if (when === "legacy image inspection") engine.observers.set("image.inspect", change);
+    if (when === "legacy after first witness") engine.observers.set("container.delete", change);
     engine.observers.set("container.attach", () => {
       staged = true;
     });

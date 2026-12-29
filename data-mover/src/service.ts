@@ -150,7 +150,7 @@ import {
 } from "./transfer-events.ts";
 import { sharedVolumeInitialization } from "./volume-initialization.ts";
 import { publishImport, publishNativeSnapshot } from "./volume-publication.ts";
-import { volumeLockRequestFor, withVolumeTransactionLock, withVolumeTransfer } from "./volume-transaction.ts";
+import { withVolumeTransfer } from "./volume-transaction.ts";
 
 type DataMoverTransferError =
   | ArchiveFormatError
@@ -547,13 +547,12 @@ const streamUnderVolumeLock = <A, E, R>(input: {
   Stream.scoped(
     Stream.unwrap(
       Effect.gen(function* () {
-        const request = yield* volumeLockRequestFor(input.provider, input.ref);
         const queue = yield* Queue.bounded<A, E | DataTransferError | StateStoreError | Cause.Done>(16);
         // The exit covers lock acquisition as well as the stream, so a lock failure ends the
         // consumer's queue instead of leaving it waiting forever.
-        yield* withVolumeTransactionLock(
+        yield* withVolumeTransfer(
           input.stateStore,
-          request,
+          { provider: input.provider, source: input.ref },
           Stream.runForEach(input.stream, (item) => Queue.offer(queue, item)),
         ).pipe(
           Effect.onExit((exit) =>
@@ -594,7 +593,7 @@ const requireVolumeImportAdmission = Effect.fnUntraced(function* (
   }
 });
 
-interface CopyRestoreTargetCheck {
+interface RestoreTargetCheck {
   readonly persistence: SnapshotPersistence & { readonly privateFileAccess: PrivateFileAccess };
   readonly info: SnapshotInfo;
   readonly target: VolumeInfo | undefined;
@@ -603,14 +602,15 @@ interface CopyRestoreTargetCheck {
 }
 
 /** Ownership and physical-generation gate shared by the pre-stage and pre-mutation checks. */
-const requireCopyRestoreTarget = Effect.fnUntraced(function* (input: CopyRestoreTargetCheck) {
+const requireRestoreTarget = Effect.fnUntraced(function* (input: RestoreTargetCheck) {
+  const recordedGeneration = input.info.sourceVolumeGeneration ?? input.info.metadata?.volumeInstanceId;
   const targetGeneration = input.target === undefined ? undefined : physicalVolumeGeneration(input.target);
   if (input.target === undefined || targetGeneration === undefined) {
     return yield* Effect.fail(
       new SnapshotOwnershipError({
         message: "Physical restore target identity is unknown.",
         snapshotId: input.info.id,
-        sourceVolumeInstanceId: input.info.metadata?.volumeInstanceId ?? "unknown",
+        sourceVolumeInstanceId: recordedGeneration ?? "unknown",
         remediation: "Use a logical export and import when the target volume identity cannot be proven.",
       }),
     );
@@ -621,7 +621,7 @@ const requireCopyRestoreTarget = Effect.fnUntraced(function* (input: CopyRestore
       volume: input.target,
       store: input.store,
     });
-    return;
+    return targetGeneration;
   }
   if (
     input.info.metadata !== undefined &&
@@ -640,7 +640,6 @@ const requireCopyRestoreTarget = Effect.fnUntraced(function* (input: CopyRestore
   }
   // The recorded physical source generation is independent of database metadata; a
   // restore without it cannot prove the target is the volume the snapshot came from.
-  const recordedGeneration = input.info.sourceVolumeGeneration ?? input.info.metadata?.volumeInstanceId;
   if (recordedGeneration === undefined) {
     return yield* Effect.fail(
       new SnapshotOwnershipError({
@@ -664,6 +663,7 @@ const requireCopyRestoreTarget = Effect.fnUntraced(function* (input: CopyRestore
       }),
     );
   }
+  return targetGeneration;
 });
 
 const streamFromEndpoint = (
@@ -1071,7 +1071,7 @@ export const makeDataMoverService = (
                       provider,
                       ref: { app: from.app, store: from.store },
                       stateStore: persistence.stateStore,
-                      stream: streamFromProvider(provider, from),
+                      stream: Stream.suspend(() => streamFromProvider(provider, from)),
                     }),
                   ),
                 )
@@ -1134,11 +1134,6 @@ export const makeDataMoverService = (
           provider.capabilities.volumeSnapshot === "native" &&
           imageByDefault);
       const format = opts?.format ?? "tar.zst";
-      const volumeLock = yield* volumeLockRequestFor(
-        provider,
-        store,
-        useNative ? { metadataOnly: true } : undefined,
-      );
       const onSourceEngine = snapshotObservation(useNative ? "capture" : undefined);
       const snapshotId = randomUUID();
       let rollbackNative: VolumeSnapshotRef | undefined;
@@ -1349,7 +1344,9 @@ export const makeDataMoverService = (
           }),
         ),
       );
-      return yield* mapLockFailure(withVolumeTransactionLock(persistence.stateStore, volumeLock, capture));
+      return yield* mapLockFailure(
+        withVolumeTransfer(persistence.stateStore, { provider, source: store }, capture),
+      );
     }),
     upgradeVolume: Effect.fn("DataMover.upgradeVolume")(function* <E, R, CommitE = never, CommitR = never>(
       target: VolumeRef,
@@ -1466,7 +1463,6 @@ export const makeDataMoverService = (
           }),
         );
       }
-      const recordedGeneration = info.sourceVolumeGeneration ?? info.metadata?.volumeInstanceId;
       const observeTarget = () =>
         provider.listVolumes({ app: store.app, store: store.store }).pipe(
           mapFailures((cause) => providerFailure("listVolumes", cause)),
@@ -1491,7 +1487,7 @@ export const makeDataMoverService = (
             persistence.stateStore,
             { provider, target: store },
             Effect.gen(function* () {
-              yield* requireCopyRestoreTarget({
+              yield* requireRestoreTarget({
                 persistence,
                 info,
                 target: yield* observeTarget(),
@@ -1538,7 +1534,7 @@ export const makeDataMoverService = (
                     }
                     // Re-observe immediately before publication so a volume replaced
                     // while the archive was read is refused.
-                    yield* requireCopyRestoreTarget({
+                    yield* requireRestoreTarget({
                       persistence,
                       info,
                       target: yield* observeTarget(),
@@ -1564,88 +1560,42 @@ export const makeDataMoverService = (
       }
 
       const nativeSnapshot = info.native;
-      const onTargetEngine = snapshotObservation(nativeSnapshot);
-      const target = yield* observeTarget().pipe(onTargetEngine);
-      yield* requireSnapshotTargetOwner(info, target);
-      const volumeLock = yield* volumeLockRequestFor(provider, store, { metadataOnly: true });
-      const targetGeneration = physicalVolumeGeneration(target);
-      if (targetGeneration === undefined) {
-        return yield* Effect.fail(
-          new SnapshotOwnershipError({
-            message: "Physical restore target identity is unknown.",
-            snapshotId: info.id,
-            sourceVolumeInstanceId: recordedGeneration ?? "unknown",
-            remediation: "Use a logical export and import when the target volume identity cannot be proven.",
-          }),
-        );
-      }
-      if (opts?.mode !== "seed") {
-        if (info.metadata !== undefined && !matchesSnapshotSource(target, info.metadata, info.owner)) {
-          return yield* Effect.fail(
-            new SnapshotOwnershipError({
-              message: "Physical snapshot ownership does not match the target volume instance.",
-              snapshotId: info.id,
-              sourceVolumeInstanceId: info.metadata.volumeInstanceId ?? "unknown",
-              targetVolumeInstanceId: targetGeneration,
-              remediation:
-                "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
-            }),
-          );
-        }
-        if (recordedGeneration === undefined) {
-          return yield* Effect.fail(
-            new SnapshotOwnershipError({
-              message: "The snapshot does not record its physical source volume generation.",
-              snapshotId: info.id,
-              sourceVolumeInstanceId: "unknown",
-              targetVolumeInstanceId: targetGeneration,
-              remediation:
-                "Seed a fresh volume or use a logical export and import; this snapshot cannot be restored physically.",
-            }),
-          );
-        }
-        if (recordedGeneration !== targetGeneration) {
-          return yield* Effect.fail(
-            new SnapshotOwnershipError({
-              message: "Physical restore target generation does not match the snapshot's source generation.",
-              snapshotId: info.id,
-              sourceVolumeInstanceId: recordedGeneration,
-              targetVolumeInstanceId: targetGeneration,
-              remediation:
-                "Restore only to the original physical volume instance, or use a logical export and import for cross-volume movement.",
-            }),
-          );
-        }
-      }
-      const seedAdmission = requireSnapshotSeedTarget(persistence.stateStore, info, {
-        volume: target,
-        store,
-      });
-      // Re-observe immediately before publication so a volume replaced while the snapshot
-      // was staged is refused here, not only by the provider's generation check.
-      const targetStillCurrent = Effect.gen(function* () {
-        const current = yield* observeTarget();
-        yield* requireSnapshotTargetOwner(info, current);
-        const currentGeneration = physicalVolumeGeneration(current);
-        if (currentGeneration !== targetGeneration) {
-          return yield* Effect.fail(
-            new SnapshotOwnershipError({
-              message: "The restore target volume was replaced while the snapshot was staged.",
-              snapshotId: info.id,
-              sourceVolumeInstanceId: targetGeneration,
-              ...(currentGeneration === undefined ? {} : { targetVolumeInstanceId: currentGeneration }),
-              remediation: "Retry the restore against the current volume.",
-            }),
-          );
-        }
-      });
-      const callerContext = yield* Effect.context<R>();
       yield* mapLockFailure(
-        withVolumeTransactionLock(
+        withVolumeTransfer(
           persistence.stateStore,
-          volumeLock,
+          { provider, target: store },
           Effect.gen(function* () {
-            if (opts?.mode === "seed") yield* seedAdmission;
+            const target = yield* observeTarget();
+            const targetGeneration = yield* requireRestoreTarget({
+              persistence,
+              info,
+              target,
+              store,
+              mode: opts?.mode,
+            });
+            const targetStillCurrent = Effect.gen(function* () {
+              if (opts?.mode === "seed") {
+                return yield* requireSnapshotSeedTarget(persistence.stateStore, info, {
+                  volume: target,
+                  store,
+                });
+              }
+              const current = yield* observeTarget();
+              yield* requireSnapshotTargetOwner(info, current);
+              const currentGeneration = physicalVolumeGeneration(current);
+              if (currentGeneration !== targetGeneration) {
+                return yield* Effect.fail(
+                  new SnapshotOwnershipError({
+                    message: "The restore target volume was replaced while the snapshot was staged.",
+                    snapshotId: info.id,
+                    sourceVolumeInstanceId: targetGeneration,
+                    ...(currentGeneration === undefined ? {} : { targetVolumeInstanceId: currentGeneration }),
+                    remediation: "Retry the restore against the current volume.",
+                  }),
+                );
+              }
+            });
+            const callerContext = yield* Effect.context<R>();
             yield* publishNativeSnapshot(
               {
                 stateStore: persistence.stateStore,
@@ -1659,11 +1609,10 @@ export const makeDataMoverService = (
                 expectedTargetGeneration: targetGeneration,
                 overwrite: true,
               },
-              (opts?.mode === "seed" ? seedAdmission : targetStillCurrent).pipe(
+              targetStillCurrent.pipe(
                 Effect.andThen(callerBeforeCommit.pipe(Effect.provideContext(callerContext))),
               ),
             ).pipe(
-              onTargetEngine,
               mapFailures((cause) =>
                 cause._tag === "CallerBeforeCommitFailure"
                   ? cause
@@ -1672,7 +1621,7 @@ export const makeDataMoverService = (
                     : cause,
               ),
             );
-          }),
+          }).pipe(snapshotObservation(nativeSnapshot)),
         ),
       ).pipe(mapFailures((cause) => (cause._tag === "CallerBeforeCommitFailure" ? cause.error : cause)));
     }),

@@ -2125,6 +2125,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       return restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
         redactFailures(options.redactor),
         Effect.flatMap(({ image, confirmEngine }) => restore(image).pipe(onHelperEngine(confirmEngine))),
+        onPublicationEngine(options, "import"),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
     listVolumes: ((filter, callOptions?) =>
