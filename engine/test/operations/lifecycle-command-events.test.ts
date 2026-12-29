@@ -12,6 +12,7 @@ import { PathsService } from "@lando/sdk/services";
 import { Effect, type Layer } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { LIFECYCLE_COMMAND_EVENTS } from "../../src/commands/event-command-policy.ts";
+import { builtInEventCommands } from "../../src/composition.ts";
 import { type ResolvedAppTarget, withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
 import { activeEventNames } from "../../src/operations/event-invocation.ts";
@@ -91,6 +92,7 @@ const run = async (
       Effect.provideService(
         EventCommandExecutor,
         EventCommandExecutor.of({
+          ...builtInEventCommands(),
           run: () =>
             Effect.map(activeEventNames, (names) => {
               reached.push(String(names.at(-1)));
@@ -167,7 +169,21 @@ test("a refused post-start step warns and leaves the started app alone", async (
   ]);
 });
 
+test("a destroy step with dry-run off still cannot re-enter teardown", async () => {
+  const { result, reached, changes } = await run("app:destroy", {
+    "pre-destroy": [{ lando: "app:destroy", flags: { "dry-run": false, yes: true } }],
+  });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "LandofileEventLifecycleReentryError", event: "pre-destroy" },
+  });
+  expect(reached).toEqual([]);
+  expect(changes).toEqual([]);
+});
+
 for (const [outer, event, command, flags] of [
+  ["app:stop", "pre-stop", "app:destroy", { "dry-run": true }],
+  ["app:destroy", "pre-destroy", "app:destroy", { "dry-run": true }],
   // `lando destroy` can already have removed the app here, so there may be no stop event to start.
   ["app:stop", "post-stop", "app:restart", {}],
   // A selected restart runs no start events.

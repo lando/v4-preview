@@ -1,6 +1,7 @@
 import { Effect, Layer, Result, Schema } from "effect";
 
 import { PluginLoadError, PluginManifestError } from "../errors/index.ts";
+import type { LandoPluginModule } from "../plugins/module.ts";
 import { PluginManifest } from "../schema/index.ts";
 import type { ServiceType } from "../services/index.ts";
 import { ContractFailure, isNonEmptyString } from "./_shared.ts";
@@ -20,6 +21,7 @@ export interface PluginContractInput {
   readonly layers?: Partial<Record<PluginLayerExportName, Layer.Layer<never, unknown, unknown>>>;
   readonly globalServices?: ReadonlyMap<string, Effect.Effect<unknown, unknown, never>>;
   readonly serviceTypes?: ReadonlyMap<string, ServiceType>;
+  readonly snapshotParticipants?: LandoPluginModule["snapshotParticipants"];
   readonly templateEngines?: ReadonlyMap<string, unknown>;
 }
 
@@ -186,6 +188,14 @@ export const runPluginContract = Effect.fnUntraced(function* (
       { id },
     );
   }
+
+  const participants = contributions.snapshotParticipants ?? [];
+  yield* requirePluginContract(
+    participants.length === (input.snapshotParticipants?.size ?? 0) &&
+      participants.every(({ id }) => typeof input.snapshotParticipants?.get(id) === "function"),
+    "snapshotParticipants ids match the declared lazy loaders",
+    participants,
+  );
 
   const loadError = new PluginLoadError({
     message: "plugin contract load error",

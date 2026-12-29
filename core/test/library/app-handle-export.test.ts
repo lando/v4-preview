@@ -125,20 +125,24 @@ describe("@lando/core App-handle entry export", () => {
     expect(exports.has("ShareStopAppResult")).toBe(true);
   });
 
-  test("type-checks the App share and remote contracts from the canonical root", async () => {
+  test("type-checks the App and retained worktree contracts from the canonical root", async () => {
     // Given: an isolated TypeScript consumer resolving the workspace package root.
     const tempDir = await mkdtemp(join(tmpdir(), "lando-core-app-handle-types-"));
     try {
       await Bun.write(
         join(tempDir, "consumer.ts"),
         [
-          'import type { RemoteSyncError, ShareAppError, ShareAppOptions, ShareStopAppOptions, ShareStopAppResult } from "@lando/core";',
+          'import type { CreateWorktreeOptions, DestroyWorktreeOptions, LandoRuntime, RemoteSyncError, ShareAppError, ShareAppOptions, ShareStopAppOptions, ShareStopAppResult, WorktreesApi } from "@lando/core";',
           "declare const remoteError: RemoteSyncError;",
           "declare const shareError: ShareAppError;",
           "declare const shareOptions: ShareAppOptions;",
           "declare const shareStopOptions: ShareStopAppOptions;",
           "declare const shareStopResult: ShareStopAppResult;",
-          "export const contracts = { remoteError, shareError, shareOptions, shareStopOptions, shareStopResult };",
+          "declare const runtime: LandoRuntime;",
+          "declare const createOptions: CreateWorktreeOptions;",
+          "declare const destroyOptions: DestroyWorktreeOptions;",
+          "const worktrees: WorktreesApi = runtime.worktrees;",
+          "export const contracts = { remoteError, shareError, shareOptions, shareStopOptions, shareStopResult, create: worktrees.create(createOptions), list: worktrees.list(), destroy: worktrees.destroy(destroyOptions) };",
         ].join("\n"),
       );
       await Bun.write(

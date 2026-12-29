@@ -76,7 +76,9 @@ export const withStorageResetExecution = Effect.fnUntraced(function* <A, E, R>(
   const volumes = revalidated.proof.flatMap(({ ref, previous }) =>
     previous.kind === "present" ? [{ ref, generation: previous.generation }] : [],
   );
-  const absent = revalidated.proof.flatMap(({ ref, previous }) => (previous.kind === "absent" ? [ref] : []));
+  const absent = revalidated.proof.flatMap(({ ref, previous }) =>
+    previous.kind === "absent" ? [{ ref, ownerRoot: resetOwnerRoot }] : [],
+  );
   // Selected start removes only the re-proved holder rows; it reconciles the rest normally.
   const holderServices = new Set([...revalidated.holderRows].map(({ service }) => service));
   const stopped = yield* bringDownSelectedServices({

@@ -5,6 +5,7 @@ import type {
 } from "@lando/container-runtime/podman/managed-runtime-base";
 import { readManagedLinuxBundleInstall } from "@lando/container-runtime/podman/managed-status-io";
 import { redactDetails, standaloneSecretsRedactor } from "@lando/container-runtime/redact";
+import { IdleRuntimeGuard } from "@lando/container-runtime/runtime-provider";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { type RetryPolicy, runProbe } from "@lando/sdk/probe";
@@ -329,6 +330,8 @@ const ensureLinuxRuntime = Effect.fn("ProviderLando.ensureLinuxRuntime")(functio
       ? { systemdRun: eligibility.systemdRun, userRuntimeDir: eligibility.userRuntimeDir }
       : undefined;
   const repair = Effect.gen(function* () {
+    const guard = yield* IdleRuntimeGuard;
+    if (guard && (yield* guard) === "running") return;
     // Resolve inside the launch lock, once: the transition guard, the spawn, and the launch
     // record must all use this resolution. An absent resolution is carried, never re-resolved.
     let resolution: ManagedRuntimeBaseResolution;
@@ -564,6 +567,8 @@ const ensureMachineRuntime = (
       yield* completeProgress;
       return;
     }
+    const guard = yield* IdleRuntimeGuard;
+    if (guard && (yield* guard) === "running") return;
     yield* deps.setupProgress?.launch(launchMachine) ?? launchMachine;
     const readiness = verifyRuntimeReachable(deps);
     yield* deps.setupProgress?.readiness(readiness) ?? readiness;
@@ -588,6 +593,21 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
   if (family === "darwin" || family === "win32") {
     const runner = deps.machineRunner;
     if (runner === undefined) return yield* Effect.fail(missingMachineRunnerError(family));
+    // Even after a successful status check the machine can disappear before ensureMachine inspects it.
+    const inspect = (yield* IdleRuntimeGuard)
+      ? runner.inspect.pipe(
+          Effect.filterOrFail(
+            (state) => state === "stopped",
+            () =>
+              new ProviderUnavailableError({
+                providerId: "lando",
+                operation: "ensureReady",
+                message: "The recording machine is no longer stopped or is missing.",
+                remediation: "Reconnect the original machine and review `lando apps:gc` again.",
+              }),
+          ),
+        )
+      : runner.inspect;
     const ensureMachine = family === "darwin" ? ensureMacOSPodmanMachine : ensureWindowsPodmanMachine;
     // Only a machine that does not answer gets here, so a socket whose activation was cut off is tried again.
     const activateApiSocket = Effect.fnUntraced(function* (createdNow: boolean) {
@@ -605,7 +625,7 @@ export const ensureRuntime = Effect.fn("ProviderLando.ensureRuntime")(function* 
       deps,
       runner,
       ensureMachine(
-        deps.prepareNativeInit === true ? runner : { ...runner, verifyNativeInit: Effect.void },
+        { ...runner, inspect, ...(deps.prepareNativeInit === true ? {} : { verifyNativeInit: Effect.void }) },
         undefined,
         deps.stateDir === undefined ? Effect.void : recordRecreatedMachine(deps.stateDir, runner),
       ).pipe(Effect.flatMap(({ createdByLando }) => activateApiSocket(createdByLando))),

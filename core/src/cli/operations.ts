@@ -70,7 +70,19 @@ export {
   globalInstall,
   installAndLoadGlobalPlan,
 } from "@lando/engine/global-app/catalog";
+export {
+  createAppCheckpoint,
+  listAppCheckpoints,
+  pruneAppCheckpoints,
+  removeAppCheckpoint,
+  restoreAppCheckpoint,
+} from "@lando/engine/operations/app-checkpoint";
 export * from "@lando/engine/operations/app-config-lint";
+export {
+  createAppWorktree,
+  destroyAppWorktree,
+  listAppWorktrees,
+} from "@lando/engine/operations/app-worktree";
 export * from "@lando/engine/operations/check";
 export * from "@lando/engine/operations/config";
 export * from "@lando/engine/operations/destroy";
@@ -105,6 +117,7 @@ export * from "@lando/engine/operations/tooling";
 export * from "@lando/engine/operations/update";
 export * from "./commands/agent-skills";
 export * from "./commands/app-cache-refresh";
+export * from "./commands/app-checkpoint";
 export * from "./commands/app-config";
 export * from "./commands/app-config-explain";
 export * from "./commands/app-config-lint";
@@ -112,6 +125,7 @@ export * from "./commands/app-config-migrate";
 export * from "./commands/app-config-translate";
 export * from "./commands/app-includes-update";
 export * from "./commands/app-includes-verify";
+export * from "./commands/app-worktree";
 export * from "./commands/check";
 export * from "./commands/config";
 export * from "./commands/destroy";

@@ -49,7 +49,7 @@ export const prepareDestroyOwners = Effect.fn("AppOperation.prepareDestroyOwners
   const snapshots = options.purgeSnapshots === true ? yield* ownedSnapshots(roots) : [];
   const app = options.target?.app ?? { kind: "user" as const, id: "" };
   const matching = plans.filter((plan) => matchesAppPlanIdentity(plan, app));
-  const owners = new Set([
+  const appOwners = [
     ...matching.map((plan) => plan.provider),
     // A target without a Landofile is the caller's applied evidence; a desired target proves nothing.
     ...(options.target === undefined || options.target.landofile !== undefined
@@ -61,13 +61,13 @@ export const prepareDestroyOwners = Effect.fn("AppOperation.prepareDestroyOwners
         ? []
         : [pending.providerId],
     ),
-    ...snapshots.flatMap((snapshot) => (snapshot.native === undefined ? [] : [snapshot.native.provider])),
-  ]);
-  const providers = yield* Effect.forEach(
-    [...owners].filter((id) => selected === undefined || id === selected),
-    (id) => registry.select(ProviderId.make(id)),
-  );
+  ];
+  // --provider scopes app teardown, but --purge still removes this folder's snapshots everywhere.
+  const owners = new Set(appOwners.filter((id) => selected === undefined || id === selected));
+  for (const snapshot of snapshots) if (snapshot.native) owners.add(snapshot.native.provider);
+  const providers = yield* Effect.forEach(owners, (id) => registry.select(ProviderId.make(id)));
   for (const provider of providers)
     if (provider.id !== options.providerId) yield* requireOwningEngine(provider, app.kind, matching);
   yield* prepareTeardownOwners(providers);
+  return new Set(providers.map((provider) => provider.id));
 });

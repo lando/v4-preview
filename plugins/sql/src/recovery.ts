@@ -7,9 +7,11 @@ import {
   type SqlRecoveryUnavailableError,
 } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
-import { SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
+import { type SnapshotHandle, SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
 import { DateTime, Effect, Option, absurd } from "effect";
 
+import { CheckpointRecoveryObservation } from "./checkpoint-recovery-observation.ts";
+import { matchesCheckpointSeries, unavailableCheckpointVersion } from "./checkpoint-version.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 import { finishInterruptedRestore, settleOwnRestore } from "./interrupted-restore.ts";
 import type { SqlPublisher } from "./progress.ts";
@@ -32,6 +34,7 @@ type SqlPhysicalOperation<A, E> = SqlPhysicalContextInput & {
   readonly reason: Exclude<SnapshotMetadata["recoveryReason"], "seed" | "upgrade">;
   readonly resumeAfterSnapshot: boolean;
   readonly prepareResume?: Effect.Effect<void, unknown>;
+  readonly onCapture?: (handle: SnapshotHandle) => void;
   readonly publish: SqlPublisher;
   /** Snapshots retention must keep besides the one this operation takes, such as a restore source. */
   readonly retainSnapshotIds?: ReadonlyArray<string>;
@@ -80,6 +83,7 @@ export const withPhysicalVolumeLock = <A, E>(
           const context = yield* resolvePhysicalContext(
             input,
             yield* resolveLockedPhysicalTarget(input, target),
+            finished === "unchanged",
           );
           const { runtime } = context;
           // Half-replaced data must not be opened, so only a settled volume allows a restart.
@@ -189,7 +193,8 @@ export const runPhysicalOperation = <A, E>(
     ...(input.format === undefined ? {} : { format: input.format }),
     ...(input.preflight === undefined ? {} : { preflight: input.preflight }),
     ...(input.restore === undefined ? {} : { restore: input.restore }),
-    adoptLegacy: true,
+    adoptLegacy: input.onCapture === undefined,
+    ...(input.onCapture === undefined ? {} : { checkpointCapture: true }),
     publish: input.publish,
     body: Effect.fn("Sql.snapshot")(function* (
       context: SqlRecoveryContext,
@@ -223,23 +228,34 @@ export const runPhysicalOperation = <A, E>(
       const quiet = yield* context.proveQuiet(input.restore === undefined ? "read" : "replace");
       const onDisk = replaced
         ? settledVersion
-        : isSeries
+        : isSeries || (input.onCapture !== undefined && serverVersion === undefined)
           ? yield* readVersionOnDisk(input, context)
           : undefined;
-      const undoDataVersion = undoSeries(input, context, { onDisk, serverVersion });
+      const undoDataVersion =
+        input.onCapture !== undefined && onDisk !== undefined && input.service.dataVersion !== undefined
+          ? { label: input.service.dataVersion.label, series: onDisk, source: "record" as const }
+          : undoSeries(input, context, { onDisk, serverVersion });
+      // A pre-restore checkpoint records an undo point, but runs no database mutation or SQL retention.
+      const checkpoint = input.onCapture === undefined ? undefined : yield* CheckpointRecoveryObservation;
+      const reason = checkpoint?.recoveryReason ?? input.reason;
+      const metadata = undoSnapshotMetadata({ context, reason, undoDataVersion, serverVersion });
+      if (
+        input.onCapture !== undefined &&
+        metadata.version === undefined &&
+        !matchesCheckpointSeries(metadata, input.service.dataVersion)
+      )
+        return yield* unavailableCheckpointVersion(input.serviceName);
       yield* quiet.confirm;
-      const metadata = undoSnapshotMetadata({
-        context,
-        reason: input.reason,
-        undoDataVersion,
-        serverVersion,
-      });
-      const recovery = yield* input.deps.snapshot(context.volume, {
-        ...(input.format === undefined ? {} : { format: input.format }),
-        ...(input.label === undefined ? {} : { label: input.label }),
-        ...(context.owner.repoGroupKey === undefined ? {} : { repoGroupKey: context.owner.repoGroupKey }),
-        metadata,
-      });
+      const recovery = yield* input.deps.snapshot(
+        context.volume,
+        {
+          ...(input.format === undefined ? {} : { format: input.format }),
+          ...(input.label === undefined ? {} : { label: input.label }),
+          ...(context.owner.repoGroupKey === undefined ? {} : { repoGroupKey: context.owner.repoGroupKey }),
+          metadata,
+        },
+        input.onCapture,
+      );
       const result = yield* Effect.gen(function* () {
         if (input.resumeAfterSnapshot && context.runtime.kind === "container" && context.runtime.running) {
           yield* context.runtime.resume;

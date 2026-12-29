@@ -48,6 +48,21 @@ export const isContainerUnavailableEvent = (event: string): event is HostEventCo
 export const isEphemeralStep = (step: string | object): boolean =>
   typeof step !== "string" && "ephemeral" in step && step.ephemeral === true;
 
+/** Destroy also runs the init and stop hooks, except for ephemeral post-stop steps. */
+export const applicableTeardownHooks = (plan: AppPlan, operation: "stop" | "destroy") => {
+  const events = ["pre-init", "post-init", "pre-destroy", "pre-stop", "post-stop", "post-destroy"] as const;
+  return events.filter(
+    (event) =>
+      (operation === "destroy" || !event.endsWith("-destroy")) &&
+      plan.events[event]?.some(
+        ({ status, step }) =>
+          status === "active" &&
+          (typeof step === "string" || step.if !== false) &&
+          !(operation === "destroy" && event === "post-stop" && isEphemeralStep(step)),
+      ),
+  );
+};
+
 /**
  * The service a project `cmd` step execs in, or undefined for a host step, an ephemeral step, and
  * `task:` and `lando:` steps, whose targets are decided by the task or command they run.

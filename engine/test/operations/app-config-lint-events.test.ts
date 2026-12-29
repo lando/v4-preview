@@ -6,6 +6,51 @@ import { Effect } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 
+test("events can preview app destruction but cannot target another worktree, even in a preview", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-lint-destroy-preview-"));
+  try {
+    await writeFile(
+      join(root, ".lando.yml"),
+      `name: events
+events:
+  pre-stop:
+    - lando: app:destroy
+      flags: { dry-run: true }
+    - lando: app:destroy
+      flags: { dry-run: false }
+  post-start:
+    - lando: app:destroy
+      flags: { dry-run: true }
+    - lando: app:destroy
+      flags: { dry-run: true, force: true }
+    - lando: app:destroy
+    - lando: app:worktree:destroy
+      args: { name: sibling }
+      flags: { dry-run: true }
+    - lando: app:worktree:destroy
+      flags: { dry-run: true }
+    - lando: app:worktree:destroy
+      args: { name: sibling }
+      flags: { dry-run: false, yes: true }
+`,
+    );
+    const { violations } = await Effect.runPromise(
+      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+    );
+    const findings = violations.filter(({ rule }) => rule === "landofile.event");
+    expect(findings.map(({ path, reason }) => [path.slice(1, 3), reason])).toEqual([
+      [["post-start", 1], "unknown-input"],
+      [["post-start", 2], "needs-yes"],
+      [["post-start", 3], "refused-command"],
+      [["post-start", 4], "refused-command"],
+      [["post-start", 5], "refused-command"],
+      [["pre-stop", 1], "refused-command"],
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("reports unknown events alongside resolved route findings", async () => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-event-route-"));

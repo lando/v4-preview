@@ -1,60 +1,91 @@
-import { mapFailures } from "@lando/sdk/command-result";
-import { VolumeOperationError } from "@lando/sdk/errors";
-import type { VolumeSnapshotArtifact } from "@lando/sdk/schema";
-import { DateTime, Effect, Schema } from "effect";
-import type { ProviderDataPlaneOptions } from "./data-plane.ts";
-import { SNAPSHOT_ID_LABEL } from "./labels.ts";
+import type { VolumeSnapshotInspection, VolumeSnapshotRef } from "@lando/sdk/schema";
+import type { ProviderError } from "@lando/sdk/services";
+import { Effect } from "effect";
+import type { PodmanApiClient } from "./engine-api.ts";
+import {
+  CurrentSnapshotObservation,
+  type SnapshotEngine,
+  bindSnapshotEngine,
+  confirmPublicationEngine,
+  confirmSnapshotEngine,
+  importingPublication,
+  verificationFailure,
+} from "./snapshot-engine.ts";
+import { deleteSnapshotImage, inspectSnapshotImage, requestImageId } from "./snapshot-image-store.ts";
 
-const repository = "localhost/lando-volume-snapshot";
-const ImageList = Schema.Array(
-  Schema.Struct({
-    Id: Schema.String,
-    Size: Schema.Number,
-    Created: Schema.Number,
-    RepoTags: Schema.NullOr(Schema.Array(Schema.String)),
-    Labels: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
-  }),
-);
+export { guardPublicationVolume } from "./publication-volume.ts";
+export { captureSnapshotImage } from "./snapshot-capture.ts";
+export {
+  currentPublicationSuccessor,
+  importingPublication,
+  publicationSuccessor,
+  snapshotObservation,
+  snapshotRestoreEngine,
+  withPublicationEngine,
+} from "./snapshot-engine.ts";
+export { listNativeSnapshots } from "./snapshot-image-store.ts";
 
-export const listNativeSnapshots = Effect.fn("ProviderDataPlane.listVolumeSnapshots")(function* (
-  options: ProviderDataPlaneOptions,
-) {
-  if (options.capabilities.volumeSnapshot !== "native") return [];
-  const failure = (cause: unknown) =>
-    new VolumeOperationError({
-      providerId: options.providerId,
-      operation: "listVolumeSnapshots",
-      message: "Provider snapshot image listing failed.",
-      remediation: "Check provider runtime health with lando doctor and retry.",
-      cause,
-    });
-  if (options.api.request === undefined) return yield* Effect.fail(failure("Missing API client"));
-  const response = yield* options.api.request({
-    method: "GET",
-    path: `/images/json?filters=${encodeURIComponent(JSON.stringify({ reference: [`${repository}:*`] }))}`,
+export const snapshotObservationGuard = Effect.fnUntraced(function* (connection: SnapshotEngine) {
+  const observation = yield* CurrentSnapshotObservation;
+  if (!observation) return;
+  const { source } = observation;
+  if (source === "capture") {
+    const engine = yield* bindSnapshotEngine(connection, "snapshotVolume", observation.identity);
+    observation.identity = engine.identity;
+    return confirmSnapshotEngine(engine, "snapshotVolume");
+  }
+  // Only a witness needs a helper before provider restore verifies the image.
+  return Effect.gen(function* () {
+    const identity = source.engine ?? observation.identity;
+    if (identity) return yield* confirmSnapshotEngine({ ...connection, identity }, "restoreVolume");
+    yield* restoreSnapshotImage(connection, source);
   });
-  if (response.status < 200 || response.status >= 300) {
-    return yield* Effect.fail(failure(options.redactor.redactValue(response)));
-  }
-  const images = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ImageList))(response.body).pipe(
-    mapFailures(failure),
+});
+
+export const restoreSnapshotImage = Effect.fnUntraced(function* (
+  connection: SnapshotEngine,
+  snapshot: VolumeSnapshotRef,
+) {
+  const observation = yield* CurrentSnapshotObservation;
+  const { engine, digest } = yield* inspectSnapshotImage(
+    connection,
+    observation?.identity && !snapshot.engine ? { ...snapshot, engine: observation.identity } : snapshot,
+    "restoreVolume",
   );
-  const artifacts: VolumeSnapshotArtifact[] = [];
-  for (const image of images) {
-    const tag = image.RepoTags?.find((tag) => tag.startsWith(`${repository}:`));
-    if (tag === undefined) continue;
-    const labels = image.Labels ?? {};
-    artifacts.push({
-      ref: {
-        provider: options.providerId,
-        id: labels[SNAPSHOT_ID_LABEL] ?? tag.slice(repository.length + 1),
-        digest: image.Id,
-        sizeBytes: image.Size,
-        format: "native",
-      },
-      createdAt: DateTime.makeUnsafe(image.Created * 1000),
-      labels,
-    });
-  }
-  return artifacts;
+  if (!digest)
+    return yield* Effect.fail(
+      verificationFailure(
+        engine,
+        "restoreVolume",
+        "The saved snapshot image is missing from the local engine.",
+      ),
+    );
+  if (observation) observation.identity ??= engine.identity;
+  // Inspection has proved both fingerprints match. Keep the publisher's proof so a
+  // failed cleanup probe cannot be forgotten when disposal checks the engine again.
+  const confirmEngine = (yield* importingPublication)
+    ? confirmPublicationEngine
+    : confirmSnapshotEngine(engine, "restoreVolume");
+  return { image: requestImageId(digest), confirmEngine };
+});
+
+export const removeSnapshotImage = Effect.fnUntraced(function* (
+  connection: SnapshotEngine,
+  snapshot: VolumeSnapshotRef,
+) {
+  const { engine, digest } = yield* inspectSnapshotImage(connection, snapshot, "removeVolumeSnapshot");
+  if (digest) yield* deleteSnapshotImage(engine, { id: snapshot.id, digest }, "removeVolumeSnapshot");
+});
+
+export const inspectPodmanSnapshot = Effect.fn("RuntimeProvider.inspectVolumeSnapshot")(function* (
+  connection: { readonly api: PodmanApiClient; readonly endpoint: string; readonly providerId: string },
+  snapshot: VolumeSnapshotRef,
+): Effect.fn.Return<VolumeSnapshotInspection, ProviderError> {
+  const { api, endpoint, providerId } = connection;
+  const { engine, digest } = yield* inspectSnapshotImage(
+    { api, endpointNamespace: endpoint, providerId },
+    snapshot,
+    "inspectVolumeSnapshot",
+  );
+  return { engine: engine.identity, status: digest === undefined ? "absent" : "present" };
 });
