@@ -315,3 +315,32 @@ checkout, run `bun - < /path/to/native/static-output.ts` from that checkout's
 root and review stdout against `native/cli/static_output.blood`. The generator
 uses the reference schema and shell renderers with disposable paths. The
 native build consumes only checked-in Blood source.
+
+### Plugin help and host observations
+
+The shipping entry supplies no installed observation. Direct machine help
+for unresolved namespaced commands now returns an explicit native refusal
+without echoing the name. Static listings and completion still omit installed
+entries. The 15 compiled commands additionally accept plain help with
+`--format=text`, `--renderer=plain` and `--color=never` in redirected output.
+Metadata grants no execution rights.
+
+An embedding host can call `bind_help` once for the current invocation and
+pass a successful opaque result to the dispatcher. Failure must refuse the
+request. The host must independently establish the app identity, default
+spelling policy with no tooling or custom aliases, complete system, user
+and app observations, effective disables and the reviewed public display
+pins described in [the SDK contract](sdk/installed/help/AUTHORED.md).
+This path accepts one visible canonical winner without aliases. It does
+not resolve runtime inputs, register routes or publish a cache. The
+actual production acquisition and independent pin store are still missing.
+The synthetic disk reader has a fixed private root and cannot serve this
+purpose. Discovery must retain ownership of spelling and completion.
+
+After a normal build, run `python3 -B test-installed-help.py CAPTURE` on
+Linux x64 with a trusted existing acceptance directory containing the
+pinned compiled reference report and streams. The test embeds synthetic
+observations in a disposable build and exercises the root dispatcher.
+It writes no registries and never starts the reference plugin loader.
+The reported JSON comparisons require the native status `discovered`
+and the reference status `validated` before comparing the remaining bytes.

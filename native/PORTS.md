@@ -256,3 +256,14 @@ functional checks or the 668 marker probes.
 The incomplete scenario includes `help -hh --format=json`. Static descriptors
 cannot substantiate the reference's discovered plugin and tooling status.
 The [runner](test-static-guides.py) requires an explicit refusal for this call.
+
+### Installed help integration boundary
+
+A disposable root build using the published V1 SDK matched nine text
+captures across system, user and app scopes. Three JSON projections differ
+from the reference by the implementation status. The normal CLI lacks the
+trusted observation provider, so these earn **zero installed-case passes**.
+The 16 installed cases include three completions and one mixed unregister
+workflow outside the help comparison. The 424 functional denominator and
+668 separate marker probes are unchanged. Dynamic discovery, authored
+aliases, live implementations and non-Linux hosts remain unverified here.

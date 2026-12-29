@@ -1,0 +1,168 @@
+"""Replay pinned compiled output with inert, in-memory SDK observations only."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from fixtures import environment
+from smoke import ROOT, run
+
+# Separate fixed review inputs. These are never derived from observed packages.
+PINS = {
+    "system": "e01045bd7a2db25cb31b723884bfc143379d46f6b64da64182ab867e9af863de",
+    "user": "ec3a4a029fc1d6a460fa05b76701f5c3e23600e901c150389c19aa17149222f5",
+    "app": "c7c4c71e0731d938d201946c3b916e40786b62ca7a0613ba4ccaf5b478ed2095",
+}
+MANIFEST = "657b513325a11f73347c03dc95e9c9452511c32fe72fc196f4378633816a3147"
+CONTENT = "a5f31b707154b5ae2f06ab7a3290f550d6e200ddb16f4ce00625fbc48bd1c6bd"
+REFERENCE = "f04501f25ffed43b6c3b63b3ffdfb4cb887f9b7a72d5cf852e4f5634c6689a0a"
+
+
+def require(value, message):
+    if not value:
+        raise SystemExit(message)
+
+
+def inputs(scope):
+    ident = dict(name="@example/fx", version="1.0.0")
+    command = dict(id="fx:dump", summary="Run fx:dump.")
+    descriptor = dict(**ident, api=4, entry="index.ts", contributes=dict(commands=[command]))
+    body = json.dumps(dict(**ident, landoPlugin=descriptor))
+    sources = []
+    for tier in PINS:
+        root = f"/synthetic/{tier}/plugins"
+        path = root + "/@example-fx"
+        registry = {ident["name"]: dict(**ident, path=path)} if tier == scope else {}
+        packages = [dict(path=path, body=body)] if tier == scope else []
+        sources.append(dict(scope=tier, root=root, registry=json.dumps(registry), packages=packages))
+    page = dict(api=1, id=command["id"], owner=ident["name"], version=ident["version"],
+                manifest=MANIFEST, summary=command["summary"], aliases=[], flags=[], args=[], defaults=[])
+    return json.dumps(sources), json.dumps(page, separators=(",", ":"))
+
+
+def build(tmp):
+    # A separate entry supplies a constant observation. The shipping entry
+    # receives no document, scope or pins through its environment or argv.
+    for package in ["cli", "support", "sdk", "ui", "platform", ".local"]:
+        folder = ROOT / package
+        if package == ".local":
+            for name in ["app", "config", "configcli", "discovery"]:
+                shutil.copytree(folder / name, tmp / package / name)
+        else:
+            shutil.copytree(folder, tmp / package, ignore=shutil.ignore_patterns(".local", "dist"))
+    for file in ["package.lock", "workspace.blood"]:
+        shutil.copy(ROOT / file, tmp)
+    entry = tmp / "cli/main.blood"
+    source = entry.read_text()
+    require(source.count("dispatch(args, host, .None)") == 1, "Review the shipping host boundary")
+    source = source.replace("dispatch(args, host, .None)", "dispatch(args, host, .Some(page))")
+    source = source.replace("let args = std.os.args()", """let raw = std.os.args()
+    let args = raw.slice(1, raw.len())
+    let .Ok(page) = try sample(raw[0]) else { return 2 }""")
+    source += """
+priv fn sample(which: str) -> BoundHelp fails { sdk.DiscoveryError } {
+    let pin = sdk.PagePin { id: "fx:dump", observation: "", manifest: "%MANIFEST%",
+        content: "%CONTENT%", public_text: ["fx:dump", "@example/fx", "Run fx:dump."] }
+    let disabled: Vec<str> = []
+    let raw = ""
+    let wire = ""
+""".replace("%MANIFEST%", MANIFEST).replace("%CONTENT%", CONTENT)
+    for tier, digest in PINS.items():
+        raw, wire = inputs(tier)
+        source += f'''    if which == "{tier}" || which.starts_with("{tier}-") {{
+        raw = r#"{raw}"#
+        wire = r#"{wire}"#
+        pin.observation = "{digest}"
+    }}
+'''
+    source += '''    if which == "app-disabled" { disabled.push("@example/fx") }
+    if which == "app-stale" { raw = raw.replace("1.0.0", "1.0.1") }
+    if which == "app-mutated" { wire.push(" ") }
+    if which == "app-private" { pin.public_text = ["fx:dump", "@example/fx"] }
+    if which == "app-owner" { pin.id = "app:start" }
+    if which == "app-host" { pin.observation = "" }
+    let sources = std.json.decode<Vec<sdk.InstalledSource>>(raw) ?? fail .Unavailable
+    if which == "app-missing" { sources = sources.slice(1, 3) }
+    return bind_help(sources, disabled, pin, wire)?
+}
+'''
+    entry.write_text(source)
+    binary = tmp / "probe"
+    subprocess.run([ROOT / ".local/blood/blood", "--frozen", "build", "lando.main",
+                    "--release", "-o", binary], cwd=tmp, check=True)
+    return binary
+
+
+def reference(capture, case, command):
+    require(case["steps"] == [[command, 0]], "Unexpected command in capture")
+    step = case["runs"][0]["reference"][0]
+    key = step["stdout"]
+    require(re.fullmatch("[a-f0-9]{64}", key), "Invalid stream hash")
+    path = capture / "streams" / key
+    require(path.resolve(strict=True) == path and path.is_file(), "Invalid stream path")
+    expected = path.read_bytes()
+    require(step["code"] == 0 and hashlib.sha256(expected).hexdigest() == key
+            and step["stderr"] == hashlib.sha256(b"").hexdigest(), "Invalid reference stream")
+    return expected
+
+
+def check(capture, candidate):
+    report = json.loads((capture / "report.json").read_bytes())
+    require(report["receipt"][1] == REFERENCE, "Wrong reference")
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        tmp = Path(folder)
+        probe = build(tmp)
+        work = tmp / "work"
+        work.mkdir()
+        env = environment(str(work))
+        for tier in PINS:
+            for variant, command in [("direct", "fx:dump --help"), ("alias", "help fx:dump"),
+                                     ("json", "fx:dump --help --format=json"), ("list", "help --all")]:
+                case = report["cases"][f"installed/{tier}/{variant}"]
+                expected = reference(capture, case, command)
+                argv = command.split()
+                actual = run(probe, [tier, *argv], work, env)
+                if variant == "json":
+                    require(json.loads(expected)["result"]["target"]["implementation"] == "validated"
+                            and json.loads(actual[1])["result"]["target"]["implementation"] == "discovered",
+                            "Invalid implementation claim")
+                    expected = expected.replace(b'"implementation":"validated"', b'"implementation":"discovered"', 1)
+                require(actual == (0, expected, b""), (tier, variant, actual[0]))
+        print("9 exact text comparisons and 3 JSON projections against compiled reference captures")
+        for reason in ["disabled", "stale", "mutated", "private", "owner", "host", "missing"]:
+            for argv in [["help", "--all"], ["fx:dump", "--help"]]:
+                require(run(probe, ["app-" + reason, *argv], work, env) == (2, b"", b""), reason)
+        print("14 invalid observation controls refused")
+        for cmd in ["fx:dump --help", "help fx:dump", "fx:dump --help --format=json",
+                    "help fx:dump --format=json", "synthetic:private --help --format=json"]:
+            code, out, err = run(candidate, cmd.split(), work, env)
+            require(code == 2 and (b"NativeUnsupportedError" in out or b"unavailable" in err)
+                    and b"synthetic" not in out + err, cmd)
+        print("5 shipping host refusals")
+        catalog = json.loads((ROOT / "catalog.json").read_bytes())
+        compiled = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
+        require(len(compiled) == 15, "Review compiled commands")
+        for name in sorted(compiled):
+            text = reference(capture, report["cases"]["help/" + name], name + " --help")
+            for argv in [[name, "--help"], ["help", name], ["--color=never", name, "-h"],
+                         [name, "--help", "--format=text"], ["help", name, "--renderer=plain"]]:
+                require(run(candidate, argv, work, env) == (0, text, b""), argv)
+        print("15 canonical help captures and 60 equivalent plain help requests matched")
+        for args in ["db:export --help -- extra", "db:export --help -j", "db:export --help --format=json",
+                     "db:export --help --color=always", "db:export --help --trust-project",
+                     "db:export --help --format=text --format=json", "db:export -j"]:
+            require(run(candidate, args.split(), work, env)[0] == 2, args)
+        print("7 unsupported compiled requests refused")
+        require(list(work.iterdir()) == [work / "home"] and not list((work / "home").iterdir()), "Host wrote files")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("capture", type=Path)
+    parser.add_argument("--candidate", type=Path, default=ROOT / "dist/lando")
+    options = parser.parse_args()
+    check(options.capture.resolve(strict=True), options.candidate.resolve(strict=True))

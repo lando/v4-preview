@@ -23,7 +23,7 @@ fn canonical(token: str) -> str {
     ""
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -36,16 +36,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { Environme
         }
     }
     if inv.has_jq { return unsupported(inv) }
-    if args.len() == 2 {
-        let help_request = args[0] == "help" || args[1] == "-h" || args[1] == "--help"
-        let topic = if args[0] == "help" { args[1].clone() } else { args[0].clone() }
-        if (help_request || args[1] == "--json") && compiled_commands().split(" ").contains(topic) {
-            if host.stdout_tty || inv.policy.style_help() || help_request && inv.format != "text" {
-                return unsupported(inv)
-            }
-            return compiled_metadata(args, inv)
-        }
-    }
+    if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
     if inv.command == "experimental:config:fold" { return fold(inv) }
     if inv.help && inv.rest.is_empty() && !inv.command.is_empty() && inv.command != "help" &&
         inv.format == "text" {
@@ -114,7 +105,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
         if args[0] == "-h" || args[0] == "--help" { host.columns = "" }
     }
-    let response = provide { EnvironmentNames } { dispatch(args, host) }
+    // No shipping provider can prove installed page ownership yet.
+    let response = provide { EnvironmentNames } { dispatch(args, host, .None) }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }
     let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }

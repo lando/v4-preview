@@ -74,3 +74,25 @@ fn compiled_metadata(args: Vec<str>, inv: Invocation) -> support.Response {
         .Err(_) => unsupported(inv),
     }
 }
+
+// Both fields have passed the SDK's independent public-text approval.
+fn installed_listing(id: str, summary: str, inv: Invocation, host: ui.Host) -> support.Response {
+    let .Ok(page) = try std.json.decode<Page>(page_data("--all")) else { return unsupported(inv) }
+    if page.sections.len() != 1 || page.sections[0].title != "ALL" { return unsupported(inv) }
+    // For these lowercase IDs, English punctuation sorts before digits.
+    // Keep the compiled rows in their declared order.
+    let key = id.replace(":", ".")
+    let rows: Vec<Row> = []
+    let inserted = false
+    for row in page.sections[0].rows {
+        if row.term == id { return unsupported(inv) }
+        if !inserted && key.cmp(row.term.replace(":", ".")) is .Less {
+            rows.push(Row { term: id.clone(), summary: summary.clone(), aside: "" })
+            inserted = true
+        }
+        rows.push(row.clone())
+    }
+    if !inserted { rows.push(Row { term: id.clone(), summary: summary.clone(), aside: "" }) }
+    page.sections[0].rows = move rows
+    support.line(ui.help(catalog_page(page, "--all", ""), inv.policy, host, 0))
+}
