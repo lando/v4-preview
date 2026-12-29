@@ -1,10 +1,16 @@
 import { completionIntentServices } from "@lando/container-runtime/dependency-gates";
 import { observeWithinLimit } from "@lando/container-runtime/quiet-volume";
 import { annotateFailureContext, mapFailures } from "@lando/sdk/command-result";
-import type { AppCheckpointConflictError } from "@lando/sdk/errors";
+import type { AppCheckpointConflictError, EventError } from "@lando/sdk/errors";
+import { PostServiceStopEvent, PreServiceStopEvent } from "@lando/sdk/events";
 import { type ServiceName, isIdleRunStatus } from "@lando/sdk/schema";
-import { ServiceReadiness, type ServiceRuntimeIdentity, type ServiceRuntimeInfo } from "@lando/sdk/services";
-import { Cause, Effect, Exit } from "effect";
+import {
+  EventService,
+  ServiceReadiness,
+  type ServiceRuntimeIdentity,
+  type ServiceRuntimeInfo,
+} from "@lando/sdk/services";
+import { Cause, DateTime, Effect, Exit } from "effect";
 import { userAppRef } from "../landofile/app-resolution.ts";
 import { mergeFailure } from "../lifecycle/failure-compensation.ts";
 import type { CheckpointTarget } from "./checkpoint-context.ts";
@@ -74,7 +80,7 @@ type Suspension = {
   readonly suspend: (
     services: readonly ServiceName[],
     admitted?: ReadonlyMap<ServiceName, ServiceRuntimeInfo>,
-  ) => Effect.Effect<void, AppCheckpointConflictError>;
+  ) => Effect.Effect<void, AppCheckpointConflictError | EventError>;
   readonly verifyQuiet: Effect.Effect<void, AppCheckpointConflictError>;
   readonly keepStopped: Effect.Effect<void>;
   readonly allowResume: Effect.Effect<void>;
@@ -85,7 +91,8 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <A, E, R>(
   target: CheckpointTarget,
   body: (suspension: Suspension) => Effect.Effect<A, E, R>,
 ) {
-  const { provider } = target;
+  const { plan, provider } = target;
+  const events = yield* EventService;
   const attempted = new Map<ServiceName, CheckpointRuntime>();
   const expected = new Map<ServiceName, CheckpointRuntime | undefined>();
   let resumeAllowed = true;
@@ -102,7 +109,7 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <A, E, R>(
     services: readonly ServiceName[],
     admitted?: ReadonlyMap<ServiceName, ServiceRuntimeInfo>,
   ) {
-    const order = yield* checkpointStopOrder(target.plan, services);
+    const order = yield* checkpointStopOrder(plan, services);
     for (const service of order) {
       const observed = yield* observeCheckpointService(target, service, admitted?.get(service));
       expected.set(service, observed);
@@ -112,6 +119,14 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <A, E, R>(
         return yield* runtimeConflict(
           `The provider cannot suspend and resume the exact container for ${service}.`,
         );
+      const lifecycle = { appRef: userAppRef(plan), serviceName: service, providerId: plan.provider };
+      yield* events.publish(
+        PreServiceStopEvent.make({
+          ...lifecycle,
+          eventName: "pre-service-stop",
+          timestamp: yield* DateTime.now,
+        }),
+      );
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
           attempted.set(service, observed);
@@ -122,17 +137,24 @@ export const withCheckpointSuspension = Effect.fnUntraced(function* <A, E, R>(
             return yield* runtimeConflict(`Service ${service} still runs after suspension.`);
         }),
       );
+      yield* events.publish(
+        PostServiceStopEvent.make({
+          ...lifecycle,
+          eventName: "post-service-stop",
+          timestamp: yield* DateTime.now,
+        }),
+      );
     }
   });
   const resumeAll = Effect.fnUntraced(function* (interruptible: typeof Effect.interruptible) {
     if (attempted.size === 0) return;
     const readiness = yield* ServiceReadiness;
-    const jobs = completionIntentServices(target.plan);
+    const jobs = completionIntentServices(plan);
     const pending = new Set(attempted.keys());
     const wait = (services: readonly ServiceName[]) =>
-      interruptible(readiness.wait({ plan: target.plan, provider, services }));
+      interruptible(readiness.wait({ plan, provider, services }));
     yield* resumeCheckpointHolders(
-      target.plan,
+      plan,
       [...pending],
       Effect.fnUntraced(function* (node) {
         const service = node.service.name;
