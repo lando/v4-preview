@@ -14,4 +14,6 @@ services:
       - type: bind
         source: .
         target: /var/lib/ghost/content/themes/hello-theme
+    storage:
+      - "/var/lib/ghost/content"
     projectUser: "1000:1000"

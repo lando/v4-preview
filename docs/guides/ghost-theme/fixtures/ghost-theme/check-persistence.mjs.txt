@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+
+const theme = process.argv[2];
+let response;
+for (let attempt = 0; attempt < 60; attempt++) {
+  try {
+    response = await fetch("http://localhost:2368/ghost/api/admin/authentication/setup/");
+    if (response.ok) break;
+    response = undefined;
+  } catch {
+    response = undefined;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+assert.ok(response, "Ghost did not start");
+assert.equal(response.status, 200);
+const setup = await response.json();
+assert.equal(setup.setup[0].status, true, "The Ghost owner account is missing");
+
+const db = new DatabaseSync("/var/lib/ghost/content/data/ghost-dev.db", { readOnly: true });
+try {
+  const owners = db
+    .prepare(
+      "select users.id, users.email from users join roles_users on roles_users.user_id = users.id join roles on roles.id = roles_users.role_id where roles.name = 'Owner' and users.email = ?",
+    )
+    .all("dev@example.com");
+  assert.equal(owners.length, 1, "The original Ghost owner account is missing");
+  const active = db.prepare("select value from settings where key = 'active_theme'").get();
+  assert.equal(active?.value, theme, "The original Ghost theme is not active");
+  console.log("persisted owner dev@example.com and active theme " + theme);
+} finally {
+  db.close();
+}

@@ -7,7 +7,7 @@ tags: [docs, ghost, theme, compose, node, service]
 
 # Develop a Ghost theme
 
-Run Ghost from the official `ghost:6-alpine` image as a `type: compose` service, and mount your theme directory into Ghost's themes folder so edits show up on reload. Ghost 6 stores a development site in SQLite, so the app needs no database service.
+Run Ghost from the official `ghost:6-alpine` image as a `type: compose` service, and mount your theme directory into Ghost's themes folder so template edits show up when you reload the site. Ghost 6 stores a development site in SQLite, so the app needs no database service.
 
 You need Lando 4 with a ready provider (run [`lando setup`](../setup/provider-auto-setup.mdx) once) and network access to pull the image. The default provider is `lando` (managed Podman). You don't need Node or npm on your host.
 
@@ -15,7 +15,7 @@ Run every command on this page from the theme directory on your host.
 
 ## Start from a theme directory
 
-The theme directory is the app root. A Ghost theme needs a `package.json` whose `name` matches the directory Ghost loads it from, the `ghost-theme` keyword, and `default.hbs`, `index.hbs`, and `post.hbs`. This small theme is enough to start:
+The theme directory is the app root. A Ghost theme needs a `package.json` whose `name` matches the directory Ghost loads it from, plus `default.hbs`, `index.hbs`, and `post.hbs`. Ghost recommends adding the `ghost-theme` keyword to `package.json`. This small theme is enough to start:
 
 ```json fixture="ghost-theme/package.json"
 {
@@ -82,7 +82,7 @@ body {
 }
 ```
 
-If you already have a theme, use its directory instead. The mount target below ends in the theme's `package.json` name, so change `hello-theme` there to match.
+If you already have a theme, use its directory instead. Replace `hello-theme` with your theme's `package.json` name in both the mount target below and the gscan command below.
 
 ## Add the Ghost service
 
@@ -105,15 +105,20 @@ services:
       - type: bind
         source: .
         target: /var/lib/ghost/content/themes/hello-theme
+    storage:
+      - "/var/lib/ghost/content"
     projectUser: "1000:1000"
 ```
 
 - `endpoints: [http:2368]` tells Lando that Ghost serves HTTP on port 2368. Lando gives the service its default URL, `ghost.<app name>.lndo.site`. See [Add a Compose service](./compose-passthrough.mdx).
-- `NODE_ENV: development` makes Ghost reload templates when a file changes, so you don't restart after an edit.
+- `NODE_ENV: development` makes Ghost reload a template or partial when you edit an existing file.
 - `url` is the address Ghost writes into links and redirects. `{{ service.url }}` is the service's own routed URL.
-- `database__connection__filename` puts the SQLite database in `/var/lib/ghost/content/data`, which Lando keeps in a named volume. Without it, Ghost keeps the development database inside the image, and a recreated container starts with an empty site.
-- The bind mount puts the theme directory at `/var/lib/ghost/content/themes/hello-theme`.
-- `projectUser: "1000:1000"` maps the image's `node` user (UID 1000) to your host user. The Ghost image changes the owner of everything under its content folder to `node` when it starts, and without this setting that includes your theme files on Linux with the default provider. See [Who owns your app files](./file-ownership.mdx).
+- `database__connection__filename` puts the SQLite database in `/var/lib/ghost/content/data`. Without it, Ghost keeps the development database inside the image.
+- The bind mount puts the theme directory at `/var/lib/ghost/content/themes/hello-theme`, inside the content volume.
+- `storage` keeps `/var/lib/ghost/content` in a named volume, so the database and uploaded files survive when Lando recreates the container.
+- On Linux with rootless Podman, including the default `lando` provider, `projectUser: "1000:1000"` maps the image's `node` user (UID 1000) to your host user. When Ghost starts, the image makes `node` the owner of everything under its content folder and leaves the group unchanged. The mapping keeps your theme files owned by you. See [Who owns your app files](./file-ownership.mdx).
+
+On macOS and Windows, or if you use Docker or rootful Podman, remove the `projectUser` line from `.lando.yml` before starting the app.
 
 Start the app and look up the URL:
 
@@ -129,12 +134,18 @@ lando info
 Ghost starts with its default theme, so the site doesn't show `hello-theme` yet.
 
 1. Open the `ghost` URL with `/ghost/` added, and create the owner account.
-2. In Ghost Admin, open **Settings**, then **Design**, and activate `hello-theme`.
+2. In Ghost Admin, open **Settings**, then **Design & branding**, and activate `hello-theme`.
 3. Open the site URL again. The page shows the `site-header` from `default.hbs` and the `post-feed` from `index.hbs`.
 
 ## Edit the theme
 
-Change a template on your host and reload the site. With `NODE_ENV: development`, Ghost picks up the change without a restart. For example, change the header class in `default.hbs`, reload, and view the page source to find the new class.
+Change a template on your host and reload the site. With `NODE_ENV: development`, Ghost picks up edits to existing templates and partials without a restart. For example, change the header class in `default.hbs`, reload, and view the page source to find the new class.
+
+If you add a custom template such as `post-coming-soon.hbs` or create the first partial in a new `partials/` folder, restart Ghost from the theme directory on your host. Do the same after changing locale files or the theme's configuration in `package.json`:
+
+```sh
+lando restart
+```
 
 ## Check the theme with gscan
 
@@ -148,13 +159,21 @@ gscan exits 0 when it finds no errors. Warnings and recommendations don't fail t
 
 ## Tear down
 
+The content volume keeps your owner account, active theme, and uploaded files when you stop, restart, or rebuild the app.
+
 `lando destroy --keep-data --yes` removes the app's containers and networks and skips the confirmation question. Your theme files and the Ghost content volume stay.
 
 ```sh
 lando destroy --keep-data --yes
 ```
 
-Without `--keep-data`, Lando also deletes the content volume, which holds the SQLite database, so the next start begins with a new site and no owner account.
+To bring the site back with the same owner account and active theme, start it again:
+
+```sh
+lando start
+```
+
+Without `--keep-data`, `lando destroy` also deletes the content volume, including the SQLite database and uploaded files. The next start begins with a new site and no owner account. Your theme files on the host stay where they are.
 
 ## Next
 
@@ -164,8 +183,17 @@ Without `--keep-data`, Lando also deletes the content volume, which holds the SQ
 
 <Guide>
   <Scenario id="ghost-theme-development" layer="e2e" timeout={600000} render={false} reason="Live Ghost app serving a mounted theme, activation, a template edit, and gscan">
-    <Step name="start">
+    <Step name="prepare">
       <UseFixture name="ghost-theme" />
+    </Step>
+    <Hidden reason="Add host tasks for the ownership check and template edits the reader makes on the host">
+      <Step name="host-tasks">
+        <Run command={`lando app:config:set tooling.check-host-owner '{"service":":host","cmd":"sh ./check-host-owner.sh.txt"}' --type json`} />
+        <Run command={`lando app:config:set tooling.edit-host-template '{"service":":host","cmds":["sed -i s/site-header/site-header-edited/ default.hbs"]}' --type json`} />
+        <Run command="lando app:trust --format=json" />
+      </Step>
+    </Hidden>
+    <Step name="start">
       <Run command="lando start" />
       <Run command="lando info" />
       <Verify command={`lando info --jq '[.result.services[] | select(.service == "ghost") | .routes[] | select(.protocol == "https") | .url][0]'`} expect={{ stdout: { regex: "^\\s*https://ghost[.]ghost-theme[.]lndo[.]site(?::[0-9]+)?/?\\s*$" } }} />
@@ -174,7 +202,7 @@ Without `--keep-data`, Lando also deletes the content volume, which holds the SQ
     </Step>
     <Hidden reason="The image's node user must map to the host user so the theme checkout stays editable">
       <Step name="ownership">
-        <Verify command="lando exec ghost -- stat -c %u:%g /var/lib/ghost/content/themes/hello-theme/default.hbs" expect={{ stdout: { regex: "^\\d+:\\d+\\s*$" } }} />
+        <Verify command="lando check-host-owner" expect={{ stdout: { regex: "host-owned" } }} />
         <Verify command={`lando exec ghost -- sh -c "touch /var/lib/ghost/content/themes/hello-theme/.write-check && rm /var/lib/ghost/content/themes/hello-theme/.write-check"`} />
       </Step>
     </Hidden>
@@ -186,15 +214,50 @@ Without `--keep-data`, Lando also deletes the content volume, which holds the SQ
       </Step>
     </Hidden>
     <Step name="edit">
-      <Run command="lando exec ghost -- sed -i s/site-header/site-header-edited/ /var/lib/ghost/content/themes/hello-theme/default.hbs" />
+      <Run command="lando edit-host-template" />
+      <Verify file="ghost-theme/default.hbs" expect={{ regex: "site-header-edited" }} />
       <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header-edited" } }} />
     </Step>
+    <Step name="restart">
+      <Run command="lando restart" />
+    </Step>
+    <Hidden reason="Wait for Ghost to start and check that the edited template still renders">
+      <Step name="check-restart">
+        <Run command="lando exec ghost -- cp check-persistence.mjs.txt /tmp/check-persistence.mjs" />
+        <Run command="lando exec ghost -- node --no-warnings /tmp/check-persistence.mjs hello-theme" />
+        <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header-edited" } }} />
+      </Step>
+    </Hidden>
     <Step name="gscan">
       <Verify command={`lando exec ghost -- sh -c 'cd /var/lib/ghost/content/themes/hello-theme && npx --yes gscan .'`} expect={{ stdout: { regex: "Checking theme compatibility" } }} />
     </Step>
+    <Hidden reason="Stop, start, and rebuild the app to confirm that the content volume retains the site">
+      <Step name="retain-content">
+        <Run command="lando stop" />
+        <Run command="lando start" />
+        <Run command="lando exec ghost -- cp check-persistence.mjs.txt /tmp/check-persistence.mjs" />
+        <Verify command="lando exec ghost -- node --no-warnings /tmp/check-persistence.mjs hello-theme" expect={{ stdout: { regex: "persisted owner dev@example[.]com and active theme hello-theme" } }} />
+        <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header-edited" } }} />
+        <Run command="lando rebuild -y" />
+        <Run command="lando exec ghost -- cp check-persistence.mjs.txt /tmp/check-persistence.mjs" />
+        <Verify command="lando exec ghost -- node --no-warnings /tmp/check-persistence.mjs hello-theme" expect={{ stdout: { regex: "persisted owner dev@example[.]com and active theme hello-theme" } }} />
+        <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header-edited" } }} />
+      </Step>
+    </Hidden>
+    <Step name="restore-content">
+      <Run command="lando destroy --keep-data --yes" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="Read the saved owner account and active theme without creating or activating either">
+      <Step name="check-restored-content">
+        <Run command="lando exec ghost -- cp check-persistence.mjs.txt /tmp/check-persistence.mjs" />
+        <Verify command="lando exec ghost -- node --no-warnings /tmp/check-persistence.mjs hello-theme" expect={{ stdout: { regex: "persisted owner dev@example[.]com and active theme hello-theme" } }} />
+        <Fetch url="{{route:ghost}}/" expect={{ status: 200, body: { regex: "site-header-edited" } }} />
+        <Verify command="lando check-host-owner" expect={{ stdout: { regex: "host-owned" } }} />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
-      <Run command="lando destroy --keep-data --yes" />
       <Run command="lando destroy -y --purge" />
     </Step>
   </Scenario>
