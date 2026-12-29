@@ -111,7 +111,7 @@ priv fn bundled_defaults(id: str, flags: Vec<Parameter>) -> Vec<FlagDefault> fai
         let raw = match flag.name {
             "yes" | "preview" | "any-series" | "recovery" => "false",
             "limit" => match id {
-                "profile:list" => "20",
+                "profile:list" => std.json.encode(profile_list_limit().fallback),
                 "profile:show" => "25",
                 _ => fail .Unavailable,
             },

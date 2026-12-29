@@ -6,7 +6,7 @@ priv fn inputs(id: str) -> CommandInputs fails { DiscoveryError } {
         return CommandInputs {
             owner: r#"@lando/service-lando"#
             flags: [
-                Parameter { name: r#"limit"#, kind: r#"integer"#, description: r#"Number of runs to show, 1 to 1000."# },
+                profile_list_limit().parameter,
             ]
             args: [
             ]
@@ -231,4 +231,11 @@ priv fn inputs(id: str) -> CommandInputs fails { DiscoveryError } {
         }
     }
     fail .UnknownContribution
+}
+
+priv fn profile_list_limit() -> ProfileListLimit {
+    ProfileListLimit {
+        parameter: Parameter { name: r#"limit"#, kind: r#"integer"#, description: r#"Number of runs to show, 1 to 1000."# },
+        minimum: 1, maximum: 1000, fallback: 20,
+    }
 }

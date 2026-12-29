@@ -1,0 +1,62 @@
+namespace sdk
+
+test "profile list binding shares the compiled help default and bounds" {
+    let snapshot = register_metadata(1, .CompiledOnly, [])?
+    let build = HelpBuild { version: "test", platform: "linux", arch: "x64" }
+    let help = bundled_help_json(snapshot, "profile:list", build)?
+    let fallback = bind_profile_list(snapshot, [])?.limit
+    assert fallback == 20
+    assert help.contains("\"default\":$fallback") && help.contains("1 to 1000")
+    assert bind_profile_list(snapshot, ["--limit=1"])?.limit == 1
+    assert bind_profile_list(snapshot, ["--limit", "1000"])?.limit == 1000
+    assert bind_profile_list(snapshot, ["--limit=0007"])?.limit == 7
+}
+
+test "profile list binding refuses malformed or unsupported input in order" {
+    let snapshot = register_metadata(1, .CompiledOnly, [])?
+    let cases: Vec<(Vec<str>, ProfileListBindError)> = [
+        (["--limit"], .MissingValue),
+        (["--limit", "--unknown"], .InvalidLimit),
+        (["--limit", "--limit=1"], .MissingValue),
+        (["--limit", "--limit", "--bogus"], .UnknownArgument),
+        (["--limit="], .EmptyValue),
+        (["--limit", ""], .EmptyValue),
+        (["extra", "--limit", "5"], .UnsupportedPositional),
+        (["extra", "--limit=bad"], .InvalidLimit),
+        (["extra", "--limit=0"], .UnsupportedPositional),
+        (["--", "--limit", "5"], .UnknownArgument),
+        (["--limit=1", "--limit", "bad"], .DuplicateLimit),
+        (["--limit=bad", "--limit=1"], .InvalidLimit),
+        (["--limit=bad", "--unknown"], .UnknownArgument),
+        (["--limit=1001", "--limit=1"], .DuplicateLimit),
+        (["--limit=0", "--limit=1"], .DuplicateLimit),
+        (["--limit=1e2"], .InvalidLimit),
+        (["--limit=0x10"], .InvalidLimit),
+        (["--limit=１"], .InvalidLimit),
+        (["--limit=0"], .OutOfRange),
+        (["--limit=-1"], .OutOfRange),
+        (["--limit=1001"], .OutOfRange),
+        (["--limit=18446744073709551616"], .OutOfRange),
+        // Native bounds, independent of the CLI contract.
+        (["--limit=000000000000000000000000000000001"], .InvalidLimit),
+        (["--wrong", "1", "2", "3", "4"], .TooManyArguments),
+    ]
+    for entry in cases {
+        let (args, expected) = entry
+        match try bind_profile_list(snapshot, args) {
+            .Err(error) => assert error == expected,
+            .Ok(_) => assert false,
+        }
+    }
+}
+
+test "profile list binding requires independently selected compiled metadata" {
+    let snapshot = register_metadata(1, .CompiledLinuxDefaults, [])?
+    let cases: Vec<Vec<str>> = [[], ["--limit"]]
+    for args in cases {
+        match try bind_profile_list(snapshot, args) {
+            .Err(error) => assert error == ProfileListBindError.Unavailable,
+            .Ok(_) => assert false,
+        }
+    }
+}
