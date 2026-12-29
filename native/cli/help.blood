@@ -62,17 +62,38 @@ fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response needs { 
     }
 }
 
+priv fn help_rows(rows: Vec<sdk.HelpTerm>) -> Vec<ui.HelpRow> {
+    let result: Vec<ui.HelpRow> = []
+    for row in rows { result.push(ui.HelpRow { term: row.term.clone(), summary: row.description.clone() }) }
+    result
+}
+
 // Only exact metadata requests reach this adapter. No plugin is activated.
-fn compiled_metadata(args: Vec<str>, inv: Invocation) -> support.Response {
-    match try sdk.register_metadata(1, .CompiledOnly, occupied_commands().split(" ")) {
-        .Ok(snapshot) => {
-            match try sdk.command_metadata(snapshot, args) {
-                .Ok(text) => support.line(text),
-                .Err(_) => unsupported(inv),
-            }
-        },
-        .Err(_) => unsupported(inv),
+fn compiled_metadata(id: str, help: bool, inv: Invocation) -> support.Response {
+    let .Ok(snapshot) = try sdk.register_metadata(1, .CompiledOnly, occupied_commands().split(" ")) else {
+        return unsupported(inv)
     }
+    if help && (inv.format == "json" || inv.format == "yaml") {
+        let build = sdk.HelpBuild { version: version(), platform: platform_name(std.os.target()),
+            arch: arch_name(std.os.host_arch_raw()) }
+        let .Ok(text) = try sdk.bundled_help_json(snapshot, id, build) else { return unsupported(inv) }
+        if inv.format == "json" { return support.line(text) }
+        let .Ok(doc) = try std.json.Value.parse(text) else { return unsupported(inv) }
+        let .Ok(yaml) = try ui.yaml_document(doc) else { return unsupported(inv) }
+        return support.line(yaml)
+    }
+    if help {
+        let .Ok(page) = try sdk.bundled_page(snapshot, id) else { return unsupported(inv) }
+        let sections: Vec<ui.HelpSection> = []
+        if !page.flags.is_empty() { sections.push(ui.HelpSection { title: "FLAGS", rows: help_rows(page.flags) }) }
+        if !page.args.is_empty() { sections.push(ui.HelpSection { title: "ARGUMENTS", rows: help_rows(page.args) }) }
+        let view = ui.HelpPage { summary: page.summary.clone(), destructive: page.destructive.clone(),
+            usage: page.usage.clone(), sections, footer: [page.footer.clone()] }
+        return support.line(ui.render_help_page(view, inv.policy.style_help(), 0))
+    }
+    let request: Vec<str> = [id.clone(), "--json"]
+    let .Ok(text) = try sdk.command_metadata(snapshot, request) else { return unsupported(inv) }
+    support.line(text)
 }
 
 // Both fields have passed the SDK's independent public-text approval.

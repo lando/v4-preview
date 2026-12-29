@@ -272,9 +272,13 @@ def check(capture, candidate):
                          [name, "--help", "--format=text"], ["help", name, "--renderer=plain"]]:
                 require(run(candidate, argv, work, env) == (0, text, b""), argv)
         print("15 canonical help captures and 60 equivalent plain help requests matched")
-        for args in ["db:export --help -- extra", "db:export --help -j", "db:export --help --format=json",
-                     "db:export --help --color=always", "db:export --help --trust-project",
-                     "db:export --help --format=text --format=json", "db:export -j"]:
+        for args in ["db:export --help -j", "db:export --help --format=json",
+                     "db:export --help --format=text --format=json"]:
+            status, out, err = run(candidate, args.split(), work, env)
+            require(status == 0 and not err and json.loads(out)["result"]["target"]["implementation"] == "discovered", args)
+        for args in ["db:export --help -- extra", "db:export --help --jq .", "db:export --help --json=file",
+                     "db:export --help --json a,b --json", "db:export --help --trust-project",
+                     "db:export --help --json=file --json", "db:export -j"]:
             require(run(candidate, args.split(), work, env)[0] == 2, args)
         print("7 unsupported compiled requests refused")
         require(list(work.iterdir()) == [work / "home"] and not list((work / "home").iterdir()), "Host wrote files")

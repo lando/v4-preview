@@ -29,21 +29,29 @@ fn bind_help(sources: Vec<sdk.InstalledSource>, disabled: Vec<str>, pin: sdk.Pag
 
 fn metadata_help(args: Vec<str>, inv: Invocation, host: ui.Host, observed: Option<BoundHelp>) -> Option<support.Response> {
     let help = inv.help || inv.command == "help"
-    if !help && (!inv.json_list || args.len() != 2) { return .None }
-    let target = if inv.command == "help" && inv.rest.len() == 1 { inv.rest[0].clone() } else { inv.command.clone() }
+    if !help && !inv.json_list { return .None }
+    let indirect = inv.command == "help" || inv.command.is_empty() && inv.help
+    let target = if indirect && inv.rest.len() == 1 { inv.rest[0].clone() } else { inv.command.clone() }
     let plain = !host.stdout_tty && !inv.policy.style_help()
     if compiled_commands().split(" ").contains(target) {
-        if args.len() > 8 || !plain || help && inv.format != "text" { return .Some(unsupported(inv)) }
-        // Only remove controls that explicitly request the plain help already
-        // rendered by the SDK. Preserve every other token, including '--'.
-        let request: Vec<str> = []
-        for arg in args {
-            if help && (arg == "--format=text" || arg == "--color=never" || arg == "--renderer=plain") { continue }
-            request.push(arg.clone())
+        // parse() has resolved global precedence and rejected invalid values.
+        // Never forward a command argument, selector or passthrough to help.
+        if args.len() > 16 || !indirect && !inv.rest.is_empty() || inv.version ||
+            inv.trust_project || inv.has_jq || !inv.fields.is_empty() { return .Some(unsupported(inv)) }
+        for i in 0..args.len() {
+            let arg = args[i]
+            // A later bare --json can clear a previous spaced selector.
+            if arg == "--json" && i+1 < args.len() && !args[i+1].starts_with("-") &&
+                args[i+1] != target && args[i+1] != "help" { return .Some(unsupported(inv)) }
+            if arg == "--" || arg.starts_with("--json=") || !help && arg != target && arg != "--json" {
+                return .Some(unsupported(inv))
+            }
         }
-        return .Some(compiled_metadata(request, inv))
+        let machine = help && (inv.format == "json" || inv.format == "yaml")
+        if !machine && host.stdout_tty || !help && !plain { return .Some(unsupported(inv)) }
+        return .Some(compiled_metadata(target, help, inv))
     }
-    if !help { return .None }
+    if !help || inv.command.is_empty() { return .None }
     if observed is .Some(page) && inv.command == "help" && inv.rest == ["--all"] {
         if args != ["help", "--all"] || inv.format != "text" || !plain { return .Some(unsupported(inv)) }
         return .Some(installed_listing(page.id, page.summary, inv, host))
