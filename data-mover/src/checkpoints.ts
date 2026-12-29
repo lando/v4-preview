@@ -220,12 +220,12 @@ export const deleteCheckpoint = Effect.fn("DataMover.deleteCheckpoint")(function
   )
     return yield* changedCheckpoint(checkpoint);
   yield* preflightSnapshotRemovals({ checkpoint, retired: current === null });
-  yield* advanceCheckpointEntry(retirement.bucket, "remember", checkpoint);
   // Record each local commit before cancellation can hide it. Provider cleanup stays interruptible.
-  yield* advanceCheckpointEntry(entry.bucket, "remove", checkpoint).pipe(
+  yield* advanceCheckpointEntry(retirement.bucket, "remember", checkpoint).pipe(
     Effect.tap(() => Effect.sync(() => removal?.onRetired(checkpoint.id))),
     Effect.uninterruptible,
   );
+  yield* advanceCheckpointEntry(entry.bucket, "remove", checkpoint).pipe(Effect.uninterruptible);
   for (const { handle } of checkpoint.members) {
     yield* mover.removeSnapshot(handle).pipe(
       Effect.catchTag("SnapshotNotFoundError", () => Effect.void),

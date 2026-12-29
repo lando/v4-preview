@@ -3,8 +3,9 @@ import { copyFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listCheckpointRetirements } from "@lando/data-mover/checkpoints";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { StateStoreError } from "@lando/sdk/errors";
 import { AppCheckpointInfo } from "@lando/sdk/schema";
-import { DataMover } from "@lando/sdk/services";
+import { DataMover, StateStore, type StateStoreShape } from "@lando/sdk/services";
 import { Effect, Exit, Schema } from "effect";
 import {
   pruneAppCheckpoints,
@@ -156,5 +157,58 @@ test.each(["pending", "unreadable"] as const)(
       expect((await snapshots()).map(({ id }) => id).sort()).toEqual(
         checkpoint.members.map(({ handle }) => handle.id).sort(),
       );
+    }),
+);
+
+test.each(["failure", "interrupt"] as const)(
+  "cleanupPending records a checkpoint whose retirement journal committed before manifest removal (%s)",
+  (mode) =>
+    withApp(async ({ capture, provide }) => {
+      const checkpoint = await capture();
+      const fault = Effect.updateService(
+        StateStore,
+        (store): StateStoreShape => ({
+          ...store,
+          open: (spec) =>
+            store.open(spec).pipe(
+              Effect.map((bucket) =>
+                spec.key === `${checkpoint.id}.json`
+                  ? {
+                      ...bucket,
+                      transition: (input) =>
+                        input.operation === "remove"
+                          ? mode === "interrupt"
+                            ? Effect.interrupt
+                            : Effect.fail(
+                                new StateStoreError({
+                                  reason: "io",
+                                  operation: "remove",
+                                  message: "Injected manifest removal failure.",
+                                  remediation: "Retry.",
+                                }),
+                              )
+                          : bucket.transition(input),
+                    }
+                  : bucket,
+              ),
+            ),
+        }),
+      );
+
+      const outcome = await Effect.runPromiseExit(
+        provide(removeAppCheckpoint({ reference: checkpoint.id }).pipe(fault)),
+      );
+      if (!Exit.isFailure(outcome)) throw new Error(`Expected manifest removal ${mode}.`);
+      expect(failureOutcomeFromCause(outcome.cause)).toMatchObject({
+        ...(mode === "failure"
+          ? { error: { _tag: "DataTransferError", operation: "checkpoint-write" } }
+          : { kind: "none" }),
+        failureContext: { removed: [], cleanupPending: [checkpoint.id] },
+      });
+      expect(
+        await Effect.runPromise(
+          provide(restoreAppCheckpoint({ reference: checkpoint.id })).pipe(Effect.flip),
+        ),
+      ).toMatchObject({ _tag: "AppCheckpointRestoreError", reason: "checkpoint-retired" });
     }),
 );

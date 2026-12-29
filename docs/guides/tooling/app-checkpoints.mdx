@@ -68,13 +68,13 @@ If the stores or the services that use them change while you decide, Lando stops
 lando checkpoint:restore before-migration --yes
 ```
 
-Lando does this in order:
+Lando runs these steps in order:
 
-1. Checks every snapshot in the checkpoint before it changes anything. A missing or damaged snapshot stops the restore with your data untouched.
-2. Stops every running service that uses those stores and keeps them stopped through the restore. Pause any writers outside the app as well, so their writes aren't lost between the backup and restore.
-3. Saves your current data as a new checkpoint marked `pre-restore`, so you can undo the restore.
-4. Restores each store.
-5. Starts the services it stopped and waits until they pass [readiness](../services/wait-for-your-app.mdx#read-a-readiness-failure-after-a-checkpoint-restore). A service that was already stopped stays stopped.
+- Checks every snapshot in the checkpoint before it changes anything. A missing or damaged snapshot stops the restore with your data untouched.
+- Stops every running service that uses those stores and keeps them stopped through the restore. Pause any writers outside the app as well, so their writes aren't lost between the backup and restore.
+- Saves your current data as a new checkpoint marked `pre-restore`, so you can undo the restore.
+- Restores each store.
+- Starts the services it stopped and waits until they pass [readiness](../services/wait-for-your-app.mdx#read-a-readiness-failure-after-a-checkpoint-restore). A service that was already stopped stays stopped.
 
 To undo the restore, run the **Undo** command Lando prints. It names the backup by id and asks before replacing data. If you restored only the database, the backup covers only the database, so undo leaves the cache alone. With `--format=json`, the command is `result.undoCommand`.
 
