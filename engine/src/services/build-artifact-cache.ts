@@ -1,4 +1,4 @@
-import type { ProviderInternalError } from "@lando/sdk/errors";
+import type { ArtifactBuildError } from "@lando/sdk/errors";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import { ProviderId } from "@lando/sdk/schema";
 import type { ProviderArtifactRef, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
@@ -26,7 +26,7 @@ export const buildStepFor = (
   provider: BuildKeyProvider,
   service: ServicePlan,
   plan: AppPlanBase,
-): Effect.Effect<ArtifactBuildStep, ProviderInternalError> =>
+): Effect.Effect<ArtifactBuildStep, ArtifactBuildError> =>
   buildKeyForService(provider, service, buildAppFor(plan)).pipe(
     Effect.map((buildKey) => ({ phase: "artifact" as const, service, buildKey })),
   );

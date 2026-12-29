@@ -219,6 +219,14 @@ test.each<{
     paths: 1,
     planning: "unavailable" as const,
   },
+  {
+    name: "a build folder outside the candidate",
+    files: (outside) => ({
+      ".lando.yml": `name: demo\nservices:\n  web:\n    type: compose\n    build: ${JSON.stringify(outside)}\n`,
+    }),
+    paths: 1,
+    planning: undefined,
+  },
   ...(
     [
       ["an absolute", (outside: string) => `${outside}/host.conf`],

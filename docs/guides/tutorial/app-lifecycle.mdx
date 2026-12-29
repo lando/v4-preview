@@ -366,6 +366,26 @@ The report names the settings that changed and the secrets the command needs. It
 
 The command exits 0 whenever Lando can make the report, even if a secret is missing. In a script, add `--format=json` and read `result.services[].action` and `result.secrets[].status`. MCP clients pass `flags: { "dry-run": true }` to the `app:start` or `app:restart` tool.
 
+A missing or unreadable [build folder](../services/build-steps.mdx#add-steps-to-a-dockerfile-build) stops the preview. Lando names the service, the path, and the Landofile setting even when the container runtime isn't running. If an [event step](../landofile/events.mdx#prepare-a-build-with-a-step) can still create it, the preview goes on and says so.
+
+  <Scenario id="preview-missing-build-folder" render={false} reason="A dry run refuses a missing build folder without preparing the runtime">
+    <Step name="preview-refusal">
+      <Run runtime="library" displayCode="lando start --dry-run --format=json" code={`const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: preview-build-check\nservices:\n  web:\n    type: compose\n    build: ./missing\n"));
+const run = yield* context.runCli("lando start --dry-run --format=json");
+expect(run.exitCode, run.stdout + run.stderr).toBe(1);
+const frame = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
+expect((frame.envelope ?? frame).error).toMatchObject({
+  _tag: "LandofileValidationError",
+  issues: [{
+    reason: "build.context-missing",
+    message: expect.stringContaining(join(context.testDir, "missing")),
+  }],
+});
+`} />
+    </Step>
+  </Scenario>
+
 Lando doesn't guess at what it can't know before the real command:
 
 - Your [event steps](../landofile/events.mdx) don't run. If the app has steps for the command, the report says so once, because a step can change what happens next. A step can also write a missing secret file, and the report says that too.

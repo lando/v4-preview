@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { EngineApiClient } from "@lando/container-runtime/engine-api";
-import type { ProviderInternalError } from "@lando/sdk/errors";
+import type { ArtifactBuildError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -41,7 +41,7 @@ export interface BuildOutputContractInput {
   readonly api: EngineApiClient;
   readonly providerId: ProviderId;
   /** Providers compute this from the plan service; it makes each run's image tag unique. */
-  readonly buildKeyFor: (service: ServicePlan) => Effect.Effect<string, ProviderInternalError>;
+  readonly buildKeyFor: (service: ServicePlan) => Effect.Effect<string, ArtifactBuildError>;
 }
 
 type BuildFixture = {

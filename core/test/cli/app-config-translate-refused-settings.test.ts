@@ -8,7 +8,7 @@ import { snapshot, withFixture } from "./translate-lando3-fixture.ts";
 
 const catalog = Layer.merge(pluginRegistryLayer({ user: false, app: false }), BunFileSystem.layer);
 
-const convert = async (app: string) => {
+const convert = async (app: string, files: Readonly<Record<string, string>> = {}) => {
   let converted = {};
   const notes: (readonly [kind: string, keyPath: string])[] = [];
   let violations: readonly unknown[] = ["not linted"];
@@ -25,7 +25,7 @@ const convert = async (app: string) => {
       violations = (await Effect.runPromise(appConfigLint({ cwd: root }).pipe(Effect.provide(catalog))))
         .violations;
     },
-    { ".lando.yml": `name: example\n${app}` },
+    { ".lando.yml": `name: example\n${app}`, ...files },
   );
   return { converted, notes, violations };
 };
@@ -107,7 +107,10 @@ test.each([
   ["type: compose, services: {image: 'alpine:3.21', build: .}", "services"],
   ["type: 'php:8.3', overrides: {image: 'example/php', build: {context: ./php}}", "overrides"],
 ])("a Compose image beside a build is dropped: %s", async (service, section) => {
-  const { converted, notes, violations } = await convert(`services: {web: {${service}}}\n`);
+  const { converted, notes, violations } = await convert(`services: {web: {${service}}}\n`, {
+    Dockerfile: "FROM scratch\n",
+    "php/Dockerfile": "FROM scratch\n",
+  });
   expect(violations).toEqual([]);
   expect(converted).not.toHaveProperty("services.web.image");
   expect(converted).toHaveProperty("services.web.build.context");

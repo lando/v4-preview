@@ -46,6 +46,7 @@ export const withApp = async (yaml: string, run: (app: App) => Promise<void>) =>
   );
   try {
     await writeFile(file, `name: secretfiles\n${yaml}`);
+    await writeFile(join(root, "Dockerfile"), "FROM alpine:3\n");
     await run({
       root,
       plan: (capabilities = {}) =>
