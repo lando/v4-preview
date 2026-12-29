@@ -1,4 +1,3 @@
-import { requireSeedVolumePreparation } from "@lando/container-runtime/seed-volume-preparation";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import { plannedFileSyncSessions } from "@lando/sdk/schema";
@@ -12,13 +11,12 @@ import { sameKeySet } from "../lifecycle/volume-location.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
 import { ProjectApprovalRootPin, type RootPin } from "../project-approval/authorize.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
-import { prepareProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { refuseTakenAppId } from "./app-id-collision.ts";
 import { requireOrdinarySuspensionPlan, requireOrdinarySuspensionRuntime } from "./checkpoint-context.ts";
 import { applyWorktreeSeed } from "./checkpoint-seed-apply.ts";
 import { logicalSeed, sourcePlanForSeedSuspension } from "./checkpoint-seed-copy.ts";
-import { loadSeedInput } from "./checkpoint-seed-input.ts";
+import { loadSeedInput, seedRuntime } from "./checkpoint-seed-input.ts";
 import { seedRefused } from "./checkpoint-seed-selection.ts";
 import { sqlParticipant } from "./checkpoint-stores.ts";
 import { selectRebuildPlan } from "./service-selection.ts";
@@ -31,7 +29,7 @@ import { seedBinding } from "./worktree-request.ts";
 import { seedProof, withSeedLaunch } from "./worktree-seed-guard.ts";
 
 const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePin: RootPin | undefined) {
-  const { sourceRoot, targetRoot, start, fromCheckpoint, source, request, verifyRequest, pending } = worktree;
+  const { targetRoot, start, request, verifyRequest, pending } = worktree;
   const registry = yield* RuntimeProviderRegistry;
   const { intent, target } = yield* planSeedTarget(worktree);
   const { plan } = target;
@@ -44,13 +42,8 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
       remediation:
         "Set `appMount.accelerate: false` on the target's accelerated services in `.lando.user.yml`, then repeat the same `lando worktree:create` command from the original checkout.",
     });
-  // A checkpoint without an applied source reloads the source Landofile, not the target's.
-  const input = yield* loadSeedInput({
-    sourceRoot,
-    target: plan,
-    ...(fromCheckpoint === undefined ? {} : { fromCheckpoint }),
-  }).pipe(Effect.provideService(ProjectApprovalRootPin, sourcePin));
-  if (seedBinding(input.source) !== source) return yield* provisionChanged(sourceRoot);
+  const runtime = yield* seedRuntime(plan);
+  const input = yield* loadSeedInput(worktree, runtime, sourcePin);
   const physical = input.stores.flatMap(({ target }) => target.physical ?? []);
   // Bind-backed SQLite has no generation receipt. Only this first launch knows its import finished.
   const phase = physical.length > 0 && physical.length === input.stores.length ? "seeded" : "writing";
@@ -73,7 +66,7 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
   }
   const sourceToSuspend = sourcePlanForSeedSuspension(input);
   if (sourceToSuspend !== undefined) yield* requireOrdinarySuspensionPlan(sourceToSuspend);
-  const selected = yield* registry.select(plan);
+  const { provider: selected, prepare } = yield* runtime.select;
   if (input.kind === "live") {
     if (input.source.provider !== plan.provider)
       return yield* seedRefused(
@@ -83,7 +76,6 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
       );
     yield* requireOwningEngine(selected, "user", [input.source]);
   }
-  yield* requireSeedVolumePreparation(selected);
   const databases = new Set(
     input.kind === "live"
       ? input.stores.filter(({ target }) => target.kind === "sql").map(({ target }) => target.service)
@@ -101,7 +93,7 @@ const seedLocked = Effect.fnUntraced(function* (worktree: WorktreeSeed, sourcePi
   const participant = input.stores.some(({ target }) => target.kind !== "volume")
     ? yield* sqlParticipant()
     : undefined;
-  const provider = yield* prepareProvider(selected);
+  const provider = yield* prepare;
   if (sourceToSuspend !== undefined)
     yield* requireOrdinarySuspensionRuntime({ plan: sourceToSuspend, provider });
   yield* refuseTakenAppId(target, provider, yield* registry.readAppliedPlanStrict(plan));

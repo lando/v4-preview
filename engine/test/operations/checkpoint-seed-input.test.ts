@@ -12,29 +12,35 @@ import { AppPlanner, LandofileService, RuntimeCwd, RuntimeProviderRegistry } fro
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { seedCopyBarrier } from "../../src/operations/checkpoint-seed-copy.ts";
-import { loadSeedInput } from "../../src/operations/checkpoint-seed-input.ts";
+import { loadSeedInput, seedRuntime } from "../../src/operations/checkpoint-seed-input.ts";
 import { seedTargetStore } from "../../src/operations/checkpoint-seed-selection.ts";
 import { checkpointStores } from "../../src/operations/checkpoint-stores.ts";
+import { seedBinding } from "../../src/operations/worktree-request.ts";
 import { prepareProvider } from "../../src/providers/prepared.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { alpha, checkpointPlan, storeA, storeB } from "./checkpoint-plan-fixture.ts";
 import { seedUntilBuild, serverCheckpoint, worktree } from "./checkpoint-seed-fixture.ts";
 
 const seedInput = (source: AppliedAppPlan, target: AppPlanBase, fromCheckpoint?: string) =>
-  Effect.flatMap(RuntimeProviderRegistry, (registry) =>
-    loadSeedInput({
-      sourceRoot: source.root,
-      target,
-      ...(fromCheckpoint === undefined ? {} : { fromCheckpoint }),
-    }).pipe(
+  Effect.gen(function* () {
+    const registry = yield* RuntimeProviderRegistry;
+    return yield* loadSeedInput(
+      {
+        sourceRoot: source.root,
+        source: seedBinding(source),
+        ...(fromCheckpoint === undefined ? {} : { fromCheckpoint }),
+      },
+      yield* seedRuntime(target),
+      undefined,
+    ).pipe(
       Effect.provideService(RuntimeProviderRegistry, {
         ...registry,
         resolveAppliedPlan: () => Effect.succeed(source),
       }),
       Effect.provideService(LandofileService, { discover: Effect.die("Source has an applied plan.") }),
       Effect.provideService(AppPlanner, { plan: () => Effect.die("Source has an applied plan.") }),
-    ),
-  );
+    );
+  });
 
 const sqlite = (plan: AppliedAppPlan, path = "data/example.sqlite") =>
   makeAppliedAppPlanFixture({

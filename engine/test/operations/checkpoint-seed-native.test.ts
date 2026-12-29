@@ -1,0 +1,145 @@
+import { expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import { snapshotArchivePath } from "@lando/data-mover/snapshot-paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { ProviderId } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect } from "effect";
+import { seedBinding } from "../../src/operations/worktree-request.ts";
+import { withApp } from "./checkpoint-fixture.ts";
+import { seedUntilBuild, worktree } from "./checkpoint-seed-fixture.ts";
+
+const engine = { fingerprint: "recording", endpoint: "unix:///recording.sock" };
+
+const seed = (
+  app: Parameters<typeof seedUntilBuild>[0],
+  checkpoint: string,
+  provider: RuntimeProviderShape,
+  target = worktree(app.applied),
+) => seedUntilBuild({ ...app, provider }, { source: app.applied, target, checkpoint });
+
+const bindSnapshots = (provider: RuntimeProviderShape) => {
+  const { snapshotVolume } = provider;
+  Object.assign(provider, {
+    snapshotVolume: (spec) => snapshotVolume(spec).pipe(Effect.map((ref) => ({ ...ref, engine }))),
+    inspectVolumeSnapshot: () => Effect.succeed({ status: "present", engine }),
+  } satisfies Partial<RuntimeProviderShape>);
+};
+
+test.each(["inspect", "list"] as const)(
+  "a native seed prepares the cold target once before %s and reuses it for both members and build",
+  (probe) =>
+    withApp(async (app) => {
+      if (probe === "inspect") bindSnapshots(app.provider);
+      const checkpoint = await app.capture();
+      const calls: string[] = [];
+      const { listVolumeSnapshots } = app.provider;
+      if (!listVolumeSnapshots) throw new Error("Missing native snapshot inventory.");
+      const provider: RuntimeProviderShape = {
+        ...app.provider,
+        ensureReady: Effect.sync(() => {
+          calls.push("ready");
+        }),
+        listVolumeSnapshots: () => {
+          calls.push("list");
+          return listVolumeSnapshots();
+        },
+        ...(probe === "inspect" && {
+          inspectVolumeSnapshot: (ref) => {
+            calls.push(ref.id);
+            return Effect.succeed({ status: "present" as const, engine });
+          },
+        }),
+      };
+      const { error, preparation } = await seed(app, checkpoint.id, provider);
+      expect(error).toMatchObject({ cause: { operation: "fixture-build" } });
+      expect(calls).toEqual([
+        "ready",
+        ...checkpoint.members.map(({ handle }) => (probe === "inspect" ? handle.id : "list")),
+      ]);
+      expect(preparation).toEqual(["provider", "build"]);
+    }, "native"),
+);
+
+test.each(["provider", "engine"] as const)(
+  "an engine-bound checkpoint does not start or inspect a different %s",
+  (mismatch) =>
+    withApp(async (app) => {
+      bindSnapshots(app.provider);
+      const checkpoint = await app.capture();
+      expect((await app.snapshots())[0]?.native).toMatchObject({ provider: app.applied.provider, engine });
+      const provider: RuntimeProviderShape = {
+        ...app.provider,
+        engineIdentity: mismatch === "engine" ? { ...engine, fingerprint: "other" } : engine,
+        ensureReady: Effect.die("Must not start an unrelated engine."),
+        inspectVolumeSnapshot: () => Effect.die("Must not probe an unrelated engine."),
+      };
+      const target =
+        mismatch === "provider"
+          ? { ...worktree(app.applied), provider: ProviderId.make("other") }
+          : worktree(app.applied);
+      const { error, preparation } = await seed(app, checkpoint.id, provider, target);
+      expect(preparation).toEqual([]);
+      expect(error).toMatchObject({ reason: "provider-mismatch" });
+    }, "native"),
+);
+
+test("a cold engine that cannot start reports the provider failure without probing or building", () =>
+  withApp(async (app) => {
+    const checkpoint = await app.capture();
+    const unavailable = new ProviderUnavailableError({
+      providerId: app.applied.provider,
+      operation: "ensureReady",
+      message: "The managed runtime failed to start.",
+      remediation: "Check runtime setup.",
+    });
+    const provider = {
+      ...app.provider,
+      ensureReady: Effect.fail(unavailable),
+      listVolumeSnapshots: () => Effect.die("Must not query a failed runtime."),
+    };
+    const { error, preparation } = await seed(app, checkpoint.id, provider);
+    expect(preparation).toEqual([]);
+    expect(error).toMatchObject({ cause: unavailable, remediation: unavailable.remediation });
+  }, "native"));
+
+test("a replacement discovered only during inspection still fails native member verification", () =>
+  withApp(async (app) => {
+    bindSnapshots(app.provider);
+    const checkpoint = await app.capture();
+    const provider = {
+      ...app.provider,
+      inspectVolumeSnapshot: () =>
+        Effect.succeed({ status: "present" as const, engine: { ...engine, fingerprint: "other" } }),
+    };
+    const { error, preparation } = await seed(app, checkpoint.id, provider);
+    expect(preparation).toEqual(["provider"]);
+    expect(error).toMatchObject({ cause: { _tag: "AppCheckpointRestoreError", reason: "member-integrity" } });
+  }, "native"));
+
+test("corrupt archive verification stays offline", () =>
+  withApp(async (app) => {
+    const checkpoint = await app.capture();
+    const [member] = await app.snapshots();
+    if (!member) throw new Error("Expected an archive.");
+    await writeFile(await Effect.runPromise(snapshotArchivePath(app.paths, member)), "corrupt");
+    const { error, preparation } = await seedUntilBuild(app, {
+      source: app.applied,
+      target: worktree(app.applied),
+      checkpoint: checkpoint.id,
+    });
+    expect(preparation).toEqual([]);
+    expect(error).toMatchObject({ cause: { _tag: "AppCheckpointRestoreError", reason: "member-integrity" } });
+  }));
+
+test("a changed source binding refuses a native seed before starting the target", () =>
+  withApp(async (app) => {
+    const { error, preparation } = await seedUntilBuild(app, {
+      source: app.applied,
+      sourceBinding: seedBinding({ ...app.applied, name: "original" }),
+      target: worktree(app.applied),
+      checkpoint: (await app.capture()).id,
+    });
+    expect(error).toMatchObject({ reason: "provision-changed" });
+    expect(preparation).toEqual([]);
+  }, "native"));

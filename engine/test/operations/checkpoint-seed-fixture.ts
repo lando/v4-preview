@@ -128,7 +128,8 @@ export const seedBuildFixture = ({ provider, paths }: App, input: SeedPlans) => 
   const selected = {
     ...provider,
     id: target.provider,
-    ensureReady: Effect.sync(() => {
+    ensureReady: Effect.gen(function* () {
+      yield* provider.ensureReady ?? Effect.void;
       preparation.push("provider");
     }),
     inspectAppliedFileSync: () =>
@@ -182,7 +183,10 @@ export const seedBuildFixture = ({ provider, paths }: App, input: SeedPlans) => 
   return { runtime, preparation };
 };
 
-export const seedUntilBuild = async (app: App, input: SeedPlans & { readonly checkpoint?: string }) => {
+export const seedUntilBuild = async (
+  app: App,
+  input: SeedPlans & { readonly checkpoint?: string; readonly sourceBinding?: string },
+) => {
   const { source, target, checkpoint } = input;
   const { runtime, preparation } = seedBuildFixture(app, input);
   await mkdir(target.root);
@@ -194,7 +198,7 @@ export const seedUntilBuild = async (app: App, input: SeedPlans & { readonly che
       startSeededWorktree({
         ...selection,
         name: target.name,
-        source: seedBinding(source),
+        source: input.sourceBinding ?? seedBinding(source),
         request,
         verifyRequest: Effect.succeed(request),
         pending: null,
