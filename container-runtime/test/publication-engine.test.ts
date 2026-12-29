@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, PortablePath, ServiceName, planAppIdentity } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { databaseMigrationUnsettled, recordDatabaseMigration } from "@lando/state-store/database-migration";
 import { makeTestStateStore, recordInterruptedPublication } from "@lando/state-store/testing";
+import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect } from "effect";
@@ -84,7 +86,7 @@ const recovery = async (instance = generation) => {
         ),
       ),
     );
-  return { ...original, key, before, record, finish };
+  return { ...original, stateStore, key, before, record, finish };
 };
 
 test.each([
@@ -253,5 +255,64 @@ test.each(["before", "after"] as const)(
     expect(result).toMatchObject({ kind: "refused", reason: "engine-unverified" });
     expect(await record()).toEqual(before);
     expect(engine.containers.history).toHaveLength(1);
+  },
+);
+
+test.each(["helper acquisition", "holder discovery", "helper sweep"] as const)(
+  "recovery does not recreate a bound volume lost during %s",
+  async (when) => {
+    const { engine, provider, stateStore, key, finish, record, before } = await recovery();
+    const { identity } = await Effect.runPromise(provider.locateVolume(target));
+    if (!identity) throw new Error("Missing volume identity");
+    const lock = { key, name: target.store, mode: "exclusive" as const };
+    await Effect.runPromise(
+      withPhysicalVolumeLock(
+        stateStore,
+        lock,
+        Effect.gen(function* () {
+          yield* (yield* volumeInitialization(stateStore, identity)).recordCreation;
+          yield* recordDatabaseMigration(stateStore, identity);
+        }),
+      ),
+    );
+    if (when === "helper acquisition") {
+      engine.assets.images.delete(dataHelperImage.ref);
+      engine.assets.registry.set(dataHelperImage.ref, {
+        Id: dataHelperImage.digest,
+        Size: 1,
+        RepoDigests: [dataHelperImage.ref],
+      });
+      engine.observers.set("image.inspect", () => {
+        engine.observers.delete("image.inspect");
+        engine.assets.volumes.delete(target.store);
+      });
+    } else if (when === "holder discovery") {
+      engine.observers.set("container.list", () => {
+        engine.observers.delete("container.list");
+        engine.assets.volumes.delete(target.store);
+      });
+    } else {
+      engine.observers.set("container.list", ({ path }) => {
+        if (!decodeURIComponent(path).includes('"label"')) return;
+        engine.observers.delete("container.list");
+        engine.assets.volumes.delete(target.store);
+      });
+    }
+
+    const first = await finish();
+
+    expect(engine.assets.volumes.has(target.store)).toBe(false);
+    expect(engine.requests.some(({ operation }) => operation === "volume.create")).toBe(false);
+    expect(engine.containers.history).toHaveLength(0);
+    expect(first).toMatchObject({ kind: "refused", reason: "observation-failed", step: "volume" });
+    expect(await record()).toEqual(before);
+    expect(await Effect.runPromise(databaseMigrationUnsettled(stateStore, target.store))).toBe(true);
+    expect((await Effect.runPromise(readVolumeInitialization(stateStore, key)))?.identity).toEqual(identity);
+
+    const retry = await finish();
+    expect(retry).toEqual({ kind: "retired", because: "volume-absent" });
+    expect(await record()).toBeNull();
+    expect(await Effect.runPromise(databaseMigrationUnsettled(stateStore, target.store))).toBe(false);
+    expect(await Effect.runPromise(readVolumeInitialization(stateStore, key))).toBeNull();
   },
 );

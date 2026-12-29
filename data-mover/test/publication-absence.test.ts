@@ -118,6 +118,99 @@ test.each(["before extract", "after extract"])("an importer cannot remount a bou
   }),
 );
 
+test.each(["extract", "publish", "dispose", "discard"] as const)(
+  "a first native restore without a predecessor does not recreate a target lost before %s",
+  (phase) =>
+    withCatalog(async (f) => {
+      const { engine, provider, plan } = client(f);
+      const { identity } = await run(provider.locateVolume(store));
+      if (!identity) throw new Error("Missing volume identity");
+      const { coordinationKey: key, nativeName: name } = identity;
+      const { stateStore } = f;
+      const lock = { key, name };
+      const mover = f.mover(provider);
+      const snap = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
+      await run(
+        withPhysicalVolumeLock(
+          stateStore,
+          lock,
+          Effect.gen(function* () {
+            yield* (yield* volumeInitialization(stateStore, identity)).recordCreation;
+            yield* recordDatabaseMigration(stateStore, identity);
+          }),
+        ),
+      );
+      expect(await run(readVolumePublication(stateStore, key))).toBeNull();
+      const historyBeforeRestore = engine.containers.history.length;
+      let afterBeforeCommit = false;
+      if (phase === "extract") {
+        engine.observers.set("container.list", () => {
+          engine.observers.delete("container.list");
+          engine.assets.volumes.delete(name);
+        });
+      }
+      if (phase === "publish") {
+        engine.observers.set("engine.info", () => {
+          if (!afterBeforeCommit) return;
+          engine.observers.delete("engine.info");
+          engine.assets.volumes.delete(name);
+        });
+      }
+
+      const result = await runScoped(
+        mover
+          .restore(snap, store, {
+            beforeCommit: Effect.suspend(() => {
+              afterBeforeCommit = true;
+              if (phase === "discard") {
+                engine.assets.volumes.delete(name);
+                return Effect.fail("abort-before-commit");
+              }
+              return Effect.void;
+            }),
+            ...(phase === "dispose"
+              ? {
+                  onCommit: () => {
+                    engine.assets.volumes.delete(name);
+                  },
+                }
+              : {}),
+          })
+          .pipe(Effect.result),
+      );
+
+      const restoreHelpers = engine.containers.history
+        .slice(historyBeforeRestore)
+        .map(({ config }) => classifyVolumeArchiveCommand(config.Cmd ?? []).kind);
+      expect(engine.assets.volumes.has(name)).toBe(false);
+      expect(result._tag).toBe("Failure");
+      if (phase === "extract") expect(restoreHelpers).toEqual([]);
+      if (phase === "discard") expect(restoreHelpers).toEqual(["snapshot-extract"]);
+      if (phase === "publish") expect(restoreHelpers).toEqual(["snapshot-extract"]);
+      if (phase === "dispose") expect(restoreHelpers).toEqual(["snapshot-extract", "publish"]);
+
+      const pending = await run(readVolumePublication(stateStore, key));
+      expect(await run(databaseMigrationUnsettled(stateStore, name))).toBe(true);
+      expect((await run(readVolumeInitialization(stateStore, key)))?.identity).toEqual(identity);
+      if (phase === "publish" || phase === "dispose") {
+        expect(pending).toMatchObject({ operation: "restore-native", generation, engine: original });
+        const settled = await run(
+          withPhysicalVolumeLock(
+            stateStore,
+            lock,
+            finishInterruptedPublication({ stateStore, provider, plan, ref: store, coordinationKey: key }),
+          ),
+        );
+        expect(settled).toEqual({ kind: "retired", because: "volume-absent" });
+        expect(await run(readVolumePublication(stateStore, key))).toBeNull();
+        expect(await run(databaseMigrationUnsettled(stateStore, name))).toBe(false);
+        expect(await run(readVolumeInitialization(stateStore, key))).toBeNull();
+      } else {
+        expect(pending).toBeNull();
+      }
+    }),
+);
+
 test("a late missing locator cannot supersede the journal even if the importer still sees the volume", () =>
   withCatalog(async (f) => {
     const { provider, read, record, engine } = await interrupted(f);

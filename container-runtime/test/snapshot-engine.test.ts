@@ -172,10 +172,9 @@ test.each([
     engine.containers.behavior = {
       stdout: new TextEncoder().encode(JSON.stringify({ version: 1, ownerRoot: "/app", generation })),
     };
-    let inspected = 0;
     engine.observers.set("volume.inspect", () => {
-      inspected++;
-      if (when === "first inspection" || (when === "second inspection" && inspected === 2)) change("b");
+      const staged = engine.containers.history.some(({ imageId }) => imageId === snapshot.digest);
+      if (when === "first inspection" || (when === "second inspection" && staged)) change("b");
     });
 
     const result = await Effect.runPromise(

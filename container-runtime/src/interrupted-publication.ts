@@ -12,7 +12,9 @@ import { Effect, Result } from "effect";
 import { boundedDiagnostic } from "./completion-diagnostic.ts";
 import { prepareSnapshotHelper } from "./data-version-records.ts";
 import { dataHelperImage } from "./helper-images.ts";
+import { withHelperMountVolumes } from "./helper-volumes.ts";
 import type { InterruptedPublicationRefusal } from "./publication-refusal.ts";
+import { guardExistingVolume, guardPublicationVolume } from "./publication-volume.ts";
 import { blockingVolumeHolders } from "./quiet-volume.ts";
 import { withPublicationEngine } from "./snapshot-engine.ts";
 import {
@@ -105,6 +107,8 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
       return cause.cause === undefined
         ? refuse({ reason: "engine-unverified", cause })
         : refuse({ reason: "engine-unavailable", cause: cause.cause });
+    if (cause._tag === "VolumeOperationError" && cause.operation === "locateVolume")
+      return refuse({ reason: "observation-failed", step: "volume", cause });
     if (step === "helper-unavailable" || step === "helper-failed") return refuse({ reason: step, cause });
     return refuse({ reason: "observation-failed", step, cause });
   };
@@ -170,8 +174,20 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   if (Result.isFailure(blocking)) return failed(blocking.failure, "container");
   if (blocking.success.length > 0) return refuse({ reason: "held", holders: blocking.success });
 
+  // Do not let helper preparation or mount creation recreate a volume that vanished after observation.
+  const runGuarded = engine
+    ? withPublicationEngine({
+        providerId: provider.id,
+        identity: engine,
+        volumes: [
+          guardPublicationVolume(provider.id, { ref, key: coordinationKey, name: locator.nativeName }),
+        ],
+      })
+    : withHelperMountVolumes([
+        guardExistingVolume(provider.id, { store: ref.store, name: locator.nativeName }),
+      ]);
   const ran = yield* Effect.result(
-    guarded(
+    runGuarded(
       Effect.scoped(
         provider.run({
           owner: { app: plan.id, plan },

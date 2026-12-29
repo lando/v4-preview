@@ -28,12 +28,13 @@ import {
   registerActiveHelper,
   releaseActiveHelper,
 } from "./helper-owner.ts";
-import { confirmHelperMounts, ensureEphemeralVolumes } from "./helper-volumes.ts";
+import { confirmHelperMounts, ensureEphemeralVolumes, withHelperMountVolumes } from "./helper-volumes.ts";
 import type { PulledImage } from "./image-pull.ts";
 import { APP_LABEL, STORAGE_SCOPE_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
+import { guardExistingVolume } from "./publication-volume.ts";
 import { redactDetails } from "./redact.ts";
 import { onPublicationEngine, onPublicationStream } from "./snapshot-engine.ts";
 import {
@@ -1998,6 +1999,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         return Effect.fail(unsupportedSnapshot("restoreVolume", spec.snapshot.format));
       }
       const mount = archiveMount(name);
+      let journaled = false;
+      const targetGuard = guardExistingVolume(options.providerId, {
+        store,
+        name,
+        isJournaled: () => journaled,
+      });
       const stagedRestore = (
         staged: StagedArchive,
         snapshotImage: string,
@@ -2025,7 +2032,10 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             );
           }
           yield* verifyRestoreTarget(spec);
-          yield* callOptions?.beforeCommit ?? Effect.void;
+          if (callOptions?.beforeCommit !== undefined) {
+            journaled = true;
+            yield* callOptions.beforeCommit;
+          }
           yield* commitStagedArchive(options, staged);
         });
       const restore = Effect.fnUntraced(function* (image: string) {
@@ -2067,7 +2077,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       });
       return restoreSnapshotImage(snapshotEngine(store), spec.snapshot).pipe(
         redactFailures(options.redactor),
-        Effect.flatMap(({ image, confirmEngine }) => restore(image).pipe(onHelperEngine(confirmEngine))),
+        Effect.flatMap(({ image, confirmEngine }) =>
+          restore(image).pipe(onHelperEngine(confirmEngine), withHelperMountVolumes([targetGuard])),
+        ),
         onPublicationEngine(options, "import"),
       );
     }) satisfies RuntimeProviderShape["restoreVolume"],
