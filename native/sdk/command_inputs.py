@@ -79,7 +79,7 @@ def generate(root):
             raise ValueError(command)
         lines += [f"    if id == {literal(command)} {{", "        return CommandInputs {",
                   "            owner: " + literal(owner), "            flags: ["]
-        lines.extend(field(k, v) for k, v in sorted(row["flags"].items()))
+        lines.extend(field(k, v) for k, v in row["flags"].items())
         lines += ["            ]", "            args: ["]
         lines.extend(field(k, v) for k, v in row["args"].items())
         lines += ["            ]", "            streaming: " + literal(row.get("streamingMode") == "live"),

@@ -7,56 +7,79 @@ priv fn flag_term(field: Parameter) -> str {
     "--${field.name} <value>"
 }
 
-priv fn help_parameters(fields: Vec<Parameter>, flags: bool) -> str {
-    if fields.is_empty() { return "" }
-    let text = if flags { "\n\nFLAGS" } else { "\n\nARGUMENTS" }
-    let terms: Vec<str> = []
-    let width = 0u64
+pub struct HelpTerm { pub term: str, pub description: str }
+
+pub struct BundledPage {
+    pub summary: str, pub destructive: str, pub usage: str
+    pub flags: Vec<HelpTerm>, pub args: Vec<HelpTerm>, pub footer: str
+}
+
+priv fn terms(fields: Vec<Parameter>, flags: bool) -> Vec<HelpTerm> {
+    let rows: Vec<HelpTerm> = []
     for field in fields {
-        let term = if flags { flag_term(field) } else { field.name.clone() }
-        if term.len() <= 28 && term.len() > width { width = term.len() }
-        terms.push(move term)
-    }
-    for i in 0..fields.len() {
-        let field = fields[i]
-        text.push("\n  ${terms[i]}")
-        if terms[i].len() < width {
-            for _ in terms[i].len()..width { text.push(" ") }
-        }
-        text.push("  ${field.description}")
+        let text = field.description.clone()
         if field.stdio == "stdin" { text.push(" Use - to read from stdin.") }
         if field.stdio == "stdout" { text.push(" Use - to write to stdout.") }
-        if !field.options.is_empty() {
-            text.push(" (")
-            for n in 0..field.options.len() {
-                if n > 0 { text.push(", ") }
-                text.push(field.options[n])
-            }
-            text.push(")")
-        }
+        if !field.options.is_empty() { text.push(" (${std.text.join(field.options, ", ")})") }
         if !flags && field.required { text.push(" [required]") }
+        rows.push(HelpTerm { term: if flags { flag_term(field) } else { field.name.clone() }, description: text })
+    }
+    rows
+}
+
+priv fn page_for(detail: CommandDetails) -> BundledPage fails { DiscoveryError } {
+    let command = detail.descriptor
+    let destructive = match command.policy {
+        "when-needed" => "Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.",
+        "acknowledge-yes" => "Destructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.",
+        "unspecified" => "",
+        _ => fail .Unavailable,
+    }
+    let usage = "lando ${command.id}"
+    if !detail.input.flags.is_empty() { usage.push(" [flags]") }
+    for arg in detail.input.args {
+        let name = arg.name.upper()
+        usage.push(if arg.required { " <$name>" } else { " [$name]" })
+    }
+    // Machine help preserves declaration order. Only text sorts flags.
+    let flags = detail.input.flags.clone()
+    flags.sort_by { a, b => a.name.cmp(b.name) }
+    let extra = if detail.input.streaming { ", ndjson" } else { "" }
+    BundledPage {
+        summary: command.summary.clone(), destructive, usage,
+        flags: terms(flags, true), args: terms(detail.input.args, false),
+        footer: "Global flags (--format (text, json, yaml$extra), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.",
+    }
+}
+
+pub fn bundled_page(snapshot: Metadata, id: str) -> BundledPage fails { DiscoveryError } {
+    if snapshot.source != .CompiledOnly { fail .Unavailable }
+    page_for(describe_command(snapshot, id)?)?
+}
+
+priv fn help_parameters(rows: Vec<HelpTerm>, title: str) -> str {
+    if rows.is_empty() { return "" }
+    let text = "\n\n$title"
+    let width = 0u64
+    for row in rows {
+        if row.term.len() <= 28 && row.term.len() > width { width = row.term.len() }
+    }
+    for row in rows {
+        text.push("\n  ${row.term}")
+        if row.term.len() < width { text.push(std.text.repeat(" ", width - row.term.len())) }
+        text.push("  ${row.description}")
     }
     text
 }
 
 priv fn help_text(detail: CommandDetails) -> str fails { DiscoveryError } {
-    let command = detail.descriptor
-    let text = command.summary.clone()
-    if command.policy == "when-needed" {
-        text.push("\n\nDestructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.")
-    } else if command.policy == "acknowledge-yes" {
-        text.push("\n\nDestructive. Never asks; pass --yes to approve what it would otherwise refuse or only report.")
-    } else if command.policy != "unspecified" { fail .Unavailable }
-    text.push("\n\nUSAGE\n  lando ${command.id}")
-    if !detail.input.flags.is_empty() { text.push(" [flags]") }
-    for arg in detail.input.args {
-        let name = arg.name.upper()
-        text.push(if arg.required { " <$name>" } else { " [$name]" })
-    }
-    text.push(help_parameters(detail.input.flags, true))
-    text.push(help_parameters(detail.input.args, false))
-    let extra = if detail.input.streaming { ", ndjson" } else { "" }
-    text.push("\n\nGlobal flags (--format (text, json, yaml$extra), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.")
+    let page = page_for(detail)?
+    let text = page.summary.clone()
+    if !page.destructive.is_empty() { text.push("\n\n${page.destructive}") }
+    text.push("\n\nUSAGE\n  ${page.usage}")
+    text.push(help_parameters(page.flags, "FLAGS"))
+    text.push(help_parameters(page.args, "ARGUMENTS"))
+    text.push("\n\n${page.footer}")
     text
 }
 

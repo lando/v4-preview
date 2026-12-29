@@ -178,9 +178,19 @@ Never expose scope selection to an end user or use discovery as authorization.
   `command_metadata(snapshot, argv)` renders plain `ID --help`, `ID -h`,
   `help ID` or the field list for `ID --json` and `--json ID`. Plain help
   also accepts `--renderer plain`, `--format text` and `--color never`
-  before, between or after its words, up to eight tokens total. The CLI
-  handles the equivalent attached controls. Field lists require exactly
-  two tokens. Result requests such as `ID -j` and `ID --json=key` are refused.
+  before, between or after its words, up to eight tokens total. This
+  standalone field-list API requires exactly two tokens.
+* The CLI uses `bundled_page(snapshot, id)` for the shared UI text renderer
+  and `bundled_help_json(snapshot, id, HelpBuild)` for JSON and YAML.
+  Both require `.CompiledOnly`. The host supplies version, platform and
+  architecture. Text sorts flags and structured output retains declaration
+  order. Check the explicit defaults in `help_projection.blood` when
+  refreshing descriptors. The implementation status stays `discovered`.
+  The reference loads executable code before reporting `validated`.
+  The shared CLI policy selects format, renderer and color before this
+  adapter runs. It accepts up to 16 tokens, including leading or repeated
+  help and repeated bare field-list flags. Requests such as `ID -j`,
+  `ID --json=key`, selectors mixed with help, and passthrough are refused.
 * `global_list(snapshot, argv)` projects the four default services and the
   Traefik diagnostics dependency. Summaries and dependencies are hand
   transcribed from the service descriptors. The ownership set must match
@@ -190,7 +200,7 @@ Never expose scope selection to an end user or use discovery as authorization.
 
 Write successful text with one final newline. Handle `DiscoveryError` at the
 host boundary without echoing arbitrary input. The CLI calls this SDK for
-plain, non-TTY bundled help and field discovery. The compiled metadata
+bundled help and field discovery. The compiled metadata
 route grants no execution rights and loads no independently installed code.
 There is no standalone plugin list/describe/inspect verb in the reference.
 The test-only `__internal:sdk` adapter exposes inventory and namespace
@@ -199,7 +209,7 @@ argv through the real generated router to a capability-free handler. The
 fixture does not exercise the production CLI parser or its help selection.
 Production integration must also account
 for redaction, renderer negotiation, dynamic ownership and policy changes.
-Interactive, styled and structured command help, other flag combinations,
+Interactive text help, other flag combinations,
 external plugins, nondefault global resolution and other platforms are
 unverified or unsupported.
 
@@ -233,7 +243,10 @@ After a normal root build, compare the actual shipping CLI on Linux x86-64.
 python3 -B compare_bundled_cli.py "$lab/source" "$lab/reference/lando" ../dist/lando
 ```
 
-This compares status and both streams for nine argument lists per bundled
-command and checks twelve native refusals. It uses the existing pinned
+This compares exact status and streams for 17 piped text and field forms
+per command and six invalid duplicate controls. Nine structured forms
+per command require a single implementation status difference and exact
+remaining bytes. Twelve native refusals and five diagnostic checks cover
+unsupported requests and synthetic private values. It uses the existing pinned
 reference receipt and disposable roots. Only metadata queries reach the
 reference. The check excludes command execution and installed plugins.

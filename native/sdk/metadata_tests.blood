@@ -78,3 +78,15 @@ test "bundled help accepts split plain controls without consuming a result or pa
         assert (try command_metadata(snapshot, args)).is_err()
     }
 }
+
+test "structured help requires compiled descriptors and reports discovery only" {
+    let snapshot = register_metadata(1, .CompiledOnly, [])?
+    let build = HelpBuild { version: "test", platform: "darwin", arch: "arm64" }
+    let page = bundled_help_json(snapshot, "profile:list", build)?
+    assert page.contains("\"platform\":\"darwin\",\"arch\":\"arm64\"")
+    assert page.contains("\"implementation\":\"discovered\"") && !page.contains("validated")
+    assert page.contains("\"default\":20")
+    assert (try bundled_help_json(snapshot, "external:dump", build)).is_err()
+    let other = register_metadata(1, .CompiledLinuxDefaults, [])?
+    assert (try bundled_help_json(other, "db:export", build)).is_err()
+}

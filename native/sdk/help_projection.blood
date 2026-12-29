@@ -52,7 +52,7 @@ priv struct HelpTarget {
 }
 
 @derive(std.Json)
-priv struct HelpResult { version: str, platform: str = "linux", arch: str = "x64", target: HelpTarget }
+priv struct HelpResult { version: str, platform: str, arch: str, target: HelpTarget }
 
 @derive(std.Json)
 priv struct HelpEnvelope {
@@ -71,7 +71,9 @@ priv fn field_for(p: Parameter, flag: bool, defaults: Vec<FlagDefault>) -> HelpF
         char: if flag && p.name == "yes" { "y" } else { "" }, stdio: p.stdio.clone() }
 }
 
-priv fn machine_help(spec: HelpSpecV1, version: str) -> str fails { DiscoveryError } {
+pub struct HelpBuild { pub version: str, pub platform: str, pub arch: str }
+
+priv fn machine_help(spec: HelpSpecV1, build: HelpBuild) -> str fails { DiscoveryError } {
     let flags: Vec<HelpField> = []
     let args: Vec<HelpField> = []
     for f in spec.flags { flags.push(field_for(f, true, spec.defaults)) }
@@ -88,16 +90,53 @@ priv fn machine_help(spec: HelpSpecV1, version: str) -> str fails { DiscoveryErr
         summary: spec.summary.clone(), advertisedFormats: formats, destructive: confirmation.is_some(),
         input: HelpFields { flags, args }, plugin: spec.owner.clone(), provenance: spec.provenance.clone(),
         confirmation, resolution: Resolution { typed: spec.id.clone() } }
-    std.json.encode(HelpEnvelope { result: HelpResult { version: version.clone(), target } })
+    std.json.encode(HelpEnvelope { result: HelpResult { version: build.version.clone(),
+        platform: build.platform.clone(), arch: build.arch.clone(), target } })
 }
 
 priv fn project_help(spec: HelpSpecV1, version: str, json: bool) -> str fails { DiscoveryError } {
     if spec.api != 1 || spec.id.is_empty() || version.is_empty() { fail .Unavailable }
-    if json { return machine_help(spec, version)? }
-    let flags = spec.flags.clone()
-    flags.sort_by { a, b => a.name.cmp(b.name) }
+    if json { return machine_help(spec, HelpBuild { version: version.clone(), platform: "linux", arch: "x64" })? }
     help_text(CommandDetails {
         descriptor: CommandInfo { id: spec.id.clone(), summary: spec.summary.clone(), policy: spec.policy.clone(), mcp_eligible: false },
-        input: CommandInputs { owner: spec.owner.clone(), flags, args: spec.args.clone(),
+        input: CommandInputs { owner: spec.owner.clone(), flags: spec.flags.clone(), args: spec.args.clone(),
             streaming: spec.streaming, result_keys: [] } })?
+}
+
+// Defaults omitted from the pinned projection come from service-lando's
+// profile commands and SQL command definitions. Only registered flags render.
+priv fn bundled_defaults(id: str, flags: Vec<Parameter>) -> Vec<FlagDefault> fails { DiscoveryError } {
+    let defaults: Vec<FlagDefault> = []
+    for flag in flags {
+        let raw = match flag.name {
+            "yes" | "preview" | "any-series" | "recovery" => "false",
+            "limit" => match id {
+                "profile:list" => "20",
+                "profile:show" => "25",
+                _ => fail .Unavailable,
+            },
+            "keep-latest" => "3",
+            _ => continue,
+        }
+        let value = std.json.Value.parse(raw) ?? fail .Unavailable
+        defaults.push(FlagDefault { name: flag.name.clone(), value })
+    }
+    defaults
+}
+
+// Only the host supplies build identity. A compiled declaration does not
+// establish implementation validation, availability or execution authority.
+pub fn bundled_help_json(snapshot: Metadata, id: str, build: HelpBuild)
+    -> str fails { DiscoveryError } {
+    if snapshot.source != .CompiledOnly || build.version.is_empty() || build.platform.is_empty() || build.arch.is_empty() { fail .Unavailable }
+    let detail = describe_command(snapshot, id)?
+    let input = detail.input
+    let spec = HelpSpecV1 {
+        api: 1, id: detail.descriptor.id.clone(), owner: input.owner.clone(), provenance: "bundled",
+        version: describe_bundled(snapshot, input.owner)?.version, manifest: "",
+        summary: detail.descriptor.summary.clone(), policy: detail.descriptor.policy.clone(),
+        streaming: input.streaming, flags: input.flags.clone(), args: input.args.clone(),
+        defaults: bundled_defaults(id, input.flags)?,
+    }
+    machine_help(spec, build)?
 }
