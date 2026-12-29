@@ -58,11 +58,11 @@ describe("projectHostCodeGrants", () => {
     const before = await grants(base);
     const after = await grants(base + event("task: deploy"));
     expect(before.map(({ scope }) => scope)).toEqual(["tooling:deploy"]);
-    expect(after[0]?.digest).toBe(before[0]?.digest);
+    expect(after[0]?.digests).toEqual(before[0]?.digests);
     expect(after.slice(1)).toEqual([
       {
         scope: "event:post-start",
-        digest: expect.stringMatching(/^[0-9a-f]{64}$/u),
+        digests: [expect.stringMatching(/^[0-9a-f]{64}$/u)],
         items: [
           {
             kind: "event-command",
@@ -77,7 +77,7 @@ describe("projectHostCodeGrants", () => {
   });
 
   test("a changed task or step changes only its own digest", async () => {
-    const digests = async (content: string) => (await grants(content)).map(({ digest }) => digest);
+    const digests = async (content: string) => (await grants(content)).flatMap(({ digests }) => digests);
     const [task, step] = await digests(base + event("task: deploy"));
     const [changedTask, sameStep] = await digests(
       base.replace("echo deploy", "echo changed") + event("task: deploy"),
@@ -154,7 +154,9 @@ describe("projectHostCodeGrants", () => {
         }).pipe(Effect.provide(PluginRegistryLayer.layer), Effect.provideService(StateStore, store)),
       );
       expect(stored).toEqual(
-        (await grants(content)).map(({ scope, digest }) => ({ canonicalRoot: project, scope, digest })),
+        (await grants(content)).flatMap(({ scope, digests }) =>
+          digests.map((digest) => ({ canonicalRoot: project, scope, digest })),
+        ),
       );
     } finally {
       await rm(project, { recursive: true, force: true });

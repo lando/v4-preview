@@ -10,7 +10,8 @@ export const RESERVED_PREFIXES = ["scratch:", "global:", "meta:plugin:", "meta:g
 
 /** The built-in a reserved tooling name belongs to; no `commandAliases` setting frees one. */
 export const reservedToolingNameOwner = (name: string): string | undefined =>
-  RESERVED_TOOLING_NAMES.get(name) ?? (name.startsWith("scratch:") ? `apps:${name}` : undefined);
+  RESERVED_TOOLING_NAMES.get(name) ??
+  (name.startsWith("scratch:") ? `apps:${name}` : name.startsWith("global:") ? `meta:${name}` : undefined);
 
 // Fixed aliases per alias list, derived once: resolution asks about every alias, and help resolves often.
 const fixedAliasSets = new WeakMap<BuiltInCommandFacts["aliases"], ReadonlySet<string>>();

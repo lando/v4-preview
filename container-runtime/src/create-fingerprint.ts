@@ -12,6 +12,7 @@ import {
   landoServiceNetworkAttachments,
 } from "@lando/sdk/schema";
 import { Predicate, Result, Schema } from "effect";
+import { artifactIdentity, createArtifactIdentity } from "./artifact-input.ts";
 import { processOwnedKnobs, serviceProcessIdentity, serviceProcessIntent } from "./command-supervision.ts";
 import { acceleratedMountVolume } from "./container-mounts.ts";
 import { containerHealthcheck } from "./create-values.ts";
@@ -35,9 +36,9 @@ import { createUser } from "./service-create-lowering.ts";
 import { ServiceLoweringError } from "./service-lowering-error.ts";
 import { compileServiceProbe } from "./service-probe.ts";
 
+export { retainCreateArtifactIdentity } from "./artifact-input.ts";
 export { CREATE_CONFIG_LABEL };
 
-const CREATE_ARTIFACT_IDENTITY = "@lando/container-runtime/create-artifact";
 const SCRATCH_PLAN_EXTENSION_KEY = "@lando/core/scratch";
 
 const scratchHostExecutionRoot = (plan: AppPlanBase): string => {
@@ -48,56 +49,6 @@ const scratchHostExecutionRoot = (plan: AppPlanBase): string => {
   }
   return plan.root;
 };
-
-/** The artifact as container identity sees it: provenance metadata never recreates a container. */
-const artifactIdentity = (artifact: ServicePlan["artifact"]) => {
-  if (artifact?.kind !== "ref" || artifact.origin === undefined) return artifact;
-  const { origin: _origin, ...identity } = artifact;
-  return identity;
-};
-
-const artifactInputIdentity = (service: ServicePlan): string => {
-  const features = service.extensions["@lando/core/service-features"];
-  const steps =
-    typeof features === "object" && features !== null && "buildSteps" in features
-      ? features.buildSteps
-      : undefined;
-  return sha256Hex(
-    canonicalJson({
-      artifact: artifactIdentity(service.artifact),
-      buildSteps: Array.isArray(steps)
-        ? steps.filter(
-            (step: unknown) =>
-              typeof step !== "object" || step === null || !("phase" in step) || step.phase !== "app",
-          )
-        : [],
-    }),
-  );
-};
-
-const createArtifactIdentity = (service: ServicePlan): string => {
-  const identity = artifactInputIdentity(service);
-  const retained = service.extensions[CREATE_ARTIFACT_IDENTITY];
-  return typeof retained === "object" &&
-    retained !== null &&
-    "source" in retained &&
-    typeof retained.source === "string" &&
-    "realized" in retained &&
-    retained.realized === identity
-    ? retained.source
-    : identity;
-};
-
-export const retainCreateArtifactIdentity = (source: ServicePlan, realized: ServicePlan): ServicePlan => ({
-  ...realized,
-  extensions: {
-    ...realized.extensions,
-    [CREATE_ARTIFACT_IDENTITY]: {
-      source: createArtifactIdentity(source),
-      realized: artifactInputIdentity(realized),
-    },
-  },
-});
 
 const GPG_KEYRING_TARGET = "/run/lando/gpg-agent-keys";
 

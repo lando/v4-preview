@@ -28,10 +28,8 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  *   `core/test/live/reclaimable-storage-live.integration.test.ts`, which needs a
  *   managed Linux runtime no guide scenario selects; the `everyday-commands` case
  *   stops at the unsupported branch before reading protections.
- * - `core/src/cli/commands/doctor-missing-app-roots.ts`: its
- *   `reclaimable-runtime-storage` finding needs a verified managed Linux runtime
- *   that the doctor-walkthrough guide cannot select; its unit test covers the
- *   branch with socket fakes.
+ * - `container-runtime/src/podman/seccomp.ts`: writes a private profile copy for the engine to
+ *   read, and the in-memory scenario provider has no engine; its unit test covers the file.
  *
  * Shared sources without a single home:
  * consolidated domain command-spec modules (app-config, app-exec, app-lifecycle,
@@ -44,6 +42,41 @@ import type { HomeGuideEntry } from "./home-guide-registry.ts";
  * engine/src/operations files, engine/src/planner, landofile/src; and the remaining bundled recipe sources.
  */
 export const HOME_GUIDES: readonly HomeGuideEntry[] = [
+  {
+    feature: "app-checkpoints",
+    guide: "docs/guides/tooling/app-checkpoints.mdx",
+    sources: [
+      "core/src/cli/command-specs/app-checkpoint.ts",
+      "core/src/cli/commands/app-checkpoint.ts",
+      "data-mover/src/checkpoints.ts",
+      "data-mover/src/checkpoint-inventory.ts",
+      "data-mover/src/checkpoint-store.ts",
+      "data-mover/src/checkpoint-verify.ts",
+      "engine/src/operations/app-checkpoint.ts",
+      "engine/src/operations/checkpoint-capture.ts",
+      "engine/src/operations/checkpoint-context.ts",
+      "engine/src/operations/checkpoint-observation.ts",
+      "engine/src/operations/checkpoint-order.ts",
+      "engine/src/operations/checkpoint-removal.ts",
+      "engine/src/operations/checkpoint-restore.ts",
+      "engine/src/operations/checkpoint-runtime.ts",
+      "engine/src/operations/checkpoint-selection.ts",
+      "engine/src/operations/checkpoint-stores.ts",
+      "engine/src/operations/recovery-events.ts",
+      "git/src/worktree-head.ts",
+      "plugins/sql/src/checkpoint-desired.ts",
+      "plugins/sql/src/checkpoint-recovery-observation.ts",
+      "plugins/sql/src/checkpoint-server.ts",
+      "plugins/sql/src/checkpoint-sqlite-context.ts",
+      "plugins/sql/src/checkpoint-sqlite-fresh-lock.ts",
+      "plugins/sql/src/checkpoint-sqlite-locks.ts",
+      "plugins/sql/src/checkpoint-sqlite-payload.ts",
+      "plugins/sql/src/checkpoint-sqlite.ts",
+      "plugins/sql/src/checkpoint-target.ts",
+      "plugins/sql/src/checkpoint-version.ts",
+      "plugins/sql/src/snapshot-participant.ts",
+    ],
+  },
   {
     feature: "app-name",
     guide: "docs/guides/landofile/app-name-edge-cases.mdx",
@@ -58,6 +91,24 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "app-primary-service",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: ["engine/src/planner/primary-service.ts"],
+  },
+  {
+    feature: "app-worktrees",
+    guide: "docs/guides/tooling/git-worktrees.mdx",
+    sources: [
+      "core/src/app/worktrees.ts",
+      "core/src/cli/command-specs/app-worktree.ts",
+      "core/src/cli/commands/app-worktree.ts",
+      "engine/src/operations/app-worktree.ts",
+      "engine/src/operations/checkpoint-seed*.ts",
+      "engine/src/operations/worktree-*.ts",
+      "engine/src/planner/worktree-isolation.ts",
+      "git/src/worktree-destination.ts",
+      "git/src/worktree-filters.ts",
+      "git/src/worktree-incarnation.ts",
+      "git/src/worktree-repository.ts",
+      "git/src/worktrees.ts",
+    ],
   },
   {
     feature: "bedrock-recipe",
@@ -314,6 +365,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "data-mover/src/snapshot-retention.ts",
       "plugins/sql/src/actions.ts",
       "plugins/sql/src/checked-execution.ts",
       "plugins/sql/src/command-failure.ts",
@@ -363,6 +415,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/restore-data-series.ts",
       "plugins/sql/src/retained-target.ts",
       "plugins/sql/src/snapshot-compatibility.ts",
+      "plugins/sql/src/snapshot-retention.ts",
       "plugins/sql/src/stopped-database.ts",
       "plugins/sql/src/volume-target.ts",
     ],
@@ -377,6 +430,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/tooling/sqlite-database.mdx",
     sources: [
       "plugins/sql/src/sqlite-archive.ts",
+      "plugins/sql/src/sqlite-command-lock.ts",
       "plugins/sql/src/sqlite-command-preparation.ts",
       "plugins/sql/src/sqlite-dump.ts",
       "plugins/sql/src/sqlite-execute.ts",
@@ -389,6 +443,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/sql/src/sqlite-integrity.ts",
       "plugins/sql/src/sqlite-mount.ts",
       "plugins/sql/src/sqlite-mutation-control.ts",
+      "plugins/sql/src/sqlite-mutation-session.ts",
       "plugins/sql/src/sqlite-mutation.ts",
       "plugins/sql/src/sqlite-path.ts",
       "plugins/sql/src/sqlite-retention.ts",
@@ -427,6 +482,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "doctor-git-global-ignore",
     guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
     sources: ["core/src/cli/commands/doctor-git-global-ignore.ts"],
+  },
+  {
+    feature: "doctor-missing-app-roots",
+    guide: "docs/guides/subsystems/doctor-walkthrough.mdx",
+    sources: ["core/src/cli/commands/doctor-missing-app-roots.ts"],
   },
   {
     feature: "doctor-private-storage",
@@ -472,6 +532,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "container-runtime/src/podman/service-change.ts",
       "core/src/cli/commands/preview-changes.ts",
+      "core/src/cli/lifecycle-preview.ts",
       "engine/src/operations/preview-changes.ts",
       "engine/src/operations/service-change-judgment.ts",
       "sdk/src/schema/app-change-preview.ts",
@@ -623,6 +684,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/event-host-admission.ts",
       "engine/src/planner/event-host-choices.ts",
       "engine/src/planner/planned-host-code.ts",
+      "engine/src/project-approval/event-reach.ts",
       "engine/src/project-approval/plan-exposure.ts",
       "engine/src/project-approval/host-code-lint.ts",
       "engine/src/project-approval/host-code.ts",
@@ -630,6 +692,20 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "landofile/src/event-commands.ts",
       "landofile/src/event-host-data.ts",
       "landofile/src/host-code.ts",
+    ],
+  },
+  {
+    feature: "host-exposure-approval",
+    guide: "docs/guides/config/project-approval.mdx",
+    sources: [
+      "engine/src/planner/seccomp-profiles.ts",
+      "engine/src/project-approval/environment-exposure.ts",
+      "engine/src/project-approval/exposure.ts",
+      "engine/src/project-approval/exposure-facts.ts",
+      "engine/src/project-approval/exposure-text.ts",
+      "engine/src/project-approval/host-files.ts",
+      "engine/src/project-approval/input-exposure.ts",
+      "landofile/src/project-host-inventory.ts",
     ],
   },
   {
@@ -724,7 +800,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "orphaned-data-root-reclaim",
     guide: "docs/guides/cli/everyday-commands.mdx",
     sources: [
+      "data-mover/src/recovery-catalog.ts",
+      "data-mover/src/recovery-journal.ts",
+      "data-mover/src/recovery-owner.ts",
       "engine/src/operations/apps-gc.ts",
+      "engine/src/operations/apps-gc-revalidation.ts",
+      "engine/src/operations/missing-app-root-schema.ts",
+      "engine/src/operations/missing-root-candidates.ts",
+      "engine/src/operations/missing-root-recovery.ts",
+      "engine/src/operations/missing-root-sources.ts",
       "engine/src/operations/orphaned-data-roots.ts",
       "engine/src/operations/reclaimable-storage.ts",
       "engine/src/operations/reclaimable-storage-schema.ts",
@@ -1029,6 +1113,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/scratch-app/fork-copy.ts",
       "engine/src/scratch-app/fork-copy-warning.ts",
       "engine/src/scratch-app/fork-input-exclusions.ts",
+      "engine/src/scratch-app/fork-inputs.ts",
       "engine/src/scratch-app/fork-policy.ts",
       "engine/src/scratch-app/fork-source.ts",
     ],
@@ -1484,7 +1569,13 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "user-app-destroy",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
-    sources: ["core/src/cli/command-specs/app-destroy.ts"],
+    sources: [
+      "core/src/cli/command-specs/app-destroy.ts",
+      "core/src/cli/commands/destroy-preview.ts",
+      "engine/src/operations/destroy-preview.ts",
+      "engine/src/operations/destroy-resolution.ts",
+      "sdk/src/schema/app-destroy-preview.ts",
+    ],
   },
   {
     feature: "user-app-info",

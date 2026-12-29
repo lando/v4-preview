@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { runAppEvent } from "../../src/operations/events.ts";
+import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { compiledEventFixture } from "./compiled-event-fixture.ts";
 
 test.each([
@@ -78,7 +79,16 @@ test("retains authored host expressions while project expressions use captured c
   });
   try {
     // When the event receives runtime context.
-    await h.event();
+    const checked: string[] = [];
+    const approvals = Layer.succeed(ProjectApprovals, ({ grants }, mode) =>
+      Effect.sync(() => void checked.push(...grants.map(({ scope }) => `${mode} ${scope}`))),
+    );
+    await Effect.runPromise(
+      runAppEvent(h.plan, "pre-start", { CANARY: "runtime-canary" }).pipe(
+        Effect.provide(Layer.merge(h.runtime, approvals)),
+      ),
+    );
+    expect(checked).toEqual(["check environment:CANARY"]);
     // Then only the authored host expression consumes it.
     expect(h.canonical[0]?.command).toBe("runtime-canary");
     expect(h.specs[0]?.command[2]).toBe("captured-canary");

@@ -40,12 +40,19 @@ export const fetchRemoteRelative = async (
 
   const fragment = await readPinnedFragment(
     { source: origin.identity, path, version: origin.resolved },
-    ctx,
+    {
+      ...ctx,
+      beforeRemoteAcquire: async (signal) => {
+        await origin.beforeRemoteAcquire?.(signal);
+        await ctx.beforeRemoteAcquire?.(signal);
+      },
+    },
     {
       sourceId,
       version: origin.resolved,
       cacheKind: origin.kind,
       fragmentRelPath: path,
+      signal,
       openCached: async () =>
         origin.key.kind === "git"
           ? runSource(cache.openGit(origin.key.commit), signal)

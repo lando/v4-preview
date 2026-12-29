@@ -19,6 +19,21 @@ export const CONTAINER_UNAVAILABLE_EVENTS = HOST_EVENT_CONTAINER_FORBIDDEN_NAMES
 export const hasActiveStep = ({ events }: Pick<AppPlan, "events">, event: string): boolean =>
   events?.[event]?.some(({ status }) => status === "active") === true;
 
+/** Events that a start runs before it builds images. */
+export const EVENTS_BEFORE_FIRST_BUILD = ["pre-init", "post-init", "pre-start"] as const;
+
+export const STEP_CAN_WRITE_IT = "An event step that runs before the build can still change that.";
+
+/** Whether a step runs before the last build of an operation, so that it can still write what the build reads. */
+export const stepsCanPrepareBuild = (
+  plan: Pick<AppPlan, "events">,
+  operation: "start" | "restart" | "rebuild",
+): boolean =>
+  [
+    ...EVENTS_BEFORE_FIRST_BUILD,
+    ...(operation === "start" ? [] : [`pre-${operation}`, "pre-stop", "post-stop"]),
+  ].some((event) => hasActiveStep(plan, event));
+
 /** Events that run before Lando brings services down, where a service may already be down. */
 const TEARDOWN_PRE_EVENTS = ["pre-stop", "pre-restart", "pre-rebuild", "pre-destroy"] as const;
 type TeardownPreEvent = (typeof TEARDOWN_PRE_EVENTS)[number];
@@ -32,6 +47,21 @@ export const isContainerUnavailableEvent = (event: string): event is HostEventCo
 /** A `cmd` step that runs in a one-off container of its service, which needs no running service. */
 export const isEphemeralStep = (step: string | object): boolean =>
   typeof step !== "string" && "ephemeral" in step && step.ephemeral === true;
+
+/** Destroy also runs the init and stop hooks, except for ephemeral post-stop steps. */
+export const applicableTeardownHooks = (plan: AppPlan, operation: "stop" | "destroy") => {
+  const events = ["pre-init", "post-init", "pre-destroy", "pre-stop", "post-stop", "post-destroy"] as const;
+  return events.filter(
+    (event) =>
+      (operation === "destroy" || !event.endsWith("-destroy")) &&
+      plan.events[event]?.some(
+        ({ status, step }) =>
+          status === "active" &&
+          (typeof step === "string" || step.if !== false) &&
+          !(operation === "destroy" && event === "post-stop" && isEphemeralStep(step)),
+      ),
+  );
+};
 
 /**
  * The service a project `cmd` step execs in, or undefined for a host step, an ephemeral step, and

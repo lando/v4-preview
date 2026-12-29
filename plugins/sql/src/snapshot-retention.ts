@@ -1,3 +1,4 @@
+import { forSnapshotRetention } from "@lando/data-mover/snapshot-retention";
 import {
   type SnapshotFilter,
   type SnapshotInfo,
@@ -10,6 +11,9 @@ import type { SqlMover } from "./actions.ts";
 
 export const DEFAULT_SNAPSHOT_KEEP_LATEST = 3;
 
+export const listForRetention = (mover: Pick<SqlMover, "listSnapshots">, filter: SnapshotFilter) =>
+  forSnapshotRetention(mover.listSnapshots(filter));
+
 /** Catalog identity of a snapshot, independent of the scope that listed it. */
 const snapshotCatalogKey = (snapshot: SnapshotInfo): string =>
   JSON.stringify([
@@ -17,6 +21,7 @@ const snapshotCatalogKey = (snapshot: SnapshotInfo): string =>
     snapshot.owner.ownerKey,
     snapshot.store.app,
     snapshot.store.store,
+    snapshot.store.scope,
     snapshot.id,
   ]);
 
@@ -35,7 +40,7 @@ export const removeConfirmedSnapshots = Effect.fnUntraced(function* (
   },
 ) {
   const approved = new Map(confirmed.snapshots.map((snapshot) => [snapshotCatalogKey(snapshot), snapshot]));
-  const current = yield* mover.listSnapshots(filter);
+  const current = yield* listForRetention(mover, filter);
   const unchanged = current.filter((snapshot) => {
     const previous = approved.get(snapshotCatalogKey(snapshot));
     return (
@@ -46,7 +51,21 @@ export const removeConfirmedSnapshots = Effect.fnUntraced(function* (
       snapshotInPruneBucket(snapshot, confirmed.recovery, confirmed.includeUpgrade)
     );
   });
-  return yield* Effect.forEach(unchanged, (snapshot) =>
-    mover.removeSnapshot(snapshotHandle(snapshot)).pipe(Effect.as(snapshot.id)),
+  const removed = yield* Effect.forEach(unchanged, (snapshot) =>
+    mover.removeSnapshot(snapshotHandle(snapshot)).pipe(
+      Effect.as(snapshot.id),
+      Effect.catchTag("DataTransferError", (failure) =>
+        Effect.gen(function* () {
+          if (failure.operation !== "remove-checkpoint-member") return yield* failure;
+          const latest = yield* listForRetention(mover, filter);
+          const key = snapshotCatalogKey(snapshot);
+          const stillEligible = latest.some(
+            (info) => snapshotCatalogKey(info) === key && (info.checkpointRefs?.length ?? 0) === 0,
+          );
+          if (stillEligible) return yield* failure;
+        }),
+      ),
+    ),
   );
+  return removed.filter((id) => id !== undefined);
 });

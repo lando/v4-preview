@@ -123,6 +123,7 @@ export const appIncludesVerify = Effect.fn("AppIncludesVerify.verify")(function*
       })),
       runtime.compilationContext?.env,
       runtime.pendingSites,
+      runtime.environmentRecorder,
     )),
     recorder: runtime.recorder,
   };

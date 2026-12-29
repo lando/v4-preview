@@ -42,6 +42,7 @@ import * as Events from "../../src/services/event-service.ts";
 import * as Process from "../../src/services/process-runner.ts";
 import * as Secrets from "../../src/services/secret-store.ts";
 import * as Tooling from "../../src/services/tooling-engine.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 
 export const connection = (reference: string, port: number): DatabaseConnection => ({
@@ -206,6 +207,7 @@ export const appliedClientFixture = (
     ),
   );
   const layer = Layer.mergeAll(
+    approvedProjectsLayer,
     Process.layer,
     resolver,
     plugin,

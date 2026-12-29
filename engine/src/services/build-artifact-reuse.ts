@@ -26,12 +26,16 @@ export const reuseOperationBuilds = Effect.fnUntraced(
       if (earlier === undefined) return undefined;
       const { source, artifact } = earlier;
       if (source !== (yield* knownSourceArtifact(provider, target, refresh))) return undefined;
-      const { buildKey } = yield* buildStepFor(provider, serviceWithResolvedDigest(target, source), plan);
+      const { buildKey, contextDigest } = yield* buildStepFor(
+        provider,
+        serviceWithResolvedDigest(target, source),
+        plan,
+      );
       if (buildKey !== earlier.buildKey) return undefined;
       if (artifact.origin === "build" && (yield* provider.findArtifact({ ref: artifact.ref })) === undefined)
         return undefined;
       // The plan can have gained start overlays since, so only the image comes from the earlier build.
-      reused.push({ ...earlier, service: serviceWithArtifact(target, artifact) });
+      reused.push({ ...earlier, service: serviceWithArtifact(target, artifact, contextDigest) });
     }
     return reused;
   },

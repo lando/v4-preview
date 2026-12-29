@@ -120,7 +120,7 @@ const runSelectEither = (options: FakeRegistryOptions, providerId?: string) =>
     Effect.gen(function* () {
       const registry = yield* RuntimeProviderRegistry;
       return yield* registry
-        .select(providerId === undefined ? undefined : ({ provider: ProviderId.make(providerId) } as never))
+        .select(providerId === undefined ? undefined : ProviderId.make(providerId))
         .pipe(Effect.result);
     }).pipe(
       Effect.provide(RuntimeProviderRegistryLayer.layer.pipe(Layer.provide(buildDependencyLayer(options)))),

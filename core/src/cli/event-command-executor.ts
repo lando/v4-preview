@@ -16,6 +16,7 @@ import { nonInteractiveView } from "../interaction/service";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BuiltInCommandCatalog } from "./built-in-command-catalog-service";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
+import { eventPreviewsOf } from "./built-in-event-commands";
 import { ChildOutput } from "./child-output";
 import { flagDefinitionsForCommand } from "./command-input";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-lifecycle";
@@ -83,6 +84,7 @@ export const makeEventCommandExecutor = (
   fixedEntries: ReadonlyArray<BuiltInCommandEntry> = [],
 ): Context.Service.Shape<typeof EventCommandExecutor> =>
   EventCommandExecutor.of({
+    isPreview: eventPreviewsOf(fixedEntries),
     validate: Effect.fn("EventCommandExecutor.validate")(function* (resolved: EventCommandExecutorInput) {
       const callerContext = yield* Effect.context<never>();
       const mergedContext = mergeExecutorContext(runtimeContext, callerContext);

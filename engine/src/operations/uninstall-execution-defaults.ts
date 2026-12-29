@@ -2,6 +2,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { LandoPaths } from "@lando/paths";
+import { UninstallProtectedPathError } from "@lando/sdk/errors";
 import { HostEnvironment } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
@@ -16,7 +17,6 @@ import { TerminableAgentRelayWorkerRecord } from "../subsystems/ssh-agent/worker
 import { terminateOwnedAgentRelayWorker } from "../subsystems/ssh-agent/worker-state.ts";
 import { CORE_VERSION } from "../version.ts";
 import { defaultReadText, tryReadText } from "./uninstall-input";
-import { UninstallProtectedPathError } from "./uninstall-protected-paths.ts";
 
 export const defaultRemove = (path: string): Promise<void> => rm(path, { recursive: true, force: true });
 

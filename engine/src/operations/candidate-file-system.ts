@@ -50,18 +50,13 @@ export const makeCandidateReads = () => {
     else if (known.entry === undefined && read.entry !== undefined)
       refusals.set(read.path, { ...known, entry: read.entry });
   };
-  // The failures this filesystem returned for refused reads: a read site recognizes its own
-  // refusal by identity, never by what a message says.
-  const refusalFailures = new WeakSet<object>();
   const notRead = (path: string) => {
     record({ path });
-    const failure = new FilePermissionError({
+    return new FilePermissionError({
       message: `Candidate lint does not read ${path}: it is outside the candidate.`,
       path,
       remediation: REMEDIATION,
     });
-    refusalFailures.add(failure);
-    return failure;
   };
   const text = (path: string, entry: MountedEntry) =>
     Effect.map(fileBytes(path, entry), (bytes) => new TextDecoder().decode(bytes));
@@ -105,7 +100,5 @@ export const makeCandidateReads = () => {
       stage = "planning";
     },
     refusals: (): readonly RefusedRead[] => [...refusals.values()],
-    isRefusal: (failure: unknown): boolean =>
-      typeof failure === "object" && failure !== null && refusalFailures.has(failure),
   };
 };

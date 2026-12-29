@@ -98,6 +98,7 @@ test.each(["start", "restart", "rebuild"] as const)(
   "%s --dry-run succeeds with a missing secret and no runtime, and changes nothing",
   async (operation) => {
     const project = await makeProject({ ".lando.yml": landofile });
+    expect((await project.run("app:trust")).status).toBe(0);
     const before = await project.state();
 
     const machine = await project.run(operation, "--dry-run", "--format=json");
@@ -191,22 +192,20 @@ test.each(["up", "again", "fresh"])(
       ".lando.ts": `export default { name: "preview-ts", commandAliases: { custom: { up: "app:start", again: "app:restart", fresh: "app:rebuild" } } };`,
     };
     for (const project of [await makeProject(typed, CUSTOM_ALIASES), await makeProject(inApp)]) {
-      const leading = await project.run("--trust-project", alias, "--dry-run", "--format=json");
-      expect(leading.status, leading.output).toBe(2);
-      expect(resultEnvelope(leading.stdout).error).toMatchObject({
-        _tag: "CommandInputValidationError",
-        field: "trust-project",
-      });
-      expect(await project.approvals()).toBe(false);
-
-      // Nothing names the command before the project is approved, so the approval error comes first.
-      const trailing = await project.run(alias, "--dry-run", "--trust-project", "--format=json");
-      expect(trailing.status, trailing.output).toBe(1);
-      const { error } = resultEnvelope(trailing.stdout);
-      expect(error._tag).toBe("HostApprovalRequiredError");
-      expect(error.remediation).toContain("lando app:trust");
-      expect(error.remediation).not.toContain("--trust-project");
-      expect(await project.approvals()).toBe(false);
+      for (const args of [
+        ["--trust-project", alias, "--dry-run"],
+        [alias, "--dry-run", "--trust-project"],
+      ]) {
+        const refused = await project.run(...args, "--format=json");
+        expect(refused.status, refused.output).toBe(2);
+        expect(resultEnvelope(refused.stdout).error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          field: "trust-project",
+          reason: "conflict",
+          remediation: expect.stringContaining("lando app:trust"),
+        });
+        expect(await project.approvals()).toBe(false);
+      }
     }
   },
 );

@@ -3,10 +3,10 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { UninstallProtectedPathError } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { peekAdvisoryLockRecord } from "@lando/state-store/lock";
 import { Effect } from "effect";
-import { UninstallProtectedPathError } from "../../../src/operations/uninstall-protected-paths.ts";
 import { ensureHostProxyContainerDirectory } from "../../../src/subsystems/host-proxy/run-directory.ts";
 import { terminateOwnedHostProxyWorkersInRoot } from "../../../src/subsystems/host-proxy/worker-ownership.ts";
 import { withAgentRelayWorkerLock } from "../../../src/subsystems/ssh-agent/worker-state.ts";

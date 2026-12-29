@@ -90,6 +90,7 @@ export interface RemoteIncludeOrigin {
   readonly identity: string;
   readonly acquisitionSource: string;
   readonly authorizeHostAccess?: import("@lando/source-acquisition").GitHostAccessApproval;
+  readonly beforeRemoteAcquire?: ResolveContext["beforeRemoteAcquire"];
   readonly resolved: string;
   readonly snapshotRoot: string;
   readonly key: SourceKey;
@@ -107,6 +108,7 @@ export interface ResolveContext {
   readonly pendingSites?: ParsedPendingSite[] | undefined;
   readonly ancestors?: ReadonlyArray<string>;
   readonly remoteOrigin?: RemoteIncludeOrigin | undefined;
+  readonly beforeRemoteAcquire?: ((signal: AbortSignal) => Promise<void>) | undefined;
   readonly loadScope: LandofileLoadScope | undefined;
   readonly appRoot: string;
   readonly sourceRoot: string;

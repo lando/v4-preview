@@ -1,6 +1,4 @@
-import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
-import { locateOpened } from "@lando/data-mover/host-file";
+import { realpath } from "node:fs/promises";
 import { isPathWithin } from "@lando/paths";
 import { EnvironmentValueResolutionError, SecretNotFoundError, isErrnoCode } from "@lando/sdk/errors";
 import {
@@ -10,14 +8,12 @@ import {
   type SecretFileSource,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { physicalBind } from "../project-approval/exposure-facts.ts";
+import { readHostFile } from "../project-approval/host-files.ts";
 import { reviewedSecretFile } from "../project-approval/reviewed-secret-files.ts";
 import { resolveScopedHostEnv } from "./host-execution-context.ts";
 
 type HostSource = Exclude<SecretFileSource, { readonly kind: "value" }>;
 type PlannedFrom = Pick<AppPlanBase, "root" | "metadata">;
-
-const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 
 const missing = (secret: string, message: string, remediation: string) =>
   new SecretNotFoundError({ secret, message, remediation });
@@ -33,32 +29,16 @@ export const secretFileTooLarge = (secret: string) =>
     remediation: "Deliver a smaller secret, or mount a large file that is not secret.",
   });
 
-/** The reviewed file's bytes, or why it is not that file. Reads one byte past the limit to notice it. */
+/** The reviewed file's bytes, or why it is not that file. */
 const readReviewed = async (plan: PlannedFrom, path: string) => {
   const root = await realpath(plan.root);
-  const admitted = (location: string) => isPathWithin(root, location) || reviewedSecretFile(plan, location);
-  const physical = await physicalBind(path);
-  if (!admitted(physical)) return { kind: "unreviewed" } as const;
-  const handle = await open(physical, OPEN_FLAGS);
-  try {
-    // A container that can write the project could swap a folder for a link between the check and the open.
-    const { location, replaced } = await locateOpened({ handle, path: physical });
-    if (replaced || !admitted(location)) return { kind: "unreviewed" } as const;
-    if (!(await handle.stat()).isFile()) return { kind: "not-a-file" } as const;
-    const bytes = new Uint8Array(SECRET_FILE_MAX_BYTES + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-    }
-    return { kind: "content", content: bytes.slice(0, length) } as const;
-  } finally {
-    await handle.close();
-  }
+  return readHostFile(path, {
+    limit: SECRET_FILE_MAX_BYTES,
+    admits: (location) => isPathWithin(root, location) || reviewedSecretFile(plan, location),
+  });
 };
 
-const readHostFile = Effect.fnUntraced(function* (
+const readSecretFile = Effect.fnUntraced(function* (
   plan: PlannedFrom,
   name: string,
   path: string,
@@ -87,7 +67,7 @@ const readHostFile = Effect.fnUntraced(function* (
         `Secret ${name} reads ${path}, which is not a regular file.`,
         `Point secrets.${name}.file at a regular file.`,
       );
-    case "unreviewed":
+    case "refused":
       return yield* unusable(
         name,
         `Secret ${name} reads ${path}, which leads outside the project to a file no one approved.`,
@@ -102,7 +82,7 @@ export const readHostSecret = Effect.fnUntraced(function* (
   { name }: Pick<SecretFilePlan, "name">,
   source: HostSource,
 ): Effect.fn.Return<Uint8Array, SecretNotFoundError | EnvironmentValueResolutionError> {
-  if (source.kind === "file") return yield* readHostFile(plan, name, source.path);
+  if (source.kind === "file") return yield* readSecretFile(plan, name, source.path);
   const value = ((yield* resolveScopedHostEnv()) ?? process.env)[source.variable];
   if (value === undefined)
     return yield* missing(

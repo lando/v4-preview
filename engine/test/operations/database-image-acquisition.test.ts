@@ -21,6 +21,7 @@ import { restartApp } from "../../src/operations/restart.ts";
 import { startApp } from "../../src/operations/start.ts";
 import * as BuildOrchestrator from "../../src/services/build-orchestrator.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import {
   databaseRuntime,
@@ -107,7 +108,11 @@ const databaseApp = (input: {
       ...service,
       ...(input.dockerfile === true
         ? {
-            artifact: { kind: "build" as const, context: AbsolutePath.make(makeProcessTestDir("lando-db-")) },
+            artifact: {
+              kind: "build" as const,
+              context: AbsolutePath.make(makeProcessTestDir("lando-db-")),
+              specInline: "FROM scratch",
+            },
           }
         : {}),
       ...(input.secretEnvironment === undefined
@@ -283,7 +288,10 @@ const databaseApp = (input: {
 };
 
 const start = (app: ReturnType<typeof databaseApp>) =>
-  startApp({ noSnapshot: true }, app.target).pipe(Effect.provide(app.layer));
+  startApp({ noSnapshot: true }, app.target).pipe(
+    Effect.provide(approvedProjectsLayer),
+    Effect.provide(app.layer),
+  );
 
 const applied = versionedPlan(plan, web, "11.4");
 const mariadb = (version: string): Image => ({

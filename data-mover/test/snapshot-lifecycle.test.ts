@@ -41,13 +41,17 @@ test.each(["copy", "native"] as const)(
   (mode) =>
     withCatalog(async (f) => {
       // Given a disk store whose bucket preparation fails after artifact acquisition.
-      const storage = StateStore.of({ ...f.stateStore, open: () => Effect.fail(storeFailure()) });
+      const storage = StateStore.of({
+        ...f.stateStore,
+        open: (spec) =>
+          typeof spec.root === "object" ? Effect.fail(storeFailure()) : f.stateStore.open(spec),
+      });
       // When creating a snapshot.
       const result = await runScoped(
         f.mover(f.recording, storage).snapshot(store, { volumeSnapshot: mode }).pipe(Effect.result),
       );
       // Then neither a completed archive nor a native ref nor a sidecar survives.
-      expect(result._tag).toBe("Failure");
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "open" } });
       expect((await f.files()).filter((name) => /\.(json|tar)\b/u.test(name))).toEqual([]);
       expect(f.artifacts.size).toBe(0);
       expect(f.removals.length).toBe(mode === "native" ? 1 : 0);
@@ -60,7 +64,10 @@ test.each(["copy", "native"] as const)("interrupted %s creation rolls back a ret
     const ready = await run(Deferred.make<void>());
     const storage = StateStore.of({
       ...f.stateStore,
-      open: () => Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never)),
+      open: (spec) =>
+        typeof spec.root === "object"
+          ? Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never))
+          : f.stateStore.open(spec),
     });
     // When the snapshot fiber is interrupted before committing.
     await runScoped(

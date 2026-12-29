@@ -73,7 +73,7 @@ test.skipIf(!liveEnabled)(
           "",
         ].join("\n"),
       );
-      const started = await lando(["start", "--format=json"]);
+      const started = await lando(["start", "--trust-project", "--format=json"]);
       expect(started.exitCode, started.artifact).toBe(0);
       const seeded = await lando([
         ...query,
@@ -250,7 +250,7 @@ test.skipIf(!liveEnabled)(
           "",
         ].join("\n"),
       );
-      const started = await lando(["start", "--format=json"]);
+      const started = await lando(["start", "--trust-project", "--format=json"]);
       expect(started.exitCode, started.artifact).toBe(0);
 
       // Given a MySQL table holding a marker row.

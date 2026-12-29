@@ -10,6 +10,7 @@ import {
 import {
   type ProviderError,
   type RuntimeProviderShape,
+  StateStore,
   type StateStoreShape,
   physicalVolumeLockKey,
 } from "@lando/sdk/services";
@@ -210,7 +211,11 @@ export const withPlanVolumeCoordination = Effect.fn("Lifecycle.withPlanVolumeCoo
     volumes: ReadonlyArray<LocatedPlanVolume>,
     body: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> =>
-    withCreatedVolumes(body).pipe(Effect.provideService(ActiveLocatedVolumes, volumes));
+    // A held delete must see the journal in the store whose locks it owns.
+    withCreatedVolumes(body).pipe(
+      Effect.provideService(ActiveLocatedVolumes, volumes),
+      Effect.provideService(StateStore, input.stateStore),
+    );
 
   // Re-observe after acquire; if the locked key set changed, release and retry.
   while (true) {

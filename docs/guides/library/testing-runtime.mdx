@@ -166,6 +166,10 @@ by core tests.
 
 TestRuntimeProvider implements the data-plane methods in memory so contract tests can run without a live container runtime (`in-memory`).
 
+Managed Podman saves the recording engine's `EngineIdentity` in `VolumeSnapshotRef.engine`. Older references may omit it. If you implement the optional `inspectVolumeSnapshot`, check the exact snapshot without starting or repairing the runtime. Return a `VolumeSnapshotInspection` with the observed `engine` and `status` (`present` or `absent`). Fail if the engine or image changed or the result is uncertain.
+
+In `removeVolumeSnapshot`, check the live engine's fingerprint against any recorded fingerprint before deleting the snapshot or confirming it's gone. If the caller supplies `expectedEngine`, its fingerprint must match too.
+
 ### Test a provider plugin
 
 `runProviderContract` runs the checks every provider must pass. It starts small test apps through your provider, then inspects, stops, and removes them. Point it at a real engine and it creates real containers and volumes, so give the test a few minutes.

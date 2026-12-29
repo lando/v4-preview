@@ -31,8 +31,9 @@ const run = async (
   exitCode: number,
 ) => {
   const engine = new FakeEngine({ stdout: archive, exitCode }).inject("container.list", Effect.succeed(list));
-  const image = { Id: "sha256:snapshot", Size: 1, RepoDigests: [] };
-  engine.assets.images.set("localhost/lando-volume-snapshot:saved", image);
+  const tag = "localhost/lando-volume-snapshot:saved";
+  const image = { Id: `sha256:${"a".repeat(64)}`, Size: 1, RepoTags: [tag] };
+  engine.assets.images.set(tag, image);
   engine.assets.volumes.set(volume.store, {
     Name: volume.store,
     Labels: { "dev.lando.volume-instance": "gen-1" },

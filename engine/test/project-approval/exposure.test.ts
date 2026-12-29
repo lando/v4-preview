@@ -400,7 +400,7 @@ test("unattended container security reviews deny without prompting or recording 
       Effect.gen(function* () {
         for (const [key, value] of [
           ["privileged", true],
-          ["cap_add", ["NET_BIND_SERVICE"]],
+          ["cap_add", ["NET_ADMIN"]],
           ["devices", ["/dev/inert-fixture:/dev/inert-fixture"]],
         ] as const) {
           const service = makeServicePlanFixture({ extensions: { compose: { [key]: value } } });
@@ -991,6 +991,34 @@ test.each([
     }
   },
 );
+
+test.each([
+  ["an env file", '    image: alpine:3.22\n    env_file: ["../{{ services.db.port }}.env"]\n'],
+  ["a build folder", '    build: "../{{ services.db.port }}"\n'],
+])("template consent refuses %s whose place only planning knows", async (_label, setting) => {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-template-unfilled-")));
+  try {
+    const root = join(temp, "project");
+    const file = join(root, ".lando.yml");
+    const yaml = `name: unfilled\nservices:\n  web:\n    type: compose\n${setting}  db:\n    type: postgres\n`;
+    await Bun.write(file, yaml);
+    const refusal = await Effect.runPromise(
+      prepareTemplateProjectExposures({
+        projectRoot: root,
+        rootPin: await pinProjectApprovalRoot(root),
+        projectedLandofile: await Effect.runPromise(loadLandofileFile(file)),
+        actionFingerprint: "normalized-template-actions",
+        expectedFinalFiles: [{ path: ".lando.yml", digest: sha256Hex(yaml) }],
+      }).pipe(Effect.flip),
+    );
+    expect(refusal).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "template-host-exposure", file }],
+    });
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});
 
 test("scratch retains only exact engine-owned pinned infrastructure binds", async () => {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "lando-scratch-infrastructure-")));
