@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { resolveManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths } from "@lando/paths";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  ProviderUnavailableError,
+  UninstallRelocatedStorageError,
+  UninstallResourceCleanupError,
+} from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
-import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
-import { UninstallResourceCleanupError } from "../../src/install/uninstall-cleanup-error.ts";
 import { makePrepareUninstallCleanup } from "../../src/install/uninstall-discovery.ts";
 import {
   MANAGED_VERSION_PROBE_TIMEOUT_MS,

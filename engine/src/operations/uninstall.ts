@@ -1,9 +1,20 @@
+import { existsSync } from "node:fs";
 import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
 import { type ColdConfigSnapshot, normalizeHostPlatform } from "@lando/paths";
 import {
   type ConfigError,
   type HostChangeFailedError,
+  type LandoInUseError,
   type PrivilegeError,
+  UninstallContributionConflictError,
+  type UninstallForgetEngineNeedsPurgeError,
+  type UninstallForgetEngineUnknownError,
+  type UninstallRelocatedStorageError,
+  type UninstallUnattributableRecordsError,
+  type UninstallUndoNeedsPurgeError,
+  type UninstallUndoUnavailableError,
+  type UninstallUndoUnknownError,
+  type UninstallUnverifiedEnginesError,
   causeMessage,
 } from "@lando/sdk/errors";
 import {
@@ -17,9 +28,10 @@ import {
   UninstallStepResult,
 } from "@lando/sdk/schema";
 import { PrivilegeService, ProcessRunner } from "@lando/sdk/services";
+import { holdExclusiveLandoUse } from "@lando/state-store/in-use-lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
-import { type Context, Effect, Option, Result, Schema } from "effect";
+import { type Context, Effect, Option, Result, Schema, type Scope } from "effect";
 import { configRootFailure } from "../config/roots.ts";
 import { privilegePurpose } from "../host-changes/plan.ts";
 import {
@@ -28,38 +40,22 @@ import {
   makeHostChangeReceiptStore,
 } from "../host-changes/receipts.ts";
 import { PurgeEngineReport } from "../install/purge-engine-report";
-import {
-  type UninstallRelocatedStorageError,
-  refuseRelocatedManagedStorage,
-} from "../install/relocated-storage-refusal";
+import { refuseRelocatedManagedStorage } from "../install/relocated-storage-refusal";
 import { type HostMaintainersTeardown, HostMaintenanceRegistry } from "../runtime/host-maintenance";
 import type { ManagedProviderMachineClassification } from "../runtime/managed-provider-machine";
 import { CORE_VERSION } from "../version.ts";
-import {
-  type ElevateCapability,
-  UninstallContributionConflictError,
-  conflictResultStep,
-} from "./uninstall-contributions";
+import { type ElevateCapability, conflictResultStep } from "./uninstall-contributions";
 import { executeUninstall, undoRedactor } from "./uninstall-execution";
 import { defaultTeardownHostProxySessions } from "./uninstall-execution-defaults";
 import {
-  type UninstallUndoNeedsPurgeError,
-  type UninstallUndoUnavailableError,
-  type UninstallUndoUnknownError,
   type UnreadableReceipts,
   stepNeedsPrivilege,
   validateUndoSelection,
 } from "./uninstall-host-changes.ts";
-import { uninstallPaths } from "./uninstall-input";
+import { canonicalRoot, uninstallFallbackPaths, uninstallPaths } from "./uninstall-input";
 import { buildUninstallPlanWithContributions } from "./uninstall-plan";
 import { type UninstallPlanBuild, presentUninstallPlan } from "./uninstall-plan-protection";
-import {
-  type UninstallForgetEngineNeedsPurgeError,
-  type UninstallForgetEngineUnknownError,
-  type UninstallUnattributableRecordsError,
-  type UninstallUnverifiedEnginesError,
-  validateForgetEngines,
-} from "./uninstall-purge-claims.ts";
+import { validateForgetEngines } from "./uninstall-purge-claims.ts";
 
 export { plural } from "../install/uninstall-cleanup-error";
 export { contributedStepId } from "./uninstall-contributions";
@@ -71,7 +67,6 @@ export {
   managedPodmanUnshareRmInvocation,
 } from "./uninstall-runtime-dir";
 export {
-  UninstallRuntimeDirError,
   formatUninstallRuntimeDirStepError,
   leftoverUninstallRuntimeDirError,
   uninstallRuntimeDirRemediation,
@@ -247,7 +242,7 @@ const privilegedPurpose = (build: UninstallPlanBuild): string | undefined => {
   return summaries.length === 0 ? undefined : privilegePurpose(summaries);
 };
 
-export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
+const runUninstall = Effect.fn("AppOperation.uninstall")(function* (
   options: UninstallOptions = {},
   coldConfig?: ColdConfigSnapshot,
 ): Effect.fn.Return<
@@ -262,13 +257,29 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
   | UninstallUnattributableRecordsError
   | UninstallRelocatedStorageError
   | PrivilegeError
-  | HostChangeFailedError,
-  PrivateFileAccessService
+  | HostChangeFailedError
+  | LandoInUseError,
+  PrivateFileAccessService | Scope.Scope
 > {
   const paths = yield* Effect.try({
     try: () => uninstallPaths(options, coldConfig),
     catch: configRootFailure,
   });
+  const dryRun = options.dryRun === true;
+  const lock = dryRun ? undefined : yield* holdExclusiveLandoUse(paths.roots.userDataRoot);
+  let fallbackLock: Effect.Success<ReturnType<typeof holdExclusiveLandoUse>> | undefined;
+  if (!dryRun && options.yes === true && options.purge === true) {
+    const fallback = yield* Effect.try({
+      try: () => uninstallFallbackPaths(options).roots.userDataRoot,
+      catch: configRootFailure,
+    });
+    if (canonicalRoot(fallback) !== canonicalRoot(paths.roots.userDataRoot)) {
+      // Removing config.yml can send a concurrent command to the fallback root.
+      const fallbackExisted = existsSync(fallback);
+      fallbackLock = yield* holdExclusiveLandoUse(fallback);
+      fallbackLock.retireDataRoot(fallbackExisted ? null : fallback);
+    }
+  }
   const hostMaintenanceRegistry = yield* Effect.serviceOption(HostMaintenanceRegistry);
   const privilege = yield* Effect.serviceOption(PrivilegeService);
   const runner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
@@ -288,7 +299,6 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     ...(elevate === undefined ? {} : { elevate }),
     teardownHostProxySessions,
   };
-  const dryRun = options.dryRun === true;
   const yes = options.yes === true;
   const requestedMode: UninstallMode | undefined =
     options.purge === true ? "purge" : options.keepData === true ? "keep-data" : undefined;
@@ -351,13 +361,27 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
         if (purpose !== undefined && options.elevate === undefined && Option.isSome(privilege)) {
           sessionElevate = (yield* privilege.value.openSession(purpose)).elevate;
         }
-        return yield* Effect.promise(() =>
-          executeUninstall(resolvedOptions, mode, hostMaintenanceRegistry, sessionElevate, {
-            receipts,
-            receiptStore,
-            ...(runner === undefined ? {} : { runner }),
-            ...(planBuild === undefined ? {} : { planBuild }),
-          }),
+        let pending: Promise<UninstallResult> | undefined;
+        return yield* Effect.promise(
+          (signal) =>
+            (pending = executeUninstall(resolvedOptions, mode, hostMaintenanceRegistry, sessionElevate, {
+              receipts,
+              receiptStore,
+              signal,
+              ...(lock === undefined ? {} : { lock }),
+              ...(fallbackLock === undefined ? {} : { fallbackLock }),
+              ...(runner === undefined ? {} : { runner }),
+              ...(planBuild === undefined ? {} : { planBuild }),
+            })),
+        ).pipe(
+          Effect.ensuring(
+            Effect.promise(async () => {
+              await pending?.then(
+                () => undefined,
+                () => undefined,
+              );
+            }),
+          ),
         );
       }),
     );
@@ -401,3 +425,6 @@ export const uninstall = Effect.fn("AppOperation.uninstall")(function* (
     throw cause;
   }
 });
+
+export const uninstall = (options?: UninstallOptions, coldConfig?: ColdConfigSnapshot) =>
+  Effect.scoped(runUninstall(options, coldConfig));

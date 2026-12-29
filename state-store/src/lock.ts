@@ -10,7 +10,12 @@ import { LockHolder } from "./lock-holder.ts";
 import { type AdvisoryLockRecord, encodeAdvisoryLockRecord, peekAdvisoryLockRecord } from "./lock-record.ts";
 import { makeLockReentryGuard } from "./lock-reentry.ts";
 import { describeLockHolder, holderDetails, lockWaitBudget, makeLockWait } from "./lock-wait.ts";
-import { NativeLockLoader, UnsafeSentinelError, checkSentinel } from "./native-lock.ts";
+import {
+  NativeLockLoader,
+  UnsafeSentinelError,
+  checkSentinel,
+  lockPathMayBeDisappearing,
+} from "./native-lock.ts";
 import { ADVISORY_LOCK_SUFFIX } from "./path-resolution.ts";
 import type { PrivateFileAccess } from "./private-file-access.ts";
 // TEMPORARY value-file diagnostic (see privateFileDebug in private-file-worker.ts).
@@ -34,9 +39,22 @@ interface NativeLockOptions extends StateLockOptions {
   readonly refuseOnContention?: (record: AdvisoryLockRecord) => Effect.Effect<boolean>;
   /** The lock stands for a whole app, so a waiter waits for its command to finish. */
   readonly appLock?: boolean;
+  /** Its owner may remove the parent when it releases the sentinel. */
+  readonly retiringParent?: true;
 }
 
 type LockLocation = { readonly path: string; readonly kind: "sentinel" | "target" };
+
+const reopenDuringRetirement = async <A>(action: () => Promise<A>, allowRetry: boolean): Promise<A> => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await action();
+    } catch (cause) {
+      if (!allowRetry || attempt >= 3 || !lockPathMayBeDisappearing(cause)) throw cause;
+      await Bun.sleep(5);
+    }
+  }
+};
 
 const acquire = Effect.fnUntraced(function* (
   location: LockLocation,
@@ -82,12 +100,14 @@ const acquire = Effect.fnUntraced(function* (
         }
       }
       const parent = dirname(sentinel);
-      await mkdir(parent, { recursive: true, mode: 0o755 });
-      return join(await realpath(parent), basename(sentinel));
+      return reopenDuringRetirement(async () => {
+        await mkdir(parent, { recursive: true, mode: 0o755 });
+        return join(await realpath(parent), basename(sentinel));
+      }, options.retiringParent === true);
     },
     catch: (cause) => error(isErrnoCode(cause, "ELOOP") ? dirname(sentinel) : sentinel, cause),
   });
-  yield* enter(lockPath);
+  if (options.retiringParent !== true) yield* enter(lockPath);
   const load = yield* NativeLockLoader;
   const openNative = yield* Effect.tryPromise({ try: load, catch: (cause) => error(lockPath, cause) });
   const start = yield* Clock.monotonicTimeNanos;
@@ -143,6 +163,7 @@ const acquire = Effect.fnUntraced(function* (
   let contentionObserved = false;
   let initialEnforceTracked = false;
   let initialVerifyTracked = false;
+  let openFailure: unknown;
   const runPermissionStep = (phase: "enforce" | "verify", fn: () => Promise<void>) => {
     const firstForPhase = phase === "enforce" ? !initialEnforceTracked : !initialVerifyTracked;
     const countAsSetup = !contentionObserved && firstForPhase && wait.remainingSetupBudgetMs() > 0;
@@ -175,11 +196,15 @@ const acquire = Effect.fnUntraced(function* (
       const handle = yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
-            const named = lstatSync(lockPath, { throwIfNoEntry: false });
-            if (named !== undefined && !checkSentinel(named)) return undefined;
             try {
+              const named = lstatSync(lockPath, { throwIfNoEntry: false });
+              if (named !== undefined && !checkSentinel(named)) return undefined;
               return openNative(lockPath);
             } catch (cause) {
+              if (options.retiringParent === true && lockPathMayBeDisappearing(cause)) {
+                openFailure = cause;
+                return undefined;
+              }
               if (isErrnoCode(cause, "ENOENT")) return undefined;
               throw cause;
             }
@@ -270,12 +295,26 @@ const acquire = Effect.fnUntraced(function* (
   // Operation holds can last minutes, so keep their lower steady-state poll rate.
   const maxDelay = options.wait === "operation" ? 250 : 20;
   let delay = 5;
+  let reopenAttempts = 0;
   while (true) {
+    openFailure = undefined;
     const outcome = yield* attempt();
     if (outcome === "acquired") {
       // TEMPORARY value-file diagnostic (see privateFileDebug).
       privateFileDebug("lock-acquired", `operation=${operation}`);
       return { token };
+    }
+    if (outcome === "replaced" && options.retiringParent === true) {
+      // Losing the name is not contention and must not spend the one kernel
+      // attempt of an exclusive caller that has not yet reached the lock.
+      if (reopenAttempts++ >= 3) return yield* error(lockPath, openFailure);
+      yield* Effect.tryPromise({
+        try: () =>
+          reopenDuringRetirement(() => mkdir(dirname(lockPath), { recursive: true, mode: 0o755 }), true),
+        catch: (cause) => error(lockPath, cause),
+      });
+      yield* Effect.sleep(5);
+      continue;
     }
     if (outcome === "contended") {
       contentionObserved = true;
@@ -303,6 +342,7 @@ const acquire = Effect.fnUntraced(function* (
       }
       yield* wait.onContention();
     }
+    // Only an attempt may report a timeout: a stalled host can spend the budget with the lock free.
     const remaining = yield* wait.remaining;
     if (remaining <= 0) return yield* wait.timeout("kernel-lock");
     if (outcome === "replaced") {
@@ -312,7 +352,6 @@ const acquire = Effect.fnUntraced(function* (
       });
     }
     yield* Effect.sleep(Math.min(delay, remaining));
-    if ((yield* wait.remaining) <= 0) return yield* wait.timeout("kernel-lock");
     delay = Math.min(maxDelay, delay * 2);
   }
 });
