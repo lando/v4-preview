@@ -1,0 +1,69 @@
+namespace sdk
+
+test "ownership, admission and terminal transitions are scoped to a session" {
+    assert (try register_commands(1, ["greeting", "external"], [])).is_err()
+    assert (try register_commands(1, ["greeting", "greeting"], [])).is_err()
+    assert (try register_commands(1, ["greeting"], ["demo:about"])).is_err()
+    assert (try register_commands(1, ["collision"], [])).is_err()
+    let session = register_commands(1, ["greeting"], [])?
+    let call = CommandCall { invocation: 1, owner: "other", command: "demo:greet", argument: .Name("Ada") }
+    assert (try begin_command(mut session, call, [])).is_err()
+    call.owner = "greeting"
+    call.command = "demo:about"
+    assert (try begin_command(mut session, call, [])).is_err()
+    call.command = "demo:greet"
+    call.argument = .Name("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg")
+    assert (try begin_command(mut session, call, [])).is_err()
+    call.argument = .Name("Ada")
+    let many: Vec<Notice> = []
+    for _ in 0..9 { many.push(.DefaultApplied) }
+    assert (try begin_command(mut session, call, many)).is_err()
+    let init = begin_command(mut session, call, [])?
+    assert init._tag == "cli-demo:greet-init"
+    call.invocation = 2
+    call.argument = .Name("Other")
+    assert (try begin_command(mut session, call, [])).is_err()
+    assert (try finish_command(mut session, 2, .Cancel(.Sigint))).is_err()
+    assert (try close_commands(mut session)).is_err()
+    let done = finish_command(mut session, 1, .Run)?
+    match command_verdict(done) {
+        .Message(message) => assert message == "Hello, Ada!",
+        _ => assert false,
+    }
+    assert command_envelope(done).contains("Hello, Ada!")
+    assert (try finish_command(mut session, 1, .Run)).is_err()
+    call.invocation = 1
+    assert (try begin_command(mut session, call, [])).is_err()
+    call.invocation = 2
+    call.argument = .Name("never-echo-this")
+    let next = begin_command(mut session, call, [])?
+    assert next.invocationId == "2"
+    let stopped = finish_command(mut session, 2, .Cancel(.Sigint))?
+    assert command_exit(stopped) == 130
+    assert !command_envelope(stopped).contains("never-echo-this")
+    assert (try finish_command(mut session, 2, .Run)).is_err()
+    close_commands(mut session)?
+    call.invocation = 3
+    assert (try begin_command(mut session, call, [])).is_err()
+}
+
+test "bounded name validation and notice capacity have distinct admission limits" {
+    let session = register_commands(1, ["greeting"], [])?
+    let call = CommandCall { invocation: 0, owner: "greeting", command: "demo:greet", argument: .None }
+    let notices: Vec<Notice> = []
+    for _ in 0..8 { notices.push(.DefaultApplied) }
+    call.argument = .Name("Ada")
+    assert (try begin_command(mut session, call, notices)).is_err()
+    call.invocation = 1
+    call.argument = .Name("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef")
+    assert (try begin_command(mut session, call, notices)).is_ok()
+    let valid = finish_command(mut session, 1, .Run)?
+    assert command_exit(valid) == 0
+    call.invocation = 2
+    call.argument = .Name("")
+    assert (try begin_command(mut session, call, [])).is_ok()
+    let invalid = finish_command(mut session, 2, .Run)?
+    assert command_exit(invalid) == 2
+    assert terminal_event(invalid).failureTag == "CommandInputValidationError"
+    close_commands(mut session)?
+}

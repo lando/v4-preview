@@ -77,7 +77,9 @@ pub fn inspect(wire: str) -> PackageV1 fails { Refusal } {
 @derive(std.Json)
 pub struct Response { api: u64, message: str }
 
-pub struct Registry { priv commands: Vec<Command> }
+priv struct Binding { owner: str, command: Command }
+
+pub struct Registry { priv commands: Vec<Binding> }
 
 // Enabled names come from the host policy. Only compiled declarations are eligible.
 pub fn register(enabled: Vec<str>, occupied: Vec<str>) -> Registry fails { Refusal } {
@@ -96,7 +98,7 @@ pub fn register(enabled: Vec<str>, occupied: Vec<str>) -> Registry fails { Refus
         }
         packages.push(move package)
     }
-    let commands: Vec<Command> = []
+    let commands: Vec<Binding> = []
     for name in enabled {
         let found = false
         for package in packages {
@@ -105,7 +107,7 @@ pub fn register(enabled: Vec<str>, occupied: Vec<str>) -> Registry fails { Refus
             for cmd in package.commands {
                 for id in taken { if id == cmd.id { fail .DuplicateCommand } }
                 taken.push(cmd.id.clone())
-                commands.push(cmd.clone())
+                commands.push(Binding { owner: name.clone(), command: cmd.clone() })
             }
         }
         if !found { fail .CapabilityDenied }
@@ -113,20 +115,26 @@ pub fn register(enabled: Vec<str>, occupied: Vec<str>) -> Registry fails { Refus
     Registry { commands: move commands }
 }
 
+// Both APIs check arity against the registered binding first. After that
+// the closed declaration can only produce a message or reject the name.
+priv fn run_bound(cmd: Command, name: str) -> Option<str> {
+    if cmd.argument == "none" { return .Some("${cmd.prefix}${cmd.suffix}") }
+    if name.is_empty() || name.len() > 32 { return .None }
+    for c in name.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122) { return .None }
+    }
+    .Some("${cmd.prefix}$name${cmd.suffix}")
+}
+
 pub fn invoke(host: Registry, id: str, args: Vec<str>) -> Response fails { Refusal } {
-    for cmd in host.commands {
+    for binding in host.commands {
+        let cmd = binding.command
         if cmd.id != id { continue }
-        if cmd.argument == "none" {
-            if !args.is_empty() { fail .CommandRefused }
-            return Response { api: 1, message: "${cmd.prefix}${cmd.suffix}" }
-        }
-        if args.len() != 1 { fail .CommandRefused }
-        let name = args[0]
-        if name.is_empty() || name.len() > 32 { fail .InvalidName }
-        for c in name.chars() {
-            if !(c >= 65 && c <= 90 || c >= 97 && c <= 122) { fail .InvalidName }
-        }
-        return Response { api: 1, message: "${cmd.prefix}$name${cmd.suffix}" }
+        let count = if cmd.argument == "none" { 0u64 } else { 1u64 }
+        if args.len() != count { fail .CommandRefused }
+        let result = if count == 0 { run_bound(cmd, "") } else { run_bound(cmd, args[0]) }
+        let .Some(message) = result else { fail .InvalidName }
+        return Response { api: 1, message: message.clone() }
     }
     fail .CommandRefused
 }

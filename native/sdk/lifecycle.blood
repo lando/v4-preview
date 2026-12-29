@@ -1,0 +1,115 @@
+namespace sdk
+
+// One host-owned session, one admitted command at a time. No module loaders,
+// service grants or callback addresses cross this boundary.
+pub enum CommandArgument { None, Name(str) }
+pub struct CommandCall {
+    pub invocation: u64, pub owner: str, pub command: str, pub argument: CommandArgument
+}
+
+@derive(Copy, Eq, Show)
+pub enum Notice { DeprecatedInput, DefaultApplied }
+
+@derive(Copy, Eq, Show)
+pub enum Interruption { Cancelled, Sigint, Sigterm, Sighup }
+
+@derive(Copy)
+pub enum Decision { Run, Cancel(Interruption) }
+pub enum Verdict { Message(str), InvalidName, Interrupted(Interruption) }
+
+priv struct Pending { command: Command, name: str, notices: Vec<Notice> }
+
+pub struct CommandSession {
+    priv registry: Registry, priv last: u64 = 0
+    priv pending: Option<Pending> = .None, priv closed: bool = false
+}
+
+// Compact event projection. Deliberately excludes argv, cwd and user data.
+@derive(std.Json)
+pub struct CommandEvent {
+    pub _tag: str, pub commandId: str, pub invocationId: str
+    @std.Json(omit_empty) pub exitCode: Option<u8> = .None
+    @std.Json(omit_empty) pub failureTag: str = ""
+}
+
+pub struct Completion {
+    priv command: str, priv invocation: u64, priv verdict: Verdict, priv notices: Vec<Notice>
+}
+
+pub fn register_commands(api: u64, enabled: Vec<str>, occupied: Vec<str>) -> CommandSession fails { Refusal } {
+    if api != 1 { fail .UnsupportedApi }
+    CommandSession { registry: register(enabled, occupied)? }
+}
+
+// Only a bound owner can initialize. Admission failures publish no events.
+pub fn begin_command(mut session: CommandSession, call: CommandCall, notices: Vec<Notice>)
+    -> CommandEvent fails { Refusal } {
+    if session.closed || session.pending.is_some() || call.invocation <= session.last ||
+        call.owner.len() > 64 || call.command.len() > 96 || notices.len() > 8 { fail .CommandRefused }
+    for binding in session.registry.commands {
+        if binding.owner != call.owner || binding.command.id != call.command { continue }
+        let name = match call.argument {
+            .None => {
+                if binding.command.argument != "none" { fail .CommandRefused }
+                ""
+            },
+            .Name(value) => {
+                if binding.command.argument != "name" || value.len() > 32 { fail .CommandRefused }
+                value.clone()
+            },
+        }
+        session.pending = .Some(Pending { command: binding.command.clone(), name, notices: notices.clone() })
+        session.last = call.invocation
+        return CommandEvent { _tag: "cli-${call.command}-init", commandId: call.command.clone(),
+            invocationId: "${call.invocation}" }
+    }
+    fail .CommandRefused
+}
+
+// Cooperative cancellation is decided after init and before the bounded
+// synchronous handler. There is no mid-handler interrupt or OS signal access.
+pub fn finish_command(mut session: CommandSession, invocation: u64, decision: Decision)
+    -> Completion fails { Refusal } {
+    let .Some(pending) = session.pending else { fail .CommandRefused }
+    if session.last != invocation { fail .CommandRefused }
+    let command = pending.command.id.clone()
+    let verdict: Verdict = match decision {
+        .Cancel(reason) => .Interrupted(reason),
+        .Run => match run_bound(pending.command, pending.name) {
+            .Some(message) => .Message(message.clone()),
+            .None => .InvalidName,
+        },
+    }
+    let notices = pending.notices.clone()
+    session.pending = .None
+    Completion { command, invocation, verdict, notices }
+}
+
+pub fn close_commands(mut session: CommandSession) fails { Refusal } {
+    if session.pending.is_some() || session.closed { fail .CommandRefused }
+    session.registry.commands = []
+    session.closed = true
+}
+
+pub fn command_verdict(done: Completion) -> Verdict { done.verdict.clone() }
+
+pub fn command_exit(done: Completion) -> u8 {
+    match done.verdict {
+        .Message(_) => 0,
+        .InvalidName => 2,
+        .Interrupted(reason) => match reason {
+            .Sigint => 130, .Sigterm => 143, .Sighup => 129, .Cancelled => 1,
+        },
+    }
+}
+
+pub fn terminal_event(done: Completion) -> CommandEvent {
+    let failure = match done.verdict {
+        .Message(_) => "",
+        .InvalidName => "CommandInputValidationError",
+        .Interrupted(_) => "Interrupted",
+    }
+    let suffix = if failure.is_empty() { "run" } else { "error" }
+    CommandEvent { _tag: "cli-${done.command}-$suffix", commandId: done.command.clone(),
+        invocationId: "${done.invocation}", exitCode: .Some(command_exit(done)), failureTag: failure }
+}

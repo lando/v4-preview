@@ -1,0 +1,12 @@
+namespace sdk
+
+test "registration has an explicit protocol and no implicit execution grant" {
+    assert (try register_commands(2, [], [])).is_err()
+    assert (try register_commands(1, ["@example/fx"], [])).is_err()
+    let session = register_commands(1, [], [])?
+    let call = CommandCall { invocation: 1, owner: "greeting", command: "demo:greet", argument: .Name("Ada") }
+    assert (try begin_command(mut session, call, [])).is_err()
+    assert (try finish_command(mut session, 1, .Run)).is_err()
+    close_commands(mut session)?
+    assert (try close_commands(mut session)).is_err()
+}
