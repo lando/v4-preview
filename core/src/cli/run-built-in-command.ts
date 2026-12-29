@@ -10,6 +10,7 @@ import {
   flagDefinitionsForCommand,
 } from "./command-input";
 import type { CliInvocationSnapshot } from "./command-lifecycle";
+import { valueFileDebug } from "./commands/config-value-file";
 import {
   commandErrorMessage,
   resolveCompiledCommandRuntime,
@@ -56,6 +57,9 @@ export const runBuiltInCommand = (
   return runWithProcessAbortSignal(
     async (signal) => {
       const spec = await entry.load();
+      // TEMPORARY value-file diagnostic (see valueFileDebug in
+      // commands/config-value-file.ts).
+      valueFileDebug("spec-loaded", `command=${spec.id} bootstrap=${spec.bootstrap ?? "none"}`);
       const baseInput =
         options.input ??
         compiledCommandInputFromArgv(spec.id, tokens.argv, {
@@ -152,6 +156,13 @@ export const runBuiltInCommand = (
           ),
         )) as Layer.Layer<unknown, ConfigError | LandoRuntimeBootstrapError>;
 
+      // TEMPORARY value-file diagnostic (see valueFileDebug): the layer is
+      // constructed here but only built inside runCompiledCommand below, so
+      // this line plus spec-run-entry bracket the actual runtime build.
+      valueFileDebug(
+        "runtime-layer-constructed",
+        `command=${spec.id} bootstrap=${spec.bootstrap ?? "none"} custom=${customLayer === undefined ? "no" : "yes"}`,
+      );
       const baseOperation = prepared?.operation ?? spec.run(input);
       const operation =
         hostProxy === undefined ? baseOperation : withHostProxyCall(baseOperation, hostProxy, spec.id);
@@ -160,6 +171,8 @@ export const runBuiltInCommand = (
       let exitCode: number | undefined;
 
       try {
+        // TEMPORARY value-file diagnostic (see valueFileDebug).
+        valueFileDebug("compiled-command-start", `command=${spec.id}`);
         await runCompiledCommand(operation, runtime, render, {
           ...compiledCommandOptionsFromSpec(spec, input),
           commandId: spec.id,
@@ -178,8 +191,12 @@ export const runBuiltInCommand = (
                 },
               }),
         });
+        // TEMPORARY value-file diagnostic (see valueFileDebug).
+        valueFileDebug("compiled-command-end", `command=${spec.id}`);
       } finally {
         await finish?.(exitCode);
+        // TEMPORARY value-file diagnostic (see valueFileDebug).
+        valueFileDebug("run-built-in-command-end", `command=${spec.id}`);
       }
     },
     parentSignal === undefined ? {} : { signal: parentSignal },

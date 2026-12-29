@@ -2,7 +2,7 @@ import { win32 } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import {
   type PrivateFileAccessSpawn,
-  bunPrivateFileAccessSpawn,
+  childProcessPrivateFileAccessSpawn,
   makePrivateFileAccessWorker,
   privateFileAclExecutable,
 } from "./private-file-worker.ts";
@@ -32,7 +32,7 @@ export class PrivateFileAccessError extends Error {
   readonly reason: "failed" | "timeout";
 
   constructor(path: string, cause?: unknown) {
-    super(`Failed to verify private file access: ${path}`);
+    super(`Failed to verify private file access: ${path}`, cause === undefined ? undefined : { cause });
     this.name = "PrivateFileAccessError";
     this.path = path;
     this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";
@@ -94,7 +94,7 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
       const worker = makePrivateFileAccessWorker({
         systemRoot,
         env,
-        spawn: options.spawn ?? bunPrivateFileAccessSpawn,
+        spawn: options.spawn ?? childProcessPrivateFileAccessSpawn,
         powershellPath,
       });
       return {

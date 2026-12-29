@@ -42,6 +42,7 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
+import { resolveConfigSetValue, valueFileDebug } from "../commands/config-value-file";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
@@ -87,12 +88,17 @@ export const appConfigOptionsFromInput = (
     case "edit":
       return {
         ...format,
+        ...(selection.valueFile === undefined ? {} : { valueFile: selection.valueFile }),
         subcommand,
         ...(dryRun ? { dryRun } : {}),
         ...(editor === undefined ? {} : { editor }),
       };
     case "validate":
-      return { ...format, subcommand };
+      return {
+        ...format,
+        ...(selection.valueFile === undefined ? {} : { valueFile: selection.valueFile }),
+        subcommand,
+      };
     case "describe":
       return { ...selection, subcommand };
     case undefined:
@@ -112,7 +118,19 @@ export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelect
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
   validateInput: (input) => validateConfigInput("app:config", input),
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: Effect.fnUntraced(function* (input: unknown) {
+    // TEMPORARY value-file diagnostic (see valueFileDebug).
+    valueFileDebug("spec-run-entry", "command=app:config");
+    const options = appConfigOptionsFromInput(input);
+    const resolved = yield* resolveConfigSetValue(options, {
+      command: "app:config",
+      label: "app:config",
+      subcommand: options.subcommand ?? "view",
+      key: options.key,
+      path: options.path,
+    });
+    return yield* runAppConfig(resolved as AppConfigOptions);
+  }),
   documentOutput: {
     format: "yaml",
     reason:
@@ -283,7 +301,19 @@ const makeAppConfigVerbSpec = (
     ...builtInMeta(`app:config:${subcommand}`),
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
-    run: (input) => runAppConfig(appConfigOptionsFromInput(input, subcommand)),
+    run: Effect.fnUntraced(function* (input: unknown) {
+      // TEMPORARY value-file diagnostic (see valueFileDebug).
+      valueFileDebug("spec-run-entry", `command=app:config:${subcommand}`);
+      const options = appConfigOptionsFromInput(input, subcommand);
+      const resolved = yield* resolveConfigSetValue(options, {
+        command: `app:config:${subcommand}`,
+        label: "app:config",
+        subcommand,
+        key: options.key,
+        path: options.path,
+      });
+      return yield* runAppConfig({ ...resolved, subcommand } as AppConfigOptions);
+    }),
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
   });

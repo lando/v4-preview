@@ -9,6 +9,8 @@ import { Effect, Option } from "effect";
 import { captureCommandWarnings, publishCommandWarnings } from "../services/command-warnings.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { appConfigLint } from "./app-config-lint.ts";
+// TEMPORARY value-file diagnostic (see config-write-debug.ts).
+import { configWriteDebug } from "./config-write-debug.ts";
 
 /** The write already succeeded, so a slow lint gives up instead of holding the command open. */
 const LINT_BUDGET = "5 seconds";
@@ -78,13 +80,24 @@ const findingsWarning = (
  */
 export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: SavedAppConfig) {
   const registry = yield* Effect.serviceOption(PluginRegistry);
+  // TEMPORARY value-file diagnostic (see configWriteDebug).
+  configWriteDebug("lint-findings-entry", `registry=${Option.isSome(registry) ? "yes" : "no"}`);
   if (Option.isNone(registry)) return;
+  configWriteDebug("lint-findings-lint-start");
   const linted = yield* withReadOnlyLandofile(
     captureCommandWarnings(appConfigLint({ cwd: saved.root })),
   ).pipe(
     Effect.provideService(PluginRegistry, registry.value),
     Effect.timeoutOption(LINT_BUDGET),
     Effect.catchCause(() => Effect.succeedNone),
+  );
+  // TEMPORARY value-file diagnostic (see configWriteDebug): outcome=none
+  // means the lint timed out, failed, or was interrupted inside its budget.
+  configWriteDebug(
+    "lint-findings-lint-settled",
+    Option.isNone(linted)
+      ? "outcome=none"
+      : `outcome=linted violations=${linted.value.value.violations.length}`,
   );
   if (Option.isNone(linted)) return;
   const changed = new Set(saved.changedPaths);
@@ -101,6 +114,8 @@ export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: Saved
   const warnings = findings
     .filter((finding) => finding.severity === "warning" && (savedGit(finding) || atChange(finding)))
     .toSorted((a, b) => Number(savedGit(b)) - Number(savedGit(a)));
+  // TEMPORARY value-file diagnostic (see configWriteDebug).
+  configWriteDebug("lint-findings-exit", `errors=${errors.length} warnings=${warnings.length}`);
   yield* publishCommandWarnings([
     ...(errors.length === 0 ? [] : [findingsWarning(saved.file, "error", errors)]),
     ...(warnings.length === 0 ? [] : [findingsWarning(saved.file, "warning", warnings)]),
