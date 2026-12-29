@@ -110,6 +110,8 @@ export interface PullImageOptions<E = never> {
   /** Image environment variables to return; no other variable leaves the inspect response. */
   readonly readEnv?: ReadonlyArray<string>;
   readonly readCommand?: boolean;
+  /** Recheck the engine after local inspection, immediately before a registry pull. */
+  readonly beforePull?: Effect.Effect<void, E>;
   readonly publish?: (event: ImagePullProgressEvent) => Effect.Effect<void, E>;
 }
 
@@ -539,6 +541,7 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
     }
   });
 
+  if (options.beforePull) yield* options.beforePull;
   if (api.stream !== undefined) {
     const decoder = new TextDecoder();
     const buffer = yield* Ref.make("");

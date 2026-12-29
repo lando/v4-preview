@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { dataHelperImage, makeProviderDataPlane } from "@lando/container-runtime/data-plane";
 import { finishInterruptedPublication } from "@lando/container-runtime/interrupted-publication";
-import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
+import { nativeEngineProvider, seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { classifyVolumeArchiveCommand } from "@lando/container-runtime/volume-archive";
-import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
-import { AbsolutePath, AppId, ProviderId, planAppIdentity } from "@lando/sdk/schema";
-import { TestRuntimeProvider, makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { AbsolutePath, AppId, planAppIdentity } from "@lando/sdk/schema";
+import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Exit } from "effect";
@@ -15,40 +15,39 @@ import { makeRetentionTestDeps } from "./support/retention-store.ts";
 
 afterEach(cleanupSqlTestDeps);
 
-test.each(["publish", "dispose"] as const)(
-  "a replacement engine reporting no volume cannot settle a native SQL restore at %s",
-  async (phase) => {
+const interruptions = [
+  ["publish", "replacement"],
+  ["dispose", "replacement"],
+  ["publish", "outage"],
+  ["dispose", "outage"],
+] as const;
+
+test.each(interruptions)(
+  "native SQL recovery retains the journal after %s on engine %s",
+  async (phase, problem) => {
     const store = "sql-app_database_data";
     const { engine: original } = seededEngine(makeExecutableAppPlanFixture(), []);
     const { engine: replacement } = seededEngine(makeExecutableAppPlanFixture(), []);
     let live = original;
-    const plane = makeProviderDataPlane({
+    const down = new ProviderUnavailableError({
       providerId: "lando",
-      endpointNamespace: `/test/${crypto.randomUUID()}.sock`,
-      capabilities: { volumeSnapshot: "native" },
-      redactor: identityRedactor,
-      pullHelperImage: () => Effect.succeed(dataHelperImage),
-      api: {
-        info: Effect.sync(() => ({
-          host: { hostname: live === original ? "original" : "replacement" },
-          store: { graphRoot: "/storage" },
-        })),
-        request: (input) => Effect.suspend(() => live.request(input)),
-        stream: (input) => live.stream(input),
-      },
+      operation: "podman-api",
+      message: "Runtime socket unavailable",
+      remediation:
+        "Run `lando doctor` to check the container runtime, then retry the command. Run `lando setup` if the runtime is not installed or healthy.",
     });
-    const provider = {
-      ...TestRuntimeProvider,
-      id: "lando",
-      capabilities: { ...TestRuntimeProvider.capabilities, volumeSnapshot: "native", artifactPull: true },
-      locateVolume: plane.locateVolume,
-      listVolumes: plane.listVolumes,
-      snapshotVolume: plane.snapshotVolume,
-      restoreVolume: plane.restoreVolume,
-      volumeHolders: plane.volumeHolders,
-      run: plane.run,
-      pullArtifact: () => Effect.succeed({ ...dataHelperImage, providerId: ProviderId.make("lando") }),
-    } as const;
+    const provider = nativeEngineProvider(
+      () => live,
+      Effect.suspend(() =>
+        live !== original && problem === "outage"
+          ? Effect.fail(down)
+          : Effect.succeed({
+              host: { hostname: live === original ? "original" : "replacement" },
+              store: { graphRoot: "/storage" },
+            }),
+      ),
+      `/test/${crypto.randomUUID()}.sock`,
+    );
     const { harness, snapshot, mover, deps, stateStore } = await makeRetentionTestDeps(
       { password: "lando" },
       provider,
@@ -112,14 +111,27 @@ test.each(["publish", "dispose"] as const)(
     expect(error).toMatchObject({
       _tag: "DataTransferError",
       cause: { details: phase === "publish" ? { phase, exitCode: 0 } : { phase } },
-      remediation: expect.stringMatching(/do not repeat.*graphRoot.*lando start/iu),
+      remediation: expect.stringMatching(
+        problem === "outage"
+          ? /do not repeat.*lando doctor.*lando setup.*lando start/iu
+          : /do not repeat.*graphRoot.*lando start/iu,
+      ),
     });
+    if (problem === "outage") {
+      expect(error).toMatchObject({ cause: { cause: down } });
+      expect(error).not.toMatchObject({ remediation: expect.stringMatching(/graphRoot|retry|try again/iu) });
+    }
     expect(harness.lifecycle()).toEqual(["suspend"]);
     const notices = harness.events().flatMap((event) => (event._tag === "message.info" ? [event.body] : []));
     expect(notices.join(" ")).not.toMatch(/volume was removed|empty database/u);
+    if (problem === "outage") expect(notices.join(" ")).not.toContain("graphRoot");
     const interrupted = await record();
     expect(interrupted).toMatchObject({ operation: "restore-native", snapshotId: point.id });
-    expect(await settle()).toMatchObject({ kind: "refused", reason: "engine-unverified" });
+    expect(await settle()).toMatchObject(
+      problem === "outage"
+        ? { kind: "refused", cause: down }
+        : { kind: "refused", reason: "engine-unverified" },
+    );
     expect(await record()).toEqual(interrupted);
     expect(replacement.requests.filter(({ method }) => method !== "GET")).toEqual([]);
 

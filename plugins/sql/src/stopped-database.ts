@@ -1,7 +1,7 @@
-import { snapshotRecoveryAdvice } from "@lando/container-runtime/snapshot-images";
 import {
   DATABASE_NEXT_STEP_CONTEXT_KEY,
   annotateFailureContext,
+  failureOutcomeFromCause,
   mapFailureCause,
   mergeFailure,
 } from "@lando/sdk/command-result";
@@ -142,14 +142,14 @@ export const restartOnFailure =
       let failure: Cause.Cause<unknown> = cause;
       let state = yield* context.state;
       let oldCopy: "removed" | "kept" | undefined;
-      let engineUnverified = false;
+      let beforeStart: string | undefined;
       const reached = yield* context.replacement;
       // Settle the data before anything is said about it, or opens it. After the swap this only removes
       // the old copy, which a cancel can leave behind.
       if (reached === "attempted" || (reached === "replaced" && state !== "running")) {
         let outcome = yield* settle;
-        if (outcome === "engine-unverified") {
-          engineUnverified = true;
+        if (typeof outcome === "object") {
+          beforeStart = outcome.beforeStart;
           outcome = undefined;
         }
         // Nothing left to finish means "unchanged" only when Lando never learned that the swap was done.
@@ -173,10 +173,11 @@ export const restartOnFailure =
       const description = describeState({ service, state, replacement, restore, oldCopy });
       if (description === undefined) return yield* Effect.failCause(failure);
       const notice =
-        engineUnverified && description.next
-          ? { ...description, next: `${snapshotRecoveryAdvice} ${description.next}` }
+        beforeStart && description.next
+          ? { ...description, next: `${beforeStart} ${description.next}` }
           : description;
-      if (Cause.hasFails(cause))
+      // Failed helper cleanup can elect a typed publication error into a defect.
+      if (Cause.hasFails(cause) || (beforeStart && failureOutcomeFromCause(cause).kind === "typed"))
         return yield* Effect.failCause(
           mapFailureCause(failure, (error, role) => (role === undefined ? withNotice(error, notice) : error)),
         );

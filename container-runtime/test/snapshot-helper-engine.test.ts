@@ -1,19 +1,15 @@
 import { expect, test } from "bun:test";
 import { failureOutcomeFromCause, identityRedactor } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, AppId, ProviderId, planAppIdentity } from "@lando/sdk/schema";
-import { TestRuntimeProvider, makeExecutableAppPlanFixture } from "@lando/sdk/test";
-import { makeTestStateStore, recordInterruptedPublication } from "@lando/state-store/testing";
-import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
-import { readVolumePublication } from "@lando/state-store/volume-publication";
+import { AppId } from "@lando/sdk/schema";
 import { Cause, Effect, Exit } from "effect";
 import { TestClock } from "effect/testing";
-import { dataHelperImage, makeProviderDataPlane } from "../src/data-plane.ts";
-import { finishInterruptedPublication } from "../src/interrupted-publication.ts";
+import { makeProviderDataPlane } from "../src/data-plane.ts";
 import { snapshotEngineRemediation } from "../src/snapshot-engine.ts";
 import { classifyVolumeArchiveCommand } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
-import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
+import { fakeEngineIdentity } from "./support/fake-engine.ts";
+import { switchableEngine } from "./support/seeded-engine.ts";
 import { generation, helperLabels } from "./support/stale-helper-engine.ts";
 
 const target = { app: AppId.make("app"), store: "data" };
@@ -28,20 +24,13 @@ const snapshot = {
 } as const;
 
 const coldPlane = (switchOnPull = false) => {
-  const engine = new FakeEngine();
+  const client = switchableEngine();
+  const { engine, info, change } = client;
   engine.assets.volumes.set(target.store, {
     Name: target.store,
     Labels: { "dev.lando.volume-instance": generation },
   });
   engine.assets.images.set(tag, { Id: snapshot.digest, Size: snapshot.sizeBytes, RepoTags: [tag] });
-  let changed = false;
-  const change = () => {
-    changed = true;
-  };
-  const foreign: string[] = [];
-  engine.onRequest = ({ method, path }) => {
-    if (changed && method !== "GET") foreign.push(`${method} ${path.split("?")[0]}`);
-  };
   const pull = echoHelperPull();
   const plane = makeProviderDataPlane({
     providerId: "lando",
@@ -50,91 +39,13 @@ const coldPlane = (switchOnPull = false) => {
     redactor: identityRedactor,
     pullHelperImage: (ref) =>
       pull(ref).pipe(Effect.tap(() => (switchOnPull ? Effect.sync(change) : Effect.void))),
-    api: {
-      ...engine.api,
-      info: engine.request({ method: "GET", path: "/info" }).pipe(
-        Effect.map(() => ({
-          host: { hostname: changed ? "foreign" : "fake-engine" },
-          store: { graphRoot: "/storage" },
-        })),
-      ),
-    },
+    api: { ...engine.api, info },
   });
-  return { engine, plane, change, foreign, changed: () => changed };
+  return { ...client, plane };
 };
 
 const restore = { snapshot, target, expectedTargetGeneration: generation };
 const capture = { volume: target, snapshotId: "new" };
-
-test.each([
-  "absence",
-  "generation change",
-  "holder discovery",
-  "helper creation",
-  "helper removal",
-  "redirected helper",
-  "missing live proof",
-] as const)("recovery keeps the native journal across an engine switch: %s", async (when) => {
-  const { engine, plane, change, foreign, changed } = coldPlane();
-  const stateStore = makeTestStateStore().service;
-  const root = AbsolutePath.make("/app");
-  const plan = makeExecutableAppPlanFixture({
-    id: target.app,
-    root,
-    identity: planAppIdentity({ root }),
-    stores: [{ name: target.store, scope: "service", kind: "data" }],
-  });
-  engine.assets.volumes.set(target.store, {
-    Name: target.store,
-    Labels: {
-      "dev.lando.volume-owner": plan.root,
-      "dev.lando.volume-instance": when === "generation change" ? "another" : generation,
-    },
-  });
-  const { coordinationKey: key } = await Effect.runPromise(plane.locateVolume(target));
-  await Effect.runPromise(
-    recordInterruptedPublication(stateStore, {
-      key,
-      nativeName: target.store,
-      generation,
-      operation: "restore-native",
-      engine: fakeEngineIdentity,
-    }),
-  );
-  engine.containers.behavior = { stdout: new TextEncoder().encode("lando-volume-reconcile:finished-swap") };
-  const redirected = when === "redirected helper" ? coldPlane() : undefined;
-  redirected?.change();
-  if (when === "absence") engine.assets.volumes.delete(target.store);
-  if (when === "absence" || when === "generation change") engine.observers.set("volume.inspect", change);
-  if (when === "holder discovery") engine.observers.set("container.list", change);
-  if (when === "helper creation") engine.observers.set("container.create", change);
-  if (when === "helper removal") engine.observers.set("container.delete", change);
-  const provider = {
-    ...TestRuntimeProvider,
-    id: "lando",
-    engineIdentity: fakeEngineIdentity,
-    capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
-    locateVolume:
-      when === "missing live proof"
-        ? () =>
-            Effect.succeed({ coordinationKey: key, nativeName: target.store, presence: "absent" as const })
-        : plane.locateVolume,
-    volumeHolders: plane.volumeHolders,
-    pullArtifact: () => Effect.succeed({ ...dataHelperImage, providerId: ProviderId.make("lando") }),
-    run: (redirected?.plane ?? plane).run,
-  };
-  const result = await Effect.runPromise(
-    withPhysicalVolumeLock(
-      stateStore,
-      { key, name: target.store, mode: "exclusive" },
-      finishInterruptedPublication({ stateStore, provider, ref: target, plan, coordinationKey: key }),
-    ),
-  );
-  if (!redirected && when !== "missing live proof") expect(changed()).toBe(true);
-  expect(result).toMatchObject({ kind: "refused", reason: "engine-unverified" });
-  expect(await Effect.runPromise(readVolumePublication(stateStore, key))).not.toBeNull();
-  expect([...foreign, ...(redirected?.foreign ?? [])]).toEqual([]);
-});
 
 test.each(["image acquisition", "holder discovery"])(
   "capture cannot adopt a new engine during %s",

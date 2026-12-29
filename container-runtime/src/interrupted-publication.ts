@@ -1,8 +1,6 @@
-import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
-import { ProviderCapabilityError } from "@lando/sdk/errors";
 import { type AppPlanBase, PortablePath, type VolumeRef } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
-import type { RuntimeProviderShape, StateStoreShape } from "@lando/sdk/services";
+import type { ProviderError, RuntimeProviderShape, StateStoreShape } from "@lando/sdk/services";
 import { requireExclusiveVolumeLock } from "@lando/state-store/volume-lock";
 import {
   type VolumePublicationOperation,
@@ -12,14 +10,10 @@ import {
 import { Effect, Result } from "effect";
 import { boundedDiagnostic } from "./completion-diagnostic.ts";
 import { prepareSnapshotHelper } from "./data-version-records.ts";
-import { volumeHoldersAdvice } from "./ephemeral-data-helpers.ts";
 import { dataHelperImage } from "./helper-images.ts";
-import { type QuietVolumeHolder, blockingVolumeHolders } from "./quiet-volume.ts";
-import {
-  CurrentPublicationEngine,
-  type PublicationEngineCheck,
-  snapshotRecoveryAdvice,
-} from "./snapshot-engine.ts";
+import type { InterruptedPublicationRefusal } from "./publication-refusal.ts";
+import { blockingVolumeHolders } from "./quiet-volume.ts";
+import { withPublicationEngine } from "./snapshot-engine.ts";
 import {
   VOLUME_ARCHIVE_MOUNT,
   type VolumeArchiveReconcileVerdict,
@@ -27,25 +21,10 @@ import {
   volumeArchiveReconcileCommand,
 } from "./volume-archive.ts";
 
-/** Why an interrupted publication could not be finished. The record stays in every case. */
-export type InterruptedPublicationRefusal = { readonly kind: "refused" } & (
-  | { readonly reason: "held"; readonly holders: ReadonlyArray<QuietVolumeHolder> }
-  | { readonly reason: "helper-unavailable"; readonly cause: unknown }
-  | {
-      readonly reason: "helper-failed";
-      readonly exitCode?: number;
-      readonly stderrTail?: string;
-      readonly cause?: unknown;
-    }
-  | {
-      readonly reason: "observation-failed";
-      readonly step: "record" | "volume" | "holders" | "container";
-      readonly cause?: unknown;
-    }
-  | { readonly reason: "volume-moved" }
-  | { readonly reason: "engine-unverified" }
-  | { readonly reason: "lock-not-held" }
-);
+export {
+  type InterruptedPublicationRefusal,
+  interruptedPublicationRefusalText,
+} from "./publication-refusal.ts";
 
 /** Names what was cut short; every operation that replaces a volume when nothing recorded which. */
 export const publicationAction = (operation: VolumePublicationOperation | undefined): string => {
@@ -60,61 +39,6 @@ export const publicationAction = (operation: VolumePublicationOperation | undefi
       return "restore";
     default:
       return operation satisfies never;
-  }
-};
-
-/**
- * Why an interrupted publication is still unfinished, as a clause, and what to do about it. Without
- * `continueWith` the caller changed nothing, and retrying is enough.
- */
-export const interruptedPublicationRefusalText = (
-  refusal: InterruptedPublicationRefusal,
-  continueWith?: string,
-): { readonly reason: string; readonly remediation: string } => {
-  const next = continueWith ?? "retry";
-  const causeAdvice = (cause: unknown) => {
-    const advice = causeRemediation(cause);
-    return advice === undefined || continueWith === undefined ? advice : `${advice} Then ${next}.`;
-  };
-  switch (refusal.reason) {
-    case "engine-unverified":
-      return {
-        reason: "Lando could not verify the engine that began the restore",
-        remediation: `${snapshotRecoveryAdvice} Then ${continueWith ?? "run `lando start` to finish it"}.`,
-      };
-    case "held":
-      return volumeHoldersAdvice(refusal.holders, next);
-    case "helper-unavailable":
-      return {
-        reason: "Lando's storage helper image is not available",
-        remediation:
-          (refusal.cause instanceof ProviderCapabilityError ? causeAdvice(refusal.cause) : undefined) ??
-          `Check network access to the container registry, then ${next}.`,
-      };
-    case "helper-failed":
-      return {
-        reason: `Lando's storage helper failed${refusal.stderrTail === undefined ? "" : `: ${refusal.stderrTail.trim()}`}`,
-        remediation: `Check that the container runtime has free disk space, then ${next}.`,
-      };
-    case "observation-failed":
-      return refusal.step === "record"
-        ? {
-            reason: "Lando could not read what it saved about it",
-            remediation:
-              causeAdvice(refusal.cause) ?? `Restore access to your Lando data directory, then ${next}.`,
-          }
-        : {
-            reason: "the container runtime could not report the state of the volume and its containers",
-            remediation: `Run \`lando doctor\` to check the container runtime, then ${next}.`,
-          };
-    case "volume-moved":
-    case "lock-not-held":
-      return {
-        reason: "the volume changed while Lando was checking it",
-        remediation: `Wait for any other Lando command on this app to finish, then ${next}.`,
-      };
-    default:
-      return refusal satisfies never;
   }
 };
 
@@ -166,17 +90,19 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   const held = yield* Effect.result(requireExclusiveVolumeLock(coordinationKey));
   if (Result.isFailure(held)) return refuse({ reason: "lock-not-held" });
   const engine = record?.engine;
-  const unverified = refuse({ reason: "engine-unverified" });
-  if (record?.engine && record.providerId !== provider.id) return unverified;
-  // A provider wrapper can change clients between calls. Require fresh proof
-  // from the client that actually made each observation, even for absence.
-  const guarded = Effect.fnUntraced(function* <A, E>(action: Effect.Effect<A, E>) {
-    if (!engine) return yield* Effect.result(action);
-    const check: PublicationEngineCheck = { identity: engine };
-    const result = yield* Effect.result(action.pipe(Effect.provideService(CurrentPublicationEngine, check)));
-    if (!check.confirm || !(yield* Effect.isSuccess(check.confirm))) return undefined;
-    return result;
-  });
+  if (record?.engine && record.providerId !== provider.id) return refuse({ reason: "engine-unverified" });
+  const guarded = withPublicationEngine(provider.id, engine);
+  const failed = (
+    cause: ProviderError,
+    step: "volume" | "holders" | "container" | "helper-unavailable" | "helper-failed",
+  ) => {
+    if (engine && cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine")
+      return cause.cause === undefined
+        ? refuse({ reason: "engine-unverified", cause })
+        : refuse({ reason: "engine-unavailable", cause: cause.cause });
+    if (step === "helper-unavailable" || step === "helper-failed") return refuse({ reason: step, cause });
+    return refuse({ reason: "observation-failed", step, cause });
+  };
   // A record that cannot be cleared costs one more helper run later; the volume itself is settled.
   const clear = (operation: "reconcile" | "retire") =>
     volumePublication(stateStore, coordinationKey).pipe(
@@ -184,10 +110,8 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
       Effect.catch((cause) => Effect.logWarning("Could not clear the volume publication record.", cause)),
     );
 
-  const observed = yield* guarded(provider.locateVolume(ref));
-  if (!observed) return unverified;
-  if (Result.isFailure(observed))
-    return refuse({ reason: "observation-failed", step: "volume", cause: observed.failure });
+  const observed = yield* Effect.result(guarded(provider.locateVolume(ref)));
+  if (Result.isFailure(observed)) return failed(observed.failure, "volume");
   const locator = observed.success;
   if (locator.coordinationKey !== coordinationKey) return refuse({ reason: "volume-moved" });
   if (locator.presence === "absent") {
@@ -208,47 +132,44 @@ export const finishInterruptedPublication = Effect.fn("Volume.finishInterruptedP
   }
 
   // Acquire the image first: a pull can be slow, and nothing slow may follow the holder check.
-  const prepared = yield* Effect.result(prepareSnapshotHelper(provider));
-  if (Result.isFailure(prepared)) return refuse({ reason: "helper-unavailable", cause: prepared.failure });
-  const blocking = yield* guarded(
-    Effect.gen(function* () {
-      const holders = yield* provider
-        .volumeHolders(ref, { reclaimStaleHelpers: true })
-        .pipe(mapFailures((cause) => refuse({ reason: "observation-failed", step: "holders", cause })));
-      return yield* blockingVolumeHolders({
-        provider,
-        plans: [plan, ...ownPlans],
-        store: ref.store,
-        holders,
-        purpose: "replace",
-      }).pipe(mapFailures((cause) => refuse({ reason: "observation-failed", step: "container", cause })));
+  const prepared = yield* Effect.result(guarded(prepareSnapshotHelper(provider)));
+  if (Result.isFailure(prepared)) return failed(prepared.failure, "helper-unavailable");
+  const holders = yield* Effect.result(guarded(provider.volumeHolders(ref, { reclaimStaleHelpers: true })));
+  if (Result.isFailure(holders)) return failed(holders.failure, "holders");
+  const blocking = yield* Effect.result(
+    blockingVolumeHolders({
+      provider: { inspect: (target) => guarded(provider.inspect(target)) },
+      plans: [plan, ...ownPlans],
+      store: ref.store,
+      holders: holders.success,
+      purpose: "replace",
     }),
   );
-  if (!blocking) return unverified;
-  if (Result.isFailure(blocking)) return blocking.failure;
+  if (Result.isFailure(blocking)) return failed(blocking.failure, "container");
   if (blocking.success.length > 0) return refuse({ reason: "held", holders: blocking.success });
 
-  const ran = yield* guarded(
-    Effect.scoped(
-      provider.run({
-        owner: { app: plan.id, plan },
-        image: dataHelperImage.ref,
-        command: volumeArchiveReconcileCommand(),
-        mounts: [
-          {
-            type: "volume",
-            store: ref.store,
-            target: PortablePath.make(VOLUME_ARCHIVE_MOUNT),
-            readOnly: false,
-          },
-        ],
-        captureStdout: true,
-        remove: true,
-      }),
+  const ran = yield* Effect.result(
+    guarded(
+      Effect.scoped(
+        provider.run({
+          owner: { app: plan.id, plan },
+          image: dataHelperImage.ref,
+          command: volumeArchiveReconcileCommand(),
+          mounts: [
+            {
+              type: "volume",
+              store: ref.store,
+              target: PortablePath.make(VOLUME_ARCHIVE_MOUNT),
+              readOnly: false,
+            },
+          ],
+          captureStdout: true,
+          remove: true,
+        }),
+      ),
     ),
   );
-  if (!ran) return unverified;
-  if (Result.isFailure(ran)) return refuse({ reason: "helper-failed", cause: ran.failure });
+  if (Result.isFailure(ran)) return failed(ran.failure, "helper-failed");
   const { exitCode, stdout, stderr } = ran.success;
   const outcome = exitCode === 0 ? parseVolumeArchiveReconcileVerdict(stdout) : undefined;
   if (outcome === undefined) {

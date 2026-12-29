@@ -1,7 +1,18 @@
-import { type AppPlan, BUILD_PREPARE_JOB_EXTENSION_KEY, type ServicePlan } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  BUILD_PREPARE_JOB_EXTENSION_KEY,
+  ProviderId,
+  type ServicePlan,
+} from "@lando/sdk/schema";
+import type { ProviderError } from "@lando/sdk/services";
+import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
+import { assembleContainerRuntimeProvider } from "../../src/container-provider.ts";
+import { dockerPullDialect, libpodWaitDialect } from "../../src/dialect.ts";
 import type { EngineHttpApi } from "../../src/engine-api.ts";
 import { serviceContainerName } from "../../src/plan.ts";
+import { podmanVolumeCreationLabels } from "../../src/podman/bring-up.ts";
+import { noPlanErrorFactory } from "../../src/provider-assembly.ts";
 import { encodeUstarHeader, endOfArchive, padToBlock } from "../../src/tar.ts";
 import { ownedNetworkInspection } from "../network-inspection-fixture.ts";
 import { FakeEngine } from "./fake-engine.ts";
@@ -84,4 +95,71 @@ export const seededEngine = (plan: AppPlan, seeds: ReadonlyArray<Seed>) => {
       }),
   };
   return { engine, api };
+};
+
+/** Change the live Podman identity without changing the socket, and record writes after the switch. */
+export const switchableEngine = (engine = new FakeEngine()) => {
+  let changed = false;
+  const change = () => {
+    changed = true;
+  };
+  const foreign: string[] = [];
+  engine.onRequest = ({ method, path }) => {
+    if (changed && method !== "GET") foreign.push(`${method} ${path.split("?")[0]}`);
+  };
+  const info = engine.request({ method: "GET", path: "/info" }).pipe(
+    Effect.map(() => ({
+      host: { hostname: changed ? "foreign" : "fake-engine" },
+      store: { graphRoot: "/storage" },
+    })),
+  );
+  return { engine, info, change, foreign, changed: () => changed };
+};
+
+/** Native operations on one socket, including the real missing-only helper pull and service inspect. */
+export const nativeEngineProvider = (
+  current: () => FakeEngine,
+  info: Effect.Effect<unknown, ProviderError>,
+  endpointNamespace = "/test.sock",
+) => {
+  const providerId = ProviderId.make("lando");
+  const ctx = { providerId, env: {}, remediation: "Run `lando doctor`." };
+  const api = {
+    info,
+    request: (input) => Effect.suspend(() => current().request(input)).pipe(Effect.orDie),
+    stream: (input) => Stream.suspend(() => current().stream(input)).pipe(Stream.orDie),
+  } satisfies EngineHttpApi & { readonly info: typeof info };
+  const { operations, capabilities } = assembleContainerRuntimeProvider({
+    providerId,
+    providerName: providerId,
+    platform: "linux",
+    endpointNamespace,
+    api,
+    ctx,
+    capabilities: { ...TestRuntimeProvider.capabilities, volumeSnapshot: "native", artifactPull: true },
+    dialect: {
+      pull: dockerPullDialect,
+      wait: libpodWaitDialect,
+      volumeCreationLabels: podmanVolumeCreationLabels,
+    },
+    appliedState: {
+      load: () => Effect.succeed(undefined),
+      persist: () => Effect.void,
+      remove: () => Effect.void,
+      noPlanError: noPlanErrorFactory({ ...ctx, implementer: providerId }),
+    },
+  });
+  return {
+    ...TestRuntimeProvider,
+    id: providerId,
+    capabilities,
+    locateVolume: operations.locateVolume,
+    listVolumes: operations.listVolumes,
+    snapshotVolume: operations.snapshotVolume,
+    restoreVolume: operations.restoreVolume,
+    volumeHolders: operations.volumeHolders,
+    inspect: operations.inspect,
+    pullArtifact: operations.pullArtifact,
+    run: operations.run,
+  };
 };

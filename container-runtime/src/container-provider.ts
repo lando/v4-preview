@@ -75,6 +75,7 @@ import { type ResolvedProviderOpsInput, readContainerSecrets } from "./runtime-p
 import { describeServiceCreate } from "./service-create-description.ts";
 import { validateServiceCreates } from "./service-create-lowering.ts";
 import { BRING_DOWN_NO_OP, postExactServiceLifecycle, postServiceLifecycle } from "./service-lifecycle.ts";
+import { confirmPublicationEngine, onPublicationEngine } from "./snapshot-engine.ts";
 import { waitForExit } from "./wait-for-exit.ts";
 
 export type CachedPlanResolver = (
@@ -213,16 +214,20 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     ...(options.crunExecDenied === undefined ? {} : { crunExecDenied: options.crunExecDenied }),
   };
 
+  const client = {
+    providerId,
+    redactor: redactorFor(ctx),
+    ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
+  };
+  const onRecoveryEngine = onPublicationEngine({ ...client, api: api ?? {} });
   const planState = makeProviderPlanState({
+    ...client,
     ctx,
     userDataRoot: options.userDataRoot,
-    providerId,
     providerName: options.providerName,
     capabilities,
-    redactor: redactorFor(ctx),
     volumeCreationLabels: dialect.volumeCreationLabels,
     ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
-    ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
     ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
     ...(api === undefined
       ? {}
@@ -233,6 +238,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               ctx,
               dialect: dialect.pull,
               policy: "missing",
+              beforePull: confirmPublicationEngine,
             }),
         }),
     ...(appliedState.store === undefined ? {} : { appliedPlanState: appliedState.store }),
@@ -337,7 +343,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           : options.serviceOverrides.execStream(baseExecStream),
       inspect: Effect.fnUntraced(function* (plan, target) {
         const physical = yield* transformPlan(plan);
-        return yield* inspect(physical, target, { ...apiOptions, ctx });
+        return yield* inspect(physical, target, { ...apiOptions, ctx }).pipe(onRecoveryEngine);
       }),
     },
   });
@@ -409,7 +415,11 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
                 ...(spec.readEnv === undefined ? {} : { readEnv: spec.readEnv }),
                 ...(spec.readCommand === undefined ? {} : { readCommand: spec.readCommand }),
                 publish: publishPullEvent,
-              }).pipe(Effect.map((result) => ({ providerId, ...result }))),
+                beforePull: confirmPublicationEngine,
+              }).pipe(
+                onRecoveryEngine,
+                Effect.map((result) => ({ providerId, ...result })),
+              ),
             ),
     ),
     // Without `beforeArtifactWrite`: a lookup never prepares the runtime it reads.

@@ -33,7 +33,7 @@ import { requiresLongMountSyntax } from "./mount-syntax.ts";
 import { NativeVolumeSchema } from "./native-volume-identity.ts";
 import { serviceContainerName as namedServiceContainer } from "./plan.ts";
 import { redactDetails } from "./redact.ts";
-import { CurrentPublicationEngine, confirmSnapshotEngine, snapshotRestoreEngine } from "./snapshot-engine.ts";
+import { confirmPublicationEngine, onPublicationEngine, snapshotRestoreEngine } from "./snapshot-engine.ts";
 import {
   captureSnapshotImage,
   listNativeSnapshots,
@@ -692,7 +692,7 @@ const ensureEphemeralVolumes = (options: ProviderDataPlaneOptions, spec: Ephemer
 // Its finalizer and create compensation must use the same live check as its start.
 const SnapshotHelperEngine = Context.Reference<Effect.Effect<void, ProviderError>>(
   "@lando/container-runtime/SnapshotHelperEngine",
-  { defaultValue: () => Effect.void },
+  { defaultValue: () => confirmPublicationEngine },
 );
 const confirmHelperEngine = Effect.flatten(SnapshotHelperEngine);
 const staleSweepStarted = new WeakSet<ProviderDataPlaneOptions>();
@@ -1747,17 +1747,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   const snapshotEngine = (store: string) => ({ ...options, store });
   const onHelperEngine = (confirm: Effect.Effect<void, ProviderError>) =>
     Effect.provideService(SnapshotHelperEngine, confirm.pipe(redactFailures(options.redactor)));
-  // Recovery may be running in a different process, long after the snapshot was
-  // inspected. Fence even a bare 404, and use this client through helper cleanup.
-  const onPublicationEngine = <A, R>(action: Effect.Effect<A, ProviderError, R>) =>
-    Effect.gen(function* () {
-      const check = yield* CurrentPublicationEngine;
-      if (!check) return yield* action;
-      const confirm = confirmSnapshotEngine({ ...options, identity: check.identity }, "restoreVolume");
-      yield* confirm.pipe(redactFailures(options.redactor));
-      check.confirm = confirm;
-      return yield* action.pipe(onHelperEngine(confirm));
-    });
+  const onRecoveryEngine = onPublicationEngine(options);
   // A publication callback can resolve a different client than the one staging
   // the snapshot. Even a label-only observation can supply the journal generation.
   const onObservationEngine =
@@ -1901,7 +1891,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
     ) =>
       locateVolume(observation, ref, lookup).pipe(
         onObservationEngine(lookup?.metadataOnly ? undefined : ref.store),
-        onPublicationEngine,
+        onRecoveryEngine,
       ),
     volumeHolders: ((ref, lookup?) => {
       const read = readVolumeHolders(
@@ -1924,7 +1914,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
               ),
         ),
       );
-      if (lookup?.reclaimStaleHelpers !== true) return read;
+      if (lookup?.reclaimStaleHelpers !== true) return read.pipe(onRecoveryEngine);
       return read.pipe(
         Effect.flatMap((holders) => {
           const helpers = holders.filter((holder) => holder.helper === true);
@@ -1937,7 +1927,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
             ...(options.helperReclaim === undefined ? {} : { helperReclaim: options.helperReclaim }),
           }).pipe(Effect.andThen(read));
         }),
-        onPublicationEngine,
+        onRecoveryEngine,
       );
     }) satisfies RuntimeProviderShape["volumeHolders"],
     observeVolume: (target: MountedVolumeTarget) => observeMountedVolume(observation, target),
@@ -1952,7 +1942,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           stdout: textDecoder.decode(stdout),
           stderr,
         })),
-        onPublicationEngine,
+        onRecoveryEngine,
       ),
     runStream: (spec: EphemeralRunSpec): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> =>
       Stream.unwrap(

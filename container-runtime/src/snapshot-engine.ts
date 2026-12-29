@@ -1,13 +1,15 @@
+import { redactProviderError } from "@lando/redaction/provider-error";
+import { mapFailures } from "@lando/sdk/command-result";
 import { VolumeOperationError } from "@lando/sdk/errors";
 import type { EngineIdentity, VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { ProviderError } from "@lando/sdk/services";
-import { Context, Effect } from "effect";
+import { Context, Effect, Result } from "effect";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { podmanEngineIdentity } from "./engine-identity.ts";
 
 export type SnapshotOperation = "inspectVolumeSnapshot" | "removeVolumeSnapshot" | "restoreVolume";
 export type SnapshotWrite = "snapshotVolume" | "snapshotVolume.rollback";
-type EngineOperation = SnapshotOperation | SnapshotWrite | "listVolumeSnapshots";
+type EngineOperation = SnapshotOperation | SnapshotWrite | "listVolumeSnapshots" | "verifyPublicationEngine";
 export type SnapshotEngine = Pick<ProviderDataPlaneOptions, "api" | "providerId" | "endpointNamespace"> & {
   readonly store?: string;
   readonly expectedEngine?: EngineIdentity;
@@ -37,14 +39,20 @@ export const snapshotRestoreEngine = Effect.map(CurrentSnapshotObservation, (obs
 );
 
 /** One recovery call. The actual data-plane client must supply its own live check. */
-export interface PublicationEngineCheck {
+interface PublicationEngineCheck {
   readonly identity: EngineIdentity;
   confirm?: Effect.Effect<void, ProviderError>;
+  failure?: ProviderError;
 }
 
-export const CurrentPublicationEngine = Context.Reference<PublicationEngineCheck | undefined>(
+const CurrentPublicationEngine = Context.Reference<PublicationEngineCheck | undefined>(
   "@lando/container-runtime/CurrentPublicationEngine",
   { defaultValue: () => undefined },
+);
+
+export const confirmPublicationEngine = Effect.flatMap(
+  CurrentPublicationEngine,
+  (check) => check?.confirm ?? Effect.void,
 );
 
 export const snapshotEngineRemediation =
@@ -101,3 +109,60 @@ export const bindSnapshotEngine = Effect.fnUntraced(function* (
 
 export const confirmSnapshotEngine = (engine: BoundSnapshotEngine, operation: EngineOperation) =>
   bindSnapshotEngine(engine, operation, engine.identity).pipe(Effect.asVoid);
+
+/** Bind one provider call, including its finalizers. A wrapper may select a new client on every call. */
+export const withPublicationEngine = (providerId: string, identity: EngineIdentity | undefined) =>
+  Effect.fnUntraced(function* <A, R>(action: Effect.Effect<A, ProviderError, R>) {
+    if (!identity) return yield* action;
+    const check: PublicationEngineCheck = { identity };
+    const result = yield* Effect.result(action.pipe(Effect.provideService(CurrentPublicationEngine, check)));
+    // A verified action can itself fail with ProviderUnavailableError (e.g. a registry refusal).
+    // Only a failure to reach or confirm the client is evidence about the engine.
+    const verificationError = (cause: ProviderError) =>
+      cause._tag === "VolumeOperationError" && cause.operation === "verifyPublicationEngine"
+        ? cause
+        : new VolumeOperationError({
+            providerId,
+            operation: "verifyPublicationEngine",
+            message: "The container runtime could not report the restore engine's identity.",
+            remediation: cause.remediation,
+            cause,
+          });
+    if (check.confirm) {
+      yield* check.confirm.pipe(mapFailures(verificationError));
+      return yield* Effect.fromResult(result);
+    }
+    if (Result.isSuccess(result))
+      return yield* new VolumeOperationError({
+        providerId,
+        operation: "verifyPublicationEngine",
+        message: "The provider did not verify the engine that began the restore.",
+        remediation: snapshotRecoveryAdvice,
+      });
+    if (result.failure._tag === "ProviderUnavailableError" || result.failure._tag === "ProviderInternalError")
+      return yield* verificationError(result.failure);
+    return yield* Effect.fail(result.failure);
+  });
+
+/** Only the client doing the work can supply the live proof, never a cached provider identity. */
+export const onPublicationEngine = (client: SnapshotEngine & Pick<ProviderDataPlaneOptions, "redactor">) =>
+  Effect.fnUntraced(function* <A, R>(action: Effect.Effect<A, ProviderError, R>) {
+    const check = yield* CurrentPublicationEngine;
+    if (!check) return yield* action;
+    const probe = confirmSnapshotEngine(
+      { ...client, identity: check.identity },
+      "verifyPublicationEngine",
+    ).pipe(
+      mapFailures((cause) => redactProviderError(cause, client.redactor)),
+      // Best-effort stale-helper cleanup may absorb the failure. Never lose that broken proof.
+      Effect.tapError((cause) =>
+        Effect.sync(() => {
+          check.failure ??= cause;
+        }),
+      ),
+    );
+    const confirm = Effect.suspend(() => (check.failure ? Effect.fail(check.failure) : probe));
+    check.confirm = confirm;
+    yield* confirm;
+    return yield* action;
+  });
