@@ -9,10 +9,12 @@ import { makeLandoPaths } from "@lando/paths";
 import {
   AbsolutePath,
   AppId,
+  LANDO_DATA_ROOT_LABEL,
   ProviderId,
   SNAPSHOT_INFO_VERSION,
   ServiceName,
   SnapshotInfo,
+  type VolumeInfo,
   type VolumeSnapshotArtifact,
   planAppIdentity,
   snapshotHandle,
@@ -24,8 +26,9 @@ import { makeStateStore } from "@lando/state-store/service";
 import { DateTime, Effect, Schema } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { planDestroy, previewDestroy } from "../../src/operations/destroy-preview.ts";
 import { provisionBucketSpecForKey } from "../../src/operations/worktree-provision.ts";
-import { byTag, makeHarness } from "./destroy-progress-topology-support.ts";
+import { byTag, makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
 const catalog = async (base: string, providerRegistry?: typeof RuntimeProviderRegistry.Service) => {
   const paths = makeLandoPaths({
@@ -93,6 +96,13 @@ test.each([true, false])(
           expect((yield* listCheckpoints(owner)).map(({ id }) => id)).toEqual([checkpoint.id]);
           expect(yield* Effect.promise(() => Bun.file(archive).exists())).toBe(true);
           if (!available) yield* Effect.promise(() => Promise.all([unlink(sidecar), unlink(archive)]));
+
+          const preview = yield* previewDestroy(
+            planDestroy({ kind: "missing", path: root }, { volumes: true, purgeSnapshots: true }),
+          );
+          expect(preview.inventory).toMatchObject({ snapshots: available ? 1 : 0, checkpoints: 1 });
+          expect(preview.actions).toMatchObject({ checkpoints: "remove", retainedFileSyncCopies: "remove" });
+          expect((yield* listCheckpoints(owner)).map(({ id }) => id)).toEqual([checkpoint.id]);
 
           const purged = yield* destroyAppAtRoot(root, { purgeSnapshots: true, yes: true });
 
@@ -266,3 +276,144 @@ test.each(["missing root", "provider-scoped destroy", "missing pinned image"] as
     }
   },
 );
+
+test.each(["idle", "unavailable"] as const)(
+  "destroy preview distinguishes recorded stores from an %s runtime without preparing it",
+  async (state) => {
+    const harness = makeHarness();
+    const root = AbsolutePath.make(join(await realpath(harness.userDataRoot), "gone"));
+    const applied = { ...plan, root, identity: planAppIdentity({ root }) };
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([plan.provider]),
+      appliedStateInventory: () => Effect.succeed({ plans: [applied], unreadable: [] }),
+      observeRuntime: Effect.succeed([
+        {
+          providerId: plan.provider,
+          appliedPlans: [applied],
+          runtimeObservation: { state },
+          services: [],
+          volumes: [],
+        },
+      ]),
+      select: () => Effect.die("Preview must not prepare the provider"),
+      resolveTeardownEvidence: () => Effect.die("Preview must not run teardown"),
+    });
+    try {
+      const result = await Effect.runPromise(
+        previewDestroy(planDestroy({ kind: "missing", path: root }, { volumes: false })).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry),
+          Effect.provide(harness.layer),
+        ),
+      );
+      const [provider] = result.inventory.providers;
+      expect(provider?.recorded).toMatchObject([{ dataStores: ["database"] }]);
+      expect(provider?.runtime).toEqual({ state: state === "idle" ? "idle" : "unknown" });
+      await mkdir(root);
+      const withoutLandofile = await Effect.runPromise(
+        withResolvedCwd(root, previewDestroy(planDestroy({ kind: "app" }, {}))).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry),
+          Effect.provide(harness.layer),
+        ),
+      );
+      expect(withoutLandofile.inventory.providers).toEqual(result.inventory.providers);
+      expect(harness.events).toEqual([]);
+    } finally {
+      await rm(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a colocated scratch ownership record alone cannot name a user app for destroy preview", async () => {
+  const harness = makeHarness();
+  try {
+    const root = AbsolutePath.make(await realpath(harness.userDataRoot));
+    const identity = planAppIdentity({ root });
+    const scratch = {
+      ...plan,
+      root,
+      identity,
+      extensions: { "@lando/core/scratch": { id: plan.id } },
+    };
+    const preview = (appIds: readonly AppId[]) => {
+      const registry = makeTestRuntimeProviderRegistry({
+        list: Effect.succeed([plan.provider]),
+        appliedStateInventory: () => Effect.succeed({ plans: [scratch], unreadable: [] }),
+        observeRuntime: Effect.succeed([
+          {
+            providerId: plan.provider,
+            appliedPlans: [scratch],
+            runtimeObservation: { state: "idle" },
+            services: [],
+            volumes: [],
+          },
+        ]),
+        resourceOwnership: (providerId) => Effect.succeed({ ...identity, providerId, appIds }),
+        select: () => Effect.die("Preview must not prepare the provider"),
+        resolveTeardownEvidence: () => Effect.die("Preview must not run teardown"),
+      });
+      return withResolvedCwd(root, previewDestroy(planDestroy({ kind: "app" }, {}))).pipe(
+        Effect.provideService(RuntimeProviderRegistry, registry),
+        Effect.provide(harness.layer),
+      );
+    };
+    const mixed = await Effect.runPromise(preview([scratch.id, AppId.make("former-user-app")]));
+    expect(mixed.inventory.providers[0]?.recorded).toEqual([]);
+    expect((await Effect.runPromise(Effect.flip(preview([scratch.id]))))._tag).toBe("LandofileNotFoundError");
+  } finally {
+    await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test("preview finds retained volumes without a plan and excludes other owners and providers", async () => {
+  const harness = makeHarness();
+  try {
+    const dataRoot = await realpath(harness.userDataRoot);
+    const root = AbsolutePath.make(join(dataRoot, "gone"));
+    const volume = (
+      nativeName: string,
+      ownerRoot = root,
+      labels: Readonly<Record<string, string>> = {},
+    ): VolumeInfo => ({
+      ref: { app: plan.id, store: nativeName },
+      labels: { [LANDO_DATA_ROOT_LABEL]: dataRoot, ...labels },
+      identity: { coordinationKey: nativeName, nativeName, generation: "1", ownerRoot, origin: "created" },
+    });
+    const registry = makeTestRuntimeProviderRegistry({
+      list: Effect.succeed([plan.provider, ProviderId.make("other")]),
+      appliedStateInventory: (id) =>
+        id === plan.provider
+          ? Effect.succeed({ plans: [], unreadable: [] })
+          : Effect.die("unselected provider"),
+      observeRuntime: Effect.succeed([
+        {
+          providerId: plan.provider,
+          appliedPlans: [],
+          runtimeObservation: { state: "running" },
+          services: [],
+          volumes: [
+            volume("database"),
+            volume("cache", root, { "dev.lando.storage-kind": "cache" }),
+            volume("sibling", AbsolutePath.make(join(dataRoot, "sibling"))),
+            volume("scratch", root, { "dev.lando.scratch": "TRUE" }),
+            volume("global", root, { "dev.lando.scope": "global" }),
+            volume("foreign", root, { [LANDO_DATA_ROOT_LABEL]: join(dataRoot, "other") }),
+          ],
+        },
+      ]),
+    });
+    const preview = await Effect.runPromise(
+      previewDestroy(
+        planDestroy({ kind: "missing", path: root }, { providerId: plan.provider, volumes: true }),
+      ).pipe(Effect.provideService(RuntimeProviderRegistry, registry), Effect.provide(harness.layer)),
+    );
+    expect(preview.inventory.providers).toEqual([
+      {
+        providerId: plan.provider,
+        recorded: [],
+        runtime: { state: "observed", containers: [], dataVolumes: ["database"], appCacheVolumes: ["cache"] },
+      },
+    ]);
+  } finally {
+    await rm(harness.userDataRoot, { recursive: true, force: true });
+  }
+});

@@ -528,6 +528,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "container-runtime/src/podman/service-change.ts",
       "core/src/cli/commands/preview-changes.ts",
+      "core/src/cli/lifecycle-preview.ts",
       "engine/src/operations/preview-changes.ts",
       "engine/src/operations/service-change-judgment.ts",
       "sdk/src/schema/app-change-preview.ts",
@@ -1555,7 +1556,13 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "user-app-destroy",
     guide: "docs/guides/tutorial/app-lifecycle.mdx",
-    sources: ["core/src/cli/command-specs/app-destroy.ts"],
+    sources: [
+      "core/src/cli/command-specs/app-destroy.ts",
+      "core/src/cli/commands/destroy-preview.ts",
+      "engine/src/operations/destroy-preview.ts",
+      "engine/src/operations/destroy-resolution.ts",
+      "sdk/src/schema/app-destroy-preview.ts",
+    ],
   },
   {
     feature: "user-app-info",

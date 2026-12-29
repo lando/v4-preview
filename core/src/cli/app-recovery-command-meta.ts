@@ -92,6 +92,9 @@ export const APP_RECOVERY_COMMAND_META = [
     summary: "Destroy a worktree's Lando app, optionally removing the Git worktree.",
     args: { name: Args.string({ description: "Worktree name or exact path.", required: true }) },
     flags: {
+      "dry-run": Flags.boolean({
+        description: "Check the worktree and show what would be deleted and kept.",
+      }),
       "remove-git-worktree": Flags.boolean({ description: "Also remove the linked Git worktree." }),
       force: Flags.boolean({
         description: "Allow removal of a dirty or unmerged worktree. Does not skip confirmation.",

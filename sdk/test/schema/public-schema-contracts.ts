@@ -43,6 +43,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RestartAppResult: "sdk/test/schema/app-results.test.ts",
   RebuildAppResult: "sdk/test/schema/app-results.test.ts",
   DestroyAppResult: "sdk/test/schema/app-results.test.ts",
+  DestroyPreview: "sdk/test/schema/app-destroy-preview.test.ts",
   InfoAppResult: "sdk/test/schema/app-results.test.ts",
   CheckAppResult: "sdk/test/schema/app-results.test.ts",
   PreviewAppResult: "sdk/test/schema/app-results.test.ts",

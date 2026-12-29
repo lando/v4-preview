@@ -186,7 +186,7 @@ When a snapshot records which container engine saved it, Lando checks that engin
 
 A checkpoint is built from the same snapshots [`db:snapshot`](./db-import-export.mdx#take-and-restore-a-snapshot) takes, and it protects them. `lando db:snapshots:prune` and the automatic cleanup of recovery snapshots skip any snapshot a checkpoint still uses, even with `--keep-latest 0`. Removing a checkpoint deletes its snapshots unless another checkpoint also uses them.
 
-`lando destroy` and `lando destroy --volumes` keep an app's checkpoints. **`lando destroy --purge` deletes them** along with the app's snapshots.
+`lando destroy` and `lando destroy --volumes` keep an app's checkpoints. **`lando destroy --purge` deletes them** along with the app's snapshots. [Preview the deletion](../tutorial/app-lifecycle.mdx#tear-down) with `lando destroy --purge --dry-run`. If Lando can't read a checkpoint or the record of an interrupted removal, the preview stops without deleting anything.
 
 ## Start a worktree from a checkpoint
 

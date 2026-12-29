@@ -330,10 +330,11 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Show what would be deleted and kept without tearing down the app. |
 | `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
-| `--purge-caches` | Remove cache storage volumes and built images. |
+| `--purge` | Also delete this folder's snapshots and checkpoints across providers. |
+| `--purge-caches` | Remove unused shared cache volumes and this app's unused built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
 | `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
@@ -838,6 +839,7 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Check the worktree and show what would be deleted and kept. |
 | `--force` | Allow removal of a dirty or unmerged worktree. Does not skip confirmation. |
 | `--purge` | Also purge the worktree app's volumes, snapshots, and checkpoints. |
 | `--remove-git-worktree` | Also remove the linked Git worktree. |

@@ -267,9 +267,9 @@ const commands: Readonly<
   "app:destroy": {
     argv: ["--purge", "--purge-caches"],
     steps: [
-      "Delete containers and networks, including container writable layers and unused anonymous volumes.",
+      "Delete containers, networks and routes, including container writable layers and unused anonymous volumes.",
       "Delete app and service data volumes (including databases).",
-      "Delete saved snapshots and leftover snapshot files, including SQLite recovery files.",
+      "Delete saved snapshots, checkpoints and leftover snapshot files, including SQLite recovery files.",
       "Delete unused shared cache volumes and this app's unused built images.",
     ],
     prepare: () => inApp("app:destroy"),
@@ -308,7 +308,12 @@ const commands: Readonly<
   },
   "app:worktree:destroy": {
     argv: [linkedPath, "--remove-git-worktree", "--force", "--purge"],
-    steps: [/delete its snapshots and checkpoints; forcibly remove its Git checkout/u],
+    steps: [
+      /containers.*networks.*routes/u,
+      /data volumes.*databases/u,
+      /snapshots.*checkpoints/u,
+      /Git checkout.*unmerged.*uncommitted.*ignored/u,
+    ],
     prepare: () => ({
       run: (input) => atApp(recovery.worktree, specRun("app:worktree:destroy", input)),
       state: recovery.worktreeState,

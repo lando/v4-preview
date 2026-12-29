@@ -123,6 +123,7 @@
     "./operations/database-credential-convergence": "./src/operations/database-credential-convergence.ts",
     "./operations/database-credentials": "./src/operations/database-credentials.ts",
     "./operations/destroy": "./src/operations/destroy.ts",
+    "./operations/destroy-preview": "./src/operations/destroy-preview.ts",
     "./operations/ensure-global-services": "./src/operations/ensure-global-services.ts",
     "./operations/event-tooling-command": "./src/operations/event-tooling-command.ts",
     "./operations/events": "./src/operations/events.ts",

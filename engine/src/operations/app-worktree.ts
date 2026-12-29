@@ -7,6 +7,7 @@ import {
 } from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
+import type { DestroyAppOptions } from "@lando/sdk/app";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -22,6 +23,7 @@ import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 import { appliedStateTarget } from "./applied-state-target.ts";
 import { destroyApp } from "./destroy.ts";
+import { type DestroyPlan, planDestroy, previewDestroy } from "./destroy-preview.ts";
 import { observeHostInventory } from "./host-inventory.ts";
 import { withRecoveryEvents } from "./recovery-events.ts";
 import { proveWorktreeLocal, readLocalWorktree } from "./worktree-local.ts";
@@ -48,7 +50,7 @@ export const listAppWorktrees = Effect.fn("AppWorktree.list")(function* () {
 const selectWorktree = Effect.fnUntraced(function* (repository: WorktreeRepository, name: string) {
   const path = yield* worktreePath(repository, name);
   const byPath = repository.trees.find((tree) => tree.path === path);
-  if (byPath !== undefined) return byPath;
+  if (byPath !== undefined) return { target: byPath, inventory: undefined };
 
   const inventory = yield* observeHostInventory({ retryCommand: "lando worktree:destroy" });
   const slug = normalizeWorktreeSlug(name);
@@ -68,7 +70,7 @@ const selectWorktree = Effect.fnUntraced(function* (repository: WorktreeReposito
     }
   }
   const selected = matches[0];
-  if (selected !== undefined && matches.length === 1) return selected;
+  if (selected !== undefined && matches.length === 1) return { target: selected, inventory };
   return yield* new AppWorktreeError({
     reason: matches.length === 0 ? "not-found" : "ambiguous-target",
     message:
@@ -109,35 +111,63 @@ const preflightDestroy = Effect.fnUntraced(function* (
   return { pinned, reviewed, removal };
 });
 
+const exactWorktreeTarget = Effect.fnUntraced(function* (root: AbsolutePath) {
+  if ((yield* findAppRoot()) === root) return undefined;
+  const plan = yield* (yield* RuntimeProviderRegistry).resolveAppliedPlan(root, undefined, "exact");
+  if (plan !== undefined) return yield* appliedStateTarget(plan);
+  return yield* new AppWorktreeError({
+    reason: "missing-landofile",
+    path: root,
+    message: "There is no app Landofile or applied plan owned by this exact worktree root.",
+    remediation: "Restore the checkout's Landofile. Use Git directly for a checkout that is not a Lando app.",
+  });
+});
+
+const reviewDestroy = Effect.fnUntraced(function* (input: DestroyWorktreeOptions) {
+  const repository = yield* readWorktreeRepository();
+  const { target, inventory } = yield* selectWorktree(repository, input.name);
+  const { pinned, reviewed, removal } = yield* preflightDestroy(repository, target, input);
+  const options = {
+    volumes: input.volumes === true || input.purge === true,
+    purgeSnapshots: input.purge === true,
+  };
+  const plan = planDestroy(
+    {
+      kind: "worktree",
+      path: pinned.targetRoot,
+      head: target.head,
+      ...(target.branch === undefined ? {} : { branch: target.branch }),
+      checkout: removal === undefined ? "keep" : removal.force ? "force-remove" : "remove",
+      branches: "keep",
+    },
+    options,
+  );
+  return { repository, target, pinned, reviewed, removal, inventory, plan, options };
+});
+
+export const previewAppWorktreeDestroy = Effect.fn("AppWorktree.previewDestroy")(function* (
+  input: DestroyWorktreeOptions,
+) {
+  const { pinned, plan, inventory } = yield* reviewDestroy(input);
+  return yield* inWorktreeTarget(
+    pinned,
+    exactWorktreeTarget(pinned.targetRoot).pipe(Effect.andThen(previewDestroy(plan, inventory))),
+  );
+});
+
 const destroyExactWorktree = Effect.fnUntraced(function* (
   root: AbsolutePath,
-  input: DestroyWorktreeOptions,
-  yes: boolean,
+  options: DestroyAppOptions,
+  removingCheckout: boolean,
 ) {
   const registry = yield* RuntimeProviderRegistry;
-  const volumes = input.volumes === true || input.purge === true;
-  const options = { volumes, purgeSnapshots: input.purge === true, yes };
-  const discovered = yield* findAppRoot();
-  const teardown =
-    discovered === root
-      ? destroyApp(options)
-      : Effect.gen(function* () {
-          const plan = yield* registry.resolveAppliedPlan(root, undefined, "exact");
-          if (plan !== undefined) return yield* destroyApp(options, yield* appliedStateTarget(plan));
-          return yield* new AppWorktreeError({
-            reason: "missing-landofile",
-            path: root,
-            message: "There is no app Landofile or applied plan owned by this exact worktree root.",
-            remediation:
-              "Restore the checkout's Landofile. Use Git directly for a checkout that is not a Lando app.",
-          });
-        });
+  const teardown = exactWorktreeTarget(root).pipe(Effect.flatMap((target) => destroyApp(options, target)));
   const {
     value,
     reported: routesRetained,
     omitted,
   } = yield* observeCommandWarning("LANDO_ROUTES_NOT_WITHDRAWN", teardown);
-  if (input.removeGitWorktree === true) {
+  if (removingCheckout) {
     // Ordinary destroy can succeed with skipped cleanup. Its warning is the only route withdrawal receipt.
     if (
       value.skipped?.length ||
@@ -157,27 +187,13 @@ const destroyExactWorktree = Effect.fnUntraced(function* (
 
 export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E, R>(
   input: DestroyWorktreeOptions,
-  confirm?: (description: string) => Effect.Effect<void, E, R>,
+  confirm?: (plan: DestroyPlan) => Effect.Effect<void, E, R>,
 ) {
-  const repository = yield* readWorktreeRepository();
-  const target = yield* selectWorktree(repository, input.name);
-  const { pinned, reviewed, removal } = yield* preflightDestroy(repository, target, input);
+  const { repository, target, pinned, reviewed, removal, options, plan } = yield* reviewDestroy(input);
   const root = pinned.targetRoot;
-  const consequences = [
-    "remove the app's containers and routes",
-    ...(input.volumes === true || input.purge === true ? ["delete its app-owned data volumes"] : []),
-    ...(input.purge === true ? ["delete its snapshots and checkpoints"] : []),
-    ...(input.removeGitWorktree === true
-      ? [
-          input.force === true
-            ? "forcibly remove its Git checkout, discarding uncommitted files and allowing unmerged commits"
-            : "remove its clean, merged Git checkout",
-        ]
-      : []),
-  ];
-  yield* confirm?.(`At ${target.path}: ${consequences.join("; ")}.`) ?? Effect.void;
+  yield* confirm?.(plan) ?? Effect.void;
   // Only --yes and library calls authorize skipping backup steps. The checkout question doesn't.
-  const yes = confirm === undefined;
+  const execution = { ...options, yes: confirm === undefined };
 
   return yield* withWorktreeRepository(repository, (current) =>
     withAppMutationLock(
@@ -191,7 +207,10 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
         return yield* withRecoveryEvents(
           "worktree-destroy",
           Effect.gen(function* () {
-            const teardown = yield* inWorktreeTarget(pinned, destroyExactWorktree(root, input, yes));
+            const teardown = yield* inWorktreeTarget(
+              pinned,
+              destroyExactWorktree(root, execution, removal !== undefined),
+            );
             if (removal !== undefined) yield* gitRemoveWorktree({ ...removal, reviewed });
             return {
               ...teardown,

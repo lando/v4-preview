@@ -1,9 +1,12 @@
 import {
   hasCheckpointsToPurge,
+  listCheckpoints,
   preflightSnapshotRemovals,
   purgeCheckpointManifests,
+  readCheckpointsToPurge,
 } from "@lando/data-mover/checkpoints";
 import { hasSnapshotLeftovers, removeSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
+import { countSnapshotSidecars } from "@lando/data-mover/snapshot-catalog";
 import { PreparedSnapshotOwner } from "@lando/data-mover/snapshot-removal";
 import {
   type AbsolutePath,
@@ -13,9 +16,15 @@ import {
   planAppIdentity,
   snapshotHandle,
 } from "@lando/sdk/schema";
-import { DataMover, PathsService, type RuntimeProviderShape, StateStore } from "@lando/sdk/services";
+import {
+  DataMover,
+  type DataMoverError,
+  PathsService,
+  type RuntimeProviderShape,
+  StateStore,
+} from "@lando/sdk/services";
 import type { TaskTreeController } from "@lando/sdk/task-progress";
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 
 export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function* (
@@ -29,6 +38,50 @@ export const ownedSnapshots = Effect.fn("AppOperation.ownedSnapshots")(function*
     }
   }
   return [...owned.values()];
+});
+
+const pinReads = new Set(["checkpoint-id", "checkpoint-open", "checkpoint-read"]);
+const checkpointReads = new Set([...pinReads, "validate-path"]);
+const catalogReads = new Set([...checkpointReads, "list", "open", "read-sidecar"]);
+const failedReads = (cause: Cause.Cause<DataMoverError>, operations: ReadonlySet<string>) =>
+  cause.reasons.length > 0 &&
+  cause.reasons.every(
+    (reason) =>
+      Cause.isFailReason(reason) &&
+      reason.error._tag === "DataTransferError" &&
+      reason.error.operation !== undefined &&
+      operations.has(reason.error.operation),
+  );
+
+const unknownCount = <E extends DataMoverError>(cause: Cause.Cause<E>) =>
+  failedReads(cause, catalogReads) ? Effect.succeed("unknown" as const) : Effect.failCause(cause);
+
+export const previewSnapshotCatalogs = Effect.fn("AppOperation.previewSnapshotCatalogs")(function* (
+  roots: readonly AbsolutePath[],
+  purge: boolean,
+) {
+  const owners = roots.map((root) => planAppIdentity({ root }));
+  const countSnapshots = ownedSnapshots(roots).pipe(Effect.map((infos) => infos.length));
+  if (purge) {
+    const records = yield* Effect.forEach(owners, readCheckpointsToPurge);
+    return {
+      checkpoints: records.flatMap(({ manifests }) => manifests).length,
+      snapshots: yield* countSnapshots,
+    };
+  }
+  const checkpoints = yield* Effect.forEach(owners, listCheckpoints).pipe(
+    Effect.map((lists) => lists.flat().length),
+    Effect.catchCause(unknownCount),
+  );
+  // Pins can disagree with readable manifests. Only suspect the checkpoint path if its own scan failed.
+  const pinFailures = checkpoints === "unknown" ? checkpointReads : pinReads;
+  const snapshots = yield* countSnapshots.pipe(
+    Effect.catchCause((cause) =>
+      failedReads(cause, pinFailures) ? countSnapshotSidecars(owners) : Effect.failCause(cause),
+    ),
+    Effect.catchCause(unknownCount),
+  );
+  return { checkpoints, snapshots };
 });
 
 const snapshotRemoval = (info: SnapshotInfo, preparedOwners?: ReadonlySet<string>) => ({

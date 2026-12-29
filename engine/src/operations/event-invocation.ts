@@ -137,7 +137,7 @@ export const runCanonicalCommand = Effect.fnUntraced(function* (
     },
     active.flatMap((frame) => (frame.app === plan.id ? [frame.event] : [])),
   );
-  if (reentered !== undefined)
+  if (reentered !== undefined && !executor.value.isPreview?.(leaf.command, leaf.flags))
     return yield* Effect.fail(
       reentryError(invokingFrames, reentered, eventStepFile(leaf.source, plan.metadata.source)),
     );

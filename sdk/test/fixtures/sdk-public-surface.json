@@ -1815,6 +1815,7 @@
       "DesktopServiceConfig",
       "DestroyAppOutcome",
       "DestroyAppResult",
+      "DestroyPreview",
       "DestroyWorktreeOptions",
       "DestructivePolicy",
       "DoctorAppIdentity",

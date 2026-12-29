@@ -1,4 +1,10 @@
-const PREVIEWED_COMMANDS: ReadonlySet<string> = new Set(["app:start", "app:restart", "app:rebuild"]);
+const PREVIEWED_COMMANDS: ReadonlySet<string> = new Set([
+  "app:start",
+  "app:restart",
+  "app:rebuild",
+  "app:destroy",
+  "app:worktree:destroy",
+]);
 
 /** Whether `--dry-run` on this command is Lando's own preview. */
 export const hasLifecyclePreview = (commandId: string): boolean => PREVIEWED_COMMANDS.has(commandId);
