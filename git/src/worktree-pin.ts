@@ -143,7 +143,7 @@ const openPin = Effect.fnUntraced(function* (host: InertGitHost, pin: GitWorktre
   return { ...session, ...effective, pin, refs, objectFormat };
 });
 
-const openGitWorktreeAt = Effect.fnUntraced(function* (host: InertGitHost, location: Location) {
+export const openGitWorktreeAt = Effect.fnUntraced(function* (host: InertGitHost, location: Location) {
   return yield* openPin(host, yield* pinLocation(location));
 });
 

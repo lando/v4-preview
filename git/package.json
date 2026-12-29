@@ -30,6 +30,8 @@
     "./transport": "./src/transport.ts",
     "./transport-error": "./src/transport-error.ts",
     "./workspace-repository": "./src/workspace-repository.ts",
+    "./worktree-inspection": "./src/worktree-inspection.ts",
+    "./worktree-patch": "./src/worktree-patch.ts",
     "./worktree-pin": "./src/worktree-pin.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
