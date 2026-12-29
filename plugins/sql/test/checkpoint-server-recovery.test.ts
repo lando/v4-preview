@@ -115,6 +115,7 @@ test.each([
           });
         return yield* capture({
           ...deps,
+          pruneSnapshots: () => Effect.die("A checkpoint capture must not prune ordinary SQL backups."),
           ...(scenario === "interrupted-swap"
             ? { finishInterrupted: () => Effect.succeed({ kind: "reconciled", outcome: "finished-swap" }) }
             : {}),
@@ -136,12 +137,17 @@ test.each([
                 ...(scenario === "changed-image" ? { imageIdentity: "replacement-image" } : {}),
               })),
             ),
-        }).pipe(Effect.provideService(CheckpointRecoveryObservation, { observed }), Effect.result);
+        }).pipe(
+          Effect.provideService(CheckpointRecoveryObservation, { observed, recoveryReason: "restore" }),
+          Effect.result,
+        );
       }),
     );
     if (scenario === "same") {
       expect(Result.isSuccess(recovery)).toBe(true);
-      expect(harness.snapshots().map(({ metadata }) => metadata?.version)).toEqual(["8.0.12", "8.0.12"]);
+      const snapshots = harness.snapshots();
+      expect(snapshots.map(({ metadata }) => metadata?.version)).toEqual(["8.0.12", "8.0.12"]);
+      expect(snapshots.map(({ metadata }) => metadata?.recoveryReason)).toEqual(["manual", "restore"]);
     } else {
       expect(recovery).toMatchObject({ _tag: "Failure", failure: { _tag: "SqlRecoveryUnavailableError" } });
       expect(harness.snapshots().map(({ metadata }) => metadata?.version)).toEqual(["8.0.12"]);

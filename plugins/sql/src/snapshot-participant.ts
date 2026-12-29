@@ -79,13 +79,16 @@ const captureServer = Effect.fn("Sql.checkpointCapture")(function* (
 const prepareServerCapture = Effect.fnUntraced(function* (
   input: SnapshotParticipantTarget,
   member: SqlCheckpointMember,
-  observed: Effect.Success<ReturnType<typeof observeCheckpointRecoveryVersion>>,
+  capture: NonNullable<Effect.Success<typeof CheckpointRecoveryObservation>>,
 ) {
-  if (observed?.version === undefined && member.plannedService.dataVersion?.series?.image === undefined)
+  if (
+    capture.observed?.version === undefined &&
+    member.plannedService.dataVersion?.series?.image === undefined
+  )
     return yield* unavailableCheckpointVersion(input.service);
   return (onCommit: OnCommit) =>
     captureServer(input, member, onCommit).pipe(
-      Effect.provideService(CheckpointRecoveryObservation, { observed }),
+      Effect.provideService(CheckpointRecoveryObservation, capture),
       mapFailures((cause) => checkpointSqlFailure(input.service, cause)),
     );
 });
@@ -109,7 +112,7 @@ export const snapshotParticipant: SnapshotParticipant = {
         case "sql": {
           yield* requireExclusiveRestoreVolume(member.sqlPlan, member.plannedService, member.mount);
           const observed = yield* observeCheckpointRecoveryVersion(input, member);
-          return yield* prepareServerCapture(input, member, observed);
+          return yield* prepareServerCapture(input, member, { observed, recoveryReason: "manual" });
         }
         default:
           return absurd(member);
@@ -125,7 +128,11 @@ export const snapshotParticipant: SnapshotParticipant = {
       switch (member.kind) {
         case "sql": {
           const { runtime, observed } = yield* validateCheckpointServer(input, member);
-          return { kind: "sql", runtime, prepareRecovery: prepareServerCapture(input, member, observed) };
+          return {
+            kind: "sql",
+            runtime,
+            prepareRecovery: prepareServerCapture(input, member, { observed, recoveryReason: "restore" }),
+          };
         }
         case "sqlite":
           yield* validateCheckpointSqlite(input, member);

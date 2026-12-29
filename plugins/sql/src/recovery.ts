@@ -10,6 +10,7 @@ import { commandWarningEvent } from "@lando/sdk/events";
 import { type SnapshotHandle, SnapshotId, type SnapshotMetadata } from "@lando/sdk/schema";
 import { DateTime, Effect, Option, absurd } from "effect";
 
+import { CheckpointRecoveryObservation } from "./checkpoint-recovery-observation.ts";
 import { matchesCheckpointSeries, unavailableCheckpointVersion } from "./checkpoint-version.ts";
 import { normalizeCommandFailure } from "./command-failure.ts";
 import { finishInterruptedRestore, settleOwnRestore } from "./interrupted-restore.ts";
@@ -234,12 +235,10 @@ export const runPhysicalOperation = <A, E>(
         input.onCapture !== undefined && onDisk !== undefined && input.service.dataVersion !== undefined
           ? { label: input.service.dataVersion.label, series: onDisk, source: "record" as const }
           : undoSeries(input, context, { onDisk, serverVersion });
-      const metadata = undoSnapshotMetadata({
-        context,
-        reason: input.reason,
-        undoDataVersion,
-        serverVersion,
-      });
+      // A pre-restore checkpoint records an undo point, but runs no database mutation or SQL retention.
+      const checkpoint = input.onCapture === undefined ? undefined : yield* CheckpointRecoveryObservation;
+      const reason = checkpoint?.recoveryReason ?? input.reason;
+      const metadata = undoSnapshotMetadata({ context, reason, undoDataVersion, serverVersion });
       if (
         input.onCapture !== undefined &&
         metadata.version === undefined &&

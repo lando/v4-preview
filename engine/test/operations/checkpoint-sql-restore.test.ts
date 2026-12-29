@@ -224,10 +224,14 @@ test.each([
 
       const result = await Effect.runPromise(provide(restoreAppCheckpoint({ reference: checkpoint.id })));
       const undo = result.recovery?.members.find(({ store }) => store === storeB);
-      expect((await snapshots()).find(({ id }) => id === undo?.handle.id)?.metadata).toMatchObject({
+      const catalog = await snapshots();
+      const source = checkpoint.members.find(({ store }) => store === storeB);
+      expect(catalog.find(({ id }) => id === source?.handle.id)?.metadata?.recoveryReason).toBe("manual");
+      expect(catalog.find(({ id }) => id === undo?.handle.id)?.metadata).toMatchObject({
         family,
         version,
         imageIdentity: "updated-image",
+        recoveryReason: "restore",
       });
       expect(await runtimes()).toEqual(before);
     }, family),
@@ -247,6 +251,7 @@ test.each(["stopped", "empty response", "query failure"])(
       const undo = result.recovery.members.find(({ store }) => store === storeB);
       const metadata = (await snapshots()).find(({ id }) => id === undo?.handle.id)?.metadata;
       expect(metadata?.dataVersion).toEqual({ label: "PostgreSQL", source: "record", series: "16" });
+      expect(metadata?.recoveryReason).toBe("restore");
       expect(metadata?.version).toBeUndefined();
       const reverted = await Effect.runPromise(
         provide(restoreAppCheckpoint({ reference: result.recovery.id, noSnapshot: true })),

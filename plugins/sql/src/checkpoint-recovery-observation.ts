@@ -35,6 +35,7 @@ type ObservedRecoveryVersion = {
 export const CheckpointRecoveryObservation = Context.Reference<
   | {
       readonly observed: ObservedRecoveryVersion | undefined;
+      readonly recoveryReason: "manual" | "restore";
     }
   | undefined
 >("@lando/sql/CheckpointRecoveryObservation", { defaultValue: () => undefined });
