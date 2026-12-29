@@ -14,7 +14,8 @@ const CompatibleStorage = Schema.Struct({
 const Docker = Schema.Struct({ ID: Schema.NonEmptyString });
 
 /** A short, stable id for an engine, so a message can name both sides of a mismatch. */
-export const engineIdentityId = (identity: EngineIdentity): string => identity.fingerprint.slice(0, 12);
+export const engineIdentityId = (identity: EngineIdentity): string =>
+  identity.fingerprint.slice(identity.fingerprint.lastIndexOf(":") + 1).slice(0, 12);
 
 /**
  * Why this command cannot act on records another engine holds, and what finishes the job. Both

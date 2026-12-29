@@ -68,6 +68,10 @@ const canonicalConnection = (endpoint: string): string | undefined => {
 // A replacement at the same address can reconcile; the same store at another address is an alias.
 export const matchesEnginePlacement = (recorded: EngineIdentity, current: EngineIdentity): boolean => {
   if (recorded.fingerprint === current.fingerprint) return true;
+  // A versioned storage claim cannot reconcile through an address. In particular, a legacy
+  // hostname/path claim is not silently upgraded when a marker is first initialized there.
+  if (recorded.fingerprint.startsWith("podman-storage-") || current.fingerprint.startsWith("podman-storage-"))
+    return false;
   const endpoint = canonicalConnection(recorded.endpoint);
   return endpoint !== undefined && endpoint === canonicalConnection(current.endpoint);
 };
