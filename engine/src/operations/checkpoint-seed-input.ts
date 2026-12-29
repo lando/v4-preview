@@ -1,11 +1,8 @@
 import { requireSeedVolumePreparation } from "@lando/container-runtime/seed-volume-preparation";
-import { resolveCheckpoint, verifyCheckpointMember } from "@lando/data-mover/checkpoints";
-import { isProviderError } from "@lando/redaction/provider-error";
-import { mapFailures } from "@lando/sdk/command-result";
-import { NoProviderInstalledError, ProviderConfigError } from "@lando/sdk/errors";
-import type { AppCheckpointInfo, AppPlanBase, SnapshotInfo } from "@lando/sdk/schema";
+import { resolveCheckpoint, verifyMemberOn } from "@lando/data-mover/checkpoints";
+import type { AppCheckpointInfo, AppPlanBase, SnapshotInfo, VolumeSnapshotRef } from "@lando/sdk/schema";
 import { planAppIdentity, planDataId } from "@lando/sdk/schema";
-import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { resolveDesiredAppTargetAtRoot, withResolvedCwd } from "../landofile/app-resolution.ts";
 import { resolveAppIdentity } from "../planner/app-identity.ts";
@@ -53,48 +50,25 @@ export const seedRuntime = Effect.fnUntraced(function* (target: AppPlanBase) {
     }),
   );
 
-  // The verifier requests a provider by recorded id only after checking the member's pin.
-  // Restrict that lookup to the seed target and start it only for an actual native probe.
-  const mismatch = new ProviderConfigError({
-    providerId: target.provider,
-    operation: "prepare-worktree-seed",
-    message: "The native snapshot belongs to a different provider or engine.",
-    remediation: "Use the same provider and engine that recorded the checkpoint.",
+  const selectNative = Effect.fnUntraced(function* (native: VolumeSnapshotRef, store: string) {
+    const mismatch = () =>
+      seedRefused(
+        target.root,
+        "provider-mismatch",
+        `Store ${store}: The native snapshot belongs to a different provider or engine.`,
+        "Use the same provider and engine that recorded the checkpoint.",
+      );
+    if (native.provider !== target.provider) return yield* mismatch();
+    const { provider, prepare } = yield* select;
+    const engine = provider.engineIdentity;
+    if (
+      provider.id !== native.provider ||
+      (native.engine && engine && native.engine.fingerprint !== engine.fingerprint)
+    )
+      return yield* mismatch();
+    return { provider, prepare: prepare.pipe(Effect.asVoid) };
   });
-  const probe = select.pipe(
-    Effect.map(({ provider, prepare }): RuntimeProviderShape => {
-      const { inspectVolumeSnapshot: inspect, listVolumeSnapshots: list, engineIdentity } = provider;
-      return {
-        ...provider,
-        ...(inspect && {
-          inspectVolumeSnapshot: (ref) =>
-            ref.engine && engineIdentity && ref.engine.fingerprint !== engineIdentity.fingerprint
-              ? Effect.fail(mismatch)
-              : prepare.pipe(Effect.andThen(() => inspect.call(provider, ref))),
-        }),
-        ...(list && { listVolumeSnapshots: () => prepare.pipe(Effect.andThen(() => list.call(provider))) }),
-      };
-    }),
-  );
-  const verify = (checkpoint: AppCheckpointInfo, member: AppCheckpointInfo["members"][number]) =>
-    verifyCheckpointMember(checkpoint, member.handle).pipe(
-      Effect.provideService(RuntimeProviderRegistry, {
-        ...registry,
-        select: (id) => (id === target.provider ? probe : Effect.fail(mismatch)),
-      }),
-      mapFailures((error) => {
-        const { cause } = error;
-        if (cause === mismatch)
-          return seedRefused(
-            target.root,
-            "provider-mismatch",
-            `Store ${member.store}: ${mismatch.message}`,
-            mismatch.remediation,
-          );
-        return cause instanceof NoProviderInstalledError || isProviderError(cause) ? cause : error;
-      }),
-    );
-  return { target, select, verify };
+  return { target, select, selectNative };
 });
 
 export const loadSeedInput = Effect.fnUntraced(function* (
@@ -186,7 +160,9 @@ export const loadSeedInput = Effect.fnUntraced(function* (
             `Checkpoint member ${member.service}/${member.store} is no longer an eligible source store.`,
           );
         const matched = yield* pair({ ...match, service: member.service });
-        const snapshot = yield* runtime.verify(checkpoint, member);
+        const snapshot = yield* verifyMemberOn(checkpoint, member.handle, (ref) =>
+          runtime.selectNative(ref, member.store),
+        );
         if (
           !matchesSeedMetadata(source, matched.source, snapshot.metadata) ||
           !matchesSeedMetadata(target, matched.target, snapshot.metadata)

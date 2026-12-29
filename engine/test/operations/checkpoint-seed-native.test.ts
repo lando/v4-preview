@@ -103,17 +103,33 @@ test("a cold engine that cannot start reports the provider failure without probi
     expect(error).toMatchObject({ cause: unavailable, remediation: unavailable.remediation });
   }, "native"));
 
-test("a replacement discovered only during inspection still fails native member verification", () =>
+test.each([
+  ["replacement", { ...engine, fingerprint: "other" }],
+  ["missing endpoint", { ...engine, endpoint: "" }],
+] as const)("a native seed refuses invalid engine evidence during inspection: %s", (_, observed) =>
   withApp(async (app) => {
     bindSnapshots(app.provider);
     const checkpoint = await app.capture();
     const provider = {
       ...app.provider,
-      inspectVolumeSnapshot: () =>
-        Effect.succeed({ status: "present" as const, engine: { ...engine, fingerprint: "other" } }),
+      inspectVolumeSnapshot: () => Effect.succeed({ status: "present" as const, engine: observed }),
     };
     const { error, preparation } = await seed(app, checkpoint.id, provider);
     expect(preparation).toEqual(["provider"]);
+    expect(error).toMatchObject({ cause: { _tag: "AppCheckpointRestoreError", reason: "member-integrity" } });
+  }, "native"),
+);
+
+test("a bound member without an exact inspector cannot start the engine or fall back to listing", () =>
+  withApp(async (app) => {
+    bindSnapshots(app.provider);
+    const checkpoint = await app.capture();
+    const { inspectVolumeSnapshot: _, ...provider } = app.provider;
+    const { error, preparation } = await seed(app, checkpoint.id, {
+      ...provider,
+      listVolumeSnapshots: () => Effect.die("A listing cannot prove engine identity."),
+    });
+    expect(preparation).toEqual([]);
     expect(error).toMatchObject({ cause: { _tag: "AppCheckpointRestoreError", reason: "member-integrity" } });
   }, "native"));
 
