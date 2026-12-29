@@ -187,6 +187,29 @@ describe.skipIf(Bun.which("git") === null)("inert submodules", () => {
       ).rejects.toMatchObject({ reason: "unrepresentable", paths: ["sub"] });
     }));
 
+  test("names each submodule whose Git data remains, however deep its name", () =>
+    withGitFixture(async (f) => {
+      const leaf = await f.init("leaf");
+      await f.file(leaf, "file", "history\n");
+      f.commit(leaf);
+      const source = await f.init("source");
+      for (const path of ["top", "vendor/one", "vendor/deep/two"])
+        f.git(source, "-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf, path);
+      f.commit(source);
+      f.git(source, "rm", "-q", "vendor/one");
+      f.commit(source);
+      const pin = await run(pinGitWorktree(f.host, source));
+      const metadata = async () => (await run(inspectGitWorktree(f.host, pin))).submoduleMetadata;
+
+      expect(await metadata()).toEqual(["top", "vendor/deep/two", "vendor/one"]);
+      await rm(join(source, ".git/modules/vendor/one"), { recursive: true });
+      f.git(source, "rm", "-q", "vendor/deep/two");
+      await rm(join(source, ".git/modules/vendor/deep/two"), { recursive: true });
+      expect(await metadata()).toEqual(["top"]);
+      await writeFile(join(source, ".git/modules/vendor/deep/notes"), "not a repository\n");
+      expect(await metadata()).toEqual(["top", "vendor/deep/notes"]);
+    }));
+
   test("reports nested submodule edits, loose files, and ignored paths without invoking their Git config", () =>
     withGitFixture(async (f) => {
       const leaf = await f.init("leaf-source");

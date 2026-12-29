@@ -11,13 +11,33 @@ export type GitlinkChange =
   | { readonly kind: "remove"; readonly path: string }
   | { readonly kind: "write"; readonly path: string; readonly commit: string; readonly dirty: boolean };
 
+/** The names of the submodules whose Git data the repository still holds, and any other file kept among them. */
 export const readSubmoduleMetadata = Effect.fnUntraced(function* (gitDir: string) {
   const modules = join(gitDir, "modules");
   const metadata = yield* gitFs(() => optionalStat(modules), "Could not inspect submodule metadata.");
   if (metadata === undefined) return [];
   if (!metadata.isDirectory())
     return yield* repositoryError("git-redirected", "The repository's submodule metadata is redirected.");
-  return yield* gitFs(() => readdir(modules, { encoding: "buffer" }), "Could not list submodule metadata.");
+  return yield* gitFs(async (signal) => {
+    const names: string[] = [];
+    // A submodule's name can contain slashes, which puts its repository further down.
+    const walk = async (folder: string) => {
+      signal.throwIfAborted();
+      const path = pathBytes(modules, folder);
+      const children = (await readdir(path, { encoding: "buffer" })).map((name) => name.toString("latin1"));
+      if (folder !== "" && (children.includes("HEAD") || children.includes("objects"))) {
+        names.push(folder);
+        return;
+      }
+      for (const child of children) {
+        const name = folder === "" ? child : `${folder}/${child}`;
+        if ((await optionalStat(pathBytes(modules, name)))?.isDirectory() === true) await walk(name);
+        else names.push(name);
+      }
+    };
+    await walk("");
+    return names;
+  }, "Could not list submodule metadata.");
 });
 
 export const readSubmodule = Effect.fnUntraced(function* (host: InertGitHost, repo: PinnedGit, link: Stage) {

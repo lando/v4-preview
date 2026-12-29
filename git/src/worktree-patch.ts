@@ -249,10 +249,6 @@ export const createGitPatch = Effect.fnUntraced(function* (
       recheck,
       omitted: [
         ...snapshot.untracked.map((path) => ({ kind: "untracked" as const, path: displayGitPath(path) })),
-        ...snapshot.hiddenRepositories.map((path) => ({
-          kind: "untracked" as const,
-          path: displayGitPath(`${path}/.git`),
-        })),
         ...snapshot.ignored.map((path) => ({ kind: "ignored" as const, path: displayGitPath(path) })),
       ],
     };
