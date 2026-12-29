@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -225,35 +225,34 @@ describe("resolving secret files", () => {
     await mkdir(outside("ssh"));
     await writeFile(outside("ssh/id"), "never delivered");
     const { resolve } = setup(hostFile(inProject("keys/id")));
-    const real = { ...fs };
+    const { open, realpath } = fs;
     let opened = false;
     let swapped = false;
-    mock.module("node:fs/promises", () => ({
-      ...real,
-      open: async (...input: Parameters<typeof fs.open>) => {
-        if (input[0] === inProject("keys/id")) {
-          await real.rename(inProject("keys"), inProject("keys-aside"));
-          await real.symlink(outside("ssh"), inProject("keys"));
-          opened = swapped = true;
-        }
-        return real.open(...input);
-      },
-      realpath: async (path: string) => {
-        if (swapped && path === inProject("keys/id")) {
-          await real.rm(inProject("keys"));
-          await real.rename(inProject("keys-aside"), inProject("keys"));
-          swapped = false;
-        }
-        return real.realpath(path);
-      },
-    }));
+    // Replacing the built-in module would reload every module that imports it, for every later test file.
+    const opens = spyOn(fs, "open").mockImplementation(async (...input) => {
+      if (input[0] === inProject("keys/id")) {
+        await rename(inProject("keys"), inProject("keys-aside"));
+        await symlink(outside("ssh"), inProject("keys"));
+        opened = swapped = true;
+      }
+      return open(...input);
+    });
+    const resolutions = spyOn(fs, "realpath").mockImplementation((async (path: string) => {
+      if (swapped && path === inProject("keys/id")) {
+        await rm(inProject("keys"));
+        await rename(inProject("keys-aside"), inProject("keys"));
+        swapped = false;
+      }
+      return realpath(path);
+    }) as typeof fs.realpath);
     try {
       const error = await Effect.runPromise(Effect.flip(resolve));
       expect(opened).toBe(true);
       expect(error).toMatchObject({ reason: "invalid-value" });
       expect(JSON.stringify(error)).not.toContain("never delivered");
     } finally {
-      mock.module("node:fs/promises", () => real);
+      opens.mockRestore();
+      resolutions.mockRestore();
     }
   });
 

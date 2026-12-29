@@ -22,6 +22,7 @@ import {
   LANDO_SHELLENV_END,
   defaultShellProfilePath,
 } from "../../src/host/shell-profile.ts";
+import { installWorkspace } from "../../src/install/previous-builds";
 import {
   type RemoveRuntimeDirDeps,
   UninstallRuntimeDirError,
@@ -35,6 +36,7 @@ import {
   uninstallRuntimeDirRemediation,
 } from "../../src/operations/uninstall.ts";
 import {
+  installLando,
   makeDarwinDefaultUninstallRoots,
   makeUninstallRoots,
   privateRuntimeTestDeps,
@@ -134,18 +136,30 @@ describe("record-backed uninstall", () => {
                     : "user-owned";
             expect(step?.status).toBe(status);
             if (scenario === "changed-before-remove" && !dryRun) expect(step?.outcome).toBe("manual");
-            expect(result.failed).toBe(false);
+            expect(result.failed).toBe(
+              !dryRun &&
+                ["foreign-basename", "digest-mismatch", "invalid", "changed-before-remove"].includes(
+                  scenario,
+                ),
+            );
             if (scenario === "foreign-basename" || scenario === "digest-mismatch")
               expect(step?.detail).toContain(scenario);
-            expect(result.steps.at(-1)?.id).toBe("install-record");
+            if (!dryRun && scenario === "changed-before-remove") {
+              const { reportPath } = result;
+              if (reportPath === undefined) throw new Error("Expected an incomplete uninstall report.");
+              expect(JSON.parse(readFileSync(reportPath, "utf8"))).toMatchObject({ status: "failed" });
+            }
+            expect(result.steps.at(-1)?.id).toBe(purge ? "user-conf-root" : "install-record");
             if (dryRun) {
               expect(removals).toEqual([]);
               if (before !== undefined) expect(readFileSync(binary)).toEqual(before);
             } else if (scenario === "owned" || scenario === "missing") {
               expect(existsSync(binary)).toBe(false);
               expect(existsSync(record)).toBe(false);
-              if (scenario === "owned")
-                expect(removals).toEqual(purge ? [binary, record, roots.userDataRoot] : [binary, record]);
+              if (scenario === "owned") {
+                expect(removals).toEqual([binary, record]);
+                if (purge) expect(existsSync(roots.userDataRoot)).toBe(false);
+              }
               removals.length = 0;
               const repeated = await Effect.runPromise(
                 uninstall(
@@ -841,16 +855,19 @@ describe("uninstall purge with coinciding roots", () => {
     test(`keeps a user's own file in the data root's bin with ${layout}`, async () => {
       const roots = makeRoots();
       const tool = join(roots.userDataRoot, "bin", "my-own-tool");
+      const state = join(roots.userDataRoot, "owned-state");
       try {
         mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
         writeFileSync(tool, "mine");
+        writeFileSync(state, "purge me");
 
         const result = await Effect.runPromise(
           uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
         );
 
         expect(readFileSync(tool, "utf8")).toBe("mine");
-        expect(result.steps.find((step) => step.id === "user-data-root")?.outcome).toBe("manual");
+        expect(existsSync(state)).toBe(false);
+        expect(result.steps.find((step) => step.id === "user-data-root")?.outcome).toBe("completed");
       } finally {
         rmSync(roots.root, { recursive: true, force: true });
       }
@@ -894,6 +911,33 @@ describe("platform-specific uninstall helpers", () => {
 });
 
 describe("uninstall shellenv profile strip", () => {
+  test.skipIf(process.platform === "win32")(
+    "purge leaves another installation's shell block but retires this executable",
+    async () => {
+      const roots = makeUninstallRoots();
+      const { binary, record } = installLando(roots);
+      const profile = [
+        LANDO_SHELLENV_BEGIN,
+        `export LANDO_USER_DATA_ROOT='${join(roots.root, "other-install")}'`,
+        LANDO_SHELLENV_END,
+        "",
+      ].join("\n");
+      writeFileSync(roots.shellProfilePath, profile);
+
+      const result = await Effect.runPromise(
+        uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })),
+      );
+
+      expect(result.failed).toBe(false);
+      expect(result.steps.find(({ id }) => id === "shell-entries")).toMatchObject({
+        status: "user-owned",
+        outcome: "manual",
+      });
+      expect(readFileSync(roots.shellProfilePath, "utf8")).toBe(profile);
+      expect([binary, record].some(existsSync)).toBe(false);
+    },
+  );
+
   test("purge reports nested markers as manual without removing user text", async () => {
     const roots = makeUninstallRoots("lando-uninstall-shellenv-malformed-");
     try {
@@ -1096,69 +1140,51 @@ describe("uninstall shellenv profile strip", () => {
       for (const id of ["install-record", "user-data-root"]) {
         expect(result.steps.find((step) => step.id === id)).toMatchObject({
           status: "owned",
-          outcome: "manual",
+          outcome: "completed",
         });
       }
-      expect(existsSync(record)).toBe(true);
+      expect(existsSync(record)).toBe(false);
       expect(existsSync(binary)).toBe(false);
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }
   });
 
-  test("purge does not delete a foreign lando.bak in the data root's bin directory", async () => {
+  test("purge preserves foreign files in the default bin with and without an install record", async () => {
     const roots = makeUninstallRoots("lando-uninstall-purge-bin-");
-    const binary = join(roots.userDataRoot, "bin", "lando");
-    const record = join(roots.userDataRoot, "install", "record.json");
     const sentinel = join(roots.userDataRoot, "bin", "lando.bak");
     const legacy = join(roots.root, "lando");
     try {
-      mkdirSync(join(roots.userDataRoot, "bin"), { recursive: true });
-      mkdirSync(join(roots.userDataRoot, "install"), { recursive: true });
-      writeFileSync(binary, "v4 executable", { mode: 0o755 });
+      const { binary, record } = installLando(roots);
+      const workspace = installWorkspace(binary);
+      const bytes = readFileSync(binary);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const previous = join(workspace, process.platform === "win32" ? `${digest}.exe` : digest);
+      const notes = join(workspace, "notes.txt");
+      mkdirSync(workspace, { mode: 0o700 });
+      writeFileSync(previous, bytes, { mode: 0o700 });
+      writeFileSync(notes, "foreign workspace file");
       writeFileSync(sentinel, "previous binary");
       writeFileSync(legacy, "legacy executable", { mode: 0o755 });
-      const bytes = readFileSync(binary);
-      writeFileSync(
-        record,
-        JSON.stringify({
-          version: 1,
-          data: {
-            executable: {
-              path: binary,
-              builds: [
-                {
-                  sha256: createHash("sha256").update(bytes).digest("hex"),
-                  size: bytes.length,
-                  version: "4.2.0",
-                },
-              ],
-            },
-            shellProfiles: [],
-          },
-        }),
-      );
 
-      const result = await Effect.runPromise(
-        uninstall(
-          sandboxUninstallOptions(roots, {
-            yes: true,
-            purge: true,
-            listDiscoveredApps: async () => [],
-          }),
-        ),
-      );
+      const purge = () =>
+        Effect.runPromise(uninstall(sandboxUninstallOptions(roots, { yes: true, purge: true })));
+      const result = await purge();
 
       expect(result.failed).toBe(false);
-      expect(existsSync(binary)).toBe(false);
-      expect(existsSync(record)).toBe(false);
+      expect([binary, record, previous].filter(existsSync)).toEqual([]);
       expect(readFileSync(sentinel, "utf8")).toBe("previous binary");
+      expect(readFileSync(notes, "utf8")).toBe("foreign workspace file");
       expect(readFileSync(legacy, "utf8")).toBe("legacy executable");
       expect(result.steps.find((step) => step.id === "user-data-root")).toMatchObject({
         status: "owned",
-        outcome: "manual",
+        outcome: "completed",
       });
       expect(result.steps.filter((step) => step.outcome === "completed").at(-1)?.id).toBe("install-record");
+
+      expect((await purge()).failed).toBe(false);
+      expect(readFileSync(sentinel, "utf8")).toBe("previous binary");
+      expect(readFileSync(notes, "utf8")).toBe("foreign workspace file");
     } finally {
       rmSync(roots.root, { recursive: true, force: true });
     }

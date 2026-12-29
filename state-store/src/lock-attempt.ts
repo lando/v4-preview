@@ -2,12 +2,13 @@ import { ftruncateSync, lstatSync, writeSync } from "node:fs";
 import { type StateStoreError, isErrnoCode } from "@lando/sdk/errors";
 import { Clock, Effect, Exit, Scope } from "effect";
 import { type AdvisoryLockRecord, encodeAdvisoryLockRecord } from "./lock-record.ts";
-import { type NativeLockHandle, checkSentinel } from "./native-lock.ts";
+import { type NativeLockHandle, checkSentinel, lockPathMayBeDisappearing } from "./native-lock.ts";
 
 interface LockAttempt {
   readonly path: string;
   readonly mode: "exclusive" | "shared";
   readonly retainSentinel: boolean;
+  readonly retiringParent: boolean;
   readonly owner: Omit<AdvisoryLockRecord, "createdAt" | "pid">;
 }
 
@@ -32,15 +33,20 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
   let acquired = false;
   let record: "empty" | "writing" | "ready" = "empty";
   let current = false;
+  let openFailure: unknown;
   const probe = Effect.gen(function* () {
     const handle = yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
-          const named = lstatSync(lock.path, { throwIfNoEntry: false });
-          if (named !== undefined && !checkSentinel(named)) return undefined;
           try {
+            const named = lstatSync(lock.path, { throwIfNoEntry: false });
+            if (named !== undefined && !checkSentinel(named)) return undefined;
             return access.open(lock.path);
           } catch (cause) {
+            if (lock.retiringParent && lockPathMayBeDisappearing(cause)) {
+              openFailure = cause;
+              return undefined;
+            }
             if (isErrnoCode(cause, "ENOENT")) return undefined;
             throw cause;
           }
@@ -65,7 +71,7 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
           }
         }),
     );
-    if (handle === undefined) return "replaced" as const;
+    if (handle === undefined) return { kind: "replaced", openFailure } as const;
     const enforce = permissions.enforce();
     if (handle.created && handle.unlinkIfCurrent === undefined) yield* enforce;
     const createdAt = yield* Clock.currentTimeMillis;
@@ -78,7 +84,7 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
       },
       catch: access.error,
     });
-    if (acquired && !current) return "replaced" as const;
+    if (acquired && !current) return { kind: "replaced", openFailure: undefined } as const;
     if (handle.created && current && handle.unlinkIfCurrent !== undefined) yield* enforce;
     // Verify on acquisition and on the first probe; skip redundant verify retries while contended.
     if (acquired || permissions.verifyContended) yield* permissions.verify();
@@ -96,12 +102,12 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
       });
       record = "ready";
     }
-    return result;
+    return { kind: result };
   });
   return yield* probe.pipe(
     Effect.provideService(Scope.Scope, scope),
     Effect.onExit((exit) =>
-      Exit.isSuccess(exit) && exit.value === "acquired" ? Effect.void : Scope.close(scope, exit),
+      Exit.isSuccess(exit) && exit.value.kind === "acquired" ? Effect.void : Scope.close(scope, exit),
     ),
   );
 });

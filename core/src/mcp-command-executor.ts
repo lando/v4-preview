@@ -2,6 +2,7 @@ import { type McpCommandExecution, McpCommandExecutor, type McpCommandExecutorSh
 import { McpService } from "@lando/mcp/service";
 import { RedactionService } from "@lando/redaction/service";
 import type { CompletedCommandResult } from "@lando/sdk/command-result";
+import type { LandoInUseError } from "@lando/sdk/errors";
 import { type Context, Effect, type Exit, Layer } from "effect";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "./cli/command-lifecycle";
 
@@ -9,7 +10,7 @@ const executeNestedCommand = <A, E, R>(
   redaction: Context.Service.Shape<typeof RedactionService>,
   command: Effect.Effect<A, E, R>,
   execution: McpCommandExecution<A>,
-): Effect.Effect<Exit.Exit<CompletedCommandResult<A>, E>, never, R> =>
+): Effect.Effect<Exit.Exit<CompletedCommandResult<A>, E | LandoInUseError>, never, R> =>
   makeNestedCommandInvocation(execution.commandId, {
     argv: execution.argv,
     args: execution.args,
