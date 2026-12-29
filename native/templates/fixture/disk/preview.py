@@ -12,6 +12,6 @@ if __name__ == "__main__":
         raise RuntimeError("Linux x86-64 only, no arguments")
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
         outcome = reference_suite(Path(directory), dry_run_only=True)
-        if outcome != dict(matched=8, layouts=8, refused=14, unsafe=8):
+        if outcome != dict(matched=8, layouts=12, refused=14, unsafe=8):
             raise RuntimeError("incomplete dry-run checks")
         print(outcome)

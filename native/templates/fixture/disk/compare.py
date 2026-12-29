@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from fixture.disk import check
-from fixture.build import ROOT
+from fixture.build import ROOT, stage_preview
 from test_preview import WEB
 
 # Local compiled TypeScript CLI used for the 75f8ba63 receipt captures.
@@ -33,26 +33,21 @@ def pinned_suite(stage):
 def reference_suite(stage, *, dry_run_only):
     check.require(type(dry_run_only) is bool, "explicit fixture mode required")
     suite = pinned_suite(stage)
-    (stage / "preview").mkdir()
+    preview = stage_preview(stage)
     if dry_run_only:
+        manifest = preview / "package.blood"
+        original = manifest.read_text()
         shutil.copyfile(Path(__file__).with_name("readonly.py"), suite / "readonly.py")
-        shutil.copyfile(Path(__file__).with_name("dryrun.blood"), stage / "preview/main.blood")
-        (stage / "preview/package.blood").write_text(
-            'Package { name: "preview", entry: "preview.main", caps: [.Env, .Stdio] }\n')
-    sources = ("plan", "response", "root") if dry_run_only else ("main", "package", "plan", "response", "root")
-    for name in sources:
-        filename = f"{name}.blood"
-        shutil.copyfile(ROOT / "preview" / filename, stage / "preview" / filename)
-    (stage / "workspace.blood").write_text('Workspace { toolchain: "0.0.26", members: ["preview"] }\n')
-    with (stage / "preview/declarations.blood").open("wb") as out:
-        subprocess.run([sys.executable, "-B", ROOT / "embed.py", "preview"],
-                       check=True, cwd=ROOT, stdout=out, timeout=30)
+        shutil.copyfile(Path(__file__).with_name("dryrun.blood"), preview / "main.blood")
+        manifest.write_text(original.replace("caps: [.Stdio]", "caps: [.Env, .Stdio]"))
+    else:
+        shutil.copyfile(ROOT / "preview/main.blood", preview / "main.blood")
     subprocess.run(["blood", "--frozen", "build", "preview.main", "--release", "-o", "suite/preview"],
                    cwd=stage, check=True, timeout=120)
     if dry_run_only:
         # Also exercise the public Stdio planner, independently of the CLI probe.
-        for filename in ("main.blood", "package.blood"):
-            shutil.copyfile(ROOT / "preview" / filename, stage / "preview" / filename)
+        manifest.write_text(original)
+        shutil.copyfile(ROOT / "preview/main.blood", preview / "main.blood")
         subprocess.run(["blood", "--frozen", "build", "preview.main", "--release", "-o", "suite/planner"],
                        cwd=stage, check=True, timeout=120)
     return isolated_suite(suite, "readonly" if dry_run_only else "cases", WEB.encode())

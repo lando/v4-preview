@@ -3,3 +3,4 @@
 /.blood/
 __pycache__/
 /preview/declarations.blood
+/.local/

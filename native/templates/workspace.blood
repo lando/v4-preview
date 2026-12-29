@@ -1,1 +1,1 @@
-Workspace { toolchain: "0.0.26", members: ["app", "preview"] }
+Workspace { toolchain: "0.0.26", members: ["app", "preview", ".local/config"] }

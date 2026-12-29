@@ -7,7 +7,12 @@ for excluded paths, source counts and prerequisites.
 ## Build and check
 
 Put Blood 0.0.26 and Clang 16+ on PATH. Use Python 3.11+ with PyYAML 6
-for generation and tests, plus a C compiler available as `cc` for FFI tests. From this directory run `./test.sh`, or run
+for generation and tests, plus a C compiler available as `cc` for FFI tests.
+The frozen build requires the YAML dependency from `../config/package.lock`
+in the Blood cache. The build stages the pure config sources in `.local/config`
+and checks that the two locks match. If a config source is renamed or
+removed, inspect the unexpected entry and move the old generated
+`.local/config` aside before rebuilding. From this directory run `./test.sh`, or run
 `./build.sh` for the release binaries alone. The generator reads the reference
 checkout at build time. Only the executable is needed at runtime, on a system
 with glibc and Linux renameat2 support. Distributors must include the Blood
@@ -71,7 +76,7 @@ if the pinned recipe inputs stay the same.
 ## Integration
 
 - Generate ignored `app/catalog.blood` and `preview/declarations.blood` via the build script before compiling.
-  The package has no external Blood dependencies. The parent dispatcher can
+  Only the preview depends on config and YAML. The parent dispatcher can
   call `templates.run(argv)` with the subcommand at index zero, providing
   `templates.Publication` and `std.sys.Stdio`. The standalone `templates.main`
   gets its arguments from `std.sys.Env`. Allow FFI for the package.

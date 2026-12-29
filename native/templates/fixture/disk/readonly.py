@@ -202,6 +202,9 @@ def main():
             "services:\n  api:\n    type: node:22\nname: store\n",
             'primary: jobs\nlando: "^4"\n' + web.decode() + "  jobs:\n    type: php:8.4\n",
             web.decode() + '  inbox:\n    type: mailpit\nprimary: web\nlando: "^4"\n',
+            'services:\n  web:\n    type: node:22\nprimary: web\nname: shop\nlando: "^4"\n',
+            'lando: "^4"\nservices:\n  api:\n    environment:\n      LOG_LEVEL: debug\n'
+            '    type: node:22\n  web:\n    type: php:8.4\nname: store\nprimary: api\n',
         ):
             fixture = Fixture()
             with fixture:

@@ -25,6 +25,12 @@ YAML tokens, reserved app names and device stems are refused. For Redis,
 an empty service selects the primary, web or first service, or leaves Redis
 unbound if none exist. For Mailpit leave service empty.
 
+The planner feeds the supplied bytes to `config.parse` with zero capabilities.
+It checks the authored nodes against a template-specific allowlist and
+compares their permitted spelling with the input. This keeps quoted names,
+comments, aliases and directives out of the snapshot even when YAML would
+normalize them. It never folds layers, loads includes or emits parser diagnostics.
+
 The restricted LF-terminated root grammar accepts name, optional
 `lando: "^4"`, optional primary, up to 32 services in any top-level order. Each
 field may occur only once. One include for this instance may follow as the

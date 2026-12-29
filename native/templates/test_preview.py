@@ -153,6 +153,44 @@ class PreviewTests(unittest.TestCase):
                      WEB + "    depends_on:\n      - db\n  db:\n    type: mysql\n    depends_on:\n      - web\n"):
             self.refuse(request("redis", entry(text)))
 
+    def test_refused_layouts(self):
+        for name in DIGESTS:
+            include = f"includes:\n  - .lando/{name}.yml\n"
+            for text in (
+                "name: &project shop\n", "name: !override shop\n", "name: *unknown\n",
+                "name: shop\n---\nname: shop\n", "name: shop\n\n",
+                WEB.replace("  web:", "   web:"), WEB.replace("node:22", "'node:22'"),
+                WEB + '    environment: {LOG_LEVEL: debug}\n',
+                WEB + "    depends_on: [db]\n  db:\n    type: mysql\n",
+                WEB + include.replace("  - ", "    - "),
+                "name: 'shop'\n", "name: shop # note\n", "name: e-12\n",
+                "name: on\n", "name: café\n", "name: shop\nlando: ^4\n",
+                "services: {}\nname: shop\n", "name: shop\nservices:\n\tweb:\n    type: node\n",
+                WEB.replace("web:", "false:"), WEB.replace("node:22", "node:22.x"),
+                WEB.replace("node:22", "node:22.1.2.3"), WEB + "    type: node:24\n",
+                WEB + "    mailFrom: false\n", WEB + "    environment:\n      LOG_LEVEL: info\n",
+                WEB + "    environment:\n      CACHE_URL: redis://cache:6380\n",
+                WEB + "    depends_on:\n      - web\n", WEB + "    depends_on:\n      - absent\n",
+                WEB + include + "primary: web\n", WEB + include + include,
+                WEB + include.replace(".lando/", "./.lando/"),
+            ):
+                with self.subTest(template=name, text=text):
+                    self.refuse(request(name, entry(text)))
+
+    def test_service_limit(self):
+        for size in (63, 64):
+            name = "a" * size
+            sample = request("redis", entry(WEB.replace("web:", name + ":")))
+            if size == 63:
+                self.assertEqual(self.invoke(sample)["result"]["answers"], {"service": name})
+            else:
+                self.refuse(sample)
+
+        root = "name: shop\nservices:\n" + "".join(f"  api{i}:\n    type: node\n" for i in range(32))
+        plan = self.invoke(request("redis", entry(root)))
+        self.assertEqual(plan["result"]["answers"], {"service": "api0"})
+        self.refuse(request("redis", entry(root + "  extra:\n    type: php\n")))
+
     def test_collisions(self):
         for name in DIGESTS:
             self.refuse(request(name, entry(), instance="web"), "TemplateRequirementError")

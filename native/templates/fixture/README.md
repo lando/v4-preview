@@ -154,10 +154,10 @@ are rejected before running either child. Fourteen additional probe cases
 check attempted apply, an extra flag, wrong root, missing and stale inputs,
 invalid UTF-8 and excess bytes.
 
-Four more layouts per template exercise the standalone Stdio planner.
+Six more layouts per template exercise the standalone Stdio planner.
 The supervisor compares the full result after reducing the two absolute
 paths to the project basename, then checks each proposed body against
-the reference digest and byte count. These eight checks compare plans,
+the reference digest and byte count. These twelve checks compare plans,
 separately from the eight byte-for-byte CLI comparisons.
 
 The pure Blood projection consumes argv and an observation, with an 8 KiB

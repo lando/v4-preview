@@ -39,11 +39,7 @@ fn identifier(s: str) -> str fails { Invalid } {
 
 // Environment values are deliberately limited to the synthetic examples.
 // Only the key is retained for collision checks.
-priv fn variable(line: str) -> str fails { Invalid } {
-    let fields = std.text.split(line, ": ")
-    if fields.len() != 2 { fail .Input }
-    let key = fields[0]
-    let value = fields[1]
+priv fn variable(key: str, value: str) -> str fails { Invalid } {
     if key == "LOG_LEVEL" && value == "debug" { return key.clone() }
     if !key.ends_with("_URL") || !std.text.is_ascii_upper(key.byte(0)) { fail .Input }
     for i in 0..key.len() {
@@ -72,34 +68,39 @@ priv fn service_type(value: str) -> str fails { Invalid } {
     value.clone()
 }
 
-priv fn read_service(lines: Vec<str>, mut cursor: u64) -> Service fails { Invalid } {
-    let header = lines[cursor]
-    if header.len() < 4 || !header.ends_with(":") { fail .Input }
-    let service = Service { name: identifier(header[2..header.len() - 1].clone())?, kind: "" }
-    cursor += 1
-    while cursor < lines.len() && lines[cursor].starts_with("    ") {
-        let field = lines[cursor][4..]
-        cursor += 1
-        if field.starts_with("type: ") && service.kind.is_empty() {
-            service.kind = service_type(field[6..].clone())?
-        } else if field == "mailFrom: false" && !service.mail_disabled {
+priv fn scalar(value: config.Node) -> str fails { Invalid } {
+    if value.kind != .String { fail .Input }
+    value.text.clone()
+}
+
+priv fn read_service(doc: config.Document, name: str, fields: config.Node, mut canonical: std.text.Builder) -> Service fails { Invalid } {
+    let service = Service { name: identifier(name)?, kind: "" }
+    canonical.push_str("  $name:\n")
+    for i in 0..fields.keys.len() {
+        let key = fields.keys[i]
+        let value = doc.nodes[fields.children[i]]
+        if key == "type" {
+            service.kind = service_type(scalar(value)?)?
+            canonical.push_str("    type: ${service.kind}\n")
+        } else if key == "mailFrom" && value.kind == .Bool && value.text == "false" {
             service.mail_disabled = true
-        } else if field == "environment:" && service.variables.is_empty() {
-            while cursor < lines.len() && lines[cursor].starts_with("      ") {
-                let key = variable(lines[cursor][6..].clone())?
-                if service.variables.contains(key) { fail .Input }
-                service.variables.push(key)
-                cursor += 1
+            canonical.push_str("    mailFrom: false\n")
+        } else if key == "environment" && !value.keys.is_empty() {
+            canonical.push_str("    environment:\n")
+            for j in 0..value.keys.len() {
+                let env = value.keys[j]
+                let raw = scalar(doc.nodes[value.children[j]])?
+                service.variables.push(variable(env, raw)?)
+                canonical.push_str("      $env: $raw\n")
             }
-            if service.variables.is_empty() { fail .Input }
-        } else if field == "depends_on:" && service.dependencies.is_empty() {
-            while cursor < lines.len() && lines[cursor].starts_with("      - ") {
-                let dep = identifier(lines[cursor][8..].clone())?
-                if dep == service.name || service.dependencies.contains(dep) { fail .Input }
+        } else if key == "depends_on" && value.kind == .Array && !value.children.is_empty() {
+            canonical.push_str("    depends_on:\n")
+            for child in value.children {
+                let dep = identifier(scalar(doc.nodes[child])?)?
+                if service.dependencies.contains(dep) { fail .Input }
+                canonical.push_str("      - $dep\n")
                 service.dependencies.push(dep)
-                cursor += 1
             }
-            if service.dependencies.is_empty() { fail .Input }
         } else { fail .Input }
     }
     if service.kind.is_empty() || service.mail_disabled && service.kind != "mailpit" && !service.kind.starts_with("mailpit:") {
@@ -108,35 +109,46 @@ priv fn read_service(lines: Vec<str>, mut cursor: u64) -> Service fails { Invali
     service
 }
 
-// Accept only canonical, LF-terminated fixture text. Do not follow includes.
+// Parse a single supplied layer. Keep authored order and never acquire includes.
+// Comparing the accepted spelling catches comments, quoting and indentation
+// that the shared parser normalizes. Proposals always retain the original bytes.
 fn parse_root(text: str) -> Root fails { Invalid } {
     if text.len() > 16384 || !text.ends_with("\n") || text.contains("\r") || !std.text.is_ascii(text) { fail .Input }
-    let lines = std.text.lines(text)
+    if text.contains("&") || text.contains("*") || text.contains("!") { fail .Input }
+    let doc = config.document()
+    let id = match try config.parse(mut doc, ".lando.yml", "canonical", text) {
+        .Ok(id) => id,
+        .Err(_) => fail .Input,
+    }
+    let fields = doc.nodes[id]
     let root = Root { name: "" }
-    let cursor = 0u64
-    let versioned = false
+    let canonical = std.text.Builder.new()
     let names = Vec.new<str>()
-    while cursor < lines.len() && lines[cursor] != "includes:" {
-        let field = lines[cursor]
-        cursor += 1
-        if field.starts_with("name: ") && root.name.is_empty() {
-            root.name = identifier(field[6..].clone())?
-        } else if field == "lando: \"^4\"" && !versioned {
-            versioned = true
-        } else if field.starts_with("primary: ") && root.primary.is_empty() {
-            root.primary = identifier(field[9..].clone())?
-        } else if field == "services:" && root.services.is_empty() {
-            while cursor < lines.len() && lines[cursor].starts_with("  ") {
-                if names.len() >= 32 { fail .Input }
-                let service = read_service(lines, mut cursor)?
-                if names.contains(service.name) { fail .Input }
+    for i in 0..fields.keys.len() {
+        let key = fields.keys[i]
+        let value = doc.nodes[fields.children[i]]
+        if key == "name" || key == "primary" {
+            let name = identifier(scalar(value)?)?
+            canonical.push_str("$key: $name\n")
+            if key == "name" { root.name = name } else { root.primary = name }
+        } else if key == "lando" && scalar(value)? == "^4" {
+            canonical.push_str("lando: \"^4\"\n")
+        } else if key == "services" && !value.keys.is_empty() && value.keys.len() <= 32 {
+            canonical.push_str("services:\n")
+            for j in 0..value.keys.len() {
+                let service = read_service(doc, value.keys[j], doc.nodes[value.children[j]], mut canonical)?
                 names.push(service.name.clone())
                 root.services.push(service)
             }
-            if root.services.is_empty() { fail .Input }
+        } else if key == "includes" && i + 1 == fields.keys.len() && value.kind == .Array && value.children.len() == 1 {
+            let path = scalar(doc.nodes[value.children[0]])?
+            if !path.starts_with(".lando/") || !path.ends_with(".yml") || path.len() <= 11 { fail .Input }
+            let _ = identifier(path[7..path.len() - 4].clone())?
+            canonical.push_str("includes:\n  - $path\n")
+            root.includes.push(path)
         } else { fail .Input }
     }
-    if root.name.is_empty() { fail .Input }
+    if root.name.is_empty() || canonical.finish() != text { fail .Input }
     if !root.primary.is_empty() && !names.contains(root.primary) { fail .Input }
     // A missing dependency or cycle leaves a nonempty set with no ready node.
     let ready = Vec.new<str>()
@@ -152,14 +164,6 @@ fn parse_root(text: str) -> Root fails { Invalid } {
         }
         if count == ready.len() { fail .Input }
     }
-    if cursor + 2 == lines.len() && lines[cursor] == "includes:" {
-        let item = lines[cursor + 1]
-        if !item.starts_with("  - .lando/") || !item.ends_with(".yml") || item.len() <= 15 { fail .Input }
-        let _ = identifier(item[11..item.len() - 4].clone())?
-        root.includes.push(item[4..].clone())
-        cursor += 2
-    }
-    if cursor != lines.len() { fail .Input }
     root
 }
 

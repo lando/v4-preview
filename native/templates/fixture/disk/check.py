@@ -26,6 +26,7 @@ def build(directory):
     name: "preview"
     entry: "preview.main"
     caps: [.Stdio]
+    deps: [Dep { name: "config", caps: [] }]
     ffi: Ffi {
         symbols: ["fixture_exchange"]
         common: Link { c_sources: ["exchange.c"] }
