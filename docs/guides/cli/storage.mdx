@@ -212,6 +212,8 @@ After the edit, `lando storage:list` names two volumes under **Unused volumes**:
 
 Lando checks each volume again just before deleting it. A volume that changed since you confirmed, or that a container prune can't remove now uses, is kept. Rerun prune to review it.
 
+If prune can't verify removal after an interrupted restore, [check which volumes remain](#check-storage-after-an-interrupted-restore) before approving another deletion.
+
 Prune removes only containers left over from services the Landofile no longer defines. When any other container mounts an unused volume, prune keeps the volume and tells you which of two cases applies:
 
 - A container of this app that isn't such a leftover. Its service is still in the Landofile and the container predates a change to that service's storage, or the container belongs to the app as it was before a change such as a rename. Run `lando start` to apply the Landofile, then rerun prune.
@@ -756,4 +758,12 @@ Take the snapshot before resetting and seed before anything writes to the new da
 If the error names a container still holding the volume, stopping it isn't enough: a stopped container retains its mounts. If it's an app service, follow the error's advice to reconcile with `lando start` or include that service in the reset. If it's a container you created outside Lando, remove it with your runtime. For a Lando data helper, wait for the data operation to finish. If Lando still can't determine what holds the volume, run `lando doctor`.
 
 If the reset reports a confirmed or possible deletion or a new volume, fix the reported failure and run `lando start`. Repeating the reset could delete a fresh volume. In JSON, the final frame reports these cases in `envelope.error.context.storageDeleted`, `storageDeleteUnconfirmed`, and `storageCreated`, respectively.
+
+## Check storage after an interrupted restore
+
+If `lando storage:prune` or `lando storage:reset` can't verify that a volume is gone from the engine where a restore was interrupted, Lando keeps the recovery record. **Don't repeat the restore.** It may already have replaced the data.
+
+The prune or reset may have stopped services or deleted volumes before it failed. Reconnect to the original Podman engine with its original hostname and storage path (`graphRoot`). The same socket can now reach a different engine.
+
+From the app directory, run `lando storage:list` to see which volumes remain and `lando info` to check which services are stopped. Don't treat `unknown` as `absent`. Review **Unused volumes** before pruning again. If a reset may have deleted a volume, run `lando start` instead of repeating the reset.
 </Guide>
