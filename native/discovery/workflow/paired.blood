@@ -1,0 +1,109 @@
+namespace discovery
+
+// Private stationary fixture only. The named index is published last and
+// binds both JSON views to one complete generation. This is not LCAC.
+priv fn framed(record: str) -> str {
+    "LDIX\0v1\0${digest(record)}\0$record"
+}
+
+priv fn directory_chain(path: str) -> bool needs { std.sys.Fs } {
+    if !path.starts_with("/") || std.path.normalize(path) != path { return false }
+    let at_path = ""
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        at_path.push("/$part")
+        match try std.sys.Fs.lstat(at_path) {
+            .Ok(info) => if !(info.kind is .Dir) { return false },
+            .Err(e) => return e.kind is .NotFound,
+        }
+    }
+    true
+}
+
+// Only replace a canonical native record for this app. Its observed
+// inputs may be stale, since an explicit refresh must handle source edits.
+priv fn writable_slot(path: str, paths: Roots, root: str, version: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Err(e) => return e.kind is .NotFound,
+        .Ok(info) => if !(info.kind is .File) { return false },
+    }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(path, 1048649) else { return false }
+    let .Ok(text) = try data.to_str() else { return false }
+    let payload = text.clone()
+    if path.ends_with("/commands.bin") {
+        if text.len() <= 73 || !text.starts_with("LDIX\0v1\0") || text.byte(72) != 0 { return false }
+        payload = text[73..].clone()
+        if framed(payload) != text { return false }
+    }
+    if payload.len() > 1048576 { return false }
+    let .Ok(old) = try std.json.decode<Record>(payload) else { return false }
+    if old.root != root || old.version != version || old.observed.is_empty() ||
+        !valid(old.manifest) || !static_inputs(old.manifest.dependencies) ||
+        old.proof != proof_for(version, old.manifest, old.observed) || std.json.encode(old) != payload { return false }
+    let dir = named_dir(paths, root, old.manifest.name)
+    path == "$dir/commands.bin" || path == "$dir/commands.v1.json" ||
+        path == "${index_dir(paths, root)}/commands.v1.json"
+}
+
+priv fn matches_generation(paths: Roots, root: str, version: str) -> bool needs { std.sys.Fs } {
+    let dir = index_dir(paths, root)
+    if !directory_chain(dir) { return false }
+    let index = discover_in(paths, ".", version)
+    if index.status != "fresh" || index.root != root { return false }
+    let named = named_dir(paths, root, index.manifest.name)
+    if named == dir || !directory_chain(named) { return false }
+    let .Ok(stamp_value) = try snapshot(paths, root, index.manifest.dependencies) else { return false }
+    if stamp_value.is_empty() { return false }
+    let proof = proof_for(version, index.manifest, stamp_value)
+    let expected = std.json.encode(Record { version: version.clone(), root: root.clone(),
+        observed: stamp_value, proof, manifest: index.manifest.clone() })
+    for folder in [dir.clone(), named.clone()] {
+        let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow("$folder/commands.v1.json", 1048576) else { return false }
+        let .Ok(text) = try data.to_str() else { return false }
+        if text != expected { return false }
+    }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow("$named/commands.bin", 1048649) else { return false }
+    let .Ok(text) = try data.to_str() else { return false }
+    text == framed(expected)
+}
+
+priv fn commit_generation(paths: Roots, root: str, version: str) -> Envelope
+    needs { std.sys.Fs } fails { Unsupported, std.sys.IoError, config.Diagnostic } {
+    let plan = prepare_static(paths, ".")?
+    require_static(plan.root == root, "Outside the fixture.")?
+    let named = named_dir(paths, root, plan.manifest.name)
+    let dir = index_dir(paths, root)
+    let path = "$named/commands.bin"
+    let result = projection(plan.config_data, plan.manifest, path)?
+    require_static(named != dir && directory_chain(named) && directory_chain(dir) &&
+        writable_slot(path, paths, root, version) && writable_slot("$named/commands.v1.json", paths, root, version) &&
+        writable_slot("$dir/commands.v1.json", paths, root, version), "Unsafe cache destination.")?
+    require_static(publish(paths, root, version, plan.manifest, plan.before)?, "Changed inputs.")?
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$named/commands.v1.json", 1048576)?
+    let .Ok(record) = try bytes.to_str() else { fail Unsupported { reason: "Invalid index." } }
+    let file = std.sys.AtomicFile.create(path, 384u32)?
+    if (try file.write_all(framed(record))) is .Err(e) { file.abort(); fail e }
+    file.commit_durable(.Stable)?
+    require_static(matches_generation(paths, root, version), "Incomplete generation.")?
+    result
+}
+
+pub fn paired(args: Vec<str>, sandbox: str, host: Installation) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let app = "$sandbox/synthetic app"
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return 1 }
+    if cwd != app && cwd != "$app/nested" || !directory_chain(cwd) { return 1 }
+    let home = "$sandbox/home"
+    for dir in ["$home/cache/apps", "$home/conf", "$home/plugins", "$home/data/app-data-identity", "$app/.lando"] {
+        if !directory_chain(dir) { return 1 }
+    }
+    let paths = Roots { cache: "$home/cache", data: "$home/data", conf: "$home/conf", installation: .Some(host.clone()) }
+    let version = "4.0.0-dev+48d4e9187"
+    if args == ["app:cache:refresh", "--format=json"] {
+        let result: Option<Envelope> = try commit_generation(paths, app, version)
+        let .Some(envelope) = result else { return 1 }
+        return output("${std.json.encode(envelope)}\n")
+    }
+    if at(args, 0) != "__internal:complete" { return 2 }
+    let valid_paths: Option<Roots> = if matches_generation(paths, app, version) { .Some(paths) } else { .None }
+    complete_readonly(args, version, valid_paths)
+}

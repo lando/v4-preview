@@ -12,7 +12,7 @@ from cases import slice_cases
 from gate import compare, environment, execute, snapshot
 
 
-def build(work):
+def build(work, *, paired=False):
     # Embed roots only from our fresh private directory under /tmp.
     fixture = work / "fixture"
     fixture.mkdir()
@@ -24,7 +24,7 @@ def build(work):
 pub fn main() -> u8 needs {{ std.sys.Env, std.sys.Fs, std.sys.Stdio }} {{
     let host = discovery.Installation {{ environment_names: {json.dumps(sorted(env))},
         system_plugin_root: "{fixture}/home/plugins", complete: true }}
-    discovery.workflow(std.os.args(), "{fixture}", host)
+    discovery.{"paired" if paired else "workflow"}(std.os.args(), "{fixture}", host)
 }}
 ''')
     subprocess.run([HERE.parent / "workspace.sh", "workflow", work], check=True)
