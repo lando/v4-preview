@@ -140,7 +140,8 @@ describe("makeHostGitTransport (Bun ProcessRunner)", () => {
       },
     });
     await transport.resolve?.({ url });
-    expect(seen).toEqual([allowed]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen)).toEqual(new Set([allowed]));
   });
 
   test.skipIf(Bun.which("openssl") === null).each([

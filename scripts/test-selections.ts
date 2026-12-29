@@ -141,6 +141,16 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "git-portable",
+    noOrphans: true,
+    paths: [
+      "git/test/git-trust.test.ts",
+      "git/test/project-config-programs.test.ts",
+      "git/test/repository.test.ts",
+    ],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "guide-fixtures",
     noOrphans: true,
     paths: [
