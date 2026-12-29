@@ -20,6 +20,8 @@ import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:check",
+  "app:checkpoint:create",
+  "app:checkpoint:list",
   "app:config:describe",
   "app:config:get",
   "app:config:lint",
@@ -31,6 +33,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:start",
   "app:stop",
   "app:storage:list",
+  "app:worktree:list",
   "apps:list",
   "apps:scratch:list",
   "db:snapshots",
@@ -222,6 +225,26 @@ describe("MCP default allowlist derivation", () => {
     for (const id of EXPECTED_DEFAULT_ALLOWLIST) {
       expect(mcpSpecFor(id).mcpAllowed).toBe(true);
     }
+  });
+
+  test.each([
+    ["app:checkpoint:restore", true],
+    ["app:checkpoint:remove", true],
+    ["app:checkpoint:prune", true],
+    ["app:worktree:create", false],
+    ["app:worktree:destroy", true],
+  ] as const)("%s is exposed only after a host explicitly allows it", (id, destructive) => {
+    const { commandEntries } = mcpRegistryFromBuiltIns(loadedBuiltIns);
+    const catalog = (allow: readonly string[]) =>
+      buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        commandEntries,
+        effective: computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST, allow }),
+      });
+    expect(catalog([]).tools.find((tool) => tool.commandId === id)).toBeUndefined();
+    const allowed = catalog([id]).tools.find((tool) => tool.commandId === id);
+    expect(allowed?.commandId).toBe(id);
+    expect(allowed?.destructive === true).toBe(destructive);
   });
 
   test("projects read-only app config tools without exposing the unsafe umbrella", () => {

@@ -108,6 +108,7 @@ test("sends GET /libpod/info once per command scope and re-queries on a new scop
       providerPidPath: join(dir, "runtime", "podman.pid"),
       globalAppRoot: join(dir, "global"),
       snapshotsDir: join(dir, "snapshots"),
+      checkpointsDir: join(dir, "checkpoints"),
       ownerSnapshotsDir: (ownerKey) => join(dir, "snapshots", ownerKey),
       managedFileLedger: (appId) => join(dir, "managed-files", appId),
       scratchDir: join(dir, "scratch"),

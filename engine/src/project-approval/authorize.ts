@@ -84,7 +84,7 @@ export const withProjectApprovalTransaction = Effect.fnUntraced(function* <A, E,
   return result;
 });
 
-const verifyPinnedRoot = (
+export const verifyPinnedRoot = (
   pin: RootPin | undefined,
   canonicalRoot: string,
   items: () => HostApprovalRequiredError["items"],

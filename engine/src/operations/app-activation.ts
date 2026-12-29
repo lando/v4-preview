@@ -37,6 +37,7 @@ import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
+import { requireAcquiredCheckpointImages } from "./checkpoint-seed-image.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { assessDataVersions } from "./data-version-admission.ts";
@@ -87,6 +88,7 @@ import {
   publishPlacementVolumeTransitionNotices,
   withVolumeTransitionNotices,
 } from "./volume-transition-notice.ts";
+import { requireWorktreeLaunch } from "./worktree-seed-guard.ts";
 
 const admitted: unique symbol = Symbol("admitted app activation");
 
@@ -230,6 +232,7 @@ function activate<A, E, R, TE, TR>(
             { capabilities: "live", purpose: "create" },
           );
           let plan = target.plan;
+          const verifySeed = target.app.kind === "user" ? yield* requireWorktreeLaunch(plan) : Effect.void;
           if (target.app.kind === "user" && target.landofile)
             yield* publishRecipeOptionWarnings(target.landofile);
           let scoped = false;
@@ -583,21 +586,34 @@ function activate<A, E, R, TE, TR>(
             stateStore,
             // Nothing below may open a volume whose restore was cut short.
             body: () =>
-              finishInterruptedRestores({
-                provider,
-                stateStore,
-                plans: [
-                  plan,
-                  ...(placement.plan === undefined ? [] : [placement.plan]),
-                  ...placement.superseded,
-                ],
-                discarded: discardedStores,
-                returning,
-                // These stop their services themselves, unless an offline version check comes first.
-                leaveToRelaunch:
-                  (request.operation !== "start" || resetSelection !== undefined) &&
-                  offlineChecks.length === 0,
-              }).pipe(Effect.andThen(launch())),
+              verifySeed.pipe(
+                Effect.andThen(
+                  requireAcquiredCheckpointImages({
+                    plan: selectedPlan,
+                    contracts: images.contracts,
+                    stateStore,
+                    discarded: discardedStores,
+                  }),
+                ),
+                Effect.andThen(
+                  finishInterruptedRestores({
+                    provider,
+                    stateStore,
+                    plans: [
+                      plan,
+                      ...(placement.plan === undefined ? [] : [placement.plan]),
+                      ...placement.superseded,
+                    ],
+                    discarded: discardedStores,
+                    returning,
+                    // These stop their services themselves, unless an offline version check comes first.
+                    leaveToRelaunch:
+                      (request.operation !== "start" || resetSelection !== undefined) &&
+                      offlineChecks.length === 0,
+                  }),
+                ),
+                Effect.andThen(launch()),
+              ),
           }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
         }),
       ),

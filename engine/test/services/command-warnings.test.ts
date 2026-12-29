@@ -11,6 +11,7 @@ import {
   captureCommandWarnings,
   commandWarningFromEvent,
   makeCommandWarnings,
+  observeCommandWarning,
   publishCommandWarnings,
 } from "../../src/services/command-warnings.ts";
 import * as Events from "../../src/services/event-service.ts";
@@ -655,6 +656,12 @@ describe("warning collector source", () => {
           for (let index = 0; index < 5; index += 1)
             yield* events.publish({ _tag: "message.info", body: `ordinary ${index}`, timestamp });
           yield* publishCommandWarnings([coded]);
+          const repeat = yield* observeCommandWarning(coded.code, publishCommandWarnings([coded]));
+          expect(repeat.reported).toBe(true);
+          yield* observeCommandWarning(
+            coded.code,
+            publishCommandWarnings([{ ...coded, context: { service: "cache" } }]),
+          );
           return [...(yield* Queue.clear(queue))];
         }),
       ).pipe(
@@ -666,9 +673,14 @@ describe("warning collector source", () => {
         }),
       ),
     );
-    // Then: one ordinary event and the warning were delivered; the rest were dropped
-    expect(queued).toHaveLength(2);
+    // The observer sees a duplicate but only distinct warnings use the subscription's reserve.
+    expect(queued).toHaveLength(3);
     expect(queued[0]).toMatchObject({ _tag: "message.info", body: "ordinary 0" });
-    expect(queued[1]).toMatchObject({ _tag: "message.warn", code: "LANDO_SERVICE_NOT_RESUMED" });
+    expect(queued[1]).toMatchObject({ _tag: "message.warn", code: coded.code, context: { service: "db" } });
+    expect(queued[2]).toMatchObject({
+      _tag: "message.warn",
+      code: coded.code,
+      context: { service: "cache" },
+    });
   });
 });

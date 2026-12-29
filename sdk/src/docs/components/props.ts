@@ -128,7 +128,12 @@ export const ScenarioProps = Schema.Struct({
   layer: Schema.optionalKey(Schema.Literals(["scenario", "e2e"])),
   faults: Schema.optionalKey(
     Schema.Array(
-      Schema.Literals(["router.apply-routes", "provider.idle-when-stopped", "provider.no-log-files"]),
+      Schema.Literals([
+        "router.apply-routes",
+        "provider.idle-when-stopped",
+        "provider.no-log-files",
+        "provider.slow-app-mounts",
+      ]),
     ),
   ).annotate({
     description: "Injected failures for hidden scenarios using the in-memory runner.",

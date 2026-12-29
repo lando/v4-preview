@@ -100,7 +100,7 @@ jobs:
         if: runner.os != 'Linux'
         run: bun run test:selection staged-create-portable
 
-      - name: Portable Git tests
+      - name: Portable Git and staging tests
         if: runner.os != 'Linux'
         run: bun run test:selection git-portable
 

@@ -298,6 +298,13 @@ describe("EmbeddingPluginPolicy", () => {
   });
 });
 
+test("snapshot participants require nonblank ids unique within their plugin", () => {
+  const decode = Schema.decodeUnknownResult(PluginContribution);
+  for (const snapshotParticipants of [[{ id: "  " }], [{ id: "database" }, { id: "database" }]]) {
+    expect(Result.isFailure(decode({ snapshotParticipants }))).toBe(true);
+  }
+});
+
 describe("PluginContribution.configTranslators", () => {
   test("decodes translator contributions with required id, module, and inputKinds", () => {
     // Given: a manifest contributing one config translator with advisory metadata.

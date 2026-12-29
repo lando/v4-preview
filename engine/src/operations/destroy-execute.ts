@@ -1,11 +1,19 @@
 import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
+import type { DestroyAppError, DestroyAppOptions } from "@lando/sdk/app";
 import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
+import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { cachePolicyForTeardown, withPlanVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
+import { TeardownProvider, resolveAppPlacement } from "../providers/app-placement.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
+import { type TeardownResolution, validateResolvedAppTarget } from "./applied-state-target.ts";
 import { executeLockedTeardown } from "./destroy-execute-locked.ts";
-import type { TeardownPlan } from "./destroy-plan.ts";
+import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
+import { type TeardownPlan, planUserTeardown, uniqueDestroyRefs } from "./destroy-plan.ts";
+import { withMissingDestroyRoot } from "./destroy-resolution.ts";
+import type { RootRecovery } from "./missing-root-recovery.ts";
+import { type RetirementReceipt, prepareSupersededRealizations } from "./superseded-realizations.ts";
 
 export const executeTeardown = Effect.fn("AppOperation.executeTeardown")(function* (plan: TeardownPlan) {
   const target = plan.target;
@@ -36,3 +44,77 @@ export const executeTeardown = Effect.fn("AppOperation.executeTeardown")(functio
     .sort((a, b) => `${a.root}\0${a.id}`.localeCompare(`${b.root}\0${b.id}`))
     .reduceRight((body, ref) => withAppMutationLock(ref, body), work);
 });
+
+export const runTeardown = Effect.fnUntraced(function* <E, R>(
+  resolution: TeardownResolution,
+  options: DestroyAppOptions,
+  request: Parameters<typeof planUserTeardown<E, R>>[2] & { readonly recovery?: RootRecovery },
+) {
+  const root = resolution.kind === "applied" ? resolution.target.root : resolution.root;
+  const id =
+    resolution.kind === "applied"
+      ? resolution.target.app.id
+      : resolution.kind === "orphans"
+        ? resolution.groups[0]?.appId
+        : resolution.kind === "owned"
+          ? resolution.ownership[0]?.appIds[0]
+          : undefined;
+  return yield* withAppMutationLock(
+    { id: id ?? root, root, kind: resolution.kind === "applied" ? resolution.target.app.kind : "user" },
+    Effect.gen(function* () {
+      let retire: Effect.Effect<RetirementReceipt | undefined, DestroyAppError> | undefined;
+      if (resolution.kind === "applied" && request.missingRoot !== true)
+        yield* validateResolvedAppTarget(resolution.target);
+      if (resolution.kind === "applied" && resolution.target.app.kind === "user") {
+        const desired = resolution.target;
+        const placement = yield* resolveAppPlacement(
+          resolution.reconcileApp ?? desired.app,
+          desired.plan.provider,
+          yield* TeardownProvider,
+        );
+        const target: ResolvedAppTarget =
+          placement.plan === undefined ? desired : { ...desired, phase: "applied", plan: placement.plan };
+        if (placement.superseded.length > 0) {
+          const registry = yield* RuntimeProviderRegistry;
+          yield* registry.resolveTeardownEvidence(target.root, {
+            ...target.app,
+            id: placement.plan?.id ?? placement.superseded[0]?.id ?? target.app.id,
+          });
+          const provider = yield* registry.select(placement.plan ?? placement.superseded[0] ?? target.plan);
+          yield* prepareDestroyFileSync(target, provider);
+          retire = yield* prepareSupersededRealizations(target, placement.superseded, {
+            provider,
+            volumes: options.volumes === true,
+            purgeCaches: options.purgeCaches === true,
+            narration: "teardown",
+          });
+        }
+      }
+      const plan = yield* planUserTeardown(resolution, options, request);
+      // Backup identities belong in the event bracket, never in the evidence for engine teardown.
+      const { recovery } = request;
+      return yield* executeTeardown({
+        ...plan,
+        ...(retire === undefined ? {} : { retire }),
+        ...(recovery === undefined
+          ? {}
+          : {
+              recovery,
+              evidence: plan.evidence ?? "snapshots",
+              refs: uniqueDestroyRefs([...plan.refs, ...recovery.refs]),
+            }),
+      });
+    }),
+  );
+});
+
+export const runMissingTeardown = (root: string, options: DestroyAppOptions, recovery?: RootRecovery) =>
+  withMissingDestroyRoot(root, options, ({ resolution, candidates, preparedOwners }) =>
+    runTeardown(resolution, options, {
+      desired: Effect.succeed(undefined),
+      preparedOwners,
+      snapshotRoots: candidates,
+      missingRoot: true,
+      ...(recovery === undefined ? {} : { recovery }),
+    }),
+  );

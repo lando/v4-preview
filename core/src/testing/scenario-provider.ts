@@ -122,6 +122,9 @@ export const makeScenarioProvider = (
       ...testProvider.capabilities,
       artifactBuild: true,
       ...(faults.includes("provider.no-log-files") ? { serviceLogSources: false } : {}),
+      ...(faults.includes("provider.slow-app-mounts")
+        ? { bindMountPerformance: "slow", fileSyncTargets: "prepared-volume" }
+        : {}),
       ...(projectUserMapping === undefined
         ? {}
         : { projectUserMapping, bindOwnership: "root-is-host-user" as const }),

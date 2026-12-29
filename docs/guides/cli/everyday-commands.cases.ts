@@ -5,6 +5,7 @@ import type { ScenarioContext } from "@lando/core/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import { retainedCheckpoint } from "./retained-checkpoint-case-support.ts";
 
 const GcReport = Schema.Struct({
   ok: Schema.Boolean,
@@ -19,6 +20,13 @@ const GcReport = Schema.Struct({
         ownershipMembers: Schema.Array(Schema.String),
         workerState: Schema.Boolean,
         appCaches: Schema.Boolean,
+        recovery: Schema.optionalKey(
+          Schema.Struct({
+            checkpoints: Schema.Array(Schema.String),
+            snapshots: Schema.Array(Schema.Unknown),
+            approveCommand: Schema.String,
+          }),
+        ),
       }),
     ),
     roots: Schema.Array(Schema.Struct({ root: Schema.String, outcome: Schema.String })),
@@ -98,6 +106,26 @@ configs:
   });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "gc-retained-checkpoint",
+    reason: "A checkpoint alone identifies a deleted folder. Only its explicit approval removes it.",
+    tags: ["cli", "lifecycle"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const { root, file, id } = yield* retainedCheckpoint(context.testDir);
+        const listed = decodeReport(yield* runChecked(context, "lando apps:gc --format=json"));
+        const recovery = listed.result.candidates.find((row) => row.root === root)?.recovery;
+        if (recovery === undefined) throw new Error("The retained checkpoint was not listed");
+        expect(recovery.checkpoints).toEqual([id]);
+        expect(recovery.snapshots).toEqual([]);
+        yield* runChecked(context, "lando apps:gc --prune --volumes --yes --format=json");
+        expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(true);
+        const removed = decodeReport(yield* runChecked(context, `${recovery.approveCommand} --format=json`));
+        expect(removed.result.roots).toEqual([{ root, outcome: "destroyed" }]);
+        expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false);
+      }),
+  },
   {
     id: "gc-data-identity-only",
     reason: "A deleted folder with only data identity left is found and pruned only with volumes enabled",

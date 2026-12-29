@@ -1,0 +1,6 @@
+name: checkpoint-shop
+services:
+  database:
+    type: postgres
+  cache:
+    type: redis

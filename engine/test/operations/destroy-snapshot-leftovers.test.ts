@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
-import { LandofileNotFoundError } from "@lando/sdk/errors";
+import { DataTransferError, LandofileNotFoundError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId, SnapshotInfo, appIdentityKey } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
@@ -16,6 +16,7 @@ import {
   destroyAppAtRoot,
   destroyAppForTarget,
 } from "../../src/operations/destroy.ts";
+import { planDestroy, previewDestroy } from "../../src/operations/destroy-preview.ts";
 import { emptySnapshots } from "./data-mover-support.ts";
 import { byTag, makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
@@ -173,6 +174,33 @@ test("a purge outside any app still reports the missing Landofile when nothing i
     ),
   );
   expect(failure._tag).toBe("LandofileNotFoundError");
+});
+
+test("only a purge can preview an uncataloged archive without a Landofile", async () => {
+  const root = AbsolutePath.make(await temporary());
+  const harness = await setup(root);
+  const preview = (purgeSnapshots: boolean) =>
+    withResolvedCwd(root, previewDestroy(planDestroy({ kind: "app" }, { purgeSnapshots }))).pipe(
+      Effect.provide(harness.layer),
+    );
+  expect((await Effect.runPromise(Effect.flip(preview(false))))._tag).toBe("LandofileNotFoundError");
+  expect((await Effect.runPromise(preview(true))).root).toBe(root);
+  for (const names of await harness.remaining()) expect(names).toContain(`${abandonedId}.tar`);
+});
+
+test("retaining snapshots does not hide a failure unrelated to reading the catalog", async () => {
+  const failure = new DataTransferError({
+    operation: "provider",
+    message: "Provider unavailable",
+    remediation: "Check the provider.",
+  });
+  const harness = makeHarness({
+    dataMover: { ...emptySnapshots, listSnapshots: () => Effect.fail(failure) },
+  });
+  folders.push(harness.userDataRoot);
+  const path = AbsolutePath.make(join(await temporary(), "gone"));
+  const preview = previewDestroy(planDestroy({ kind: "missing", path }, {}));
+  expect(await Effect.runPromise(preview.pipe(Effect.provide(harness.layer), Effect.flip))).toBe(failure);
 });
 
 test("a provider-scoped purge leaves another provider's unfinished start alone", async () => {
