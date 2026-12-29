@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dataHelperImage } from "@lando/container-runtime/data-plane";
 import * as BunDataMover from "@lando/data-mover/service";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
@@ -9,7 +10,7 @@ import { makeTestStateStore } from "@lando/engine/testing/state-store";
 import { makeLandoPaths } from "@lando/paths";
 import { makePodmanApiClient, layer as providerLayer } from "@lando/provider-lando";
 import { RedactionService } from "@lando/redaction/service";
-import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, PortablePath, ProviderId, appIdentityKey } from "@lando/sdk/schema";
 import {
   DataMover,
   EventService,
@@ -54,6 +55,10 @@ export const snapshotFixture = Effect.fnUntraced(function* (socketPath: string) 
   const api = makePodmanApiClient(socketPath);
   const send = api.request;
   if (!send) throw new TypeError("Missing Podman request client");
+  const inspectImage = (id: string) => {
+    const tag = `localhost/lando-volume-snapshot:${id.toLowerCase()}`;
+    return send({ method: "GET", path: `/images/${encodeURIComponent(tag)}/json` });
+  };
   const base = yield* RuntimeProvider.pipe(
     Effect.provide(
       providerLayer({
@@ -126,6 +131,30 @@ export const snapshotFixture = Effect.fnUntraced(function* (socketPath: string) 
       base.run({ ...spec, owner: { ...spec.owner, app, plan } }).pipe(Effect.tap(() => generation)),
     runStream: (spec) => base.runStream({ ...spec, owner: { ...spec.owner, app, plan } }),
   });
+  const helper = yield* provider.pullArtifact({ ref: dataHelperImage.ref, policy: "missing" });
+  const write = (text: string) =>
+    provider
+      .run({
+        image: helper.ref,
+        command: ["sh", "-c", "cat > /data/payload"],
+        mounts: [{ type: "volume", store, target: PortablePath.make("/data"), readOnly: false }],
+        stdinStream: {
+          async *[Symbol.asyncIterator]() {
+            yield new TextEncoder().encode(text);
+          },
+        },
+        remove: true,
+      })
+      .pipe(Effect.tap((result) => Effect.sync(() => expect(result.exitCode).toBe(0))));
+  const read = provider
+    .run({
+      image: helper.ref,
+      command: ["sh", "-c", "cat /data/payload"],
+      mounts: [{ type: "volume", store, target: PortablePath.make("/data"), readOnly: true }],
+      captureStdout: true,
+      remove: true,
+    })
+    .pipe(Effect.map((result) => result.stdout));
   const mover = DataMover.pipe(
     Effect.provide(
       BunDataMover.layer.pipe(
@@ -160,5 +189,9 @@ export const snapshotFixture = Effect.fnUntraced(function* (socketPath: string) 
     paths,
     stateStore,
     mover,
+    helper,
+    write,
+    read,
+    inspectImage,
   };
 });

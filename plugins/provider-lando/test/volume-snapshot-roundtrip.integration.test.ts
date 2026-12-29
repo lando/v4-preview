@@ -39,13 +39,6 @@ import { snapshotFixture } from "./support/volume-snapshot-fixture.ts";
 const live = resolveLiveProviderSocket();
 const textEncoder = new TextEncoder();
 const unique = () => crypto.randomUUID().slice(0, 8);
-const nativeSnapshotImage = (id: string) => `localhost/lando-volume-snapshot:${id.toLowerCase()}`;
-
-const stdinOf = (text: string): AsyncIterable<Uint8Array> => ({
-  async *[Symbol.asyncIterator]() {
-    yield textEncoder.encode(text);
-  },
-});
 
 const imageLabels = Schema.fromJsonString(
   Schema.Struct({
@@ -60,27 +53,7 @@ const imageLabels = Schema.fromJsonString(
 
 const liveFixture = Effect.gen(function* () {
   const fx = yield* snapshotFixture(live?.socketPath ?? "");
-  const { provider, store } = fx;
-  const helper = yield* provider.pullArtifact({ ref: dataHelperImage.ref, policy: "missing" });
-  const write = (text: string) =>
-    provider
-      .run({
-        image: helper.ref,
-        command: ["sh", "-c", "cat > /data/payload"],
-        mounts: [{ type: "volume", store, target: PortablePath.make("/data"), readOnly: false }],
-        stdinStream: stdinOf(text),
-        remove: true,
-      })
-      .pipe(Effect.tap((result) => Effect.sync(() => expect(result.exitCode).toBe(0))));
-  const read = provider
-    .run({
-      image: helper.ref,
-      command: ["sh", "-c", "cat /data/payload"],
-      mounts: [{ type: "volume", store, target: PortablePath.make("/data"), readOnly: true }],
-      captureStdout: true,
-      remove: true,
-    })
-    .pipe(Effect.map((result) => result.stdout));
+  const { provider, store, helper } = fx;
   const helperScript = (script: string) =>
     provider.run({
       image: helper.ref,
@@ -128,8 +101,6 @@ const liveFixture = Effect.gen(function* () {
       : provider.removeVolumeSnapshot(snapshot);
   return {
     ...fx,
-    write,
-    read,
     writeTree,
     readTree,
     mutateTree,
@@ -170,12 +141,7 @@ describe("live volume snapshot round trip", () => {
             const api = makePodmanApiClient(fx.socketPath);
             const snapshotId = `snaprt-${unique()}`;
             const inspectLabels = Effect.gen(function* () {
-              if (api.request === undefined)
-                return yield* Effect.die(new Error("engine API has no request client"));
-              const response = yield* api.request({
-                method: "GET",
-                path: `/images/${encodeURIComponent(nativeSnapshotImage(snapshotId))}/json`,
-              });
+              const response = yield* fx.inspectImage(snapshotId);
               if (response.status === 404) return undefined;
               expect(response.status).toBe(200);
               const decoded = Schema.decodeUnknownSync(imageLabels)(response.body);
