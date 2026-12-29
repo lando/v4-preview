@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -92,24 +93,91 @@ describe("private-file ACL worker lifecycle", () => {
     }
   });
 
-  test("carries the request in the environment, never argv or a stream", async () => {
+  test("carries requests as files in the request directory, never argv or a stream", async () => {
     const spawn = makeRecordingWorkerSpawn();
     const worker = makeWorker(spawn);
     try {
       await worker.enforce("D:\\tmp\\env.json");
-      // The one-shot request rides in environment variables: no token,
-      // no parent pid, no listener, and the path never reaches argv.
+      // The spawn environment carries only the worker wiring: a random
+      // token, the request directory, and the parent pid. The operation
+      // and path ride in the dropped request file, path base64-encoded,
+      // and never reach argv.
       const env = spawn.envs[0] ?? {};
-      expect(env.LANDO_PRIVATE_FILE_WORKER_ID).toBe("1");
-      expect(env.LANDO_PRIVATE_FILE_WORKER_OPERATION).toBe("enforce");
-      expect(Buffer.from(env.LANDO_PRIVATE_FILE_WORKER_PATH_BASE64 ?? "", "base64").toString("utf16le")).toBe(
-        "D:\\tmp\\env.json",
-      );
-      expect(env.LANDO_PRIVATE_FILE_WORKER_TOKEN).toBeUndefined();
-      expect(env.LANDO_PRIVATE_FILE_WORKER_PARENT_PID).toBeUndefined();
+      expect(env.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
+      expect(env.LANDO_PRIVATE_FILE_WORKER_PARENT_PID).toBe(String(process.pid));
+      const requestDir = env.LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR ?? "";
+      expect(requestDir).not.toBe("");
+      expect(existsSync(requestDir)).toBe(true);
+      expect(env.LANDO_PRIVATE_FILE_WORKER_OPERATION).toBeUndefined();
+      expect(env.LANDO_PRIVATE_FILE_WORKER_PATH_BASE64).toBeUndefined();
       expect(spawn.commands[0]?.join(" ")).not.toContain("env.json");
+      const raw = JSON.parse(spawn.rawRequests[0] ?? "{}") as Record<string, string>;
+      expect(raw.token).toBe(env.LANDO_PRIVATE_FILE_WORKER_TOKEN);
+      expect(raw.id).toBe("1");
+      expect(raw.operation).toBe("enforce");
+      expect(Buffer.from(raw.pathBase64 ?? "", "base64").toString("utf16le")).toBe("D:\\tmp\\env.json");
+      expect(spawn.rawRequests[0]).not.toContain("env.json");
     } finally {
       await worker.close();
+    }
+  });
+
+  test("close removes the request directory", async () => {
+    const spawn = makeRecordingWorkerSpawn();
+    const worker = makeWorker(spawn);
+    await worker.enforce("D:\\tmp\\cleanup.json");
+    const requestDir = spawn.envs[0]?.LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR ?? "";
+    expect(existsSync(requestDir)).toBe(true);
+    await worker.close();
+    expect(existsSync(requestDir)).toBe(false);
+    expect(spawn.killCount()).toBe(1);
+  });
+
+  test("deletes request files without the worker token, unanswered", async () => {
+    // Given a worker (the recording fake mirrors the script) with a
+    // known token and request directory
+    const requestDir = await mkdtemp(join(tmpdir(), "lando-acl-token-"));
+    const spawn = makeRecordingWorkerSpawn();
+    const child = spawn.spawn(["powershell.exe"], {
+      env: {
+        LANDO_PRIVATE_FILE_WORKER_TOKEN: "expected-token",
+        LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR: requestDir,
+        LANDO_PRIVATE_FILE_WORKER_PARENT_PID: String(process.pid),
+      },
+    });
+    try {
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      const readLine = async (): Promise<string> => {
+        let text = "";
+        while (!text.includes("\n")) {
+          const next = await reader.read();
+          if (next.done || next.value === undefined) break;
+          text += decoder.decode(next.value, { stream: true });
+        }
+        return text;
+      };
+      expect(await readLine()).toContain('"ready":true');
+      const request = (token: string) =>
+        JSON.stringify({
+          token,
+          id: "1",
+          operation: "enforce",
+          pathBase64: Buffer.from("D:\\tmp\\token.json", "utf16le").toString("base64"),
+        });
+      // When a request file carries the wrong token, then it is deleted
+      // and no response line follows
+      await writeFile(join(requestDir, "request-00000001.json"), request("wrong-token"));
+      await Bun.sleep(75);
+      expect(existsSync(join(requestDir, "request-00000001.json"))).toBe(false);
+      expect(spawn.requests).toEqual([]);
+      // And a correctly tokened request is answered
+      await writeFile(join(requestDir, "request-00000002.json"), request("expected-token"));
+      expect(await readLine()).toContain('"ok":true');
+      expect(spawn.requests).toEqual([{ id: "1", operation: "enforce", path: "D:\\tmp\\token.json" }]);
+    } finally {
+      child.kill();
+      await rm(requestDir, { recursive: true, force: true });
     }
   });
 
@@ -140,15 +208,15 @@ describe("private-file ACL worker lifecycle", () => {
     }
   });
 
-  test("spawns one process per sequential operation", async () => {
+  test("reuses one persistent process for sequential operations", async () => {
     const spawn = makeRecordingWorkerSpawn();
     const worker = makeWorker(spawn);
     try {
       await worker.enforce("D:\\tmp\\first.json");
       await worker.verify("D:\\tmp\\second.json");
-      // One-shot: each operation is its own PowerShell process carrying
-      // its request in the environment; nothing persists between them.
-      expect(spawn.spawnCount()).toBe(2);
+      // Persistent: one PowerShell process serves both operations via
+      // request files; no per-operation cold start.
+      expect(spawn.spawnCount()).toBe(1);
       expect(spawn.requests).toEqual([
         { id: "1", operation: "enforce", path: "D:\\tmp\\first.json" },
         { id: "2", operation: "verify", path: "D:\\tmp\\second.json" },
@@ -209,15 +277,18 @@ describe("private-file ACL worker lifecycle", () => {
     },
   );
 
-  test("allows a slow cold start on every operation, and bounds a stalled one", async () => {
-    // Every operation is a cold PowerShell start, so every operation
-    // gets the cold-start deadline rather than a warm one.
-    const slow = makeRecordingWorkerSpawn(
-      () =>
-        new Promise<WorkerOutcome>((resolve) => {
-          setTimeout(() => resolve({ kind: "response" }), 60);
-        }),
-    );
+  test("allows a slow cold start, then bounds warm operations", async () => {
+    // The first operation pays the cold start and gets the cold-start
+    // deadline; later operations reuse the worker under the warm one.
+    let calls = 0;
+    const slow = makeRecordingWorkerSpawn(() => {
+      calls += 1;
+      return calls === 1
+        ? new Promise<WorkerOutcome>((resolve) => {
+            setTimeout(() => resolve({ kind: "response" }), 60);
+          })
+        : { kind: "response", ok: true };
+    });
     const worker = makePrivateFileAccessWorker({
       systemRoot: "D:\\Windows",
       env: {},
@@ -228,7 +299,7 @@ describe("private-file ACL worker lifecycle", () => {
     try {
       await worker.enforce("D:\\tmp\\first.json");
       await worker.verify("D:\\tmp\\second.json");
-      expect(slow.spawnCount()).toBe(2);
+      expect(slow.spawnCount()).toBe(1);
     } finally {
       await worker.close();
     }
@@ -255,7 +326,7 @@ describe("private-file ACL worker lifecycle", () => {
   });
 
   test.each(["enforce", "verify"] as const)(
-    "sends ASCII-only %s environment for Unicode paths",
+    "sends ASCII-only %s request files for Unicode paths",
     async (operation) => {
       // Given non-ASCII names, a surrogate pair, and isolated UTF-16 surrogate code units
       const path = "D:\\café-資料-😀\\秘密-\ud800-\udfff.json";
@@ -264,14 +335,15 @@ describe("private-file ACL worker lifecycle", () => {
       try {
         // When the path crosses the subprocess boundary
         await worker[operation](path);
-        // Then every environment value is ASCII and the semantic path is preserved exactly
+        // Then the request file content and the token/pid wiring are
+        // ASCII and the semantic path is preserved exactly
         const env = spawn.envs[0] ?? {};
-        const requestEnv = [
-          env.LANDO_PRIVATE_FILE_WORKER_ID ?? "",
-          env.LANDO_PRIVATE_FILE_WORKER_OPERATION ?? "",
-          env.LANDO_PRIVATE_FILE_WORKER_PATH_BASE64 ?? "",
+        const ascii = [
+          spawn.rawRequests[0] ?? "",
+          env.LANDO_PRIVATE_FILE_WORKER_TOKEN ?? "",
+          env.LANDO_PRIVATE_FILE_WORKER_PARENT_PID ?? "",
         ];
-        expect(requestEnv.every((value) => [...value].every((char) => char.charCodeAt(0) < 128))).toBe(true);
+        expect(ascii.every((value) => [...value].every((char) => char.charCodeAt(0) < 128))).toBe(true);
         expect(spawn.requests).toEqual([{ id: "1", operation, path }]);
       } finally {
         await worker.close();
@@ -394,7 +466,7 @@ describe("private-file ACL worker lifecycle", () => {
 describe("child-process ACL worker spawn", () => {
   test("answers on stdout with stdin ignored and settles exit", async () => {
     // Given a child that answers on stdout and reports stdin EOF,
-    // like the one-shot PowerShell worker answering its operation
+    // like the persistent PowerShell worker answering an operation
     const script =
       'process.stdout.write(JSON.stringify({ id: "1", ok: true }) + "\\n");process.stdin.resume();process.stdin.on("end",()=>process.stdout.write("stdin-eof\\n"));';
     const child = childProcessPrivateFileAccessSpawn([process.execPath, "-e", script], { env: process.env });

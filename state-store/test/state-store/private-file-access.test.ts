@@ -78,29 +78,34 @@ describe("owner-only private file access", () => {
       "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
     );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("WindowsIdentity]::GetCurrent()");
-    // One-shot: the request rides in environment variables and the answer
-    // is one JSON line on stdout. PowerShell never reads a request from
-    // a stream: after the parent consumed its own stdin to EOF,
-    // PowerShell 5.1 on Windows x64 never returned a request line from a
-    // stdin pipe or a loopback socket (PR #4417 and predecessors), while
-    // stdout answers arrived and native tests without stdin consumption
-    // passed. No listener, no token, no accept loop, no ReadLine.
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_OPERATION");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_PATH_BASE64");
+    // Persistent file-drop worker: requests are files in a per-worker
+    // request directory, answers are JSON lines on stdout. PowerShell
+    // never reads a request from a stream: after the parent consumed
+    // its own stdin to EOF, PowerShell 5.1 on Windows x64 never
+    // returned a request line from a stdin pipe or a loopback socket
+    // (PR #4417 and predecessors), while stdout answers arrived and
+    // native tests without stdin consumption passed. One-shot
+    // processes were correct but too slow for the Windows guide shards
+    // (PR #4429). No listener, no ReadLine; the token, request
+    // directory, and parent pid ride in the environment.
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_TOKEN");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_PARENT_PID");
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
+      "[IO.Directory]::GetFiles($requestDir, 'request-*.json')",
+    );
+    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("Start-Sleep -Milliseconds 10");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("TcpListener");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain(".ReadLine()");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("LANDO_PRIVATE_FILE_WORKER_TOKEN");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("LANDO_PRIVATE_FILE_WORKER_PARENT_PID");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Read-WorkerLine");
-    // The security module loads before the operation; a refusal carries
-    // the script exception type name (never its message, which can carry
-    // the path), and the process exits nonzero after answering.
+    // The security module loads before readiness; a refusal carries the
+    // script exception type name (never its message, which can carry
+    // the path).
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("Import-Module Microsoft.PowerShell.Security");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("error = $errorType");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("exit 1");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
@@ -131,12 +136,12 @@ describe("owner-only private file access", () => {
     );
 
     // Then only the worker's built-in module path is used, without changing
-    // the parent; the only additions are the one-shot request variables
-    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_OPERATION).toBe("enforce");
+    // the parent; the only additions are the worker wiring variables
+    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
     const {
-      LANDO_PRIVATE_FILE_WORKER_ID: _id,
-      LANDO_PRIVATE_FILE_WORKER_OPERATION: _operation,
-      LANDO_PRIVATE_FILE_WORKER_PATH_BASE64: _pathBase64,
+      LANDO_PRIVATE_FILE_WORKER_TOKEN: _token,
+      LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR: _requestDir,
+      LANDO_PRIVATE_FILE_WORKER_PARENT_PID: _parentPid,
       ...restEnv
     } = childEnv ?? {};
     expect(restEnv).toEqual({
@@ -193,12 +198,12 @@ describe("owner-only private file access", () => {
     );
 
     // The parent module path is retained; the only additions are the
-    // one-shot request variables
-    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_OPERATION).toBe("enforce");
+    // worker wiring variables
+    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
     const {
-      LANDO_PRIVATE_FILE_WORKER_ID: _id,
-      LANDO_PRIVATE_FILE_WORKER_OPERATION: _operation,
-      LANDO_PRIVATE_FILE_WORKER_PATH_BASE64: _pathBase64,
+      LANDO_PRIVATE_FILE_WORKER_TOKEN: _token,
+      LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR: _requestDir,
+      LANDO_PRIVATE_FILE_WORKER_PARENT_PID: _parentPid,
       ...restEnv
     } = childEnv ?? {};
     expect(restEnv).toEqual(env);
@@ -222,7 +227,7 @@ describe("owner-only private file access", () => {
     expect(worker.requests).toEqual([{ id: "1", operation: "enforce", path }]);
   });
 
-  test("spawns one Windows ACL process per sequential operation", async () => {
+  test("reuses one Windows ACL process for sequential operations", async () => {
     // Given a recording Windows ACL process runner
     const worker = makeRecordingWorkerSpawn();
 
@@ -235,8 +240,8 @@ describe("owner-only private file access", () => {
       },
     );
 
-    // Then PowerShell starts once per operation (one-shot worker)
-    expect(worker.spawnCount()).toBe(2);
+    // Then one persistent PowerShell process serves both operations
+    expect(worker.spawnCount()).toBe(1);
   });
 
   test("serializes concurrent Windows ACL operations", async () => {
@@ -257,9 +262,9 @@ describe("owner-only private file access", () => {
       (access) => Promise.all([access.enforce("D:\\tmp\\first.json"), access.verify("D:\\tmp\\second.json")]),
     );
 
-    // Then operations still run one at a time, each in its own process
+    // Then operations still run one at a time in the persistent process
     expect(peak).toBe(1);
-    expect(worker.spawnCount()).toBe(2);
+    expect(worker.spawnCount()).toBe(1);
   });
 
   test("fails closed when PowerShell cannot verify the ACL", async () => {
@@ -343,7 +348,7 @@ describe("owner-only private file access", () => {
     expect(worker.spawnCount()).toBe(0);
   });
 
-  test("answers a refusal and spawns fresh for the next file", async () => {
+  test("answers a refusal and keeps the worker for the next file", async () => {
     // Given a worker that refuses a missing file and accepts the next one
     const worker = makeRecordingWorkerSpawn(({ path }) => ({
       kind: "response",
@@ -360,8 +365,8 @@ describe("owner-only private file access", () => {
       },
     );
 
-    // Then each operation had its own process, refusal included
-    expect(worker.spawnCount()).toBe(2);
+    // Then the refusal did not kill the persistent worker
+    expect(worker.spawnCount()).toBe(1);
   });
 
   test("does not replay a failed request and restarts for a later operation", async () => {
@@ -414,9 +419,9 @@ describe("owner-only private file access", () => {
       (access) => access.enforce("D:\\tmp\\private.json"),
     );
 
-    // Then the one-shot process already exited on its own; nothing to reap
+    // Then the persistent process was killed and reaped at scope close
     expect(worker.spawnCount()).toBe(1);
-    expect(worker.killCount()).toBe(0);
+    expect(worker.killCount()).toBe(1);
   });
 
   test.skipIf(process.platform !== "win32")(

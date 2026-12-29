@@ -1,3 +1,5 @@
+import { readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { Schema } from "effect";
 import type { PrivateFileAccessProcess, PrivateFileAccessSpawn } from "../src/private-file-worker.ts";
 
@@ -17,17 +19,20 @@ export interface RecordingWorkerSpawn {
   readonly commands: ReadonlyArray<ReadonlyArray<string>>;
   readonly envs: ReadonlyArray<Readonly<Record<string, string | undefined>>>;
   readonly requests: ReadonlyArray<WorkerRequest>;
+  readonly rawRequests: ReadonlyArray<string>;
   readonly firstRequest: Promise<void>;
   readonly spawnCount: () => number;
   readonly killCount: () => number;
 }
 
 /**
- * Emulates the one-shot PowerShell worker: each spawn carries one
- * operation in environment variables, answers with one JSON line on
- * stdout, and exits (0 on success, 1 on refusal). A request whose
- * environment is missing or malformed exits 1 without answering, like
- * the script failing closed.
+ * Emulates the persistent PowerShell worker: one spawn announces
+ * readiness on stdout, then polls its request directory for
+ * request-<seq>.json files, validates the per-worker token (mismatches
+ * are deleted unanswered, like the script), answers each request with
+ * one JSON line on stdout, and stays alive across refusals. A spawn
+ * whose environment is missing the token, request directory, or parent
+ * pid exits 1 without answering, like the script failing closed.
  */
 export const makeRecordingWorkerSpawn = (
   respond: (request: WorkerRequest) => WorkerOutcome | Promise<WorkerOutcome> = () => ({
@@ -36,6 +41,7 @@ export const makeRecordingWorkerSpawn = (
   }),
 ): RecordingWorkerSpawn => {
   const requests: WorkerRequest[] = [];
+  const rawRequests: string[] = [];
   const commands: Array<ReadonlyArray<string>> = [];
   const envs: Array<Readonly<Record<string, string | undefined>>> = [];
   let spawns = 0;
@@ -72,39 +78,74 @@ export const makeRecordingWorkerSpawn = (
       }
       resolveExit(code);
     };
-    const id = options.env.LANDO_PRIVATE_FILE_WORKER_ID;
-    const operation = options.env.LANDO_PRIVATE_FILE_WORKER_OPERATION;
-    const pathBase64 = options.env.LANDO_PRIVATE_FILE_WORKER_PATH_BASE64;
-    if (id === undefined || operation === undefined || pathBase64 === undefined) {
+    const token = options.env.LANDO_PRIVATE_FILE_WORKER_TOKEN;
+    const requestDir = options.env.LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR;
+    const parentPid = options.env.LANDO_PRIVATE_FILE_WORKER_PARENT_PID;
+    if (token === undefined || requestDir === undefined || parentPid === undefined) {
       queueMicrotask(() => finish(1));
     } else {
-      const request = Schema.decodeUnknownSync(WorkerRequest, { onExcessProperty: "error" })({
-        id,
-        operation,
-        path: Buffer.from(pathBase64, "base64").toString("utf16le"),
-      });
-      requests.push(request);
-      resolveFirstRequest();
-      Promise.resolve(respond(request)).then(
-        (outcome) => {
-          if (exitCode !== null) return;
-          if (outcome.kind === "exit") {
-            finish(outcome.code);
+      stdoutController?.enqueue(new TextEncoder().encode('{"ready":true}\n'));
+      void (async () => {
+        while (exitCode === null) {
+          let names: string[];
+          try {
+            names = (await readdir(requestDir)).filter((name) => /^request-.*\.json$/u.test(name)).sort();
+          } catch {
             return;
           }
-          const ok = outcome.ok ?? true;
-          const response =
-            outcome.line ??
-            JSON.stringify({
-              id: request.id,
-              ok,
-              ...(outcome.error === undefined ? {} : { error: outcome.error }),
+          if (names.length === 0) {
+            await Bun.sleep(2);
+            continue;
+          }
+          for (const name of names) {
+            if (exitCode !== null) return;
+            const file = join(requestDir, name);
+            let raw: string;
+            try {
+              raw = await readFile(file, "utf8");
+            } catch {
+              continue;
+            }
+            await rm(file, { force: true }).catch(() => undefined);
+            let parsed: { token?: unknown; id?: unknown; operation?: unknown; pathBase64?: unknown };
+            try {
+              parsed = JSON.parse(raw) as typeof parsed;
+            } catch {
+              continue;
+            }
+            if (parsed.token !== token) continue;
+            const request = Schema.decodeUnknownSync(WorkerRequest, { onExcessProperty: "error" })({
+              id: parsed.id,
+              operation: parsed.operation,
+              path: Buffer.from(String(parsed.pathBase64), "base64").toString("utf16le"),
             });
-          stdoutController?.enqueue(new TextEncoder().encode(`${response}\n`));
-          finish(ok ? 0 : 1);
-        },
-        () => finish(1),
-      );
+            rawRequests.push(raw);
+            requests.push(request);
+            resolveFirstRequest();
+            let outcome: WorkerOutcome;
+            try {
+              outcome = await respond(request);
+            } catch {
+              finish(1);
+              return;
+            }
+            if (exitCode !== null) return;
+            if (outcome.kind === "exit") {
+              finish(outcome.code);
+              return;
+            }
+            const ok = outcome.ok ?? true;
+            const response =
+              outcome.line ??
+              JSON.stringify({
+                id: request.id,
+                ok,
+                ...(outcome.error === undefined ? {} : { error: outcome.error }),
+              });
+            stdoutController?.enqueue(new TextEncoder().encode(`${response}\n`));
+          }
+        }
+      })();
     }
     const processHandle: PrivateFileAccessProcess = {
       stdout,
@@ -125,6 +166,7 @@ export const makeRecordingWorkerSpawn = (
     commands,
     envs,
     requests,
+    rawRequests,
     firstRequest,
     spawnCount: () => spawns,
     killCount: () => kills,
