@@ -23,7 +23,7 @@ const protocolFailure = () => {
 export const recordRequestFailure = (reason: WorkspaceRequestError["reason"]) =>
   reason === "removed" ? protocol : ({ tag: "request", reason } as const);
 
-const claimsRemoval = (error: unknown) =>
+export const claimsRemoval = (error: unknown) =>
   Predicate.hasProperty(error, "_tag") &&
   error._tag === "WorkspaceRequestError" &&
   Predicate.hasProperty(error, "reason") &&
