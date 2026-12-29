@@ -2,17 +2,9 @@ namespace lando
 
 // One static image service. Never evaluate an expression, build a Dockerfile,
 // resolve an image or consult the filesystem for a working directory.
-struct ImageFinding {
-    path: Vec<str>,
-    reason: str,
-    message: str,
-    suggestion: str,
-    mark: config.Mark,
-}
-
-priv fn rename_issue(path: Vec<str>, mark: config.Mark, canonical: str) -> ImageFinding {
+priv fn rename_issue(path: Vec<str>, mark: config.Mark, canonical: str) -> LintFinding {
     let old = path[path.len()-1]
-    ImageFinding {
+    LintFinding {
         path: path.clone(), mark, reason: "key.renamed",
         message: "\"$old\" was renamed to \"$canonical\".",
         suggestion: "Rename $old to $canonical.",
@@ -32,7 +24,7 @@ priv fn public_build_key(key: str) -> bool {
     false
 }
 
-priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<ImageFinding> {
+priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<LintFinding> {
     let path: Vec<str> = ["services", name.clone()]
     if doc.get(service, "workingDirectory") is .Some(id) {
         let .Some(mark) = doc.direct_key(id) else { return .None }
@@ -45,7 +37,7 @@ priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<I
     let .Some(mark) = doc.direct_key(build) else { return .None }
     path.push("build")
     if node.keys.is_empty() {
-        return .Some(ImageFinding {
+        return .Some(LintFinding {
             path, mark, reason: "build.empty",
             message: "Landofile service \"build\" is empty. Provide Compose image-build keys or Lando build-script keys.",
             suggestion: "Add an image-build key such as context. Only remove build or use build scripts alone if type or image defines the service.",
@@ -55,7 +47,7 @@ priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<I
         if !view_atom(lint_field(doc, build, "dockerfile")) { return .None }
         let .Some(inline) = doc.get(build, "dockerfile_inline") else { return .None }
         if !lint_command(doc.nodes[inline]) { return .None }
-        return .Some(ImageFinding {
+        return .Some(LintFinding {
             path, mark, reason: "build.dockerfile-conflict",
             message: "Landofile service \"build\" sets both \"dockerfile\" and \"dockerfile_inline\". Keep exactly one.",
             suggestion: "Keep exactly one of dockerfile and dockerfile_inline.",
@@ -67,7 +59,7 @@ priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<I
     let .Some(field) = doc.direct_key(node.children[0]) else { return .None }
     path.push(key.clone())
     if key == "dockerfileInline" { return .Some(rename_issue(path, field, "dockerfile_inline")) }
-    .Some(ImageFinding {
+    .Some(LintFinding {
         path, mark: field, reason: "build.unsupported-key",
         message: "Unsupported Compose build key \"$key\". Use a listed build key; spell an inline Dockerfile as \"dockerfile_inline\".",
         suggestion: "Remove the unsupported build key.",
@@ -108,47 +100,5 @@ fn lint_image(inv: Invocation, mut doc: config.Document, root: u64, app: str, pa
     if finding.reason == "key.renamed" || finding.reason == "build.unsupported-key" {
         if issue.message != "Expected no excess property" { return unsupported(inv) }
     } else if issue.message != finding.message { return unsupported(inv) }
-    lint_result(inv, app, path, .Image(move finding))
-}
-
-priv fn image_source(mut out: std.json.Writer, file: str, path: Vec<str>) {
-    out.key("source")
-    out.begin_object()
-    out.field_str("file", file)
-    out.field_str("layer", "canonical")
-    out.field("path", path)
-    out.end_object()
-}
-
-fn write_image_finding(mut out: std.json.Writer, file: str, finding: ImageFinding) {
-    out.key("violations")
-    out.begin_array()
-    out.begin_object()
-    out.field_str("rule", "landofile.validation")
-    out.field_str("reason", finding.reason)
-    out.field_str("severity", "error")
-    out.field("path", finding.path)
-    out.field_str("message", finding.message)
-    out.field_str("suggestion", finding.suggestion)
-    out.field("line", finding.mark.line)
-    out.field("column", finding.mark.column)
-    let scopes: Vec<str> = ["fragment", "effective"]
-    out.field("scopes", scopes)
-    image_source(mut out, file, finding.path)
-    out.end_object()
-    out.end_array()
-    out.key("skipped")
-    out.begin_array()
-    out.begin_object()
-    out.field_str("stage", "resolve")
-    out.field_str("reason", "earlier-errors")
-    image_source(mut out, file, finding.path)
-    out.field_str("message", "Resolve checks and final planning did not run because no effective Landofile was available.")
-    out.end_object()
-    out.begin_object()
-    out.field_str("stage", "planning")
-    out.field_str("reason", "earlier-errors")
-    out.field_str("message", "Final planning did not run because earlier checks reported errors.")
-    out.end_object()
-    out.end_array()
+    lint_result(inv, app, path, .Validation([move finding]))
 }

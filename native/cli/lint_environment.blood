@@ -1,0 +1,146 @@
+namespace lando
+
+// Only public example names may appear in paths or repair suggestions.
+// Never interpolate a rejected value, even when the validator quotes it.
+priv fn public_example(name: str) -> bool {
+    name == "FOO" || name == "BAR" || name == "EXAMPLE" || name == "TOOL"
+}
+
+priv fn inert_literal(node: config.Node) -> bool {
+    if node.kind != .String || node.text.len() > 64 { return false }
+    for i in 0..node.text.len() {
+        let c = node.text.byte(i)
+        if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) &&
+            c != '-' && c != '_' && c != '.' && c != '=' { return false }
+    }
+    true
+}
+
+priv fn list_failure(doc: config.Document, id: u64, name: str, content: str) -> Option<LintFinding> {
+    let list = doc.nodes[id]
+    if list.children.len() != 1 { return .None }
+    let entry = doc.nodes[list.children[0]]
+    if !inert_literal(entry) { return .None }
+    // Block list coordinates point to the dash. Flow lists point to the scalar.
+    let lines = content.lines()
+    if list.line != entry.line || list.line == 0 || list.line > lines.len() { return .None }
+    let block = lines[list.line-1].trim().starts_with("- ")
+    let mark = config.Mark { line: list.line, column: if block { list.column } else { entry.column } }
+    let path: Vec<str> = ["services", name.clone(), "environment"]
+    if entry.text.starts_with("=") {
+        return .Some(LintFinding {
+            path, mark, first_item: true, reason: "environment.empty-name",
+            message: "Environment names cannot be empty.",
+            suggestion: "Choose a name and write KEY=value.",
+        })
+    }
+    let key = entry.text
+    if !public_example(key) { return .None }
+    .Some(LintFinding {
+        path, mark, first_item: true, reason: "environment.bare-entry",
+        message: "Lando does not pass host variables through by name. Use KEY=value or the map form.",
+        suggestion: "Write \"$key={{ env.$key }}\" to read the host value, or supply a literal value after =.",
+    })
+}
+
+priv fn map_failure(doc: config.Document, id: u64, name: str, task: bool) -> Option<LintFinding> {
+    let group = doc.nodes[id]
+    if group.kind != .Object || group.keys.is_empty() || group.keys.len() > 2 { return .None }
+    let key = group.keys[0]
+    let value = doc.nodes[group.children[0]]
+    let .Some(mark) = doc.direct_key(group.children[0]) else { return .None }
+    let path: Vec<str> = if task { ["tooling", name.clone(), "env", key.clone()] }
+        else { ["services", name.clone(), "environment", key.clone()] }
+    if group.keys.len() == 2 {
+        // A single literal dotted label can accompany the invalid service key.
+        if task || group.keys[1] != "app.mode-name" || !inert_literal(doc.nodes[group.children[1]]) { return .None }
+    }
+    if key.ends_with("=") && public_example(key[0..key.len()-1].clone()) && inert_literal(value) {
+        return .Some(LintFinding {
+            path, mark, reason: "environment.equals-in-name",
+            message: "Environment names cannot contain \"=\": the container reads everything before the first = as the name.",
+            suggestion: "Rename the key without =. A value may contain =, as in KEY: a=b.",
+        })
+    }
+    if task || group.keys.len() != 1 { return .None }
+    if key == "__proto__" && inert_literal(value) {
+        return .Some(LintFinding {
+            path, mark, reason: "environment.reserved-name",
+            message: "The key \"__proto__\" is reserved and cannot be used in an environment map. Choose another name.",
+            suggestion: "Choose a name and write KEY: value.",
+        })
+    }
+    if !public_example(key) || value.kind != .Null { return .None }
+    .Some(LintFinding {
+        path, mark, reason: "environment.null-value",
+        message: "For environment key \"$key\", supply a concrete value; use an empty string for an empty value.",
+        suggestion: "Write $key: \"\" for a literal empty value. Use {{ env.$key }} to read the host value.",
+    })
+}
+
+priv fn paired_task(doc: config.Document, tools: u64, service: str) -> Option<LintFinding> {
+    let group = doc.nodes[tools]
+    if group.keys.len() != 1 { return .None }
+    let name = group.keys[0]
+    if name != "check" && name != "test" && name != "verify" { return .None }
+    let task = group.children[0]
+    if doc.nodes[task].keys.len() != 3 || lint_field(doc, task, "service") != service { return .None }
+    let .Some(cmd) = doc.get(task, "cmd") else { return .None }
+    if !lint_command(doc.nodes[cmd]) || !doc.nodes[cmd].text.starts_with("echo ") { return .None }
+    let .Some(env) = doc.get(task, "env") else { return .None }
+    map_failure(doc, env, name, true)
+}
+
+priv fn validation_path(finding: LintFinding) -> str {
+    let stem = std.text.join(finding.path, ".")
+    if finding.first_item { return "${stem}[0]" }
+    let key = finding.path[3]
+    if !key.ends_with("=") { return stem }
+    let owner = finding.path[1]
+    let prefix = if finding.path[0] == "services" { "services.$owner.environment" } else { "tooling.$owner.env" }
+    "$prefix[${std.json.encode(key)}]"
+}
+
+// Negative-only projection after the shared host, file and size checks.
+fn environment_lint(inv: Invocation, mut doc: config.Document, root: u64, app: str, file: str, content: str) -> support.Response {
+    // Anchors and tabs can shift the source mark away from a list dash.
+    if !lint_app_name(app) || content.contains("&") || content.contains("\t") || content.contains("\r") {
+        return unsupported(inv)
+    }
+    for key in doc.nodes[root].keys {
+        if key != "services" && key != "name" && key != "tooling" { return unsupported(inv) }
+    }
+    let .Some(group) = doc.get(root, "services") else { return unsupported(inv) }
+    if doc.nodes[group].keys.len() != 1 { return unsupported(inv) }
+    let name = doc.nodes[group].keys[0].clone()
+    if name != "web" && name != "worker" && name != "api" && name != "app" { return unsupported(inv) }
+    let service = doc.nodes[group].children[0]
+    let image = lint_field(doc, service, "image")
+    if doc.nodes[service].keys.len() != 2 || !static_slug(image) || !view_atom(image) ||
+        !std.text.is_ascii_alpha(image.byte(0)) || doc.direct_key(service).is_none() { return unsupported(inv) }
+    let .Some(env) = doc.get(service, "environment") else { return unsupported(inv) }
+    let failure = if doc.nodes[env].kind == .Array { list_failure(doc, env, name, content) }
+        else { map_failure(doc, env, name, false) }
+    let .Some(first) = failure else { return unsupported(inv) }
+    let findings: Vec<LintFinding> = [move first]
+    if doc.get(root, "tooling") is .Some(tools) {
+        // The paired finding and resolve source are projected in service-first order.
+        let .Some(service_key) = doc.direct_key(group) else { return unsupported(inv) }
+        let .Some(tool_key) = doc.direct_key(tools) else { return unsupported(inv) }
+        if findings[0].reason != "environment.equals-in-name" || service_key.line >= tool_key.line {
+            return unsupported(inv)
+        }
+        let .Some(second) = paired_task(doc, tools, name) else { return unsupported(inv) }
+        findings.push(move second)
+    }
+    let report = config.Diagnostics {}
+    let decoded = config.inspect(mut doc, root, mut report)
+    if decoded.is_some() || report.truncated || report.inconclusive || report.issues.len() != findings.len() {
+        return unsupported(inv)
+    }
+    for i in 0..findings.len() {
+        let issue = report.issues[i]
+        if issue.tag != "LandofileValidationError" || issue.path != validation_path(findings[i]) { return unsupported(inv) }
+    }
+    lint_result(inv, app, file, .Validation(move findings))
+}

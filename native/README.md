@@ -102,14 +102,22 @@ rejects ambiguous database selection before returning a valid result. A single
 static image service can also use a simple absolute `working_dir`. Located
 findings cover one unquoted boolean spelling error, removed `workingDirectory`
 or `dockerfileInline` keys, an empty build, conflicting Dockerfile fields and
-a limited vocabulary of public build-key mistakes. Other diagnostics and
-inconclusive contexts exit 2. No provider,
-installed plugin or full application planner runs.
+a limited vocabulary of public build-key mistakes. The network checks
+are described in [the app guide](app/README.md).
+
+Environment lint reports only errors for a single static image service. It
+recognizes bare or nameless list entries, reserved map keys, null values and
+keys containing a trailing equals sign. A matching tooling error can accompany
+the last case. The public example names are `FOO`, `BAR`, `EXAMPLE` and `TOOL`.
+Repairs show literal syntax without looking up variables or printing values.
+Other diagnostics and inconclusive contexts exit 2. No provider, installed
+plugin or full application planner runs.
 
 Run `python3 -B test-lint-guides.py SOURCE REFERENCE` after building, using
 the bootstrapped reference checkout and compiled CLI from the acceptance
-setup. This separate Linux check reads six config-lint scenarios from the
-guide AST, including hidden assertions. It adds no cases to the main gate.
+setup. This separate Linux check reads six image and five environment
+scenarios from the config-lint guide AST, including all 22 regex assertions
+across 12 invocations. It adds no cases to the main gate.
 
 Validation uses the published strict config decoder. Success requires a
 decoded root, no issues, and a complete report. Inconclusive or truncated

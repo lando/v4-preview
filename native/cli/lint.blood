@@ -110,7 +110,82 @@ priv fn lint_static(doc: config.Document, root: u64, app: str) -> bool {
     true
 }
 
-enum LintOutcome { Clean, Load(config.Diagnostic), Image(ImageFinding) }
+struct LintFinding {
+    path: Vec<str>,
+    reason: str,
+    message: str,
+    suggestion: str,
+    mark: config.Mark,
+    first_item: bool = false,
+}
+
+priv fn finding_path(mut out: std.json.Writer, finding: LintFinding) {
+    out.key("path")
+    out.begin_array()
+    for part in finding.path { out.value(part) }
+    if finding.first_item { out.value(0u64) }
+    out.end_array()
+}
+
+priv fn finding_source(mut out: std.json.Writer, file: str, finding: LintFinding) {
+    out.key("source")
+    out.begin_object()
+    out.field_str("file", file)
+    out.field_str("layer", "canonical")
+    finding_path(mut out, finding)
+    out.end_object()
+}
+
+priv fn write_lint_findings(mut out: std.json.Writer, file: str, findings: Vec<LintFinding>) {
+    out.key("violations")
+    out.begin_array()
+    let scopes: Vec<str> = ["fragment", "effective"]
+    for finding in findings {
+        out.begin_object()
+        out.field_str("rule", "landofile.validation")
+        out.field_str("reason", finding.reason)
+        out.field_str("severity", "error")
+        finding_path(mut out, finding)
+        out.field_str("message", finding.message)
+        out.field_str("suggestion", finding.suggestion)
+        out.field("line", finding.mark.line)
+        out.field("column", finding.mark.column)
+        out.field("scopes", scopes)
+        finding_source(mut out, file, finding)
+        out.end_object()
+    }
+    out.end_array()
+    out.key("skipped")
+    out.begin_array()
+    out.begin_object()
+    out.field_str("stage", "resolve")
+    let first = findings[0]
+    if first.first_item {
+        out.field_str("reason", "unavailable")
+        let service: Vec<str> = ["services", first.path[1].clone()]
+        out.field("path", service)
+        finding_source(mut out, file, first)
+        out.field_str("message", "Effective or resolve checks that depend on this entry could not run.")
+    } else {
+        out.field_str("reason", "earlier-errors")
+        finding_source(mut out, file, first)
+        out.field_str("message", "Resolve checks and final planning did not run because no effective Landofile was available.")
+    }
+    out.end_object()
+    out.begin_object()
+    out.field_str("stage", "planning")
+    if first.first_item {
+        out.field_str("reason", "diagnostic-document")
+        out.field_str("message", "Final planning did not run on a diagnostic Landofile.")
+    } else {
+        out.field_str("reason", "earlier-errors")
+        out.field_str("message", "Final planning did not run because earlier checks reported errors.")
+    }
+    out.end_object()
+    out.end_array()
+}
+
+enum LintOutcome { Clean, Load(config.Diagnostic), Validation(Vec<LintFinding>) }
 
 fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> support.Response {
     let output = std.json.Writer.new()
@@ -132,8 +207,9 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
         output.field("violations", row)
         output.field("skipped", skip)
         status = 1
-    } else if issue is .Image(finding) {
-        write_image_finding(mut output, path, finding)
+    } else if issue is .Validation(findings) {
+        if findings.is_empty() { return unsupported(inv) }
+        write_lint_findings(mut output, path, findings)
         status = 1
     } else {
         output.field("violations", Vec.new<str>())
@@ -175,6 +251,9 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
             let services = doc.nodes[group]
             if services.keys.len() == 1 && doc.get(services.children[0], "networks").is_some() {
                 return network_lint(inv, doc, item, app, path, content)
+            }
+            if services.keys.len() == 1 && doc.get(services.children[0], "environment").is_some() {
+                return environment_lint(inv, mut doc, item, app, path, content)
             }
         }
         return lint_image(inv, mut doc, item, app, path)
