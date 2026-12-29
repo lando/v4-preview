@@ -23,7 +23,7 @@ fn canonical(token: str) -> str {
     ""
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -82,6 +82,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         if id.is_empty() { return unknown(token, inv) }
         return unsupported(inv)
     }
+    if id == "meta:config" && raw_json_request(args, inv) { return raw_installation(inv) }
     if id == "meta:config" { return describe_installation(args, inv) }
     if id == "app:config:lint" { return lint(inv) }
     if id == "app:config" || id == "app:config:validate" { return authored(id, inv) }
@@ -118,7 +119,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         if args[0] == "-h" || args[0] == "--help" { host.columns = "" }
     }
     // No shipping provider can prove installed page ownership yet.
-    let response = provide { EnvironmentNames } { dispatch(args, host, .None) }
+    let response = provide { EnvironmentNames, RawObservation } { dispatch(args, host, .None) }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }
     let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }

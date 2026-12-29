@@ -1,0 +1,65 @@
+namespace lando
+
+// Metadata only. A zero includes present entries and every unknown outcome.
+extern service RawObservation {
+    fn missing(root: [u8]) -> u64 = "lando_raw_missing_v1"
+}
+
+fn raw_json_request(args: Vec<str>, inv: Invocation) -> bool {
+    if inv.command != "meta:config" || inv.format != "json" { return false }
+    args == ["meta:config", "--source", "raw", "--format=json"] ||
+        args == ["meta:config", "--source=raw", "--format=json"]
+}
+
+priv fn raw_profile() -> bool needs { EnvironmentNames } {
+    let bytes = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut bytes)
+    if size == 0 || size > bytes.len() || bytes[size-1] != 10 { return false }
+    let .Ok(names) = try std.bytes.to_str(bytes[..size]) else { return false }
+    let allowed: Vec<str> = [
+        "HOME", "PATH", "LANG", "TZ", "TERM", "PWD", "USER", "NO_COLOR", "TMPDIR", "XDG_CONFIG_HOME",
+        "LANDO_USER_CONF_ROOT", "LANDO_CONFIG__USER_CONF_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED",
+        "LANDO_USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT",
+    ]
+    let seen = Set.new<str>()
+    for name in names.lines() {
+        if !allowed.contains(name) || !seen.insert(name.clone()) { return false }
+    }
+    seen.contains("LANDO_CONFIG__TELEMETRY__ENABLED")
+}
+
+priv fn raw_variable(key: str) -> Option<str> needs { std.sys.Env } {
+    let .Ok(value) = try std.sys.Env.var_strict(key) else { return .None }
+    .Some(value ?? "")
+}
+
+// paths/src/config-sources.ts fixes discovery before reading user files.
+// Direct CLI has no embedding host overrides or user-source disable switch.
+priv fn raw_root() -> Option<str> needs { std.sys.Env } {
+    let .Some(opt) = raw_variable("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    if opt != "false" && opt != "0" { return .None }
+    let .Some(direct) = raw_variable("LANDO_USER_CONF_ROOT") else { return .None }
+    let .Some(generic) = raw_variable("LANDO_CONFIG__USER_CONF_ROOT") else { return .None }
+    if !direct.is_empty() && !generic.is_empty() && direct != generic { return .None }
+    if !direct.is_empty() { return .Some(direct) }
+    if !generic.is_empty() { return .Some(generic) }
+    let .Some(xdg) = raw_variable("XDG_CONFIG_HOME") else { return .None }
+    if !xdg.is_empty() { return .Some("$xdg/lando") }
+    let .Some(home) = raw_variable("HOME") else { return .None }
+    if home.is_empty() { return .None }
+    .Some("$home/.config/lando")
+}
+
+fn raw_installation(inv: Invocation) -> support.Response needs { RawObservation, EnvironmentNames, std.sys.Env } {
+    if !(std.os.target() is .Linux) || !raw_profile() { return unsupported(inv) }
+    let .Some(root) = raw_root() else { return unsupported(inv) }
+    if root.len() > 1024 || !root.starts_with("/") || root != std.path.normalize(root) ||
+        root.ends_with("/") || ui.redactor([]).text(root) != root { return unsupported(inv) }
+    for part in root.split("/") { if ui.secret_field(part) { return unsupported(inv) } }
+    for c in root.chars() { if c < 32 || c == 127 { return unsupported(inv) } }
+    let missing = RawObservation.missing(root)
+    if missing != 1 { return unsupported(inv) }
+    let .Ok(value) = try std.json.Value.parse("{\"format\":\"json\",\"raw\":{}}") else { return unsupported(inv) }
+    let .Ok(result) = try ui.redactor([]).success("meta:config", value) else { return unsupported(inv) }
+    support.line(ui.json_envelope(result))
+}
