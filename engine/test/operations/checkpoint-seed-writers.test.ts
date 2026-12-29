@@ -1,54 +1,28 @@
 import { expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
-import { markSeedVolumePreparation, seedBarrierFor } from "@lando/container-runtime/seed-volume-preparation";
-import { layer as moverLayer } from "@lando/data-mover/service";
 import { definePlugin } from "@lando/sdk/plugins";
-import {
-  type AppPlan,
-  type AppPlanBase,
-  PluginManifest,
-  ServiceName,
-  type VolumeIdentity,
-  landoServiceStoreName,
-} from "@lando/sdk/schema";
-import {
-  type AppFeatureDefinition,
-  BuildOrchestrator,
-  type ExecChunk,
-  PathsService,
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-  StateStore,
-} from "@lando/sdk/services";
-import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { readVolumeInitialization, volumeInitialization } from "@lando/state-store/volume-initialization";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { PluginManifest, landoServiceStoreName } from "@lando/sdk/schema";
+import type { AppFeatureDefinition } from "@lando/sdk/services";
+import { Effect, Schema } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import { createAppCheckpoint } from "../../src/operations/app-checkpoint.ts";
 import { startSeededWorktree } from "../../src/operations/checkpoint-seed.ts";
-import { runEphemeralEventInvocations } from "../../src/operations/event-ephemeral-step.ts";
-import { startApp } from "../../src/operations/start.ts";
 import { readProvision } from "../../src/operations/worktree-provision.ts";
 import { pinWorktreeTarget } from "../../src/operations/worktree-repository.ts";
 import { seedBinding } from "../../src/operations/worktree-request.ts";
 import { layerWith } from "../../src/plugins/registry.ts";
-import { layer as builds } from "../../src/services/build-orchestrator.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { planApp } from "../plan-app.ts";
 import { withApp } from "./checkpoint-fixture.ts";
 import { beta, storeB } from "./checkpoint-plan-fixture.ts";
 import { worktree } from "./checkpoint-seed-fixture.ts";
-import { imageIdOf } from "./data-version-support.ts";
-import { harnessCapabilities, makeHarness } from "./start-progress-topology-support.ts";
-
-const writer = ServiceName.make("backup");
-const checkpointImage = imageIdOf("16");
-const capabilities = {
-  ...harnessCapabilities,
-  artifactBuild: true,
-  artifactPull: true,
-  ephemeralServiceRun: true,
-};
+import {
+  type WriterApp,
+  capabilities,
+  checkpointImage,
+  writer,
+  writerRuntime,
+} from "./checkpoint-seed-writer-runtime.ts";
 
 const backupPlugin = (image: "shared" | "built") => {
   const companion: AppFeatureDefinition = {
@@ -81,9 +55,8 @@ const backupPlugin = (image: "shared" | "built") => {
   });
 };
 
-type App = Parameters<Parameters<typeof withApp>[0]>[0];
 type Layout = "authored" | "shared" | "built";
-const seed = async (app: App, layout: Layout, start: boolean) => {
+const seed = async (app: WriterApp, layout: Layout, start: boolean) => {
   app.faults.databaseImage = checkpointImage;
   const source = app.applied;
   const checkpoint = await Effect.runPromise(app.provide(createAppCheckpoint({ stores: [storeB] })));
@@ -112,88 +85,7 @@ const seed = async (app: App, layout: Layout, start: boolean) => {
     );
   };
   const target = await plan(layout);
-  const store = await Effect.runPromise(app.provide(StateStore));
-  const applied: AppPlanBase[] = [source];
-  const operations: string[] = [];
-  const runtime = makeTestRuntimeProvider();
-  const built = new Set<string>();
-  const image = (ref: string) => ({
-    ref,
-    providerId: target.provider,
-    imageId: built.has(ref) ? imageIdOf("b") : checkpointImage,
-    env: { PG_MAJOR: "16" },
-  });
-  const providerOverrides: Partial<RuntimeProviderShape> = {
-    capabilities,
-    buildArtifact: ({ ref, service }) =>
-      Effect.sync(() => {
-        if (service === writer) built.add(ref);
-        return image(ref);
-      }),
-    pullArtifact: ({ ref }) => Effect.succeed(image(ref)),
-    findArtifact: ({ ref }) => Effect.succeed(image(ref)),
-    runEphemeralService: ({ plan, service }) => {
-      const artifact = plan.services[service]?.artifact;
-      operations.push(`one-off:${artifact?.kind === "ref" ? artifact.ref : "unknown"}`);
-      return Stream.make<ReadonlyArray<ExecChunk>>({ exitCode: 0 });
-    },
-    importVolume: (spec) =>
-      runtime.importVolume(spec).pipe(Effect.tap(() => Effect.sync(() => operations.push("import")))),
-    volumeHolders: () => Effect.succeed([]),
-    run: () => Effect.succeed({ exitCode: 0, stdout: "populated\0+16\n\0", stderr: "" }),
-  };
-  markSeedVolumePreparation(providerOverrides);
-  const location = { nativeName: dataStore, coordinationKey: `engine/${dataStore}` };
-  let identity: VolumeIdentity | undefined;
-  const { baseLayer, runtimeProviderRegistry } = makeHarness({
-    plannedApp: target,
-    appliedFileSyncState: "ordinary",
-    appliedPlans: applied,
-    resolveAppliedPlan: (root) => Effect.sync(() => applied.find((plan) => plan.root === root)),
-    providerOverrides,
-    listVolumes: () =>
-      Effect.sync(() =>
-        identity === undefined ? [] : [{ ref: { app: target.id, store: dataStore }, identity }],
-      ),
-    locateVolume: ({ store }) =>
-      Effect.sync(() =>
-        identity === undefined || store !== dataStore
-          ? { nativeName: store, coordinationKey: `engine/${store}`, presence: "absent" as const }
-          : { ...location, presence: "present" as const, identity },
-      ),
-    apply: (actual, options) =>
-      Effect.gen(function* () {
-        const barrier = yield* seedBarrierFor(actual, actual.provider);
-        if (barrier !== undefined) {
-          operations.push("create");
-          identity = { ...location, generation: crypto.randomUUID(), ownerRoot: root, origin: "created" };
-          yield* options.onVolumeCreated?.(identity) ?? Effect.void;
-          const receipt = yield* volumeInitialization(store, identity).pipe(Effect.orDie);
-          yield* receipt.skipRoot.pipe(Effect.orDie);
-          yield* barrier.seed([identity]);
-          applied.push(actual);
-        } else {
-          operations.push("start");
-        }
-        return { changed: true };
-      }),
-  });
-  const layer = Layer.merge(builds, moverLayer).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        baseLayer,
-        Layer.succeed(PathsService, app.paths),
-        Layer.succeed(StateStore, store),
-        Layer.succeed(RuntimeProviderRegistry, {
-          ...runtimeProviderRegistry,
-          select: (plan) =>
-            (typeof plan === "string" ? plan : plan?.provider) === source.provider
-              ? Effect.succeed(app.provider)
-              : runtimeProviderRegistry.select(plan),
-        }),
-      ),
-    ),
-  );
+  const { layer, built, ...runtime } = await writerRuntime(app, target, dataStore);
   const request = "a".repeat(64);
   const result = await Effect.runPromise(
     app.provide(
@@ -211,33 +103,11 @@ const seed = async (app: App, layout: Layout, start: boolean) => {
   );
   const pending = await Effect.runPromise(app.provide(readProvision(root)));
   return {
+    ...runtime,
     result,
-    operations,
     phase: pending?.phase,
     built: built.size,
-    receipt: readVolumeInitialization(store, location.coordinationKey),
     replan: plan,
-    startDatabase: (plan: AppPlan) =>
-      app.provide(
-        startApp(
-          { services: [beta] },
-          {
-            app: { kind: "user", id: plan.id, root },
-            root,
-            plan,
-          },
-        ).pipe(Effect.provide(layer)),
-      ),
-    oneOff: (plan: AppPlan = target) =>
-      Effect.flatMap(Effect.serviceOption(BuildOrchestrator), (builds) =>
-        runEphemeralEventInvocations({
-          plan,
-          tool: "backup",
-          event: "pre-start",
-          builds,
-          invocations: [{ tool: "backup", service: writer, commands: [["true"]] }],
-        }),
-      ).pipe(Effect.provide(layer)),
   };
 };
 
