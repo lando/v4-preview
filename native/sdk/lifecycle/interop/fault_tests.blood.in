@@ -1,0 +1,18 @@
+namespace sdk
+
+test "a protocol error leaves the original invocation pending and cancellable" {
+    let session = register_commands(1, ["greeting"], [])?
+    let call = CommandCall { invocation: 7, owner: "greeting", command: "demo:greet", argument: .Name("ad") }
+    if (try begin_command(mut session, call, [])).is_err() {
+        let _ = cancel_and_close(move session)
+        assert false
+        return
+    }
+    assert (try finish_prefix(mut session, 7, .Run)).is_err()
+    let .Some(done) = cancel_and_close(move session) else {
+        assert false
+        return
+    }
+    assert terminal_event(done).invocationId == "7"
+    assert command_exit(done) == 1
+}

@@ -1,0 +1,42 @@
+namespace sdk
+
+@derive(std.Json)
+priv struct PrefixV1 { api: u64, invocation: u64, prefix: str, choices: Vec<str> }
+
+@derive(Copy, std.Json)
+priv struct IndexV1 { api: u64, invocation: u64, index: u64 }
+
+priv fn selected(q: PrefixV1, wire: str) -> str fails { Refusal } {
+    if wire.len() > 96 { fail .CommandRefused }
+    let .Ok(reply) = try std.json.decode<IndexV1>(wire) else { fail .CommandRefused }
+    if reply.api != 1 || reply.invocation != q.invocation || reply.index > q.choices.len() ||
+        std.json.encode(reply) != wire { fail .CommandRefused }
+    if reply.index == 0 { return q.prefix.clone() }
+    let choice = q.choices[reply.index - 1]
+    if !choice.lower().starts_with(q.prefix.lower()) { fail .CommandRefused }
+    choice.clone()
+}
+
+// The fixture build admits just one package. No caller-supplied callback,
+// registry, warning, verdict or event crosses into the resolver.
+pub fn finish_prefix(mut session: CommandSession, invocation: u64, decision: Decision)
+    -> Completion fails { Refusal } {
+    let .Some(pending) = session.pending else { fail .CommandRefused }
+    if session.last != invocation || pending.command.id != "demo:greet" { fail .CommandRefused }
+    let admitted = false
+    for binding in session.registry.commands {
+        if binding.command.id == pending.command.id && binding.owner == "greeting" { admitted = true }
+    }
+    if !admitted { fail .CommandRefused }
+    if decision is .Cancel(_) || run_bound(pending.command, pending.name).is_none() {
+        return finish_command(mut session, invocation, decision)?
+    }
+    let query = PrefixV1 { api: 1, invocation, prefix: pending.name.clone(),
+        choices: ["Ada", "Alan", "Grace", "Edsger"] }
+    let reply = resolver.resolve(std.json.encode(query))
+    let name = selected(query, reply)?
+    let resolved = Pending { command: pending.command.clone(), name, notices: pending.notices.clone() }
+    let done = complete(resolved, invocation, .Run)
+    session.pending = .None
+    done
+}

@@ -1,0 +1,65 @@
+namespace sdk
+
+test "independent resolver accepts only canonical bounded V1 requests" {
+    let wire = r#"{"api":1,"invocation":9,"prefix":"g","choices":["Ada","Grace"]}"#
+    assert resolver.resolve(wire) == r#"{"api":1,"invocation":9,"index":2}"#
+    for bad in ["", "$wire ", "$wire$wire",
+        r#"{"api":1,"api":1,"invocation":9,"prefix":"g","choices":[]}"#,
+        r#"{"api":2,"invocation":9,"prefix":"g","choices":[]}"#,
+        r#"{"api":1,"invocation":0,"prefix":"g","choices":[]}"#,
+        r#"{"api":1,"invocation":9,"prefix":"!","choices":[]}"#,
+        r#"{"api":1,"invocation":9,"prefix":"g","choices":["bad!"]}"#] {
+        assert resolver.resolve(bad).is_empty()
+    }
+    let words: Vec<str> = []
+    for _ in 0..16 { words.push("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef") }
+    let q = PrefixV1 { api: 1, invocation: 9, prefix: "A", choices: move words }
+    assert resolver.resolve(std.json.encode(q)) == r#"{"api":1,"invocation":9,"index":0}"#
+    q.choices.push("Extra")
+    assert resolver.resolve(std.json.encode(q)).is_empty()
+    let large = wire
+    for _ in 0..5 { large = "$large$large" }
+    assert resolver.resolve(large).is_empty()
+}
+
+test "host bounds the returned selection and rejects stale or opaque data" {
+    let q = PrefixV1 { api: 1, invocation: 7, prefix: "g", choices: ["Ada", "Grace"] }
+    let good = r#"{"api":1,"invocation":7,"index":2}"#
+    assert selected(q, good)? == "Grace"
+    for bad in ["", "$good ", "$good$good", "$good$good$good",
+        r#"{"api":1,"invocation":7,"index":2,"message":"other"}"#,
+        r#"{"api":1,"invocation":7,"index":2,"index":2}"#,
+        r#"{"api":2,"invocation":7,"index":2}"#,
+        r#"{"api":1,"invocation":6,"index":2}"#,
+        r#"{"api":1,"invocation":7,"index":3}"#,
+        r#"{"api":1,"invocation":7,"index":1}"#] {
+        assert (try selected(q, bad)).is_err()
+    }
+}
+
+test "one owner can resolve successive prefixes but cannot replay a completion" {
+    let session = register_commands(1, ["greeting"], [])?
+    let call = CommandCall { invocation: 1, owner: "other", command: "demo:greet", argument: .Name("g") }
+    assert (try begin_command(mut session, call, [])).is_err()
+    call.owner = "greeting"
+    let inputs = ["g", "EdS", "A", "Sam"]
+    let expected = ["Grace", "Edsger", "A", "Sam"]
+    for i in 0..inputs.len() {
+        call.invocation = i + 1
+        call.argument = .Name(inputs[i].clone())
+        if (try begin_command(mut session, call, [])).is_err() {
+            let _ = cancel_and_close(move session)
+            assert false
+            return
+        }
+        assert (try finish_prefix(mut session, i + 2, .Run)).is_err()
+        let .Ok(done) = try finish_prefix(mut session, i + 1, .Run) else {
+            let _ = cancel_and_close(move session)
+            assert false
+            return
+        }
+        assert command_envelope(done).contains("Hello, ${expected[i]}!")
+        assert (try finish_prefix(mut session, i + 1, .Run)).is_err()
+    }
+    assert cancel_and_close(move session).is_none()
+}
