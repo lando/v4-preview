@@ -97,6 +97,7 @@ const forbiddenRuntimeImport = (path: string): boolean =>
   path.startsWith("@effect/") ||
   path.startsWith("@oclif/") ||
   path.startsWith("@opentui/") ||
+  path.startsWith("@sigstore/") ||
   path === "@lando/sdk" ||
   // YAML and digest are cold-safe; their own imports are still walked here.
   (path.startsWith("@lando/sdk/") && path !== "@lando/sdk/yaml" && path !== "@lando/sdk/digest") ||

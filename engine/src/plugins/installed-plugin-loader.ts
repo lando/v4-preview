@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PluginLoadError } from "@lando/sdk/errors";
+import { PluginLoadError, isErrnoCode } from "@lando/sdk/errors";
 import { PluginManifest } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
+import { type PluginImplementation, pluginImplementationIdentity } from "./implementation-identity.ts";
 import { importPluginModule, loadPluginModules } from "./module-cache.ts";
 
 import {
@@ -18,13 +19,18 @@ export interface ExternalPluginModule {
   readonly [key: string]: unknown;
 }
 
+const importRaces = new WeakSet<PluginLoadError>();
+export const isPluginImplementationRace = (failure: PluginLoadError) => importRaces.has(failure);
+
 export const loadInstalledPluginImplementation = async (
   root: PluginPackageRoot | string,
   manifest: PluginManifest,
 ) => {
+  let startedWith: PluginImplementation | undefined;
   try {
     const packageRoot = typeof root === "string" ? await pinPluginPackageRoot(root) : root;
-    return await loadPluginModules(packageRoot.canonical, async () => {
+    return await loadPluginModules(packageRoot.canonical, async (implementation) => {
+      startedWith = implementation;
       if (manifest.entry === undefined) return undefined;
       const entryPath = await resolvePluginModulePath(packageRoot, String(manifest.name), manifest.entry);
       const module = await importPluginModule(entryPath);
@@ -32,12 +38,23 @@ export const loadInstalledPluginImplementation = async (
       return Object.fromEntries(Object.entries(module));
     });
   } catch (cause) {
-    throw pluginLoadError(
+    const error = pluginLoadError(
       String(manifest.name),
       `Failed to import plugin ${String(manifest.name)} entry ${manifest.entry}`,
       cause,
       `Repair ${join(typeof root === "string" ? root : root.authored, manifest.entry ?? "package.json")} for plugin ${String(manifest.name)}.`,
     );
+    if (startedWith === undefined) {
+      if (isErrnoCode(cause, "ENOENT")) importRaces.add(error);
+    } else {
+      const previous = startedWith;
+      const now = await pluginImplementationIdentity(previous.realpath).then(
+        (implementation) => implementation.identity,
+        (failure: unknown) => (isErrnoCode(failure, "ENOENT") ? null : previous.identity),
+      );
+      if (now !== previous.identity) importRaces.add(error);
+    }
+    throw error;
   }
 };
 

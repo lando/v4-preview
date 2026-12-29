@@ -20,17 +20,18 @@ import {
   uninstall,
 } from "@lando/engine/operations/uninstall";
 import {
-  type UpdateExecve,
   type UpdateOptions,
   type UpdateResult,
   UpdateResultSchema,
-  makeUpdateHandoff,
+  rollbackUpdate,
   update,
 } from "@lando/engine/operations/update";
 import { cliRuntimeOptions } from "@lando/engine/runtime/cli-options";
 import { makeHostMaintenanceRegistryLayer } from "@lando/engine/runtime/host-maintenance";
 import * as HostPrivilegeService from "@lando/engine/services/privilege";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
+import { makeLandoPaths } from "@lando/paths";
+import { PathEnvironmentError } from "@lando/paths/executable";
 import { commandCompletionFromExitCode } from "@lando/sdk/command-result";
 import {
   CommandInputValidationError,
@@ -38,7 +39,7 @@ import {
   DataTransferError,
   MalformedCliFlagValueError,
 } from "@lando/sdk/errors";
-import { type SnapshotGcReport, StateStore } from "@lando/sdk/services";
+import type { SnapshotGcReport } from "@lando/sdk/services";
 import {
   type UiField,
   type UiRow,
@@ -72,12 +73,7 @@ import {
 } from "../commands/bun";
 import { presentConfigResult } from "../commands/config";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
-import {
-  ShellenvInstallRecordError,
-  normalizeShellenvShell,
-  renderShellenv,
-  shellenvDataRoot,
-} from "../commands/shellenv";
+import { normalizeShellenvShell, renderShellenv, shellenvDataRoot } from "../commands/shellenv";
 import { renderSnapshotGcReport, snapshotPruneQuestion } from "../commands/snapshots-gc";
 import { renderSourceGcReport } from "../commands/sources-gc";
 import { renderUninstallResult } from "../commands/uninstall";
@@ -85,7 +81,6 @@ import { makePluginUpdateRunner } from "../commands/update-plugins";
 import { type VersionResult, VersionResultSchema, version } from "../commands/version";
 import { renderCompletionScript } from "../completion/adapters";
 import { COMPLETION_SHELL_ARGUMENTS, completionShell } from "../completion/shells";
-import { execProcess } from "../process-lifecycle";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 import { confirmCommand } from "../require-confirmation";
 import { extractSpecParsedArgv } from "../spec/command-boundary";
@@ -174,7 +169,7 @@ export const completionSpec: LandoCommandSpec<string, CommandInputValidationErro
 export const shellenvShellFromInput = (input: unknown, env?: NodeJS.ProcessEnv) =>
   normalizeShellenvShell(stringFlag(specFlagsOf(input), "shell"), env);
 
-export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError | ConfigError, never> = {
+export const shellenvSpec: LandoCommandSpec<string, PathEnvironmentError | ConfigError, never> = {
   ...builtInMeta("meta:shellenv"),
   resultSchema: Schema.String,
   buildRuntime: () => Layer.empty,
@@ -184,7 +179,7 @@ export const shellenvSpec: LandoCommandSpec<string, ShellenvInstallRecordError |
         try: () =>
           renderShellenv(shellenvShellFromInput(input, invocation.env), shellenvDataRoot(invocation)),
         catch: (error) => {
-          if (error instanceof ShellenvInstallRecordError) return error;
+          if (error instanceof PathEnvironmentError) return error;
           return configRootFailure(error);
         },
       }),
@@ -405,9 +400,6 @@ export const metaUninstallSpec: LandoCommandSpec<UninstallResult, unknown, Priva
   },
 };
 
-const execve: UpdateExecve = (input) =>
-  Effect.try({ try: () => execProcess(input), catch: (cause) => cause });
-
 export const updateOptionsFromInput = (input: unknown): UpdateOptions => {
   const flags = specFlagsOf(input);
   const channel = flags.channel;
@@ -416,20 +408,30 @@ export const updateOptionsFromInput = (input: unknown): UpdateOptions => {
     ...(channel === "stable" || channel === "next" || channel === "dev" ? { channel } : {}),
     dryRun: flags["dry-run"] === true,
     ...(only === "core" || only === "plugins" ? { only } : {}),
-    // The CLI shell owns process-entry facts; the engine operation must not
-    // read process.argv itself (engine-closure), so supply the re-exec argv here.
-    selfUpdate: { argv: process.argv, execve },
+    selfUpdate: {},
   };
 };
 
 export const runUpdateCommand = Effect.fn("UpdateCommand.run")(function* (input: unknown) {
+  const flags = specFlagsOf(input);
+  const invocation = yield* CliInvocation;
+  if (flags.rollback === true) {
+    const paths = yield* Effect.try({ try: () => makeLandoPaths(invocation), catch: configRootFailure });
+    return yield* rollbackUpdate(
+      { recordFile: paths.installRecordFile, pluginsRoot: paths.pluginsDir },
+      flags["dry-run"] === true,
+    ).pipe(Effect.provide(BunProcessRunner.layer));
+  }
   const cli = Predicate.isObject(input) && "hostIo" in input && input.hostIo === "cli";
   const runPluginUpdates = yield* makePluginUpdateRunner({
     trustGit: cli ? stringArrayFlag(specFlagsOf(input), "trust-git") : [],
   });
-  const stateStore = yield* StateStore;
-  const handoff = makeUpdateHandoff(stateStore, (yield* CliInvocation).env.LANDO_UPDATE_HANDOFF_TOKEN);
-  return yield* update({ ...updateOptionsFromInput(input), runPluginUpdates, handoff });
+  const paths = yield* Effect.try({ try: () => makeLandoPaths(invocation), catch: configRootFailure });
+  return yield* update({
+    ...updateOptionsFromInput(input),
+    selfUpdate: { recordFile: paths.installRecordFile, pluginsRoot: paths.pluginsDir },
+    runPluginUpdates,
+  });
 });
 
 const updatePluginTone = (status: string): UiTone => {
@@ -443,27 +445,29 @@ export const renderUpdateResult = (result: UpdateResult, ctx?: RenderContext): s
   const coreStatus =
     result.coreFailure !== undefined
       ? "failed"
-      : result.coreReplacementPending
-        ? "scheduled"
-        : result.coreBlocked
-          ? "blocked"
-          : result.updatedCore
-            ? "updated"
-            : result.coreUpdateAvailable
-              ? "available"
-              : "unchanged";
+      : result.coreBlocked
+        ? "blocked"
+        : result.updatedCore
+          ? "updated"
+          : result.coreUpdateAvailable
+            ? "available"
+            : "unchanged";
   const coreTone: UiTone =
     coreStatus === "failed"
       ? "error"
       : coreStatus === "blocked" || coreStatus === "available"
         ? "warn"
-        : coreStatus === "updated" || coreStatus === "scheduled"
+        : coreStatus === "updated"
           ? "ok"
           : "info";
   const coreRow: UiRow = {
     label: "core",
     tone: coreTone,
     value: coreStatus,
+    fields: [
+      ...(result.fromVersion === undefined ? [] : [{ label: "from", value: result.fromVersion }]),
+      ...(result.toVersion === undefined ? [] : [{ label: "to", value: result.toVersion }]),
+    ],
     ...(result.coreFailure === undefined
       ? {}
       : {
@@ -501,6 +505,8 @@ export const renderUpdateResult = (result: UpdateResult, ctx?: RenderContext): s
     () => {
       const core = [
         `core: ${coreStatus}`,
+        ...(result.fromVersion === undefined ? [] : [`from: ${result.fromVersion}`]),
+        ...(result.toVersion === undefined ? [] : [`to: ${result.toVersion}`]),
         ...(result.coreFailure === undefined
           ? []
           : [
@@ -531,22 +537,39 @@ export const renderUpdateResult = (result: UpdateResult, ctx?: RenderContext): s
 export const updateSpec: LandoCommandSpec<UpdateResult> = {
   ...builtInMeta("meta:update"),
   resultSchema: UpdateResultSchema,
+  validateInput: (input) => {
+    const flags = specFlagsOf(input);
+    const field =
+      ["channel", "only"].find((key) => typeof flags[key] === "string") ??
+      (stringArrayFlag(flags, "trust-git").length > 0 ? "trust-git" : undefined);
+    if (flags.rollback !== true || field === undefined) return undefined;
+    return new CommandInputValidationError({
+      message: `--rollback cannot be used with --${field}.`,
+      target: "meta:update",
+      field,
+      kind: "flag",
+      reason: "invalid",
+      remediation: "Run lando update --rollback without channel, plugin selection or trust flags.",
+    });
+  },
   buildRuntime: ({ input, context, selections, makeRuntime }) =>
-    input.flags["dry-run"] === true
-      ? makeRuntime(
-          cliRuntimeOptions(
-            {
-              bootstrap: "plugins",
-              plugins: { policy: "bundled-only" },
-              telemetry: false,
-              logLevel: selections.logLevel,
-              renderer: selections.rendererMode,
-            },
-            context.env,
-            context.coldConfig,
-          ),
-        )
-      : undefined,
+    input.flags.rollback === true
+      ? Layer.empty
+      : input.flags["dry-run"] === true
+        ? makeRuntime(
+            cliRuntimeOptions(
+              {
+                bootstrap: "plugins",
+                plugins: { policy: "bundled-only" },
+                telemetry: false,
+                logLevel: selections.logLevel,
+                renderer: selections.rendererMode,
+              },
+              context.env,
+              context.coldConfig,
+            ),
+          )
+        : undefined,
   completion: (result) =>
     result.hasFailures === true ? { ok: false, exitCode: 1 } : { ok: true, exitCode: 0 },
   run: runUpdateCommand,

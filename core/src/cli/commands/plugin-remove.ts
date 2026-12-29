@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
-import { lstat, readFile, realpath, rm, rmdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, readFile, realpath, rename, rm, rmdir } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { invalidateAppToolingCaches } from "@lando/engine/cache/command-index-writer";
+import { removePluginLinkBeforeCommit } from "@lando/engine/operations/plugin-link";
 import {
   type InstalledPluginRegistryEntry,
+  PLUGIN_REMOVAL_PREFIX,
   isInstalledPluginRegistryRejection,
   mutateInstalledPluginRegistry,
   readInstalledPluginRegistry,
@@ -18,20 +20,17 @@ import {
   type ConfigError,
   PluginManifestError,
   PluginOperationError,
-  PluginPackageOperationError,
   causeMessage,
   isErrnoCode,
 } from "@lando/sdk/errors";
 import { PluginTrustStore } from "@lando/sdk/services";
 import { uiVerdict } from "@lando/sdk/ui";
 import { parseNpmPackageSpec } from "@lando/source-acquisition/npm";
+import { isLegacyPluginStateOnlyDir } from "@lando/state-store/plugin";
 import { Effect, Option, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { forgetPluginCommandInputs } from "../plugin-command-inputs-store";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
-import { bunSelfRun } from "./bun-self-runner";
-import { redactPluginPackageError } from "./plugin-package-error";
-import { updateManagedRootManifest } from "./plugin-remove-manifest";
 import { resolvePluginToolingCacheRoot, resolvePluginsRoot } from "./plugin-roots";
 
 const REGISTRY_NAME_RE = /^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/i;
@@ -73,31 +72,6 @@ export const PluginRemoveResultSchema = Schema.Struct({
 export type PluginRemoveResult = typeof PluginRemoveResultSchema.Type;
 
 const PLUGIN_REMOVE_COMMAND_ID = "meta:plugin:remove" as const;
-
-const uninstallViaBunSelf = Effect.fnUntraced(function* (name: string, cwd: string) {
-  const result = yield* bunSelfRun({
-    argv: ["remove", name],
-    cwd,
-    output: "quiet",
-    verb: "remove",
-    callerSubsystem: `plugin-remove:${PLUGIN_REMOVE_COMMAND_ID}:${name}`,
-  });
-  if (result.exitCode === 0) return;
-  return yield* Effect.fail(
-    yield* redactPluginPackageError(
-      new PluginPackageOperationError({
-        message: `Embedded Bun remove failed for ${name}.`,
-        remediation: "Resolve the underlying bun remove error and retry `lando plugin:remove`.",
-        commandId: PLUGIN_REMOVE_COMMAND_ID,
-        operation: "remove",
-        packageSpec: name,
-        cwd,
-        exitCode: result.exitCode,
-      }),
-      result.mode === "collected" ? result : undefined,
-    ),
-  );
-});
 
 const stripInlineComment = (line: string): string => line.replace(/\s+#.*$/u, "");
 
@@ -191,31 +165,17 @@ const activeLandofileRefusal = Effect.fnUntraced(function* (name: string, cwd: s
 
 /**
  * Walk every path component under `pluginsRoot` with `lstat` before deleting.
- * Rejects any intermediate symlink so recursive removal can never escape `pluginsRoot`,
- * and optionally allows a leaf symlink (for cleaning up linked/dangling plugin entries).
+ * Rejects intermediate symlinks. A leaf symlink can be unlinked without following it.
  */
-const inspectRemovablePath = async (
-  pluginsRoot: string,
-  targetPath: string,
-  pluginName: string,
-  options: { readonly allowLeafSymlink: boolean },
-): Promise<"absent" | "present"> => {
-  const root = resolve(pluginsRoot);
-  const target = resolve(targetPath);
-  const rel = relative(root, target);
-  if (!isPathWithin(root, target) || rel === "" || isAbsolute(rel)) {
-    throw new PluginOperationError({
-      message: `Refusing to remove unsafe plugin path ${target}: escapes ${root}.`,
-      commandId: PLUGIN_REMOVE_COMMAND_ID,
-      pluginName,
-      reason: "unsafe-destination",
-      remediation: "Inspect the plugin registry entry and plugins root before retrying.",
-    });
-  }
-  const parts = rel.split(sep);
-  let current = root;
-  for (let index = 0; index < parts.length; index++) {
-    current = join(current, parts[index] as string);
+const inspectRemovablePath = async ({
+  pluginsRoot,
+  name,
+  versionedDir,
+}: InstallLocation): Promise<"absent" | "directory" | "symlink"> => {
+  const parts = relative(pluginsRoot, versionedDir).split(sep);
+  let current = resolve(pluginsRoot);
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
     const stats = await lstat(current).catch((cause: unknown) => {
       if (isErrnoCode(cause, "ENOENT")) return undefined;
       throw cause;
@@ -223,28 +183,28 @@ const inspectRemovablePath = async (
     if (stats === undefined) return "absent";
     const isLeaf = index === parts.length - 1;
     if (!isLeaf) {
-      if (!stats.isDirectory()) {
+      if (!stats.isDirectory() || stats.isSymbolicLink()) {
         throw new PluginOperationError({
-          message: `Refusing to remove ${target}: intermediate path ${current} is not a real directory.`,
+          message: `Refusing to remove ${versionedDir}: intermediate path ${current} is not a real directory.`,
           commandId: PLUGIN_REMOVE_COMMAND_ID,
-          pluginName,
+          pluginName: name,
           reason: "unsafe-destination",
           remediation: "Remove any symlink inside the plugins root manually, then retry.",
         });
       }
       continue;
     }
-    if (!options.allowLeafSymlink && stats.isSymbolicLink()) {
-      throw new PluginOperationError({
-        message: `Refusing to remove ${target}: unexpected symbolic link inside ${root}.`,
-        commandId: PLUGIN_REMOVE_COMMAND_ID,
-        pluginName,
-        reason: "unsafe-destination",
-        remediation: "Remove the symbolic link manually or use `lando meta:plugin:unlink`, then retry.",
-      });
-    }
+    if (stats.isSymbolicLink()) return "symlink";
+    if (stats.isDirectory()) return "directory";
+    throw new PluginOperationError({
+      message: `Refusing to remove ${versionedDir}: expected a directory or symlink inside ${pluginsRoot}.`,
+      commandId: PLUGIN_REMOVE_COMMAND_ID,
+      pluginName: name,
+      reason: "unsafe-destination",
+      remediation: "Inspect the plugin registry entry and plugins root before retrying.",
+    });
   }
-  return "present";
+  return "absent";
 };
 
 const pruneEmptyParentsUpTo = async (path: string, stopAt: string): Promise<void> => {
@@ -282,66 +242,34 @@ const settleTrustOnRemove = Effect.fnUntraced(function* (
 interface InstallLocation {
   readonly pluginsRoot: string;
   readonly name: string;
-  readonly moduleDir: string;
   readonly versionedDir: string;
 }
 
 /** Read what is installed under this name, refusing any path that removal could follow out of the root. */
 const inspectInstall = Effect.fnUntraced(function* (location: InstallLocation) {
-  const { pluginsRoot, name, moduleDir, versionedDir } = location;
-  const resolvedRoot = resolve(pluginsRoot);
+  const { pluginsRoot, name, versionedDir } = location;
   const registry = yield* Effect.tryPromise({
     try: () => readInstalledPluginRegistry(pluginsRoot),
     catch: (cause) => removeIoError(name, "read installed plugin registry", cause),
   });
-  const previous = registry[name];
-  const recordedPath =
-    previous !== undefined && previous.source !== "linked" ? resolve(previous.path) : undefined;
-  const candidateRecordedPath = (() => {
-    if (
-      recordedPath === undefined ||
-      recordedPath === resolvedRoot ||
-      recordedPath === versionedDir ||
-      isPathWithin(versionedDir, recordedPath) ||
-      !isPathWithin(resolvedRoot, recordedPath)
-    ) {
-      return undefined;
-    }
-    const [firstSegment] = relative(resolvedRoot, recordedPath).split(sep);
-    if (firstSegment === undefined || RESERVED_PLUGIN_ROOT_NAMES.has(firstSegment)) return undefined;
-    for (const [otherName, otherEntry] of Object.entries(registry)) {
-      if (otherName === name) continue;
-      const otherPath = resolve(otherEntry.path);
-      if (
-        otherPath === recordedPath ||
-        isPathWithin(recordedPath, otherPath) ||
-        isPathWithin(otherPath, recordedPath)
-      ) {
-        return undefined;
-      }
-    }
-    return recordedPath;
-  })();
-
-  const checkPath = (targetPath: string, allowLeafSymlink: boolean) =>
-    Effect.tryPromise({
-      try: () => inspectRemovablePath(resolvedRoot, targetPath, name, { allowLeafSymlink }),
-      catch: (cause) =>
-        cause instanceof PluginOperationError ? cause : removeIoError(name, `inspect ${targetPath}`, cause),
+  const entry = Object.hasOwn(registry, name) ? registry[name] : undefined;
+  const versionedKind = yield* Effect.tryPromise({
+    try: () => inspectRemovablePath(location),
+    catch: (cause) =>
+      cause instanceof PluginOperationError ? cause : removeIoError(name, `inspect ${versionedDir}`, cause),
+  });
+  if (versionedKind !== "directory") return { entry, versionedKind };
+  if (entry?.source === "linked")
+    return yield* new PluginOperationError({
+      message: `Plugin ${name} is registered as linked, but ${versionedDir} is a real directory.`,
+      commandId: PLUGIN_REMOVE_COMMAND_ID,
+      pluginName: name,
+      reason: "unsafe-destination",
+      remediation: `Move or delete ${versionedDir}, then retry \`lando plugin:remove ${name}\`.`,
     });
-  const hasModuleDir = (yield* checkPath(moduleDir, false)) === "present";
-  const hasVersionedDir = (yield* checkPath(versionedDir, true)) === "present";
-  const safeRecordedPath =
-    candidateRecordedPath !== undefined && (yield* checkPath(candidateRecordedPath, false)) === "present"
-      ? candidateRecordedPath
-      : undefined;
-  return {
-    installed: hasModuleDir || hasVersionedDir || safeRecordedPath !== undefined,
-    entry: previous,
-    hasModuleDir,
-    hasVersionedDir,
-    safeRecordedPath,
-  };
+  if (yield* Effect.promise(() => isLegacyPluginStateOnlyDir(versionedDir, pluginsRoot, name)))
+    return { entry, versionedKind: "absent" as const };
+  return { entry, versionedKind };
 });
 
 export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options: PluginRemoveOptions) {
@@ -374,19 +302,6 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
   }
 
   const pluginsRoot = yield* resolvePluginsRoot(options);
-  const modulesRoot = resolve(pluginsRoot, "node_modules");
-  const moduleDir = resolve(modulesRoot, options.name);
-  const moduleRel = relative(modulesRoot, moduleDir);
-  if (moduleRel === "" || moduleRel.startsWith("..") || resolve(modulesRoot, moduleRel) !== moduleDir) {
-    return yield* Effect.fail(
-      new PluginManifestError({
-        message: `Plugin name resolves outside ${modulesRoot}.`,
-        pluginName: options.name,
-        issues: [{ path: [], message: `refusing to recursively remove ${moduleDir}` }],
-        remediation: "Pass the installed plugin's npm package name, not a filesystem path.",
-      }),
-    );
-  }
   const versionedDir = resolve(pluginsRoot, options.name);
   const versionedRel = relative(pluginsRoot, versionedDir);
   if (
@@ -403,7 +318,7 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
       }),
     );
   }
-  if (RESERVED_PLUGIN_ROOT_NAMES.has(options.name)) {
+  if (RESERVED_PLUGIN_ROOT_NAMES.has(options.name.toLowerCase())) {
     return yield* Effect.fail(
       new PluginManifestError({
         message: `Plugin name "${options.name}" is reserved; refusing to remove shared/managed plugins root entries.`,
@@ -430,23 +345,23 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
     return { pluginName: options.name, removed: false, trustStatus };
   }
 
-  const location = { pluginsRoot, name: options.name, moduleDir, versionedDir };
+  const location = { pluginsRoot, name: options.name, versionedDir };
   const previewed = options.confirm === undefined ? undefined : yield* inspectInstall(location);
-  if (options.confirm !== undefined && previewed?.installed === true)
+  if (options.confirm !== undefined && previewed !== undefined && previewed.versionedKind !== "absent")
     yield* options.confirm({
       name: options.name,
       entry: previewed.entry,
       trustStatus: yield* trustStatusOnRemove(options.name, revokeTrust),
     });
 
-  // Followed before deletion: afterwards a symlinked root no longer resolves.
-  let removedRoots: ReadonlySet<string> = new Set();
   return yield* mutateInstalledPluginRegistry(
     { pluginsRoot, mutation: { operation: "remove", name: options.name } },
     (commit) =>
       Effect.gen(function* () {
         const current = yield* inspectInstall(location);
-        if (previewed !== undefined && current.installed && !Bun.deepEquals(previewed, current))
+        const { entry, versionedKind } = current;
+        const installed = versionedKind !== "absent";
+        if (previewed !== undefined && installed && !Bun.deepEquals(previewed, current))
           return yield* new PluginOperationError({
             message: `Plugin ${options.name} changed before Lando could remove it, so it was left in place.`,
             commandId: PLUGIN_REMOVE_COMMAND_ID,
@@ -454,69 +369,54 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
             reason: "manifest-changed",
             remediation: `Run \`lando plugin:remove ${options.name}\` again to review what is installed now.`,
           });
-        const { installed, hasModuleDir, hasVersionedDir, safeRecordedPath } = current;
-        const roots = [moduleDir, versionedDir, ...(current.entry === undefined ? [] : [current.entry.path])];
-        removedRoots = new Set(
+        // Pin cache keys while a linked checkout is still reachable.
+        const roots = [versionedDir, ...(entry === undefined ? [] : [entry.path])];
+        const removedRoots = new Set(
           yield* Effect.promise(() =>
             Promise.all(roots.map((root) => realpath(root).catch(() => resolve(root)))),
           ),
         );
-        if (!installed) {
-          yield* Effect.tryPromise({
-            try: commit,
-            catch: (cause) => removeIoError(options.name, "update plugin registry", cause),
-          });
-          const trustStatus = yield* settleTrustOnRemove(options.name, revokeTrust);
-          yield* invalidateAppToolingCaches({ cacheRoot });
-          return { pluginName: options.name, removed: false, trustStatus };
-        }
+        const linked = versionedKind === "symlink" && entry?.source === "linked";
+        yield* Effect.tryPromise({
+          try: () => (linked ? removePluginLinkBeforeCommit(versionedDir, commit) : commit()),
+          catch: (cause) => removeIoError(options.name, "update plugin registry", cause),
+        });
+        yield* invalidateAppToolingCaches({ cacheRoot });
+        yield* Effect.forEach(removedRoots, (root) => forgetPluginCommandInputs(cacheRoot, root));
+        const trustStatus = yield* settleTrustOnRemove(options.name, revokeTrust);
 
-        if (hasModuleDir) {
-          yield* uninstallViaBunSelf(options.name, pluginsRoot);
-          yield* Effect.tryPromise({
-            try: () => updateManagedRootManifest(pluginsRoot, options.name),
-            catch: (cause) =>
-              cause instanceof PluginManifestError
-                ? cause
-                : new PluginOperationError({
-                    message: `Failed to update managed plugin root package.json: ${String(cause)}`,
-                    commandId: PLUGIN_REMOVE_COMMAND_ID,
-                    pluginName: options.name,
-                    reason: "io",
-                    remediation: "Repair the managed plugin root package.json, then retry plugin removal.",
-                  }),
-          });
-          yield* Effect.tryPromise({
-            try: () => rm(moduleDir, { recursive: true, force: true }),
-            catch: (cause) => removeIoError(options.name, `remove ${moduleDir}`, cause),
-          });
-        }
-        if (hasVersionedDir) {
+        if (versionedKind === "symlink") {
           yield* Effect.tryPromise({
             try: async () => {
-              await rm(versionedDir, { recursive: true, force: true });
+              if (!linked) await rm(versionedDir, { force: true });
               await pruneEmptyParentsUpTo(versionedDir, pluginsRoot);
             },
             catch: (cause) => removeIoError(options.name, `remove ${versionedDir}`, cause),
           });
         }
-        if (safeRecordedPath !== undefined) {
+        if (versionedKind === "directory") {
+          // Reinstall may reuse this path. Detach the entire tree before deleting any bytes.
+          const retired = join(pluginsRoot, `${PLUGIN_REMOVAL_PREFIX}${crypto.randomUUID()}`);
           yield* Effect.tryPromise({
-            try: async () => {
-              await rm(safeRecordedPath, { recursive: true, force: true });
-              await pruneEmptyParentsUpTo(safeRecordedPath, pluginsRoot);
-            },
-            catch: (cause) => removeIoError(options.name, `remove ${safeRecordedPath}`, cause),
+            try: () => rename(versionedDir, retired),
+            catch: (cause) =>
+              new PluginOperationError({
+                message: `Plugin ${options.name} is already unregistered, but its files at ${versionedDir} are still there: ${causeMessage(cause)}`,
+                commandId: PLUGIN_REMOVE_COMMAND_ID,
+                pluginName: options.name,
+                reason: "io",
+                remediation: `Close programs using ${versionedDir}, then run \`lando plugin:remove ${options.name}\` again.`,
+              }),
+          });
+          yield* Effect.promise(async () => {
+            await pruneEmptyParentsUpTo(versionedDir, pluginsRoot);
+            await rm(retired, { recursive: true, force: true }).catch((cause: unknown) => {
+              process.emitWarning(`plugin-remove: could not clean up ${retired}: ${causeMessage(cause)}`);
+            });
           });
         }
 
-        yield* Effect.tryPromise({
-          try: commit,
-          catch: (cause) => removeIoError(options.name, "update plugin registry", cause),
-        });
-        yield* invalidateAppToolingCaches({ cacheRoot });
-        const trustStatus = yield* settleTrustOnRemove(options.name, revokeTrust);
-        return { pluginName: options.name, removed: true, trustStatus };
+        return { pluginName: options.name, removed: installed, trustStatus };
       }),
   ).pipe(
     mapFailures((cause) =>
@@ -530,7 +430,6 @@ export const pluginRemove = Effect.fn("PluginRemove.remove")(function* (options:
           })
         : cause,
     ),
-    Effect.tap(() => Effect.forEach(removedRoots, (root) => forgetPluginCommandInputs(cacheRoot, root))),
   );
 }, Effect.scoped);
 

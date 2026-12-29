@@ -2194,6 +2194,26 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "meta:install",
+    namespace: "meta",
+    summary: "Install the running Lando binary.",
+    description: "Install this Lando binary in your user bin directory or a directory you choose.",
+    bootstrap: "none",
+    appIndependent: true,
+    skipBootstrapPromotion: true,
+    embeddingExempt: {
+      reason: "Installation uses the running compiled executable.",
+      remediation: "Run `meta:install` from the downloaded Lando executable.",
+    },
+    flags: {
+      dir: Flags.string({ description: "Install into this directory instead of the default." }),
+      "allow-downgrade": Flags.boolean({
+        description: "Allow replacing a newer installed version.",
+        default: false,
+      }),
+    },
+  },
+  {
     id: "meta:update",
     namespace: "meta",
     summary: "Update Lando core and plugins.",
@@ -2202,6 +2222,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     onlineAcquisition: true,
     flags: {
+      rollback: Flags.boolean({
+        description: "Restore the previous installed Lando binary.",
+        default: false,
+      }),
       channel: Flags.string({
         description: "Release channel to resolve.",
         options: ["stable", "next", "dev"],
@@ -2216,7 +2240,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         multiple: true,
       }),
       "dry-run": Flags.boolean({
-        description: "Verify update metadata without replacing the binary.",
+        description: "Preview the update or rollback without replacing the binary.",
         default: false,
       }),
     },

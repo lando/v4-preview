@@ -513,3 +513,11 @@ jobs:
     with:
       cell: podman-machine-windows
       runs-on: ${{ vars.PROVIDER_MATRIX_RUNNER_PODMAN_MACHINE_WINDOWS || 'windows-2025' }}
+
+  report-failure:
+    needs: [container-helper, docker-fallback-smoke, provider-contracts, docker-desktop-macos, orbstack-macos, lima-macos, podman-desktop-macos, lando-machine-macos, podman-machine-macos, lando-machine-windows, podman-machine-windows]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    permissions: { actions: read, issues: write }
+    uses: ./.github/workflows/_report-failure.yml
+    with:
+      needs-json: ${{ toJSON(needs) }}

@@ -1,5 +1,6 @@
 /** Update operation error contracts. */
 
+import type { PathEnvironmentError } from "@lando/paths/executable";
 import type {
   BunSelfReentryError,
   ConfigError,
@@ -72,17 +73,6 @@ export class UpdateManifestReplayError extends Schema.TaggedError<UpdateManifest
   },
 ) {}
 
-export class UpdateChecksumSignatureVerificationError extends Schema.TaggedError<UpdateChecksumSignatureVerificationError>()(
-  "UpdateChecksumSignatureVerificationError",
-  {
-    message: Schema.String,
-    checksumsUrl: Schema.String,
-    signatureUrl: Schema.String,
-    remediation: Remediation,
-    cause: Schema.optionalKey(Schema.Unknown),
-  },
-) {}
-
 export class UpdateChecksumVerificationError extends Schema.TaggedError<UpdateChecksumVerificationError>()(
   "UpdateChecksumVerificationError",
   {
@@ -132,13 +122,13 @@ export type UpdateError =
   | ProcessExecError
   | ProcessTimeoutError
   | InstallOwnershipError
+  | PathEnvironmentError
   | LandoCommandError
   | UpdateNetworkError
   | UpdateSignatureVerificationError
   | UpdateMinimumVersionError
   | UpdateDowngradeError
   | UpdateManifestReplayError
-  | UpdateChecksumSignatureVerificationError
   | UpdateChecksumVerificationError
   | UpdateLaunchProbeError
   | UpdatePermissionError;

@@ -25,6 +25,7 @@ export interface PrivateFileAccessOptions {
   readonly arch?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly spawn?: PrivateFileAccessSpawn;
+  readonly executableExists?: (path: string) => boolean;
 }
 
 export class PrivateFileAccessError extends Error {
@@ -89,12 +90,10 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
       const env = options.env ?? process.env;
       const systemRoot = env.SystemRoot ?? env.WINDIR;
       if (systemRoot === undefined || !win32.isAbsolute(systemRoot)) return unavailableAccess();
-      const powershellPath = privateFileAclExecutable({
-        systemRoot,
-        env,
-        arch: options.arch ?? process.arch,
-        platform,
-      });
+      const powershellPath = privateFileAclExecutable(
+        { systemRoot, env, arch: options.arch ?? process.arch, platform },
+        options.executableExists,
+      );
       if (powershellPath === undefined) return unavailableAccess();
       const worker = makePrivateFileAccessWorker({
         systemRoot,

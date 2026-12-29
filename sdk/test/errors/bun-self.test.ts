@@ -58,6 +58,16 @@ test.each(["resolve", "download", "verify", "extract"] as const)(
   },
 );
 
+test("the package-operation wire contract does not accept removal as a Bun-backed stage", () => {
+  expect(
+    Schema.is(PluginPackageOperationError)({
+      ...execution,
+      _tag: "PluginPackageOperationError",
+      operation: "remove",
+    }),
+  ).toBe(false);
+});
+
 test("projects recursion context without inventing a child status or cause", () => {
   // Given
   const fields = {

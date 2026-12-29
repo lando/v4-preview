@@ -8,9 +8,11 @@ tags: [docs, setup, uninstall, compiled]
 
 # Run setup from the compiled binary
 
-Lando ships signed compiled `lando` binaries for Linux, macOS, and Windows on each GitHub release, and the installers at `get.lando.dev` install the same binaries. Setup behaves the same whether you ran the installer or installed a downloaded binary by hand.
+Each GitHub release carries compiled `lando` binaries for Linux, macOS, and Windows, plus `install.sh` and `install.ps1` scripts that install those same binaries. Setup behaves the same whether you ran an installer or installed a downloaded binary by hand.
 
-[Put the downloaded binary on PATH](../install/path-and-setup.mdx) first, then run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you.
+Today's releases are unsigned `v4.0.0-dev.N` prereleases, and `get.lando.dev` does not serve a Lando 4 installer. Get the installer command or the binary from the release itself. [Verify the installer scripts](../install/verify-installer-scripts.mdx) explains what you can check on an unsigned release.
+
+[Install the downloaded binary](../install/path-and-setup.mdx) first, then run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts; Docker is not required. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you.
 
 `lando setup` is the user command. It is the same native command as `lando meta:setup`. Use the short name.
 

@@ -15,30 +15,18 @@ lando --version
 
 If you keep Lando 3 installed, use its saved executable path explicitly. Every `lando` command on this page means Lando 4.
 
-The installer refuses to replace an executable without a matching Lando 4 install record. Back up an existing Lando 3 executable before a manual install, and keep its apps and data until you choose to convert them. Follow [Put lando on PATH and run setup](../install/path-and-setup.mdx) and check which executable your shell resolves.
+The installer refuses to replace an executable without a matching Lando 4 install record. Keep your Lando 3 executable, apps, and data until you choose to convert them. Follow [Put lando on PATH and run setup](../install/path-and-setup.mdx) and check which executable your shell resolves.
 
 ## Put lando on PATH
 
-The [POSIX](../install/posix-installer.mdx) and [Windows](../install/windows-installer.mdx) installers put `lando` on PATH for you. To install by hand, download the platform-qualified binary from a [GitHub release](../install/github-releases.mdx). Release assets start with `lando-` (`lando-linux-x64`, `lando-darwin-arm64`, `lando-windows-x64.exe`). The asset name does not pick the installed name. Save the file as `lando` (`lando.exe` on Windows) and put it on PATH. For Linux x64, run the following from the download directory; replace the asset name on other Linux or macOS architectures. On Windows, use the [PowerShell installation instructions](../install/path-and-setup.mdx) instead. These commands preserve an existing executable in a unique backup before installing:
+The [POSIX](../install/posix-installer.mdx) and [Windows](../install/windows-installer.mdx) installers put `lando` on PATH for you. If you download a binary from a [GitHub release](../install/github-releases.mdx), run its `meta:install` command. For Linux x64, run these commands from the download directory. Replace the filename for your platform, or use the [PowerShell installation instructions](../install/path-and-setup.mdx):
 
 ```sh
-(
-  set -eu
-  chmod +x lando-linux-x64
-  mkdir -p "$HOME/.local/bin"
-  if [ -e "$HOME/.local/bin/lando" ] || [ -L "$HOME/.local/bin/lando" ]; then
-    landoBackup=$(mktemp "$HOME/.local/bin/lando.bak.XXXXXX")
-    mv "$HOME/.local/bin/lando" "$landoBackup"
-  fi
-  mv -n lando-linux-x64 "$HOME/.local/bin/lando"
-  test ! -e lando-linux-x64
-) &&
-export PATH="$HOME/.local/bin:$PATH" &&
-command -v lando &&
-lando --version
+chmod +x lando-linux-x64
+./lando-linux-x64 meta:install
 ```
 
-Then run setup in your terminal and follow the prompts. Choose the recommended Lando-managed runtime on supported hosts. It does not require Docker or borrow the Docker daemon Lando 3 uses. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
+Run the PATH command printed by `meta:install`, then check `lando --version` and run setup. Choose the recommended Lando-managed runtime on supported hosts. It does not require Docker or borrow the Docker daemon Lando 3 uses. On an Intel Mac (`darwin-x64`), install and start Docker Desktop first, then choose Docker when setup asks. Setup does not install Docker for you:
 
 ```sh
 lando setup
@@ -48,7 +36,7 @@ If default setup fails and you have working system Docker, run `lando setup --pr
 
 ## lando shellenv
 
-`lando shellenv` prints the profile snippet that puts the Lando 4 install directory on PATH. It exports `LANDO_USER_DATA_ROOT` and uses the verified install record for installer-managed copies. Without a record, a compiled manual install uses its current executable directory. Applying the snippet can change which `lando` your shell finds first, so keep using an explicit executable path for Lando 3. The snippet also registers [Tab completion](../cli/shell-completion.mdx) for bash, zsh, fish, and PowerShell. Completion asks the `lando` on PATH for its script, so in a terminal where that's still Lando 3 it turns itself off.
+`lando shellenv` prints the profile snippet that puts the Lando 4 install directory on PATH. It exports `LANDO_USER_DATA_ROOT` and uses the install record as a hint. If the record is unavailable, it uses the directory of the running `lando` executable or the Lando user bin directory. Applying the snippet can change which `lando` your shell finds first, so keep using an explicit executable path for Lando 3. The snippet also registers [Tab completion](../cli/shell-completion.mdx) for bash, zsh, fish, and PowerShell. Completion asks the `lando` on PATH for its script, so in a terminal where that's still Lando 3 it turns itself off.
 
 ```sh
 lando shellenv
@@ -68,13 +56,11 @@ lando update
 
 Both read the signed release manifest from the update server before they look at your disk, so neither one runs offline.
 
-Lando 4 writes an install record when it installs itself. Update reads that record to find the executable, confirms the file on disk still matches the record byte for byte, and only then stages, verifies, and swaps the new binary. Only a recorded executable with the Lando command name is a target; sharing the name does not prove ownership. A record that names `lando4` or `lando4.exe`, the command name earlier development builds installed, remains manageable.
+Lando 4 writes an install record when it installs itself. Update reads that record to find the executable and checks that it matches a recorded build. Only then does it verify and replace the executable.
 
 If the record is missing, points somewhere else, or no longer matches the file, update refuses and tells you to rerun the installer. It does not guess, and it never adopts a binary it did not install. Installed Lando 4 some other way, such as through a package manager? Update it the same way you installed it.
 
-Windows cannot replace a running executable, so Lando 4 stages the new binary, exits, and lets a helper finish the swap. The helper re-reads the install record before it moves anything, moves only the recorded executable, and puts the original back if the swap fails. You see the result on your next `lando` command.
-
-After a successful swap Lando 4 rewrites the record to describe the new binary, so the next update and any later uninstall still recognize it. The previous binary stays beside it as `<recorded-executable>.bak` and is yours to delete.
+On every platform the replacement finishes before `lando update` exits. To restore the previous executable without contacting the update server, [run `lando update --rollback`](../update/channels-and-manifests.mdx#roll-back-the-lando-executable).
 
 ## Uninstall lando
 
@@ -174,7 +160,7 @@ Or write a [Landofile](../landofile/your-landofile.mdx) by hand. Bundled recipe 
 | Command | Changes | Leaves alone |
 | --- | --- | --- |
 | `lando shellenv` | Nothing. It prints a profile snippet | Your profiles and `PATH` until you paste it |
-| `lando update` | The recorded Lando 4 binary, the install record, and a backup beside it | Any executable the record doesn't match |
+| `lando update` | The recorded Lando 4 binary, the install record, and previous builds in `.lando-install` | Any executable the record doesn't match |
 | `lando uninstall --yes` | Entries in the install record | Unrecorded executables, `~/.lando`, and Lando 3 containers and volumes |
 | `lando uninstall --purge --yes` | The above, labeled Lando containers including Lando 3 leftovers, the images this install built, Lando 4's data, cache, and config roots, and this install's `LANDO4` shellenv block | The Lando 3 `LANDO` shellenv block, `LANDO4` blocks for other data roots, and every line you wrote |
 | `lando doctor` | Nothing. The shadow check never runs or opens another executable | Everything |
