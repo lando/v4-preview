@@ -17,8 +17,7 @@ import {
 } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { captureCommandWarnings } from "../services/command-warnings.ts";
-import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
+import { observeCommandWarning } from "../services/command-warnings.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
 import { appliedStateTarget } from "./applied-state-target.ts";
@@ -133,23 +132,17 @@ const destroyExactWorktree = Effect.fnUntraced(function* (
               "Restore the checkout's Landofile. Use Git directly for a checkout that is not a Lando app.",
           });
         });
-  const { value, warnings, omitted } = yield* Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function* () {
-      const {
-        value: exit,
-        warnings,
-        omitted,
-      } = yield* captureCommandWarnings(Effect.exit(restore(teardown)));
-      yield* republishCommandWarnings(warnings, { omitted });
-      return { value: yield* exit, warnings, omitted };
-    }),
-  );
+  const {
+    value,
+    reported: routesRetained,
+    omitted,
+  } = yield* observeCommandWarning("LANDO_ROUTES_NOT_WITHDRAWN", teardown);
   if (input.removeGitWorktree === true) {
     // Ordinary destroy can succeed with skipped cleanup. Its warning is the only route withdrawal receipt.
     if (
       value.skipped?.length ||
       omitted > 0 ||
-      warnings.some(({ code }) => code === "LANDO_ROUTES_NOT_WITHDRAWN") ||
+      routesRetained ||
       (yield* registry.resolveAppliedPlan(root, undefined, "exact")) !== undefined
     )
       return yield* new AppWorktreeError({

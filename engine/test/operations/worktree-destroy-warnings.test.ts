@@ -29,12 +29,16 @@ const git = (cwd: string, ...args: string[]) => {
 test.each([
   { outcome: "provider failure", removeGitWorktree: true },
   { outcome: "skipped route withdrawal", removeGitWorktree: true },
+  { outcome: "skipped route withdrawal without a collector", removeGitWorktree: true },
+  { outcome: "omitted warning", removeGitWorktree: true },
+  { outcome: "prior warnings", removeGitWorktree: true },
   { outcome: "partial volume removal", removeGitWorktree: false },
   { outcome: "partial volume removal", removeGitWorktree: true },
   { outcome: "interruption", removeGitWorktree: true },
 ] as const)(
-  "worktree destroy retains the checkout and reports diagnostics once after $outcome (removeGitWorktree: $removeGitWorktree)",
+  "worktree destroy checks only its teardown and reports diagnostics once after $outcome (removeGitWorktree: $removeGitWorktree)",
   async ({ outcome, removeGitWorktree }) => {
+    const standalone = outcome === "skipped route withdrawal without a collector";
     const repo = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-destroy-")));
     try {
       const root = AbsolutePath.make(`${repo}-linked`);
@@ -55,7 +59,8 @@ test.each([
       git(repo, "worktree", "add", "--detach", root);
       try {
         const volumes = outcome === "partial volume removal";
-        const proxyAvailable = volumes && removeGitWorktree;
+        const proxyAvailable =
+          (volumes && removeGitWorktree) || outcome === "omitted warning" || outcome === "prior warnings";
         const harness = makeHarness({ proxyAvailable });
         const warnings = makeCommandWarnings();
         const failure = new ProviderUnavailableError({
@@ -74,6 +79,10 @@ test.each([
                 .publish(MessageWarnEvent.make({ body, code, timestamp: DateTime.nowUnsafe() }))
                 .pipe(Effect.ignore);
             const oversized = warn("x".repeat(MAX_COMMAND_WARNING_BYTES));
+            if (outcome === "prior warnings") {
+              yield* oversized;
+              yield* warn("Other app's routes retained", "LANDO_ROUTES_NOT_WITHDRAWN");
+            }
             const plan = makeAppliedAppPlanFixture({
               root,
               provider: ProviderId.make("lando"),
@@ -103,7 +112,11 @@ test.each([
                         );
                       case "partial volume removal":
                       case "skipped route withdrawal":
-                        return Effect.sync(() => {
+                      case "skipped route withdrawal without a collector":
+                      case "omitted warning":
+                      case "prior warnings":
+                        return Effect.gen(function* () {
+                          if (outcome === "omitted warning") yield* oversized;
                           applied = false;
                           if (outcome === "partial volume removal")
                             return {
@@ -135,7 +148,7 @@ test.each([
                 : yield* Effect.exit(destroy);
             return { exit, notices: yield* events.query("message.warn"), trees: yield* gitWorktrees(repo) };
           }).pipe(
-            Effect.provideService(CommandWarnings, warnings),
+            Effect.provideService(CommandWarnings, standalone ? undefined : warnings),
             Effect.provide(Events.layerRuntime),
             (effect) => withAppDiscovery(repo, effect),
             Effect.provide(BunProcessRunner.layer),
@@ -144,15 +157,25 @@ test.each([
         );
 
         const linked = trees.filter(({ main, prunable }) => !main && !prunable);
+        if (outcome === "prior warnings") {
+          expect(exit).toMatchObject({ _tag: "Success", value: { removedGitWorktree: true } });
+          expect(linked).toHaveLength(0);
+          expect(notices.map(({ code }) => code)).toEqual(["LANDO_ROUTES_NOT_WITHDRAWN"]);
+          expect(await Effect.runPromise(warnings.omitted)).toBe(1);
+          return;
+        }
         expect(linked.map(({ path }) => path)).toEqual([root]);
         expect((await stat(root)).isDirectory()).toBe(true);
         const codes = proxyAvailable
           ? []
           : [outcome === "interruption" ? "TEST_CLEANUP" : "LANDO_ROUTES_NOT_WITHDRAWN"];
         expect(notices.map(({ code }) => code)).toEqual(codes);
-        expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual(codes);
+        if (!standalone)
+          expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual(codes);
         expect(await Effect.runPromise(warnings.omitted)).toBe(
-          outcome === "provider failure" || outcome === "interruption" ? 1 : 0,
+          outcome === "provider failure" || outcome === "interruption" || outcome === "omitted warning"
+            ? 1
+            : 0,
         );
         if (outcome === "partial volume removal" && !removeGitWorktree) {
           expect(Exit.isSuccess(exit)).toBe(true);
@@ -176,7 +199,9 @@ test.each([
             expect(errors[0]).toBe(failure);
             break;
           case "partial volume removal":
+          case "omitted warning":
           case "skipped route withdrawal":
+          case "skipped route withdrawal without a collector":
             expect(errors).toMatchObject([{ _tag: "AppWorktreeError", reason: "teardown-incomplete" }]);
             break;
           case "interruption":
