@@ -28,6 +28,7 @@ import {
   registerActiveHelper,
   releaseActiveHelper,
 } from "./helper-owner.ts";
+import { ensureEphemeralVolumes } from "./helper-volumes.ts";
 import type { PulledImage } from "./image-pull.ts";
 import { APP_LABEL, STORAGE_SCOPE_LABEL, STORE_LABEL, VOLUME_INSTANCE_LABEL } from "./labels.ts";
 import { requiresLongMountSyntax } from "./mount-syntax.ts";
@@ -79,16 +80,13 @@ import {
 } from "./volume-observation.ts";
 import { removeProviderVolume } from "./volume-removal.ts";
 
+export { dataHelperImage, sqliteHelperImage, volumeWitnessImage } from "./helper-images.ts";
+export { volumeCreationFact, volumeCreationLabels } from "./volume-creation.ts";
 export {
   VOLUME_OWNER_LABEL,
   VOLUME_SELECTOR_LABEL,
   volumeOwnershipLabels,
 } from "./volume-ownership.ts";
-
-import { volumeCreationLabels as makeVolumeCreationLabels } from "./volume-creation.ts";
-
-export { dataHelperImage, sqliteHelperImage, volumeWitnessImage } from "./helper-images.ts";
-export { volumeCreationFact, volumeCreationLabels } from "./volume-creation.ts";
 
 import {
   annotateFailureRole,
@@ -630,63 +628,6 @@ const ensureHelperImage = (
     ),
     redactFailures(options.redactor),
   );
-};
-
-const ensureEphemeralVolumes = (options: ProviderDataPlaneOptions, spec: EphemeralRunSpec) => {
-  const mounts = spec.mounts ?? [];
-  if (mounts.length === 0) return Effect.void;
-  const owner = spec.owner;
-  const plan = owner?.plan;
-  if (owner === undefined || plan === undefined || plan.identity === undefined || plan.id !== owner.app) {
-    return Effect.fail(
-      redactProviderError(
-        new VolumeOperationError({
-          providerId: options.providerId,
-          operation: "run.volume",
-          message:
-            "Lando couldn't attach storage to its helper container because the app's ownership information is missing.",
-          remediation: internalErrorRemediation,
-          ...(owner === undefined ? {} : { details: { app: String(owner.app) } }),
-          ...(mounts[0] === undefined ? {} : { store: mounts[0].store }),
-        }),
-        options.redactor,
-      ),
-    );
-  }
-  const stores = [...new Set(mounts.map((mount) => mount.store))];
-  return Effect.forEach(stores, (name) => {
-    const store = plan.stores.find((candidate) => candidate.name === name);
-    if (store === undefined) {
-      return Effect.fail(
-        redactProviderError(
-          new VolumeOperationError({
-            providerId: options.providerId,
-            operation: "run.volume",
-            message: "Lando's helper requested storage that isn't declared by the app plan.",
-            remediation: internalErrorRemediation,
-            details: { app: plan.id, store: name },
-            store: name,
-          }),
-          options.redactor,
-        ),
-      );
-    }
-    const labels = (options.volumeCreationLabels ?? makeVolumeCreationLabels)(plan, store);
-    return confirmHelperEngine.pipe(
-      Effect.andThen(() =>
-        request(options, "run.volume", {
-          method: "POST",
-          path: "/volumes/create",
-          body: { Name: store.name, Labels: labels },
-        }),
-      ),
-      Effect.flatMap((response) =>
-        response.status === 200 || response.status === 201 || response.status === 409
-          ? Effect.void
-          : ensureEphemeral2xx(options, spec, { operation: "run.volume", response }),
-      ),
-    );
-  }).pipe(Effect.asVoid);
 };
 
 const staleSweepStarted = new WeakSet<ProviderDataPlaneOptions>();
@@ -1743,6 +1684,8 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
   const { onHelperEngine, onObservationEngine } = helperEngineGuards(options);
   const onRecoveryEngine = onPublicationEngine(options);
   const onRecoveryStream = onPublicationStream(options);
+  const ensureVolumes = (spec: EphemeralRunSpec) =>
+    ensureEphemeralVolumes(options, spec, (input) => request(options, "run.volume", input));
   const unsupportedSnapshot = (operation: string, format?: VolumeSnapshotRef["format"]) =>
     new ProviderCapabilityError({
       providerId: options.providerId,
@@ -1910,7 +1853,7 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
       observeMountedVolume(observation, target).pipe(onRecoveryEngine),
     adoptVolume: (target: VolumeAdoptionTarget) => adoptMountedVolume(observation, target),
     run: (spec: EphemeralRunSpec): Effect.Effect<ExecResult, ProviderError, Scope.Scope> =>
-      ensureEphemeralVolumes(options, spec).pipe(
+      ensureVolumes(spec).pipe(
         Effect.andThen(
           Effect.suspend(() => runBytes(options, { ...spec, captureStdout: spec.captureStdout ?? false })),
         ),
@@ -1922,9 +1865,9 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
         onRecoveryEngine,
       ),
     runStream: (spec: EphemeralRunSpec): Stream.Stream<ExecChunk, ProviderError, Scope.Scope> =>
-      Stream.unwrap(
-        ensureEphemeralVolumes(options, spec).pipe(Effect.map(() => runByteStream(options, spec))),
-      ).pipe(onRecoveryStream),
+      Stream.unwrap(ensureVolumes(spec).pipe(Effect.map(() => runByteStream(options, spec)))).pipe(
+        onRecoveryStream,
+      ),
     /** The caller has created the service's volumes; `spec` names the image, argv, and env for diagnostics. */
     runServiceStream: (
       spec: EphemeralRunSpec,
