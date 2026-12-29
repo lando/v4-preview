@@ -1,6 +1,7 @@
 """Drive the release executable against a single-use synthetic Unix HTTP peer."""
 import json
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -9,7 +10,11 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-PROBE = sys.argv.pop(1)
+PROBE = str(Path(sys.argv.pop(1)).resolve())
+ORACLE = None
+if sys.argv[1:2] == ["--oracle"]:
+    ORACLE = str(Path(sys.argv[2]).resolve())
+    del sys.argv[1:3]
 LIST = "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%22%5D%7D"
 
 
@@ -190,6 +195,53 @@ class Transport(unittest.TestCase):
         failure = self.response(["podman", "info"], "/v6.0.0/libpod/info", b"", 200, 1)
         self.assertEqual(failure["_tag"], "ProviderCapabilityError")
 
+    def connection_failure(self, path, expected, remediation="unreachable"):
+        result = subprocess.run([PROBE, "docker", path, "info"], env={}, timeout=3, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (1, b""))
+        self.assertNotIn(b"PRIVATE", result.stderr)
+        error = json.loads(result.stderr)
+        self.assertEqual(error["_tag"], "ProviderUnavailableError")
+        self.assertEqual(error["message"], expected)
+        self.assertEqual(error["remediation"], "Check whether this account has access to the engine socket."
+                         if remediation == "access" else "Check the engine and its Unix socket.")
+        if ORACLE:
+            ref = subprocess.run([ORACLE, path.name], cwd=path.parent, env={}, timeout=4,
+                                 capture_output=True, check=True)
+            self.assertEqual(ref.stderr, b"")
+            self.assertEqual(json.loads(ref.stdout), {"tag": error["_tag"], "remediation": remediation})
+
+    def test_missing_then_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"PRIVATE-{secrets.token_hex(8)}.sock"
+            self.connection_failure(path, "Engine socket path was not found.")
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(str(path))
+            self.connection_failure(path, "Engine socket connection was refused.")
+
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() != 0, "requires unprivileged Linux socket modes")
+    def test_access_denied(self):
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as server:
+            path = Path(directory) / f"PRIVATE-{secrets.token_hex(8)}.sock"
+            # Create only this private fixture without write access. Never chmod an existing endpoint.
+            previous = os.umask(0o777)
+            try:
+                server.bind(str(path))
+            finally:
+                os.umask(previous)
+            self.connection_failure(path, "Access to the engine socket was denied.", "access")
+
+    def test_http_denial_is_not_socket_access(self):
+        for status in (403, 404):
+            error = self.response(["docker", "info"], "/v1.43/info", b"PRIVATE", status, 1)
+            self.assertEqual(error["message"], f"Docker info failed with HTTP {status}.")
+
+    def test_wire_status_cannot_forge_connection_failure(self):
+        with fixture("docker", "info") as (conn, proc, _):
+            conn.sendall(b"HTTP/1.1 006 PRIVATE\r\nContent-Length: 0\r\n\r\n")
+            conn.shutdown(socket.SHUT_WR)
+            out, err = proc.communicate(timeout=2)
+            self.assertEqual((proc.returncode, out, json.loads(err)["message"]), (1, b"", "Engine request failed."))
+
     def test_cancel(self):
         for head in (b"", b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n["):
             with fixture("docker", "list", cancel=True) as (conn, proc, _):
@@ -260,7 +312,7 @@ class Transport(unittest.TestCase):
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n[]")
             conn.shutdown(socket.SHUT_WR)
             out, err = proc.communicate(timeout=2)
-            self.assertEqual((proc.returncode, out, json.loads(err)["_tag"]), (1, b"", "ProviderUnavailableError"))
+            self.assertEqual((proc.returncode, out, json.loads(err)["message"]), (1, b"", "Engine request failed."))
 
 
 if __name__ == "__main__":

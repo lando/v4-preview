@@ -28,8 +28,23 @@ static size_t receive(char *data, size_t size, size_t count, void *ctx) {
 // Values below HTTP status codes are shared with provider.read.
 enum {
     TRANSPORT_ERROR = 0, CANCELLED = 1, TOO_LARGE = 2,
-    TIMEOUT = 3, CANCEL_ERROR = 4, INVALID_REQUEST = 5
+    TIMEOUT = 3, CANCEL_ERROR = 4, INVALID_REQUEST = 5,
+    SOCKET_MISSING = 6, SOCKET_ACCESS = 7, SOCKET_REFUSED = 8
 };
+
+// Query this transfer only. Never infer the cause from a path check or error text.
+static long connection_failure(CURL *easy) {
+    long code = 0;
+    if (curl_easy_getinfo(easy, CURLINFO_OS_ERRNO, &code) != CURLE_OK) return TRANSPORT_ERROR;
+    switch (code) {
+        case ENOENT: return SOCKET_MISSING;
+        case EACCES:
+        case EPERM: return SOCKET_ACCESS;
+        case ECONNREFUSED: return SOCKET_REFUSED;
+        case ETIMEDOUT: return TIMEOUT;
+        default: return TRANSPORT_ERROR;
+    }
+}
 
 static int cancellation_status(int fd) {
     if (fd == -1) return 0;
@@ -135,8 +150,11 @@ uint64_t lando_provider_get_v2(const uint8_t *path, size_t plen,
     if (!msg || msg->msg != CURLMSG_DONE) goto done;
     if (body.overflow) status = TOO_LARGE;
     else if (msg->data.result == CURLE_OPERATION_TIMEDOUT) status = TIMEOUT;
+    else if (msg->data.result == CURLE_COULDNT_CONNECT) status = connection_failure(easy);
     else if (msg->data.result == CURLE_OK) {
-        curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
+        long http = 0;
+        if (curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &http) != CURLE_OK || http < 100) goto done;
+        status = http;
         length[0] = body.used;
         if (status == 400) {
             length[1] = version_header(easy, "Min-API-Version", minimum, min_capacity);

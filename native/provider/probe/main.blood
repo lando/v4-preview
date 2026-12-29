@@ -32,6 +32,7 @@ priv struct Diagnostic {
 fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure) -> str {
     let name = provider.id(backend)
     let tag = match error {
+        .SocketMissing | .SocketAccessDenied | .ConnectionRefused |
         .Unavailable | .Timeout | .Http(_) | .IncompatibleApi | .Missing => "ProviderUnavailableError",
         .InvalidInfo => "ProviderCapabilityError",
         .Cancelled => "Cancelled",
@@ -56,6 +57,9 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
         .InvalidLength => "Engine transport reported an invalid response length.",
         .TooLarge => "Engine response exceeded 4 MiB.",
         .Timeout => "Engine request timed out.",
+        .SocketMissing => "Engine socket path was not found.",
+        .SocketAccessDenied => "Access to the engine socket was denied.",
+        .ConnectionRefused => "Engine socket connection was refused.",
         .Unavailable => "Engine request failed.",
     }
     let remediation = match error {
@@ -64,6 +68,7 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
         .CancelError => "Provide an open cancellation pipe or disable cancellation.",
         .InvalidRequest => "Check the local socket path and shorten the app filter.",
         .InvalidLength => "Check the provider transport implementation.",
+        .SocketAccessDenied => "Check whether this account has access to the engine socket.",
         _ => "Check the engine and its Unix socket.",
     }
     std.json.encode(Diagnostic {
