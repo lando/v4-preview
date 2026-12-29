@@ -236,7 +236,13 @@ export const checkpointExperiments: GuideCase["run"] = (context) =>
       "--purge",
       "--yes",
     ]);
-    expect(removed.result()).toMatchObject({ removedGitWorktree: true, purge: true });
+    // Both the manual checkpoint and the pre-restore checkpoint cover PostgreSQL and Redis.
+    expect(removed.result()).toMatchObject({
+      removedGitWorktree: true,
+      outcome: "destroyed",
+      dataVolumesRemoved: true,
+      snapshotsRemoved: 4,
+    });
     yield* expectState(second, "index-b");
     yield* expectState(shop, "main");
   });

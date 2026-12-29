@@ -25,7 +25,12 @@ const git = (cwd: string, ...args: string[]) => {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 };
 
-test.each(["provider failure", "skipped route withdrawal", "interruption"] as const)(
+test.each([
+  "provider failure",
+  "skipped route withdrawal",
+  "partial volume removal",
+  "interruption",
+] as const)(
   "worktree destroy retains the checkout and reports teardown diagnostics once after %s",
   async (outcome) => {
     const repo = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-destroy-")));
@@ -92,9 +97,19 @@ test.each(["provider failure", "skipped route withdrawal", "interruption"] as co
                             ),
                           ),
                         );
+                      case "partial volume removal":
                       case "skipped route withdrawal":
                         return Effect.sync(() => {
                           applied = false;
+                          if (outcome === "partial volume removal")
+                            return {
+                              kind: "removed",
+                              containers: [],
+                              volumesRemoved: { data: 1, cache: 0 },
+                              skipped: [
+                                { appId: plan.id, kind: "volume", resource: "uploads", reason: "in use" },
+                              ],
+                            };
                           return { kind: "removed", containers: [], volumesRemoved: { data: 0, cache: 0 } };
                         });
                     }
@@ -102,7 +117,9 @@ test.each(["provider failure", "skipped route withdrawal", "interruption"] as co
                 }),
             });
             const destroy = destroyAppWorktree(
-              { name: root, removeGitWorktree: true, force: true },
+              outcome === "partial volume removal"
+                ? { name: root, volumes: true }
+                : { name: root, removeGitWorktree: true, force: true },
               () => Effect.void,
             ).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
             const exit =
@@ -124,6 +141,26 @@ test.each(["provider failure", "skipped route withdrawal", "interruption"] as co
           ),
         );
 
+        expect((await stat(root)).isDirectory()).toBe(true);
+        const codes = [outcome === "interruption" ? "TEST_CLEANUP" : "LANDO_ROUTES_NOT_WITHDRAWN"];
+        expect(notices.map(({ code }) => code)).toEqual(codes);
+        expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual(codes);
+        expect(await Effect.runPromise(warnings.omitted)).toBe(
+          outcome === "provider failure" || outcome === "interruption" ? 1 : 0,
+        );
+        if (outcome === "partial volume removal") {
+          expect(Exit.isSuccess(exit)).toBe(true);
+          if (Exit.isFailure(exit)) return;
+          expect(exit.value).toMatchObject({
+            outcome: "destroyed",
+            removedGitWorktree: false,
+            dataVolumesRemoved: true,
+            cacheVolumesRemoved: false,
+            skipped: [{ kind: "volume", resource: "uploads", reason: "in use" }],
+            landofileEvents: { status: "skipped" },
+          });
+          return;
+        }
         expect(Exit.isFailure(exit)).toBe(true);
         if (Exit.isSuccess(exit)) return;
         const errors = exit.cause.reasons.filter(Cause.isFailReason).map(({ error }) => error);
@@ -143,13 +180,6 @@ test.each(["provider failure", "skipped route withdrawal", "interruption"] as co
             expect(errors).toEqual([]);
             break;
         }
-        expect((await stat(root)).isDirectory()).toBe(true);
-        const codes = [outcome === "interruption" ? "TEST_CLEANUP" : "LANDO_ROUTES_NOT_WITHDRAWN"];
-        expect(notices.map(({ code }) => code)).toEqual(codes);
-        expect((await Effect.runPromise(warnings.list)).map(({ code }) => code)).toEqual(codes);
-        expect(await Effect.runPromise(warnings.omitted)).toBe(
-          outcome === "skipped route withdrawal" ? 0 : 1,
-        );
       } finally {
         await rm(root, { force: true, recursive: true });
       }

@@ -12,6 +12,7 @@ import {
 import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { renderWorktreeCreated, renderWorktreeDestroyed, renderWorktreeList } from "../commands/app-worktree";
+import { maskedResultText } from "../diagnostic-report";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringArrayFlag, stringFlag } from "../spec/input-coercion";
 import { confirmSelectedAppMutation, requireAppCommandArg } from "./app-recovery-input";
@@ -76,5 +77,5 @@ export const worktreeDestroySpec = {
       ),
     );
   }),
-  render: renderWorktreeDestroyed,
+  render: (_result, _input, ctx) => maskedResultText(renderWorktreeDestroyed, ctx),
 } satisfies LandoCommandSpec<AppWorktreeDestroyResult>;

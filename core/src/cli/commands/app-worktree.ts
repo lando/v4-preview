@@ -1,6 +1,7 @@
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
 import type { AppWorktreeDestroyResult, AppWorktreeInfo, AppWorktreeListResult } from "@lando/sdk/schema";
 import type { DiagnosticReport, RedactComponent } from "../diagnostic-report";
+import { renderPlainDestroyAppResult } from "./destroy";
 
 const worktreeLine = (row: AppWorktreeInfo, show: RedactComponent) => {
   const { path, head, branch, main, name, dataName, status, routes, connections } = row;
@@ -30,19 +31,6 @@ export const renderWorktreeList = ({ worktrees }: AppWorktreeListResult): Diagno
       : worktrees.map((row) => worktreeLine(row, (value) => escapeDiagnosticText(redact(value)))).join(""),
 });
 
-export const renderWorktreeDestroyed = ({
-  path,
-  removedGitWorktree,
-  volumes,
-  purge,
-}: AppWorktreeDestroyResult): DiagnosticReport => ({
-  _tag: "DiagnosticReport",
-  compose: (redact) =>
-    `Destroyed the Lando app at ${escapeDiagnosticText(redact(path))}.\n` +
-    (removedGitWorktree ? "Removed the Git worktree.\n" : "Kept the Git worktree.\n") +
-    (purge
-      ? "Purged app data and snapshots.\n"
-      : volumes
-        ? "Removed app data volumes.\n"
-        : "Kept app data volumes.\n"),
-});
+export const renderWorktreeDestroyed = (result: AppWorktreeDestroyResult): string =>
+  `${renderPlainDestroyAppResult({ ...result, app: escapeDiagnosticText(result.app) })}\n` +
+  `${result.removedGitWorktree ? "Removed" : "Kept"} the Git worktree at ${escapeDiagnosticText(result.path)}.`;

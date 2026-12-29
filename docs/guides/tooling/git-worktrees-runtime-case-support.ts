@@ -62,8 +62,18 @@ export const runtimeWorktrees: GuideCase["run"] = (context) =>
     expect(refused).toMatchObject({ _tag: "AppWorktreeError", reason: "dirty" });
     yield* Effect.promise(() => rm(join(created.path, "notes.txt")));
 
+    const purged = yield* runtime.worktrees.destroy({ name: created.path, purge: true });
+    expect(purged).toMatchObject({
+      path: created.path,
+      removedGitWorktree: false,
+      outcome: "unchanged",
+      servicesDestroyed: [],
+      dataVolumesRemoved: false,
+      cacheVolumesRemoved: false,
+      snapshotsRemoved: 0,
+    });
     const destroyed = yield* runtime.worktrees.destroy({ name: "library", removeGitWorktree: true });
-    expect(destroyed).toMatchObject({ removedGitWorktree: true, volumes: false, purge: false });
+    expect(destroyed).toMatchObject({ removedGitWorktree: true, outcome: "unchanged" });
     expect(linkedPaths(context, shop)).toEqual(["shop"]);
 
     // An unseeded target may spend minutes starting. The source must already be free.

@@ -15,6 +15,7 @@ import {
   refuse,
   repository,
   succeed,
+  teardownReceipts,
   write,
 } from "./git-worktrees-case-support.ts";
 import { createListAndAdopt } from "./git-worktrees-create-case-support.ts";
@@ -161,23 +162,11 @@ export const cases: readonly GuideCase[] = [
 
         // --force removes the checkout and its app. The commits stay on the branch.
         const removed = yield* succeed(context, shop, [...remove, "--force", "--yes"]);
-        expect(removed.result()).toMatchObject({ removedGitWorktree: true, volumes: true, purge: false });
+        expect(removed.result()).toMatchObject({ removedGitWorktree: true, dataVolumesRemoved: true });
         expect(existsSync(feature)).toBe(false);
         expect(linkedPaths(context, shop)).toEqual(["shop"]);
         expect(git(context, shop, "log", "--format=%s", "-1", "feature")).toBe("Keep notes");
         expect([...(yield* list(context, shop)).keys()]).toEqual(["shop"]);
-
-        // Without --remove-git-worktree or --volumes the containers go and the checkout and its data stay,
-        // so the app reads as stopped. A clean, merged worktree then needs no --force.
-        yield* create(context, shop, ["keep", "--start"]);
-        const destroyed = yield* succeed(context, shop, ["worktree:destroy", "shop-keep", "--yes"]);
-        expect(destroyed.result()).toMatchObject({ removedGitWorktree: false, volumes: false, purge: false });
-        expect((yield* list(context, shop)).get("shop-keep")).toMatchObject({
-          status: "stopped",
-          branch: "keep",
-        });
-        yield* succeed(context, shop, ["worktree:destroy", "keep", "--remove-git-worktree", "--yes"]);
-        expect(linkedPaths(context, shop)).toEqual(["shop"]);
       }),
   },
   {
@@ -187,6 +176,14 @@ export const cases: readonly GuideCase[] = [
     tags: ["worktree", "git"],
     layer: "scenario",
     run: destroyByName,
+  },
+  {
+    id: "teardown-receipts",
+    reason: "A retained checkout reports actual app removals and the same no-op as ordinary destroy.",
+    tags: ["worktree", "git"],
+    layer: "scenario",
+    timeout: 120_000,
+    run: teardownReceipts,
   },
   {
     id: "runtime-worktrees",

@@ -149,6 +149,57 @@ export const destroyByName: GuideCase["run"] = (context) =>
     expect(byPath.result()).toMatchObject({ path: long.path });
   });
 
+export const teardownReceipts: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop");
+
+    // Without --remove-git-worktree or --volumes the containers go and the checkout and its data stay,
+    // so the app reads as stopped. A clean, merged worktree then needs no --force.
+    yield* create(context, shop, ["keep", "--start"]);
+    const destroyed = yield* succeed(context, shop, ["worktree:destroy", "shop-keep", "--yes"]);
+    expect(destroyed.result()).toMatchObject({
+      removedGitWorktree: false,
+      outcome: "destroyed",
+      servicesDestroyed: expect.arrayContaining(["web", "database"]),
+      dataVolumesRemoved: false,
+    });
+    expect((yield* list(context, shop)).get("shop-keep")).toMatchObject({
+      status: "stopped",
+      branch: "keep",
+    });
+    yield* succeed(context, shop, ["worktree:destroy", "keep", "--remove-git-worktree", "--yes"]);
+    expect(linkedPaths(context, shop)).toEqual(["shop"]);
+
+    const { worktree } = yield* create(context, shop, ["feature"]);
+    const args = ["worktree:destroy", worktree.path, "--volumes", "--yes"];
+    const run = yield* succeed(context, shop, args);
+    expect(run.result()).toMatchObject({
+      app: "shop-feature",
+      path: worktree.path,
+      removedGitWorktree: false,
+      outcome: "unchanged",
+      servicesDestroyed: [],
+      dataVolumesRemoved: false,
+      cacheVolumesRemoved: false,
+      snapshotsRemoved: 0,
+    });
+
+    const plain = Effect.fnUntraced(function* (cwd: string, command: readonly string[]) {
+      const result = yield* context.runCli(["lando", "--renderer=plain", ...command], {
+        cwd,
+        env: gitEnv(context),
+      });
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      return result.stdout.trim();
+    });
+    const repeated = yield* plain(shop, args);
+    const ordinary = yield* plain(worktree.path, ["destroy", "--volumes", "--yes"]);
+    expect(ordinary).toContain("shop-feature");
+    expect(repeated).toContain(ordinary);
+    expect(repeated).toContain(worktree.path);
+    expect(linkedPaths(context, shop)).toEqual(["shop", "shop-feature"]);
+  });
+
 export const localOverrides: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const shop = yield* repository(context, "shop", { ignoreLocal: false });

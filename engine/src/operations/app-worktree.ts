@@ -159,6 +159,7 @@ const destroyExactWorktree = Effect.fnUntraced(function* (
         remediation: "Resolve the cleanup warnings and retry from another checkout.",
       });
   }
+  return value;
 });
 
 export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E, R>(
@@ -197,13 +198,12 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
         return yield* withRecoveryEvents(
           "worktree-destroy",
           Effect.gen(function* () {
-            yield* inWorktreeTarget(pinned, destroyExactWorktree(root, input, yes));
+            const teardown = yield* inWorktreeTarget(pinned, destroyExactWorktree(root, input, yes));
             if (removal !== undefined) yield* gitRemoveWorktree({ ...removal, reviewed });
             return {
+              ...teardown,
               path: target.path,
-              removedGitWorktree: input.removeGitWorktree === true,
-              volumes: input.volumes === true || input.purge === true,
-              purge: input.purge === true,
+              removedGitWorktree: removal !== undefined,
             } satisfies AppWorktreeDestroyResult;
           }),
           ({ path, removedGitWorktree }) => ({

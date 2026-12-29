@@ -123,7 +123,7 @@ test.each([
     const { result, prompts, after } = await Effect.runPromise(
       Effect.scoped(exercise(argv, answers, interrupted)),
     );
-    expect(result).toMatchObject({ success: { volumes: true } });
+    expect(result).toMatchObject({ success: { dataVolumesRemoved: true } });
     expect(prompts).toHaveLength(answers.length);
     expect(after.volumes).toBeEmpty();
   },

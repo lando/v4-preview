@@ -292,6 +292,8 @@ Each flag removes one more thing:
 | `--remove-git-worktree` | Also the worktree folder. The branch and its commits stay in the repository. |
 | `--force` | Lets `--remove-git-worktree` delete a worktree with uncommitted or unmerged work, ignored files, or checked-out submodules, and one whose event steps run during teardown. **Everything in the folder that isn't committed is lost, including files those steps write.** |
 
+With `--format=json`, check `result.outcome` for the app and `result.removedGitWorktree` for the folder. If you never started the app, the outcome can be `unchanged` even when Git removed the folder. `dataVolumesRemoved` tells you whether Lando removed at least one data volume, and `snapshotsRemoved` counts the snapshots it deleted. Check `skipped` for resources Lando left in place and why.
+
 `--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
 
 `worktree:destroy` never works on the main checkout, with or without `--force`. To tear down the main app, run `lando destroy` in it. It also won't remove the folder you're standing in, which is why you run it from another checkout.

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { DestroyAppResult } from "./app-results.ts";
 
 // ==== Operation options ====
 
@@ -88,14 +89,13 @@ export const AppWorktreeListResult = Schema.Struct({
 export type AppWorktreeListResult = typeof AppWorktreeListResult.Type;
 
 export const AppWorktreeDestroyResult = Schema.Struct({
+  ...DestroyAppResult.fields,
   path: AppWorktreeInfo.fields.path,
   removedGitWorktree: Schema.Boolean.annotate({
     description: "Whether the linked Git worktree was removed.",
   }),
-  volumes: Schema.Boolean.annotate({ description: "Whether volume removal was requested." }),
-  purge: Schema.Boolean.annotate({ description: "Whether persistent data purge was requested." }),
 }).annotate({
   identifier: "AppWorktreeDestroyResult",
-  description: "Receipt for a completed worktree app destroy.",
+  description: "The app teardown result and the separate outcome of Git worktree removal.",
 });
 export type AppWorktreeDestroyResult = typeof AppWorktreeDestroyResult.Type;
