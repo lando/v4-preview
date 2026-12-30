@@ -1,0 +1,114 @@
+namespace ops
+
+pub struct RecordedHoldings {
+    pub app: str,
+    pub services: Vec<str>,
+    pub routes: Vec<str>,
+    pub data_stores: Vec<str>,
+    pub cache_stores: Vec<str>,
+}
+
+pub enum RuntimeHoldings {
+    Observed { containers: Vec<str>, data_volumes: Vec<str>, cache_volumes: Vec<str> },
+    Idle,
+    Unknown,
+}
+
+pub struct ProviderHoldings {
+    pub provider: str,
+    /// None when Lando cannot read every plan it recorded for this provider.
+    pub recorded: Option<Vec<RecordedHoldings>>,
+    pub runtime: RuntimeHoldings,
+}
+
+pub struct DestroyPreview {
+    pub root: str,
+    pub keep_data: bool,
+    pub providers: Vec<ProviderHoldings>,
+    pub paths: state.Paths,
+}
+
+/// What the app at this folder has on each provider. This reads no Landofile
+/// content, takes no lock and starts no engine, so it answers for a broken app too.
+pub fn preview_destroy(request: Request, keep_data: bool) -> DestroyPreview
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    open_site(request, "app:destroy")?.preview_destroy(keep_data)?
+}
+
+fn Site.preview_destroy(site: Site, keep_data: bool) -> DestroyPreview
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let providers = Vec.new<ProviderHoldings>()
+    let found = false
+    for provider in ["lando", "docker", "podman"] {
+        let recorded = site.recorded_holdings(provider)
+        let runtime = site.runtime_holdings(provider)?
+        if recorded is .Some(rows) && !rows.is_empty() { found = true }
+        if runtime is .Observed { containers, data_volumes, cache_volumes } &&
+            !(containers.is_empty() && data_volumes.is_empty() && cache_volumes.is_empty()) { found = true }
+        providers.push(ProviderHoldings { provider: provider.clone(), recorded, runtime })
+    }
+    if site.missing is .Some(error) && !found && !site.has_notes()? { fail error.clone() }
+    DestroyPreview { root: site.root.clone(), keep_data, providers, paths: site.paths.clone() }
+}
+
+priv fn Site.recorded_holdings(site: Site, provider: str) -> Option<Vec<RecordedHoldings>>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } {
+    let .Ok(records) = try provider_runtime.list_applied(site.paths, provider) else { return .None }
+    let out = Vec.new<RecordedHoldings>()
+    for record in records {
+        if record.id == "global" || record_root(record) != site.root || record.extensions.lookup(SCRATCH).is_some() { continue }
+        let row = RecordedHoldings { app: record.name.clone(), services: service_names(record.services), routes: [], data_stores: [], cache_stores: [] }
+        for route in record.routes { row.routes.push("${route.hostname}${route.path_prefix ?? ""}") }
+        for store in record.stores {
+            if provider_runtime.store_class(store) == "cache" { row.cache_stores.push(store.name.clone()) }
+            else if store.scope != .Global { row.data_stores.push(store.name.clone()) }
+        }
+        row.services.sort()
+        row.routes.sort()
+        row.data_stores.sort()
+        row.cache_stores.sort()
+        out.push(row)
+    }
+    .Some(out)
+}
+
+priv fn Site.runtime_holdings(site: Site, provider: str) -> RuntimeHoldings
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let engine = match try reach_engine(site.engine_for(.Desired { provider: provider.clone() }), site.cancel) {
+        .Ok(.Engine(found)) => found.clone(),
+        .Ok(.Down(.Idle)) => return .Idle,
+        .Ok(.Down(_)) => return .Unknown,
+        .Err(.Cancelled) => fail .Cancelled,
+        .Err(_) => return .Unknown,
+    }
+    let holdings = match try provider_runtime.gc_holdings(engine, site.cancel) {
+        .Ok(rows) => rows,
+        .Err(error) => {
+            if provider_failure(error, "list") is .Cancelled { fail .Cancelled }
+            return .Unknown
+        },
+    }
+    let containers = Vec.new<str>()
+    let data_volumes = Vec.new<str>()
+    let cache_volumes = Vec.new<str>()
+    for item in holdings {
+        if item.root != site.root { continue }
+        if item.volume is .Some(name) {
+            if item.cache { cache_volumes.push(name.clone()) } else { data_volumes.push(name.clone()) }
+        } else if item.service is .Some(name) { containers.push(name.clone()) }
+    }
+    containers.sort()
+    data_volumes.sort()
+    cache_volumes.sort()
+    .Observed { containers, data_volumes, cache_volumes }
+}
+
+/// Whether Lando noted something it made for this folder, on any provider.
+priv fn Site.has_notes(site: Site) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    for provider in ["lando", "docker", "podman"] {
+        let row = provider_runtime.ownership_at(site.paths, provider, site.root) catch { error => fail provider_failure(error, "resource-ownership") }
+        if row.is_some() { return true }
+    }
+    false
+}

@@ -18,7 +18,7 @@ struct RecoverySummary {
 }
 
 @derive(std.Json)
-priv struct CheckpointInfo { id: str, dataName: str, owner: SnapshotOwner, members: Vec<std.json.Value> }
+struct CheckpointInfo { id: str, dataName: str, owner: SnapshotOwner, members: Vec<std.json.Value> }
 @derive(std.Json)
 priv struct CheckpointRecord { version: u64, data: CheckpointInfo }
 
@@ -41,6 +41,21 @@ priv fn recovery_approval(owner: RecoveryOwner) -> str {
     "v1:${digest[..32]}"
 }
 
+/// One checkpoint of the app folder with this key, and the file's text.
+fn saved_checkpoint(paths: state.Paths, key: str, path: str) -> (CheckpointInfo, str) needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
+    let (_, text) = gc_record(path)?
+    let error = CatalogError { path: path.clone() }
+    let doc = std.json.decode<CheckpointRecord>(text) ?? fail error
+    let cp = doc.data
+    let root = cp.owner.appRoot
+    let name = std.path.file_name(path) ?? fail error
+    if doc.version < 1 || doc.version > 2 || !std.path.is_abs(root) || cp.owner.ownerKey != key ||
+        planner.sha256_hex("owner\0$root") != key || cp.dataName == "global" ||
+        (cp.owner.dataRoot is .Some(data) && data != paths.roots.user_data_root) ||
+        !(name == "${cp.id}.json" || name == "${cp.id}.removing.json") { fail error }
+    (cp, text)
+}
+
 priv fn recovery_owners(paths: state.Paths) -> Map<str, RecoveryOwner>
     needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
     let owners = Map.new<str, RecoveryOwner>()
@@ -50,15 +65,8 @@ priv fn recovery_owners(paths: state.Paths) -> Map<str, RecoveryOwner>
         for name in gc_entries(dir)? {
             if !name.ends_with(".json") { continue }
             let path = "$dir/$name"
-            let (_, text) = gc_record(path)?
-            let error = CatalogError { path: path.clone() }
-            let doc = std.json.decode<CheckpointRecord>(text) ?? fail error
-            let cp = doc.data
+            let (cp, text) = saved_checkpoint(paths, key, path)?
             let root = cp.owner.appRoot
-            if doc.version < 1 || doc.version > 2 || !std.path.is_abs(root) || cp.owner.ownerKey != key ||
-                planner.sha256_hex("owner\0$root") != key || cp.dataName == "global" ||
-                (cp.owner.dataRoot is .Some(data) && data != paths.roots.user_data_root) ||
-                !(name == "${cp.id}.json" || name == "${cp.id}.removing.json") { fail error }
             let owner = owners.lookup(root) ?? RecoveryOwner { root: root.clone() }
             if name.ends_with(".removing.json") { gc_add(mut owner.pending, cp.id) }
             else { gc_add(mut owner.checkpoints, cp.id) }

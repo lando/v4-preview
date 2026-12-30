@@ -1,9 +1,5 @@
 apps:create
 meta:bun
-meta:global:config:set
-meta:global:config:unset
 meta:plugin:test
-meta:recipes:describe
-meta:recipes:validate
 meta:templates:validate
 meta:x

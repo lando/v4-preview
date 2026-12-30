@@ -260,6 +260,15 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                     }
                     if stopped is .Err(error) { return report_failure("restart", error) }
                 }
+                if std.sys.Env.var("LANDO_PROVIDER_DEV_SECRET") is .Some(text) {
+                    let held = provider_runtime.no_secret_environment()
+                    for service in plan.services.values_view() {
+                        let values = Map.new<str, str>()
+                        for (key, value) in service.environment.entries() { if value is .SecretRef(_) { values.insert(key.clone(), text.clone()) } }
+                        held.bind(service.name, move values)
+                    }
+                    prepared.deliver(move held)
+                }
                 let report = match try provider_runtime.apply(locked, prepared, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("apply", error),

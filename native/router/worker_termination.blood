@@ -39,13 +39,16 @@ priv fn await_exit(worker: u64) -> bool
     needs { std.sys.Process, std.sys.Clock, std.os.Libc } fails { WorkerError } {
     let until = std.perf.now_ns() + 5_000_000_000
     while process_alive(worker) {
-        // During startup rollback we still parent the detached worker. A
-        // zombie answers signal zero until reaped; other CLIs get ECHILD.
-        let status = std.sys.SpawnStatus { value: 0 }
-        let pid = worker.to_i32()
-        match provide { std.sys.ProcSys } { try std.sys.ProcSys.wait(pid, mut status, std.sys.WNOHANG) } {
-            .Ok(reaped) => if reaped == pid { return true },
-            .Err(error) => if error.code != std.os.ECHILD && error.code != std.os.EINTR { fail .Shutdown },
+        // Windows has no zombies to reap.
+        if !(std.os.target() is .Windows) {
+            // During startup rollback we still parent the detached worker. A
+            // zombie answers signal zero until reaped; other CLIs get ECHILD.
+            let status = std.sys.SpawnStatus { value: 0 }
+            let pid = worker.to_i32()
+            match provide { std.sys.ProcSys } { try std.sys.ProcSys.wait(pid, mut status, std.sys.WNOHANG) } {
+                .Ok(reaped) => if reaped == pid { return true },
+                .Err(error) => if error.code != std.os.ECHILD && error.code != std.os.EINTR { fail .Shutdown },
+            }
         }
         if std.perf.now_ns() >= until { return false }
         std.sys.Clock.sleep(std.time.millis(25))
