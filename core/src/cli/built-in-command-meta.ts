@@ -1230,6 +1230,33 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {},
   },
   {
+    id: "apps:workspace:create",
+    namespace: "apps",
+    summary: "Create a local workspace and start its app.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      name: Args.string({
+        description: "Workspace name, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      ref: Flags.string({
+        description: "Commit, branch, or tag to create the workspace from (default HEAD).",
+      }),
+      cpus: Flags.string({
+        description: "CPUs to claim, as a positive decimal with at most three places.",
+      }),
+      memory: Flags.string({
+        description: "Memory to claim, as a whole number of MiB or GiB (at least 256MiB).",
+      }),
+      request: Flags.string({ description: "Retry a stored create request by its request ID." }),
+    },
+  },
+  {
     id: "apps:workspace:status",
     namespace: "apps",
     summary: "Show one workspace's state and pending request.",
