@@ -56,9 +56,9 @@ priv enum ScratchAdmission {
 priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: bool) -> ScratchAdmission
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     let ids = observed.clone()
-    let entries = read_scratch_registry(paths) ?? return unreadable_scratch()
+    let entries = match read_scratch_registry(paths) { .Ok(found) => found, .Err(reason) => return unreadable_scratch(paths, reason) }
     for entry in entries {
-        if entry.id.is_empty() || !std.path.is_abs(entry.rootPath) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch() }
+        if entry.id.is_empty() || !std.path.is_abs(entry.rootPath) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch(paths, "decode") }
         if !ids.contains(entry.id) { ids.push(entry.id.clone()) }
     }
     if keep || ids.is_empty() { return .Kept(ids.len()) }
@@ -68,10 +68,11 @@ priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: boo
         remediation: "Run `lando poweroff --keep-scratch` to stop other apps without deleting these scratch apps." })
 }
 
-priv fn unreadable_scratch() -> ScratchAdmission {
+priv fn unreadable_scratch(paths: state.Paths, reason: str) -> ScratchAdmission {
     let target = ops.PoweroffTarget { kind: "scratch", appId: "scratch", appRoot: "", providerId: "lando" }
+    let path = "${paths.roots.user_data_root}/scratch/registry.bin"
     .Unreadable(target.failure("ScratchAppError", "Unable to read the scratch registry.",
-        "Restore the scratch registry from backup or repair its permissions, then retry `lando poweroff`."))
+        if reason == "decode" { "Restore $path from a backup, then retry." } else { "Check permissions and free space on state path $path, then retry." }))
 }
 
 priv fn poweroff_failure(inv: Invocation, result: PoweroffResult, failures: Vec<ops.PoweroffFailure>, message: str, remediation: str) -> support.Response
@@ -209,7 +210,8 @@ priv fn poweroff_global(paths: state.Paths, inventory: ops.PoweroffInventory, mu
             app.shutdownObservations = done.value.shutdown_observations.clone()
             apps.push(app)
             for warning in done.warnings { warnings.push(warning.clone()) }
-            if !inventory.engines.contains(target.providerId) {
+            // The reference's router asks for the global app's record or its engine here, and warns without either.
+            if placement.plan.is_none() && (inventory.runtime_missing || !matching.is_empty()) {
                 warnings.push(ops.Warning { code: "LANDO_ROUTER_APP_NETWORK_FAILED",
                     message: "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers. Traefik router app network membership failed.",
                     remediation: "Check the global Traefik service and its route-config directory, then retry.", context: [("owner", "global")] })

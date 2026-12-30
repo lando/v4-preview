@@ -24,8 +24,8 @@ pub struct PoweroffInventory {
     pub globals: Vec<PoweroffTarget> = [],
     pub scratch_ids: Vec<str> = [],
     pub failures: Vec<PoweroffFailure> = [],
-    /// Providers whose engine answered.
-    pub engines: Vec<str> = [],
+    /// Lando's own runtime was never installed.
+    pub runtime_missing: bool = false,
 }
 
 fn inventory_target(provider: str) -> PoweroffTarget {
@@ -73,13 +73,19 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
         }, cancel) {
             .Ok(.Engine(found)) => found.clone(),
             .Ok(.Down(.Idle)) => continue,
-            .Ok(.Down(_)) if !has_records => continue,
+            .Ok(.Down(observed)) if !has_records => {
+                if observed is .Missing { inventory.runtime_missing = true }
+                continue
+            },
             .Ok(.Down(state)) => {
                 inventory.failures.push(inventory_failure(label, runtime_failure(state)))
                 continue
             },
             .Err(.Cancelled) => fail .Cancelled,
-            .Err(_) if !has_records => continue,
+            .Err(error) if !has_records => {
+                if error is .ManagedNotInstalled { .. } { inventory.runtime_missing = true }
+                continue
+            },
             .Err(error) => {
                 inventory.failures.push(inventory_failure(label, error))
                 continue
@@ -105,7 +111,6 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
                 continue
             },
         }
-        inventory.engines.push(provider.clone())
         for row in rows {
             let run = row.run
             if run.labels.lookup(provider_runtime.PROVIDER_LABEL) is .Some(owner) && owner != provider { continue }
