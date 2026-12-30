@@ -11,7 +11,7 @@ priv fn info_provider_failure(id: str, message: str) -> support.Response {
     support.Response { text: support.envelope("app:info", false, error), status: 1 }
 }
 
-priv fn info_observation(source: DestroySource, origin: ProviderSource) -> Option<HostObservation>
+priv fn info_observation(source: DestroySource, origin: ProviderSource, id: str) -> Option<HostObservation>
     needs { DoctorHost } {
     let ids = [0u64; 2]
     if DoctorHost.check(mut ids) != 1 || ids[0] != source.device || ids[1] != source.inode {
@@ -19,10 +19,22 @@ priv fn info_observation(source: DestroySource, origin: ProviderSource) -> Optio
     }
     .Some(HostObservation {
         root: HostRoot { loan: 1, device: ids[0], inode: ids[1] },
-        selection: HostSelection { provider: "docker", source: origin },
-        registry_provider: "docker",
+        selection: HostSelection { provider: id.clone(), source: origin },
+        registry_provider: id.clone(),
         registry: .ReadEndpoint(1),
     })
+}
+
+priv fn default_podman_endpoint() -> bool needs { CompletionSymbols } {
+    let frame = [0u8; 65536]
+    let size = CompletionSymbols.names(mut frame)
+    let .Some(observed) = support.environment_names(frame, size) else { return false }
+    let keys = support.ordered_environment_names(observed)
+    for key in ["CONTAINER_HOST", "CONTAINER_CONNECTION", "DOCKER_HOST", "DOCKER_CONTEXT",
+        "LANDO_TEST_PODMAN_SOCKET", "LANDO_TEST_DOCKER_SOCKET"] {
+        if keys.contains(key) { return false }
+    }
+    true
 }
 
 fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys.Env, std.sys.Fs, provider.Transport } {
@@ -44,11 +56,16 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
     let id = selected.providerId
     if id != "docker" && id != "podman" && id != "lando" { return refused }
     if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) { return refused }
-    if id != "docker" {
+    let podman = id == "podman"
+    if id == "lando" || podman && !default_podman_endpoint() {
         return info_provider_failure(id, "Native app status cannot observe the selected provider.")
     }
 
-    let unavailable = info_provider_failure("docker", "No admitted Docker endpoint is available for app status.")
+    let unavailable = if podman {
+        info_provider_failure(id, "Native app status cannot observe the selected provider.")
+    } else {
+        info_provider_failure(id, "No admitted Docker endpoint is available for app status.")
+    }
     let .Ok(.Some(runtime)) = try std.sys.Env.var_strict("XDG_RUNTIME_DIR") else { return unavailable }
     if runtime != std.path.normalize(runtime) || runtime == root || runtime.starts_with("$root/") {
         return unavailable
@@ -59,34 +76,36 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
     let .Ok(canonical) = try std.sys.Fs.resolve(parent) else { return refused }
     if parent != canonical { return refused }
     let buffer = [0u8; 108]
-    let size = DoctorHost.app_open(runtime, mut buffer)
+    let size = DoctorHost.app_open(runtime, mut buffer, if podman { 1u8 } else { 0u8 })
     if size == 0 || size > buffer.len() { return unavailable }
     defer DoctorHost.close()
     let origin: ProviderSource = if selected.source == .Env { .Env } else { .Default }
-    let .Some(first) = info_observation(source, origin) else { return unavailable }
+    let .Some(first) = info_observation(source, origin, id) else { return unavailable }
     if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) { return refused }
-    let .Some(last) = info_observation(source, origin) else { return unavailable }
+    let .Some(last) = info_observation(source, origin, id) else { return unavailable }
     let now = DoctorHost.monotonic()
     let .Ok(context) = try bind_host_read(first, last, started, now, 5000) else { return unavailable }
     let .Ok(remaining) = try host_read_remaining(context, last, now) else { return unavailable }
     let .Ok(socket) = try std.bytes.to_str(buffer[..size]) else { return unavailable }
-    let engine = provider.Engine { backend: .Docker, socket }
+    let engine = provider.Engine { backend: if podman { .Podman } else { .Docker }, socket }
     let scope = provider.AppScope { app: app.name.clone(), project_root: root.clone(),
         data_root: .Some(data.clone()), binding: .ObserveSelected }
-    let observed = try provider.observe_docker_app(engine, scope, .None, remaining)
+    let observed = if podman { try provider.observe_podman_app(engine, scope, .None, remaining) }
+        else { try provider.observe_docker_app(engine, scope, .None, remaining) }
     if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) {
         return refused
     }
     if CompletionSymbols.directory(data, 0) != data_present { return unavailable }
-    let .Some(current) = info_observation(source, origin) else { return unavailable }
+    let .Some(current) = info_observation(source, origin, id) else { return unavailable }
     if (try host_read_remaining(context, current, DoctorHost.monotonic())).is_err() { return unavailable }
     let .Ok(observation) = observed else {
-        return info_provider_failure("docker", "The selected Docker app inventory could not be verified.")
+        return info_provider_failure(id, if podman { "The selected Podman app inventory could not be verified." }
+            else { "The selected Docker app inventory could not be verified." })
     }
     if !(observation.source is .SelectedEndpoint) { return unavailable }
     let .Listed(rows) = observation.result else { return unavailable }
     for row in rows { if !app.services.contains(row.service) { return unavailable } }
     let services = std.json.encode(rows)
-    let body = "{\"providerId\":\"docker\",\"observationSource\":\"selected-endpoint\",\"services\":$services}"
+    let body = "{\"providerId\":\"$id\",\"observationSource\":\"selected-endpoint\",\"services\":$services}"
     support.line(support.envelope("app:info", true, body))
 }

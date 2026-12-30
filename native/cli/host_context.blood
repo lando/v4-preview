@@ -50,10 +50,10 @@ fn bind_host_read(before: HostObservation, current: HostObservation,
     if current.selection.provider != current.registry_provider { fail .Unavailable }
     if current.root.loan == 0 || current.root.inode == 0 { fail .Unavailable }
     if !(current.registry is .Absent) {
-        // Initial transport scope is Docker read-only. A handle denotes an
+        // Transport scope is Docker or Podman read-only. A handle denotes an
         // already admitted endpoint, never a URI or environment fallback.
         let .ReadEndpoint(handle) = current.registry else { fail .Unavailable }
-        if current.selection.provider != "docker" || handle == 0 { fail .Unavailable }
+        if (current.selection.provider != "docker" && current.selection.provider != "podman") || handle == 0 { fail .Unavailable }
     }
     if current.selection.provider.is_empty() || current.selection.provider.len() > 128 {
         fail .Unavailable

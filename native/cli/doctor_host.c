@@ -13,7 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int root = -1, runtime = -1, app_scope;
+static int root = -1, runtime = -1, podman = -1, app_scope;
 static struct stat root_id, socket_id;
 static char runtime_name[108];
 static char root_name[PATH_MAX];
@@ -83,6 +83,20 @@ static int outside_app(void) {
     return 0;
 }
 
+static int socket_parent(void) {
+    if (podman < 0) return runtime;
+    struct stat held, named;
+    if (fstat(podman, &held) ||
+        fstatat(runtime, "podman", &named, AT_SYMLINK_NOFOLLOW) ||
+        !same(&held, &named) || !S_ISDIR(named.st_mode) ||
+        named.st_uid != geteuid() || (named.st_mode & 022)) return -1;
+    return podman;
+}
+
+static const char *socket_leaf(void) {
+    return podman < 0 ? "docker.sock" : "podman.sock";
+}
+
 uint64_t lando_doctor_check(uint64_t *ids, size_t n) {
     struct stat cwd, dir, current;
     int fd;
@@ -91,9 +105,10 @@ uint64_t lando_doctor_check(uint64_t *ids, size_t n) {
         lstat(root_name, &cwd) || !same(&root_id, &cwd) || (!app_scope && !outside_app())) return 0;
     fd = open(runtime_name, O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 0;
-    int ok = canonical_descriptor(fd, runtime_name) && !fstat(fd, &dir) && !fstat(runtime, &current) && same(&dir, &current)
+    int parent = socket_parent();
+    int ok = parent >= 0 && canonical_descriptor(fd, runtime_name) && !fstat(fd, &dir) && !fstat(runtime, &current) && same(&dir, &current)
         && dir.st_uid == geteuid() && (dir.st_mode & 0777) == 0700
-        && !fstatat(runtime, "docker.sock", &current, AT_SYMLINK_NOFOLLOW)
+        && !fstatat(parent, socket_leaf(), &current, AT_SYMLINK_NOFOLLOW)
         && S_ISSOCK(current.st_mode) && current.st_uid == geteuid()
         && !(current.st_mode & 0007) && same(&socket_id, &current)
         && current.st_ctim.tv_sec == socket_id.st_ctim.tv_sec
@@ -112,13 +127,14 @@ static void release(int *fd) {
 
 uint64_t lando_doctor_close(void) {
     release(&root);
+    release(&podman);
     release(&runtime);
     app_scope = 0;
     return 1;
 }
 
 static uint64_t open_runtime(const uint8_t *name, size_t len, uint8_t *out, size_t cap,
-                             int project) {
+                             int project, int use_podman) {
     char link[64], path[108];
     uint64_t ids[2];
     if (root >= 0 || !lando_ordinary_process() || len == 0 || len >= sizeof(runtime_name) ||
@@ -129,11 +145,16 @@ static uint64_t open_runtime(const uint8_t *name, size_t len, uint8_t *out, size
     root = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
     runtime = open(runtime_name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (root < 0 || runtime < 0 || fstat(root, &root_id) ||
-        !descriptor_name(root, root_name, sizeof(root_name)) ||
-        fstatat(runtime, "docker.sock", &socket_id, AT_SYMLINK_NOFOLLOW)) goto bad;
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", runtime);
+        !descriptor_name(root, root_name, sizeof(root_name))) goto bad;
+    if (use_podman) {
+        podman = openat(runtime, "podman", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (podman < 0) goto bad;
+    }
+    int parent = socket_parent();
+    if (parent < 0 || fstatat(parent, socket_leaf(), &socket_id, AT_SYMLINK_NOFOLLOW)) goto bad;
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", parent);
     if (!lando_doctor_check(ids, 2)) goto bad;
-    int size = snprintf(path, sizeof(path), "%s/docker.sock", link);
+    int size = snprintf(path, sizeof(path), "%s/%s", link, socket_leaf());
     if (size <= 0 || (size_t)size >= sizeof(path) || (size_t)size > cap) goto bad;
     memcpy(out, path, (size_t)size);
     return (uint64_t)size;
@@ -143,18 +164,18 @@ bad:
 }
 
 uint64_t lando_doctor_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
-    return open_runtime(name, len, out, cap, 0);
+    return open_runtime(name, len, out, cap, 0, 0);
 }
 
 // App info uses a separate entry and must bind the returned current root
 // identity to its pinned canonical source before any transport can run.
-uint64_t lando_app_info_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
-    return open_runtime(name, len, out, cap, 1);
+uint64_t lando_app_info_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap, uint8_t backend) {
+    return backend > 1 ? 0 : open_runtime(name, len, out, cap, 1, backend);
 }
 
 #else
-uint64_t lando_app_info_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
-    (void)name; (void)len; (void)out; (void)cap; return 0;
+uint64_t lando_app_info_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap, uint8_t backend) {
+    (void)name; (void)len; (void)out; (void)cap; (void)backend; return 0;
 }
 uint64_t lando_doctor_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
     (void)name; (void)len; (void)out; (void)cap; return 0;
