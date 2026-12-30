@@ -49,3 +49,13 @@ fn wrote_with(run: provider_runtime.ServiceObservation, service: plan.ServicePla
     let wanted = [image.clone(), "docker.io/$image", "docker.io/library/$image"]
     !image.is_empty() && one_of(wanted, run.image)
 }
+
+/// A start that failed on another service leaves its database running without a
+/// record. That server opened the volume with the wanted image, so the data fits.
+fn serves_its_data(record: plan.AppliedAppPlan, run: Option<provider_runtime.ServiceObservation>, name: str) -> bool {
+    let (Option.Some(found), Option.Some(service)) = (run.clone(), record.services.lookup(name)) else { return false }
+    let stores = database_stores(record.stores, service)
+    found.running && wrote_with(found, service) && !stores.is_empty() && stores.all { store =>
+        found.mounts.any { mount => mount.kind == "volume" && mount.source == .Some(store.clone()) }
+    }
+}

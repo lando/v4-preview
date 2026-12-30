@@ -869,3 +869,14 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<Sh
         warning: .None,
     })
 }
+
+/// Podman notes each running container's name for the runtime's DNS server and
+/// takes the note back when the container stops. A restart of the computer skips
+/// that, and one leftover note keeps the server alive through `lando poweroff`.
+/// The next engine then asks a server on a network that is gone.
+fn forget_dead_names(paths: state.Paths) needs { std.sys.Fs } {
+    // Without any process of this runtime, no container runs, so every note is stale.
+    if managed_pids(paths) is .Some(pids) && pids.is_empty() {
+        let _ = try std.sys.Fs.remove_tree("${paths.runtime_run_dir}/networks/aardvark-dns")
+    }
+}

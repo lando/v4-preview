@@ -137,10 +137,11 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
     let done: Result<Attempt, Failure> = .Err(.Cancelled)
     provider_runtime.with_retained_data(engine, lock, retained, session.cancel, { reads =>
         done = try {
-            admit_retained_versions(record.topology(), reads.filter { read => read.evidence is .Unknown(_) })?
+            let open = reads.filter { read => !(read.evidence is .InUse && serves_its_data(record, before.lookup(read.service), read.service)) }
+            admit_retained_versions(record.topology(), open.filter { read => read.evidence is .Unknown(_) | .InUse })?
             session.recheck_approval()?
             let prepared = session.prepare_projected(desired, engine, lock, selection)?
-            let (checked, bound) = provider_runtime.bind_retained_images(prepared, reads) catch {
+            let (checked, bound) = provider_runtime.bind_retained_images(prepared, open) catch {
                 error => fail provider_failure(error, "volume.version"),
             }
             admit_retained_versions(record.topology(), bound)?
