@@ -65,7 +65,8 @@ def fixture_env(path, version, home):
         "TMPDIR": str(temporary),
         "LANDO_USER_CONF_ROOT": str(path / "config"),
         "LANDO_USER_DATA_ROOT": str(path / "data"),
-        "LANDO_USER_CACHE_ROOT": str(path / "cache"),
+        # The native probe's mutation lock derives this from the plan's data root.
+        "LANDO_USER_CACHE_ROOT": str(path / "data" / "cache"),
         "LANDO_SYSTEM_PLUGIN_ROOT": str(path / "plugins"),
         "LANDO_CORE_VERSION": version,
     }
@@ -136,7 +137,7 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects):
                            plan_path, socket, dialect]
             else:
                 command = [probe, plan_path, socket, "apply", f"--helper-bin={helper}",
-                           f"--cache-root={host / 'cache'}"]
+                           f"--cache-root={env['LANDO_USER_CACHE_ROOT']}"]
                 if dialect == "docker":
                     command.append("--docker")
             result = capture(command, ref, env, workspace.parent, socket, plan)
