@@ -30,6 +30,11 @@ closed inherited descriptors and a single result socket. Keep the no-new-privile
 and syscall filters, 8 MiB VM heap, 256 KiB stack, 100,000 dispatches, 20 ms
 cooperative CPU, 250 ms cooperative wall, 500 ms supervised wall, one-second
 hard CPU and 128 MiB address-space limits. No weaker in-process fallback.
+The host budgets one command or plan across all packages: 16 workers,
+32 broker effects, 512 KiB for source, input, output and reserved read
+limits combined, and two seconds from dispatch. Check the deadline between
+operations and reserve a full worker window before spawn. This is admission
+control, not preemption of blocking host I/O.
 On macOS the required boundary is a fresh process, resource limits, closed
 descriptors and a deny-default sandbox profile before receiving guest bytes.
 On Windows it is a suspended child in a kill-on-close job (memory, CPU and one
@@ -86,6 +91,10 @@ The SDK rediscovers the active package, compares the digest and exact action,
 and checks that task's grant. Stop at the first refusal, provider failure or
 nonzero exit and fail the operation; do not undo the start or run later tasks.
 The shipped CLI does not yet execute tasks or command service argv.
+Keep `sdk.UnboundServices` until the provider accepts a `VerifiedAppliedTarget`
+under the app lock, verifies engine placement, checks a grant bound to the
+concrete target and action and caps capture while streaming. An applied JSON
+record, a socket path or truncation after capture cannot meet that contract.
 
 No guest OS callbacks, secret resolution, stdio, async jobs, arbitrary paths
 or environment. A directory or a tar/tar.gz (including npm's `package/` wrapper) is transport,

@@ -217,6 +217,10 @@ def worker_plan(cli: Shell) -> None:
     shutil.copy(first / ".lando.yml", cli.cwd)
     cli.approve("@garden/release")
     cli.refuse("PluginCapabilityError", "plugin:plan", "--full", "--allow-file=release-web:release.txt")
+    cli.cwd = first
+    services = "".join(f"  web{i}: {{type: release-web}}\n" for i in range(17))
+    (first / ".lando.yml").write_text('name: demo\nx-lando-plugins: ["@garden/release"]\nservices:\n' + services)
+    cli.refuse("PluginLimitError", "plugin:plan", "--allow-file=release-web:release.txt")
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Clock } {
+    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Clock } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -144,10 +144,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
         return terminal.commit([ui.line(channel, response.text)], response.status)
     }
+    let budget = allowance()
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport,
-        state.StateHost, ProjectReader, InstalledRegistry, PluginStorage, SdkEvaluator, SupervisedWorker } { run_special(inv) }
+        state.StateHost, ProjectReader, InstalledRegistry, PluginStorage, SdkEvaluator, InvocationBudget(budget), SupervisedWorker } { run_special(inv) }
     let response = special ?? provide { EnvironmentNames, RawObservation, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
-        SdkEvaluator, SupervisedWorker, sdk.UnboundServices } {
+        SdkEvaluator, InvocationBudget(budget), SupervisedWorker, sdk.UnboundServices } {
         dispatch(args, host)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

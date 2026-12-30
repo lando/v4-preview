@@ -61,7 +61,7 @@ priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginEr
 }
 
 priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> str
-    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, std.sys.Fs, std.sys.Env, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     let words = opts.words
     if opts.effects.is_some() && opts.app.is_none() || opts.app.is_some() && opts.digest.is_none() { fail .Arguments }
     if opts.digest.is_some() && (words.len() != 1 || words == ["list"]) { fail .Arguments }
@@ -136,7 +136,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
 }
 
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     if target.starts_with("plugin:") && !page_data(target).is_empty() {
         let opts = plugin_options(target, inv.rest)?
         let roots = plugin_roots()?
@@ -185,7 +185,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } {
+    needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } {
     if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
     let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
     if indirect && inv.rest.len() != 1 { return .None }

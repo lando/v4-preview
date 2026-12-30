@@ -10,11 +10,12 @@ extern service InstalledRegistry {
 @derive(std.Json)
 priv struct ProjectInfo { name: str, services: Vec<str> }
 
-priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
         recheck_owner(owner)?
         owner.require_effect("resolve", sdk.DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) })?
+        PluginBudget.spend(.Effect(file.maxBytes))?
         let .Some(text) = plugin_project(roots.project, file.path, file.maxBytes)? else { return .None }
         .Some(sdk.ResolverFile { text: ui.redactor([]).text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
     }
@@ -33,11 +34,17 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
         uid: "$uid", gid: "$gid" }
 }
 
-priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { ProjectReader, InstalledRegistry, sdk.ServiceExec, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.ServiceExec, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
     fn perform(owner: sdk.RequestOwner, request: sdk.DeclaredRequest) -> std.json.Value fails { sdk.PluginError } {
         recheck_owner(owner)?
         owner.require_effect("command", request)?
-        match sdk.host_action(request)? {
+        let action = sdk.host_action(request)?
+        PluginBudget.spend(.Effect(match action {
+            .Read(file) => file.maxBytes,
+            .AppInfo => 0u64,
+            .Exec(_) => 32768u64,
+        }))?
+        match action {
             .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots.project, file.path, file.maxBytes)? ?? fail .Document)),
             .AppInfo => {
                 let doc = plugin_document(roots)?
@@ -55,7 +62,7 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
 }
 
 fn desired_project(roots: sdk.PluginRoots, grants: Vec<str>) -> sdk_planning.Project
-    needs { ProjectReader, InstalledRegistry, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
     let value = plugin_document(roots)?
     let plugins = selected_plugins(roots, .Project)?
     let items = plugins.list()
@@ -71,12 +78,14 @@ fn desired_project(roots: sdk.PluginRoots, grants: Vec<str>) -> sdk_planning.Pro
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
         host: planner.HostFacts { os: host.os, arch: host.arch, home: host.home, user: host.user, uid: host.uid, gid: host.gid },
     }
-    provide { ProjectFiles(roots, grants) } {
+    let result = provide { ProjectFiles(roots, grants) } {
         sdk_planning.plan_project(plugins, move request, redactor) catch {
             planner.Issue { .. } => fail .Document,
             _ => ?,
         }
     }
+    PluginBudget.spend(.Check)?
+    result
 }
 
 fn plugin_plan(project: sdk_planning.Project, opts: PluginOptions) -> str fails { sdk.PluginError } {
@@ -182,14 +191,16 @@ priv fn recheck_owner(owner: sdk.RequestOwner) needs { ProjectReader, InstalledR
     selected_plugins(project_roots(plugin_roots()?)?, .Project)?.recheck(owner)?
 }
 
-layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
     fn execute(owner: sdk.RequestOwner, source: str, input: str) -> str fails { sdk.PluginError } {
         if owner.installed() { recheck_owner(owner)? }
         if SdkEvaluator.available() != 1 { fail .Engine }
         let output = std.bytes.Bytes.zeroed(65534)
+        PluginBudget.spend(.Worker(source.len() + input.len()))?
         let size = SdkEvaluator.execute(source, input, mut output.slice_mut(0, output.len()))
         if size == 65535 { fail .Limit }
         if size == 0 || size > output.len() { fail .Execution }
+        PluginBudget.spend(.Output(size))?
         output.to_str_range(0, size) ?? fail .Execution
     }
 }
