@@ -356,6 +356,10 @@ static bool random_uuid(uint8_t *out) {
     return true;
 }
 
+uint64_t lando_template_receipt_id_v1(uint8_t *out, size_t size) {
+    return size == 36 && random_uuid(out) ? OK : IO;
+}
+
 uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
                                    const uint8_t *plan, size_t length,
                                    uint64_t dry_run, uint64_t allow_lando) {
@@ -371,6 +375,10 @@ uint64_t lando_template_terminal_v1(void) {
 #include <stdint.h>
 
 uint64_t lando_template_terminal_v1(void) { return 0; }
+uint64_t lando_template_receipt_id_v1(uint8_t *out, size_t size) {
+    (void)out; (void)size;
+    return 1;
+}
 #if !defined(__APPLE__)
 uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
     (void)out;

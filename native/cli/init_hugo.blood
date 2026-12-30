@@ -3,7 +3,7 @@ namespace lando
 struct BundledInit { recipe: str, destination: str, name: str }
 
 fn bundled_init_request(args: Vec<str>) -> Option<BundledInit> {
-    if args.len() < 4 || args.len() > 10 { return .None }
+    if args.len() < 4 || args.len() > 16 { return .None }
     if (args[0] != "init" && args[0] != "apps:init") { return .None }
     let positional = !args[1].starts_with("-")
     let destination = if positional { args[1].clone() } else { "." }
@@ -30,25 +30,23 @@ fn bundled_init_request(args: Vec<str>) -> Option<BundledInit> {
             i += 1
         } else { return .None }
     }
-    // Without a positional destination, --name would also select a path.
-    let allowed = match templates.stock_init_target(recipe) {
-        .Some(.GeneratedHugo) => positional,
-        .Some(.EmptyDirectory) => destination == "." && (positional || name.is_empty()),
-        .None => false,
-    }
-    if yes && json && allowed {
-        return .Some(BundledInit { recipe, destination, name })
-    }
-    .None
+    if recipe.is_empty() || !yes || !json { return .None }
+    if !positional && !name.is_empty() { destination = name.clone() }
+    .Some(BundledInit { recipe, destination, name })
 }
 
 fn init_bundled_recipe(request: BundledInit) -> u8 needs { templates.Publication, std.sys.Stdio } {
     let .Ok(rows) = try std.json.decode<Vec<StockRecipe>>(recipe_defaults()) else { return 2 }
     for row in rows {
         if row.id != request.recipe { continue }
-        let scaffold = Vec.new<str>()
-        for item in row.outputs { scaffold.push(item.destination.clone()) }
-        return templates.init_recipe(request.recipe, row.landofile, scaffold, row.messages, request.destination, request.name)
+        let files = Vec.new<str>()
+        let bodies = Vec.new<str>()
+        for item in row.outputs {
+            files.push(item.destination.clone())
+            bodies.push(item.content.clone())
+        }
+        return templates.init_recipe(request.recipe, row.landofile, files, bodies, row.messages,
+            request.destination, request.name)
     }
     2
 }

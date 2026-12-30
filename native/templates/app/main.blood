@@ -3,6 +3,7 @@ namespace templates
 pub extern service Publication {
     fn terminal() -> u64 = "lando_template_terminal_v1"
     fn cwd(mut out: [u8]) -> u64 = "lando_template_cwd_v1"
+    fn receipt_id(mut out: [u8]) -> u64 = "lando_template_receipt_id_v1"
     fn init_empty(cwd: [u8], body: [u8], mut uuid: [u8]) -> u64 = "lando_template_init_empty_v1"
     fn init_hugo(cwd: [u8], starter: [u8], body: [u8], mut uuid: [u8]) -> u64 = "lando_template_init_hugo_v1"
     fn publish_owned(destination: [u8], plan: [u8], dry_run: u64, cwd: [u8]) -> u64 = "lando_template_publish_owned_v1"
