@@ -269,7 +269,7 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     let path = image_pull_path(client, reference)
     let req = engineapi.Request {
         method: .Post,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let stream = match try engineapi.open_stream(mutation_endpoint(client)?, req) {
@@ -417,7 +417,7 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
     let builder = engineapi.path_with_query(engineapi.build_path(["build"]), query)
     let req = engineapi.Request {
         method: .Post,
-        path: "${prefix(client.runtime)}$builder",
+        path: "${prefix(client)}$builder",
         content_type: "application/x-tar",
         control,
     }

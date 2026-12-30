@@ -3,6 +3,7 @@ Package {
     caps: [.Fs, .Net, .Random, .Clock, .Env, .Process]
     deps: [
         Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "provider", caps: [] }
         Dep { name: "plan", caps: [] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process] }

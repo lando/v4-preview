@@ -52,7 +52,7 @@ def load_plan(fake_root):
 
 
 class FakeEngine:
-    def __init__(self, plan, scenario="apply"):
+    def __init__(self, plan, scenario="apply", *, docker_minimum="1.43"):
         self.dir = tempfile.TemporaryDirectory(dir="/tmp")
         self.path = os.path.join(self.dir.name, "e.sock")
         self.sock = socket.socket(socket.AF_UNIX)
@@ -60,6 +60,7 @@ class FakeEngine:
         self.sock.listen(32)
         self.plan = plan
         self.scenario = scenario
+        self.docker_minimum = docker_minimum
         self.lock = threading.Lock()
         self.requests = []
         self.networks = {}
@@ -159,10 +160,18 @@ class FakeEngine:
         route = path.split("?", 1)[0]
         query = path.split("?", 1)[1] if "?" in path else ""
         if self.scenario == "docker":
-            if route == "/v1.44/info" and method == "GET":
+            if not route.startswith(("/v1.43/", "/v1.44/")) or "/libpod/" in route:
+                self.send(c, 400)
+                return
+            version, route = route.split("/", 2)[1:]
+            if version == "v1.43" and self.docker_minimum == "1.44":
+                self.send(c, 400, '{"message":"client version 1.43 is too old"}',
+                          extra="Min-API-Version: 1.44\r\nAPI-Version: 1.44\r\n")
+                return
+            if route == "info" and method == "GET":
                 self.send(c, 200, '{"ID":"test-docker-engine","DockerRootDir":"/var/lib/docker"}')
                 return
-            if route == "/v1.44/images/create" and method == "POST":
+            if route == "images/create" and method == "POST":
                 expected = "fromImage=test%2Fimage&tag=1"
                 if self.plan["services"]["web"]["artifact"].get("digest"):
                     expected = "fromImage=test%2Fimage%3A1%40sha256%3A" + "f" * 64
@@ -172,16 +181,13 @@ class FakeEngine:
                 self.docker_image = True
                 self.send(c, 200, '{"status":"Pulled"}\n')
                 return
-            if route.startswith("/v1.44/images/test%2Fimage%3A1") and route.endswith("/json") and method == "GET":
+            if route.startswith("images/test%2Fimage%3A1") and route.endswith("/json") and method == "GET":
                 if self.docker_image:
                     self.send(c, 200, '{"Id":"img-1","Config":{"User":""}}')
                 else:
                     self.send(c, 404)
                 return
-            if not route.startswith("/v1.44/") or "/libpod/" in route:
-                self.send(c, 400)
-                return
-            route = "/v6.0.0/" + route[len("/v1.44/"):]
+            route = "/v6.0.0/" + route
             if route.startswith("/v6.0.0/networks/") and route.endswith("/connect") and method == "POST":
                 name = route[len("/v6.0.0/networks/"):-len("/connect")]
                 data = json.loads(body)
@@ -733,29 +739,34 @@ def main():
             plan["provider"] = plan["services"]["web"]["provider"] = "docker"
             if digest is not None:
                 plan["services"]["web"]["artifact"]["digest"] = digest
-            engine = FakeEngine(plan, "docker")
+            minimum = "1.43" if digest is None else "1.44"
+            engine = FakeEngine(plan, "docker", docker_minimum=minimum)
             try:
                 desired = Path(root) / "plan.json"
                 desired.write_text(json.dumps(plan))
                 preparing = subprocess.run([str(probe), str(desired), engine.path, "prepare", "--docker"],
                                            capture_output=True, text=True, timeout=30)
                 source = "tag" if digest is None else "digest"
+                preferred = ["/v1.43/info"]
+                initial_reads = preferred if digest is None else [*preferred, "/v1.44/info"]
                 check(f"prepare pulls Docker image by {source} before creating app resources",
                       preparing.returncode == 0 and engine.docker_image and
-                      engine.created_labels is None and not engine.networks,
-                      preparing.stderr.strip())
+                      engine.created_labels is None and not engine.networks and
+                      [path for _, path, _ in engine.requests[:len(initial_reads)]] == initial_reads,
+                      f"{preparing.stderr.strip()} {engine.requests[:len(initial_reads)]}")
                 first = run_apply(probe, plan, engine, docker=True)
                 warm = run_apply(probe, plan, engine, docker=True)
                 pulls = [path for method, path, _ in engine.requests
-                         if method == "POST" and path.startswith("/v1.44/images/create?")]
+                         if method == "POST" and path.startswith(f"/v{minimum}/images/create?")]
                 creates = [path for method, path, _ in engine.requests
-                           if method == "POST" and path.startswith("/v1.44/containers/create?")]
+                           if method == "POST" and path.startswith(f"/v{minimum}/containers/create?")]
                 check(f"Docker pulls by {source}, then reuses the same container",
                       first.returncode == warm.returncode == 0 and
                       json.loads(first.stdout)["created"] == ["web"] and
                       json.loads(warm.stdout)["reused"] == ["web"] and
                       len(pulls) == len(creates) == 1 and
-                      all(path.startswith("/v1.44/") for _, path, _ in engine.requests),
+                      all(path.startswith(f"/v{minimum}/") for _, path, _ in engine.requests
+                          if path != "/v1.43/info"),
                       f"first={first.stderr.strip()} warm={warm.stderr.strip()}")
             finally:
                 engine.close()

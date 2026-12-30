@@ -414,7 +414,7 @@ fn seed_service_environment(client: Client, service: plan.ServicePlan, id: str, 
     let archive_len = archive.len()
     let req = engineapi.Request {
         method: .Put,
-        path: "${prefix(client.runtime)}${engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "archive"]), [("path", "/etc")])}",
+        path: "${prefix(client)}${engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "archive"]), [("path", "/etc")])}",
         content_type: "application/x-tar",
         control,
     }
@@ -709,7 +709,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     if has_stdin {
         let req = engineapi.Request {
             method: .Post,
-            path: "${prefix(client.runtime)}$start_path",
+            path: "${prefix(client)}$start_path",
             body: std.bytes.of_str("{\"Detach\":false,\"Tty\":false}"),
             content_type: "application/json",
             upgrade: true,
@@ -770,7 +770,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     } else {
         let req = engineapi.Request {
             method: .Post,
-            path: "${prefix(client.runtime)}$start_path",
+            path: "${prefix(client)}$start_path",
             body: std.bytes.of_str("{\"Detach\":false,\"Tty\":false}"),
             content_type: "application/json",
             control,

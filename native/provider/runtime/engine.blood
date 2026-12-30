@@ -34,7 +34,8 @@ struct EngineObservation {
 }
 
 fn clone_client(client: Client) -> Client {
-    Client { runtime: client.runtime.clone(), managed: client.managed.clone(), docker_gateway_priority: client.docker_gateway_priority }
+    Client { runtime: client.runtime.clone(), managed: client.managed.clone(), docker_api: client.docker_api,
+        docker_gateway_priority: client.docker_gateway_priority }
 }
 
 fn supports_gateway_priority(headers: Map<str, str>) -> bool {
@@ -59,10 +60,10 @@ fn nested_str(value: std.json.Value, outer: str, inner: str) -> Option<str> {
     }
 }
 
-fn read_engine_identity(client: Client, control: engineapi.Control)
+fn read_engine_identity(mut client: Client, control: engineapi.Control)
     -> EngineObservation needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
-    let response = get(client, path, control, "engine.info")?
+    let response = checked_get(mut client, path, control, "engine.info")?
     if response.status != 200 {
         fail Failure.Http { operation: "engine.info", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
@@ -103,7 +104,8 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
                 parts.push("docker")
                 parts.push(id.clone())
                 EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: id,
-                    docker_gateway_priority: supports_gateway_priority(response.headers) }
+                    docker_gateway_priority: client.runtime.docker_api_version.trim().is_empty() &&
+                        supports_gateway_priority(response.headers) }
             }
         },
     }
@@ -121,7 +123,11 @@ fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failu
 
 pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
     -> CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let client = Client { runtime }
+    open_engine_client(move checked_client(move runtime)?, expected, token)?
+}
+
+fn open_engine_client(move client: Client, expected: Option<EngineIdentity>, token: CancelToken)
+    -> CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let observed = match managed_paths(client.runtime) {
         .Some(paths) => {
             let proof = verify_managed(paths, control_of(token))?
@@ -129,7 +135,7 @@ pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, toke
             client.managed = .Some(proof)
             EngineObservation { identity: observed, generation: "" }
         },
-        .None => read_engine_identity(client, control_of(token))?,
+        .None => read_engine_identity(mut client, control_of(token))?,
     }
     match expected {
         .Some(want) => if !placement_matches(want, observed.identity) {
@@ -148,11 +154,11 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
         reverify_managed(proof)?
         return clone_client(engine.client)
     }
-    let observed = read_engine_identity(engine.client, control_of(token))?
+    let client = clone_client(engine.client)
+    let observed = read_engine_identity(mut client, control_of(token))?
     if observed.identity.fingerprint != engine.identity.fingerprint || observed.generation != engine.generation {
         fail placement_refused(engine.identity, observed.identity)
     }
-    let client = clone_client(engine.client)
     client.docker_gateway_priority = observed.docker_gateway_priority
     client
 }
@@ -162,7 +168,8 @@ pub fn check_managed_api(paths: state.Paths, token: CancelToken) -> u64
     let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
         data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
     let engine = open_engine(move runtime, .None, token)?
-    let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
+    let client = engine_client(engine, token)?
+    let observed = read_engine_identity(mut client, control_of(token))?
     if observed.generation != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
@@ -197,7 +204,8 @@ pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInven
         data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
     let engine = open_engine(move runtime, .None, token)?
     // The local proof names the process, not where it keeps its data. Ask it.
-    let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
+    let client = engine_client(engine, token)?
+    let observed = read_engine_identity(mut client, control_of(token))?
     if observed.generation != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
