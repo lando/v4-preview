@@ -18,7 +18,7 @@ fn snapshot_database(request: ops.Request, input: CommandInput, inv: Invocation)
 }
 
 fn listed_database_snapshots(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
     let id = "db:snapshots"
     for flag in ["from-app", "from-path"] {
         if first_value(input, flag).is_some() { return not_ported(id, "--$flag", inv) }

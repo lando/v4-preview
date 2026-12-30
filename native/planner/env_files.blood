@@ -1,0 +1,54 @@
+namespace planner
+
+// The files that `env_file` names. Each sets variables that `environment` can replace.
+
+/// The document with what its env files set. The app's own files apply to every
+/// service, below the files of the service.
+fn with_env_files(ctx: PlannerContext, resolved: std.json.Value) -> std.Result<std.json.Value, Issue> {
+    let shared = object_field(resolved, "serviceDefaults") ?? json_null()
+    let common = add_env_files(ctx, json_object([]), shared, ["serviceDefaults"])?
+    let out = resolved.clone()
+    for name in entry_names(raw_field(resolved, "services")) {
+        let owner: Vec<landofile.PathPart> = [.Key("services"), .Key(name.clone())]
+        let .Some(service) = value_at(out, owner) else { continue }
+        if object_field(service, "from") is .Some(_) { continue }
+        let environment = add_env_files(ctx, common, service, ["services", name.clone()])?
+        if entry_names(.Some(environment.clone())).is_empty() { continue }
+        let own = object_field(service, "environment")
+        for key in entry_names(own) { if definition(own, key) is .Some(value) { environment = landofile.object_put(environment, key, value) } }
+        let changed = landofile.object_put(service, "environment", environment.clone())
+        out = replace_at(out, owner, changed)
+    }
+    .Ok(out)
+}
+
+fn add_env_files(ctx: PlannerContext, before: std.json.Value, owner: std.json.Value, path: Vec<str>) -> std.Result<std.json.Value, Issue> {
+    let environment = before.clone()
+    let files = env_file_paths(owner)
+    for index in 0..files.len() {
+        for (key, value) in read_env_file(ctx, append_index_path(append_str_path(path, "env_file"), index), files[index])? {
+            environment = landofile.object_put(environment, key, json_str(value))
+        }
+    }
+    .Ok(environment)
+}
+
+fn env_file_paths(owner: std.json.Value) -> Vec<str> {
+    match object_field(owner, "env_file") {
+        .Some(.Str { value }) => [value.clone()],
+        .Some(.List { items }) => items.view_of().to_vec().map { item => raw_string(item) ?? "" },
+        _ => [],
+    }
+}
+
+fn read_env_file(ctx: PlannerContext, path: Vec<str>, authored: str) -> std.Result<Vec<(str, str)>, Issue> {
+    if authored.contains("{{") { return .Err(unsupported_setting(path)) }
+    let source = named_path(ctx.app_root, ctx.host.env_home ?? ctx.host.home, authored)
+    let remedy = "Create a readable env file at that path or remove it from env_file."
+    let .Some(file) = file_fact(ctx, source) else { return .Err(validation_issue(path, "Unable to read env file ${source}.", remedy)) }
+    if !file.present { return .Err(validation_issue(path, "Unable to read env file ${source}.", remedy)) }
+    match try landofile.parse_env_file(file.text) {
+        .Ok(entries) => .Ok(entries),
+        .Err(error) => .Err(validation_issue(path, "Invalid env file entry at ${source}:${error.line}: ${error.message}", "Use KEY=VALUE entries, optionally prefixed with export.")),
+    }
+}

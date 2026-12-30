@@ -8,6 +8,7 @@ pub struct Outcome {
 // Typed setup failure. Variants map to the reference provider error tags.
 pub enum Failure {
     Unavailable { message: str, remediation: str }
+    BundleFetch(BundleDownload)
     BundleChecksum { message: str, remediation: str }
     RuntimeExtract { message: str, remediation: str }
     RuntimeLaunch { message: str, remediation: str }
@@ -27,6 +28,7 @@ pub enum Failure {
 pub fn Failure.tag(failure: Failure) -> str {
     match failure {
         .Unavailable { .. } => "ProviderUnavailableError"
+        .BundleFetch(_) => "ProviderUnavailableError"
         .BundleChecksum { .. } => "ProviderBundleChecksumError"
         .RuntimeExtract { .. } => "ProviderRuntimeExtractError"
         .RuntimeLaunch { .. } => "RuntimeLaunchError"
@@ -57,6 +59,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .ShutdownBusy { containers } => "The managed runtime was left running: ${std.text.join(containers, ", ")}.",
         .UnportedSetup { features } => "Native setup does not implement ${std.text.join(features, ", ")}. Nothing was changed.",
         .RouterChange(error) => error.message(),
+        .BundleFetch(download) => download.message(),
         .TrustChange { message, .. } => message.clone(),
     }
 }
@@ -73,6 +76,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
         .RouterChange(.InstallFailed) => "Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports.",
         .RouterChange(_) => "Rerun `lando setup` so Lando can plan it again.",
+        .BundleFetch(download) => "${download.remediation()} Then run `lando setup` to finish installing the Lando runtime.",
         .TrustChange { stale, .. } => if stale { "Rerun `lando setup` so Lando can plan it again." }
             else { "Check the CA and trust store, then rerun `lando setup`, or use `--skip-install-ca`." },
     }
@@ -167,8 +171,6 @@ pub struct SetupPlan {
     pub socket_path: str
     pub runtime_bin_dir: str
     pub runtime_dir: str
-    pub private_runtime_dir: str
-    pub runtime_base: str
     pub elevation: str
     pub skipped: Vec<str>
     pub changes: Vec<str>

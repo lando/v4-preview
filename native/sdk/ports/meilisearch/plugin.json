@@ -1,0 +1,33 @@
+{
+  "api": 3,
+  "name": "@outside/meilisearch",
+  "version": "1.0.0",
+  "capabilities": [],
+  "entry": "index.js",
+  "serviceTypes": [{
+    "id": "outside-meilisearch",
+    "base": "lando",
+    "versions": ["1"],
+    "artifacts": { "default": "getmeili/meilisearch:v1.11", "1": "getmeili/meilisearch:v1.11" },
+    "identity": { "defaultUser": "root", "homes": { "root": "/root" } },
+    "port": 7700,
+    "environmentInputs": ["MEILI_HTTP_ADDR"],
+    "worker": true
+  }],
+  "serviceFeatures": [{
+    "id": "outside.meilisearch",
+    "defaults": {
+      "environment": {
+        "MEILI_MASTER_KEY": "lando",
+        "MEILI_NO_ANALYTICS": "true",
+        "MEILI_ENV": "development",
+        "MEILI_HTTP_ADDR": "0.0.0.0:{{port}}"
+      },
+      "storage": [{ "kind": "service-data", "store": "meilisearch-data", "target": "/meili_data" }],
+      "healthcheck": {
+        "argv": ["sh", "-c", "curl -sf http://localhost:{{port}}/health"],
+        "startPeriodSeconds": 30
+      }
+    }
+  }]
+}

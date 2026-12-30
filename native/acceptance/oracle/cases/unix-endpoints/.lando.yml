@@ -1,0 +1,8 @@
+name: unix-endpoints
+services:
+  web:
+    type: compose
+    image: alpine:3
+    endpoints:
+      - { kind: internal, protocol: unix, socketPath: /run/app.sock, name: app }
+      - { kind: published, protocol: http, port: 8080, name: web, publication: { bindAddress: "::1", hostPort: 8081 } }

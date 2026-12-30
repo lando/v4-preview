@@ -49,26 +49,27 @@ def main(binary: Path) -> None:
                     assert error["cause"]["kind"] == "connect", (label, error)
                 else:
                     assert error["providerId"] == selected and error["operation"] == "setup", (label, error)
-            landofile.write_text(
-                "name: provider-check\n"
-                "secrets:\n"
-                "  npmrc:\n"
-                "    content: 'auth=${secret:WIRE_FIXTURE_TOKEN}'\n"
-                "services:\n"
-                "  web:\n"
-                "    type: node:lts\n"
-                "    secrets: [npmrc]\n"
+            node = "name: provider-check\nservices:\n  web:\n    type: node:lts\n"
+            approvals = (
+                (node + "    secrets: [npmrc]\nsecrets:\n  npmrc:\n    content: 'auth=${secret:WIRE_FIXTURE_TOKEN}'\n",
+                 ["secrets", "npmrc", "content"]),
+                (node + 'tooling:\n  deploy:\n    service: web\n    cmd: "test -n \'${secret:DEPLOY_TOKEN}\'"\n',
+                 ["tooling", "deploy", "cmd"]),
             )
-            invocation = subprocess.run(
-                [str(binary), "start", "--format=json"], cwd=app, capture_output=True, text=True,
-                timeout=20, env={
-                    "HOME": str(root / "home"), "PATH": "/usr/bin:/bin", "TERM": "dumb",
-                    "LANDO_TELEMETRY": "0", "LANDO_PROVIDER": "docker", "DOCKER_HOST": f"unix://{missing}",
-                },
-            )
-            error = json.loads(invocation.stdout.splitlines()[-1])["envelope"]["error"]
-            assert invocation.returncode == 1 and error["_tag"] == "HostApprovalRequiredError", error
-            assert any(item["path"] == ["secrets", "npmrc", "content"] for item in error["items"]), error
+            for landofile_text, expected_path in approvals:
+                landofile.write_text(landofile_text)
+                invocation = subprocess.run(
+                    [str(binary), "start", "--format=json"], cwd=app, capture_output=True, text=True,
+                    timeout=20, env={
+                        "HOME": str(root / "home"), "PATH": "/usr/bin:/bin", "TERM": "dumb",
+                        "LANDO_TELEMETRY": "0", "LANDO_PROVIDER": "docker", "DOCKER_HOST": f"unix://{missing}",
+                    },
+                )
+                error = json.loads(invocation.stdout.splitlines()[-1])["envelope"]["error"]
+                assert invocation.returncode == 1 and error["_tag"] == "HostApprovalRequiredError", error
+                assert [(item["kind"], item["path"]) for item in error["items"]] == [
+                    ("secret-reference", expected_path)
+                ], error
         print("Shipped provider selection and absent/stopped Docker diagnostics passed")
 
 

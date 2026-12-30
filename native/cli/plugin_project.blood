@@ -95,3 +95,23 @@ priv fn selected_source() -> Option<(trust.ProjectRoot, sdk.PluginRoots, landofi
     if roots.selected.is_empty() && roots.tasks.is_empty() { return .None }
     .Some((pin, roots, document))
 }
+
+priv struct SelectedPlan {
+    input: (trust.ProjectRoot, trust.ProjectInput)
+    observer: Option<str> = .None
+}
+
+priv fn selected_plan(activating: bool) -> Option<SelectedPlan>
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, engineapi.UnixConnector,
+        std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    let .Some((pin, roots, document)) = selected_source() else { return .None }
+    let project = desired_project(roots, document, [])?
+    if activating {
+        for task in project.tasks { if !task.approved { fail .Capability } }
+        project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
+    }
+    .Some(SelectedPlan {
+        input: (pin, plugin_trust_input(document, project)?),
+        observer: if project.observes_terminal { .Some(project.activation.clone()) } else { .None },
+    })
+}

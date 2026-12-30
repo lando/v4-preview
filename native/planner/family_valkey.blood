@@ -29,12 +29,6 @@ fn apply_valkey_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { persist: true }) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? VALKEY_DEFAULT_PORT
     draft.plan_type = "valkey"
@@ -60,7 +54,6 @@ fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     .Ok(())
 }
 
-fn valkey_claims() -> Vec<str> { ["persist", "healthcheck", "readiness", "home"] }
 pub fn valkey_family() -> Family {
-    Family { id: "valkey", base: "lando", claims: valkey_claims, resolve: valkey_family_resolve }
+    Family { id: "valkey", base: "lando", resolve: valkey_family_resolve }
 }

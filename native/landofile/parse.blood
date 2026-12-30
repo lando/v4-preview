@@ -75,7 +75,10 @@ priv fn Parser.parse_primary(mut p: Parser) -> Expr fails { Error } {
     if p.tok.kind == .Number {
         let text = p.tok.text.clone()
         p.advance()?
-        return literal_number(text)
+        let value = std.num.parse_f64(text) ?? fail p.fail("Expression number exceeds the finite range.")
+        if !value.is_finite() { fail p.fail("Expression number exceeds the finite range.") }
+        if value == 0.0 && text.starts_with("-") { fail p.fail("A negative zero is not supported by this build.") }
+        return .Literal(json_number(value))
     }
     if p.tok.kind == .String {
         let text = p.tok.text.clone()
@@ -115,49 +118,41 @@ priv fn Parser.parse_primary(mut p: Parser) -> Expr fails { Error } {
     fail p.fail("Expected expression.")
 }
 
-priv fn with_seg(head: str, segs: Vec<Seg>, move seg: Seg) -> Expr {
-    let next: Vec<Seg> = []
-    for s in segs { next.push(s.clone()) }
-    next.push(move seg)
-    .Path { head: head.clone(), segs: next }
-}
-
-priv fn Parser.append_member(expr: Expr, member: str) -> Expr {
-    if expr is .Path { head, segs } {
-        return with_seg(head, segs, .Prop(member.clone()))
+priv fn append_seg(expr: Expr, grouped: bool, move seg: Seg) -> Expr {
+    match expr {
+        .Path { head, segs } if !grouped => { let next = segs.clone(); next.push(move seg); .Path { head: head.clone(), segs: next } },
+        .Access { target, segs } => { let next = segs.clone(); next.push(move seg); .Access { target: target.clone(), segs: next } },
+        _ => .Access { target: std.Box.new(expr.clone()), segs: [move seg] },
     }
-    call_expr("get", [expr.clone(), literal_str(member)])
 }
 
-priv fn Parser.append_index(mut p: Parser, expr: Expr) -> Expr fails { Error } {
+priv fn Parser.parse_index(mut p: Parser) -> Seg fails { Error } {
     let key = p.parse_ternary()?
     p.expect("]")?
-    if expr is .Path { head, segs } {
-        if key is .Literal(v) {
-            if v is .Str(s) { return with_seg(head, segs, .Key(s.clone())) }
-            if v.as_i64() is .Some(n) { return with_seg(head, segs, .Index(n)) }
-        }
-        return with_seg(head, segs, .Dyn(std.Box.new(key)))
-    }
-    call_expr("get", [expr.clone(), key])
+    let .Literal(value) = key else { return .Dyn(std.Box.new(key)) }
+    if value is .Str(name) { return .Key(name.clone()) }
+    if !value.is_number() { return .Dyn(std.Box.new(key)) }
+    let .Some(at) = value.as_i64() else { fail p.fail("Numeric path indexes must be integers.") }
+    .Index(at)
 }
 
 priv fn Parser.parse_postfix(mut p: Parser) -> Expr fails { Error } {
+    let grouped = p.tok.kind == .Symbol && p.tok.text == "("
     let expr = p.parse_primary()?
     loop {
         if p.eat(".")? {
             let member = p.expect_ident("Expected property name after '.'.")?
             if expr is .Path { head, segs } {
-                if segs.is_empty() && namespace_name(head) {
+                if segs.is_empty() && !grouped && namespace_name(head) {
                     expr = path_expr("$head.$member")
                     continue
                 }
             }
-            expr = Parser.append_member(expr, member)
+            expr = append_seg(expr, grouped, .Prop(member))
             continue
         }
         if p.eat("[")? {
-            expr = p.append_index(expr)?
+            expr = append_seg(expr, grouped, p.parse_index()?)
             continue
         }
         if p.eat("(")? {
@@ -259,10 +254,13 @@ pub fn parse_expr(source: str) -> Expr fails { Error } {
     expr
 }
 
-priv fn scan_code(source: str, start: u64) -> u64 fails { Error } {
-    let depth = 0u64
-    let i = start
+// Where the tag ends, and whether `-` in front of its braces drops the space after it.
+fn close_tag(source: str, start: u64) -> Option<(u64, bool)> {
     let quote = 0u8
+    let paren = 0u64
+    let bracket = 0u64
+    let brace = 0u64
+    let i = start
     while i < source.len() {
         let b = source.byte(i)
         if quote != 0 {
@@ -272,17 +270,19 @@ priv fn scan_code(source: str, start: u64) -> u64 fails { Error } {
             continue
         }
         if b == '"' || b == '\'' { quote = b; i += 1; continue }
-        if b == '{' { depth += 1; i += 1; continue }
-        if b == '}' {
-            if depth == 0 && i + 1 < source.len() && source.byte(i + 1) == '}' { return i }
-            if depth > 0 { depth -= 1 }
-            i += 1
-            continue
+        if paren == 0 && bracket == 0 && brace == 0 {
+            if source.matches_at(i, "-}}") { return .Some((i, true)) }
+            if source.matches_at(i, "}}") { return .Some((i, false)) }
         }
+        if b == '(' { paren += 1 }
+        if b == ')' && paren > 0 { paren -= 1 }
+        if b == '[' { bracket += 1 }
+        if b == ']' && bracket > 0 { bracket -= 1 }
+        if b == '{' { brace += 1 }
+        if b == '}' && brace > 0 { brace -= 1 }
         i += 1
     }
-    fail Error.syntax("", "Unterminated {{ }} expression.",
-        "Close the {{ }} expression, or write {{{{ to keep {{ as text.")
+    .None
 }
 
 priv fn parse_shell_piece(text: str, start: u64) -> Piece fails { Error } {
@@ -337,7 +337,6 @@ priv fn parse_shell_piece(text: str, start: u64) -> Piece fails { Error } {
 pub fn parse_template(text: str) -> Template fails { Error } {
     let pieces: Vec<Piece> = []
     let i = 0u64
-    let whole = text.starts_with("{{") && text.ends_with("}}") && !text.starts_with("{{{{")
     while i < text.len() {
         if text.matches_at(i, "{{{{") {
             pieces.push(.Text("{{"))
@@ -350,10 +349,23 @@ pub fn parse_template(text: str) -> Template fails { Error } {
             continue
         }
         if text.matches_at(i, "{{") {
-            let end = scan_code(text, i + 2)?
-            let code = text[i+2..end].trim().clone()
-            pieces.push(.Code(parse_expr(code)?))
-            i = end + 2
+            if text.matches_at(i, "{{#") {
+                let length = text[i + 3..].find("#}}") ?? fail unterminated_tag()
+                pieces.push(.Comment(text[i + 3..i + 3 + length].clone()))
+                i += length + 6
+                continue
+            }
+            if text.matches_at(i, "{{-") { pieces.push(.TrimBefore); i += 1 }
+            let (end, trims) = close_tag(text, i + 2) ?? fail unterminated_tag()
+            pieces.push(.Code(parse_expr(text[i + 2..end].trim())?))
+            if trims { pieces.push(.TrimAfter) }
+            i = end + if trims { 3 } else { 2 }
+            continue
+        }
+        if text.matches_at(i, "$${{") {
+            let end = other_expression_end(text, i + 3) ?? fail Error.syntax("", "Unterminated literal expression.", "Close the $${{ }} expression with }}.")
+            pieces.push(.Text(text[i..end].clone()))
+            i = end
             continue
         }
         if text.matches_at(i, "$${") {
@@ -370,10 +382,33 @@ pub fn parse_template(text: str) -> Template fails { Error } {
         }
         pieces.push(.Text(text[start..i].clone()))
     }
-    if whole && pieces.len() == 1 {
-        if pieces[0] is .Code(_) { return Template { whole: true, pieces } }
+    let parts = pieces.filter { piece => !(piece is .TrimBefore || piece is .TrimAfter) }
+    Template { whole: parts.len() == 1 && parts[0] is .Code(_), pieces }
+}
+
+// `$${{ }}` belongs to a workflow file's own expressions and stays as text.
+fn other_expression_end(text: str, start: u64) -> Option<u64> {
+    let quoted = false
+    for i in start..text.len() {
+        if text.byte(i) == '\'' { quoted = !quoted } else if !quoted && text.matches_at(i, "}}") { return .Some(i + 2) }
     }
-    Template { whole: false, pieces }
+    .None
+}
+
+/// Text that `parse_template` reads back as this text.
+pub fn literal_source(text: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < text.len() {
+        if text.matches_at(at, "{{") { out.push("{{{{"); at += 2 }
+        else if text.matches_at(at, "$${") { out.push("$$$${"); at += 2 }
+        else { let next = std.text.decode_char(text, at).len; out.push(text[at..at + next]); at += next }
+    }
+    out
+}
+
+fn unterminated_tag() -> Error {
+    Error.syntax("", "Unterminated {{ }} expression.", "Close the {{ }} expression, or write {{{{ to keep {{ as text.")
 }
 
 pub fn has_opener(text: str) -> bool { text.contains("{{") || text.contains("$${") }

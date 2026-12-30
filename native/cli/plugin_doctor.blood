@@ -1,0 +1,38 @@
+namespace lando
+
+priv layer InstalledChecks: doctor.ProviderChecks
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
+        std.sys.Env, std.sys.Fs, state.StateHost } {
+    fn inspect(facts: doctor.ExecutableLocationFacts) -> doctor.SectionResult {
+        PluginBudget.resume()
+        defer PluginBudget.pause_for_lifecycle()
+        let extra = doctor.SectionResult {}
+        let .Some((_, roots, _)) = selected_source() else { return extra }
+        let plugins = selected_plugins(roots, .Project) ?? return extra
+        // Only the host sees the candidate and running paths.
+        let same: Option<bool> = if facts.candidate_path is .Some(path) && facts.running_path is .Some(running) {
+            .Some(path == running)
+        } else { .None }
+        let input = sdk.ExecutableFacts { runningAsLando: facts.running_basename is "lando" | "lando4",
+            candidate: facts.candidate_kind.clone(), same }
+        let mask = ui.redactor([])
+        for check in plugins.doctor_checks(input) {
+            let .Some(result) = check.result else {
+                extra.skipped.push(doctor.Skip { section: "provider", check: .Some(check.name.clone()),
+                    reason: "The plugin check did not return a valid finding." })
+                continue
+            }
+            let solutions = Vec.new<doctor.Solution>()
+            if result.advice is .Some(text) { solutions.push(doctor.manual(mask.text(text))) }
+            let finding = match result.status {
+                .Pass => doctor.pass_check_with_solutions(check.name, [], solutions),
+                .Warn => doctor.warn_check(check.name, [], solutions),
+                .Fail => doctor.fail_check(check.name, [], solutions),
+            }
+            finding.runtime_status = .Some(mask.text(result.runtime_status))
+            finding.contributor = .Some(check.contributor.clone())
+            extra.findings.push(doctor.at("provider", finding))
+        }
+        extra
+    }
+}

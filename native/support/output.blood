@@ -8,6 +8,7 @@ pub struct Response {
     pub status: u8 = 0,
     // Said on stderr before the result, such as a warning about it.
     pub notice: str = "",
+    pub events: Vec<str> = [],
 }
 
 pub fn line(text: str) -> Response {

@@ -1,0 +1,8 @@
+name: two-mailpits
+services:
+  web:
+    type: php:8.3
+  mail:
+    type: mailpit
+  other:
+    type: mailpit

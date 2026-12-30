@@ -2,10 +2,6 @@ namespace planner
 
 const RUBY_EXTENSION: str = "lando-service-ruby"
 
-fn ruby_claims() -> Vec<str> {
-    ["framework", "webroot"]
-}
-
 fn ruby_validate_framework(raw: Option<str>) -> std.Result<LangPreset, Issue> {
     let value = match raw.clone() { .Some(text) => text, .None => "none" }
     for preset in ruby_presets() {
@@ -100,9 +96,7 @@ fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
             .Err(issue) => return .Err(issue),
         }
     } else if draft.config.webroot is .Some(_) {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(draft.name.clone()); path.push("webroot")
-        return .Err(unsupported_setting(path))
+        return .Err(unread_setting(draft.name, "webroot", "ruby"))
     }
     draft.plan_type = "ruby:${version}"
     draft.service_type_id = "ruby:${version}"
@@ -120,5 +114,5 @@ fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
 }
 
 pub fn ruby_family() -> Family {
-    Family { id: "ruby", base: "lando", claims: ruby_claims, resolve: ruby_family_resolve }
+    Family { id: "ruby", base: "lando", reads: ["framework", "webroot"], resolve: ruby_family_resolve }
 }

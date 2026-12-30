@@ -5,6 +5,7 @@ import {
   planLoadedApp,
   plannedAppTarget,
   resolveDesiredAppTargetAtRoot,
+  resolveDesiredAppTargetReadOnlyAtRoot,
   withTargetPlan,
 } from "../landofile/app-resolution.ts";
 import { seedRefused, selectSeedProfiles } from "./checkpoint-seed-selection.ts";
@@ -27,16 +28,25 @@ export const isolatedNameOverridden = (path: AbsolutePath) =>
     remediation: "Remove the overriding app name from the worktree's .lando.user configuration.",
   });
 
+/** `check` makes the plan `start` would use, without repairing files or asking the provider. */
+type WorktreeStartMode = "start" | "check";
+
 /** Worktree activation consumes profiles before handing a create request to the provider. */
-const selectWorktreeStart = Effect.fnUntraced(function* (root: AbsolutePath, profiles: readonly string[]) {
-  const preview = yield* resolveDesiredAppTargetAtRoot(root, "available", "existing");
+const selectWorktreeStart = Effect.fnUntraced(function* (
+  root: AbsolutePath,
+  profiles: readonly string[],
+  mode: WorktreeStartMode = "start",
+) {
+  const resolve = mode === "check" ? resolveDesiredAppTargetReadOnlyAtRoot : resolveDesiredAppTargetAtRoot;
+  const preview = yield* resolve(root, "available", "existing");
   const selected = yield* selectSeedProfiles(preview.plan, profiles);
-  return { preview, selected };
+  return { preview, selected, mode };
 });
 
 const planWorktreeStart = Effect.fnUntraced(function* ({
   preview,
   selected,
+  mode,
 }: Effect.Success<ReturnType<typeof selectWorktreeStart>>) {
   const root = preview.root;
   const services = Object.values(selected.services).map(({ name }) => name);
@@ -63,7 +73,8 @@ const planWorktreeStart = Effect.fnUntraced(function* ({
             ),
           },
   };
-  const options = { capabilities: "live", purpose: "create" } as const;
+  const check = mode === "check";
+  const options = { capabilities: check ? "available" : "live", purpose: "create", readOnly: check } as const;
   const plan = yield* planLoadedApp(landofile, options);
   const launch = yield* selectRebuildPlan(plan, services);
   if (Object.values(launch.services).some(({ name }) => !Object.hasOwn(selected.services, name)))
@@ -79,8 +90,11 @@ const planWorktreeStart = Effect.fnUntraced(function* ({
   };
 });
 
-export const resolveWorktreeStart = (root: AbsolutePath, profiles: readonly string[]) =>
-  selectWorktreeStart(root, profiles).pipe(Effect.flatMap(planWorktreeStart));
+export const resolveWorktreeStart = (
+  root: AbsolutePath,
+  profiles: readonly string[],
+  mode?: WorktreeStartMode,
+) => selectWorktreeStart(root, profiles, mode).pipe(Effect.flatMap(planWorktreeStart));
 
 export type WorktreeSeed = WorktreeTarget & {
   readonly fromCheckpoint?: string;

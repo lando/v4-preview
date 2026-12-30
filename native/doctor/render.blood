@@ -551,9 +551,9 @@ pub fn render_text(report: Report, options: RenderOptions) -> str {
             let label = skip.check ?? skip.section
             if ui.secret_field(label) {
                 lines.push("$label: [redacted]")
-                continue
+            } else {
+                lines.push("$label: SKIPPED")
             }
-            lines.push("$label: SKIPPED")
             if skip.check is .Some(_) { lines.push("section: ${skip.section}") }
             lines.push("reason: ${skip.reason}")
         }

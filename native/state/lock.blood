@@ -2,6 +2,8 @@ namespace state
 
 pub extern service StateHost {
     fn fd_owner(fd: i32) -> i64 = "lando_state_fd_owner_v1"
+    fn fd_dir_access(fd: i32, mode: u32) -> i64 = "lando_state_fd_dir_access_v1"
+    fn write_access(mode: u32, gid: u32, owner: u32, caller: u32) -> u32 = "lando_state_write_access_v1"
     fn app_lock_enter(key: [u8]) -> i32 = "lando_state_app_lock_enter_v1"
     fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
     fn consent_owner(fd: i32) -> i64 = "lando_state_consent_owner_v1"
@@ -134,7 +136,7 @@ fn realpath_parent(path: str) -> Result<str, LockError> needs { std.sys.Fs } {
     let .Ok(parent) = try std.path.parent(path.clone()) else {
         return .Err(LockError.Io { path: path.clone(), message: "Lock path has no parent directory." })
     }
-    let made = try std.sys.Fs.make_dir_all(parent.clone())
+    let made = try make_dirs(parent)
     if made is .Err { return .Err(LockError.Io { path: path.clone(), message: "Could not create the lock directory." }) }
     match try std.sys.Fs.resolve(parent.clone()) {
         .Ok(resolved) => {

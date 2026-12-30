@@ -29,8 +29,12 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
     }
 }
 
+pub service ProviderChecks {
+    fn inspect(facts: ExecutableLocationFacts) -> SectionResult;
+}
+
 pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
-    fetch.Native,
+    fetch.Native, ProviderChecks,
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let started = std.sys.Clock.now()
@@ -55,6 +59,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     let skipped: Vec<Skip> = []
     let provider_result: Option<Provider> = .None
     let section_times: Vec<(str, u64)> = [("global-config", (std.sys.Clock.now() - started) / 1_000_000)]
+    let budget = doctor_budget(env)
     for section_value in section_ids() {
         let section = section_value.clone()
         if section == "global-config" { continue }
@@ -83,6 +88,9 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let result = observe_provider_section(sources.tree, paths_value, host, env, options, version)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
+            let extra = ProviderChecks.inspect(result.executable)
+            for finding in extra.findings { findings.push(finding.clone()) }
+            for skip in extra.skipped { skipped.push(skip.clone()) }
             provider_result = result.provider
         } else if section == "certificate-authority" {
             let finding = certs_check(observe_certs(paths_value, host, env, options.fix))
@@ -124,7 +132,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
         } else if section == "template-consents" {
             findings.push(at("template-consents", template_consents_check(observe_template_consents(paths_value.clone()))))
         } else if section == "orphaned-volume-snapshots" {
-            match snapshot_inventory(paths_value, env) {
+            match snapshot_inventory(paths_value, env, ends_in(budget.section_ms)) {
                 .Observed(facts) => findings.push(at(section, orphaned_snapshots_check(facts))),
                 .Absent => findings.push(at(section, orphaned_snapshots_check(OrphanedSnapshotsFacts {
                     count: 0, size: "0 B", note: .Some("Skipped unavailable providers: lando, podman. No stopped runtime was started."),
@@ -143,18 +151,18 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "app-listeners" {
-            let result = observe_app_listeners(paths_value, version)
+            let result = observe_app_listeners(paths_value, version, ends_in(budget.section_ms))
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "unused-volumes" {
             let observation = if (try std.sys.Fs.resolve(".")) is .Ok(cwd) {
-                ops.inspect_app_volumes(paths_value, cwd, version)
+                ops.inspect_app_volumes(paths_value, cwd, version, ends_in(budget.section_ms))
             } else { ops.VolumeInspection.Unverified("Could not resolve the working directory.") }
             let result = volumes_section(observation)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "database-credentials" {
-            let result = observe_database_credentials(paths_value, version)
+            let result = observe_database_credentials(paths_value, version, ends_in(budget.section_ms))
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "app-version-constraints" {
             if !has_no_version_constraints(env) {

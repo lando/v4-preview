@@ -83,28 +83,6 @@ pub fn data_artifact(reference: DataType, authored_image: Option<str>) -> Option
 
 // ===== Authoring validation =====
 
-fn is_core_env_key(key: str) -> bool {
-    core_service_env_keys().contains(key)
-}
-
-pub fn validate_data_environment(name: str, environment: Map<str, std.json.Value>) -> Option<Issue> {
-    let reserved = Vec.new<str>()
-    for key in environment.keys_view() {
-        if is_core_env_key(key.clone()) { reserved.push(key.clone()) }
-    }
-    if reserved.len() == 0 { return .None }
-    let joined = ""
-    for i in 0..reserved.len() {
-        if i > 0 { joined.push(", ") }
-        joined.push(reserved[i].clone())
-    }
-    let path = Vec.new<str>()
-    path.push("services"); path.push(name.clone()); path.push("environment"); path.push(reserved[0].clone())
-    .Some(validation_issue(path,
-        "User environment cannot override reserved LANDO_* keys: ${joined}.",
-        "Remove these environment keys; plugins use LANDO_PLUGIN_<NAME>_* instead."))
-}
-
 pub fn env_key_issue(name: str, key: str, message: str, suggestion: str) -> Issue {
     let path = Vec.new<str>()
     path.push("services"); path.push(name.clone()); path.push("environment"); path.push(key.clone())
@@ -687,38 +665,6 @@ pub fn data_refuse(name: str, field: str) -> Issue {
         message: "Unsupported ${field}.".clone(),
         remediation: "This planner slice does not handle ${field} on this service type yet.".clone(),
     }
-}
-
-pub struct AllowedFields {
-    pub cnf: bool = false,
-    pub conf: bool = false,
-    pub cores: bool = false,
-    pub persist: bool = false,
-    pub bucket: bool = false,
-    pub console_port: bool = false,
-}
-
-pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
-    if config.dotenv is .Some(_) { return .Some(data_refuse(name, "dotenv")) }
-    if object_field(config.tls ?? json_null(), "cert") is .Some(.Bool { value: true }) { return .Some(data_refuse(name, "tls")) }
-    if config.hostnames.len() > 0 { return .Some(data_refuse(name, "hostnames")) }
-    if config.globals is .Some(_) { return .Some(data_refuse(name, "globals")) }
-    if config.upload_dirs.len() > 0 { return .Some(data_refuse(name, "uploadDirs")) }
-    if config.webroot is .Some(_) { return .Some(data_refuse(name, "webroot")) }
-    if config.allow_override is .Some(_) { return .Some(data_refuse(name, "allowOverride")) }
-    if config.composer is .Some(_) { return .Some(data_refuse(name, "composer")) }
-    if config.via is .Some(_) { return .Some(data_refuse(name, "via")) }
-    if config.backend is .Some(_) { return .Some(data_refuse(name, "backend")) }
-    if config.framework is .Some(_) { return .Some(data_refuse(name, "framework")) }
-    if config.package_root is .Some(_) { return .Some(data_refuse(name, "packageRoot")) }
-    if config.package_cache is .Some(_) { return .Some(data_refuse(name, "packageCache")) }
-    if !allowed.cnf && config.cnf is .Some(cnf) { if cnf.len() > 0 { return .Some(data_refuse(name, "cnf")) } }
-    if !allowed.conf && config.conf is .Some(conf) { if conf.len() > 0 { return .Some(data_refuse(name, "conf")) } }
-    if !allowed.cores && config.cores.len() > 0 { return .Some(data_refuse(name, "cores")) }
-    if !allowed.persist && config.persist is .Some(_) { return .Some(data_refuse(name, "persist")) }
-    if !allowed.bucket && config.bucket is .Some(_) { return .Some(data_refuse(name, "bucket")) }
-    if !allowed.console_port && config.console_port is .Some(_) { return .Some(data_refuse(name, "consolePort")) }
-    .None
 }
 
 fn catalog_env_key(key: str) -> bool {

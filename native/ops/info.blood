@@ -4,66 +4,6 @@ const HELPER_TARGET: str = "/run/lando/helper"
 const PUBLIC_CREDENTIALS: [str; 3] = ["lando", "landolando", "Landolando1"]
 const REDACTED: str = "[redacted]"
 
-/// The app as it runs now. `services` limits the rows; empty means all.
-pub fn info(request: Request, services: Vec<str>) -> InfoResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
-        router.RouteProof, state.StateHost }
-    fails { Failure } {
-    let session = open_session(request, "app:info", false)?
-    let record = session.record()
-    let readiness: provider_runtime.Readiness = match session.desired.primary_service {
-        .Some(name) => .Service { app: record.topology(), name: name.clone() },
-        .None => .Engine,
-    }
-    let engine = match reach_engine(session.engine_selection(readiness), session.cancel)? {
-        .Engine(value) => value,
-        .Down(observed) => fail unreachable_container(observed, first_container(record, services)),
-    }
-    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
-    let traefik = !record.routes.is_empty() && session.running_global_services()?.contains(TRAEFIK)
-    let view = view_router(session.paths, record_owner(record), traefik)?
-    let taken = name_owner(session.paths, session.desired)?.is_some()
-    let subject = Subject { record: record.clone(), desired: session.desired.clone(), document: plan_json(plan.encode_applied(record)), view, taken }
-
-    let names = Vec.new<str>()
-    for name in session.desired.services.keys_view() { if !record.services.contains(name) { names.push(name.clone()) } }
-    for name in record.services.keys_view() { names.push(name.clone()) }
-    let known = names.clone()
-    for name in runs.keys_view() { if !known.contains(name) { names.push(name.clone()) } }
-    for wanted in services {
-        if !names.contains(wanted) {
-            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known, requested: services.clone() }
-        }
-    }
-    let rows = Vec.new<ServiceInfo>()
-    for name in names {
-        if !services.is_empty() && !services.contains(name) { continue }
-        let run = runs.lookup(name)
-        if record.services.lookup(name) is .Some(service) {
-            // A service the Landofile dropped is only worth a row while its container remains.
-            if !session.desired.services.contains(name) && run.is_none() { continue }
-            rows.push(subject.row(service, run))
-        } else if session.desired.services.lookup(name) is .Some(service) {
-            rows.push(subject.planned_row(service))
-        } else if run is .Some(found) { rows.push(leftover_row(record, found)) }
-    }
-    let shown = Vec.new<str>()
-    for row in rows { shown.push(row.service.clone()) }
-    let planned = files_policy("app:info", session.desired.services, session.desired.file_sync_policy, shown)?
-    let applied: Option<FilesPolicy> = match session.applied {
-        .Some(found) => .Some(files_policy("app:info", found.services, found.file_sync_policy, shown)?),
-        .None => .None,
-    }
-    let pending = applied is .Some(now) && std.json.encode(now) != std.json.encode(planned)
-    let data_name: Option<str> = match record.identity { .Some(identity) => identity.data_name.clone(), .None => .None }
-    InfoResult {
-        app: session.desired.name.clone(), services: rows,
-        data_name: if data_name is .Some(name) && name != session.desired.name { Option.Some(name.clone()) } else { Option.None },
-        file_sync: ProjectFiles { planned: .Some(planned), applied, pending_change: pending },
-        host_proxy: proxy_info(record, shown),
-    }
-}
-
 /// The container info asks about first.
 fn first_container(record: plan.AppliedAppPlan, wanted: Vec<str>) -> str {
     for name in record.services.keys_view() {
@@ -74,7 +14,6 @@ fn first_container(record: plan.AppliedAppPlan, wanted: Vec<str>) -> str {
 
 fn proxy_info(record: plan.AppliedAppPlan, shown: Vec<str>) -> Option<HostProxy> {
     let eligible = record.services.values_view().any { s => shown.contains(s.name) && overlays.eligible(s, .Proxy) }
-    if !eligible { return .None }
     let run = RunLando { availability: "available" }
     if record.extensions.get_view("@lando/core/host-proxy") is .Some(ext) && ext.get_view("runLando") is .Some(value) {
         if json_at(value, "availability") is .Some(.Str(status)) && (status == "available" || status == "unavailable") {
@@ -82,12 +21,14 @@ fn proxy_info(record: plan.AppliedAppPlan, shown: Vec<str>) -> Option<HostProxy>
             if json_at(value, "reason") is .Some(.Str(reason)) { run.reason = .Some(reason) }
         }
     }
+    // A workspace shows why none of its services has the proxy.
+    if !eligible && run.reason != .Some(planner.WORKSPACE_PROXY_REASON) { return .None }
     .Some(HostProxy { run_lando: run })
 }
 
 struct Subject {
     record: plan.AppliedAppPlan,
-    desired: plan.AppPlan,
+    primary: Option<str>,
     /// An app in another folder has this name, so nothing about this one can be observed.
     taken: bool,
     /// The record in its stored JSON form, the source of the plan's own objects.
@@ -113,7 +54,7 @@ fn Subject.described(subject: Subject, service: plan.ServicePlan, document: std.
     }
     ServiceInfo {
         app: subject.record.id.clone(), service: service.name.clone(), r#type: service.r#type.clone(),
-        provider: service.provider.clone(), primary: subject.desired.primary_service == .Some(service.name.clone()),
+        provider: service.provider.clone(), primary: subject.primary == .Some(service.name.clone()),
         status: "stopped",
         listener_authority: json_at(document, "listenerAuthority"),
         artifact: planned_artifact(service),
@@ -138,7 +79,6 @@ fn Subject.row(subject: Subject, service: plan.ServicePlan, run: Option<provider
     let row = subject.described(service, service_json(subject.document, service.name))
     let state = if subject.taken { "unknown" } else { service_state(run, completes(subject.record.services, service.name)) }
     row.status = state.clone()
-    if !subject.desired.services.contains(service.name) { row.removed_from_landofile = .Some(true) }
     row.connections = project_connections(subject.record, service, state, run)
     row.routes = project_routes(subject.record, service, state, subject.view)
     row.url = primary_url(subject.record, service.name, row.routes)
@@ -161,11 +101,6 @@ fn Subject.row(subject: Subject, service: plan.ServicePlan, run: Option<provider
 }
 
 fn Subject.service_document(subject: Subject, name: str) -> std.json.Value { service_json(subject.document, name) }
-
-/// A service only the Landofile names: nothing of it runs yet.
-fn Subject.planned_row(subject: Subject, service: plan.ServicePlan) -> ServiceInfo {
-    subject.described(service, service_json(plan_json(plan.encode(subject.desired)), service.name))
-}
 
 /// A container of this app that no plan describes.
 fn leftover_row(record: plan.AppliedAppPlan, run: provider_runtime.ServiceObservation) -> ServiceInfo {

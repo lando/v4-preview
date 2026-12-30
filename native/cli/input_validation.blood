@@ -114,7 +114,7 @@ priv fn input_issue_response(id: str, inv: Invocation, issue: InputIssue) -> sup
 }
 
 fn predispatch_error(id: str, inv: Invocation, move error: ui.TaggedError, status: u8) -> support.Response {
-    machine_output(id, ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error }) }, status, inv)
+    machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error }) }, status, inv)
 }
 
 fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>

@@ -265,7 +265,7 @@ fn command_service(doc: config.Document, root: u64, path: Vec<PathPart>) -> str 
 // expression is checked when it runs, because only then is its text known.
 fn secret_refusal(tpl: Template, dialect: ShellDialect) -> Option<str> {
     let text = ""
-    for piece in tpl.pieces {
+    for piece in settle_trims(tpl.pieces) {
         match piece {
             .Text(part) => text.push(part),
             .Secret { .. } => {

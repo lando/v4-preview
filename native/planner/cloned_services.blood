@@ -8,6 +8,8 @@ pub struct CloneOf {
     // Lando always starts a companion with its parent, which owns the shared volumes.
     pub companion: bool,
     pub project: ProjectUser,
+    // It runs as another account than its parent.
+    pub own_user: bool,
 }
 
 struct CloneRequest {
@@ -70,7 +72,7 @@ fn drop_certificate(mut draft: ServiceDraft) {
 fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest) -> std.Result<ServiceDraft, Issue> {
     let draft = parent.clone()
     draft.name = request.name.clone()
-    draft.clone_of = .Some(CloneOf { parent: parent.name.clone(), companion: request.companion, project: resolve_project_user(ctx, parent)? })
+    draft.clone_of = .Some(CloneOf { parent: parent.name.clone(), companion: request.companion, project: resolve_project_user(ctx, parent)?, own_user: request.user is .Some(_) })
     draft.command = .None
     draft.authored_command = .None
     draft.entrypoint = .Some(argv_command(request.entrypoint))
@@ -81,7 +83,9 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
     draft.config.endpoints = .None
     draft.routes = .Some([])
     draft.listeners = []
+    draft.sockets = []
     draft.config.ports = []
+    draft.config.hostnames = []
     draft.config.expose = []
     draft.config.healthcheck = .None
     draft.config.readiness = .None

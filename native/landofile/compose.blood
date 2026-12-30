@@ -132,7 +132,7 @@ priv fn when_true_node(doc: config.Document, id: u64, scope: Scope, file: str, p
     if node.kind == .String {
         if !has_opener(node.text) { return false }
         let result = eval_template(parse_template(node.text)?, scope)?
-        if as_bool(result) is .Some(b) { return b }
+        if result is .Bool(b) { return b }
         fail Error.expression(file, path, node.text, "$path is not true or false.",
             "Return true or false; use boolean() to convert environment text.")
     }

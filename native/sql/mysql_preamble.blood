@@ -2,6 +2,12 @@ namespace sql
 
 pub const MYSQL_DEFAULTS_LIMIT: u64 = 131
 const PREAMBLE_LIMIT: u64 = 4096
+const MYSQL_SANDBOX_MARKER: str = r#"/*M!999999\- enable the sandbox mode */"#
+
+fn mysql_sandbox_marker(line: str) -> bool {
+    let marker = std.text.strip_suffix(line, " ") ?? line
+    marker == MYSQL_SANDBOX_MARKER || marker == r#"/*!999999\- enable the sandbox mode */"#
+}
 
 pub struct MysqlDefaults {
     priv charset: str,
@@ -47,10 +53,7 @@ fn write_mysql(mut writer: DumpWriter, fd: std.os.Fd, bytes: [u8])
         let line = std.text.from_utf8_slice(writer.mysql.bytes.view_of()[writer.mysql.line_start..end - 1]) ?? fail .Truncated
         let line = if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() }
         if !writer.mysql.signature {
-            let sandbox = r#"/*M!999999\- enable the sandbox mode */"#
-            let compat = r#"/*!999999\- enable the sandbox mode */"#
-            if !(writer.mysql.line_start == 0 &&
-                (line == sandbox || line == "$sandbox " || line == compat || line == "$compat ")) {
+            if !(writer.mysql.line_start == 0 && mysql_sandbox_marker(line)) {
                 if !line.starts_with("-- MySQL dump ") && !line.starts_with("-- MariaDB dump ") { fail .Truncated }
                 writer.mysql.signature = true
             }

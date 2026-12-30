@@ -34,10 +34,46 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
+        if field.key == "sshAgent" || field.key == "gpgAgent" { continue }
+        if field.key == "hostProxy" && proxy_schemes(field.value).is_some() { continue }
         if field.key == "router" && published_ports_only(field.value) { continue }
         if !one_of(INERT_SETTINGS, field.key) {
             fail .NotPorted { command: command.clone(), feature: "The global setting ${field.key}" }
         }
+    }
+}
+
+fn proxy_schemes(value: state.Json) -> Option<Vec<str>> {
+    let .Obj(fields) = value else { return .None }
+    let schemes = Vec.new<str>()
+    for field in fields {
+        if field.key != "allowedSchemes" { return .None }
+        let .List(values) = field.value else { return .None }
+        for entry in values {
+            let .Str(name) = entry else { return .None }
+            if name.is_empty() || !std.text.is_ascii_alpha(name.byte(0)) || std.text.ascii_lower_str(name) == "file" { return .None }
+            for c in std.bytes.of_str(name) {
+                if !std.text.is_ascii_alnum(c) && !(c is '+' | '-' | '.') { return .None }
+            }
+            schemes.push(name.clone())
+        }
+    }
+    .Some(schemes)
+}
+
+pub fn project_agents(document: landofile.LoadScoped) -> Result<plan.AgentIntent, planner.Issue> needs { std.sys.Env, std.sys.Fs } {
+    let sources = state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
+    if sources.has_errors() { return .Err(planner.unsupported_setting(["config.yml"])) }
+    let settings = std.json.object()
+    for field in ["sshAgent", "gpgAgent"] {
+        if sources.tree.get(field) is .Some(value) {
+            let raw = std.json.Value.parse(state.encode_json(value)) ?? return .Err(planner.unsupported_setting([field.clone()]))
+            settings.push(field, raw)
+        }
+    }
+    match planner.agent_settings(settings.finish(), plan.AgentIntent {}) {
+        .Ok(defaults) => planner.agent_settings(document.document, defaults),
+        .Err(issue) => .Err(issue),
     }
 }
 
@@ -72,14 +108,37 @@ fn host_arch() -> Option<str> {
     }
 }
 
-pub fn host_facts() -> planner.HostFacts needs { state.StateHost } fails { Failure } {
+pub fn host_facts() -> planner.HostFacts needs { std.sys.Env, state.StateHost } fails { Failure } {
     let account = state.current_account() ?? fail .State {
         message: "The operating system has no user record for the current user.", path: "",
         remediation: "Run Lando as a user listed by `getent passwd`, then retry.",
     }
     planner.HostFacts {
         os: "linux", user: account.name, uid: account.uid, gid: account.gid, home: account.home,
-        arch: host_arch() ?? "",
+        arch: host_arch() ?? "", env_home: std.sys.Env.var_non_empty("HOME"),
+    }
+}
+
+/// What planning needs to know about this host's engine. Only Docker answers questions here:
+/// Lando's own engine is always the one planning assumes.
+pub fn engine_facts(provider: str) -> planner.EngineFacts needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
+    if provider != "docker" { return planner.EngineFacts {} }
+    let docker = provider_runtime.ask_docker(state.Env.from_process(), .{ deadline_ms: 5000 })
+    let live: Option<planner.LiveEngine> = match docker.live {
+        .Some(facts) => .Some(planner.LiveEngine { rootless: facts.rootless, userns_remap: facts.userns_remap, arch: facts.arch, api_version: facts.api_version }),
+        .None => .None,
+    }
+    planner.EngineFacts { live, vm_mediated: docker.vm_mediated }
+}
+
+/// Everything planning observes besides the Landofile and the host.
+pub fn plan_config(paths: state.Paths, root: str, facts: planner.HostFacts, document: planner.Document) -> planner.PlanConfig
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
+    let host = host_provider()
+    planner.PlanConfig {
+        data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
+        engine: engine_facts(document.provider ?? host), host_provider: host,
+        resolved_at: iso_now(), files: planner.observe_files(root, facts.env_home ?? facts.home, document),
     }
 }
 

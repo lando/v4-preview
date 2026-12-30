@@ -1,7 +1,7 @@
 namespace lando
 
 fn prepare_project(spec: CommandSpec, input: CommandInput, mut inv: Invocation) -> Option<support.Response>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
     if spec.project_lookup.is_empty() { return .None }
     if spec.project_lookup == "unless-source" &&
         (!input.values("from-app").is_empty() || !input.values("from-path").is_empty()) { return .None }
@@ -30,9 +30,7 @@ fn prepare_project(spec: CommandSpec, input: CommandInput, mut inv: Invocation) 
         let .Ready(scoped) = report.outcome else { return .None }
         let .Ok(document) = planner.project_document(scoped) else { return .None }
         let .Ok(host) = try ops.host_facts() else { return .None }
-        let config = planner.PlanConfig { data_root: paths.roots.user_data_root.clone(),
-            data_name: document.name.clone(), resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-            files: ops.project_files(root, document) }
+        let config = ops.plan_config(paths, root, host, document)
         if (try planner.plan_app(scoped, host, config)).is_ok() { return .Some(shell_tty_failure(id, inv)) }
     }
     if id.starts_with("profile:") { return profiler_precondition(id, inv, paths, root) }

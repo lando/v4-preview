@@ -24,6 +24,11 @@ class Request(TypedDict):
     query: str
     bodyBase64: str
     session: NotRequired[str]
+    serviceNs: NotRequired[int]
+
+
+WRITE_METHODS: Final = frozenset(("POST", "PUT", "DELETE"))
+READ_METHODS: Final = frozenset(("GET", "HEAD"))
 
 
 VOLUME_INSTANCE: Final = "dev.lando.volume-instance"

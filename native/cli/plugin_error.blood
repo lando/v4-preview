@@ -26,6 +26,16 @@ priv fn broker_status(count: u64) -> str {
 priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progress: Option<u64> = .None) -> support.Response {
     let extra = Vec.new<(str, std.json.Value)>()
     let remedy = match error {
+        .Selected { name, reason } => {
+            extra.push(("pluginName", .Str(name.clone())))
+            match reason {
+                .Missing => "Install $name or remove it from x-lando-plugins.",
+                .Untrusted => "Review $name with plugin:list. Approve its digest and activate it for this app with plugin:trust.",
+                .Manifest => "Check plugin.json and index.js for $name against the native plugin contract.",
+                .Storage => "Check the files, permissions and registration of $name.",
+                .Execution => "Check the service resolver in $name before starting the app.",
+            }
+        },
         .MissingNativeManifest(name) => {
             extra.push(("pluginName", .Str(name.clone())))
             "$name has no plugin.json. Port the TypeScript package using native/sdk/README.md#port-a-typescript-plugin."
@@ -68,7 +78,8 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progres
         .Limit => "Reduce plugin CPU time, memory use or output size.",
         .Document => "Check .lando.yml, the selected service types and their trust status.",
     }
-    let tag = if error is .AbsentManifest(_) | .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
+    let tag = if error is .Selected { reason, .. } { "${reason}Error".replace("SelectionIssue.", "Plugin") }
+        else if error is .AbsentManifest(_) | .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
         else if error is .MissingNativeManifest(_) { "PluginMissingNativeManifestError" }
         else { "${error}Error".replace("PluginError.", "Plugin") }
     let message = if progress is .Some(count) {

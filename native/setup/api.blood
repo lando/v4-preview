@@ -15,19 +15,14 @@ fn plan_changes(plan: SetupPlan) -> Vec<str> {
     changes.push("extract runtime bundle into ${plan.runtime_bin_dir}".clone())
     changes.push("write ${plan.paths.runtime_config_dir}/containers.conf, registries.conf, containers/policy.json and ${plan.runtime_bin_dir}/systemd-run (0755)".clone())
     changes.push("create ${plan.paths.runtime_run_dir} (0700), ${plan.paths.runtime_storage_dir}, ${plan.paths.runtime_config_dir}".clone())
-    changes.push("create private runtime directory ${plan.private_runtime_dir} (0700)".clone())
+    changes.push("resolve and create the private runtime directory (0700)")
     changes.push("launch ${plan.runtime_bin_dir}/podman through the managed service scope with --root ${plan.paths.runtime_storage_dir} --runroot ${plan.paths.runtime_run_dir} --config ${plan.paths.runtime_config_dir} unix://${plan.socket_path}".clone())
     changes.push("write ${plan.paths.provider_pid_path}, ${plan.paths.provider_pid_path}.launch.json, ${state.setup_state_path(plan.paths.clone())}, plugin state markers and readiness.json".clone())
     changes
 }
 
 pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<SetupPlan, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
-    plan_setup_with_manager(installation, options, [])
-}
-
-pub fn plan_setup_with_manager(installation: state.Paths, options: SetupOptions, offers: Vec<ManagerOffer>) -> Result<SetupPlan, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env } {
     if options.provider != "lando" {
         return .Err(config_failure(
             "Native setup implements only the lando managed provider; requested provider is ${options.provider}.",
@@ -71,13 +66,6 @@ pub fn plan_setup_with_manager(installation: state.Paths, options: SetupOptions,
         _ => return .Err(unavailable("Runtime-bundle URL and SHA-256 overrides must be supplied together.",
             "Pass both --runtime-bundle-url and --runtime-bundle-sha256 (a URL swap that keeps the pinned checksum can never verify a different artifact), or neither.")),
     }
-    let base_pair = match resolve_runtime_base(installation.clone()) {
-        .Ok(value) => value,
-        .Err(failure) => if offers.any({ offer => offer.kind is .Linger { .. } }) { ("", "") }
-            else { return .Err(failure) },
-    }
-    let base = base_pair.0.clone()
-    let private_dir = base_pair.1.clone()
     let uid = current_uid()?
     let elevation = if path_exists("/run/user/$uid/systemd/private".clone()) {
         "none (launches in a delegated systemd --user scope)"
@@ -96,8 +84,6 @@ pub fn plan_setup_with_manager(installation: state.Paths, options: SetupOptions,
         socket_path: installation.provider_socket_path.clone(),
         runtime_bin_dir: installation.runtime_bin_dir.clone(),
         runtime_dir: installation.runtime_dir.clone(),
-        private_runtime_dir: private_dir,
-        runtime_base: base,
         elevation,
         skipped,
         changes: Vec.new<str>(),
@@ -111,8 +97,6 @@ pub fn plan_setup_with_manager(installation: state.Paths, options: SetupOptions,
         socket_path: plan.socket_path.clone(),
         runtime_bin_dir: plan.runtime_bin_dir.clone(),
         runtime_dir: plan.runtime_dir.clone(),
-        private_runtime_dir: plan.private_runtime_dir.clone(),
-        runtime_base: plan.runtime_base.clone(),
         elevation: plan.elevation.clone(),
         skipped: plan.skipped.clone(),
         changes: plan_changes(plan.clone()),
@@ -156,21 +140,26 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
     let paths = plan.paths.clone()
-    let uid = current_uid()?
-    prepare_private_dir(plan.runtime_base.clone(), plan.private_runtime_dir.clone(), uid)?
     ensure_runtime_layout(paths.clone())?
     cleanup_stale_stages(paths.clone())
     recover_missing_runtime(paths.clone())?
     let host_path = host_value("PATH")
     let installed = installed_bundle_matches(paths, plan.bundle)
+    let candidate: Option<VerifiedBundle> = if installed { .None }
+        else { .Some(acquire_candidate(plan.bundle, paths, 180_000)?) }
+    defer {
+        if candidate is .Some(bundle) { remove_tree_quiet(bundle.stage.root) }
+    }
+    let uid = current_uid()?
+    let previous_dir = private_dir_from_launch_record(paths) ?? ""
     if installed {
         ensure_nft(paths, plan.platform)?
         let generation_ok = adopt_healthy_generation(paths.clone())?
         if generation_ok {
-            let healthy_pid = inspect_healthy(paths.clone(), plan.private_runtime_dir.clone(), host_path.clone(), uid, RUNTIME_VERSION.clone())
+            let healthy_pid = inspect_healthy(paths.clone(), previous_dir, host_path.clone(), uid, RUNTIME_VERSION.clone())
             if healthy_pid is .Some(pid) {
-                if !needs_delegated_relaunch(paths.clone(), pid, uid) {
-                    let adopted = adopt_existing_setup(paths.clone(), plan.bundle, plan.private_runtime_dir, uid, host_path)?
+                if can_keep_service_placement(paths, pid, uid)? {
+                    let adopted = adopt_existing_setup(paths.clone(), plan.bundle, previous_dir, uid, host_path)?
                     cleanup_old_backups(paths)
                     return .Ok(adopted)
                 }
@@ -179,15 +168,14 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     }
     if recorded_pid(paths.clone()) is .Some(pid) {
         if process_alive(pid.to_u64()) &&
-            (is_owned_pid(paths.clone(), pid, plan.private_runtime_dir.clone(), uid) ||
+            (is_owned_pid(paths.clone(), pid, previous_dir, uid) ||
              is_service_pid(paths.clone(), pid, uid)) {
             require_runtime_quiescent_for_replacement(paths.clone())?
         }
     }
-    reap_stale_runtime(paths.clone(), plan.private_runtime_dir.clone(), uid)?
+    reap_stale_runtime(paths.clone(), previous_dir, uid)?
     let mut_published: Option<PublishedRuntime> = .None
-    if !installed {
-        let bundle = acquire_candidate(plan.bundle.clone(), paths.clone(), 180_000)?
+    if candidate is .Some(bundle) {
         let published = publish_candidate(bundle, paths.clone())?
         mut_published = .Some(published)
     }
@@ -201,7 +189,12 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
             return .Err(failure)
         },
     }
-    let launched = match launch_runtime(paths.clone(), plan.private_runtime_dir.clone(), uid, RUNTIME_VERSION.clone()) {
+    let launch = resolve_runtime_base(paths).and_then({ move pair =>
+        let (base, private_dir) = pair
+        prepare_private_dir(base, private_dir, uid)?
+        launch_runtime(paths, private_dir, uid, RUNTIME_VERSION.clone())
+    })
+    let launched = match launch {
         .Ok(value) => value,
         .Err(failure) => {
             if mut_published is .Some(published) {
@@ -226,19 +219,11 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     write_readiness(plan.paths, .Applying)?
-    let outcome: Result<ReadyRuntime, Failure> = match ensure_mkcert(plan.paths, plan.arch) {
-        .Ok(_) => match ensure_local_ca() {
-            .Ok(ca) => match apply_locked(plan) {
-                .Ok(runtime) => {
-                    runtime.setup_ca = .Some(ca.clone())
-                    .Ok(runtime)
-                },
-                .Err(error) => .Err(error),
-            },
-            .Err(error) => .Err(error),
-        },
-        .Err(error) => .Err(error),
-    }
+    let outcome = apply_locked(plan).and_then({ move runtime =>
+        ensure_mkcert(plan.paths, plan.arch)?
+        runtime.setup_ca = .Some(ensure_local_ca()?)
+        .Ok(runtime)
+    })
     match outcome {
         .Ok(runtime) => .Ok(runtime),
         .Err(error) => {
@@ -303,7 +288,7 @@ fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
     let podman = podman_version(paths.clone())
     if adopt_healthy_generation(paths.clone())? {
         if inspect_healthy(paths.clone(), private_dir.clone(), host_path.clone(), uid, installed_version.clone()) is .Some(pid) {
-            if !needs_delegated_relaunch(paths.clone(), pid, uid) {
+            if can_keep_service_placement(paths, pid, uid)? {
                 let cgroups = recorded_cgroups(paths.clone(), pid) ?? "shared"
                 cleanup_old_backups(paths.clone())
                 return .Ok(ready_from_launch(paths.clone(), installed_version, podman, pid, cgroups, true))

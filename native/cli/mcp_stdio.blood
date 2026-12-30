@@ -1,0 +1,167 @@
+namespace lando
+
+// Only one request owns stdout at a time. No queue or partially written
+// command output is shared with another tool call.
+const MCP_FRAME: u64 = 1048576
+const MCP_OUTPUT: u64 = 8388608
+
+fn mcp_rpc_error(id: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}}}"
+}
+
+fn mcp_command_result(call: McpCall) -> Option<state.Json> needs { std.sys.Process } {
+    // Use this executable's dispatcher with null stdin. In particular exec
+    // cannot consume the next request and terminal prompts cannot read consent.
+    let cmd = std.sys.command(std.sys.Process.self_path() ?? return .None)
+    std.sys.in_dir(mut cmd, call.cwd)
+    cmd.args = call.argv.clone()
+    cmd.timeout_ns = 1_800_000_000_000
+    let output = std.sys.run_bytes(cmd, MCP_OUTPUT) ?? return .None
+    if output.truncated || output.timed_out || output.spawn.is_some() { return .None }
+    let text = std.bytes.to_str(output.stdout.view_of()) ?? return .None
+    let result: Option<state.Json> = .None
+    let channels = Vec.new<(str, str)>()
+    for line in text.split("\n") {
+        if line.trim().is_empty() { continue }
+        let frame = state.parse_json(line) ?? return .None
+        let tag = mcp_string(frame, "_tag")
+        if tag is "stdout" | "stderr" {
+            let chunk = mcp_string(frame, "chunk")
+            let index = for i in 0..channels.len() {
+                if channels[i].0 == tag { break i }
+            } else { channels.push((tag, "")); channels.len() - 1 }
+            channels[index].1.push(chunk)
+            continue
+        }
+        let doc = frame.get("envelope") ?? frame.clone()
+        if doc.get("ok").is_some() { result = .Some(doc) }
+    }
+    let envelope = result ?? return .None
+    if mcp_string(envelope, "command") != call.argv[0] { return .None }
+    let chunks = Vec.new<state.Json>()
+    let redact = ui.redactor([])
+    for channel in channels {
+        chunks.push(.Obj([.{ key: "_tag", value: .Str(channel.0.clone()) }, .{ key: "chunk", value: .Str(redact.text(channel.1)) }]))
+    }
+    let captured = state.Json.Obj([.{ key: "chunks", value: .List(chunks) }, .{ key: "truncated", value: .Bool(false) }])
+    let named = envelope.put_path(["command"], .Str(call.name.clone()))
+    let safe = redact.value(json_value(state.encode_json(named.put_path(["output"], captured)))) ?? return .None
+    state.parse_json(safe.encode())
+}
+
+fn mcp_run(tool: McpTool, input: state.Json) -> str needs { std.sys.Fs, std.sys.Process } {
+    let call = match try bind_call(tool, input) {
+        .Err(error) => return error.envelope(tool.name),
+        .Ok(value) => value,
+    }
+    // The catalog is descriptive. An explicit allowance never turns a grant,
+    // destructive confirmation or another server into an executable operation.
+    if !(call.name is "app:trust" | "meta:mcp") && !(tool.annotations.get_view("destructiveHint") is .Some(.Bool(true))) {
+        if mcp_command_result(call) is .Some(envelope) { return state.encode_json(envelope) }
+    }
+    support.envelope(tool.name, false, std.json.encode(McpDiagnostic {
+        tag: "NativeUnsupportedError", message: "This operation is unavailable through native MCP.",
+        remediation: "Run the command interactively from a terminal.",
+    }))
+}
+
+struct McpConnection {
+    protocol: str = ""
+    tools: Vec<McpTool>
+}
+
+fn McpConnection.reply(mut server: McpConnection, line: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let request = state.parse_json(line) ?? return .Some(mcp_rpc_error("null", -32700, "Parse error"))
+    if mcp_string(request, "jsonrpc") != "2.0" { return .Some(mcp_rpc_error("null", -32600, "Invalid Request")) }
+    let raw = request.get("id") ?? return .None
+    if !(raw is .Num(_) | .Str(_)) { return .Some(mcp_rpc_error("null", -32600, "Invalid Request")) }
+    let id = state.encode_json(raw)
+    let method = mcp_string(request, "method")
+    let params = request.get("params") ?? state.Json.Obj([])
+    let result = match method {
+        "initialize" => {
+            let asked = mcp_string(params, "protocolVersion")
+            server.protocol = if asked is "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25" { asked } else { "2025-06-18" }
+            "{\"protocolVersion\":${std.json.encode(server.protocol)},\"capabilities\":{\"logging\":{},\"resources\":{\"subscribe\":true,\"listChanged\":true},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"lando\",\"version\":${std.json.encode(version())}}}"
+        },
+        "ping" => "{}",
+        "tools/list" => "{\"tools\":${std.json.encode(server.tools)}}",
+        "tools/call" => {
+            let name = mcp_string(params, "name")
+            let envelope = for tool in server.tools {
+                if tool.name == name { break mcp_run(tool, params.get("arguments") ?? state.Json.Obj([])) }
+            } else { return .Some(mcp_rpc_error(id, -32602, "Tool '${ui.redactor([]).text(name)}' not found")) }
+            let parsed = state.parse_json(envelope) ?? return .Some(mcp_rpc_error(id, -32603, "Internal error"))
+            let error = !(parsed.get("ok") is .Some(.Bool(true)))
+            let structured = if server.protocol is "2024-11-05" | "2025-03-26" { "" } else { ",\"structuredContent\":$envelope" }
+            "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(envelope)}}]$structured,\"isError\":${std.json.encode(error)}}"
+        },
+        _ => return .Some(mcp_rpc_error(id, -32601, "Method not found")),
+    }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}
+
+fn mcp_write(response: str) -> bool needs { std.sys.Poll, std.sys.Stdio } {
+    if response.len() >= MCP_OUTPUT { return false }
+    let bytes = std.bytes.of_str("$response\n")
+    let poll = std.sys.Poll.open() ?? return false
+    defer std.sys.Poll.close(mut poll) ?? ()
+    // Regular files need no readiness notification. For a pipe, never
+    // write more than Linux PIPE_BUF after a writable event.
+    if (try std.sys.Poll.register(mut poll, 1, .{ raw: 1 }, std.sys.Interest.of(.Writable))).is_err() {
+        return (try std.sys.Stdio.write_out_no_sigpipe(bytes)).is_ok()
+    }
+    let deadline = std.perf.now_ns() + 5_000_000_000
+    let offset = 0u64
+    while offset < bytes.len() {
+        let now = std.perf.now_ns()
+        let events = Vec.new<std.sys.PollEvent>()
+        if now >= deadline || (std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now)) ?? 0) == 0 { return false }
+        let end = if bytes.len() - offset > 4096 { offset + 4096 } else { bytes.len() }
+        std.sys.Stdio.write_out_no_sigpipe(bytes[offset..end]) ?? return false
+        offset = end
+    }
+    true
+}
+
+fn mcp_serve(tools: Vec<McpTool>) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Poll, HostSignals } {
+    let server = McpConnection { tools: tools.clone() }
+    let bytes = std.bytes.Bytes.new()
+    let deadline = 0u64
+    let poll = std.sys.Poll.open() ?? return 1
+    defer std.sys.Poll.close(mut poll) ?? ()
+    let registered = try std.sys.Poll.register(mut poll, 0, .{ raw: 1 }, std.sys.Interest.of(.Readable))
+    if registered.is_ok() {
+        std.sys.Poll.register(mut poll, HostSignals.cancel_fd(), .{ raw: 2 }, std.sys.Interest.of(.Readable)) ?? return 1
+    }
+    loop {
+        let now = std.perf.now_ns()
+        if deadline != 0 && now >= deadline { return 1 }
+        if registered.is_ok() {
+            let events = Vec.new<std.sys.PollEvent>()
+            let timeout: Option<u64> = if deadline == 0 { .None } else { .Some(deadline - now) }
+            if (std.sys.Poll.wait(mut poll, mut events, timeout) ?? 0) == 0 { return 1 }
+            if events.any({ event => event.token.raw == 2 }) { return 1 }
+        }
+        let start = bytes.len()
+        let read = std.sys.Stdio.read_in_max(mut bytes, 65536) ?? return 1
+        if read == 0 { return if (bytes.to_str() ?? return 1).trim().is_empty() { 0 } else { 1 } }
+        let offset = 0u64
+        let scan = start
+        while scan < bytes.len() {
+            let end = std.bytes.find_byte(bytes.view_of(), scan, bytes.len(), '\n')
+            if end - offset > MCP_FRAME { return 1 }
+            if end == bytes.len() { break }
+            let line = bytes.to_str_range(offset, end) ?? return 1
+            if !line.trim().is_empty() && server.reply(line) is .Some(response) {
+                if !mcp_write(response) { return 1 }
+            }
+            offset = end + 1
+            scan = offset
+        }
+        bytes.consume(offset)
+        if bytes.len() == 0 { deadline = 0 }
+        else if offset > 0 || deadline == 0 { deadline = std.perf.now_ns() + 5_000_000_000 }
+    }
+}

@@ -1,7 +1,5 @@
 namespace fetch
 
-const PROBE_TOTAL_MS: u64 = 3000
-
 priv fn await_response(mut w: Wire, secure: bool, idle_ms: u64)
     needs { std.sys.Net, std.sys.Poll, Bridge, http1.Native } fails { Failure } {
     if secure {
@@ -28,17 +26,18 @@ priv fn await_response(mut w: Wire, secure: bool, idle_ms: u64)
     }
 }
 
-priv fn respond(addr: std.sys.SocketAddr, secure: bool, idle_ms: u64)
+priv fn respond(addr: std.sys.SocketAddr, secure: bool, control: Control)
     needs { std.sys.Net, std.sys.Poll, Bridge, http1.Native } fails { Failure } {
-    let total = until(PROBE_TOTAL_MS, std.u64.MAX)
-    let w = dial(addr, Control { idle_ms }, total, until(idle_ms, total))?
+    let total = until(control.deadline_ms, std.u64.MAX)
+    let w = dial(addr, control, total, until(control.idle_ms, total))?
     defer close_wire(move w)
-    await_response(mut w, secure, idle_ms)?
+    await_response(mut w, secure, control.idle_ms)?
 }
 
 /// Whether an HTTP server answers at this address with any status. HTTPS accepts
 /// every certificate, so the answer proves reachability and never identity.
-pub fn responds(addr: std.sys.SocketAddr, secure: bool, idle_ms: u64) -> bool
+/// `idle_ms` limits each silence, and connecting; `deadline_ms` limits it all.
+pub fn responds(addr: std.sys.SocketAddr, secure: bool, control: Control) -> bool
     needs { Native, std.sys.Net, std.sys.Poll } {
-    (try respond(addr, secure, idle_ms)) is .Ok(_)
+    (try respond(addr, secure, control)) is .Ok(_)
 }

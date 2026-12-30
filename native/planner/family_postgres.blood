@@ -336,12 +336,6 @@ fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true }) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? POSTGRES_DEFAULT_PORT
     match assert_port_variable(name.clone(), draft.config.environment.clone(), "PGPORT", port, "Postgres", []) {
@@ -388,7 +382,6 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     .Ok(())
 }
 
-fn postgres_claims() -> Vec<str> { ["creds", "conf", "healthcheck", "readiness", "home"] }
 pub fn postgres_family() -> Family {
-    Family { id: "postgres", base: "lando", claims: postgres_claims, resolve: postgres_family_resolve }
+    Family { id: "postgres", base: "lando", reads: ["creds", "conf"], resolve: postgres_family_resolve }
 }

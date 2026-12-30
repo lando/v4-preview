@@ -61,7 +61,8 @@ pub fn main() -> u8 {
         if args.len() == 3 && args[0] == "sign" { return sign(args[1], args[2]) }
         if args.len() == 3 && args[0] == "responds" {
             let port = std.text.parse_u64(args[2]) ?? return 2
-            let answered = fetch.responds(std.sys.SocketAddr.localhost(port.to_u16()), args[1] == "https", number("IDLE", 500))
+            let answered = fetch.responds(std.sys.SocketAddr.localhost(port.to_u16()), args[1] == "https",
+                .{ deadline_ms: 9000, idle_ms: number("IDLE", 500) })
             std.sys.Stdio.write_out("$answered\n") ?? return 2
             return 0
         }

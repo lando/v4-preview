@@ -1077,30 +1077,42 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `services.web.env_file` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "env-file",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
                 "services",
                 "web",
-                "env_file"
+                "env_file",
+                0
+              ],
+              "detail": [
+                "Let service web read $ROOT/outside/settings.env",
+                "  Its values become environment variables in the container."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside/settings.env",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside/settings.env"
+                  }
+                }
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando does not support `services.web.env_file` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read $ROOT/outside/settings.env\n    Its values become environment variables in the container.\n    from .lando.yml, services.web.env_file[0]\n",
+        "stderr": ""
       }
     }
   },
@@ -1299,13 +1311,11 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando can't approve the listed host access.",
-          "remediation": "Use the reference Lando CLI to review these settings.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
               "kind": "secret-reference",
@@ -1317,16 +1327,138 @@
                 "TOKEN"
               ],
               "detail": [
-                "Native Lando cannot show what this would do yet, so it cannot ask you to approve it."
+                "Read the secret reference-proof"
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando can't approve the listed host access.\n  Native Lando cannot show what this would do yet, so it cannot ask you to approve it.\n    from .lando.yml, services.web.environment.TOKEN\nUse the reference Lando CLI to review these settings.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read the secret reference-proof\n    from .lando.yml, services.web.environment.TOKEN\n",
+        "stderr": ""
+      }
+    }
+  },
+  "secret-store": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "secret-reference",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "environment",
+                "TOKEN"
+              ],
+              "detail": [
+                "Read op://vault/item/field from your secret store"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read op://vault/item/field from your secret store\n    from .lando.yml, services.web.environment.TOKEN\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "secret-reference",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "environment",
+                "TOKEN"
+              ],
+              "detail": [
+                "Read op://vault/item/field from your secret store"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read op://vault/item/field from your secret store\n    from .lando.yml, services.web.environment.TOKEN\n",
+        "stderr": ""
+      }
+    }
+  },
+  "command-secret": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "secret-reference",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "deploy",
+                "cmd"
+              ],
+              "detail": [
+                "Read the secret command-proof"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read the secret command-proof\n    from .lando.yml, tooling.deploy.cmd\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "secret-reference",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "deploy",
+                "cmd"
+              ],
+              "detail": [
+                "Read the secret command-proof"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read the secret command-proof\n    from .lando.yml, tooling.deploy.cmd\n",
+        "stderr": ""
       }
     }
   },
@@ -1488,31 +1620,93 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando can't approve the listed host access.",
-          "remediation": "Use the reference Lando CLI to review these settings.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
               "kind": "agent-forwarding",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
-                "sshAgent"
+                "sshAgent",
+                "mode"
               ],
               "detail": [
-                "Could not verify the host agent socket and forwarding settings."
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys."
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando can't approve the listed host access.\n  Could not verify the host agent socket and forwarding settings.\n    from .lando.yml, sshAgent\nUse the reference Lando CLI to review these settings.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    }
+  },
+  "agent-declared": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys.",
+                "  This uses the agent at $ROOT/agent.sock."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    This uses the agent at $ROOT/agent.sock.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys.",
+                "  This uses the agent at $ROOT/agent.sock."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    This uses the agent at $ROOT/agent.sock.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
       }
     }
   },

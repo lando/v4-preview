@@ -2,10 +2,6 @@ namespace planner
 
 const GO_EXTENSION: str = "lando-service-go"
 
-fn go_claims() -> Vec<str> {
-    ["framework"]
-}
-
 fn apply_go_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let reference = service_reference(draft.config.clone())
     let version = reference["go:".len()..reference.len()].clone()
@@ -82,5 +78,5 @@ fn go_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: Ser
 }
 
 pub fn go_family() -> Family {
-    Family { id: "go", base: "lando", claims: go_claims, resolve: go_family_resolve }
+    Family { id: "go", base: "lando", reads: ["framework"], resolve: go_family_resolve }
 }

@@ -75,6 +75,13 @@ pub enum Failure {
     Status(u16), Offline, Checksum, SizeMismatch, Persist,
 }
 
+@derive(Copy)
+pub struct RetryHistory {
+    pub first: Option<Failure> = .None,
+    pub second: Option<Failure> = .None,
+}
+
 pub service Downloader {
     fn download(request: Download) -> Receipt fails { Failure }
+    fn download_observed(request: Download, history: view std.cell.Cell<RetryHistory>) -> Receipt fails { Failure }
 }

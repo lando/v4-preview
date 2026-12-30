@@ -1,0 +1,14 @@
+namespace router
+
+// One literal argument. Never forward an opener's stdout/stderr: it may echo a private URL.
+pub fn launch_url(url: str) -> Result<(), Option<i64>> needs { std.sys.Process } {
+    let cmd = std.sys.command("xdg-open")
+    cmd.args = [url.clone()]
+    cmd.timeout_ns = 5_000_000_000
+    let outcome = std.sys.Process.run_status(cmd) ?? return .Err(.None)
+    match outcome.status {
+        .Code { code: 0 } => .Ok(()),
+        .Code { code } => .Err(.Some(code.to_i64())),
+        _ => .Err(.None),
+    }
+}

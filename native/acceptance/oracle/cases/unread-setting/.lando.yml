@@ -1,0 +1,3 @@
+name: unread-setting
+services:
+  web: { type: redis, webroot: public }
