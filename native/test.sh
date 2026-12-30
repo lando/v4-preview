@@ -19,6 +19,8 @@ fi
 python3 -B provider/runtime/test.py --with-request-selection
 python3 -B provider/runtime/test-selection.py dist/lando
 python3 -B acceptance/oracle/corpus.py check dist/landofile
+.local/blood/blood --frozen build planner_cli.main --release -o dist/planner
+python3 -B acceptance/oracle/plans.py check dist/planner
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 -B test-maintenance.py dist/lando

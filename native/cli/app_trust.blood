@@ -31,7 +31,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
         .Ready(document) => document.clone(),
         .Blocked { .. } | .Invalid { .. } => return .Err(trust.load_refusal(root, file, outcome)),
     }
-    let decoded = match planner.typed_document(document.entry_file, planner.identity_scoped(document)) {
+    let decoded = match planner.project_document(document) {
         .Ok(value) => value,
         .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
     }

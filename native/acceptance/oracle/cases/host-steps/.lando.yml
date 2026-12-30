@@ -1,0 +1,8 @@
+name: host-steps
+services:
+  web: { type: node:22 }
+events:
+  post-start:
+    - { service: ":host", cmd: "(cd app && make) && if test -d out; then echo 'a # b' > log; fi # done" }
+    - { service: ":host", if: false, cmd: "echo $?" }
+    - { service: web, cmd: "set -e; for f in a b; do echo $f; done" }
