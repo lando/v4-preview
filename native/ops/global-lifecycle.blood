@@ -252,11 +252,16 @@ fn update_router_networks(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMu
     match updated {
         .Ok(.Some(found)) => [global_warning(found)],
         .Ok(.None) => [],
-        .Err(_) => [global_warning(globalapp.network_warning(globalapp.GlobalError {
-            tag: "ProxyError", message: "Traefik router app network membership failed.",
-            remediation: "Check the global Traefik service and its route-config directory, then retry.",
-        }))],
+        .Err(_) => [router_unknown()],
     }
+}
+
+/// The router's networks are unknown: no engine answers, or no record says what its container is.
+fn router_unknown() -> Warning {
+    global_warning(globalapp.network_warning(globalapp.GlobalError {
+        tag: "ProxyError", message: "Traefik router app network membership failed.",
+        remediation: "Check the global Traefik service and its route-config directory, then retry.",
+    }))
 }
 
 fn global_warning(found: globalapp.GlobalWarning) -> Warning {
@@ -277,6 +282,8 @@ struct GlobalLeftovers {
     engine: Option<provider_runtime.CheckedEngine> = .None,
     /// The engine is installed and only not running.
     idle: bool = false,
+    /// Why no engine answered.
+    down: Option<Failure> = .None,
     /// Lando noted resources of the app when it made them.
     noted: bool = false,
     apps: Vec<provider_runtime.AppRemains> = [],
@@ -291,11 +298,11 @@ fn global_leftovers(ctx: globalapp.EnsureRuntimeContext, site: Site) -> GlobalLe
         .Ok(.Engine(value)) => value,
         .Ok(.Down(observed)) => {
             if noted.is_some() && observed != .Idle { fail runtime_failure(observed) }
-            return GlobalLeftovers { idle: observed == .Idle, noted: noted.is_some() }
+            return GlobalLeftovers { idle: observed == .Idle, noted: noted.is_some(), down: .Some(engine_down(observed, "/images/json")) }
         },
         .Err(error) => {
             if noted.is_some() || error is .Cancelled { fail error }
-            return GlobalLeftovers {}
+            return GlobalLeftovers { down: .Some(error) }
         },
     }
     let apps = site.remains(engine, "lando")?.filter { app => app.app == "global" }
@@ -320,12 +327,13 @@ fn stop_unrecorded_global(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMu
         let (stops, endings) = shutdown_facts(record, down, observe_app(ready, "global", site.root, ctx.cancel)?)
         take_global_routes(ctx, record)?
         let warnings = shutdown_warnings(endings)
+        warnings.push(router_unknown())
         return Completed { value: result.stopped(down.stopped, stops, endings), warnings }
     }
     if !services.is_empty() { return Completed { value: result.clone() } }
     let nothing = site.record_of("lando", provider_runtime.AppRemains { app: "global" })
     take_global_routes(ctx, nothing)?
-    Completed { value: result.clone(), warnings: if found.idle { [] } else { update_router_networks(ctx, lock, found.engine, nothing) } }
+    Completed { value: result.clone(), warnings: if found.noted { [router_unknown()] } else if found.idle { [] } else { update_router_networks(ctx, lock, found.engine, nothing) } }
 }
 
 // --- Destroy ------------------------------------------------------------------------
@@ -371,9 +379,10 @@ pub fn global_destroy(ctx: globalapp.EnsureRuntimeContext, options: GlobalDestro
             let _ = remove_prepared_files(found.target, ctx.paths)?
             if !found.idle { warnings = update_router_networks(ctx, lock, found.engine.clone(), found.target) }
             let engine = found.engine.clone()
-            if engine.is_none() && options.purge {
+            if found.down is .Some(down) {
                 let built = provider_runtime.has_builds(lock, found.target) catch { error => fail provider_failure(error, "build-results") }
-                if built { engine = .Some(ready_global_engine(ctx)?) }
+                if built && options.purge { engine = .Some(ready_global_engine(ctx)?) }
+                else if built { warnings.push(images_left(down, "lando")) }
             }
             let images = provider_runtime.release_builds(engine, lock, found.target, !options.purge, ctx.cancel)
             if images.incomplete is .Some(error) { warnings.push(images_left(provider_failure(error, "image.remove"), "lando")) }
@@ -390,6 +399,7 @@ struct GlobalRemains {
     /// False when `target` only names the app and nothing of it is left.
     present: bool,
     idle: bool = false,
+    down: Option<Failure> = .None,
 }
 
 /// Containers and volumes can only be removed by a running engine, so one is
@@ -410,7 +420,7 @@ fn global_remains(ctx: globalapp.EnsureRuntimeContext, site: Site, record: Optio
         found.engine = .Some(engine)
     }
     let named = if found.apps.is_empty() { provider_runtime.AppRemains { app: "global" } } else { found.apps[0].clone() }
-    GlobalRemains { engine: found.engine, target: site.record_of("lando", named), present: !found.apps.is_empty(), idle: found.idle }
+    GlobalRemains { engine: found.engine, target: site.record_of("lando", named), present: !found.apps.is_empty(), idle: found.idle, down: found.down }
 }
 
 /// Services in reverse plan order, then those no plan names.

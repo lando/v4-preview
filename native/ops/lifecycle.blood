@@ -424,6 +424,8 @@ fn image_of(service: plan.ServicePlan) -> str {
 struct BroughtDown {
     receipts: Vec<provider_runtime.StopReceipt>,
     stopped: Vec<str>,
+    /// Containers no plan names that did not run. Only a destroy changes them.
+    resting: Vec<provider_runtime.StopReceipt> = [],
 }
 
 /// With `whole`, also the app's containers that the record does not name.
@@ -432,12 +434,13 @@ fn stop_containers(engine: provider_runtime.CheckedEngine, lock: state.AppMutati
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     let target = verified(engine, lock, record, cancel)?
     let report = provider_runtime.stop(engine, lock, target, cancel) catch { error => fail provider_failure(error, "stop") }
+    let resting = Vec.new<provider_runtime.StopReceipt>()
     if whole {
         let more = provider_runtime.stop_unplanned(engine, lock, target, cancel) catch { error => fail provider_failure(error, "stop") }
         for name in more.stopped { report.stopped.push(name.clone()) }
-        for receipt in more.receipts { report.receipts.push(receipt.clone()) }
+        for receipt in more.receipts { if receipt.elapsed_ms.is_some() { report.receipts.push(receipt.clone()) } else { resting.push(receipt.clone()) } }
     }
-    BroughtDown { receipts: report.receipts, stopped: report.stopped }
+    BroughtDown { receipts: report.receipts, stopped: report.stopped, resting }
 }
 
 fn verified(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
@@ -532,6 +535,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     let paths = lock.installation()
     // A purge removes only what was listed for approval, so it stops nothing beyond that.
     let down = stop_containers(engine, lock, record, scope is .App { .. } | .Scratch { .. }, cancel)?
+    for receipt in down.resting { down.receipts.push(receipt.clone()) }
     let unstopped = if scope is .Purge { [] } else { retire_app_workers(lock.app, paths) }
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
     let (stops, endings) = shutdown_facts(record, down, runs)
