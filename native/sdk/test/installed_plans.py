@@ -150,7 +150,9 @@ def mail(cli: Shell) -> None:
     assert overridden["command"] == ["serve"]
     cli.run("plugin:trust", "revoke", "@garden/mail")
     cli.refuse("PluginUntrustedError", "info")
-    cli.refuse("PluginUntrustedError", "start", "--dry-run")
+    denied = json.loads(cli.run("start", "--dry-run", "--format=json", status=1))["envelope"]
+    assert not denied["ok"] and denied["error"]["_tag"] == "PluginUntrustedError"
+    assert denied["error"]["pluginName"] == "@garden/mail"
 
 
 def inherited(cli: Shell) -> None:

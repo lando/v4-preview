@@ -81,7 +81,7 @@ def unavailable(app: App, package: Path) -> None:
             assert "applied" in info["fileSync"]
             app.run("exec", "--format=json", "web", "--", "id", error=tag)
             assert json.loads(app.run("stop", "--format=json"))["result"]["servicesStopped"] == ["web"]
-            refusal = json.loads(app.run("start", error=tag))["error"]
+            refusal = json.loads(app.run("start", error=tag).splitlines()[-1])["envelope"]["error"]
             assert refusal["pluginName"] == "sequence", refusal
             destroyed = json.loads(app.run("destroy", "--keep-data", "--yes", "--format=json"))["result"]
             assert destroyed["servicesDestroyed"] == ["web"] and not destroyed["dataVolumesRemoved"]
