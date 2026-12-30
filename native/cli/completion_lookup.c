@@ -36,7 +36,7 @@ static int local(int fd) {
 // ancestor is allowed only under the same administrative owner as /.
 enum directory_use { COMPLETION, PLUGIN_READ, PLUGIN_SYSTEM, PLUGIN_WRITE };
 
-static int plugin_write_private(const struct stat *st) {
+static int owner_writes(const struct stat *st) {
     return lando_state_write_access_v1(st->st_mode, st->st_gid, st->st_uid, st->st_uid) == LANDO_WRITE_PRIVATE;
 }
 
@@ -76,8 +76,8 @@ static int walk_directories(const uint8_t *path, size_t len, int missing, enum d
         if (!local(fd) || fstat(fd, &st)) goto fail;
         int admin = st.st_uid == root.st_uid || st.st_uid == 0;
         if (!admin && st.st_uid != geteuid()) goto fail;
-        int private = use != COMPLETION && st.st_uid == geteuid()
-            ? plugin_write_private(&st) : !(st.st_mode & 022);
+        int private = st.st_uid == geteuid()
+            ? owner_writes(&st) : !(st.st_mode & 022);
         if (!private && !(admin && (st.st_mode & S_ISVTX))) goto fail;
         if (!next && (missing || (use != PLUGIN_SYSTEM && st.st_uid != geteuid()) || !private)) goto fail;
         part = next;
@@ -97,7 +97,7 @@ static int owned_dir(int parent, const char *leaf) {
     if (fd < 0) return -1;
     struct stat st;
     if (!fstat(fd, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
-        !(st.st_mode & 022)) return fd;
+        owner_writes(&st)) return fd;
     close(fd);
     return -1;
 }
@@ -115,7 +115,7 @@ static int record(const uint8_t *cache, size_t len, const char *bucket, struct s
     close(app);
     if (file < 0) return -1;
     if (!fstat(file, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
-        st->st_uid == geteuid() && !(st->st_mode & 022) &&
+        st->st_uid == geteuid() &&
         ((st->st_mode & 07777) == 0600 || (st->st_mode & 07777) == 0644) &&
         st->st_size > 0 && st->st_size <= 1048576) return file;
     close(file);
@@ -142,7 +142,7 @@ uint64_t lando_cache_slot_safe(const uint8_t *path, size_t len) {
     struct stat leaf;
     int safe = fstatat(dir, "commands.bin", &leaf, AT_SYMLINK_NOFOLLOW)
         ? errno == ENOENT
-        : S_ISREG(leaf.st_mode) && leaf.st_uid == geteuid() && leaf.st_nlink == 1 && !(leaf.st_mode & 022);
+        : S_ISREG(leaf.st_mode) && leaf.st_uid == geteuid() && leaf.st_nlink == 1 && owner_writes(&leaf);
     close(dir);
     return safe;
 #else
@@ -206,7 +206,7 @@ static int source_absent(int dir, int nested) {
 
 static int source_dir(int fd, struct stat *st) {
     return fd >= 0 && !fstat(fd, st) && S_ISDIR(st->st_mode) &&
-           st->st_uid == geteuid() && !(st->st_mode & 022);
+           st->st_uid == geteuid() && owner_writes(st);
 }
 
 static int cwd_matches(const char *path, const struct stat *before) {
@@ -247,7 +247,7 @@ uint64_t lando_source(const uint8_t *root, size_t len, uint8_t *out, size_t capa
     if (!cwd_matches(cwd, &working) || !source_absent(dir, 0)) goto done;
     file = lando_pin(dir, ".lando.yml");
     if (file < 0 || fstat(file, &before) || !S_ISREG(before.st_mode) ||
-        before.st_nlink != 1 || before.st_uid != geteuid() || (before.st_mode & 022) ||
+        before.st_nlink != 1 || before.st_uid != geteuid() || !owner_writes(&before) ||
         before.st_size <= 0 || before.st_size > 1048576 ||
         (uint64_t)before.st_size > capacity - header) goto done;
     if (before.st_mtim.tv_sec < 0 ||

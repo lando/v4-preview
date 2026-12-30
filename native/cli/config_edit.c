@@ -121,7 +121,7 @@ static int read_source(int dir, int proc, const char *name, int optional, struct
     struct stat *s = &out->stat;
     int ok = 0;
     if (!fstat(pin, s) && S_ISREG(s->st_mode) && s->st_nlink == 1 &&
-        s->st_uid == geteuid() && !(s->st_mode & 07022) &&
+        s->st_uid == geteuid() && !(s->st_mode & 07000) && lando_owner_writes(s) &&
         s->st_size >= 0 && s->st_size <= FILE_LIMIT) {
         char path[32];
         snprintf(path, sizeof(path), "%d", pin);

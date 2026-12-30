@@ -10,7 +10,7 @@ static const char plugin_stage[] = ".registry-v2.pending";
 static int plugin_regular(int fd, struct stat *st, size_t limit, int system) {
     return !fstat(fd, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
         (st->st_uid == geteuid() || (system && !st->st_uid)) &&
-        (system ? !(st->st_mode & 022) : plugin_write_private(st)) &&
+        (system ? !(st->st_mode & 022) : owner_writes(st)) &&
         st->st_size >= 0 && (uint64_t)st->st_size <= limit;
 }
 
@@ -151,7 +151,7 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
         if ((size_t)root.st_size > cap || lando_read_pin(fd, out, root.st_size, &root))
             result = root.st_size;
     } else {
-        if (root.st_uid != geteuid() || !plugin_write_private(&root)) goto done;
+        if (root.st_uid != geteuid() || !owner_writes(&root)) goto done;
         size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &manifest);
         if (m == 1) {
             struct stat metadata = {0};
@@ -191,7 +191,7 @@ uint64_t lando_plugin_replace(const uint8_t *root, size_t len, const uint8_t *be
     uint8_t *bytes = malloc(old + 1);
     struct stat directory, original = {0}, staged;
     if (!bytes || flock(dir, LOCK_EX) || fstat(dir, &directory) || directory.st_uid != geteuid() ||
-        !plugin_write_private(&directory) || !same_plugin_dir(dir, &directory) || !plugin_stage_owned(dir)) goto done;
+        !owner_writes(&directory) || !same_plugin_dir(dir, &directory) || !plugin_stage_owned(dir)) goto done;
     size_t n = plugin_read(dir, plugin_registry, bytes, old, PLUGIN_STORE, PACKAGE_FILE, &original);
     if (!n) goto done;
     if (n != old + 1 || (old && memcmp(bytes, before, old))) { result = 2; goto done; }
