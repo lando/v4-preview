@@ -1,0 +1,33 @@
+namespace setup
+
+pub fn prove_managed_idle(paths: state.Paths) -> bool needs { std.sys.Fs } {
+    if !std.os.linux() { return false }
+    let .Err(socket) = try std.sys.Fs.lstat(paths.provider_socket_path) else { return false }
+    if !(socket.kind is .NotFound) { return false }
+    let .Some(receipt) = state.observe_runtime_shutdown(paths) else { return false }
+    let generation = receipt.get("generation") ?? return false
+    if (generation.as_str_value() ?? "").is_empty() { return false }
+    let boot_field = receipt.get("bootId") ?? return false
+    let receipt_boot = boot_field.as_str_value() ?? ""
+    let state_field = receipt.get("state") ?? return false
+    let receipt_state = state_field.as_str_value() ?? ""
+    let .Ok(boot_id) = read_boot_id() else { return false }
+    if receipt_boot.is_empty() || (receipt_state != "admitted" && receipt_state != "stopped") ||
+        receipt_boot == boot_id && receipt_state != "stopped" { return false }
+    let .Ok(uid) = current_uid() else { return false }
+    let .Ok(entries) = try std.sys.Fs.list("/proc") else { return false }
+    let configured_bin = paths.runtime_bin_dir.clone()
+    let resolved_bin = (try std.sys.Fs.resolve(configured_bin)).ok() ?? configured_bin.clone()
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? continue
+        if process_real_uid(pid) != .Some(uid) { continue }
+        let .Some(argv) = process_argv(pid) else { continue }
+        let .Some(program) = argv.get_view(0) else { continue }
+        if program.starts_with("$configured_bin/") || program.starts_with("$resolved_bin/") ||
+            is_managed_service_argv(argv, paths) { return false }
+    }
+    let .Err(current) = try std.sys.Fs.lstat(paths.provider_socket_path) else { return false }
+    if !(current.kind is .NotFound) { return false }
+    let .Some(after) = state.observe_runtime_shutdown(paths) else { return false }
+    after == receipt
+}

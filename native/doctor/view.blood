@@ -1,0 +1,64 @@
+namespace doctor
+
+pub struct ViewOptions {
+    pub statuses: Vec<str> = []
+    pub limit: Option<u64> = .None
+    pub after: Option<str> = .None
+}
+
+fn section_of(id: str) -> str {
+    let slash = id.find("/") ?? id.len()
+    id[..slash].clone()
+}
+
+fn section_index(id: str) -> i64 {
+    let section = section_of(id)
+    let ids = section_ids()
+    for i in 0..ids.len() {
+        if ids[i] == section { return i.to_i64() }
+    }
+    -1
+}
+
+fn compare_ids(left: str, right: str) -> Ordering {
+    let l = section_index(left.clone())
+    let r = section_index(right.clone())
+    if l < r { return .Less }
+    if l > r { return .Greater }
+    if left < right { .Less } else if left > right { .Greater } else { .Equal }
+}
+
+pub fn select_view(report: Report, options: ViewOptions) -> Report {
+    let matched: Vec<Finding> = []
+    for check in report.checks {
+        if options.statuses.is_empty() || options.statuses.contains(check.status.clone()) {
+            matched.push(check.clone())
+        }
+    }
+    if options.limit is .None {
+        let selected = report.clone()
+        selected.checks = matched
+        return selected
+    }
+    let limit = options.limit ?? 1
+    let sorted = matched.clone()
+    sorted.sort_by { left, right => compare_ids(left.id.clone(), right.id.clone()) }
+    let remaining: Vec<Finding> = []
+    for check in sorted {
+        if options.after is .Some(after) && compare_ids(check.id.clone(), after.clone()) != .Greater {
+            continue
+        }
+        remaining.push(check.clone())
+    }
+    let count = if remaining.len() > limit { limit } else { remaining.len() }
+    let checks: Vec<Finding> = []
+    for i in 0..count { checks.push(remaining[i].clone()) }
+    let last: Option<str> = if checks.is_empty() { .None } else { .Some(checks[checks.len() - 1].id.clone()) }
+    let next: Option<str> = if remaining.len() > count && last is .Some(id) { .Some(id.clone()) } else { .None }
+    let selected = report.clone()
+    selected.checks = checks
+    selected.page = .Some(Page { limit, matched: matched.len(), next })
+    selected
+
+    // matched count reflects pre-pagination filtering.
+}

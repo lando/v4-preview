@@ -1,0 +1,570 @@
+namespace doctor
+
+pub struct RenderOptions {
+    pub all: bool = false
+    pub selection: Vec<str> = []
+}
+
+struct CheckGroup {
+    key: str
+    checks: Vec<Finding>
+}
+
+fn context_value_text(value: ContextValue, all: bool) -> str {
+    let items: Vec<str> = match value {
+        .Text(text) => [text.clone()],
+        .List(values) => values.clone(),
+    }
+    if all { return std.text.join(items, ", ") }
+    let shown: Vec<str> = []
+    let limit = if items.len() < 3 { items.len() } else { 3 }
+    for i in 0..limit {
+        let item = items[i].clone()
+        if item.len() > 240 {
+            let cut = item.floor_char_boundary(240)
+            shown.push("${item[..cut]}...")
+        } else {
+            shown.push(item.clone())
+        }
+    }
+    let text = std.text.join(shown, ", ")
+    if items.len() > 3 { return "${text} (+${items.len() - 3} more)" }
+    text
+}
+
+fn value_signature(value: ContextValue) -> str {
+    match value {
+        .Text(text) => "s:${text.clone()}"
+        .List(items) => "l:${std.text.join(items, "\u{1f}")}"
+    }
+}
+
+fn solution_signature(solution: Solution) -> str {
+    let command = solution.command ?? ""
+    "${solution.kind}\u{1e}${solution.description}\u{1e}$command"
+}
+
+fn solutions_signature(solutions: Vec<Solution>) -> str {
+    let parts: Vec<str> = []
+    for solution in solutions { parts.push(solution_signature(solution)) }
+    std.text.join(parts, "\u{1d}")
+}
+
+fn solution_text(solution: Solution) -> str {
+    if solution.command is .Some(command) {
+        if command.is_empty() || command == "lando doctor" || solution.description.contains(command.clone()) {
+            return solution.description.clone()
+        }
+        return "${solution.description} Run `${command}`."
+    }
+    solution.description.clone()
+}
+
+fn render_solution(solution: Solution) -> str {
+    let command = if solution.command is .Some(value) { " (${value})" } else { "" }
+    "solution[${solution.kind}]: ${solution.description}$command"
+}
+
+fn group_checks(checks: Vec<Finding>) -> Vec<CheckGroup> {
+    let groups: Vec<CheckGroup> = []
+    for check in checks {
+        let owner = check.contributor ?? check.section
+        let key = "$owner\u{1f}${check.name}\u{1f}${check.status}"
+        let found = false
+        for i in 0..groups.len() {
+            if groups[i].key == key {
+                groups[i].checks.push(check.clone())
+                found = true
+                break
+            }
+        }
+        if !found { groups.push(CheckGroup { key: key.clone(), checks: [check.clone()] }) }
+    }
+    groups
+}
+
+fn group_remedy(group: CheckGroup) -> Option<str> {
+    let head = group.checks[0]
+    let variants = Set.new<str>()
+    for check in group.checks {
+        variants.insert(solutions_signature(check.solutions.clone()))
+    }
+    if variants.len() == 1 {
+        if head.solutions.is_empty() { return .None }
+        let parts: Vec<str> = []
+        for solution in head.solutions { parts.push(solution_text(solution)) }
+        return .Some(std.text.join(parts, " "))
+    }
+    let commands: Vec<str> = []
+    for solution in head.solutions {
+        if solution.command is .Some(command) {
+            if !command.is_empty() && !commands.contains(command.clone()) {
+                let shared = true
+                for check in group.checks {
+                    let has = false
+                    for other in check.solutions {
+                        if other.command is .Some(candidate) && candidate == command {
+                            has = true
+                            break
+                        }
+                    }
+                    if !has {
+                        shared = false
+                        break
+                    }
+                }
+                if shared { commands.push(command.clone()) }
+            }
+        }
+    }
+    let parts: Vec<str> = ["${variants.len()} remediation variants (lando doctor --all)".clone()]
+    for command in commands { parts.push("Run `${command}`.") }
+    .Some(std.text.join(parts, " "))
+}
+
+fn context_lookup(finding: Finding, key: str) -> Option<ContextValue> {
+    for entry in finding.context {
+        if entry.0 == key { return .Some(entry.1.clone()) }
+    }
+    .None
+}
+
+fn context_keys(finding: Finding) -> Vec<str> {
+    let keys: Vec<str> = []
+    for entry in finding.context {
+        if !keys.contains(entry.0.clone()) { keys.push(entry.0.clone()) }
+    }
+    keys
+}
+
+fn push_field(mut lines: Vec<str>, key: str, value: str) {
+    lines.push("$key: $value")
+}
+
+
+fn detail_field(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = value else { return .None }
+    for i in 0..keys.len() {
+        if keys[i] == key { return .Some(values[i].clone()) }
+    }
+    .None
+}
+
+fn detail_string(value: std.json.Value, key: str) -> Option<str> {
+    match detail_field(value, key.clone()) {
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+fn detail_number_text(value: std.json.Value) -> Option<str> {
+    match value {
+        .Number { value } => .Some(value.text.trim().clone()),
+        _ => .None,
+    }
+}
+
+fn issue_plain_key(key: str) -> bool {
+    if key.is_empty() { return false }
+    let first = key.byte(0)
+    let start_ok = first >= 65 && first <= 90 || first >= 97 && first <= 122 || first == 95
+    if !start_ok { return false }
+    for i in 1..key.len() {
+        let b = key.byte(i)
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 95 || b == 45) {
+            return false
+        }
+    }
+    true
+}
+
+fn issue_path_text(value: std.json.Value) -> Option<str> {
+    let .List { items } = value else { return .None }
+    let out = ""
+    for i in 0..items.len() {
+        match items[i].clone() {
+            .Str { value } => {
+                if issue_plain_key(value.clone()) {
+                    if !out.is_empty() { out.push(".") }
+                    out.push(value)
+                } else {
+                    out.push("[")
+                    out.push(std.json.encode(value))
+                    out.push("]")
+                }
+            },
+            .Number { value } => {
+                out.push("[")
+                out.push(value.text.trim().clone())
+                out.push("]")
+            },
+            _ => return .None,
+        }
+    }
+    .Some(out)
+}
+
+fn issue_source_name(source: std.json.Value) -> Option<str> {
+    let .Object { .. } = source else { return .None }
+    if detail_string(source.clone(), "file") is .Some(file) { return .Some(file) }
+    let layer = detail_string(source.clone(), "layer")
+    let variable = detail_string(source, "variable")
+    if layer is .Some(value) && value == "env" && variable is .Some(name) { return .Some(name) }
+    .None
+}
+
+fn escape_issue_text(text: str) -> str {
+    let out = ""
+    for code in text.chars() {
+        if code < 0x20u32 && code != 9u32 && code != 10u32 && code != 13u32 || code == 0x7fu32 {
+            out.push("\\u")
+            let divisor = 4096u32
+            while divisor > 0 {
+                out.push_scalar(std.enc.hex_digit_lower((code / divisor % 16).to_u64()).to_u32())
+                divisor = divisor / 16
+            }
+        } else {
+            out.push_scalar(code)
+        }
+    }
+    out
+}
+
+fn format_structured_issue(issue: std.json.Value) -> Option<str> {
+    let .Object { .. } = issue else { return .None }
+    let where = detail_field(issue.clone(), "path") ?? return .None
+    let where_text = issue_path_text(where) ?? return .None
+    let message = detail_string(issue.clone(), "message") ?? return .None
+    let suggestion = detail_string(issue.clone(), "suggestion")
+    let shown_message = escape_issue_text(message.clone())
+    let mut_hint = ""
+    if suggestion is .Some(value) {
+        let ends = message.ends_with(".") || message.ends_with("?") || message.ends_with("!") || message.ends_with(":")
+        mut_hint = if ends { " " } else { ". " }
+        mut_hint.push(escape_issue_text(value.clone()))
+    }
+    let source = detail_field(issue.clone(), "source")
+    let source_file: Option<str> = match source {
+        .Some(value) => issue_source_name(value.clone()),
+        .None => .None,
+    }
+    let line = detail_field(issue.clone(), "line")
+    let column = detail_field(issue.clone(), "column")
+    let mut_position = ""
+    if line is .Some(value) {
+        if detail_number_text(value.clone()) is .Some(text) {
+            mut_position = ":${text}".clone()
+            if column is .Some(col) {
+                if detail_number_text(col.clone()) is .Some(col_text) { mut_position = "${mut_position}:${col_text}".clone() }
+            }
+        }
+    }
+    let source_path: Option<std.json.Value> = match source {
+        .Some(value) => detail_field(value, "path"),
+        .None => .None,
+    }
+    let indexed: Option<str> = match source_path {
+        .Some(value) => issue_path_text(value),
+        .None => .None,
+    }
+    let display_path = detail_string(issue.clone(), "displayPath")
+    let mut_authored: Option<str> = .None
+    let mut_primary = where_text.clone()
+    if indexed is .Some(indexed_text) {
+        let authored_value = if display_path is .Some(value) { value.clone() } else { indexed_text.clone() }
+        mut_authored = .Some(authored_value.clone())
+        if where_text == indexed_text {
+            mut_primary = authored_value
+        }
+    }
+    let mut_location = ""
+    if source_file is .Some(value) {
+        mut_location = "${escape_issue_text(value.clone())}${mut_position}: ".clone()
+    }
+    let mut_original = ""
+    if mut_authored is .Some(_) && indexed is .Some(indexed_text) {
+        let authored_value = mut_authored ?? ""
+        if authored_value != indexed_text {
+            mut_original = " (authored ${escape_issue_text(authored_value)})".clone()
+        }
+    }
+    let mut_related = ""
+    if detail_field(issue.clone(), "related") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let entry = items[i].clone()
+            let .Object { .. } = entry.clone() else { continue }
+            let .Some(rel_path_value) = detail_field(entry.clone(), "path") else { continue }
+            let .Some(rel_path) = issue_path_text(rel_path_value) else { continue }
+            let name: Option<str> = match detail_field(entry, "source") {
+                .Some(value) => issue_source_name(value),
+                .None => .None,
+            }
+            mut_related.push(" (related ${escape_issue_text(rel_path)}")
+            if name is .Some(value) { mut_related = "${mut_related} at ${escape_issue_text(value)}".clone() }
+            mut_related.push(")")
+        }
+    }
+    let prefix = if mut_location.is_empty() && mut_primary.is_empty() {
+        ""
+    } else if mut_primary.is_empty() {
+        mut_location.clone()
+    } else {
+        "${mut_location}${escape_issue_text(mut_primary)}: ".clone()
+    }
+    .Some("${prefix}${shown_message}${mut_hint}${mut_original}${mut_related}")
+}
+
+fn failure_issue_lines(details: std.json.Value) -> Vec<str> {
+    let lines: Vec<str> = []
+    let .Object { .. } = details.clone() else { return lines }
+    if !(detail_string(details.clone(), "_tag") is .Some(tag) && tag == "ConfigError") { return lines }
+    let .Some(.List { items }) = detail_field(details, "issues") else { return lines }
+    for i in 0..items.len() {
+        if format_structured_issue(items[i].clone()) is .Some(line) { lines.push(line) }
+    }
+    lines
+}
+
+fn render_check_section(mut lines: Vec<str>, section: str, checks: Vec<Finding>, all: bool) {
+    let visible: Vec<Finding> = []
+    for check in checks {
+        if check.section != section { continue }
+        if all || check.status != "pass" { visible.push(check.clone()) }
+    }
+    if visible.is_empty() { return }
+    let grouped_checks: Vec<Finding> = []
+    let self_checks: Vec<Finding> = []
+    for check in visible {
+        if check.name == "doctor-self" { self_checks.push(check.clone()) } else { grouped_checks.push(check.clone()) }
+    }
+    let groups: Vec<CheckGroup> = if all {
+        let each: Vec<CheckGroup> = []
+        for check in grouped_checks {
+            each.push(CheckGroup { key: check.id.clone(), checks: [check.clone()] })
+        }
+        each
+    } else {
+        group_checks(grouped_checks)
+    }
+    if groups.is_empty() && self_checks.is_empty() { return }
+    lines.push("$section:")
+    for group in groups {
+        let head = group.checks[0].clone()
+        let label = head.name.clone()
+        let value = if group.checks.len() == 1 {
+            head.status.clone()
+        } else {
+            "${head.status} (${group.checks.len()} checks)"
+        }
+        lines.push("$label: $value")
+        if all {
+            push_field(mut lines, "severity", head.severity.clone())
+            if head.runtime_status is .Some(status) { push_field(mut lines, "runtimeStatus", status) }
+            if head.runtime is .Some(runtime) {
+                if runtime.message is .Some(message) { push_field(mut lines, "runtimeMessage", message) }
+                if runtime.version is .Some(version) { push_field(mut lines, "runtimeVersion", version) }
+            }
+        }
+        if group.checks.len() > 1 {
+            let identities: Vec<str> = []
+            let limit = if group.checks.len() < 3 { group.checks.len() } else { 3 }
+            for i in 0..limit {
+                let check = group.checks[i].clone()
+                let identity = if check.subject is .Some(subject) { subject.clone() } else { check.name.clone() }
+                identities.push(context_value_text(.Text(identity), all))
+            }
+            push_field(mut lines, "entries", std.text.join(identities, "; "))
+            if group.checks.len() > 3 {
+                push_field(mut lines, "remaining", "+${group.checks.len() - 3} more (lando doctor --all)")
+            }
+        } else if head.subject is .Some(subject) {
+            push_field(mut lines, "subject", context_value_text(.Text(subject.clone()), all))
+        }
+        for key in context_keys(head.clone()) {
+            let .Some(first) = context_lookup(head, key) else { continue }
+            let mut_shared = true
+            if group.checks.len() > 1 {
+                let signature = value_signature(first.clone())
+                for check in group.checks {
+                    let .Some(other) = context_lookup(check, key) else {
+                        mut_shared = false
+                        break
+                    }
+                    if value_signature(other) != signature {
+                        mut_shared = false
+                        break
+                    }
+                }
+            }
+            if !mut_shared { continue }
+            push_field(mut lines, key, context_value_text(first, all))
+        }
+        for check in group.checks {
+            if check.details is .Some(details) {
+                for line in failure_issue_lines(details.clone()) {
+                    push_field(mut lines, "issue", line)
+                }
+            }
+        }
+        if all {
+            for solution in head.solutions {
+                lines.push(render_solution(solution))
+            }
+        } else if group_remedy(group) is .Some(remedy) {
+            lines.push(remedy)
+        }
+    }
+    for check in self_checks {
+        lines.push("${check.name}: ${check.status}")
+        if check.subject is .Some(subject) {
+            push_field(mut lines, "subject", context_value_text(.Text(subject.clone()), all))
+        }
+        for key in ["probe", "reason", "message"] {
+            if context_lookup(check, key) is .Some(value) {
+                push_field(mut lines, key, context_value_text(value, all))
+            }
+        }
+        for entry in check.context {
+            if entry.0 == "probe" || entry.0 == "reason" || entry.0 == "message" { continue }
+            push_field(mut lines, entry.0, context_value_text(entry.1, all))
+        }
+        for solution in check.solutions { lines.push(render_solution(solution)) }
+    }
+}
+
+fn shell_arg(arg: str) -> str {
+    if arg.is_empty() { return "''" }
+    let plain = true
+    for c in arg.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+            c == 95 || c == 45 || c == 46 || c == 47 || c == 58 || c == 61) {
+            plain = false
+            break
+        }
+    }
+    if plain { return arg.clone() }
+    "'${arg.replace("'", "'\\''")}'"
+}
+
+fn next_steps(report: Report, options: RenderOptions) -> Vec<str> {
+    let commands = Set.new<str>()
+    let names = Set.new<str>()
+    for check in report.checks {
+        if check.status == "pass" || !options.all && names.contains(check.name.clone()) { continue }
+        for solution in check.solutions {
+            if solution.command is .Some(command) {
+                if command.is_empty() || command == "lando doctor" || commands.contains(command.clone()) {
+                    continue
+                }
+                commands.insert(command.clone())
+                names.insert(check.name.clone())
+                if !options.all { break }
+            }
+        }
+    }
+    let steps: Vec<str> = []
+    for command in commands.items_view() { steps.push(command.clone()) }
+    if report.page is .Some(page) {
+        if page.next is .Some(next) {
+            let args: Vec<str> = ["--format=json"]
+            for item in options.selection { args.push(item.clone()) }
+            args.push("--limit")
+            args.push("${page.limit}")
+            args.push("--after")
+            args.push(next.clone())
+            let parts: Vec<str> = []
+            for arg in args { parts.push(shell_arg(arg)) }
+            steps.push("lando doctor ${std.text.join(parts, " ")}")
+        }
+    }
+    steps
+}
+
+fn count_label(count: u64, noun: str) -> str {
+    if count == 1 { "${count} $noun" } else { "${count} ${noun}s" }
+}
+
+fn counts_footer(report: Report, all: bool) -> str {
+    let summary = report.summary
+    let checks = "${summary.checks} checks"
+    if summary.failed == 0 && summary.warned == 0 {
+        if all || summary.passed == 0 { return "${checks} passed" }
+        return "${checks} passed · lando doctor --all lists every check"
+    }
+    let parts: Vec<str> = [checks]
+    parts.push("${summary.failed} failed")
+    if summary.warned > 0 { parts.push(count_label(summary.warned, "warning")) }
+    let totals = std.text.join(parts, " · ")
+    if !all && summary.passed > 0 {
+        return "$totals · lando doctor --all lists every check"
+    }
+    totals
+}
+
+fn capabilities_lines(mut lines: Vec<str>, provider: Provider) {
+    let .Some(capabilities) = provider.capabilities else { return }
+    if capabilities is .Object { keys, values } {
+        if keys.len() == 0 { return }
+        lines.push("Capabilities:")
+        for i in 0..keys.len() {
+            let value = values[i]
+            let text = match value {
+                .Str { value: s } => s.clone(),
+                .Number { .. } => value.encode(),
+                .Bool { .. } => value.encode(),
+                .Null => "null",
+                _ => value.encode(),
+            }
+            lines.push("${keys[i]}: $text")
+        }
+    }
+}
+
+pub fn render_text(report: Report, options: RenderOptions) -> str {
+    let lines: Vec<str> = ["version: ${report.version}".clone()]
+    if report.provider is .Some(provider) {
+        lines.push("provider: ${provider.id}")
+        if provider.name is .Some(name) { lines.push("providerName: $name") }
+        if provider.version is .Some(version) { lines.push("providerVersion: $version") }
+        lines.push("providerKind: ${provider.kind}")
+        if provider.runtime_status is .Some(status) { lines.push("runtimeStatus: $status") }
+        if provider.runtime is .Some(runtime) {
+            if runtime.version is .Some(version) { lines.push("runtimeVersion: $version") }
+        }
+        lines.push("selectionSource: ${provider.selection.source}")
+        for entry in provider.selection.inputs {
+            let key = entry.0
+            let suffix = if key == "capabilityDefault" {
+                "Default"
+            } else if key.is_empty() {
+                ""
+            } else {
+                let first = key[0..1].clone()
+                "${std.text.ascii_upper_str(first)}${key[1..key.len()]}"
+            }
+            lines.push("selectionInput$suffix: ${entry.1}")
+        }
+    }
+    if !report.skipped.is_empty() {
+        lines.push("Skipped:")
+        for skip in report.skipped {
+            let label = skip.check ?? skip.section
+            lines.push("$label: SKIPPED")
+            if skip.check is .Some(_) { lines.push("section: ${skip.section}") }
+            lines.push("reason: ${skip.reason}")
+        }
+    }
+    for section in section_ids() {
+        render_check_section(mut lines, section, report.checks, options.all)
+    }
+    if options.all && report.provider is .Some(provider) {
+        capabilities_lines(mut lines, provider)
+    }
+    let steps = next_steps(report.clone(), options.clone())
+    if !steps.is_empty() {
+        lines.push("next steps:")
+        for step in steps { lines.push(step.clone()) }
+    }
+    lines.push(counts_footer(report, options.all))
+    std.text.join(lines, "\n")
+}
