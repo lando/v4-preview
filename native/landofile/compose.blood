@@ -316,14 +316,14 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     needs { std.sys.Fs } fails { Error } {
     let scope = recipe_from_arena(doc, root)
     scope.env = env.env.clone()
-    let pending: Vec<Site> = []
+    let sites = Sites {}
     let issues: Vec<Error> = []
     let files = FileEvaluation { root: if env.root.is_empty() { .None } else { .Some(env.root.clone()) } }
     let written = written_values(doc)
-    let evaluated = eval_sites(mut doc, root, scope, [], written, mut pending, mut issues, mut files)?
+    let evaluated = eval_sites(mut doc, root, scope, [], written, mut sites, mut issues, mut files)?
     for dependency in files.dependencies { deps.push(dependency.clone()) }
     if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps, issues }
     }
     let named = ensure_name(mut doc, evaluated, folder)
     let report = config.Diagnostics {}
@@ -341,16 +341,16 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
             layer: first.layer.clone(),
         }
         let validation_issues = [validation_issue(doc, named, issue) for issue in report.issues]
-        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps,
+        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps,
             issues: [aggregate], validation_issues }
     }
     if issues.len() > 0 || decoded.is_none() {
-        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps, issues }
     }
     let ordered = config.order_fields(mut doc, decoded ?? named)
     check_derived(doc, ordered, mut issues)
     if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps, issues }
     }
     let origins = Origins {}
     collect_origins(doc, ordered, [], written, mut origins)
@@ -359,7 +359,8 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         root: folder.clone(),
         file: file.clone(),
         origins,
-        pending,
+        pending: sites.pending,
+        environment: sites.environment,
         sources,
         dependencies: deps,
     }

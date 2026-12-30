@@ -585,13 +585,13 @@ pub fn php_windows_bind_worker_lines() -> Vec<str> { ["if test \"$${LANDO_HOST_O
 
 pub fn php_windows_bind_worker_lines_default() -> Vec<str> { ["if test \"$${LANDO_HOST_OS:-}\" = win32 && test -n \"$${LANDO_PROJECT_MOUNT:-}\"; then", "  lando_mount_owner=$$(stat -c '%u:%g' -- \"$$LANDO_PROJECT_MOUNT\")", "  lando_mount_uid=$${lando_mount_owner%%:*}", "  lando_mount_gid=$${lando_mount_owner#*:}", "  case \"$$lando_mount_owner\" in *[!0-9:]*|:*|*:|*:*:*) echo \"Windows project mount must have numeric uid:gid ownership; got $$lando_mount_owner.\" >&2; exit 1;; esac", "  if test \"$$lando_mount_uid\" -ne 0 && test \"$$lando_mount_gid\" -ne 0; then", "    lando_uid_owner=$$(getent passwd \"$$lando_mount_uid\" | cut -d: -f1 || true)", "    lando_gid_owner=$$(getent group \"$$lando_mount_gid\" | cut -d: -f1 || true)", "    test -z \"$$lando_uid_owner\" || test \"$$lando_uid_owner\" = www-data || { echo \"Windows project mount uid $$lando_mount_uid is already owned by $$lando_uid_owner.\" >&2; exit 1; }", "    test -z \"$$lando_gid_owner\" || test \"$$lando_gid_owner\" = www-data || { echo \"Windows project mount gid $$lando_mount_gid is already owned by $$lando_gid_owner.\" >&2; exit 1; }", "    if test \"$$(id -g www-data)\" != \"$$lando_mount_gid\"; then groupmod --gid \"$$lando_mount_gid\" www-data; fi", "    if test \"$$(id -u www-data)\" != \"$$lando_mount_uid\" || test \"$$(id -g www-data)\" != \"$$lando_mount_gid\"; then usermod --uid \"$$lando_mount_uid\" --gid \"$$lando_mount_gid\" www-data; fi", "  fi", "fi"] }
 
-pub fn php_apache_plain_listener_directives() -> Vec<str> { ["ServerName localhost:80", "UseCanonicalName Off", "UseCanonicalPhysicalPort Off"] }
+pub fn apache_plain_listener_directives() -> Vec<str> { ["ServerName localhost:80", "UseCanonicalName Off", "UseCanonicalPhysicalPort Off"] }
 
 pub fn php_apache_error_page_directives() -> Vec<str> { ["Alias \"/_lando/errors/\" \"/usr/share/lando/errors/\"", "<Directory \"/usr/share/lando/errors\">", "AllowOverride None", "Require all granted", "</Directory>", "ErrorDocument 403 /_lando/errors/403.html", "ErrorDocument 404 /_lando/errors/404.html"] }
 
-pub fn php_apache_hidden_path_directives() -> Vec<str> { ["<LocationMatch \"/\\.(?!well-known(?:/|$$))\">", "Require all denied", "</LocationMatch>"] }
+pub fn apache_hidden_path_directives() -> Vec<str> { ["<LocationMatch \"/\\.(?!well-known(?:/|$$))\">", "Require all denied", "</LocationMatch>"] }
 
-pub fn php_apache_tls_directives_template() -> Vec<str> { ["ServerName {{SERVER_NAME}}:443", "ServerAlias *", "SSLEngine on", "SSLCertificateFile \"$${LANDO_SERVICE_CERT}\"", "SSLCertificateKeyFile \"$${LANDO_SERVICE_KEY}\"", "UseCanonicalName Off", "UseCanonicalPhysicalPort Off"] }
+pub fn apache_tls_directives() -> Vec<str> { ["ServerName {{SERVER_NAME}}:443", "ServerAlias *", "SSLEngine on", "SSLCertificateFile \"$${LANDO_SERVICE_CERT}\"", "SSLCertificateKeyFile \"$${LANDO_SERVICE_KEY}\"", "UseCanonicalName Off", "UseCanonicalPhysicalPort Off"] }
 
 pub fn php_apache_tls_ports() -> (u64, u64) { (443u64, 8443u64) }
 
@@ -627,17 +627,54 @@ pub fn php_db_client_source(family: str, version: str) -> Option<std.json.Value>
         ("mongodb", "7") => .Some(json_object([("kind", json_str("archive")), ("package", json_str("mongodb-mongosh")), ("packageVersion", json_str("2.10.0")), ("artifacts", json_object([("amd64", json_object([("url", json_str("https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb")), ("sha256", json_str("6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98"))])), ("arm64", json_object([("url", json_str("https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb")), ("sha256", json_str("b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2"))]))]))])),
         ("mongodb", "8") => .Some(json_object([("kind", json_str("archive")), ("package", json_str("mongodb-mongosh")), ("packageVersion", json_str("2.10.0")), ("artifacts", json_object([("amd64", json_object([("url", json_str("https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb")), ("sha256", json_str("6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98"))])), ("arm64", json_object([("url", json_str("https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb")), ("sha256", json_str("b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2"))]))]))])), _ => .None, } }
 
-pub fn php_generated_tls_endpoint_name(service: str) -> str { "${service}-https" }
+pub fn apache_tls_endpoint_name(service: str) -> str { "${service}-https" }
 
-pub fn php_tls_listener_port(plain: u64) -> u64 { if plain == 443u64 { 8443u64 } else { 443u64 } }
+pub fn apache_tls_port(plain: u64) -> u64 { if plain == 443u64 { 8443u64 } else { 443u64 } }
 
 pub fn php_apache_default_site_step_id() -> str { "service-lando.php:apache-default-site" }
 
 pub fn php_apache_default_site_command() -> Vec<str> { ["sh", "-c", "a2enmod rewrite env setenvif && rm -f /etc/apache2/sites-enabled/000-default.conf /etc/apache2/conf-enabled/other-vhosts-access-log.conf"] }
 
-pub fn php_apache_listen_step_id() -> str { "service-lando.apache:listen" }
+pub fn apache_listen_step_id() -> str { "service-lando.apache:listen" }
 
 pub fn php_apache_listen_command() -> Vec<str> { ["sh", "-c", "set -eu; test -f /etc/apache2/ports.conf; before=$$(grep -c '^Listen 80$$' /etc/apache2/ports.conf || true); test \"$$before\" = \"1\" || { echo \"lando: expected one active Listen 80 in /etc/apache2/ports.conf, found $$before\" >&2; exit 1; }; sed -i '/^Listen 80$$/d' /etc/apache2/ports.conf; after=$$(grep -c '^Listen 80$$' /etc/apache2/ports.conf || true); test \"$$after\" = \"0\" || { echo \"lando: Listen 80 survived in /etc/apache2/ports.conf\" >&2; exit 1; }"] }
+
+pub fn httpd_listen_step() -> (str, Vec<str>) { ("service-lando.apache:listen", ["sh", "-c", "set -eu; test -f /usr/local/apache2/conf/httpd.conf; before=$$(grep -c '^Listen 80$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$before\" = \"1\" || { echo \"lando: expected one active Listen 80 in /usr/local/apache2/conf/httpd.conf, found $$before\" >&2; exit 1; }; sed -i '/^Listen 80$$/d' /usr/local/apache2/conf/httpd.conf; after=$$(grep -c '^Listen 80$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$after\" = \"0\" || { echo \"lando: Listen 80 survived in /usr/local/apache2/conf/httpd.conf\" >&2; exit 1; }"]) }
+
+pub fn httpd_rewrite_step() -> (str, Vec<str>) { ("service-lando.apache:rewrite-module", ["sh", "-c", "set -eu; test -f /usr/local/apache2/conf/httpd.conf; before=$$(grep -c '^#LoadModule rewrite_module modules/mod_rewrite.so$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$before\" = \"1\" || { echo \"lando: expected one commented LoadModule for rewrite_module modules/mod_rewrite.so in /usr/local/apache2/conf/httpd.conf, found $$before\" >&2; exit 1; }; sed -i 's|^#LoadModule rewrite_module modules/mod_rewrite.so$$|LoadModule rewrite_module modules/mod_rewrite.so|' /usr/local/apache2/conf/httpd.conf; after=$$(grep -c '^LoadModule rewrite_module modules/mod_rewrite.so$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$after\" = \"1\" || { echo \"lando: LoadModule rewrite_module modules/mod_rewrite.so is not active exactly once in /usr/local/apache2/conf/httpd.conf\" >&2; exit 1; }"]) }
+
+pub fn httpd_ssl_step() -> (str, Vec<str>) { ("service-lando.apache:ssl-module", ["sh", "-c", "set -eu; test -f /usr/local/apache2/conf/httpd.conf; before=$$(grep -c '^#LoadModule socache_shmcb_module modules/mod_socache_shmcb.so$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$before\" = \"1\" || { echo \"lando: expected one commented LoadModule for socache_shmcb_module modules/mod_socache_shmcb.so in /usr/local/apache2/conf/httpd.conf, found $$before\" >&2; exit 1; }; sed -i 's|^#LoadModule socache_shmcb_module modules/mod_socache_shmcb.so$$|LoadModule socache_shmcb_module modules/mod_socache_shmcb.so|' /usr/local/apache2/conf/httpd.conf; after=$$(grep -c '^LoadModule socache_shmcb_module modules/mod_socache_shmcb.so$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$after\" = \"1\" || { echo \"lando: LoadModule socache_shmcb_module modules/mod_socache_shmcb.so is not active exactly once in /usr/local/apache2/conf/httpd.conf\" >&2; exit 1; }; before=$$(grep -c '^#LoadModule ssl_module modules/mod_ssl.so$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$before\" = \"1\" || { echo \"lando: expected one commented LoadModule for ssl_module modules/mod_ssl.so in /usr/local/apache2/conf/httpd.conf, found $$before\" >&2; exit 1; }; sed -i 's|^#LoadModule ssl_module modules/mod_ssl.so$$|LoadModule ssl_module modules/mod_ssl.so|' /usr/local/apache2/conf/httpd.conf; after=$$(grep -c '^LoadModule ssl_module modules/mod_ssl.so$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$after\" = \"1\" || { echo \"lando: LoadModule ssl_module modules/mod_ssl.so is not active exactly once in /usr/local/apache2/conf/httpd.conf\" >&2; exit 1; }; included=$$(grep -c '^Include conf/extra/httpd-ssl.conf$$' /usr/local/apache2/conf/httpd.conf || true); test \"$$included\" = \"0\" || { echo \"lando: the stock SSL virtual host is enabled in /usr/local/apache2/conf/httpd.conf\" >&2; exit 1; }"]) }
+
+pub fn caddy_launcher_command() -> Vec<str> { ["caddy", "run", "--config", "/usr/share/lando/caddy/Caddyfile", "--adapter", "caddyfile"] }
+
+pub fn caddyfile_template() -> str { r####"{
+	admin off
+	auto_https off
+}
+
+http://:{{PORT}} {
+	root * {{ROOT}}
+	@hidden {
+		path */.*
+		not path */.well-known/* */.well-known
+	}
+	@hiddenInWellKnown {
+		path */.well-known/* */.well-known
+		expression `{path}.split('/').exists(segment, segment.startsWith('.') && segment != '.well-known')`
+	}
+	error @hidden 403
+	error @hiddenInWellKnown 403
+	handle_errors {
+		@landoError expression `{err.status_code} in [403, 404]`
+		handle @landoError {
+			root * "/usr/share/lando/errors"
+			rewrite * /{err.status_code}.html
+			file_server
+		}
+	}
+	file_server
+}
+"#### }
 
 pub fn php_apache_ssl_ports_step_id() -> str { "service-lando.apache:ssl-ports" }
 

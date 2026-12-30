@@ -48,7 +48,7 @@ fn is_selected(listener: HttpListener, selector: std.json.Value) -> bool {
 // route that selects its listener gets no other one.
 fn select_listener(draft: ServiceDraft, scheme: str, selector: Option<std.json.Value>) -> std.Result<HttpListener, Issue> {
     let path: Vec<str> = ["services", draft.name.clone(), "routes"]
-    let all = http_listeners(draft.endpoints)
+    let all = http_listeners(draft.listeners)
     let wanted = if scheme == "http" { "http" } else if has_generated_certificate(draft) { "https" } else { "" }
     let pool = all.filter { listener => wanted.is_empty() || listener.protocol == wanted }
     if pool.is_empty() { pool = all.clone() }
@@ -66,13 +66,8 @@ fn select_listener(draft: ServiceDraft, scheme: str, selector: Option<std.json.V
     .Ok(pool[0].clone())
 }
 
-fn evaluate_route_template(template: str, ctx: PlannerContext) -> str {
-    let value = template.replace("{{ app.name }}", ctx.app_name.clone())
-    value.replace("{{ router.defaultDomain }}", "lndo.site")
-}
-
 fn route_priority(hostname: str, path_prefix: Option<str>) -> i64 {
-    let base: i64 = if hostname.starts_with("*.") { 2 } else { 65539 }
+    let base: i64 = if hostname.contains("*") { 2 } else { 65539 }
     let weight = if path_prefix is .Some(prefix) { prefix.len() } else { 1u64 }
     base + (if weight > 65536 { 65536u64 } else { weight }).to_i64()
 }
@@ -97,6 +92,21 @@ fn same_backend(a: plan.RouteBackend, b: plan.RouteBackend) -> bool {
     a.service == b.service && port_number(a.port) == port_number(b.port) && a.protocol == b.protocol && a.host == b.host
 }
 
+// What a filter does, without the name layers merge it by.
+fn filter_effect(filter: plan.RouteFilter) -> (str, str, str) {
+    match filter {
+        .StripPrefix { value } => ("stripPrefix", value.prefix.clone(), ""),
+        .AddPrefix { value } => ("addPrefix", value.prefix.clone(), ""),
+        .RequestHeader { value } => ("requestHeader", std.text.ascii_lower_str(value.header), value.value.clone()),
+        .ResponseHeader { value } => ("responseHeader", std.text.ascii_lower_str(value.header), value.value.clone()),
+        .Redirect { value } => ("redirect", value.to.clone(), if value.permanent ?? false { "permanent" } else { "" }),
+    }
+}
+
+fn same_filters(a: Vec<plan.RouteFilter>, b: Vec<plan.RouteFilter>) -> bool {
+    a.map { filter => filter_effect(filter) } == b.map { filter => filter_effect(filter) }
+}
+
 // The router owns one listener per scheme, so two routes for the same address
 // have to reach the same backend.
 fn add_route(mut routes: Vec<plan.RoutePlan>, move route: plan.RoutePlan, path: Vec<str>) -> std.Result<(), Issue> {
@@ -104,7 +114,7 @@ fn add_route(mut routes: Vec<plan.RoutePlan>, move route: plan.RoutePlan, path: 
     for i in 0..routes.len() {
         let known = routes[i]
         if known.scheme != route.scheme || known.hostname != route.hostname || (known.path_prefix ?? "/") != prefix { continue }
-        if same_backend(known.backend, route.backend) { return .Ok(()) }
+        if same_backend(known.backend, route.backend) && same_filters(known.filters ?? [], route.filters ?? []) { return .Ok(()) }
         let scheme = if route.scheme is .Http { "http" } else { "https" }
         return .Err(Issue {
             tag: "RouteInputError", path: path.clone(),
@@ -119,7 +129,7 @@ fn add_route(mut routes: Vec<plan.RoutePlan>, move route: plan.RoutePlan, path: 
 fn public_hostname(routes: Vec<plan.RoutePlan>, service: str) -> Option<str> {
     let fallback: Option<str> = .None
     for route in routes {
-        if route.service != service || route.hostname.starts_with("*.") { continue }
+        if route.service != service || route.hostname.contains("*") { continue }
         if !(route.scheme is .Http) { return .Some(route.hostname.clone()) }
         if fallback is .None { fallback = .Some(route.hostname.clone()) }
     }
@@ -137,19 +147,19 @@ fn planned_selector(selector: std.json.Value) -> Option<plan.RouteEndpoint> {
 fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> std.Result<Vec<plan.RoutePlan>, Issue> {
     let planned: Vec<plan.RoutePlan> = []
     for draft in drafts {
-        let routes = draft.config.routes ?? []
+        let routes = draft.routes ?? []
         for i in 0..routes.len() {
             let authored = routes[i]
-            let hostname = evaluate_route_template(authored.hostname.clone(), ctx)
             let prefix: Option<str> = if authored.path_prefix.is_empty() { .None } else { .Some(authored.path_prefix.clone()) }
             let schemes: Vec<str> = if authored.scheme == "both" { ["http", "https"] } else if authored.scheme == "http" { ["http"] } else { ["https"] }
             for scheme in schemes {
-                let route = planned_route(ctx, draft, hostname, scheme, prefix, select_listener(draft, scheme, authored.endpoint)?)
+                let route = planned_route(ctx, draft, authored.hostname, scheme, prefix, select_listener(draft, scheme, authored.endpoint)?)
                 if authored.endpoint is .Some(selector) { route.endpoint = planned_selector(selector) }
+                if !authored.filters.is_empty() { route.filters = .Some(authored.filters.clone()) }
                 add_route(mut planned, route, ["services", draft.name.clone(), "routes", "${i}"])?
             }
         }
-        if draft.config.routes is .None && !http_listeners(draft.endpoints).is_empty() {
+        if draft.routes is .None && !http_listeners(draft.listeners).is_empty() {
             let hostname = default_route_hostname(draft.name.clone(), ctx.slug, "lndo.site")
             let listener = select_listener(draft, "https", .None)?
             let route = planned_route(ctx, draft, hostname, "https", .None, listener)
@@ -158,4 +168,30 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> std.Result<
         }
     }
     .Ok(planned)
+}
+
+// Only whether the app uses the router reaches its plan. The ports belong to the router itself.
+fn router_enabled(document: std.json.Value) -> bool {
+    !(object_field(object_field(document, "router") ?? json_null(), "enabled") is .Some(.Bool { value: false }))
+}
+
+// A public address in an environment needs a router and one route with a real hostname.
+fn check_route_urls(ctx: PlannerContext, services: Map<str, plan.ServicePlan>, routes: Vec<plan.RoutePlan>) -> std.Result<(), Issue> {
+    for (name, service) in services.entries() {
+        for (key, value) in service.environment.entries() {
+            let .RouteText { value: text } = value else { continue }
+            for part in text.parts {
+                let .RouteUrlPart { value: read } = part else { continue }
+                let (problem, remediation) = if !ctx.router_enabled { ("the router is disabled", "Enable the router for this app.") }
+                    else if public_hostname(routes, read.service) is .Some(_) { continue }
+                    else { (if routes.any({ route => route.service == read.service }) { "the service has only wildcard routes" } else { "the service has no route" },
+                        "Add a route with a concrete hostname for the referenced service.") }
+                return .Err(Issue {
+                    tag: "ConfigExpressionError", path: ["services", name.clone(), "environment", key.clone()],
+                    message: "Cannot bind services.${read.service}.url: ${problem}.", remediation: remediation.clone(),
+                })
+            }
+        }
+    }
+    .Ok(())
 }

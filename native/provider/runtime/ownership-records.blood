@@ -219,9 +219,17 @@ fn add_ownership(current: Option<state.Json>, plan: plan.AppPlanBase, engine: Op
 
 fn verify_ownership_record(locked: state.AppMutation, plan: plan.AppPlanBase)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let _ = has_resource_receipts(locked, plan)?
+}
+
+pub fn has_resource_receipts(locked: state.AppMutation, plan: plan.AppPlanBase) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     match ownership_bucket(locked, plan)?.read() {
-        .Ok(.None) => {},
-        .Ok(.Some(raw)) => { let _record = checked_inventory(raw, plan)? },
+        .Ok(.None) => false,
+        .Ok(.Some(raw)) => {
+            let record = checked_inventory(raw, plan)?
+            !record.groups.is_empty()
+        },
         .Err(error) => fail state_failure("resource-ownership.read", error),
     }
 }

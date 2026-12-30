@@ -15,7 +15,7 @@ fn tomcat_major_of(reference: str) -> Option<str> {
 }
 
 fn tomcat_owns_image_config(config: ServiceConfig, major: str) -> bool {
-    if lang_build_has_context(config.clone()) { return false }
+    if has_build_context(config) { return false }
     match config.image {
         .None => true,
         .Some(image) => image == tomcat_image(major),

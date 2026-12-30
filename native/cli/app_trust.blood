@@ -31,9 +31,22 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
         .Ready(document) => document.clone(),
         .Blocked { .. } | .Invalid { .. } => return .Err(trust.load_refusal(root, file, outcome)),
     }
-    let decoded = match planner.typed_document(document) {
+    let decoded = match planner.typed_document(document.entry_file, planner.identity_scoped(document)) {
         .Ok(value) => value,
         .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
+    }
+    // A plan can describe events and secret files that native activation still refuses.
+    if decoded.events is .Some(.Object { keys, values }) {
+        for i in 0..keys.view_of().len() {
+            if values.view_of()[i] is .List { items } && !items.view_of().is_empty() {
+                let path: Vec<str> = ["events", keys.view_of()[i].clone()]
+                if items.view_of()[0].get_view("cmd").is_some() { path.push("0"); path.push("cmd") }
+                return .Err(planner_trust_refusal(document, planner.unsupported_setting(path)))
+            }
+        }
+    }
+    if decoded.secrets.is_some() {
+        return .Err(planner_trust_refusal(document, planner.unsupported_setting(["secrets"])))
     }
     let .Ok(facts) = try ops.host_facts() else {
         return .Err(.Project(trust.HostApprovalRequired {
@@ -45,6 +58,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
     let config = planner.PlanConfig {
         data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
+        host_provider: ops.host_provider(),
         resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
     }
     match planner.resolve_plan(document, facts, config) {
