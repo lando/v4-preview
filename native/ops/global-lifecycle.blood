@@ -254,11 +254,15 @@ fn update_router_networks(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMu
     match updated {
         .Ok(.Some(found)) => [global_warning(found)],
         .Ok(.None) => [],
-        .Err(_) => [global_warning(globalapp.network_warning(globalapp.GlobalError {
-            tag: "ProxyError", message: "Traefik router app network membership failed.",
-            remediation: "Check the global Traefik service and its route-config directory, then retry.",
-        }))],
+        .Err(_) => [router_networks_unknown()],
     }
+}
+
+fn router_networks_unknown() -> Warning {
+    global_warning(globalapp.network_warning(globalapp.GlobalError {
+        tag: "ProxyError", message: "Traefik router app network membership failed.",
+        remediation: "Check the global Traefik service and its route-config directory, then retry.",
+    }))
 }
 
 fn global_warning(found: globalapp.GlobalWarning) -> Warning {
@@ -313,6 +317,8 @@ fn stop_unrecorded_global(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMu
         let (stops, endings) = shutdown_facts(record, down, observe_app(ready, "global", site.root, ctx.cancel)?)
         take_global_routes(ctx, record)?
         let warnings = shutdown_warnings(endings)
+        // Without the record nothing says which networks the router belongs on.
+        warnings.push(router_networks_unknown())
         return Completed { value: result.stopped(down.stopped, stops, endings), warnings }
     }
     if !services.is_empty() { return Completed { value: result.clone() } }
