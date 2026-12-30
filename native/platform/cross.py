@@ -132,19 +132,21 @@ def install_windows(target):
     env = {**os.environ, "ZIG_VERBOSE_LINK": "1", "ZIG_GLOBAL_CACHE_DIR": cache, "ZIG_LOCAL_CACHE_DIR": cache}
     result = subprocess.run([ROOT / ZIG / "zig", "cc", "-target", f"{WINDOWS_ARCH[target]}-windows-gnu", source,
                              "-o", out / "empty.exe", *(f"-l{name}" for name in WINDOWS_LIBS)],
-                            env=env, capture_output=True, text=True)
+                            env=env, cwd=ROOT, capture_output=True, text=True)
     lines = [line for line in result.stderr.splitlines() if line.startswith("lld-link")]
     if result.returncode or not lines:
         raise SystemExit(result.stderr[-2000:])
     names = []
     for word in lines[-1].split():
-        path = Path(word)
-        if word.startswith(cache) and path.name not in ("empty.obj", "ubsan_rt.lib"):
+        path = ROOT / word  # Zig names its cache relative to the working directory.
+        if path.is_relative_to(cache) and path.name not in ("empty.obj", "ubsan_rt.lib"):
             shutil.copyfile(path, out / path.name)
             names.append(path.name)
+    if "kernel32.lib" not in names:
+        raise SystemExit(f"Zig linked no import libraries for {target}")
     (out / "link.txt").write_text("".join(f"{name}\n" for name in names))
     # Blood asks for the Microsoft runtime by name. The libraries above provide it.
-    for name in ("ucrt", "vcruntime", "msvcrt", "libcmt", "oldnames"):
+    for name in ("ucrt", "vcruntime", "msvcrt", "libcmt", "oldnames", "synchronization", "legacy_stdio_definitions"):
         (out / f"{name}.lib").write_bytes(b"!<arch>\n")
 
 
