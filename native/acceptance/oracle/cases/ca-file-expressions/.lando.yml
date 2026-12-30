@@ -1,0 +1,8 @@
+name: docs-app
+services:
+  appserver:
+    tls:
+      ca:
+        certs:
+          - "{{ load('./certs/corporate-root.pem') }}"
+          - "{{ import('./certs/team-root.pem') }}"
