@@ -52,12 +52,12 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         (.None, .None) => {},
         (.Some(url), .Some(digest)) => {
             let .Ok(parsed) = try std.url.parse(url) else {
-                return .Err(config_failure("Invalid runtime bundle URL.", "Use an HTTP or HTTPS archive URL."))
+                return .Err(config_failure("Invalid runtime bundle URL.", "Use an HTTPS archive URL."))
             }
-            if (parsed.scheme != "https" && parsed.scheme != "http") || parsed.host.is_empty() || !parsed.userinfo.is_empty() ||
+            if parsed.scheme != "https" || parsed.host.is_empty() || !parsed.userinfo.is_empty() ||
                 digest.len() != 64 || !std.enc.is_lower_hex(digest) {
                 return .Err(config_failure("Invalid runtime bundle URL or checksum.",
-                    "Use an HTTP or HTTPS archive URL and a 64-digit lowercase SHA-256 checksum."))
+                    "Use an HTTPS archive URL and a 64-digit lowercase SHA-256 checksum."))
             }
             pin.url = url.clone()
             pin.sha256 = digest.clone()
