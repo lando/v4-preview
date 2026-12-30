@@ -1,0 +1,124 @@
+namespace lando
+
+fn ownership_detail(problem: InstallProblem, path: str, invalid: bool) -> str {
+    let reason = if invalid {
+        let message = match problem {
+            .InvalidJson => "Install record is not valid JSON.",
+            .Version => "Only install record version 1 is supported.",
+            .Schema => "Install record does not match the version 1 schema.",
+            .RecordType => "Install record must be a regular file.",
+            .UnsafeRecord => "Install record must be private and have only one link.",
+            _ => "Cannot read install record.",
+        }
+        "record-invalid: $message"
+    } else {
+        match problem {
+            .Name => "foreign-basename: $path does not carry Lando 4's executable name.",
+            .NotRegular => "not-regular-file: $path is not a regular file.",
+            .Size => "size-mismatch: $path does not match the recorded size.",
+            .Digest => "digest-mismatch: $path does not match a recorded build.",
+            .Denied => "destination-unreadable: Cannot inspect $path: EACCES: permission denied, open '$path'",
+            .Invalid => "destination-unreadable: Cannot inspect $path: unsafe or inaccessible executable path.",
+            _ => "destination-unreadable: Cannot inspect $path: unreadable or changed during inspection.",
+        }
+    }
+    let detail = "$reason Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory."
+    if invalid { detail.push(" The install record must be repaired.") }
+    detail
+}
+
+// The reference projects executed results through the command schema, but
+// persists the original plan fields followed by the outcome.
+fn execution_steps(report: UninstallReport, persisted: bool) -> state.Json {
+    let rows = Vec.new<state.Json>()
+    for step in report.steps {
+        let fields = Vec.new<state.Field>()
+        let outcome = state.Field { key: "outcome", value: .Str(step.outcome.clone() ?? "skipped") }
+        let detail = state.Field { key: "detail", value: .Str(step.detail.clone()) }
+        if !persisted { fields.push(outcome.clone()); fields.push(detail.clone()) }
+        fields.push(state.Field { key: "id", value: .Str(step.id.clone()) })
+        fields.push(state.Field { key: "label", value: .Str(step.label.clone()) })
+        let risk = state.Field { key: "destructive", value: .Bool(step.destructive) }
+        let first = persisted && step.id is "running-apps" | "managed-provider-machines" | "shell-entries" | "installed-binary"
+        if first { fields.push(risk.clone()) }
+        fields.push(state.Field { key: "target", value: .Str(step.target.clone()) })
+        if !first { fields.push(risk) }
+        fields.push(state.Field { key: "status", value: .Str(step.status.clone()) })
+        if persisted { fields.push(detail); fields.push(outcome) }
+        rows.push(.Obj(fields))
+    }
+    .List(rows)
+}
+
+fn uninstall_json(report: UninstallReport) -> str {
+    let preview = report.dryRun || report.refused
+    if preview && report.engines.is_none() { return std.json.encode(report) }
+    let fields: Vec<state.Field> = [
+        state.Field { key: "dryRun", value: .Bool(report.dryRun) },
+        state.Field { key: "refused", value: .Bool(report.refused) },
+        state.Field { key: "mode", value: .Str(report.mode.clone()) },
+        state.Field { key: "failed", value: .Bool(report.failed) },
+    ]
+    if report.reportPath is .Some(path) { fields.push(state.Field { key: "reportPath", value: .Str(path.clone()) }) }
+    let steps = if preview { state.parse_json(std.json.encode(report.steps)) ?? return std.json.encode(report) }
+        else { execution_steps(report, false) }
+    fields.push(state.Field { key: "steps", value: steps })
+    append_engines(mut fields, report)
+    state.encode_json(.Obj(fields))
+}
+
+priv fn append_engines(mut fields: Vec<state.Field>, report: UninstallReport) {
+    let .Some(engines) = report.engines else { return }
+    let rows = Vec.new<state.Json>()
+    for engine in engines {
+        let row: Vec<state.Field> = [state.Field { key: "provider", value: .Str(engine.provider.clone()) }]
+        if engine.placement is .Some(place) { row.push(state.Field { key: "placement", value: .Str(place.clone()) }) }
+        row.push(state.Field { key: "endpoint", value: .Str(engine.endpoint.clone()) })
+        let scope = state.Field { key: "scope", value: .Str(engine.scope.clone()) }
+        if engine.placement.is_none() { row.push(scope.clone()) }
+        row.push(state.Field { key: "inspection", value: state.parse_json(std.json.encode(engine.inspection)) ?? return })
+        if engine.placement.is_some() { row.push(scope) }
+        if engine.result is .Some(result) {
+            row.push(state.Field { key: "result", value: state.parse_json(std.json.encode(result)) ?? return })
+        }
+        rows.push(.Obj(row))
+    }
+    fields.push(state.Field { key: "engines", value: .List(rows) })
+}
+
+fn purge_engine_text(engine: PurgeEngine) -> str {
+    let reason = engine.inspection.reason.clone() ?? ""
+    if engine.scope == "data-root" { return "\n- ${engine.provider} (data-root) at ${engine.endpoint}: Skipped: $reason" }
+    let text = "\n- lando (private Linux runtime) at ${engine.endpoint}: Private Linux runtime: "
+    let .Some(counts) = engine.inspection.counts else { return "${text}could not be counted (${std.text.strip_suffix(reason, ".") ?? reason})." }
+    let parts = Vec.new<str>()
+    for pair in [(counts.container, "container"), (counts.pod, "pod"), (counts.volume, "volume"),
+        (counts.network, "network"), (counts.image, "image")] {
+        parts.push("${pair.0} ${pair.1}${if pair.0 == 1 { "" } else { "s" }}")
+    }
+    text.push("${std.text.join(parts, ", ")}.")
+    if engine.result.is_some() { text.push(" Reset; nothing was removed.") }
+    text
+}
+
+fn save_uninstall_report(paths: state.Paths, report: UninstallReport) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock, state.StateHost } {
+    let data = paths.roots.user_data_root
+    let dir = std.path.join(data, "uninstall")
+    if (std.sys.Fs.resolve(data) ?? return .None) != data || state.own_dir(data) is .Err(_) { return .None }
+    let .Ok(owned) = state.ensure_owned_dir(dir, 0o700) else { return .None }
+    if (std.sys.Fs.resolve(dir) ?? return .None) != dir { return .None }
+    let ms = std.sys.Clock.wall().ns / 1_000_000
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: (ms - ms % 1000) * 1_000_000 })
+    let fraction = "${1000 + ms % 1000}"
+    let fields: Vec<state.Field> = [
+        state.Field { key: "status", value: .Str("failed") },
+        state.Field { key: "mode", value: .Str(report.mode.clone()) },
+        state.Field { key: "updatedAt", value: .Str("${date[..19]}.${fraction[1..]}Z") },
+        state.Field { key: "steps", value: execution_steps(report, true) },
+    ]
+    append_engines(mut fields, report)
+    let doc = state.encode_json_pretty(.Obj(fields))
+    if state.publish_file(owned, "report.json", std.bytes.of_str("$doc\n"), .Some(0o600)) is .Err(_) { return .None }
+    .Some(std.path.join(dir, "report.json"))
+}

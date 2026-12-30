@@ -18,16 +18,16 @@ Package {
         Dep { name: "selection", caps: [] }
         Dep { name: "doctorread", caps: [] }
         Dep { name: "provider", caps: [], allow_ffi: true }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "support", caps: [] }
         Dep { name: "ops", caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio], allow_ffi: true }
-        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "config", caps: [] }
         Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
-        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
     ]
 }

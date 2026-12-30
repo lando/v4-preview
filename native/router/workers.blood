@@ -1,0 +1,81 @@
+namespace router
+
+pub struct StartedWorkers {
+    priv app: state.AppRef
+    priv provider: str
+    priv facts: overlays.Facts
+}
+
+pub layer RunningOverlays(started: view StartedWorkers): overlays.Host {
+    fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } {
+        if app.id != started.app.id || app.root != started.app.root || app.provider != started.provider {
+            fail .Unavailable { feature: .Proxy, reason: "worker-owner" }
+        }
+        started.facts.clone()
+    }
+}
+
+priv fn export_keyring(site: WorkerSite)
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { WorkerError } {
+    let directory = "${site.directory()}/keyring"
+    let _ = worker_dir(directory, 0o711, true)?
+    for item in [("--export", "pubring.gpg"), ("--export-ownertrust", "otrust.txt")] {
+        let cmd = std.sys.command("gpg")
+        cmd.args = ["--batch", item.0.clone()]
+        cmd.timeout_ns = 30_000_000_000
+        let output = std.sys.run_bytes(cmd, 67108864) ?? fail .Delivery
+        if output.truncated || !(output.status is .Code { code: 0 }) { fail .Delivery }
+        if write_atomic_bytes("$directory/${item.1}", output.stdout.view_of(), 0o644).is_err() { fail .Delivery }
+    }
+}
+
+/// Called under the app mutation lock. A volume comes from the already-ready
+/// global service; only a local socket needs an app-owned relay.
+pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<ContainerHelperArtifact>) -> StartedWorkers
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Unix,
+        std.sys.Net, std.sys.Poll, state.StateHost } fails { WorkerError } {
+    let found = match try discover_overlays(app, config) {
+        .Ok(value) => value, .Err(error) => fail .Overlay(error),
+    }
+    let owner = state.AppRef { id: app.id.clone(), root: app.root.clone() }
+    let started = StartedWorkers { app: owner.clone(), provider: app.provider.clone(), facts: found.facts }
+    if app.id == "global" { return started }
+    if config.agents is .Provider { .. } { fail WorkerError.Delivery }
+    let proxy = config.proxy is .Published { .. } && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) })
+    if proxy {
+        let .Published { helper_digest, transport: .Local } = config.proxy else { fail WorkerError.Delivery }
+        if !(helper is .Some(h) && h.digest == helper_digest) { fail WorkerError.Delivery }
+    }
+    let acquired: Vec<(WorkerSite, str)> = []
+    let result: Result<(), WorkerError> = try {
+        for feature in [overlays.Feature.Gpg, .Ssh, .Proxy] {
+            let site = WorkerSite { app: owner.clone(), data: config.data_root.clone(), feature }
+            let upstream: Option<str> = match feature {
+                .Gpg => found.gpg.clone(), .Ssh => found.ssh.clone(), .Proxy => if proxy { .Some("") } else { .None },
+            }
+            let .Some(path) = upstream else {
+                stop_one(site, .Stop, .None)?
+                continue
+            }
+            let spec = WorkerStart {
+                provider: app.provider.clone(), upstream: path, helper: if feature == .Proxy { helper.clone() } else { .None },
+                mount: if feature == .Proxy { .Some(proxy_mount(app.topology())) } else { .None },
+            }
+            if start_one(site, spec)? is .Some(id) { acquired.push((site.clone(), id)) }
+            match feature {
+                .Gpg => export_keyring(site)?,
+                .Ssh => {},
+                .Proxy => started.facts.proxy = published_proxy(site.directory(), config.proxy) ?? fail WorkerError.Delivery,
+            }
+        }
+    }
+    if result is .Err(error) {
+        let failure = error.clone()
+        while !acquired.is_empty() {
+            let item = acquired.pop() ?? break
+            if (try stop_one(item.0, .Stop, .Some(item.1))) is .Err(cleanup) { failure = cleanup }
+        }
+        fail failure
+    }
+    started
+}

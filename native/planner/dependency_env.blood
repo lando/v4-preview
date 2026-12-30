@@ -253,37 +253,6 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
     .Ok(groups)
 }
 
-fn dep_order_mounts(mounts: Vec<plan.MountPlan>) -> Vec<plan.MountPlan> {
-    let out = mounts.clone()
-    out.sort_by { left, right =>
-        let depth = fn_depth(mount_target_of(left))
-        let other = fn_depth(mount_target_of(right))
-        if depth < other { .Less } else if depth > other { .Greater } else {
-            let lt = mount_target_of(left)
-            let rt = mount_target_of(right)
-            if lt < rt { .Less } else if lt > rt { .Greater } else { .Equal }
-        }
-    }
-    out
-}
-
-fn fn_depth(target: str) -> u64 {
-    let depth = 0u64
-    for part in target.split("/") {
-        if !part.is_empty() { depth += 1 }
-    }
-    depth
-}
-
-fn mount_target_of(mount: plan.MountPlan) -> str {
-    match mount {
-        .Bind { value } => value.target.clone(),
-        .Volume { value } => value.target.clone(),
-        .Tmpfs { value } => value.target.clone(),
-        .Inline { value } => value.target.clone(),
-    }
-}
-
 fn dep_service_app_bind(service: plan.ServicePlan) -> Option<plan.BindMountPlan> {
     for mount in service.mounts.clone() {
         if mount is .Bind { value } {
@@ -432,6 +401,7 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             },
             .None => .None,
         }
+        plan.order_mounts(mut job_mounts)
         let job = plan.ServicePlan {
             name: job_name.clone(), r#type: rep.r#type.clone(), service_type_id: .None,
             provider: rep.provider.clone(), artifact: rep.artifact.clone(), pull_policy: rep.pull_policy,
@@ -439,7 +409,7 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             environment, user: .Some("root"), process_user: .User { value: plan.ServiceProcessUserUser { user: "root" } },
             project_user, project_user_explanation: .None, home: .None,
             working_directory: .Some(app_bind.target.clone()), document_root: .None,
-            mounts: dep_order_mounts(job_mounts), endpoints: [], planned_port: .None, routes: [], depends_on: [],
+            mounts: job_mounts, endpoints: [], planned_port: .None, routes: [], depends_on: [],
             healthcheck: .Some(plan.HealthcheckPlan {
                 kind: .None { command: .None, target: .None, url: .None, port: .None },
                 interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
