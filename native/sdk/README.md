@@ -356,7 +356,7 @@ of such an entry also prints an `approvalChallenge`.
 #### Run one confirmed native SDK v1 command
 
 `lando plugin:run COMMAND --confirm=CHALLENGE --format=json` explicitly
-authorizes one evaluation in the current process. It reselects the owner and
+authorizes one evaluation in a supervised child. It reselects the owner and
 reobserves the manifest and entry before comparing the challenge. The
 challenge binds scope, command, package, version, exact manifest and entry
 digests, and filesystem identities. Same-byte inode replacement invalidates
@@ -367,17 +367,30 @@ replay-protection semantics and grants no independent authority. There is no dur
 `--trust-project` shortcut. The evaluator receives the agreed in-memory
 bytes directly, with no file reopen.
 
-SDK v1 accepts a UTF-8 JavaScript function expression. The VM evaluates it
-once and calls the resulting function once with no arguments. The only output
+SDK v1 accepts a strict UTF-8 JavaScript script. The VM evaluates it once
+and requires a function as its completion value, then calls that function
+once with no arguments. The only output
 is a nonempty printable ASCII string up to 256 bytes in a JSON result.
 The VM has no libc bindings, module loader, native guest callbacks, job
 pump, filesystem, process, network or secret interface. Date and randomness
 are excluded from this contract. The engine has an 8 MiB allocation limit,
 256 KiB stack limit, 100,000-bytecode fuel, and cooperative 20 ms thread CPU
-and 250 ms monotonic wall limits. Native engine work between polls may
-overrun a deadline. Use this opt-in host for independently reviewed local
-code. The in-process evaluator has no isolation against hostile code and cannot
-preempt native engine work. It remains opt-in pending sandbox and security
+and 250 ms monotonic wall limits. A supervised Linux child runs the evaluator and the parent stops and reaps
+it at a 500 ms monotonic deadline, including native work between guest polls.
+An independent child timer terminates the worker at the same absolute deadline
+if the parent cannot deliver its kill signal.
+The child waits for the parent's pidfd before starting, closes all file
+descriptors except its result socket, disables core dumps, and sets hard
+128 MiB address-space and one-second CPU limits. The seccomp allowlist
+permits anonymous non-executable memory operations, clock queries, exit,
+and a bounded write to the result socket. Unsupported setup produces a
+refusal before evaluation. The parent accepts one validated result frame.
+
+The child inherits a copy of the parent's address space through fork. No
+guest interface gives access to that state, but the worker does not protect
+it against an engine compromise. The deadline depends on normal kernel
+scheduling and signal delivery. Use this opt-in host for independently
+reviewed local code pending portable isolation and independent security
 qualification.
 
 Normal builds link a refusal stub. To build an opt-in Linux x86-64 product,
@@ -387,3 +400,9 @@ The script assembles the committed checkout privately, checks the archive
 hash and license, applies the dispatch-fuel hook, links the static engine,
 and includes the license and source pin in the output. It requires the
 existing Blood toolchain, Clang and ar and uses no Bun runtime.
+
+
+The worker boundary has a separate synthetic C harness:
+`cc -O2 native/sdk/runtime/test-worker.c native/cli/raw_observation.c -o /tmp/test-sdk-worker`
+then `/tmp/test-sdk-worker`. Run it unprivileged on Linux x86-64 before
+qualifying an opt-in build. The harness is outside the CLI link.

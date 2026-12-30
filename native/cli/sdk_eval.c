@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include <stdint.h>
 #include <stddef.h>
 
@@ -10,6 +10,8 @@
 
 #ifdef LANDO_PINNED_QUICKJS
 #include "sdk_engine/quickjs.h"
+#include "sdk_worker_linux.h"
+#ifdef LANDO_SDK_WORKER
 #include <string.h>
 #include <time.h>
 
@@ -58,20 +60,10 @@ static int remove_random(JSContext *ctx) {
     JS_FreeValue(ctx, global);
     return ok;
 }
-#endif
 
-uint64_t lando_sdk_evaluator_v1(void) {
-#ifdef LANDO_PINNED_QUICKJS
-    return 1;
-#else
-    return 0;
-#endif
-}
-
-// SDK v1 accepts a UTF-8 function expression, invokes it once with no
-// arguments, and copies only a nonempty printable ASCII string result.
-uint64_t lando_sdk_evaluate_v1(const uint8_t *source, size_t len, uint8_t *out, size_t cap) {
-#ifdef LANDO_PINNED_QUICKJS
+// SDK v1 requires a strict script with a function completion value.
+// Invoke that function once and copy only a printable ASCII string result.
+static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, uint8_t *out, size_t cap) {
     if (!source || !len || len > 16384 || memchr(source, 0, len) || !out || cap != 256) return 0;
     // QuickJS requires an extra terminator. No path is opened by this adapter.
     char text[16385];
@@ -116,6 +108,22 @@ done:
 teardown:
     JS_FreeRuntime(rt);
     return expired(NULL, &b) ? 257 : status;
+}
+#endif
+#endif
+
+uint64_t lando_sdk_evaluator_v1(void) {
+#ifdef LANDO_SDK_WORKER
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+uint64_t lando_sdk_evaluate_v1(const uint8_t *source, size_t len, uint8_t *out, size_t cap) {
+#ifdef LANDO_SDK_WORKER
+    if (!source || !len || len > 16384 || memchr(source, 0, len) || !out || cap != SDK_RESULT) return 0;
+    return sdk_supervise(sdk_guest_eval, source, len, out);
 #else
     (void)source; (void)len; (void)out; (void)cap;
     return 0;
