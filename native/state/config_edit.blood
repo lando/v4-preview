@@ -1,0 +1,235 @@
+namespace state
+
+pub struct ConfigEditError {
+    pub message: str,
+    pub path: str,
+}
+
+fn yaml_key(key: str) -> str {
+    if key.is_empty() { return std.json.encode(key.clone()) }
+    for b in std.bytes.of_str(key) {
+        let plain = b >= 48u8 && b <= 57u8 || b >= 65u8 && b <= 90u8 || b >= 97u8 && b <= 122u8 ||
+            b == 45u8 || b == 46u8 || b == 95u8
+        if !plain { return std.json.encode(key.clone()) }
+    }
+    if key == "true" || key == "false" || key == "null" || key == "~" {
+        return std.json.encode(key.clone())
+    }
+    key.clone()
+}
+
+fn yaml_scalar(value: Json) -> str {
+    match value {
+        Json.Null => "null",
+        Json.Bool(v) => if v { "true" } else { "false" },
+        Json.Num(text) => text.clone(),
+        Json.Str(text) => std.json.encode(text.clone()),
+        Json.List(_) | Json.Obj(_) => "",
+    }
+}
+
+fn emit_yaml(value: Json, indent: u64) -> str {
+    let out = ""
+    let pad = ""
+    for _ in 0..indent { pad.push(" ") }
+    match value {
+        Json.Obj(fields) => {
+            if fields.is_empty() { return "{}\n" }
+            for field in fields {
+                out.push(pad.clone())
+                out.push(yaml_key(field.key.clone()))
+                out.push(":")
+                match field.value.clone() {
+                    Json.Obj(inner) => {
+                        if inner.is_empty() { out.push(" {}\n") }
+                        else { out.push("\n"); out.push(emit_yaml(Json.Obj(inner), indent + 2)) }
+                    },
+                    Json.List(items) => {
+                        if items.is_empty() { out.push(" []\n") }
+                        else { out.push("\n"); out.push(emit_yaml(Json.List(items), indent + 2)) }
+                    },
+                    other => {
+                        out.push(" ")
+                        out.push(yaml_scalar(other))
+                        out.push("\n")
+                    },
+                }
+            }
+        },
+        Json.List(items) => {
+            if items.is_empty() { return "[]\n" }
+            for item in items {
+                match item.clone() {
+                    Json.Obj(_) | Json.List(_) => {
+                        let rendered = emit_yaml(item.clone(), indent + 2)
+                        let lines = rendered.split("\n")
+                        let first = if lines.is_empty() { "" } else { lines[0].trim() }
+                        out.push(pad.clone())
+                        out.push("- ")
+                        out.push(first.clone())
+                        out.push("\n")
+                        for i in 1..lines.len() {
+                            if !lines[i].is_empty() { out.push("  "); out.push(lines[i].clone()); out.push("\n") }
+                        }
+                    },
+                    other => {
+                        out.push(pad.clone())
+                        out.push("- ")
+                        out.push(yaml_scalar(other))
+                        out.push("\n")
+                    },
+                }
+            }
+        },
+        other => {
+            out.push(pad.clone())
+            out.push(yaml_scalar(other))
+            out.push("\n")
+        },
+    }
+    out
+}
+
+fn is_container(value: Json) -> bool {
+    match value {
+        Json.Obj(_) | Json.List(_) => true,
+        _ => false,
+    }
+}
+
+pub fn encode_yaml(tree: Json) -> str {
+    emit_yaml(tree, 0)
+}
+
+fn validate_root_entry(path: Vec<str>, value: Json) -> Result<(), ConfigEditError> {
+    if path.len() != 1 { return .Ok(()) }
+    if root_variable(path[0].clone()).is_none() { return .Ok(()) }
+    if value is Json.Null { return .Ok(()) }
+    if !usable_root(value.clone()) {
+        return .Err(ConfigEditError {
+            message: "Invalid root setting ${path[0]}. Expected a non-empty path string.",
+            path: path[0].clone(),
+        })
+    }
+    .Ok(())
+}
+
+fn read_user_config(paths: Paths) -> Result<Json, ConfigEditError> needs { std.sys.Fs } {
+    let failed = false
+    let content = try { std.sys.Fs.read_text(paths.config_file.clone())? } catch {
+        std.sys.IoError { kind, .. } =>
+            if kind is std.sys.IoKind.NotFound { "" } else { failed = true; "" },
+        std.Malformed { .. } => { failed = true; "" },
+    }
+    if failed { return .Err(ConfigEditError {
+        message: "failed to read global config ${paths.config_file}",
+        path: paths.config_file.clone(),
+    }) }
+    if content.trim().is_empty() { return .Ok(Json.Obj(Vec.new<Field>())) }
+    match parse_config_yaml(content) {
+        .Ok(tree) => .Ok(tree),
+        .Err(message) => .Err(ConfigEditError { message, path: paths.config_file.clone() }),
+    }
+}
+
+/// Set one installation config key in config.yml. A JSON value sets structured data;
+/// other text is a string. Empty maps and lists are preserved.
+fn publish_config(paths: Paths, document: str) -> Result<(), StoreError> needs { std.sys.Fs, StateHost } {
+    let dir = ensure_owned_dir(paths.config_dir.clone(), 493)?
+    publish_file(dir, "config.yml", std.bytes.of_str(document), .None)
+}
+
+pub fn set_config(paths: Paths, key_path: Vec<str>, raw_value: str) -> Result<Json, ConfigEditError> needs { std.sys.Fs, StateHost } {
+    if key_path.is_empty() { return .Err(ConfigEditError {
+        message: "Config key cannot be empty.", path: paths.config_file.clone(),
+    }) }
+    let value = match parse_json(raw_value.clone()) {
+        .Some(parsed) => parsed,
+        .None => Json.Str(raw_value.clone()),
+    }
+    match validate_root_entry(key_path.clone(), value.clone()) {
+        .Err(error) => return .Err(error),
+        .Ok(_) => {},
+    }
+    let tree = read_user_config(paths.clone())?
+    let updated = tree.put_path(key_path.clone(), value)
+    let document = encode_yaml(updated.clone())
+    match publish_config(paths.clone(), document) {
+        .Ok(_) => .Ok(updated),
+        .Err(error) => .Err(ConfigEditError { message: error.message, path: paths.config_file.clone() }),
+    }
+}
+
+pub fn unset_config(paths: Paths, key_path: Vec<str>) -> Result<Json, ConfigEditError> needs { std.sys.Fs, StateHost } {
+    let tree = read_user_config(paths.clone())?
+    let updated = tree.remove_path(key_path)
+    let document = encode_yaml(updated.clone())
+    match publish_config(paths.clone(), document) {
+        .Ok(_) => .Ok(updated),
+        .Err(error) => .Err(ConfigEditError { message: error.message, path: paths.config_file.clone() }),
+    }
+}
+
+pub fn config_view(sources: Sources) -> Json {
+    resolve_installation_view(sources.tree.clone())
+}
+
+pub fn config_get(sources: Sources, key_path: Vec<str>) -> ColdSetting {
+    let view = resolve_installation_view(sources.tree.clone())
+    match sources.setting(key_path.clone()) {
+        ColdSetting.Known { .. } => {
+            let value = view.get_path(key_path.clone())
+            if value.is_none() {
+                return ColdSetting.Absent
+            }
+            let origin = sources.origin_at(key_path.clone())
+            ColdSetting.Known { value: value ?? Json.Null, origin, path: key_path.clone() }
+        },
+        other => other,
+    }
+}
+
+test "yaml emits nested maps and sequences that reparse" {
+    let tree = Json.Obj([
+        Field { key: "router", value: Json.Obj([
+            Field { key: "httpPort", value: Json.Num("8080") },
+            Field { key: "defaultDomain", value: Json.Str("lndo.site") },
+        ]) },
+        Field { key: "disabled", value: Json.List([Json.Str("@lando/service-lando")]) },
+        Field { key: "telemetry", value: Json.Obj([Field { key: "enabled", value: Json.Bool(false) }]) },
+    ])
+    let text = encode_yaml(tree.clone())
+    let .Ok(reparsed) = parse_config_yaml(text) else { assert false; return }
+    assert json_eq(tree, reparsed)
+}
+
+test "config get, set and unset round trip through config.yml" {
+    provide { std.sys.SystemFs, StateHost } {
+        let root = "/tmp/opencode/platform/state-edit"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all("$root/conf")?
+        let paths = paths_for(Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        let .Ok(updated) = set_config(paths.clone(), ["router", "httpPort"].to_vec(), "9090") else { assert false; return }
+        assert updated.get_path(["router", "httpPort"].to_vec()) == .Some(Json.Num("9090"))
+        let .Ok(updated2) = set_config(paths.clone(), ["defaultProvider"].to_vec(), "docker") else { assert false; return }
+        assert updated2.get("defaultProvider") == .Some(Json.Str("docker"))
+        let info = std.sys.Fs.stat(paths.config_file.clone())?
+        assert (info.mode & 511u16) == 420u16
+        let sources = read_sources(.Linux, Env.from(Vec.new<(str, str)>()),
+            RootOverrides { user_conf_root: .Some("$root/conf".clone()) }, true, true)
+        match config_get(sources, ["router", "httpPort"].to_vec()) {
+            ColdSetting.Known { value, origin, .. } => {
+                assert value == Json.Num("9090")
+                assert origin.kind is .ConfigFile
+            },
+            _ => assert false,
+        }
+        let .Ok(removed) = unset_config(paths.clone(), ["router", "httpPort"].to_vec()) else { assert false; return }
+        assert removed.get_path(["router", "httpPort"].to_vec()).is_none()
+        assert removed.get("defaultProvider") == .Some(Json.Str("docker"))
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}

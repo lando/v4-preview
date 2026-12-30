@@ -48,17 +48,34 @@ priv fn startup_roots(frame: support.EnvironmentNames, opt_out: support.Telemetr
     .Some(paths)
 }
 
-priv fn read_tooling(cache: str, root: str) -> Option<str> needs { Startup } {
-    let bytes = [0u8; 1048576]
-    let size = Startup.tooling(cache, digest(root)[0..12], mut bytes)
-    if size == 0 || size > bytes.len() { return .None }
-    let .Ok(body) = try std.bytes.to_str(bytes[..size]) else { return .None }
-    .Some(body)
-}
-
 @derive(Eq)
 priv struct Authored {
     modified: u64, identity: str, text: str
+}
+
+priv fn cache_source(root: str, version: str, authored: Authored) -> cache.Source {
+    cache.Source {
+        file: "$root/.lando.yml", body: authored.text.clone(), version: version.clone(),
+        modified: authored.modified.to_f64() / 1000000.0,
+        generated: authored.modified.to_f64() / 1000000.0,
+    }
+}
+
+priv fn take_bytes(bytes: [u8], size: u64) -> Option<Vec<u8>> {
+    if size == 0 || size > bytes.len() { return .None }
+    let out = Vec.new<u8>()
+    for i in 0..size { out.push(bytes[i]) }
+    .Some(out)
+}
+
+priv fn index_from_payload(root: str, payload: cache.Payload) -> Index {
+    let tasks = Vec.new<Task>()
+    for e in payload.entries {
+        let d = cache.task_description(e)
+        tasks.push(Task { name: d.name, summary: d.summary, ready: true })
+    }
+    Index { status: "fresh", root: root.clone(),
+        manifest: Manifest { name: payload.name.clone(), services: payload.services.clone(), tasks } }
 }
 
 priv fn read_authored(root: str) -> Option<Authored> needs { Startup } {
@@ -180,29 +197,18 @@ priv fn static_observation(version: str, reader: bool, invocation: InvocationRoo
     .Some(StaticObservation { paths: paths.clone(), source, record, body, services })
 }
 
-priv fn generation_key(observation: StaticObservation) -> str {
-    let identity = observation.source.identity
-    let body = observation.body
-    let root_hash = digest(observation.record.root)
-    let generation = digest("static-3-generation-v1\0$identity\0$body")
-    "${root_hash[0..12]}-$generation"
-}
-
 priv fn acquire_index(version: str, invocation: InvocationRoots) -> Option<Index> needs { Startup, std.sys.Fs, std.sys.Env } {
     let .Some(observation) = static_observation(version, true, invocation) else { return .None }
-    let key = generation_key(observation)
-    let cache = observation.paths.cache
     let root = observation.record.root
-    let status = Startup.generation(cache, key, observation.body)
-    if status != 2 {
-        // The fixed-slot reader is read-only compatibility. A conflict at
-        // the current generation is never a reason to consult the old slot.
-        if status != 1 || read_tooling(cache, root) != .Some(observation.body.clone()) ||
-            Startup.generation(cache, key, observation.body) != 1 { return .None }
-    }
+    let bytes = [0u8; 1048576]
+    let size = Startup.tooling(observation.paths.cache, cache.app_root_fingerprint(root), mut bytes)
+    let .Some(raw) = take_bytes(bytes, size) else { return .None }
+    let decoded: Option<cache.Payload> = try cache.decode(move raw)
+    let .Some(payload) = decoded else { return .None }
+    if !cache.fresh(payload, cache_source(root, version, observation.source)) { return .None }
     let .Some(now) = read_authored(root) else { return .None }
     if now != observation.source { return .None }
-    .Some(Index { status: "fresh", root: observation.record.root, manifest: observation.record.manifest })
+    .Some(index_from_payload(root, payload))
 }
 
 pub struct StaticRefresh { app: str, tasks: u64, path: str, services: Vec<StaticService> }
@@ -212,20 +218,24 @@ pub fn refresh_invocation(version: str) -> Option<StaticRefresh>
     let .Some(invocation) = invocation_roots() else { return .None }
     let .Some(observation) = static_observation(version, false, invocation) else { return .None }
     let root = observation.record.root
-    let cache = observation.paths.cache
-    let key = generation_key(observation)
-    if cache == root || cache.starts_with("$root/") || root.starts_with("$cache/") { return .None }
+    let cache_root = observation.paths.cache
+    let key = cache.app_root_fingerprint(root)
+    if cache_root == root || cache_root.starts_with("$root/") || root.starts_with("$cache_root/") { return .None }
     let paths = observation.paths.clone()
     let .Some(installation) = paths.installation else { return .None }
     for absent in [paths.conf.clone(), paths.data.clone(), installation.system_plugin_root.clone()] {
-        if cache == absent || cache.starts_with("$absent/") || absent.starts_with("$cache/") { return .None }
+        if cache_root == absent || cache_root.starts_with("$absent/") || absent.starts_with("$cache_root/") { return .None }
     }
     let manifest = observation.record.manifest
     let source = observation.source
-    if StaticCacheWriter.create(cache, key, sanitized(manifest.name), root, source.text, source.identity,
-        source.modified, observation.body) != 1 { return .None }
-    .Some(StaticRefresh { app: manifest.name.clone(), tasks: manifest.tasks.len(),
-        path: "$cache/apps/${sanitized(manifest.name)}-$key/commands.v1.json",
+    let derived: Option<cache.Payload> = try cache.derive(cache_source(root, version, source))
+    let .Some(payload) = derived else { return .None }
+    let encoded: Option<Vec<u8>> = try cache.encode(payload)
+    let .Some(body) = encoded else { return .None }
+    if StaticCacheWriter.create(cache_root, key, sanitized(manifest.name), root, source.text, source.identity,
+        source.modified, body) != 1 { return .None }
+    .Some(StaticRefresh { app: payload.name.clone(), tasks: payload.entries.len(),
+        path: cache.app_command_cache_path(cache_root, payload.name, root),
         services: observation.services.clone() })
 }
 

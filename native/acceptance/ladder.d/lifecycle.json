@@ -1,0 +1,7 @@
+{
+  "stage": "lifecycle",
+  "owner": "ops",
+  "binary_kind": "lando",
+  "command": ["python3", "native/acceptance/ladder_adapters/lifecycle.py"],
+  "arguments": []
+}

@@ -1,0 +1,7 @@
+name: delim
+services:
+  web:
+    type: node:22
+    environment:
+      BRACES: '{{ "{{ not an expression }}" }}'
+      DOLLAR: '{{ "${not-a-param}" }}'

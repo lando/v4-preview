@@ -1,0 +1,168 @@
+namespace fetch
+
+@derive(Copy, Eq)
+priv enum Locality { Public, Private, Link, Loop }
+
+priv fn stricter(a: Locality, b: Locality) -> Locality {
+    if a == .Loop || b == .Loop { return .Loop }
+    if a == .Link || b == .Link { return .Link }
+    if a == .Private || b == .Private { return .Private }
+    .Public
+}
+
+priv fn ipv4(a: u8, b: u8) -> Locality {
+    if a == 0 || a == 127 { return .Loop }
+    if a == 169 && b == 254 { return .Link }
+    if a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+        (a == 100 && b >= 64 && b <= 127) { return .Private }
+    .Public
+}
+
+priv fn classify(ip: std.sys.IpAddr) -> Locality {
+    match ip {
+        .V4(v) => { let a = v.octets(); ipv4(a[0], a[1]) },
+        .V6(v) => {
+            let a = v.octets()
+            if a[0] == 0xfe && (a[1] & 0xc0) == 0x80 { return .Link }
+            if (a[0] & 0xfe) == 0xfc { return .Private }
+            let embedded = ipv4(a[12], a[13])
+            // IPv4-compatible, mapped, translated, NAT64, 6to4 and Teredo.
+            let prefix = v.lo >> 32
+            if v.hi == 0 && (prefix == 0 || prefix == 0xffff || prefix == 0xffff0000) { return embedded }
+            if v.hi == 0x0064ff9b00000000 && prefix == 0 { return embedded }
+            if (v.hi >> 16) == 0x0064ff9b0001 {
+                if (v.hi & 0xffff) == 0 && prefix == 0 { return stricter(.Private, embedded) }
+                return .Private
+            }
+            if (v.hi >> 48) == 0x2002 { return ipv4(a[2], a[3]) }
+            if (v.hi >> 32) == 0x20010000 {
+                return stricter(ipv4(a[4], a[5]), ipv4(a[12] ^ 255, a[13] ^ 255))
+            }
+            .Public
+        },
+    }
+}
+
+priv fn unbracket(name: str) -> str {
+    if name.starts_with("[") && name.ends_with("]") { return name[1..name.len() - 1].clone() }
+    name.clone()
+}
+
+priv fn normalized(name: str) -> str {
+    let bare = unbracket(std.text.strip_suffix(name, ".") ?? name.clone())
+    if (try std.sys.IpAddr.parse(bare)) is .Ok(ip) { return ip.text() }
+    std.text.ascii_lower_str(bare)
+}
+
+priv fn lexical(host: str) -> Locality {
+    let name = normalized(host)
+    if name == "localhost" || name.ends_with(".localhost") { return .Loop }
+    if (try std.sys.IpAddr.parse(name)) is .Ok(ip) { return classify(ip) }
+    .Public
+}
+
+priv fn allowed(previous: Locality, next: Locality, mirror: bool) -> Locality fails { Failure } {
+    if next == .Loop && previous != .Loop { fail .Loopback }
+    if next == .Link && previous != .Link { fail .LinkLocal }
+    if next == .Private && previous == .Public {
+        if !mirror { fail .Private }
+        return .Public
+    }
+    next
+}
+
+priv fn resolve(host: str, port: u16) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { Failure } {
+    if (try std.sys.SocketAddr.parse_ip(host, port)) is .Ok(addr) { return [addr] }
+    let ips = match try std.sys.Dns.resolve(host) {
+        .Ok(v) => v,
+        .Err(.TemporaryFailure { .. }) => fail .DnsTemporary,
+        .Err(_) => fail .HostNotFound,
+    }
+    if ips.is_empty() { fail .HostNotFound }
+    std.sys.SocketAddr.from_dns(ips, port) ?? fail .HostNotFound
+}
+
+priv fn prefix_matches(a: [u8], b: [u8], bits: u64) -> bool {
+    if bits > a.len() * 8 { return false }
+    let i = 0u64
+    while i < bits {
+        let mask = 128u8 >> (i % 8).to_u8()
+        if (a[i / 8] & mask) != (b[i / 8] & mask) { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn ip_matches(host: str, pattern: str) -> bool {
+    let ip = std.sys.IpAddr.parse(host) ?? return false
+    let parts = std.text.split(pattern, "/")
+    if parts.len() > 2 { return false }
+    let net = std.sys.IpAddr.parse(unbracket(parts[0])) ?? return false
+    let bits = if parts.len() == 2 { std.text.parse_u64(parts[1]) ?? return false }
+        else if ip is .V4(_) { 32u64 } else { 128u64 }
+    if ip is .V4(a) && net is .V4(b) { return prefix_matches(a.octets(), b.octets(), bits) }
+    if ip is .V6(a) && net is .V6(b) { return prefix_matches(a.octets(), b.octets(), bits) }
+    false
+}
+
+priv fn bypass(host: str, port: u16, patterns: Vec<str>) -> bool {
+    if host == "localhost" || ip_matches(host, "127.0.0.0/8") || ip_matches(host, "::1") { return true }
+    let authority = if host.contains(":") { "[$host]:$port" } else { "$host:$port" }
+    for raw in patterns {
+        let p = std.text.ascii_lower_str(raw.trim())
+        if p.is_empty() { continue }
+        if p == "*" || p == authority || p == host { return true }
+        if p.contains(":") || p.contains("/") || (try std.sys.IpAddr.parse(host)).is_ok() {
+            if ip_matches(host, p) { return true }
+            continue
+        }
+        let suffix = if p.starts_with("*.") { p[1..].clone() }
+            else if p.starts_with(".") { p.clone() } else { ".$p" }
+        if host.ends_with(suffix) { return true }
+    }
+    false
+}
+
+priv fn env(first: str, second: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(first) ?? std.sys.Env.var_non_empty(second) ?? ""
+}
+
+priv fn proxy_for(trust: Trust, host: str, port: u16, secure: bool) -> Option<std.url.Url>
+    needs { std.sys.Env } fails { Failure } {
+    let value = match trust.proxy {
+        .Some(config) => {
+            if bypass(host, port, config.no_proxy) { return .None }
+            if secure { config.https.clone() } else { config.http.clone() }
+        },
+        .None => {
+            if bypass(host, port, std.text.split(env("NO_PROXY", "no_proxy"), ",")) { return .None }
+            let proxy = if secure { env("HTTPS_PROXY", "https_proxy") } else { env("HTTP_PROXY", "http_proxy") }
+            if proxy.is_empty() { env("ALL_PROXY", "all_proxy") } else { proxy }
+        },
+    }
+    if value.is_empty() { return .None }
+    let url = std.url.parse(if value.contains("://") { value } else { "http://$value" }) ?? fail .InvalidProxy
+    if url.scheme != "http" || url.host.is_empty() { fail .InvalidProxy }
+    .Some(url)
+}
+
+test "NO_PROXY matches literal networks, suffixes and effective ports without DNS" {
+    assert bypass("127.0.2.3", 8080, [])
+    assert bypass("::1", 443, [])
+    assert bypass("10.19.0.2", 443, ["10.16.0.0/12"])
+    assert !bypass("10.32.0.2", 443, ["10.16.0.0/12"])
+    assert bypass("2001:db8::4", 80, ["2001:db8::/32"])
+    assert bypass("git.example.org", 80, [".example.org"])
+    assert !bypass("example.org", 80, ["*.example.org", "example.org:443"])
+    assert !bypass("badexample.org", 80, ["example.org"])
+    assert bypass("example.org", 443, ["example.org:443"])
+}
+
+test "remote redirects cannot use embedded IPs or an allowed mirror as a private network pivot" {
+    for host in ["::ffff:127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::", "2001:0:808:808::80ff:fffe"] {
+        assert (try allowed(.Public, lexical(host), true)) is .Err(.Loopback)
+    }
+    assert (try allowed(.Public, lexical("169.254.169.254"), true)) is .Err(.LinkLocal)
+    let mirror = allowed(.Public, lexical("10.0.0.3"), true)?
+    assert (try allowed(mirror, lexical("fc00::1"), false)) is .Err(.Private)
+}

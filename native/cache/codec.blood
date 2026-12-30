@@ -1,0 +1,142 @@
+namespace cache
+
+priv fn entry(mut w: Wire, mut e: Entry) fails { Invalid } {
+    tag(mut w, 2)?
+    e.id = field(mut w, "id", e.id)?
+    check(e.id.starts_with("app:") && e.id.len() > 4)?
+    key(mut w, "summary")?
+    if w.reading {
+        check(w.pos < w.bytes.len())?
+        if w.bytes[w.pos] == 17 { tag(mut w, 17)?; e.summary = "" }
+        else { e.summary = string(mut w, "")? }
+    } else if e.summary.is_empty() { tag(mut w, 17)? }
+    else { let _ = string(mut w, e.summary)? }
+    constant(mut w, "sourceKind", "tooling")?
+    constant(mut w, "visibility", "public")?
+    constant(mut w, "_tag", "Ready")?
+    e.service = field(mut w, "service", e.service)?
+    key(mut w, "input")?
+    tag(mut w, 2)?
+    empty(mut w, "flags")?
+    empty(mut w, "args")?
+    key(mut w, "acceptsArguments")?
+    tag(mut w, 9)?
+    e.revision = digest_field(mut w, "revision", e.revision)?
+    end(mut w)?
+    key(mut w, "runs")?
+    tag(mut w, 2)?
+    constant(mut w, "kind", "commands")?
+    key(mut w, "steps")?
+    tag(mut w, 7)?
+    key(mut w, "targets")?
+    tag(mut w, 1)?
+    fixed(mut w, 1)?
+    fixed(mut w, 0)?
+    tag(mut w, 2)?
+    constant(mut w, "kind", "service")?
+    constant(mut w, "name", e.service)?
+    end(mut w)?
+    end(mut w)?
+    e.program = field(mut w, "program", e.program)?
+    check(e.program.len() <= 64)?
+    end(mut w)?
+    if w.reading {
+        check(w.bytes.len() - w.pos >= 4)?
+        e.wrapper = std.bytes.load_u32_le(w.bytes, w.pos) != 4294967295
+    }
+    if e.wrapper { key(mut w, "wrapper")?; tag(mut w, 9)? }
+    end(mut w)?
+}
+
+priv fn traverse(mut w: Wire, mut p: Payload) fails { Invalid } {
+    for b in b"LCAC" { tag(mut w, b)? }
+    fixed(mut w, 26)?
+    fixed(mut w, 0)?
+    fixed(mut w, 14)?
+    tag(mut w, 2)?
+    key(mut w, "schemaVersion")?
+    tag(mut w, 5)?
+    fixed(mut w, 26)?
+    p.version = field(mut w, "landoVersion", p.version)?
+    p.name = field(mut w, "appName", p.name)?
+    key(mut w, "services")?
+    tag(mut w, 1)?
+    let count = word(mut w, p.services.len().to_u32())?.to_u64()
+    check(count <= 32)?
+    let seen = Set.new<str>()
+    for i in 0..count {
+        fixed(mut w, i.to_u32())?
+        if w.reading {
+            let name = string(mut w, "")?
+            p.services.push(name)
+        } else { let _ = string(mut w, p.services[i])? }
+        check(seen.insert(p.services[i].clone()))?
+    }
+    end(mut w)?
+    p.file = field(mut w, "sourceFile", p.file)?
+    key(mut w, "sourceEnvironment")?
+    tag(mut w, 2)?
+    constant(mut w, "_tag", "Names")?
+    empty(mut w, "names")?
+    constant(mut w, "hash", std.enc.hex_str(std.crypto.sha256("[]")))?
+    end(mut w)?
+    p.content = digest_field(mut w, "sourceContentHash", p.content)?
+    empty(mut w, "sourceLocalIncludePaths")?
+    empty(mut w, "sourceReferencedFiles")?
+    key(mut w, "sourceProjectFiles")?
+    tag(mut w, 1)?
+    fixed(mut w, 2)?
+    let i = 0u32
+    for path in ["package.json", ".yarnrc.yml"] {
+        fixed(mut w, i)?
+        i += 1
+        tag(mut w, 2)?
+        constant(mut w, "path", path)?
+        key(mut w, "present")?
+        tag(mut w, 8)?
+        end(mut w)?
+    }
+    end(mut w)?
+    empty(mut w, "sourceScripts")?
+    key(mut w, "sourceMtimeMs")?
+    p.modified = timestamp(mut w, p.modified)?
+    key(mut w, "sourceSize")?
+    tag(mut w, 5)?
+    p.size = word(mut w, p.size)?
+    check(p.size > 1 && p.size <= 1048576)?
+    empty(mut w, "versionConstraints")?
+    p.tooling = digest_field(mut w, "toolingFingerprint", p.tooling)?
+    p.fingerprint = digest_field(mut w, "entriesFingerprint", p.fingerprint)?
+    key(mut w, "generatedAtMs")?
+    p.generated = timestamp(mut w, p.generated)?
+    key(mut w, "entries")?
+    tag(mut w, 1)?
+    let n = word(mut w, p.entries.len().to_u32())?.to_u64()
+    check(n <= 32)?
+    let ids = Set.new<str>()
+    for j in 0..n {
+        fixed(mut w, j.to_u32())?
+        if w.reading { p.entries.push(Entry {}) }
+        entry(mut w, mut p.entries[j])?
+        check(ids.insert(p.entries[j].id.clone()) && p.services.contains(p.entries[j].service))?
+    }
+    end(mut w)?
+    end(mut w)?
+    check(entries_hash(p.entries) == p.fingerprint)?
+}
+
+pub fn decode(move bytes: Vec<u8>) -> Payload fails { Invalid } {
+    check(bytes.len() <= 1048576)?
+    let wire = Wire { reading: true, bytes: move bytes }
+    let payload = Payload {}
+    traverse(mut wire, mut payload)?
+    check(wire.pos == wire.bytes.len())?
+    payload
+}
+
+pub fn encode(payload: Payload) -> Vec<u8> fails { Invalid } {
+    let wire = Wire { reading: false }
+    let model = payload.clone()
+    traverse(mut wire, mut model)?
+    wire.bytes
+}

@@ -1,0 +1,221 @@
+{
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "samples_per_workload": 20,
+  "page_cache_policy": "formal cold only on the target executable via posix_fadvise; warm runs one warmup; OS cache otherwise warm",
+  "installs": {
+    "reference": {
+      "root": null,
+      "entry": "/home/aaron/projects/core4-worktrees/ts-oracle-main/core/dist/lando",
+      "files": {
+        "lando": {
+          "bytes": 283814416,
+          "sha256": "11836466c0975e7ce44d9d6fc5715ecbb20fdcb655e2d546414c80bc15427994"
+        }
+      },
+      "bytes": 283814416,
+      "download_bytes": {
+        "gzip-9": 157213516,
+        "zstd-19": 134485821
+      }
+    },
+    "candidate": {
+      "root": "/home/aaron/projects/core4-worktrees/bl-acceptance/native/dist",
+      "entry": "/home/aaron/projects/core4-worktrees/bl-acceptance/native/dist/lando",
+      "files": {
+        "lando": {
+          "bytes": 3629400,
+          "sha256": "db2c591141b0008477e8df5f58e4839800d713af2fed1cf9965408f273519919"
+        },
+        "licenses/blood/LICENSE": {
+          "bytes": 1064,
+          "sha256": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+        },
+        "licenses/blood/THIRD-PARTY-NOTICES.md": {
+          "bytes": 27891,
+          "sha256": "0920dac6e3c806e9d752e8ce3a78fa1b67db77ad0dd921880f85cd349963d9d5"
+        },
+        "licenses/blood/UNICODE-LICENSE.txt": {
+          "bytes": 1995,
+          "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+        },
+        "licenses/llhttp/LICENSE-MIT": {
+          "bytes": 1105,
+          "sha256": "ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277"
+        }
+      },
+      "bytes": 3661455,
+      "download_bytes": {
+        "gzip-9": 1619415,
+        "zstd-19": 1287964
+      }
+    }
+  },
+  "workloads": {
+    "startup-cold": {
+      "argv": [
+        "--version"
+      ],
+      "page_cache": "cold-binary: posix_fadvise(POSIX_FADV_DONTNEED) on the target executable before each sample; OS page cache otherwise in its normal state",
+      "samples_per_binary": 20,
+      "warmup_per_binary": 1,
+      "stdout_equal": null,
+      "reference": {
+        "wall_ms": {
+          "min": 8.845514,
+          "p50": 9.824245,
+          "p95": 18.979941,
+          "max": 20.038763,
+          "mean": 11.306
+        },
+        "peak_rss_kib": {
+          "min": 29080,
+          "p50": 29344,
+          "p95": 29384,
+          "max": 29568,
+          "mean": 29310.8
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "min": 3.048212,
+          "p50": 3.394198,
+          "p95": 9.78468,
+          "max": 13.152741,
+          "mean": 4.449
+        },
+        "peak_rss_kib": {
+          "min": 3504,
+          "p50": 3632,
+          "p95": 3804,
+          "max": 3824,
+          "mean": 3638.8
+        }
+      }
+    },
+    "startup-warm": {
+      "argv": [
+        "--version"
+      ],
+      "page_cache": "warm-target: one warmup invocation before sampling; OS page cache in its normal state",
+      "samples_per_binary": 20,
+      "warmup_per_binary": 1,
+      "stdout_equal": null,
+      "reference": {
+        "wall_ms": {
+          "min": 6.71534,
+          "p50": 7.948861,
+          "p95": 11.233049,
+          "max": 13.444858,
+          "mean": 8.49
+        },
+        "peak_rss_kib": {
+          "min": 29168,
+          "p50": 29344,
+          "p95": 29564,
+          "max": 29576,
+          "mean": 29372.4
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "min": 0.85319,
+          "p50": 1.040365,
+          "p95": 1.491711,
+          "max": 1.680172,
+          "mean": 1.101
+        },
+        "peak_rss_kib": {
+          "min": 3568,
+          "p50": 3632,
+          "p95": 3756,
+          "max": 3824,
+          "mean": 3648.0
+        }
+      }
+    },
+    "completion": {
+      "argv": [
+        "completion",
+        "bash"
+      ],
+      "page_cache": "warm-target: one warmup invocation before sampling; OS page cache in its normal state",
+      "samples_per_binary": 20,
+      "warmup_per_binary": 1,
+      "stdout_equal": true,
+      "reference": {
+        "wall_ms": {
+          "min": 7.177316,
+          "p50": 7.997239,
+          "p95": 8.605234,
+          "max": 8.721936,
+          "mean": 8.036
+        },
+        "peak_rss_kib": {
+          "min": 30156,
+          "p50": 30348,
+          "p95": 30536,
+          "max": 30540,
+          "mean": 30364.4
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "min": 0.915967,
+          "p50": 1.069022,
+          "p95": 1.359624,
+          "max": 1.449419,
+          "mean": 1.115
+        },
+        "peak_rss_kib": {
+          "min": 3440,
+          "p50": 3616,
+          "p95": 3820,
+          "max": 3824,
+          "mean": 3634.0
+        }
+      }
+    },
+    "config-read": {
+      "argv": [
+        "app:config",
+        "--format=json"
+      ],
+      "page_cache": "warm-target: one warmup invocation before sampling; OS page cache in its normal state",
+      "samples_per_binary": 20,
+      "warmup_per_binary": 1,
+      "stdout_equal": true,
+      "reference": {
+        "wall_ms": {
+          "min": 157.603473,
+          "p50": 179.608969,
+          "p95": 216.430297,
+          "max": 218.019014,
+          "mean": 180.792
+        },
+        "peak_rss_kib": {
+          "min": 167508,
+          "p50": 171288,
+          "p95": 173652,
+          "max": 174704,
+          "mean": 171015.0
+        }
+      },
+      "candidate": {
+        "wall_ms": {
+          "min": 1.078327,
+          "p50": 1.37344,
+          "p95": 1.739118,
+          "max": 1.899858,
+          "mean": 1.41
+        },
+        "peak_rss_kib": {
+          "min": 4764,
+          "p50": 4956,
+          "p95": 5108,
+          "max": 5128,
+          "mean": 4931.8
+        }
+      }
+    }
+  }
+}

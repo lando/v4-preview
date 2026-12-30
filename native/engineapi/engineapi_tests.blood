@@ -1,0 +1,73 @@
+namespace engineapi
+
+fn head_status(text: str) -> u64 fails { Failure } {
+    parse_head(text)?.status
+}
+
+test "parse head rejects malformed and ambiguous framing" {
+    assert (try head_status("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n")) == .Ok(200u64)
+    assert (try head_status("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\n")) == .Ok(200u64)
+    assert (try head_status("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 5\r\n\r\n")).is_err()
+    assert (try head_status("HTTP/1.1 200 OK\r\nContent-Length: banana\r\n\r\n")).is_err()
+    assert (try head_status("HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n")).is_err()
+    assert (try head_status("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n")).is_err()
+    assert (try head_status("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n")).is_err()
+    assert (try head_status("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")) == .Ok(200u64)
+}
+
+test "request validation rejects injection before a connection" {
+    let good = Request { method: .Get, path: "/containers/json?all=true" }
+    validate_request(good)?
+    for bad in ["/ok HTTP/1.1\r\nX: 1", "/a b", "relative", "/x\x7fy"] {
+        let req = Request { method: .Get, path: bad.clone() }
+        assert (try validate_request(req)).is_err()
+    }
+    let bad_name = Request { method: .Get, path: "/ok",
+        headers: [Header { name: "Bad Name", value: "x" }] }
+    assert (try validate_request(bad_name)).is_err()
+    for value in ["x\r\ny", "x\ny", "x\x00y"] {
+        let bad_value = Request { method: .Get, path: "/ok",
+            headers: [Header { name: "X-Test", value: value.clone() }] }
+        assert (try validate_request(bad_value)).is_err()
+    }
+    let bad_type = Request { method: .Post, path: "/ok", content_type: "text/plain\r\nX: 1" }
+    assert (try validate_request(bad_type)).is_err()
+}
+
+test "typed path construction percent-encodes every part" {
+    assert encode_component("node:26") == "node%3A26"
+    assert encode_component("a b/c") == "a%20b%2Fc"
+    assert build_path(["containers", "lando-app--web", "json"]) == "/containers/lando-app--web/json"
+    assert build_path(["containers", "a b", ""]) == "/containers/a%20b/"
+    assert build_path([]) == "/"
+    let params = Vec.new<(str, str)>()
+    params.push(("reference", "node:26"))
+    params.push(("pullProgress", "true"))
+    assert path_with_query("/libpod/images/pull", params) == "/libpod/images/pull?reference=node%3A26&pullProgress=true"
+    let empty = Vec.new<(str, str)>()
+    assert path_with_query("/x", empty) == "/x"
+}
+
+test "chunk size parsing accepts extensions and refuses junk" {
+    assert parse_hex_sizes("1a")? == 26
+    assert parse_hex_sizes("1A;foo=bar")? == 26
+    assert parse_hex_sizes("0")? == 0
+    for bad in ["", "xyz", "1g", "-1", "10000000000000000"] {
+        assert (try parse_hex_sizes(bad)).is_err()
+    }
+}
+
+test "multiplexer decodes fragmented docker frames and raw tty output" {
+    let mux = Multiplexer.new()
+    let out = Vec.new<Frame>()
+    mux.feed([1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 5u8, 104u8, 101u8], mut out)
+    assert out.len() == 0
+    mux.feed([108u8, 108u8, 111u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 101u8, 114u8], mut out)
+    assert out.len() == 2
+    assert out[0].stream == 1 && out[0].data.len() == 5
+    assert out[1].stream == 2 && out[1].data.len() == 2
+    let raw = Multiplexer.new()
+    let chunks = Vec.new<Frame>()
+    raw.feed([104u8, 105u8], mut chunks)
+    assert chunks.len() == 1 && chunks[0].stream == 1 && chunks[0].data.len() == 2
+}

@@ -2,7 +2,7 @@ import type { AppPlanBase, GlobalConfig, LandofileShape } from "@lando/sdk/schem
 import { Option, Schema } from "effect";
 
 export const GPG_AGENT_PLAN_EXTENSION_KEY = "@lando/core/gpg-agent";
-const GpgAgentPlanExtension = Schema.Struct({ forward: Schema.Boolean });
+export const GpgAgentPlanExtension = Schema.Struct({ forward: Schema.Boolean });
 export type GpgAgentIntent = typeof GpgAgentPlanExtension.Type & { readonly socket?: string };
 
 export const resolveGpgAgentIntent = (input: {

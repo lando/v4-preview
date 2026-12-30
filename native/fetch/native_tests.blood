@@ -1,0 +1,11 @@
+namespace fetch
+
+test "streamed SHA-256 matches the published abc vector" {
+    provide { Native } {
+        let h = Bridge.hash_new() ?? fail Failure.Persist
+        defer Bridge.hash_free(h)
+        assert Bridge.hash_update(h, "a") == 0
+        assert Bridge.hash_update(h, "bc") == 0
+        assert digest(h)? == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    }
+}

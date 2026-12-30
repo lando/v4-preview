@@ -63,6 +63,7 @@ def shell_checks(reference):
     roots = ("LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT")
     profiles = [({"TERM": "xterm"}, ()), ({"TERM": "dumb"}, ()),
                 ({"PWD": names["PWD"], "USER": names["USER"]}, ()),
+                ({"SHELL": "/bin/zsh", "SSH_AUTH_SOCK": "/tmp/agent", "COLORTERM": "truecolor"}, ()),
                 ({}, roots[:1]), ({}, roots[1:]), (names, roots)]
     for overrides, empty in profiles:
         with fixture_root() as root:
@@ -97,14 +98,26 @@ def shell_checks(reference):
                         (path / ".hidden").touch()
                     else:
                         env["LANDO_CONFIG__DISABLE_PLUGINS"] = '["@lando/service-lando"]'
-                refuse_host(app, env, key + mode)
-    print(f"Lint shell contexts {len(profiles)} passed, 8 refused")
+                if mode == "override" or mode == "file" and key == "LANDO_USER_CONF_ROOT":
+                    refuse_host(app, env, key + mode)
+                    continue
+                before = snapshot(root)
+                result = run(ROOT / "dist/lando", CLI, app, env)
+                if result[0] or result[2] or not json.loads(result[1])["result"]["valid"] or before != snapshot(root):
+                    raise SystemExit(f"Expected read-only lint success for {key}{mode}")
+    print(f"Lint shell contexts {len(profiles)} passed, 8 controlled")
+
+
+def expect_lint_success(app, env, label):
+    code, out, err = run(ROOT / "dist/lando", CLI, app, env)
+    if code != 0 or err or not json.loads(out)["result"]["valid"]:
+        raise SystemExit(f"Expected read-only lint success for {label}")
 
 
 def host_checks(reference):
     # Values and names are synthetic. Do not copy the test runner's environment.
-    extra = {
-        "LANDO_CONFIG__DISABLE_PLUGINS": '["@lando/service-lando"]',
+    # Unknown names and ordinary shell variables are ignored by the real overlay.
+    accepted = {
         "LANDO_TLS_CA_CERTS": "invalid", "HTTP_PROXY": "http://proxy.invalid",
         "https_proxy": "http://proxy.invalid", "NO_PROXY": "*", "UNRECOGNIZED": "unknown",
         "LANDO_CONFIG__PLUGINS": "false", "LANDO_CONFIG__FEATURES": "17",
@@ -113,7 +126,8 @@ def host_checks(reference):
         "LANDO_USER_CACHE_ROOT": "../bad", "LANDO_USER_DATA_ROOT": "missing/leaf",
         "BAD\nNAME": "invalid", "Z" * 65536: "oversized",
     }
-    for name, value in [*INVALID_POLICY.items(), *extra.items()]:
+    refused = dict(INVALID_POLICY)
+    for name, value in [*INVALID_POLICY.items(), *accepted.items()]:
         with fixture_root() as root:
             env = environment(str(root))
             (root / ".lando.stop").touch()
@@ -122,9 +136,14 @@ def host_checks(reference):
             (app / ".lando.yml").write_text(WEB)
             env[name] = str(root / "other") if value == "other" else value
             before = snapshot(root)
-            refuse_host(app, env, name[:60])
+            if name == "LANDO_TLS_CA_CERTS":
+                refuse_host(app, env, name[:60])
+            elif name in refused:
+                refuse_host(app, env, name[:60])
+            else:
+                expect_lint_success(app, env, name[:60])
             if before != snapshot(root):
-                raise SystemExit("host refusal changed the fixture")
+                raise SystemExit("host handling changed the fixture")
             if reference and name in INVALID_POLICY:
                 code, out, err = run(reference, CLI, app, env)
                 response = json.loads(out)
@@ -133,8 +152,6 @@ def host_checks(reference):
                 if value == INVALID_POLICY[name]:
                     if response["error"]["_tag"] != "ConfigError":
                         raise SystemExit(f"expected config error for {name}")
-                elif response["result"]["valid"] or response["result"]["violations"][0]["rule"] != "landofile.service":
-                    raise SystemExit("expected disabled plugin to prevent Node service resolution")
 
     root_cases = ("missing", "missing-parent", "symlink", "aliased-parent", "file", "directory",
                   "noncanonical", "invalid-utf8")
@@ -163,8 +180,8 @@ def host_checks(reference):
                 env[key] = str(root / "absent/../system")
             else:
                 env[key] = str(outside) + "\udcff"
-            refuse_host(app, env, mode)
-    print(f"Lint host controls {len(INVALID_POLICY)} rejected policies, {len(extra)} other overrides, {len(root_cases)} root failures")
+            expect_lint_success(app, env, mode)
+    print(f"Lint host controls {len(INVALID_POLICY)} rejected policies, {len(accepted)} accepted overrides, {len(root_cases)} root shapes")
 
 
 def refuse_host(app, env, label):

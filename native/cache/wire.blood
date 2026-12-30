@@ -1,0 +1,118 @@
+namespace cache
+
+// One field traversal for both directions. Never allocate by a wire size
+// without checking the field's bound. No arbitrary JS graph deserialization.
+priv struct Wire {
+    reading: bool, bytes: Vec<u8> = [], pos: u64 = 0, pool: Vec<str> = []
+}
+
+priv fn take(mut w: Wire, n: u64) -> u64 fails { Invalid } {
+    check(n <= w.bytes.len() - w.pos)?
+    let start = w.pos
+    w.pos += n
+    start
+}
+
+priv fn tag(mut w: Wire, expected: u8) fails { Invalid } {
+    if w.reading {
+        let offset = take(mut w, 1)?
+        check(w.bytes[offset] == expected)?
+    } else { w.bytes.push(expected) }
+}
+
+priv fn word(mut w: Wire, value: u32) -> u32 fails { Invalid } {
+    if w.reading {
+        let offset = take(mut w, 4)?
+        return std.bytes.load_u32_le(w.bytes, offset)
+    }
+    w.bytes.push_u32_le(value)
+    value
+}
+
+priv fn fixed(mut w: Wire, expected: u32) fails { Invalid } {
+    check(word(mut w, expected)? == expected)?
+}
+
+priv fn timestamp(mut w: Wire, value: f64) -> f64 fails { Invalid } {
+    tag(mut w, 10)?
+    let result = value
+    if w.reading {
+        let offset = take(mut w, 8)?
+        result = std.f64.from_bits(std.bytes.load_u64_le(w.bytes, offset))
+    } else { w.bytes.push_u64_le(value.to_bits()) }
+    check(result > 0.0 && result < 9007199254740992.0)?
+    result
+}
+
+// JSC 14 shares a string pool across keys and values. Restrict to one-byte
+// indices and printable ASCII. No UTF-16, object references or wide pools.
+priv fn text(mut w: Wire, value: str) -> str fails { Invalid } {
+    let literal = value.clone()
+    if w.reading {
+        let length = word(mut w, 0)?
+        if length == 4294967294 {
+            let offset = take(mut w, 1)?
+            let i = w.bytes[offset].to_u64()
+            check(i < w.pool.len())?
+            return w.pool[i].clone()
+        }
+        check(length > 2147483648 && length <= 2147484672)?
+        let n = length.to_u64() - 2147483648
+        let at = take(mut w, n)?
+        let .Ok(s) = try std.bytes.to_str(w.bytes.view_of()[at..at+n]) else { fail Invalid {} }
+        literal = move s
+    } else {
+        let i = 0u64
+        for old in w.pool {
+            if old == value {
+                w.bytes.push_u32_le(4294967294)
+                w.bytes.push(i.to_u8())
+                return value.clone()
+            }
+            i += 1
+        }
+        check(value.len() > 0 && value.len() <= 1024)?
+        w.bytes.push_u32_le(2147483648 + value.len().to_u32())
+        w.bytes.push_bytes(value)
+    }
+    for c in literal.chars() { check(c >= 32 && c <= 126)? }
+    check(w.pool.len() < 255 && !w.pool.contains(literal))?
+    w.pool.push(literal.clone())
+    literal
+}
+
+priv fn key(mut w: Wire, name: str) fails { Invalid } {
+    check(text(mut w, name)? == name)?
+}
+
+priv fn string(mut w: Wire, value: str) -> str fails { Invalid } {
+    tag(mut w, 16)?
+    text(mut w, value)?
+}
+
+priv fn field(mut w: Wire, name: str, value: str) -> str fails { Invalid } {
+    key(mut w, name)?
+    string(mut w, value)?
+}
+
+priv fn digest_field(mut w: Wire, name: str, value: str) -> str fails { Invalid } {
+    let hash = field(mut w, name, value)?
+    check(hash.len() == 64)?
+    for c in hash.chars() { check(c >= 48 && c <= 57 || c >= 97 && c <= 102)? }
+    hash
+}
+
+priv fn constant(mut w: Wire, name: str, value: str) fails { Invalid } {
+    check(field(mut w, name, value)? == value)?
+}
+
+priv fn end(mut w: Wire) fails { Invalid } {
+    fixed(mut w, 4294967295)?
+}
+
+priv fn empty(mut w: Wire, name: str) fails { Invalid } {
+    key(mut w, name)?
+    tag(mut w, 1)?
+    fixed(mut w, 0)?
+    end(mut w)?
+}
