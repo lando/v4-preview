@@ -10,16 +10,23 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
 from threading import Condition
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 import json
 import re
-from request_trace import Request
+from request_trace import Json, Request
 
 
 class Reply(NamedTuple):
     status: int
     body: bytes
+
+
+class ImageRecord(TypedDict):
+    Id: str
+    Config: dict[str, Json]
+    RepoTags: list[str]
+    RepoDigests: list[str]
 
 
 def response(status: int, value: object = None) -> Reply:
@@ -95,7 +102,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
         self.unhandled: list[str] = []
         self.networks: dict = {}
         self.volumes: dict = {}
-        self.images: dict = {}
+        self.images: dict[str, ImageRecord] = {}
         self.containers: dict = {}
         self.execs: set[str] = set()
         self.completion_services = completion_services
@@ -105,6 +112,10 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             self.closing = True
             self.lock.notify_all()
         super().shutdown()
+
+    def image(self, reference: str) -> ImageRecord | None:
+        identifier = f"sha256:{reference.removeprefix('sha256:')}"
+        return self.images.get(reference) or next((row for row in self.images.values() if row["Id"] == identifier), None)
 
     def request(self, method: str, target: str, raw: bytes, session: str | None = None) -> Reply:
         url = urlsplit(target)
@@ -175,15 +186,15 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 reference += ("@" if get("tag").startswith("sha256:") else ":") + get("tag")
             label = json.loads(get("labels", "{}"))
             identifier = "sha256:" + sha256(raw if path == "/build" else reference.encode()).hexdigest()
-            image = {"Id": identifier, "Config": {"Labels": label, "User": "", "Entrypoint": None},
-                     "RepoTags": [reference] if reference else [], "RepoDigests": []}
+            image = ImageRecord(Id=identifier, Config={"Labels": label, "User": "", "Entrypoint": None},
+                                RepoTags=[reference] if reference else [], RepoDigests=[])
             self.images[reference or identifier] = image
             if path == "/build":
                 return Reply(200, json.dumps({"aux": {"ID": identifier}}).encode() + b"\n")
             return Reply(200, b'{"status":"Complete"}\n')
         if path.startswith("/images/") and path.endswith("/json"):
             reference = path[len("/images/"):-len("/json")]
-            image = self.images.get(reference)
+            image = self.image(reference)
             if image is None and "@" in reference:
                 tagged, digest = reference.rsplit("@", 1)
                 name = tagged.rsplit(":", 1)[0] if ":" in tagged.rsplit("/", 1)[-1] else tagged
@@ -191,7 +202,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             return response(200, image) if image else response(404, {"message": "No such image"})
         if path.startswith("/images/") and path.endswith("/tag") and method == "POST":
             source = path.removeprefix("/images/").removesuffix("/tag")
-            image = self.images.get(source)
+            image = self.image(source)
             if image is None:
                 return response(404, {"message": "No such image"})
             alias = f"{get('repo')}:{get('tag', 'latest')}"

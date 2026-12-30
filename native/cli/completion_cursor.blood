@@ -148,10 +148,6 @@ priv fn json_fields(word: str) -> bool {
     !first
 }
 
-priv fn complete(before: Vec<str>, current: str, index: Index) -> Reply {
-    complete_catalog(before, current, index, commands(index.manifest))
-}
-
 priv fn complete_catalog(before: Vec<str>, current: str, index: Index, entries: Vec<Command>) -> Reply {
     let global = Target { formats: ["text", "json", "table", "yaml", "ndjson"] }
     let n = 0u64

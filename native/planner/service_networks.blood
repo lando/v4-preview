@@ -188,15 +188,19 @@ fn build_networking(ctx: PlannerContext, networks: Option<std.json.Value>, draft
     let shared = Map.new<str, Vec<str>>()
     let bridge = Map.new<str, Vec<str>>()
     for draft in drafts {
-        shared.insert(draft.name.clone(), [internal_name(ctx, draft.name)])
+        let names = [internal_name(ctx, draft.name)].to_vec()
+        for name in draft.config.hostnames { if !names.contains(name) { names.push(name.clone()) } }
+        shared.insert(draft.name.clone(), names)
         let .Some(attachment) = draft.config.networks.lookup("default") else { continue }
         if !attachment.aliases.is_empty() { bridge.insert(draft.name.clone(), attachment.aliases.clone()) }
     }
     let authored = authored_networks(ctx, networks, drafts)
     .Some(plan.NetworkingPlan {
-        per_app_bridge: .Some(plan.PerAppBridgePlan {
-            name: "lando-${ctx.slug}", driver: .Some("bridge"), aliases: if bridge.len() == 0 { .None } else { .Some(bridge) },
-        }),
+        per_app_bridge: if ctx.global { .None } else {
+            .Some(plan.PerAppBridgePlan {
+                name: "lando-${ctx.slug}", driver: .Some("bridge"), aliases: if bridge.len() == 0 { .None } else { .Some(bridge) },
+            })
+        },
         shared_network_membership: if !ctx.capabilities.shared_cross_app_network { .None } else {
             .Some(plan.SharedNetworkMembershipPlan { name: shared_network_name(ctx.data_root), aliases: shared })
         },

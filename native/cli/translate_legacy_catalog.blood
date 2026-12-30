@@ -1,0 +1,97 @@
+namespace lando
+
+struct CatalogServiceInput {
+    file: str,
+    name: str,
+    index: u64,
+}
+
+struct CatalogServiceTranslation {
+    output: std.json.Value,
+    notes: Vec<TranslateDiagnostic>,
+    change: Option<LegacyVersionChange>,
+}
+
+fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogServiceTranslation> {
+    let node = doc.nodes[input.index]
+    if node.kind != .Object || !node.directive.is_empty() { return .None }
+    let index = doc.get(input.index, "type") ?? return .None
+    let written = doc.nodes[index]
+    if written.kind != .String || !written.directive.is_empty() || written.text.contains("{{") { return .None }
+    let family = written.text.split(":")[0]
+    if family == "php" { return lower_literal_php(doc, parsed, input) }
+    if family is "dotnet" | "go" | "node" | "python" | "ruby" { return lower_literal_builder(doc, parsed, input) }
+    let range = parsed.entry(index) ?? return .None
+    let selected = select_legacy_type(LegacyTypeAt {
+        file: input.file.clone(), service: input.name.clone(), authored: written.text.clone(), span: legacy_span(range),
+    })
+    let output = landofile.object_put(landofile.json_object(), "type", .Str(selected.type))
+    let notes: Vec<TranslateDiagnostic> = []
+    if family == "mongo" {
+        notes.push(TranslateDiagnostic {
+            kind: "rewritten", sourceId: input.file.clone(), keyPath: ["services", input.name.clone(), "type"],
+            span: legacy_span(range), message: "Renamed mongo to mongodb.",
+            remediation: "Review the generated service fields before starting the app.",
+        })
+    }
+    if selected.note is .Some(note) { notes.push(note) }
+    let publication = lower_catalog_publication(doc, parsed, input) ?? return .None
+    match publication {
+        .NoPublication => (),
+        .Dropped(note) => notes.push(note),
+        .Published { port, note } => {
+            let ports: Vec<std.json.Value> = [.Str(port)]
+            output = landofile.object_put(output, "ports", .List(move ports.items))
+            notes.push(note)
+        },
+    }
+    let basic = node.keys.all { key => key is "type" | "portforward" }
+    match family {
+        "apache" | "elasticsearch" | "localstack" | "meilisearch" | "memcached" |
+        "nginx" | "opensearch" | "rabbitmq" | "solr" | "valkey" => {
+            if !basic { return .None }
+            if family == "apache" {
+                output = landofile.object_put(output, "allowOverride", .Bool(true))
+            } else if family == "elasticsearch" {
+                let env = landofile.object_put(landofile.json_object(), "ES_JAVA_OPTS", .Str("-Xms1025m -Xmx1025m"))
+                output = landofile.object_put(output, "environment", env)
+            } else if family == "solr" {
+                let cores: Vec<std.json.Value> = [.Str("lando")]
+                output = landofile.object_put(output, "cores", .List(move cores.items))
+            }
+        },
+        "redis" => {
+            for i in 0..node.keys.len() {
+                let key = node.keys[i]
+                let value = doc.nodes[node.children[i]]
+                if !value.directive.is_empty() { return .None }
+                match key {
+                    "type" | "portforward" => (),
+                    "password" => {
+                        if value.kind != .String || value.text.contains("{{") { return .None }
+                        let creds = landofile.object_put(landofile.json_object(), "password", .Str(value.text.clone()))
+                        output = landofile.object_put(output, "creds", creds)
+                    },
+                    "persist" => {
+                        if value.kind != .Bool { return .None }
+                        output = landofile.object_put(output, "persist", .Bool(value.text == "true"))
+                    },
+                    _ => return .None,
+                }
+            }
+        },
+        "mariadb" | "mongo" | "mongodb" | "mssql" | "mysql" | "postgres" => {
+            if !basic { return .None }
+            let defaults = legacy_database_defaults(family, input.name) ?? return .None
+            if defaults.creds is .Some(creds) { output = landofile.object_put(output, "creds", creds) }
+            if defaults.environment is .Some(env) { output = landofile.object_put(output, "environment", env) }
+            let site = parsed.entry(input.index) ?? return .None
+            notes.push(TranslateDiagnostic {
+                kind: defaults.kind, sourceId: input.file.clone(), keyPath: ["services", input.name.clone()],
+                span: legacy_span(site), message: defaults.message, remediation: defaults.remediation,
+            })
+        },
+        _ => return .None,
+    }
+    .Some(CatalogServiceTranslation { output, notes, change: selected.change })
+}

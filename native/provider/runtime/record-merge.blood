@@ -1,0 +1,252 @@
+namespace provider_runtime
+
+// An apply that starts part of an app writes only its own services into the
+// record. Everything another service owns there stays exactly as it was read,
+// so the merge works on the stored JSON and never re-encodes a neighbor.
+
+fn merge_conflict(message: str) -> Failure {
+    .State {
+        operation: "applied-plan.merge", message: message.clone(),
+        remediation: "Run `lando global:restart` to recreate every global service from its current definition.",
+    }
+}
+
+fn members(value: Option<state.Json>) -> Vec<state.Field> {
+    match value { .Some(.Obj(fields)) => fields.clone(), _ => Vec.new<state.Field>() }
+}
+
+fn elements(value: Option<state.Json>) -> Vec<state.Json> {
+    match value { .Some(.List(items)) => items.clone(), _ => Vec.new<state.Json>() }
+}
+
+fn text_at(value: state.Json, path: Vec<str>) -> Option<str> {
+    match value.get_path(path) { .Some(.Str(text)) => .Some(text.clone()), _ => .None }
+}
+
+fn with_member(value: state.Json, key: str, next: Option<state.Json>) -> state.Json {
+    match next { .Some(found) => value.put_path([key.clone()], found), .None => value.remove_path([key.clone()]) }
+}
+
+/// The members `mine` has outside `kept`, then the ones `theirs` has inside it.
+fn split_members(mine: Option<state.Json>, theirs: Option<state.Json>, kept: Vec<str>) -> state.Json {
+    let out = [field.clone() for field in members(mine) if !kept.contains(field.key)]
+    for field in members(theirs) { if kept.contains(field.key) { out.push(field.clone()) } }
+    .Obj(out)
+}
+
+fn same_json(left: Option<state.Json>, right: Option<state.Json>) -> bool {
+    match (left, right) {
+        (.Some(a), .Some(b)) => state.json_eq(a, b),
+        (.None, .None) => true,
+        _ => false,
+    }
+}
+
+/// `desired` holds only the services being applied; `recorded` is the stored record.
+fn merge_record(recorded: Option<state.Json>, desired: state.Json) -> state.Json fails { Failure } {
+    let prior = recorded ?? return desired.clone()
+    let selected = [field.key.clone() for field in members(desired.get("services"))]
+    let kept = [field.key.clone() for field in members(prior.get("services")) if !selected.contains(field.key)]
+    if kept.is_empty() { return desired.clone() }
+    let (routes, desired_slots, prior_slots) = merge_routes(prior, desired, kept)?
+    let services = Vec.new<state.Field>()
+    for field in members(desired.get("services")) {
+        services.push(state.Field { key: field.key.clone(), value: point_routes(field.value, desired_slots) })
+    }
+    for field in members(prior.get("services")) {
+        if kept.contains(field.key) { services.push(state.Field { key: field.key.clone(), value: point_routes(field.value, prior_slots) }) }
+    }
+    let merged = desired.put_path(["services"], .Obj(services)).put_path(["routes"], .List(routes))
+    merged = merged.put_path(["stores"], .List(merge_stores(prior, desired, kept)?))
+    merged = with_member(merged, "networking", merge_networking(prior.get("networking"), desired.get("networking"), kept)?)
+    let sessions = [entry.clone() for entry in elements(desired.get("fileSync")) if !session_of(entry, kept)]
+    for entry in elements(prior.get("fileSync")) { if session_of(entry, kept) { sessions.push(entry.clone()) } }
+    merged = merged.put_path(["fileSync"], .List(sessions))
+    if merged.get_path(["fileSyncPolicy", "services"]) is .Some(policies) {
+        merged = merged.put_path(["fileSyncPolicy", "services"],
+            split_members(.Some(policies), prior.get_path(["fileSyncPolicy", "services"]), kept))
+    }
+    merged
+}
+
+fn session_of(entry: state.Json, services: Vec<str>) -> bool {
+    text_at(entry, ["session", "service"]) is .Some(name) && services.contains(name)
+}
+
+/// The same record with the planning times `recorded` has, to tell a real change from a new clock.
+fn with_recorded_times(merged: state.Json, recorded: state.Json) -> state.Json {
+    let out = merged.clone()
+    let paths: Vec<Vec<str>> = [["metadata", "resolvedAt"]]
+    for field in members(merged.get("services")) { paths.push(["services", field.key.clone(), "metadata", "resolvedAt"]) }
+    for path in paths { if recorded.get_path(path) is .Some(time) { out = out.put_path(path, time) } }
+    out
+}
+
+// --- Routes -------------------------------------------------------------------
+
+/// The merged table and where each old index went, for both sides. A kept
+/// route keeps its slot, so the services that point at it stay untouched.
+fn merge_routes(prior: state.Json, desired: state.Json, kept: Vec<str>)
+    -> (Vec<state.Json>, Vec<u64>, Vec<u64>) fails { Failure } {
+    let slots = Vec.new<Option<state.Json>>()
+    for route in elements(prior.get("routes")) {
+        slots.push(if route_service(route) is .Some(name) && kept.contains(name) { .Some(route.clone()) } else { .None })
+    }
+    let desired_at = Vec.new<u64>()
+    for route in elements(desired.get("routes")) {
+        for slot in slots {
+            if slot is .Some(other) && route_service(other) != route_service(route) && routes_overlap(route, other) {
+                fail merge_conflict("Global services ${route_service(route) ?? ""} and ${route_service(other) ?? ""} both route ${text_at(route, ["hostname"]) ?? ""}${route_prefix(route)}.")
+            }
+        }
+        let at = slots.len()
+        for i in 0..slots.len() { if slots[i] is .None { at = i; break } }
+        if at == slots.len() { slots.push(.Some(route.clone())) } else { slots[at] = .Some(route.clone()) }
+        desired_at.push(at)
+    }
+    // Closing a hole moves what came after it.
+    let table = Vec.new<state.Json>()
+    let moved = Vec.new<u64>()
+    for slot in slots {
+        moved.push(table.len())
+        if slot is .Some(route) { table.push(route.clone()) }
+    }
+    (table, [moved[at] for at in desired_at], moved)
+}
+
+fn route_service(route: state.Json) -> Option<str> { text_at(route, ["service"]) }
+
+fn route_prefix(route: state.Json) -> str { text_at(route, ["pathPrefix"]) ?? "/" }
+
+fn routes_overlap(a: state.Json, b: state.Json) -> bool {
+    if text_at(a, ["hostname"]) != text_at(b, ["hostname"]) || route_prefix(a) != route_prefix(b) { return false }
+    let left = text_at(a, ["scheme"]) ?? "both"
+    let right = text_at(b, ["scheme"]) ?? "both"
+    left == right || left == "both" || right == "both"
+}
+
+fn point_routes(service: state.Json, slots: Vec<u64>) -> state.Json {
+    let refs = elements(service.get("routes"))
+    if refs.is_empty() { return service.clone() }
+    let next = Vec.new<state.Json>()
+    for entry in refs {
+        let index = (entry.get("index") ?? state.Json.Null).as_u64()
+        next.push(if index is .Some(at) && at < slots.len() && slots[at] != at { entry.put_path(["index"], .Num("${slots[at]}")) } else { entry.clone() })
+    }
+    service.put_path(["routes"], .List(next))
+}
+
+// --- Stores and networks --------------------------------------------------------
+
+fn merge_stores(prior: state.Json, desired: state.Json, kept: Vec<str>) -> Vec<state.Json> fails { Failure } {
+    let stores = elements(desired.get("stores"))
+    for store in elements(prior.get("stores")) {
+        let name = text_at(store, ["name"]) ?? continue
+        let users = [service.key.clone() for service in members(prior.get("services")) if
+            kept.contains(service.key) && elements(service.value.get("mounts")).any({ mount =>
+                text_at(mount, ["type"]) == .Some("volume") && text_at(mount, ["store"]) == .Some(name.clone()) })]
+        if users.is_empty() { continue }
+        let known = false
+        for current in stores {
+            if text_at(current, ["name"]) != .Some(name.clone()) { continue }
+            known = true
+            if !state.json_eq(current, store) {
+                fail merge_conflict("Global services ${std.text.join(users, ", ")} have incompatible definitions for data store $name.")
+            }
+        }
+        if !known { stores.push(store.clone()) }
+    }
+    stores
+}
+
+fn network_identity(network: Option<state.Json>) -> state.Json {
+    let bridge = (network ?? state.Json.Null).get("perAppBridge") ?? state.Json.Null
+    if bridge is .Null { return bridge }
+    .Obj([
+        state.Field { key: "name", value: bridge.get("name") ?? state.Json.Null },
+        state.Field { key: "driver", value: bridge.get("driver") ?? state.Json.Null },
+    ])
+}
+
+fn merge_networking(prior: Option<state.Json>, desired: Option<state.Json>, kept: Vec<str>)
+    -> Option<state.Json> fails { Failure } {
+    if prior is .None && desired is .None { return .None }
+    let shared: Vec<str> = ["sharedNetworkMembership", "name"]
+    let names = std.text.join(kept, ", ")
+    let (.Some(old), .Some(next)) = (prior.clone(), desired.clone()) else {
+        fail merge_conflict("Global services $names have conflicting network metadata.")
+    }
+    if !state.json_eq(network_identity(prior), network_identity(desired)) || text_at(old, shared) != text_at(next, shared) {
+        let network = text_at(old, ["perAppBridge", "name"]) ?? text_at(old, shared) ?? text_at(next, shared) ?? "membership"
+        fail merge_conflict("Global services $names still use conflicting network $network.")
+    }
+    let merged = next.clone()
+    for owner in ["perAppBridge", "sharedNetworkMembership"] {
+        if !(next.get(owner) is .Some(.Obj(_))) { continue }
+        let path: Vec<str> = [owner.clone(), "aliases"]
+        merged = merged.put_path(path, split_members(next.get_path(path), old.get_path(path), kept))
+    }
+    let authored = Vec.new<state.Json>()
+    for network in elements(next.get("authoredNetworks")) {
+        authored.push(network.put_path(["members"], split_members(network.get("members"), .None, kept)))
+    }
+    for network in elements(old.get("authoredNetworks")) {
+        let mine = split_members(.None, network.get("members"), kept)
+        if members(.Some(mine.clone())).is_empty() { continue }
+        let at: Option<u64> = .None
+        for i in 0..authored.len() { if text_at(authored[i], ["name"]) == text_at(network, ["name"]) { at = .Some(i) } }
+        let .Some(i) = at else {
+            authored.push(network.put_path(["members"], mine))
+            continue
+        }
+        if !state.json_eq(authored[i].remove_path(["members"]), network.remove_path(["members"])) {
+            fail merge_conflict("Global services $names have incompatible definitions for network ${text_at(network, ["name"]) ?? ""}.")
+        }
+        authored[i] = authored[i].put_path(["members"], split_members(authored[i].get("members"), network.get("members"), kept))
+    }
+    .Some(merged.put_path(["authoredNetworks"],
+        .List([network.clone() for network in authored if !members(network.get("members")).is_empty()])))
+}
+
+// --- Tests ----------------------------------------------------------------------
+
+fn record_json(text: str) -> state.Json { state.parse_json(text) ?? state.Json.Null }
+
+fn record_at(value: state.Json, path: Vec<str>) -> state.Json { value.get_path(path) ?? state.Json.Null }
+
+const MAIL_RECORD: str = "{\"id\":\"global\",\"services\":{\"mail\":{\"name\":\"mail\",\"routes\":[{\"index\":1}],\"odd\":1.50,\"mounts\":[{\"type\":\"volume\",\"store\":\"m\"}]},\"proxy\":{\"name\":\"proxy\",\"routes\":[{\"index\":0}]}},\"routes\":[{\"hostname\":\"p.site\",\"service\":\"proxy\"},{\"hostname\":\"m.site\",\"service\":\"mail\"}],\"stores\":[{\"name\":\"m\",\"scope\":\"app\"}],\"fileSync\":[],\"networking\":{\"perAppBridge\":null,\"sharedNetworkMembership\":{\"name\":\"net\",\"aliases\":{\"mail\":[\"mail.internal\"],\"proxy\":[\"old\"]}}}}"
+
+fn proxy_plan(routes: str, refs: str) -> state.Json {
+    record_json("{\"id\":\"global\",\"services\":{\"proxy\":{\"name\":\"proxy\",\"routes\":[$refs]}},\"routes\":[$routes],\"stores\":[],\"fileSync\":[],\"networking\":{\"perAppBridge\":null,\"sharedNetworkMembership\":{\"name\":\"net\",\"aliases\":{\"proxy\":[\"new\"]}}}}")
+}
+
+test "a partial apply leaves every other service's record as it was" {
+    let before = record_json(MAIL_RECORD)
+    let merged = merge_record(.Some(before.clone()), proxy_plan("{\"hostname\":\"q.site\",\"service\":\"proxy\"}", "{\"index\":0}"))?
+    assert state.encode_json(record_at(merged, ["services", "mail"])) == state.encode_json(record_at(before, ["services", "mail"]))
+    assert text_at(elements(merged.get("routes"))[1], ["hostname"]) == .Some("m.site")
+    assert text_at(elements(merged.get("routes"))[0], ["hostname"]) == .Some("q.site")
+    assert elements(merged.get("stores")).len() == 1
+    assert state.encode_json(record_at(merged, ["networking", "sharedNetworkMembership", "aliases"])) ==
+        "{\"proxy\":[\"new\"],\"mail\":[\"mail.internal\"]}"
+}
+
+test "a dropped route closes its slot and every reference follows" {
+    let merged = merge_record(.Some(record_json(MAIL_RECORD)), proxy_plan("", ""))?
+    let routes = elements(merged.get("routes"))
+    assert routes.len() == 1
+    assert merged.get_path(["services", "mail", "routes"]) == .Some(record_json("[{\"index\":0}]"))
+}
+
+test "a partial apply refuses what would break a service it does not touch" {
+    let before = record_json(MAIL_RECORD)
+    let taken = try merge_record(.Some(before.clone()), proxy_plan("{\"hostname\":\"m.site\",\"service\":\"proxy\"}", "{\"index\":0}"))
+    assert taken is .Err(.State { .. })
+    let base = proxy_plan("", "")
+    let store = base.put_path(["stores"], record_json("[{\"name\":\"m\",\"scope\":\"global\"}]"))
+    let clash = try merge_record(.Some(before.clone()), store)
+    assert clash is .Err(.State { .. })
+    let network = base.put_path(["networking", "sharedNetworkMembership", "name"], .Str("other"))
+    let moved = try merge_record(.Some(before.clone()), network)
+    assert moved is .Err(.State { .. })
+}

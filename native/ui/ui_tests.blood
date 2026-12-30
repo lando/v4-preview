@@ -73,3 +73,15 @@ test "JSON keeps machine advice and structured failures separate from plain deta
     assert line.contains("\"remediation\":\"Full\"")
     assert line.contains("\"failures\":[\"web\"]")
 }
+
+test "wrapped error items preserve the break space and indent the continuation" {
+    let report = Report {
+        primary: Failure {
+            code: "Example", body: "Error", remediation: "Retry",
+            extra: [Detail { key: "items", value: "  read and change /outside" }],
+        },
+        command_id: "test", usage: true,
+    }
+    let rows = text_report(report, ReportStyle { columns: 18 }).split("\n")
+    assert rows[1..3].to_vec() == ["  read and change ", "      /outside"]
+}

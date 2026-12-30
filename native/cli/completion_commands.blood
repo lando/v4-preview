@@ -17,11 +17,7 @@ priv fn reserved(name: str) -> bool {
     false
 }
 
-pub fn commands(m: Manifest) -> Vec<Command> {
-    command_catalog(m, [])
-}
-
-priv fn command_catalog(m: Manifest, installed: Vec<Command>) -> Vec<Command> {
+priv fn commands(m: Manifest, installed: Vec<Command> = []) -> Vec<Command> {
     let result: Vec<Command> = []
     let claimed = Set.new<str>()
     let heads = Set.new<str>()
@@ -205,7 +201,7 @@ priv fn declaration_catalog(rows: Vec<Declaration>) -> Vec<Command> {
             names: if row.hidden { [] } else { accepted.clone() },
             accepted, summary: "", inputs_json: "" })
     }
-    command_catalog(Manifest { name: "" }, entries)
+    commands(Manifest { name: "" }, entries)
 }
 
 pub fn declared_id(rows: Vec<Declaration>, token: str) -> Option<str> {
@@ -232,10 +228,12 @@ pub fn visible_declaration_aliases(rows: Vec<Declaration>) -> Map<str, Vec<str>>
     result
 }
 
-pub fn declared_first(rows: Vec<Declaration>, prefix: str) -> Option<str> {
-    let entries = declaration_catalog(rows)
-    let index = Index { status: "unproven" }
-    let result = encode(complete_catalog([], prefix, index, entries), prefix)
-    if result == answer([], prefix, index) { return .None }
-    .Some(result)
+priv fn plugin_command(cmd: sdk.PluginCommand) -> Command {
+    let target = Target { formats: ["text", "json"], services: false, more: true }
+    for name in cmd.flags { target.inputs.push(Input { name: name.clone(), flag: true, attached: true }) }
+    if !cmd.requests.is_empty() {
+        target.inputs.push(Input { name: "allow-request", flag: true, attached: true, multiple: true, options: cmd.requests.clone() })
+    }
+    Command { id: cmd.id.clone(), source: "plugin", names: [cmd.id.clone()], accepted: [cmd.id.clone()],
+        summary: "", inputs_json: std.json.encode(target) }
 }

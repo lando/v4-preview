@@ -4,7 +4,7 @@ import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/s
 import { Effect } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
-import { hostProxyPlanExtension } from "../subsystems/host-proxy/plan-extension.ts";
+import { hostProxyPlanExtension, hostProxyWorkspaceReason } from "../subsystems/host-proxy/plan-extension.ts";
 import { hostProxyEligibleServices } from "../subsystems/host-proxy/worker-service-plan.ts";
 import { collectObservedConnections, collectPlanObservations } from "./connection-collector.ts";
 import { isSameInfoAppliedStateFailure, observeInfoAppliedState } from "./info-applied-state.ts";
@@ -174,10 +174,13 @@ export const observeInfoForPlan = Effect.fn("AppOperation.infoForPlan")(function
     })),
   ];
 
+  const hostProxyExtension = hostProxyPlanExtension(plan);
   const hostProxy =
-    hostProxyEligibleServices(plan).length === 0
-      ? undefined
-      : (hostProxyPlanExtension(plan) ?? { runLando: { availability: "available" as const } });
+    hostProxyEligibleServices(plan).length > 0
+      ? (hostProxyExtension ?? { runLando: { availability: "available" as const } })
+      : hostProxyExtension?.runLando.reason === hostProxyWorkspaceReason
+        ? hostProxyExtension
+        : undefined;
   // selectInfoPlan returns the original plan only for an unscoped view.
   const selectedServices = plan === completionPlan ? undefined : Object.keys(plan.services);
   const appName = options.appName ?? plan.name;

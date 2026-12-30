@@ -261,7 +261,7 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
                         .Err(provider_runtime.Failure.Refused { message: "Could not commit the recovery point." })
                     },
                 }
-            }) catch { error => fail observation ?? capture ?? provider_failure(error, command) }
+            }, { _ => .Ok(()) }) catch { error => fail observation ?? capture ?? provider_failure(error, command) }
         }
     }?
     captured?

@@ -1,0 +1,2 @@
+# User overrides for the global Lando app.
+# Generated services live in .lando.dist.yml (merged before this file).

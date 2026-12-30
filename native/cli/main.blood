@@ -12,7 +12,9 @@ fn unsupported(inv: Invocation) -> support.Response {
         let text = if inv.format == "json" { ui.json_envelope(doc) } else { ui.result_frame(doc) }
         return support.Response { text, status: 2 }
     }
-    support.failure("$message Use the complete Lando CLI.", 2)
+    text_failure(inv, ui.Report { command_id: "cli:native", layout: .Inline,
+        primary: ui.Failure { code: "NativeUnsupportedError", body: message,
+            remediation: "Use the complete Lando CLI." } }, 2)
 }
 
 fn canonical(token: str) -> str {
@@ -24,14 +26,21 @@ fn finish(inv: Invocation, move response: support.Response) -> support.Response 
     response
 }
 
-fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
-    if id == "meta:doctor" { return .None }
-    let .Some(spec) = load_spec(id) else { return .None }
-    if inv.rest.is_empty() { return .None }
-    let input = parse_command(spec, inv.rest)
+fn command_flags(id: str, input: CommandInput, inv: Invocation) -> Option<support.Response> {
     if input.issue == "unknown" { return .Some(flag_error(id, input.flag, inv)) }
     if !input.error.is_empty() { return .Some(malformed_flag(id, input.flag, input.issue, inv)) }
     .None
+}
+
+fn prepare_command(id: str, mut inv: Invocation) -> Option<support.Response>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if id == "meta:doctor" { return .None }
+    let .Some(spec) = load_spec(id) else { return .None }
+    let input = parse_command(spec, inv.rest)
+    if command_flags(id, input, inv) is .Some(error) { return .Some(error) }
+    if inv.help || inv.version || inv.json_list || !format_allowed(spec, inv.format) { return .None }
+    if validate_catalog_input(spec, input, inv) is .Some(error) { return .Some(error) }
+    prepare_project(spec, input, mut inv)
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
@@ -80,7 +89,10 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
     if !id.is_empty() && !inv.rest.contains("--preview") {
-        if command_flags(id, inv) is .Some(error) { return error }
+        if prepare_command(id, mut inv) is .Some(error) { return error }
+    }
+    if id.starts_with("app:worktree:") {
+        if worktree_repository_failure(id, inv) is .Some(error) { return error }
     }
     if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
@@ -107,7 +119,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         return not_implemented(id, inv)
     }
     if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
-        key == "app:destroy" || key == "app:info" || key == "apps:list" || key == "db:export" {
+        key == "app:destroy" || key == "app:info" || key == "apps:list" || key is "db:export" | "db:import" {
         return ops_command(key, inv)
     }
     if route(key, args) is .Some(status) { return status }
@@ -124,11 +136,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
     if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } { installed_first_word(args) }
-        if installed is .Some(reply) {
-            return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
+        return provide { CompletionSymbols, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } {
+            complete_invocation(args)
         }
-        return provide { CompletionSymbols, state.StateHost } { complete_invocation(args) }
     }
     let host = ui.host()
     if host.stderr_tty { host.stderr_columns = terminal_columns(2) }
@@ -173,8 +183,7 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
     let parsed = parse_command(spec, inv.rest)
     if !parsed.error.is_empty() { return false }
-    // Storage reset validates its required selection before the command lifecycle.
-    if id == "app:storage:reset" && parsed.values("service").all({ value => value.trim().is_empty() }) { return false }
+    if input_rejected_before_lifecycle(spec, parsed) { return false }
     !(spec.lifecycle_preview && parsed.values("dry-run").contains("true"))
 }
 

@@ -127,7 +127,7 @@ uint64_t lando_plugin_read(const uint8_t *root, size_t len, uint64_t kind,
 
 // No archive member is ever opened on disk. A directory returns the two
 // fixed-name files in one observation, with the manifest length in the high word.
-// UINT32_MAX there marks diagnostic-only package.json, never executable input.
+// UINT32_MAX marks diagnostic-only package.json (zero bytes if absent).
 uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t directory_only,
                               uint8_t *out, size_t cap) {
 #ifdef LANDO_HANDLES
@@ -135,7 +135,7 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
     if (cap < 2 * PLUGIN_FILE || !plugin_path(path, source, len)) return 0;
     int fd = lando_pin(AT_FDCWD, path);
     if (fd < 0) return 0;
-    struct stat root, manifest, entry = {0};
+    struct stat root, manifest = {0}, entry = {0};
     uint64_t result = 0;
     if (fstat(fd, &root)) goto done;
     if (!S_ISDIR(root.st_mode)) {
@@ -146,15 +146,18 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
         if (root.st_uid != geteuid() || (root.st_mode & 022)) goto done;
         size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &manifest);
         if (m == 1) {
-            struct stat metadata;
+            struct stat metadata = {0};
             size_t n = plugin_read(fd, "package.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &metadata);
-            if (n > 1) result = ((uint64_t)UINT32_MAX << 32) | (n - 1);
+            if (!n || !plugin_matches(fd, "plugin.json", &manifest) ||
+                !plugin_matches(fd, "package.json", &metadata)) goto done;
+            result = ((uint64_t)UINT32_MAX << 32) | (n - 1);
+        } else {
+            if (!m) goto done;
+            size_t n = plugin_read(fd, "index.js", out + m - 1, cap - m + 1, PLUGIN_FILE, PACKAGE_FILE, &entry);
+            if (!n || !plugin_matches(fd, "plugin.json", &manifest) ||
+                !plugin_matches(fd, "index.js", &entry)) goto done;
+            result = ((uint64_t)(m - 1) << 32) | (m + n - 2);
         }
-        if (m < 2) goto done;
-        size_t n = plugin_read(fd, "index.js", out + m - 1, cap - m + 1, PLUGIN_FILE, PACKAGE_FILE, &entry);
-        if (!n || !plugin_matches(fd, "plugin.json", &manifest) ||
-            !plugin_matches(fd, "index.js", &entry)) goto done;
-        result = ((uint64_t)(m - 1) << 32) | (m + n - 2);
     }
     if (!plugin_matches(AT_FDCWD, path, &root)) result = 0;
 done:

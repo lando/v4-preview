@@ -5,14 +5,15 @@ fn network_path(client: Client, reference: str) -> str {
 }
 
 fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str,
-    labels: Map<str, str>, shared: bool, control: engineapi.Control)
+    labels: Map<str, str>, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let operation = "network.ensure"
     let inspect = get(client, network_path(client, name), control, operation)?
     if inspect.status == 404 {
         let create_path = ""
         let body = ""
-        if client.runtime.dialect is .Podman {
+        if client.runtime.dialect is .Podman && app_network_name(plan) == .Some(name.clone()) &&
+            shared_network(plan) != .Some(name.clone()) {
             create_path = "/libpod/networks/create"
             body = json_object([
                 ("name", q(name)),
@@ -41,8 +42,7 @@ fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str
     if inspect.status != 200 {
         fail Failure.Http { operation: "network.inspect", status: inspect.status, body: std.Redacted.new(body_text(inspect)) }
     }
-    accept_owned_network(plan, name, driver, inspect)?
-    if shared { return }
+    let _ = accept_owned_network(plan, name, driver, inspect)?
 }
 
 fn accept_owned_network(plan: plan.AppPlanBase, name: str, driver: str, inspect: engineapi.Response)
@@ -93,13 +93,16 @@ pub fn labels_from_map(labels: Map<str, str>) -> Labels {
 
 fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    if shared_network(plan) is .Some(raw) {
-        let shared_name = raw.clone()
-        ensure_network(client, plan, shared_name, "bridge", shared_network_labels(plan), true, control)?
-    }
     if app_network_name(plan) is .Some(raw) {
         let app_name = raw.clone()
-        ensure_network(client, plan, app_name, "bridge", private_network_labels(plan), false, control)?
+        let driver = if plan.networking is .Some(net) && net.per_app_bridge is .Some(bridge) {
+            bridge.driver ?? "bridge"
+        } else { "bridge" }
+        ensure_network(client, plan, app_name, driver, private_network_labels(plan), control)?
+    }
+    if shared_network(plan) is .Some(raw) {
+        let shared_name = raw.clone()
+        ensure_network(client, plan, shared_name, "bridge", shared_network_labels(plan), control)?
     }
     match plan.networking {
         .Some(net) => match net.authored_networks {
@@ -114,7 +117,7 @@ fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Co
                     }
                 } else {
                     let driver = network.driver ?? "bridge"
-                    ensure_network(client, plan, network.name, driver, private_network_labels(plan), false, control)?
+                    ensure_network(client, plan, network.name, driver, private_network_labels(plan), control)?
                 }
             },
             .None => {},
@@ -235,7 +238,7 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     let path = image_pull_path(client, reference)
     let req = engineapi.Request {
         method: .Post,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let stream = match try engineapi.open_stream(mutation_endpoint(client)?, req) {
@@ -299,7 +302,7 @@ fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.Artifac
         ImageProgress.image(service.name, .Pulling)
         let pulled = try pull_image(client, base, control)
         if pulled is .Err(error) {
-            if image.is_none() || always || is_cancel_failure(error) { fail error }
+            if image.is_none() || always || (error is .Transport { reason, .. } && (reason is .Cancelled || reason is .Timeout)) { fail error }
             stale = .Some(StaleImage { service: service.name.clone(), image: artifact.r#ref.clone(), error: error.clone() })
         }
         image = inspect_image(client, base, control)?
@@ -389,7 +392,7 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
     let builder = engineapi.path_with_query(engineapi.build_path(["build"]), query)
     let req = engineapi.Request {
         method: .Post,
-        path: "${prefix(client.runtime)}$builder",
+        path: "${prefix(client)}$builder",
         content_type: "application/x-tar",
         control,
     }

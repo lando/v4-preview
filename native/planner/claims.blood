@@ -9,7 +9,7 @@ fn string_list(items: Vec<str>, key: str) -> bool {
 
 fn core_service_fields() -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "tls", "outboundProxy"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "tls", "outboundProxy", "hostnames"] {
         fields.push(key.clone())
     }
     for knob in compose_knobs() { fields.push(knob.clone()) }

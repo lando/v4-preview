@@ -1,0 +1,47 @@
+namespace lando
+
+fn run_uninstall_host_changes(paths: state.Paths, changes: Vec<setup.HostUndo>, mut report: UninstallReport)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Poll, state.StateHost, HostSignals } {
+    for change in changes {
+        if change.selected && change.status == "manual" {
+            host_undo_outcome(change, "failed", change.detail, mut report)
+            report.failed = true
+        }
+    }
+    if report.failed { return }
+    let owns = std.cell.Cell.new(false)
+    let terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    let session = match setup.open_host_undo(terminal, owns) {
+        .Ok(session) => session,
+        .Err(error) => {
+            for change in changes {
+                if change.selected && change.status == "owned" {
+                    host_undo_outcome(change, "failed", error.message(), mut report)
+                }
+            }
+            report.failed = true
+            return
+        },
+    }
+    defer setup.close_setup_privilege(.Some(session), owns)
+    let cancel = HostSignals.cancel_fd()
+    for change in changes {
+        if change.selected && change.status == "owned" {
+            match setup.apply_host_undo(paths, change, session, owns, cancel) {
+                .Ok(applied) => host_undo_outcome(change, if applied { "completed" } else { "skipped" }, change.detail, mut report),
+                .Err(error) => {
+                    host_undo_outcome(change, "failed", error.message(), mut report)
+                    report.failed = true
+                    return
+                },
+            }
+        }
+    }
+}
+
+fn host_undo_outcome(change: setup.HostUndo, outcome: str, detail: str, mut report: UninstallReport) {
+    if report.steps.find_index({ step => step.id == change.id }) is .Some(i) {
+        report.steps[i].outcome = .Some(outcome.clone())
+        report.steps[i].detail = detail.clone()
+    }
+}

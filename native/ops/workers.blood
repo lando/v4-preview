@@ -71,9 +71,9 @@ fn AppSession.overlay_config(session: AppSession, engine: provider_runtime.Check
     config
 }
 
-fn AppSession.stop_workers(session: AppSession, cleanup: router.WorkerCleanup)
+fn stop_app_workers(record: plan.AppliedAppPlan, paths: state.Paths, cleanup: router.WorkerCleanup)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost }
     fails { Failure } {
-    let app = state.AppRef { id: session.desired.id.clone(), root: session.desired.root.clone() }
-    if (try router.stop_workers(app, session.paths.roots.user_data_root, cleanup)) is .Err(error) { fail worker_failure(error) }
+    let app = state.AppRef { id: record.id.clone(), root: record.root.clone() }
+    if (try router.stop_workers(app, paths.roots.user_data_root, cleanup)) is .Err(error) { fail worker_failure(error) }
 }

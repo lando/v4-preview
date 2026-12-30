@@ -10,6 +10,7 @@ import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Exit, Layer, Result, Scope } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
+import { builtInCommandNamespace } from "./built-in-command-facts";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
@@ -448,10 +449,12 @@ const runCompiledCli = async (
         if (await rejectUnknownHelpFlags([...tokens.argv, ...split.controls], selections, context)) return;
         const target = tokens.argv.find((arg) => !arg.startsWith("-"));
         if (target !== undefined && !tokens.argv.includes("--all")) {
+          const held = builtInCommandNamespace().lookup(target);
           if (
             resolveBuiltInCommand(target)?.id !== target &&
             !isHelpTopic(target) &&
-            fixedBuiltInRoute(target) === undefined
+            !(held.kind === "reserved" && held.reason === "reserved-name") &&
+            fixedBuiltInRoute(target, held) === undefined
           )
             await reviewProject(split.globals);
           await dispatchHelpTarget(target, catalog, signal, undefined, selections);

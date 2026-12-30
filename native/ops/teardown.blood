@@ -1,0 +1,486 @@
+namespace ops
+
+/// Where a stop or destroy works. Neither needs a Landofile that loads: what
+/// Lando applied, noted and finds on the engine for this folder says what to act on.
+struct Site {
+    command: str,
+    root: str,
+    /// Set when neither the folder nor one above it has a Landofile, readable or not.
+    missing: Option<Failure> = .None,
+    paths: state.Paths,
+    version: str,
+    cancel: provider_runtime.CancelToken,
+    wanted: Vec<str>,
+    /// The plan made with the app's plugins, if it uses any and they answered.
+    planned: Option<(trust.ProjectRoot, trust.ProjectInput)> = .None,
+}
+
+/// Whether the app's own event steps ran, or why they did not.
+struct Hooks {
+    receipt: EventsReceipt,
+    warning: Option<Warning> = .None,
+}
+
+fn open_site(request: Request, command: str) -> Site needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+    require_supported_host(command, false)?
+    let paths = installation()?
+    let missing: Option<Failure> = .None
+    let root = match try app_root(request.cwd, paths) {
+        .Ok(found) => found,
+        .Err(error) => {
+            if !(error is .LandofileNotFound { .. }) { fail error }
+            missing = .Some(error)
+            request.cwd.clone()
+        },
+    }
+    Site { command: command.clone(), root, missing, paths, version: request.version.clone(),
+        cancel: request.cancel, wanted: request.services.clone(), planned: request.planned.clone() }
+}
+
+fn Site.name(site: Site) -> str { std.path.file_name(site.root) ?? site.root.clone() }
+
+/// Hold the folder's lock before anything about the app is read, so no other
+/// command can change what this one finds.
+fn Site.locked(site: Site, act: () -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    mutate_app(site.paths, state.AppRef { id: site.root.clone(), root: site.root.clone(), kind: "user", name: "" }, { _ => act() })?
+}
+
+fn Site.engine_for(site: Site, placement: provider_runtime.Placement) -> provider_runtime.EngineSelection {
+    provider_runtime.EngineSelection { paths: site.paths.clone(), core_version: site.version.clone(), readiness: .Engine, placement: placement.clone() }
+}
+
+fn Site.applied(site: Site) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let found = all_records(site.paths)?.filter { record => record_root(record) == site.root }
+    if found.len() < 2 { return if found.is_empty() { Option.None } else { Option.Some(found[0].clone()) } }
+    let names = found.map { record => record.name.clone() }
+    let providers = Vec.new<str>()
+    for record in found { if !providers.contains(record.provider) { providers.push(record.provider.clone()) } }
+    if providers.len() == 1 {
+        fail .NotPorted { command: site.command.clone(), feature: "An app applied under more than one name (${std.text.join(names, ", ")})" }
+    }
+    let commands = providers.map { id => "`lando destroy --provider=$id --keep-data --yes`" }
+    fail .AppState {
+        message: "Multiple providers claim applied state for ${site.root}: ${std.text.join(providers, ", ")}.",
+        remediation: "From ${site.root}, remove unwanted realizations with ${std.text.join(commands, " or ")}, then run the same command again.",
+        reason: "ambiguous", detail: "applied-state",
+    }
+}
+
+/// The provider whose ownership notes name this folder, and the app they name.
+fn Site.noted(site: Site) -> Option<(str, str)>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    for provider in ["lando", "docker"] {
+        match try provider_runtime.ownership_at(site.paths, provider, site.root) {
+            .Ok(.Some(row)) => return .Some((provider.clone(), if row.apps.is_empty() { site.name() } else { row.apps[0].clone() })),
+            .Ok(.None) => {},
+            .Err(error) => fail provider_failure(error, "resource-ownership"),
+        }
+    }
+    .None
+}
+
+/// What the Landofile describes now.
+fn Site.project(site: Site) -> trust.ProjectInput needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    let pin = observe_root(site.root)?
+    if site.planned is .Some((observed, input)) && fits_project(pin, site.paths, observed, input) { return input.clone() }
+    load_project(site.command, pin, site.paths)?
+}
+
+/// The app the Landofile describes. Only its name matters here, for an app Lando
+/// knows nothing about, so a broken Landofile is no reason to fail.
+fn Site.planned(site: Site) -> Option<plan.AppPlan>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    if site.missing.is_some() { return .None }
+    match try site.project() {
+        .Ok(project) => .Some(project.plan.clone()),
+        .Err(error) if error is .NotPorted { .. } => fail error,
+        .Err(_) => .None,
+    }
+}
+
+/// Everything of this folder's apps on the engine, as records later steps can act on.
+fn Site.remains(site: Site, engine: provider_runtime.CheckedEngine, provider: str) -> Vec<provider_runtime.AppRemains>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    match try provider_runtime.remains_at(engine, site.paths, provider, site.root, site.cancel) {
+        .Ok(found) => found,
+        .Err(error) => fail provider_failure(error, "resource-ownership"),
+    }
+}
+
+/// A record made only of what is left. It names no service, so every container of
+/// the app counts as unplanned.
+fn Site.record_of(site: Site, provider: str, left: provider_runtime.AppRemains) -> plan.AppliedAppPlan needs { std.sys.Clock } {
+    let record = plan.AppliedAppPlan {
+        id: left.app.clone(), name: left.app.clone(), slug: left.app.clone(), root: site.root.clone(),
+        identity: .Some(plan.AppIdentity {
+            app_root: site.root.clone(), data_root: .Some(site.paths.roots.user_data_root.clone()),
+            owner_key: planner.app_identity_key("owner", site.root), data_name: left.data_name.clone(),
+        }),
+        provider: provider.clone(), services: Map.new<str, plan.ServicePlan>(), routes: [], stores: [], file_sync: [],
+        networking: .Some(plan.NetworkingPlan { per_app_bridge: left.network.clone().map { move name => plan.PerAppBridgePlan { name } } }),
+        metadata: plan.PlanMetadata { resolved_at: plan.ResolvedAt { epoch_milliseconds: std.sys.Clock.wall().ns / 1_000_000 }, source: "orphan-teardown", runtime: .V4 },
+        extensions: Map.new<str, std.json.Value>(),
+    }
+    with_leftovers(record, left)
+}
+
+/// The record with the networks and volumes a failed or changed start left beside it.
+fn with_leftovers(record: plan.AppliedAppPlan, left: provider_runtime.AppRemains) -> plan.AppliedAppPlan {
+    let out = record.clone()
+    for store in left.stores { if !(out.stores.any { known => known.name == store.name }) { out.stores.push(store.clone()) } }
+    if left.named_networks.is_empty() { return out }
+    let networking = out.networking.clone() ?? plan.NetworkingPlan { per_app_bridge: .Some(plan.PerAppBridgePlan { name: "lando-${record.slug}" }) }
+    let named = networking.authored_networks.clone() ?? []
+    for name in left.named_networks {
+        if (named.any { known => known.name == name }) { continue }
+        named.push(plan.AuthoredNetworkPlan { key: name.clone(), name: name.clone(), external: false, members: Map.new<str, plan.AuthoredNetworkPlanMembersValue>() })
+    }
+    networking.authored_networks = .Some(named)
+    out.networking = .Some(networking)
+    out
+}
+
+/// Event steps come from the Landofile as it is now, never from the record. They
+/// are skipped, and that is said, when it no longer describes the applied app.
+fn Site.hooks(site: Site, record: plan.AppliedAppPlan) -> Hooks
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    if site.missing.is_some() { return skipped_hooks(record, "no Landofile in ${site.root}", false) }
+    let unreadable = "the Landofile in ${site.root} could not be loaded"
+    let project = match try site.project() {
+        .Ok(value) => value,
+        .Err(error) => {
+            // This command cannot run event steps, so it must not pass over some it could not read.
+            if error is .NotPorted { .. } && names_hooks(site.root) { fail error }
+            return skipped_hooks(record, "$unreadable. ${std.text.strip_suffix(error.message(), ".") ?? error.message()}", true)
+        },
+    }
+    let now = project.plan
+    if now.id != record.id { return skipped_hooks(record, "the Landofile in ${site.root} describes app ${now.id} but ${record.id} is applied", true) }
+    if now.provider != record.provider {
+        return skipped_hooks(record, "the Landofile in ${site.root} selects provider ${now.provider} but ${record.provider} is applied", true)
+    }
+    Hooks { receipt: EventsReceipt { status: "ran" } }
+}
+
+fn skipped_hooks(record: plan.AppliedAppPlan, reason: str, warn: bool) -> Hooks {
+    let hooks = Hooks { receipt: EventsReceipt { status: "skipped", reason: .Some(reason.clone()) } }
+    if warn {
+        hooks.warning = .Some(Warning {
+            code: "LANDO_EVENTS_SKIPPED", message: "Skipping Landofile events for ${record.name}: $reason.",
+            remediation: "Check the reported reason and the Landofile at the recorded app root before retrying the lifecycle command.",
+            context: [("app", record.id.clone()), ("reason", reason.clone())],
+        })
+    }
+    hooks
+}
+
+/// Whether a Landofile of this folder might hold event steps, by its text alone.
+fn names_hooks(root: str) -> bool needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(root) ?? return true {
+        if !entry.name.starts_with(".lando.") { continue }
+        if entry.name.ends_with(".ts") { return true }
+        if !entry.name.ends_with(".yml") && !entry.name.ends_with(".yaml") { continue }
+        for line in std.text.split(std.sys.Fs.read_text(std.path.join(root, entry.name)) ?? return true, "\n") {
+            let word = line.replace("\"", "").replace("'", "")
+            if word.starts_with("events") || word.starts_with("hostEvents") || word.starts_with("includes") || word.starts_with("{") { return true }
+        }
+    }
+    false
+}
+
+/// The same lock under the app's own id, which the engine calls check.
+fn hold_app<T>(paths: state.Paths, record: plan.AppliedAppPlan, act: (state.AppMutation) -> Result<T, Failure>) -> T
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let app = state.AppRef { id: record.id.clone(), root: record_root(record), kind: "user", name: record.name.clone() }
+    match state.with_app_mutation(paths, app, act) {
+        .Ok(done) => done?,
+        .Err(error) => fail lock_failure(error),
+    }
+}
+
+pub fn stop(request: Request) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let site = open_site(request, "app:stop")?
+    let done: Result<Completed<StopResult>, Failure> = .Err(.Cancelled)
+    site.locked({ => done = try site.stop_found() })?
+    done?
+}
+
+fn Site.stop_found(site: Site) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    if site.applied()? is .Some(record) {
+        let hooks: Option<Hooks> = if site.wanted.is_empty() { Option.Some(site.hooks(record)?) } else { Option.None }
+        return match reach_engine(site.engine_for(.Recorded { plan: record.clone() }), site.cancel)? {
+            .Engine(engine) => hold_app(site.paths, record, { lock => try site.stop_running(engine, lock, record, hooks) })?,
+            .Down(.Idle) => site.stop_idle(record, hooks, true)?,
+            .Down(observed) => fail runtime_failure(observed),
+        }
+    }
+    let noted = site.noted()?
+    let desired: Option<plan.AppPlan> = if noted.is_some() { Option.None } else { site.planned()? }
+    let provider = match (noted.clone(), desired.clone()) {
+        (.Some(found), _) => found.0.clone(),
+        (.None, .Some(app)) => app.provider.clone(),
+        (.None, .None) => host_provider(),
+    }
+    let reached = try reach_engine(site.engine_for(.Desired { provider: provider.clone() }), site.cancel)
+    if reached is .Ok(.Engine(engine)) {
+        let left = site.remains(engine, provider)?.filter { app => !app.services.is_empty() }
+        if !left.is_empty() { return site.stop_unrecorded(engine, provider, left)? }
+    }
+    if noted is .Some(found) {
+        match reached {
+            .Ok(.Engine(_)) | .Ok(.Down(.Idle)) => {},
+            .Ok(.Down(observed)) => fail runtime_failure(observed),
+            .Err(error) => fail error,
+        }
+        let record = site.record_of(provider, provider_runtime.AppRemains { app: found.1.clone() })
+        stop_app_workers(record, site.paths, .Stop)?
+        let _ = withdraw_routes(record, site.paths)?
+        return Completed { value: StopResult { app: record.name.clone(), outcome: "unchanged", services_stopped: [] } }
+    }
+    let .Some(app) = desired else {
+        if site.missing is .Some(error) { fail error.clone() }
+        return Completed { value: StopResult { app: site.name(), outcome: "unchanged", services_stopped: [] } }
+    }
+    if name_owner(site.paths, app)?.is_some() { return Completed { value: nothing_stopped(app.name) } }
+    let record = plan.applied_record(app, .None)
+    match reached {
+        .Ok(.Engine(engine)) => hold_app(site.paths, record, { lock => try site.stop_running(engine, lock, record, .None) })?,
+        .Ok(.Down(.Idle)) => site.stop_idle(record, .None, false)?,
+        .Ok(.Down(observed)) => fail runtime_failure(observed),
+        .Err(.ProviderNotInstalled { .. }) => Completed { value: StopResult { app: site.name(), outcome: "unchanged", services_stopped: [] } },
+        .Err(error) => fail error,
+    }
+}
+
+/// Nothing runs while the engine is stopped, so only the app's routes can be left.
+fn Site.stop_idle(site: Site, record: plan.AppliedAppPlan, hooks: Option<Hooks>, applied: bool) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
+    let result = nothing_stopped(record.name)
+    result.runtime_state = .Some("idle")
+    if chosen_services(record.name, site.wanted, service_names(record.services))?.is_empty() {
+        stop_app_workers(record, site.paths, .Stop)?
+        let _ = withdraw_routes(record, site.paths)?
+        // An app that never ran has no state to report.
+        if !applied { result.runtime_state = .None }
+    } else { result.services_kept_running = .Some([]) }
+    finish_stop(result, [], hooks)
+}
+
+fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan, hooks: Option<Hooks>)
+    -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    let chosen = chosen_services(record.name, site.wanted, service_names(record.services))?
+    let whole = chosen.is_empty()
+    let down = stop_containers(engine, lock, if whole { record.clone() } else { only_services(record, chosen) }, whole, site.cancel)?
+    if whole { stop_app_workers(record, site.paths, .Stop)? }
+    let kept: Option<Vec<str>> = .None
+    let warnings = Vec.new<Warning>()
+    let runs = observe_app(engine, record.id, record_root(record), site.cancel)?
+    if whole { let _ = withdraw_routes(record, site.paths)? } else {
+        let up = services_up(record, runs)
+        warnings = dependency_warnings(record, down.stopped, up)
+        for warning in site.keep_routes(record, up)? { warnings.push(warning.clone()) }
+        kept = .Some(up)
+    }
+    if down.receipts.is_empty() {
+        let result = nothing_stopped(record.name)
+        result.services_kept_running = kept
+        return finish_stop(result, warnings, hooks)
+    }
+    let (stops, endings) = shutdown_facts(record, down, runs)
+    for warning in shutdown_warnings(endings) { warnings.push(warning.clone()) }
+    finish_stop(StopResult {
+        app: record.name.clone(), outcome: if down.stopped.is_empty() { "unchanged" } else { "stopped" },
+        runtime_state: .Some("running"), services_stopped: down.stopped.clone(), containers: .Some(stops),
+        services_kept_running: kept,
+        shutdown_observations: if whole || !down.stopped.is_empty() { Option.Some(endings) } else { Option.None },
+    }, warnings, hooks)
+}
+
+fn finish_stop(move result: StopResult, warnings: Vec<Warning>, hooks: Option<Hooks>) -> Completed<StopResult> {
+    let said = Vec.new<Warning>()
+    if hooks is .Some(value) {
+        result.landofile_events = .Some(value.receipt.clone())
+        if value.warning is .Some(warning) { said.push(warning.clone()) }
+    }
+    for warning in warnings { said.push(warning.clone()) }
+    Completed { value: result, warnings: said }
+}
+
+/// Stop containers Lando has no applied plan for, by the labels it gave them.
+fn Site.stop_unrecorded(site: Site, engine: provider_runtime.CheckedEngine, provider: str, left: Vec<provider_runtime.AppRemains>) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
+    if !site.wanted.is_empty() {
+        fail .AppState {
+            message: "Selected services can only be stopped while the app folder and its applied state both exist.",
+            remediation: "Run `lando stop` without --service; it stops the containers Lando can prove belong to this app.",
+            reason: "mismatch", detail: "provider-resources",
+        }
+    }
+    let result = StopResult { app: left[0].app.clone(), outcome: "unchanged", services_stopped: [] }
+    let stops = Vec.new<ContainerStop>()
+    let observed = Vec.new<ShutdownObservation>()
+    for app in left {
+        let record = site.record_of(provider, app)
+        let down = hold_app(site.paths, record, { lock => try stop_containers(engine, lock, record, true, site.cancel) })?
+        stop_app_workers(record, site.paths, .Stop)?
+        let runs = observe_app(engine, record.id, site.root, site.cancel)?
+        let (asked, endings) = shutdown_facts(record, down, runs)
+        for stop in asked { stops.push(stop.clone()) }
+        for ending in endings { observed.push(ending.clone()) }
+        for name in down.stopped { result.services_stopped.push(name.clone()) }
+        let _ = withdraw_routes(record, site.paths)?
+    }
+    if !result.services_stopped.is_empty() { result.outcome = "stopped" }
+    result.containers = .Some(stops)
+    let warnings = shutdown_warnings(observed)
+    result.shutdown_observations = .Some(observed)
+    Completed { value: result, warnings }
+}
+
+/// Serve the routes of the services that still run, and no others.
+fn Site.keep_routes(site: Site, record: plan.AppliedAppPlan, up: Vec<str>) -> Vec<Warning>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    let kept = only_routes(record, up)
+    if kept.routes.is_empty() {
+        let _ = withdraw_routes(record, site.paths)?
+        return []
+    }
+    if global_services_up(site.paths, site.version, site.cancel)?.contains(TRAEFIK) {
+        let _ = publish_routes(kept, site.paths)?
+        return []
+    }
+    [routes_warning(record.id)]
+}
+
+fn nothing_stopped(app: str) -> StopResult {
+    StopResult { app: app.clone(), outcome: "unchanged", runtime_state: .Some("running"), services_stopped: [] }
+}
+
+@derive(Copy)
+pub struct DestroyOptions {
+    /// The user agreed, with `--yes` or at the prompt.
+    pub confirmed: bool = false,
+    /// The user agreed ahead of the command, whatever it finds.
+    pub yes: bool = false,
+    pub keep_data: bool = false,
+}
+
+/// What a destroy removes, for the confirmation text.
+pub fn destroy_steps(options: DestroyOptions) -> Vec<str> {
+    let steps = ["Delete containers, networks and routes, including container writable layers and unused anonymous volumes."]
+    if !options.keep_data { steps.push("Delete app and service data volumes (including databases).") }
+    steps
+}
+
+pub fn destroy(request: Request, options: DestroyOptions) -> Completed<DestroyResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        state.StateHost }
+    fails { Failure } {
+    if !options.confirmed { fail .Confirmation { command: "app:destroy", steps: destroy_steps(options) } }
+    let site = open_site(request, "app:destroy")?
+    let done: Result<Completed<DestroyResult>, Failure> = .Err(.Cancelled)
+    site.locked({ => done = try site.destroy_found(options) })?
+    done?
+}
+
+fn Site.destroy_found(site: Site, options: DestroyOptions) -> Completed<DestroyResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        state.StateHost } fails { Failure } {
+    let applied = site.applied()?
+    let hooks: Option<Hooks> = .None
+    if applied is .Some(record) {
+        let found = site.hooks(record)?
+        if found.warning.is_some() && !options.keep_data && !options.yes {
+            fail .HooksSkipped { reason: found.receipt.reason.clone() ?? "" }
+        }
+        hooks = .Some(found)
+    }
+    let noted: Option<(str, str)> = if applied.is_some() { Option.None } else { site.noted()? }
+    let desired: Option<plan.AppPlan> = if applied.is_some() || noted.is_some() { Option.None } else { site.planned()? }
+    let placement = match (applied.clone(), noted.clone(), desired.clone()) {
+        (.Some(record), _, _) => provider_runtime.Placement.Recorded { plan: record },
+        (.None, .Some(found), _) => provider_runtime.Placement.Desired { provider: found.0.clone() },
+        (.None, .None, .Some(app)) => provider_runtime.Placement.Desired { provider: app.provider.clone() },
+        (.None, .None, .None) => provider_runtime.Placement.Desired { provider: host_provider() },
+    }
+    let provider = placement.provider()
+    let selection = site.engine_for(placement)
+    let certain = applied.is_some() || noted.is_some()
+    let engine: Option<provider_runtime.CheckedEngine> = match try reach_engine(selection, site.cancel) {
+        .Ok(.Engine(value)) => .Some(value),
+        // Containers and volumes can only be removed by a running engine.
+        .Ok(.Down(_)) => if certain { Option.Some(ensure_engine(selection, site.cancel)?) } else { Option.None },
+        .Err(error) => if certain || !(error is .ProviderNotInstalled { .. } | .ConnectUnavailable { .. }) { fail error } else { Option.None },
+    }
+    let left = if engine is .Some(ready) { site.remains(ready, provider)? } else { [] }
+    let targets = Vec.new<plan.AppliedAppPlan>()
+    if applied is .Some(record) { targets.push(record.clone()) }
+    for app in left {
+        if applied is .Some(record) && app.app == record.id && app.data_name.is_none() { targets[0] = with_leftovers(record, app) }
+        else { targets.push(site.record_of(provider, app)) }
+    }
+    if engine is .Some(ready) && !targets.is_empty() {
+        return site.destroy_targets(ready, targets, applied.is_some(), options.keep_data, hooks)?
+    }
+    let name = match desired {
+        .Some(app) => {
+            if name_owner(site.paths, app)?.is_some() { return Completed { value: nothing_destroyed(app.name) } }
+            app.name.clone()
+        },
+        .None => match site.missing { .None => site.name(), .Some(error) => fail error.clone() },
+    }
+    // Lando never noted a container of this app, so only files a start prepared can be left.
+    let record = site.record_of(provider, provider_runtime.AppRemains { app: name.clone() })
+    stop_app_workers(record, site.paths, .Retire)?
+    let result = nothing_destroyed(name)
+    if remove_prepared_files(record, site.paths)? { result.outcome = "destroyed" }
+    Completed { value: result }
+}
+
+fn Site.destroy_targets(site: Site, engine: provider_runtime.CheckedEngine, targets: Vec<plan.AppliedAppPlan>, had_record: bool, keep_data: bool, hooks: Option<Hooks>)
+    -> Completed<DestroyResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
+    let total: Option<DestroyResult> = .None
+    let warnings = Vec.new<Warning>()
+    if hooks is .Some(value) && value.warning is .Some(warning) { warnings.push(warning.clone()) }
+    for at in 0..targets.len() {
+        let record = targets[at]
+        let scope = DestroyScope.App { had_record: had_record && at == 0, keep_data }
+        let done = hold_app(site.paths, record, { lock => try destroy_record(engine, lock, record, site.cancel, scope) })?
+        for warning in done.warnings { warnings.push(warning.clone()) }
+        total = .Some(match total { .None => done.value.clone(), .Some(sum) => sum.plus(done.value) })
+    }
+    let value = total ?? nothing_destroyed(site.name())
+    if hooks is .Some(found) { value.landofile_events = .Some(found.receipt.clone()) }
+    Completed { value, warnings }
+}
+
+fn DestroyResult.plus(sum: DestroyResult, more: DestroyResult) -> DestroyResult {
+    let out = sum.clone()
+    for name in more.services_destroyed { if !out.services_destroyed.contains(name) { out.services_destroyed.push(name.clone()) } }
+    if more.outcome == "destroyed" { out.outcome = "destroyed" }
+    out.data_volumes_removed = sum.data_volumes_removed || more.data_volumes_removed
+    out.cache_volumes_removed = sum.cache_volumes_removed || more.cache_volumes_removed
+    let endings = sum.shutdown_observations.clone() ?? []
+    for ending in more.shutdown_observations ?? [] { endings.push(ending.clone()) }
+    if !endings.is_empty() { out.shutdown_observations = .Some(endings) }
+    out
+}
+
+fn nothing_destroyed(app: str) -> DestroyResult {
+    DestroyResult {
+        app: app.clone(), outcome: "unchanged", services_destroyed: [],
+        data_volumes_removed: false, cache_volumes_removed: false, snapshots_removed: 0,
+        built_images: .Some(BuiltImageRemoval {}),
+    }
+}

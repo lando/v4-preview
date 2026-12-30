@@ -6,13 +6,6 @@ pub struct Mark {
     pub column: u64 = 1,
 }
 
-@derive(Copy)
-priv struct SourceSpan {
-    at: Mark,
-    start: u64,
-    end: u64,
-}
-
 // yaml.Doc exposes preorder ids and decoded scalars but no source offsets.
 // Follow its structure with one forward cursor. Columns count UTF-16 units
 // like the SDK, even though Blood addresses strings by byte.
@@ -23,13 +16,26 @@ priv struct SourceCursor {
     mode: ParseMode = .Canonical,
     pos: u64 = 0,
     here: Mark = Mark {},
-    locations: Vec<SourceSpan> = Vec.new<SourceSpan>(),
+    locations: Vec<Mark> = Vec.new<Mark>(),
+    capture_ranges: bool = false,
+    tokens: Vec<SourceToken> = [],
+    comments: Vec<SourceRange> = [],
 }
 
-priv fn SourceCursor.point(mut c: SourceCursor) -> u64 {
-    let index = c.locations.len()
-    c.locations.push(SourceSpan { at: c.here, start: c.pos, end: c.pos })
-    index
+priv fn SourceCursor.point(c: SourceCursor) -> SourcePoint {
+    SourcePoint { offset: c.pos, line: c.here.line, column: c.here.column }
+}
+
+priv fn SourceCursor.begin_range(mut c: SourceCursor, role: SourceRole) {
+    c.locations.push(c.here)
+    if c.capture_ranges {
+        let at = c.point()
+        c.tokens.push(SourceToken { role, range: SourceRange { start: at, end: at } })
+    }
+}
+
+priv fn SourceCursor.end_range(mut c: SourceCursor, index: u64) {
+    if c.capture_ranges { c.tokens[index].range.end = c.point() }
 }
 
 priv fn SourceCursor.peek(c: SourceCursor) -> u8 {
@@ -73,7 +79,14 @@ priv fn SourceCursor.spaces(mut c: SourceCursor) {
 priv fn SourceCursor.skip(mut c: SourceCursor) {
     loop {
         c.spaces()
-        if c.peek() == '#' { c.rest_of_line() }
+        if c.peek() == '#' {
+            if c.capture_ranges {
+                let start = c.point()
+                while c.peek() != 0 && c.peek() != '\n' && c.peek() != '\r' { c.step() }
+                c.comments.push(SourceRange { start, end: c.point() })
+            }
+            c.rest_of_line()
+        }
         else if c.peek() == '\r' || c.peek() == '\n' { c.step() }
         else { break }
     }
@@ -114,10 +127,13 @@ priv fn SourceCursor.block(mut c: SourceCursor, column: u64) fails { Diagnostic 
             "Remove the indentation digit from the block scalar header.")
     }
     c.rest_of_line()
+    let range = c.locations.len() - 1
+    c.end_range(range)
     while c.peek() != 0 {
         while c.peek() == ' ' { c.step() }
         if c.peek() != '\n' && c.peek() != '\r' && c.here.column <= column { break }
         c.rest_of_line()
+        c.end_range(range)
     }
 }
 
@@ -151,6 +167,8 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
     let flow = tree.is_flow(id)
     let mapping = tree.kind(id) == .Map
     let start = c.here
+    let range = c.locations.len() - 1
+    let last = range
     if flow {
         let opener: u8 = if mapping { '{' } else { '[' }
         if c.peek() != opener { fail c.malformed() }
@@ -163,9 +181,10 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
         let value = child
         if mapping {
             if tree.kind(child) != .Scalar || tree.tag(child).is_some() || tree.anchor(child).is_some() { fail c.malformed() }
-            let key = c.point()
+            let key_range = c.locations.len()
+            c.begin_range(.Key)
             c.scalar(tree, child, entry.column, true)?
-            c.locations[key].end = c.pos
+            c.end_range(key_range)
             if flow || c.mode == .Legacy { c.spaces() }
             if c.peek() != ':' { fail c.malformed() }
             c.step()
@@ -185,6 +204,7 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
                     "Use a flow list for the nested sequence or quote the whole value to read it as a string.")
             }
         }
+        last = c.locations.len()
         c.value(tree, value, entry.column, flow)?
         cur = tree.next_child(id, value)
         if flow {
@@ -202,6 +222,9 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
         let closer: u8 = if mapping { '}' } else { ']' }
         if c.peek() != closer { fail c.malformed() }
         c.step()
+        c.end_range(range)
+    } else if c.capture_ranges {
+        c.tokens[range].range.end = c.tokens[last].range.end
     }
 }
 
@@ -213,7 +236,7 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
             fail c.problem(c.here, "Missing value in an inline mapping.",
                 "Write each entry as key: value with a space after the colon, and null for an empty value.")
         }
-        let _ = c.point()
+        c.begin_range(.Value)
         return
     }
     let source_line = c.here.line
@@ -226,7 +249,8 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
         }
         if c.peek() == '&' || tree.kind(id) == .Scalar { fail c.malformed() }
     }
-    let node = c.point()
+    let range = c.locations.len()
+    c.begin_range(if tree.kind(id) == .Alias { .Alias } else { .Value })
     while c.peek() == '&' || c.peek() == '!' {
         if c.peek() == '!' {
             let start = c.pos
@@ -237,24 +261,31 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
                 fail c.problem(at, "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
                     "Write the mapping as an indented block and tag the key's value, or !override the containing value.")
             }
-        } else { c.reference() }
-        if empty {
-            c.locations[node].end = c.pos
-            return
+        } else {
+            let at = c.point()
+            c.reference()
+            if c.capture_ranges { c.tokens[range].anchor = .Some(SourceRange { start: at, end: c.point() }) }
         }
+        if empty { c.end_range(range); return }
         c.skip()
     }
     match tree.kind(id) {
         .Map | .Seq => c.collection(tree, id)?,
-        .Scalar => c.scalar(tree, id, column, false)?,
-        .Alias => c.reference(),
+        .Scalar => {
+            c.scalar(tree, id, column, false)?
+            if !(tree.scalar_style(id) is .Literal | .Folded) { c.end_range(range) }
+        },
+        .Alias => { c.reference(); c.end_range(range) },
         .Doc => fail c.malformed(),
     }
-    c.locations[node].end = c.pos
 }
 
-priv fn source_spans(tree: yaml.Doc, content: str, file: str, layer: str, mode: ParseMode) -> Vec<SourceSpan> fails { Diagnostic } {
-    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone(), mode }
+pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> fails { Diagnostic } {
+    document_marks(tree, content, file, layer, .Canonical, false)?.points
+}
+
+priv fn document_marks(tree: yaml.Doc, content: str, file: str, layer: str, mode: ParseMode, capture_ranges: bool) -> SourceMarks fails { Diagnostic } {
+    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone(), mode, capture_ranges }
     if content.len() >= 3 && content.byte(0) == 239 && content.byte(1) == 187 && content.byte(2) == 191 { c.pos = 3 }
     c.skip()
     if c.here.column != 1 && c.peek() != 0 {
@@ -262,20 +293,13 @@ priv fn source_spans(tree: yaml.Doc, content: str, file: str, layer: str, mode: 
         fail c.problem(c.here, "Malformed YAML indentation at line $line", "Correct the YAML syntax in $file at line $line.")
     }
     if tree.doc_count() > 0 {
-        let _ = c.point()
+        c.begin_range(.Document)
         if tree.root_id() is .Some(root) { c.value(tree, root, 1, false)? }
+        c.end_range(0)
     }
     c.skip()
     if c.peek() != 0 || c.locations.len() != tree.node_count() { fail c.malformed() }
-    move c.locations
-}
-
-pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> fails { Diagnostic } {
-    document_marks(tree, content, file, layer, .Canonical)?
-}
-
-priv fn document_marks(tree: yaml.Doc, content: str, file: str, layer: str, mode: ParseMode) -> Vec<Mark> fails { Diagnostic } {
-    [span.at for span in source_spans(tree, content, file, layer, mode)?]
+    SourceMarks { points: move c.locations, tokens: move c.tokens, comments: move c.comments }
 }
 
 fn check_lines(content: str, node: Node) fails { Diagnostic } {

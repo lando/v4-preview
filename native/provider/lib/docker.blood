@@ -70,24 +70,33 @@ fn client_rejection(text: str) -> bool {
     false
 }
 
-fn retry_docker(body: str, minimum: str, maximum: str) -> bool fails { Failure } {
+pub fn retry_docker(body: str, minimum: str, maximum: str) -> bool fails { Failure } {
     let text = std.text.ascii_lower_str(body)
     if !text.contains("minimum supported api version is") && !client_rejection(text) { return false }
     let data = std.json.decode<std.json.Value>(body) ?? std.json.Value.Null
-    let low = if minimum.is_empty() {
+    let low = if minimum.trim().is_empty() {
         version_field(data, ["MinAPIVersion", "MinApiVersion", "minAPIVersion"])
     } else { minimum.clone() }
     let message = version_field(data, ["message"])
     let reported = message_minimum(std.text.ascii_lower_str(message))
     let floor = if !low.is_empty() { low } else if !reported.is_empty() { reported } else { message_minimum(text) }
     if floor.is_empty() { return false }
-    let high = if maximum.is_empty() {
+    let high = if maximum.trim().is_empty() {
         version_field(data, ["ApiVersion", "APIVersion", "apiVersion"])
     } else { maximum.clone() }
     let required = api_minor(floor)?
     let chosen = if required > 43 { required } else { 43 }
     if chosen > 44 || (!high.is_empty() && api_minor(high)? < chosen) { fail .IncompatibleApi }
     chosen == 44
+}
+
+pub fn docker_api_pin(raw: str) -> DockerApi fails { Failure } {
+    if raw.trim().is_empty() { return .Auto }
+    match api_minor(raw)? {
+        43 => .V143,
+        44 => .V144,
+        _ => fail .IncompatibleApi,
+    }
 }
 
 test "Docker minimum parsing is bounded and honors JSON escapes" {

@@ -1,0 +1,75 @@
+namespace lando
+
+fn purge_overlap(a: str, b: str) -> bool {
+    a == "/" || b == "/" || a == b || a.starts_with("$b/") || b.starts_with("$a/")
+}
+
+fn purge_protected(targets: Vec<str>, protected: Vec<str>) needs { std.sys.Fs } fails { PurgeRefusal } {
+    let error = purge_block("user-data-root", "A protected host path overlaps a purge target or could not be resolved.")
+    for path in protected {
+        if !std.path.is_abs(path) || path.contains("\0") { fail error }
+        if std.path.normalize(path) != path { fail error }
+        let .Ok(real) = state.canonical_missing_app_root(path) else { fail error }
+        for root in targets {
+            if purge_overlap(root, path) || purge_overlap(root, real) { fail error }
+        }
+    }
+}
+
+// Check before opening in-use.lck: creating a lock through a root symlink
+// would already write into the other installation.
+fn purge_location(paths: state.Paths) -> Option<PurgeRefusal> needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    if !(paths.host is .Linux) { return .Some(purge_block("runtime-service", "Native purge requires a managed Linux installation.")) }
+    let env = state.Env.from_process()
+    let home = state.resolve_host_home(env)
+    let defaults = state.platform_defaults(paths.host, state.Env.from([("HOME", home.clone())]))
+    let roots = paths.roots
+    let unsafe = purge_block("user-data-root", "Cannot prove separate, user-owned Lando roots. Check the installation paths and permissions.")
+    if !std.path.is_abs(home) || home == "/" || (std.sys.Fs.resolve(home) ?? return .Some(unsafe)) != home ||
+        state.own_dir(home) is .Err(_) || roots.user_data_root != defaults.user_data_root ||
+        roots.user_cache_root != defaults.user_cache_root || roots.user_conf_root != defaults.user_conf_root ||
+        purge_overlap(roots.user_data_root, roots.user_cache_root) || purge_overlap(roots.user_data_root, roots.user_conf_root) ||
+        purge_overlap(roots.user_cache_root, roots.user_conf_root) { return .Some(unsafe) }
+    let targets: Vec<str> = [roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()]
+    if (try purge_mounts(targets, home)) is .Err(reason) { return .Some(reason.clone()) }
+    for root in targets {
+        if !root.starts_with("$home/") || std.path.normalize(root) != root || root.contains("\n") { return .Some(unsafe) }
+        let path = root.clone()
+        while path != home {
+            match try install_stat(path) {
+                .Ok(.None) => (),
+                .Ok(.Some(info)) => if info.kind != .Dir || (info.mode & 0o700) != 0o700 ||
+                    state.own_dir(path) is .Err(_) { return .Some(unsafe) },
+                .Err(_) => return .Some(unsafe),
+            }
+            path = std.path.parent(path) ?? return .Some(unsafe)
+        }
+    }
+    // Even an otherwise refused uninstall can write these two paths. Check
+    // them before the lock truncates its sentinel or a report replaces a file.
+    let data = roots.user_data_root
+    let sentinel = "$data/in-use.lck"
+    let report = "$data/uninstall/report.json"
+    let config = env.get_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"
+    let protected: Vec<str> = [default_profile(env), ca_directory(paths.host, env) ?? return .Some(unsafe),
+        excludes_path(env, home, config) ?? return .Some(purge_block("git-global-ignore", "Cannot locate the global Git ignore file."))]
+    if (try read_install(paths.install_record_file)) is .Ok(.Some(record)) {
+        protected.push(record.data.executable.path.clone())
+        for profile in record.data.shellProfiles { protected.push(profile.path.clone()) }
+    }
+    if (try purge_protected([sentinel.clone(), "$data/uninstall"], protected)) is .Err(reason) { return .Some(reason.clone()) }
+    if (try install_stat(sentinel)) is .Ok(.Some(info)) && info.len != 0 && state.peek_lock(sentinel).is_none() {
+        return .Some(purge_block("user-data-root", "Cannot verify the installation lock file."))
+    }
+    if (try install_stat("$data/uninstall")) is .Ok(.Some(dir)) {
+        if dir.kind != .Dir || state.own_dir("$data/uninstall") is .Err(_) { return .Some(unsafe) }
+        if (install_stat(report) ?? return .Some(unsafe)) is .Some(info) {
+            if info.kind != .File || info.nlink != 1 || (info.mode & 0o022) != 0 { return .Some(unsafe) }
+            let raw = std.sys.Fs.read_regular_bounded_nofollow(report, 4_194_304) ?? return .Some(unsafe)
+            let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .Some(unsafe)
+            if (doc.get("status") ?? return .Some(unsafe)).as_str() != .Some("failed") ||
+                !(doc.get("steps") ?? return .Some(unsafe)).is_array() { return .Some(unsafe) }
+        }
+    }
+    .None
+}

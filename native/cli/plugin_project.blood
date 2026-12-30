@@ -69,10 +69,7 @@ priv fn project_source(move roots: sdk.PluginRoots) -> (sdk.PluginRoots, landofi
     }
     if landofile.object_get(loaded.document, "x-lando-plugins") is .Some(raw) {
         let names = std.json.decode<Vec<str>>(raw.encode()) ?? fail .Document
-        for name in names {
-            if name.trim().is_empty() || roots.selected.contains(name) { fail .Document }
-            roots.selected.push(name.clone())
-        }
+        for spec in names { roots.select(spec)? }
     }
     if landofile.object_get(loaded.document, "x-lando-post-start") is .Some(raw) {
         roots.tasks = std.json.decode<Vec<str>>(raw.encode()) ?? fail .Document

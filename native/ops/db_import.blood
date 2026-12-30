@@ -1,0 +1,178 @@
+namespace ops
+
+const DB_IMPORT: str = "db:import"
+
+pub struct DbImportRequest {
+    pub file: str,
+    pub service: Option<str> = .None,
+    pub confirmed: bool = false,
+}
+
+@derive(std.Json)
+pub struct DbImportResult {
+    pub service: str,
+    pub family: str,
+    pub file: str,
+    pub sizeBytes: u64,
+    pub accelerated: bool = false,
+    pub recoverySnapshotId: str,
+    pub steps: Vec<DbExportStep>,
+}
+
+struct PgImport {
+    target: DatabaseTarget,
+    connection: plan.DatabaseConnection,
+    launch: provider_runtime.DatabaseStageLaunch,
+}
+
+priv fn pg_import_target(record: plan.AppliedAppPlan, name: Option<str>) -> PgImport fails { Failure } {
+    let .Ok(selected) = sql.select(record.topology(), name) else {
+        fail .NotPorted { command: DB_IMPORT, feature: "Import without a uniquely selected database service" }
+    }
+    let .Server { service, family, .. } = selected else {
+        fail .NotPorted { command: DB_IMPORT, feature: "Native SQLite import" }
+    }
+    if family != .Postgres {
+        let label = match family {
+            .Mariadb => "MariaDB", .Mysql => "MySQL", .Mssql => "SQL Server", .Mongodb => "MongoDB", .Postgres => "PostgreSQL",
+        }
+        fail .NotPorted { command: DB_IMPORT, feature: "Native $label import" }
+    }
+    let plan = record.services.get_cloned(service) ??
+        fail .ServiceNotRunning { service: service.clone(), state: .None, exit_code: .None }
+    let .Ok(connection) = sql.connection(plan) else {
+        fail import_error("The applied PostgreSQL plan has no verified connection.")
+    }
+    if sql.writable(service, connection).is_err() {
+        fail import_error("The selected PostgreSQL database is a system database.")
+    }
+    let contract = plan.data_version ?? fail import_error("The applied PostgreSQL service has no physical storage contract.")
+    let pgdata = plan.environment.lookup("PGDATA") ?? fail import_error("The PostgreSQL data path is not set.")
+    if !(pgdata is .String { value } && value == contract.target) {
+        fail import_error("Lando could not verify that PostgreSQL keeps its data on the staged volume.")
+    }
+    let port = std.text.show(connection.port.number())
+    PgImport { target: DatabaseTarget { service: service.clone(), family: "postgres" }, connection,
+        launch: provider_runtime.DatabaseStageLaunch {
+            command: ["postgres", "-p", port, "-c", "listen_addresses=127.0.0.1"],
+            environment: [("PGDATA", contract.target.clone())], expect: "PG_VERSION",
+        } }
+}
+
+priv fn pg_import_client(record: plan.AppliedAppPlan, service: str, action: sql.Action) -> provider_runtime.ExecSpec fails { Failure } {
+    let spec = database_client(record, service, action, DB_IMPORT)?
+    spec.env.push(("PGHOST", "127.0.0.1"))
+    if action == .Import {
+        spec.argv.push("--no-password")
+        spec.attach_stdin = true
+        spec.user = .Some("postgres")
+    }
+    spec
+}
+
+pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Answer) -> DbImportResult
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+        std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
+    let session = open_session(request, DB_IMPORT, false)?
+    let path = std.path.normalize(if std.path.is_abs(asked.file) { asked.file.clone() } else { std.path.join(request.cwd, asked.file) })
+    let outcome: Result<DbImportResult, Failure> = .Err(.Cancelled)
+    session.mutate { locked => outcome = try pg_import_locked(session, locked, asked, path, confirm) }?
+    outcome?
+}
+
+priv fn pg_import_locked(session: AppSession, locked: state.AppMutation, asked: DbImportRequest, path: str, confirm: (str) -> Answer)
+    -> DbImportResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
+    let record = applied_at(DB_IMPORT, session.paths, session.desired)? ??
+        fail import_error("This app has no applied database plan. Run `lando start` first.")
+    let import = pg_import_target(record, asked.service)?
+    let service = import.target.service
+    if asked.file == "-" { fail .NotPorted { command: DB_IMPORT, feature: "Importing from standard input" } }
+    sql.check_dump(path) catch { error => fail dump_read_failure(error) }
+    if record.provider != "lando" {
+        fail .NotPorted { command: DB_IMPORT, feature: "Database import on an external engine" }
+    }
+    let current = AppSession { applied: .Some(record.clone()), ..session.clone() }
+    let engine = match current.reach()? {
+        .Engine(value) => value,
+        .Down(observed) => fail runtime_failure(observed),
+    }
+    let steps: Vec<DbExportStep> = [DbExportStep { id: "import", label: "import $service", target: service.clone(), destructive: true }]
+    let failure_before: Option<Failure> = .None
+    let failure_stage: Option<Failure> = .None
+    let recovery: Option<str> = .None
+    let size = 0u64
+    let ready = pg_import_client(record, service, .Readiness)?
+    provider_runtime.with_quiet_database(engine, locked, record, service, session.cancel, { live, running =>
+        let admit = try {
+            if !running { fail .ServiceNotRunning { service: service.clone(), state: .None, exit_code: .None } }
+            let count = database_query(engine, live, session.cancel, pg_import_client(record, service, .Occupancy)?, DB_IMPORT)?
+            if count != "0" && !asked.confirmed {
+                match confirm(service) {
+                    .Yes => {},
+                    .No => fail .Confirmation { command: DB_IMPORT, steps: ["Import the dump into $service."] },
+                    .Interrupted => fail .Cancelled,
+                }
+            }
+            let version = database_query(engine, live, session.cancel, pg_import_client(record, service, .Version)?, DB_IMPORT)?
+            if version.is_empty() { fail import_error("Could not verify the running database version.") }
+            version
+        }
+        match admit {
+            .Ok(version) => .Ok(version),
+            .Err(error) => { failure_before = .Some(error); .Err(provider_runtime.Failure.Refused { message: "Import was not admitted." }) },
+        }
+    }, { volume, version =>
+        let staged = try {
+            let capture = capture_database_snapshot(session, record, import.target, volume, "import", .Some(version.clone()),
+                DbSnapshotRequest { compression: .Zstd })?
+            recovery = .Some(capture.id.clone())
+            let client = pg_import_client(record, service, .Import)?
+            let version_client = pg_import_client(record, service, .Version)?
+            let stage_failure: Option<Failure> = .None
+            provider_runtime.import_into_database(volume, import.launch, capture.id, { isolated =>
+                let loaded = try {
+                    let actual = wait_for_database_query(engine, isolated, session.cancel, version_client, DB_IMPORT)?
+                    if actual != version { fail import_error("The staged PostgreSQL server differs from the applied version.") }
+                    size = deliver_database_dump(engine, isolated, session.cancel, client, path, import.connection.family)?
+                    let verified = database_query(engine, isolated, session.cancel, version_client, DB_IMPORT)?
+                    if verified != version { fail import_error("The staged database did not pass verification after import.") }
+                }
+                match loaded {
+                    .Ok(_) => .Ok(()),
+                    .Err(error) => {
+                        stage_failure = .Some(error)
+                        .Err(provider_runtime.Failure.Refused { message: "The staged import failed verification." })
+                    },
+                }
+            }) catch { error => fail stage_failure ?? provider_failure(error, DB_IMPORT) }
+        }
+        match staged {
+            .Ok(_) => .Ok(()),
+            .Err(error) => { failure_stage = .Some(error); .Err(provider_runtime.Failure.Refused { message: "Import did not publish." }) },
+        }
+    }, { live =>
+        match try wait_for_database_query(engine, live, provider_runtime.CancelToken.none(), ready, DB_IMPORT) {
+            .Ok(_) => .Ok(()),
+            .Err(_) => .Err(provider_runtime.Failure.Refused { message: "The original database container did not become ready after restart." }),
+        }
+    }) catch { error => fail failure_before ?? failure_stage ?? provider_failure(error, DB_IMPORT) }
+    DbImportResult { service: service.clone(), family: import.target.family.clone(), file: path.clone(), sizeBytes: size,
+        recoverySnapshotId: recovery ?? fail import_error("The required recovery point was not committed."), steps }
+}
+
+fn import_error(message: str) -> Failure {
+    .Provider { operation: DB_IMPORT, message: message.clone(),
+        remediation: "Check the database service, credentials, and dump before retrying." }
+}
+
+fn dump_read_failure(error: sql.DumpReadError) -> Failure {
+    import_error(match error {
+        .Read => "Could not read an unchanged regular database dump file.",
+        .Empty => "The database dump is empty.",
+        .Compression => "The compressed database dump is damaged or incomplete.",
+        .Truncated => "The database dump is incomplete.",
+        .Format => "This database dump format cannot be loaded by the selected client.",
+        .Sink => "The staged database client stopped reading the dump.",
+    })
+}

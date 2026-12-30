@@ -1228,28 +1228,41 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `secrets` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "secret-file",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
-                "secrets"
+                "secrets",
+                "demo",
+                "file"
+              ],
+              "detail": [
+                "Let service web read $ROOT/outside/settings.env",
+                "  The service sees it as /run/secrets/demo."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside/settings.env",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside/settings.env"
+                  }
+                }
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando does not support `secrets` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read $ROOT/outside/settings.env\n    The service sees it as /run/secrets/demo.\n    from .lando.yml, secrets.demo.file\n",
+        "stderr": ""
       }
     }
   },

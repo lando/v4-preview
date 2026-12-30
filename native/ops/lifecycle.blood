@@ -209,11 +209,11 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let record = change.record
     ActivationHooks.before_apply(session.desired)?
     session.recheck_approval()?
-    // A rebuild replaces each running container only once its new image is there.
     let whole = change.selection.is_empty()
-    if change.how == .Restart {
+    // Every image is there and judged by now, so the app is down no longer than it must be.
+    if change.how != .Start {
         let old = change.previous ?? record
-        let _ = stop_containers(change.engine, change.lock, if whole { old } else { only_services(old, change.selection) }, session.cancel)?
+        let _ = stop_containers(change.engine, change.lock, if whole { old } else { only_services(old, change.selection) }, whole, session.cancel)?
         // Stopping takes long enough for a mount or a file to be swapped.
         ActivationHooks.before_apply(session.desired)?
         session.recheck_approval()?
@@ -225,9 +225,12 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let after = observe_app(change.engine, record.id, record_root(record), session.cancel)?
     let up = services_up(record, after)
     let served = if whole { record.clone() } else { only_routes(record, up) }
-    if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
-    else if change.serves_routes { publish_routes(served, session.paths)? }
-    let view = view_router(session.paths, record_owner(record), change.serves_routes)?
+    let view = if !served.routes.is_empty() && change.serves_routes {
+        RouterView.Receipt { served: publish_routes(served, session.paths)? }
+    } else {
+        if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
+        view_router(session.paths, record_owner(record), change.serves_routes)?
+    }
     let started = Vec.new<StartedService>()
     for name in record.services.keys_view() {
         let service = record.services.lookup(name) ?? continue
@@ -368,14 +371,18 @@ struct BroughtDown {
     stopped: Vec<str>,
 }
 
-fn stop_containers(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
+/// With `whole`, also the app's containers that the record does not name.
+fn stop_containers(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan, whole: bool,
     cancel: provider_runtime.CancelToken) -> BroughtDown
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     let target = verified(engine, lock, record, cancel)?
-    match try provider_runtime.stop(engine, lock, target, cancel) {
-        .Ok(report) => BroughtDown { receipts: report.receipts, stopped: report.stopped },
-        .Err(error) => fail provider_failure(error, "stop"),
+    let report = provider_runtime.stop(engine, lock, target, cancel) catch { error => fail provider_failure(error, "stop") }
+    if whole {
+        let more = provider_runtime.stop_unplanned(engine, lock, target, cancel) catch { error => fail provider_failure(error, "stop") }
+        for name in more.stopped { report.stopped.push(name.clone()) }
+        for receipt in more.receipts { report.receipts.push(receipt.clone()) }
     }
+    BroughtDown { receipts: report.receipts, stopped: report.stopped }
 }
 
 fn verified(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
@@ -455,188 +462,6 @@ pub fn ShutdownObservation.text(ending: ShutdownObservation) -> str {
     }
 }
 
-pub fn stop(request: Request) -> Completed<StopResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        router.CertificateCrypto, router.RouteProof, state.StateHost }
-    fails { Failure } {
-    let session = open_session(request, "app:stop", false)?
-    let done: Result<Completed<StopResult>, Failure> = .Err(.Cancelled)
-    session.mutate({ lock =>
-        done = try session.stop_selected(lock)
-    })?
-    done?
-}
-
-fn AppSession.stop_selected(session: AppSession, lock: state.AppMutation) -> Completed<StopResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
-    if name_owner(session.paths, session.desired)?.is_some() { return Completed { value: nothing_stopped(session.desired.name) } }
-    let applied = applied_at("app:stop", session.paths, session.desired)?
-    let current = AppSession { applied, ..session.clone() }
-    match try current.reach() {
-        .Ok(.Engine(engine)) => current.stop_locked(engine, lock)?,
-        .Ok(.Down(.Idle)) => current.stop_idle()?,
-        .Ok(.Down(observed)) => fail runtime_failure(observed),
-        .Err(.ProviderNotInstalled { .. }) if current.applied.is_none() =>
-            Completed { value: StopResult { app: "app", outcome: "unchanged", services_stopped: [] } },
-        .Err(error) => fail error,
-    }
-}
-
-/// Nothing runs while the engine is stopped, so only the app's routes can be left.
-fn AppSession.stop_idle(session: AppSession) -> Completed<StopResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
-    let result = nothing_stopped(session.desired.name)
-    result.runtime_state = .Some("idle")
-    if name_owner(session.paths, session.desired)?.is_some() { return Completed { value: result } }
-    let applied = applied_at("app:stop", session.paths, session.desired)?
-    if session.wanted.is_empty() { session.stop_workers(.Stop)? }
-    let record = applied ?? plan.applied_record(session.desired.clone(), .None)
-    if chosen_services(record.name, session.wanted, service_names(record.services))?.is_empty() {
-        let _ = withdraw_routes(record, session.paths)?
-        // An app that never ran has no state to report.
-        if applied.is_none() { result.runtime_state = .None } else { result.landofile_events = .Some(EventsReceipt { status: "ran" }) }
-    } else { result.services_kept_running = .Some([]) }
-    Completed { value: result }
-}
-
-fn AppSession.stop_locked(session: AppSession, engine: provider_runtime.CheckedEngine, lock: state.AppMutation) -> Completed<StopResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
-    let record = session.record()
-    let chosen = chosen_services(record.name, session.wanted, service_names(record.services))?
-    let whole = chosen.is_empty()
-    let down = stop_containers(engine, lock, if whole { record.clone() } else { only_services(record, chosen) }, session.cancel)?
-    if whole { session.stop_workers(.Stop)? }
-    let kept: Option<Vec<str>> = .None
-    let warnings = Vec.new<Warning>()
-    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
-    if whole { let _ = withdraw_routes(record, session.paths)? } else {
-        let up = services_up(record, runs)
-        warnings = dependency_warnings(record, down.stopped, up)
-        for warning in session.keep_routes(record, up)? { warnings.push(warning.clone()) }
-        kept = .Some(up)
-    }
-    if down.receipts.is_empty() {
-        let result = nothing_stopped(record.name)
-        result.services_kept_running = kept
-        return Completed { value: result, warnings }
-    }
-    let (stops, endings) = shutdown_facts(record, down, runs)
-    for warning in shutdown_warnings(endings) { warnings.push(warning.clone()) }
-    Completed {
-        value: StopResult {
-            app: record.name.clone(), outcome: if down.stopped.is_empty() { "unchanged" } else { "stopped" },
-            runtime_state: .Some("running"), services_stopped: down.stopped.clone(), containers: .Some(stops),
-            services_kept_running: kept,
-            shutdown_observations: if whole || !down.stopped.is_empty() { Option.Some(endings) } else { Option.None },
-            landofile_events: if whole { Option.Some(EventsReceipt { status: "ran" }) } else { Option.None },
-        },
-        warnings,
-    }
-}
-
-/// Serve the routes of the services that still run, and no others.
-fn AppSession.keep_routes(session: AppSession, record: plan.AppliedAppPlan, up: Vec<str>) -> Vec<Warning>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
-    let kept = only_routes(record, up)
-    if kept.routes.is_empty() {
-        let _ = withdraw_routes(record, session.paths)?
-        return []
-    }
-    if session.running_global_services()?.contains(TRAEFIK) {
-        publish_routes(kept, session.paths)?
-        return []
-    }
-    [routes_warning(record.id)]
-}
-
-fn nothing_stopped(app: str) -> StopResult {
-    StopResult { app: app.clone(), outcome: "unchanged", runtime_state: .Some("running"), services_stopped: [] }
-}
-
-pub struct DestroyOptions {
-    /// The user agreed, with `--yes` or at the prompt.
-    pub confirmed: bool = false,
-    pub keep_data: bool = false,
-}
-
-/// What a destroy removes, for the confirmation text.
-pub fn destroy_steps(options: DestroyOptions) -> Vec<str> {
-    let steps = ["Delete containers, networks and routes, including container writable layers and unused anonymous volumes."]
-    let out = Vec.new<str>()
-    for step in steps { out.push(step.clone()) }
-    if !options.keep_data { out.push("Delete app and service data volumes (including databases).") }
-    out
-}
-
-pub fn destroy(request: Request, options: DestroyOptions) -> Completed<DestroyResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        state.StateHost }
-    fails { Failure } {
-    if !options.confirmed { fail .Confirmation { command: "app:destroy", steps: destroy_steps(options) } }
-    let session = open_session(request, "app:destroy", false)?
-    let done: Result<Completed<DestroyResult>, Failure> = .Err(.Cancelled)
-    session.mutate({ lock => done = try session.destroy_selected(lock, options) })?
-    done?
-}
-
-fn AppSession.destroy_selected(session: AppSession, lock: state.AppMutation, options: DestroyOptions) -> Completed<DestroyResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        state.StateHost } fails { Failure } {
-    if name_owner(session.paths, session.desired)?.is_some() {
-        return Completed { value: nothing_destroyed(session.desired.name) }
-    }
-    let applied = applied_at("app:destroy", session.paths, session.desired)?
-    let current = AppSession { applied, ..session.clone() }
-    let selection = current.engine_selection(.Engine)
-    let engine = match try reach_engine(selection, current.cancel) {
-        .Ok(.Engine(value)) => value,
-        .Ok(.Down(_)) => {
-            if !current.holds_resources() { return current.destroy_nothing()? }
-            ensure_engine(selection, current.cancel)?
-        },
-        .Err(.ProviderNotInstalled { .. }) if current.applied.is_none() =>
-            return Completed { value: nothing_destroyed("app") },
-        .Err(error) if error is .ConnectUnavailable { .. } && current.applied.is_none() => {
-            let receipts = provider_runtime.has_resource_receipts(lock, current.record().topology()) catch {
-                failure => fail provider_failure(failure, "destroy"),
-            }
-            if receipts { fail error }
-            return current.destroy_nothing()?
-        },
-        .Err(error) => fail error,
-    }
-    current.destroy_locked(engine, lock, options)?
-}
-
-/// Lando never noted a container of this app, so only files a start prepared can be left.
-fn AppSession.destroy_nothing(session: AppSession) -> Completed<DestroyResult>
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
-    let result = nothing_destroyed(session.desired.name)
-    if name_owner(session.paths, session.desired)?.is_none() {
-        session.stop_workers(.Retire)?
-        if remove_prepared_files(session.record(), session.paths)? { result.outcome = "destroyed" }
-    }
-    Completed { value: result }
-}
-
-fn nothing_destroyed(app: str) -> DestroyResult {
-    DestroyResult {
-        app: app.clone(), outcome: "unchanged", services_destroyed: [],
-        data_volumes_removed: false, cache_volumes_removed: false, snapshots_removed: 0,
-        built_images: .Some(BuiltImageRemoval {}),
-    }
-}
-
-fn AppSession.destroy_locked(session: AppSession, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, options: DestroyOptions) -> Completed<DestroyResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
-    let had_record = session.applied.is_some()
-    let record = session.record()
-    destroy_record(engine, lock, record, session.cancel, .App { had_record, keep_data: options.keep_data })?
-}
-
 @derive(Copy)
 enum DestroyScope { App { had_record: bool, keep_data: bool }, Missing { volumes: bool, caches: bool }, Purge }
 
@@ -644,7 +469,8 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     cancel: provider_runtime.CancelToken, scope: DestroyScope) -> Completed<DestroyResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let paths = lock.installation()
-    let down = stop_containers(engine, lock, record, cancel)?
+    // A purge removes only what was listed for approval, so it stops nothing beyond that.
+    let down = stop_containers(engine, lock, record, scope is .App { .. }, cancel)?
     if !(scope is .Purge) {
         if (try router.stop_workers(lock.app, paths.roots.user_data_root, .Retire)) is .Err(error) { fail worker_failure(error) }
     }

@@ -107,8 +107,7 @@ pub fn check_operation(paths: state.Paths, check: OperationCheck) -> OperationDe
     let .Ready(current) = load.outcome else {
         return .Refused(load_refusal(check.root, check.input.document.entry_file, load.outcome))
     }
-    let current_input = ProjectInput { document: current.clone(), plan: check.input.plan.clone(),
-        plugin_services: check.input.plugin_services.clone() }
+    let current_input = ProjectInput { document: current.clone(), ..check.input.clone() }
     if tree(check.input) != tree(current_input) {
         return .Refused(changed(root, [ApprovalItem { kind: "plan-exposure", file: current_input.document.entry_file.clone() }]))
     }

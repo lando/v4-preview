@@ -1,4 +1,4 @@
-"""Measure inert SDK v1 source bytes and optionally pack a trusted API 4 workspace."""
+"""Measure native plugin source bytes and optionally pack a trusted API 4 workspace."""
 import argparse
 import hashlib
 import json
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from reference_fixture import Fixture
 
-SDK = Path(__file__).resolve().parents[1] / "sdk"
+STARTER = Path(__file__).resolve().parents[1] / "sdk/example"
 
 # Use the same plan and packer as scripts/build-compiled-binary.ts.
 # No install, plugin loading, scaffolding or generated project execution.
@@ -53,19 +53,10 @@ def main():
     args = parser.parse_args()
     if bool(args.reference) != bool(args.bun):
         parser.error("--reference and --bun are required together")
-    source = (SDK / "test/greeting.json").read_bytes()
-    wire = source.removesuffix(b"\n")
-    package = json.loads(wire)
-    literal, = [command for command in package["commands"] if command["argument"] == "none"]
-    example = json.dumps({**package, "commands": [literal]}, separators=(",", ":")).encode("ascii")
-    result = {"sdkV1": {
-        "example": "native/sdk/test/greeting.json",
-        "sourceBytes": len(source),
-        "wireBytes": len(wire),
-        "wireSha256": hashlib.sha256(wire).hexdigest(),
-        "commands": len(package["commands"]),
-        "literalOnlyWireBytes": len(example),
-    }}
+    result = {"sdkV3": {}}
+    for name in ("plugin.json", "index.js"):
+        source = (STARTER / name).read_bytes()
+        result["sdkV3"][name] = {"bytes": len(source), "sha256": hashlib.sha256(source).hexdigest()}
     if args.reference:
         result["api4"] = measure_reference(args.reference, args.bun)
     print(json.dumps(result, indent=2))

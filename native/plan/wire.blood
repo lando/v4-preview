@@ -3873,7 +3873,7 @@ pub fn applied_record(move x: AppPlan, engine_identity: Option<EngineIdentity>) 
         file_sync_policy: x.file_sync_policy,
         committed_literal_digests: x.committed_literal_digests,
         metadata: x.metadata,
-        extensions: x.extensions,
+        extensions: recorded_extensions(x.extensions),
         router: x.router,
         r#requires: x.r#requires,
         engine_identity: engine_identity.clone(),

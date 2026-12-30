@@ -100,6 +100,78 @@ const argMeta = (definitions: Record<string, any> | undefined) =>
     sensitive: def.sensitive === true,
   }));
 
+// The reference's operation-level input checks are not all expressed by
+// `required` in the public help metadata. Keep those policies with the catalog.
+const inputPolicies: Readonly<Record<string, string>> = {
+  "app:checkpoint:prune": "keep-count",
+  "app:checkpoint:remove": "nonblank-arg",
+  "app:checkpoint:restore": "nonblank-arg",
+  "app:config:set": "owned",
+  "app:config:unset": "owned",
+  "app:remote:remove": "remote-name",
+  "app:shell": "shell-tty",
+  "app:storage:reset": "storage-selection",
+  "app:worktree:create": "nonblank-arg",
+  "app:worktree:destroy": "nonblank-arg",
+  "apps:create": "template-choice",
+  "apps:scratch:destroy": "scratch-id",
+  "apps:scratch:info": "scratch-id",
+  "apps:scratch:logs": "scratch-id",
+  "apps:scratch:stop": "scratch-id",
+  "meta:global:config:set": "owned",
+  "meta:global:config:unset": "owned",
+  "meta:global:destroy": "global-confirmation",
+  "meta:plugin:add": "plugin-spec",
+  "meta:plugin:remove": "plugin-name",
+  "meta:plugin:trust": "plugin-trust",
+  "meta:plugin:trust-authoring-root": "absolute-path",
+  "meta:plugin:unlink": "owned",
+  "meta:recipes:describe": "owned",
+  "meta:recipes:validate": "owned",
+  "meta:templates:describe": "template-choice",
+  "meta:templates:validate": "template-choice",
+  "meta:x": "owned",
+};
+
+const currentProjectCommands = new Set([
+  "app:check",
+  "app:exec",
+  "app:includes:update",
+  "app:includes:verify",
+  "app:open",
+  "app:pull",
+  "app:push",
+  "app:remote:env:list",
+  "app:remote:remove",
+  "app:remote:setup",
+  "app:remote:test",
+  "app:shell",
+  "app:ssh",
+  "app:storage:list",
+  "app:storage:prune",
+  "app:storage:reset",
+  "db:creds:apply",
+  "db:import",
+  "db:reset",
+  "db:restore",
+  "db:seed",
+  "db:snapshot",
+  "profile:list",
+  "profile:show",
+  "schedule:list",
+  "schedule:run",
+]);
+const projectLookup = (id: string) =>
+  id === "app:config:lint"
+    ? "lint-current"
+    : currentProjectCommands.has(id)
+    ? "current"
+    : id === "db:snapshots" || id === "db:snapshots:prune"
+      ? "unless-source"
+      : id === "app:logs"
+        ? "applied-or-current"
+        : undefined;
+
 const metaById = new Map(
   entries.map((entry) => {
     const pluginRow = BUNDLED_COMMAND_DESCRIPTORS.find((row) => row.id === entry.id) as any;
@@ -130,6 +202,8 @@ const metaById = new Map(
       cold: source.bootstrap === "none",
       in_use_lock: builtin?.inUseLock,
       lifecycle_preview: hasLifecyclePreview(entry.id) || undefined,
+      input_policy: inputPolicies[entry.id],
+      project_lookup: projectLookup(entry.id),
       result_keys: resultKeys(entry.id),
       destructive: source.destructive !== undefined && source.destructive !== false,
       deprecation: deprecation === undefined ? null : {

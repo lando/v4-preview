@@ -1,0 +1,149 @@
+namespace setup
+
+pub struct HostUndo {
+    pub id: str, pub receipt_id: str, pub label: str, pub target: str, pub detail: str,
+    pub status: str, pub selected: bool,
+    priv record: state.Json,
+    priv action: UndoAction = .None,
+}
+
+enum UndoAction { None, Anchor(AnchorStore, str), Delegation(str), Linger(str, u64) }
+enum UndoProof { Owned, Absent, Changed }
+
+fn fact(row: state.Json, key: str) -> Option<str> {
+    row.get_path(["facts", key.clone()]).and_then({ move value => value.as_str_value() })
+}
+
+fn digest_proof(path: str, digest: str) -> UndoProof needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Err(error) if error.kind is .NotFound => .Absent,
+        .Ok(info) if info.kind is .File && info.nlink == 1 => {
+            let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) else { return .Changed }
+            if std.enc.hex_32(std.crypto.sha256(bytes.view_of())) == digest { .Owned } else { .Changed }
+        },
+        .Ok(_) | .Err(_) => .Changed,
+    }
+}
+
+fn undo_proof(action: UndoAction) -> UndoProof needs { std.sys.Fs, std.sys.Process } {
+    match action {
+        .Anchor(store, digest) => {
+            if (std.sys.Fs.resolve(store.dir) ?? "") != store.dir { return .Changed }
+            digest_proof(trust_anchor(store), digest)
+        },
+        .Delegation(digest) => {
+            if (std.sys.Fs.resolve(DELEGATE_DIR) ?? "") != DELEGATE_DIR { return .Changed }
+            digest_proof(DELEGATE_FILE, digest)
+        },
+        .Linger(user, uid) => {
+            if !(current_uid() is .Ok(current) && current == uid) ||
+                !((try socket_proxy.effective_account()) is .Ok(account) && user == account) { return .Changed }
+            if path_exists("/var/lib/systemd/linger/$user") { .Owned } else { .Absent }
+        },
+        .None => .Changed,
+    }
+}
+
+pub fn host_undo_plans(paths: state.Paths, selection: Vec<str>, purge: bool)
+    -> Result<Vec<HostUndo>, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let output = Vec.new<HostUndo>()
+    let result = state.read_host_change_receipts(state.host_change_receipts_bucket(paths)).and_then({ move current => receipt_rows(current) })
+    let rows = match result {
+        .Ok(rows) => rows,
+        .Err(error) => return .Err(file_owner_failure(error)),
+    }
+    for row in rows {
+        let id = receipt_id(row) ?? return .Err(trust_failure("A host-change receipt has no id."))
+        let owner = row.get("owner").and_then({ move value => value.as_str_value() }) ?? ""
+        let declaration = row.get_path(["undo", "_tag"]) == .Some(state.Json.Str("steps"))
+        let (step, label, target, action) = match id {
+            value if value == TRUST_ID && owner == TRUST_OWNER => {
+                let anchor = fact(row, "anchor") ?? "system trust store"
+                let store = anchor_store()
+                let action: UndoAction = if store is .Some(store) && trust_anchor(store) == anchor &&
+                    fact(row, "sha256") is .Some(digest) && digest.len() == 64 && std.enc.is_lower_hex(digest) {
+                    .Anchor(store, digest)
+                } else { .None }
+                ("local-ca:trust-system-store", "local CA in the system trust store", anchor, action)
+            },
+            value if value == DELEGATE_ID && owner == PROVIDER_OWNER => {
+                let action: UndoAction = if fact(row, "path") == .Some(DELEGATE_FILE.clone()) &&
+                    fact(row, "sha256") is .Some(digest) && digest == sha256_hex(std.bytes.of_str(DELEGATE_BYTES)) {
+                    .Delegation(digest)
+                } else { .None }
+                (DELEGATE_ID.clone(), "cgroups delegation drop-in", DELEGATE_FILE.clone(), action)
+            },
+            value if value == LINGER_ID && owner == PROVIDER_OWNER => {
+                let user = fact(row, "user") ?? "<user>"
+                let uid: Option<u64> = try std.text.parse_u64(fact(row, "uid") ?? "")
+                let action: UndoAction = if uid is .Some(uid) {
+                    .Linger(user.clone(), uid)
+                } else { .None }
+                (LINGER_ID.clone(), "lingering", "/var/lib/systemd/linger/$user", action)
+            },
+            _ => (id.clone(), "recorded host change", id.clone(), UndoAction.None),
+        }
+        let selected = purge && declaration && (selection.contains("all") || selection.contains(id))
+        let (status, detail) = if !purge { ("skipped", "Preserved by --keep-data.") }
+            else if !declaration || action is .None { ("manual", "Cannot prove the recorded host change and its undo target.") }
+            else {
+                match undo_proof(action) {
+                    .Owned if selected => ("owned", "`--undo` named `$id`."),
+                    .Owned => ("manual", "Rerun with `--purge --undo $id` to let Lando undo it."),
+                    .Absent if selected && row.get("phase") == .Some(state.Json.Str("undoing")) =>
+                        ("owned", "Finish the interrupted undo of `$id`."),
+                    .Absent => ("skipped", "$target is already gone."),
+                    .Changed => ("manual", "The recorded target or digest no longer matches; Lando leaves it alone."),
+                }
+            }
+        output.push(HostUndo { id: step, receipt_id: id, label, target, status, detail, selected, record: row.clone(), action })
+    }
+    .Ok(output)
+}
+
+pub fn host_undo_known(plan: HostUndo) -> bool {
+    plan.record.get_path(["undo", "_tag"]) == .Some(state.Json.Str("steps"))
+}
+
+pub fn open_host_undo(terminal: bool, owns_ticket: view std.cell.Cell<bool>) -> Result<SudoSession, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    require_sudo(RouterInteraction { terminal, yes: false }, "undo recorded host changes", owns_ticket)
+}
+
+pub fn apply_host_undo(paths: state.Paths, plan: HostUndo, session: SudoSession, owns_ticket: view std.cell.Cell<bool>, cancel: i32)
+    -> Result<bool, Failure> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Poll, state.StateHost } {
+    if !plan.selected || plan.status != "owned" { return .Err(trust_failure("Host undo is not approved.")) }
+    let already_removed = match undo_proof(plan.action) {
+        .Absent => {
+            if plan.record.get("phase") != .Some(state.Json.Str("undoing")) { return .Ok(false) }
+            true
+        },
+        .Changed => return .Err(.TrustChange { stale: true, message: "The recorded host change no longer matches." }),
+        .Owned => false,
+    }
+    let steps: Vec<TrustStep> = match plan.action {
+        .Anchor(store, _) => trust_undo(store).steps,
+        .Delegation(_) => delegation_offer(false, false).change.undo.steps,
+        .Linger(user, uid) => lingering_offer(user, uid, false).change.undo.steps,
+        .None => return .Err(trust_failure("No verified commands for this host change.")),
+    }
+    let bucket = state.host_change_receipts_bucket(paths)
+    let undoing = plan.record.put_path(["phase"], .Str("undoing")).remove_path(["attempt"])
+    receipt_replace(bucket, plan.receipt_id, .Some(plan.record.clone()), .Some(undoing.clone()))?
+    for i in 0..steps.len() {
+        let step = steps[i]
+        if i == 0 && already_removed { continue }
+        if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while undoing the recorded host change.")) }
+        let args = checked_sudo_args(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while undoing the host change."))
+        if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while undoing the recorded host change.")) }
+        if i == 0 && !(undo_proof(plan.action) is .Owned) {
+            return .Err(.TrustChange { stale: true, message: "The host change no longer matches the receipt after authorization." })
+        }
+        if !sudo_ok(session.program, args, 30_000_000_000) {
+            return .Err(trust_failure("${step.summary} failed."))
+        }
+    }
+    receipt_replace(bucket, plan.receipt_id, .Some(undoing), .None)?
+    .Ok(true)
+}

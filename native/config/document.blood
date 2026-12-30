@@ -118,6 +118,11 @@ pub fn marked_document() -> Document { Document { capture_keys: true } }
 // Merges, aliases and tagged input can change which key owns a finding.
 pub fn Document.direct_key(doc: Document, child: u64) -> Option<Mark> {
     if doc.indirect { return .None }
+    doc.authored_key(child)
+}
+
+/// The captured position in the parsed file, not a proof of effective ownership.
+pub fn Document.authored_key(doc: Document, child: u64) -> Option<Mark> {
     let .Ok(mark) = try doc.key_marks.get(child) else { return .None }
     .Some(mark)
 }

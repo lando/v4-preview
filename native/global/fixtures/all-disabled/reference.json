@@ -1,0 +1,59 @@
+{
+  "ok": true,
+  "document": {
+    "name": "global",
+    "provider": "lando",
+    "services": {}
+  },
+  "plan": {
+    "valueModel": 1,
+    "id": "global",
+    "name": "global",
+    "slug": "global",
+    "root": "/tmp/opencode/global-fixtures/all-disabled/data/global",
+    "identity": {
+      "appRoot": "/tmp/opencode/global-fixtures/all-disabled/data/global",
+      "dataRoot": "/tmp/opencode/global-fixtures/all-disabled/data",
+      "ownerKey": "5dad023fbf68d1c44a8e959ee86ba3bac1aa9b495d90479b31c2c8431ca6f404",
+      "dataName": "global"
+    },
+    "provider": "lando",
+    "services": {},
+    "routes": [],
+    "stores": [],
+    "fileSync": [],
+    "fileSyncPolicy": {
+      "reason": "absent-app-mount",
+      "services": {}
+    },
+    "metadata": {
+      "resolvedAt": "2026-12-30T12:29:21.361Z",
+      "source": "/tmp/opencode/global-fixtures/all-disabled/data/global/.lando.yml",
+      "runtime": 4
+    },
+    "extensions": {
+      "@lando/core/ssh-agent": {
+        "mode": "sidecar"
+      },
+      "@lando/core/gpg-agent": {
+        "forward": false
+      },
+      "@lando/core/effective-tooling": {
+        "version": 2,
+        "tasks": {},
+        "internalNames": [],
+        "connectionClients": {},
+        "launcherServices": {},
+        "provenance": {}
+      },
+      "@lando/core/invocation-authority": {
+        "sites": [],
+        "environmentSites": []
+      }
+    },
+    "router": {
+      "enabled": true
+    },
+    "events": {}
+  }
+}

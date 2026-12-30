@@ -17,7 +17,7 @@ pub fn with_applied(request: Request, use: (AppliedSession) -> ())
     fails { Failure } {
     require_supported_host("app:exec", false)?
     let paths = installation()?
-    let root = app_root(request.cwd)?
+    let root = app_root(request.cwd, paths)?
     let record = match try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) {
         .Ok(.Some(found)) => found,
         .Ok(.None) => fail .Tooling { message: "No applied app was found.", remediation: "Start this app first." },

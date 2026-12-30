@@ -17,7 +17,9 @@ pub struct ServiceContributor {
     pub ids: Vec<str>
 }
 
-pub fn Plugins.contributors(plugins: Plugins, edits: ContributionView) -> Vec<ServiceContributor> fails { PluginError } {
+pub struct MailReceiver { pub service: str, pub type_id: str }
+
+pub fn Plugins.contributors(plugins: Plugins, edits: ContributionView, receivers: Vec<MailReceiver>) -> Vec<ServiceContributor> fails { PluginError } {
     let owners = Vec.new<ServiceContributor>()
     for row in plugins.selected {
         if !row.info.active { continue }
@@ -28,6 +30,11 @@ pub fn Plugins.contributors(plugins: Plugins, edits: ContributionView) -> Vec<Se
         }
         for feature in edits.appFeatures {
             if row.info.features.contains(feature.id) { ids.push(feature.id.clone()) }
+        }
+        for receiver in receivers {
+            if row.info.services.contains(receiver.type_id) {
+                ids.push("${receiver.type_id}: install pinned msmtp as root for ${receiver.service}")
+            }
         }
         if !ids.is_empty() {
             owners.push(ServiceContributor { registration: row.package.registration.clone() ?? fail .Untrusted,

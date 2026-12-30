@@ -101,9 +101,22 @@ priv layer LockedServices(session: view ops.AppliedSession): sdk.ServiceExec
     }
 }
 
-priv fn service_request(roots: sdk.PluginRoots) -> ops.Request needs { HostSignals, PluginBudget } fails { sdk.PluginError } {
-    ops.Request { version: version(), cwd: roots.project.clone(),
+priv fn with_project_session(roots: sdk.PluginRoots, use: (ops.AppliedSession) -> ())
+    needs { HostSignals, PluginBudget, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll,
+        std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { sdk.PluginError } {
+    let request = ops.Request { version: version(), cwd: roots.project.clone(),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: PluginBudget.remaining_ms()? } }
+    // Finding the applied app can wait on a record lock for every app on
+    // this installation. Charge target checks and execution, not that wait.
+    PluginBudget.pause_for_lifecycle()
+    let acquired = try ops.with_applied(request, { session =>
+        PluginBudget.resume()
+        use(session)
+    })
+    if acquired.is_err() {
+        PluginBudget.resume()
+        fail .Execution
+    }
 }
 
 priv layer ProjectServices: sdk.ServiceExec
@@ -112,21 +125,19 @@ priv layer ProjectServices: sdk.ServiceExec
     fn preflight(actions: Vec<sdk.ServiceAction>) fails { sdk.PluginError } {
         let (roots, plugins) = current_selection()?
         for action in actions { action.check(plugins)? }
-        let request = service_request(roots)?
         let checked: Result<(), sdk.PluginError> = .Err(.Execution)
-        ops.with_applied(request, { session =>
+        with_project_session(roots, { session =>
             checked = try check_locked(session, actions)
-        }) catch { _ => fail .Execution }
+        })?
         checked?
     }
     fn run(action: sdk.ServiceAction) -> sdk.ServiceOutput fails { sdk.PluginError } {
         let (roots, plugins) = current_selection()?
         action.check(plugins)?
-        let request = service_request(roots)?
         let output: Result<sdk.ServiceOutput, sdk.PluginError> = .Err(.Execution)
-        ops.with_applied(request, { session =>
+        with_project_session(roots, { session =>
             output = try run_locked(session, action)
-        }) catch { _ => fail .Execution }
+        })?
         output?
     }
 }

@@ -1,0 +1,28 @@
+{
+  "observe": {
+    "ok": true,
+    "providerId": "lando"
+  },
+  "create": {
+    "ok": false,
+    "error": {
+      "_tag": "GlobalAppError",
+      "message": "Unable to resolve global app placement.",
+      "operation": "placement",
+      "remediation": "A newer Lando wrote @@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json (format 29; this build supports 28). Leave the file in place and run the build that wrote it, or a newer Lando.",
+      "cause": {
+        "_tag": "AppliedStateVersionError",
+        "providerId": "lando",
+        "operation": "applied-state.read",
+        "path": "@@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json",
+        "storedVersion": 29,
+        "supportedVersion": 28,
+        "writtenBy": "lando/9.9.9",
+        "scope": "app",
+        "appId": "global",
+        "message": "A newer Lando wrote applied state file \"@@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json\" with applied-state version 29; this Lando supports version 28. Lando cannot safely change the affected runtime resources.",
+        "remediation": "A newer Lando wrote @@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json (format 29; this build supports 28). Leave the file in place and run the build that wrote it, or a newer Lando."
+      }
+    }
+  }
+}

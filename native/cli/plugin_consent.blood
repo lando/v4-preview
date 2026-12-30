@@ -33,17 +33,15 @@ priv fn consent_record(key: sdk.PluginRegistration, grant: sdk.Approval) -> trus
 priv fn observe_consent(key: sdk.PluginRegistration, grant: sdk.Approval) -> Option<trust.PluginRecord>
     needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
     let .Ok(roots) = try plugin_roots() else { return .None }
-    if !(grant is .Review) {
-        let .Ok(project) = try project_roots(roots.clone()) else { return .None }
-        if !project.selected.contains(key.name) { return .None }
-        if grant is .Effects { target, .. } && project.execution_target() != target { return .None }
-        let app = match grant {
-            .Review => return .None,
-            .Activation(app) | .Effects { app, .. } => app.clone(),
-        }
-        if project.project != app { return .None }
+    let observed = match grant {
+        .Review => sdk.observe_registration(roots, key.scope, key.name, .Some(key.digest.clone())) ?? return .None,
+        .Activation(app) | .Effects { app, .. } => {
+            let project = project_roots(roots) ?? return .None
+            if project.project != app { return .None }
+            if grant is .Effects { target, .. } && project.execution_target() != target { return .None }
+            sdk.observe_selected(project, key.name) ?? return .None
+        },
     }
-    let .Ok(observed) = try sdk.observe_registration(roots, key.scope, key.name) else { return .None }
     let record: Option<trust.PluginRecord> = try consent_record(observed, grant)
     record
 }
