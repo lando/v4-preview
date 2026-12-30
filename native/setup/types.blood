@@ -265,7 +265,7 @@ pub fn approve_setup(plan: SetupPlan) -> ApprovedSetupPlan {
 }
 
 @derive(Copy, Eq, Show)
-pub enum ManagedTargetKind { Linux, Wsl, MacOSMachine, WindowsMachine, External }
+pub enum ManagedTargetKind { Linux, MacOSMachine, WindowsMachine, External }
 
 /// A selected runtime target. Its paths stay private so callers cannot fabricate
 /// a target naming a different installation than the one they resolved.
@@ -276,10 +276,6 @@ pub struct ManagedTarget {
 
 pub fn ManagedTarget.linux(paths: state.Paths) -> ManagedTarget {
     ManagedTarget { kind: .Linux, paths: paths.clone() }
-}
-
-pub fn ManagedTarget.wsl(paths: state.Paths) -> ManagedTarget {
-    ManagedTarget { kind: .Wsl, paths: paths.clone() }
 }
 
 pub fn ManagedTarget.macos_machine(paths: state.Paths) -> ManagedTarget {
@@ -299,8 +295,7 @@ pub fn ManagedTarget.kind(target: ManagedTarget) -> ManagedTargetKind { target.k
 pub fn ManagedTarget.for_host(paths: state.Paths, host: state.Host, external: bool) -> ManagedTarget {
     if external { return ManagedTarget.external(paths) }
     match host {
-        .Linux => ManagedTarget.linux(paths),
-        .Wsl => ManagedTarget.wsl(paths),
+        .Linux | .Wsl => ManagedTarget.linux(paths),
         .Darwin => ManagedTarget.macos_machine(paths),
         .Win32 => ManagedTarget.windows_machine(paths),
     }

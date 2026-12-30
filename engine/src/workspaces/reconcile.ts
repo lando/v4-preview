@@ -8,15 +8,17 @@ import { currentRequestIn, workspaceIn } from "./selectors.ts";
 import { observedReconciliation, reconcileRecord } from "./settlement.ts";
 import type { TargetState, TargetWorkspace } from "./state.ts";
 
+const reconciliationDeadline = "5 seconds";
+
 export const probeWorkspace = Effect.fnUntraced(function* (
-  lifecycle: WorkspaceLifecycleCapability,
+  lifecycle: Pick<WorkspaceLifecycleCapability, "observe">,
   workspace: TargetWorkspace,
   mode: "bounded" | "unbounded" | "required",
 ) {
   const observe = Effect.scoped(lifecycle.observe(workspace));
   const probe = yield* Effect.exit(
     mode !== "unbounded"
-      ? observe.pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrUndefined))
+      ? observe.pipe(Effect.timeoutOption(reconciliationDeadline), Effect.map(Option.getOrUndefined))
       : observe,
   );
   if (
@@ -115,7 +117,9 @@ export const reconcileWorkspace = Effect.fnUntraced(function* (
 });
 
 const reconcileSibling = Effect.fnUntraced(function* (
-  context: Reconciliation,
+  context: Reconciliation & {
+    readonly hint: (workspace: TargetWorkspace) => ReturnType<typeof probeWorkspace>;
+  },
   snapshot: TargetState,
   item: TargetWorkspace,
 ) {
@@ -123,7 +127,7 @@ const reconcileSibling = Effect.fnUntraced(function* (
   const request = currentRequestIn(snapshot, item);
   let warning = false;
   if (request?.result.state !== "in-flight" && !expiryDue(item, yield* Clock.currentTimeMillis)) {
-    const hint = yield* probeWorkspace(context.lifecycle, item, "bounded").pipe(markPreflightEvidence);
+    const hint = yield* context.hint(item).pipe(markPreflightEvidence);
     if (hint.timedOut) return true;
     warning = hint.warning;
     if (
@@ -154,9 +158,24 @@ export const reconcileOthers = Effect.fnUntraced(function* (context: Reconciliat
   const sweeping = yield* Effect.result(context.locks.transients.sweep);
   if (sweeping._tag === "Failure") warnings.push("transient-sweep-failed");
   if (!snapshot) return warnings;
+  const { prepareSiblingHints } = context.lifecycle;
+  const shared =
+    prepareSiblingHints === undefined
+      ? undefined
+      : yield* Effect.cached(
+          Effect.scoped(prepareSiblingHints).pipe(Effect.timeoutOption(reconciliationDeadline)),
+        );
+  const hint = (item: TargetWorkspace) =>
+    shared === undefined
+      ? probeWorkspace(context.lifecycle, item, "bounded")
+      : Effect.flatMap(shared, (prepared) =>
+          Option.isSome(prepared)
+            ? probeWorkspace({ observe: prepared.value }, item, "bounded")
+            : Effect.succeed({ observation: { runtime: "unknown" }, warning: true, timedOut: true } as const),
+        );
   for (const item of snapshot.workspaces) {
     if (item.id === targetId) continue;
-    const attempt = yield* Effect.exit(reconcileSibling(context, snapshot, item));
+    const attempt = yield* Effect.exit(reconcileSibling({ ...context, hint }, snapshot, item));
     if (Exit.isFailure(attempt) && (Cause.hasDies(attempt.cause) || Cause.hasInterrupts(attempt.cause))) {
       return yield* Effect.failCause(attempt.cause);
     }

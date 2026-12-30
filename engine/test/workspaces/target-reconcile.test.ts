@@ -7,6 +7,98 @@ import { fixture } from "./target-fixture.ts";
 
 const claim = { cpus: 1, memoryBytes: 1024 ** 3 };
 
+test("a start can settle after an observation takes 29 seconds", () =>
+  Effect.gen(function* () {
+    const observing = yield* Deferred.make<void>();
+    const h = yield* fixture({
+      observe: ({ state }) =>
+        state === "starting"
+          ? Deferred.succeed(observing, undefined).pipe(
+              Effect.andThen(Effect.sleep("29 seconds")),
+              Effect.as({ runtime: "running" }),
+            )
+          : undefined,
+    });
+    const create = h.create("one");
+    const { scope, machine, workspaceId, name } = create;
+    const intent = { scope, machine, workspaceId, name };
+    yield* h.run(create);
+    yield* h.run({ ...intent, method: "stop", requestId: "stop-one", generation: 1 });
+    const result = yield* Effect.forkScoped(
+      Effect.result(h.run({ ...intent, method: "start", requestId: "start-one", generation: 2 })),
+    );
+    yield* Deferred.await(observing);
+    yield* TestClock.adjust("29 seconds");
+
+    expect(yield* Fiber.join(result)).toMatchObject({
+      _tag: "Success",
+      success: { delivery: "settled", workspace: { state: "running" } },
+    });
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise));
+
+test("a repeated stop can settle after a final observation takes 6 seconds", () =>
+  Effect.gen(function* () {
+    const observing = yield* Deferred.make<void>();
+    let second = false;
+    let delayed = false;
+    const h = yield* fixture({
+      observe: ({ state }) => {
+        if (!second || delayed || state !== "stopping") return undefined;
+        delayed = true;
+        return Deferred.succeed(observing, undefined).pipe(
+          Effect.andThen(Effect.sleep("6 seconds")),
+          Effect.as({ runtime: "stopped", drained: true }),
+        );
+      },
+    });
+    const create = h.create("one");
+    const { scope, machine, workspaceId, name } = create;
+    const stop = { method: "stop", scope, machine, workspaceId, name } as const;
+    yield* h.run(create);
+    yield* h.run({ ...stop, requestId: "first-stop", generation: 1 });
+    second = true;
+    const result = yield* Effect.forkScoped(
+      Effect.result(h.run({ ...stop, requestId: "second-stop", generation: 2 })),
+    );
+    yield* Deferred.await(observing);
+    yield* TestClock.adjust("6 seconds");
+
+    expect(yield* Fiber.join(result)).toMatchObject({
+      _tag: "Success",
+      success: { delivery: "settled", workspace: { state: "stopped" } },
+    });
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise));
+
+test.each([
+  ["exited by itself", false],
+  ["is already stopped", true],
+])("an explicit stop runs the owner stop when the app %s", (_state, repeated) =>
+  Effect.gen(function* () {
+    let stops = 0;
+    const h = yield* fixture({
+      before: ({ entry }) =>
+        Effect.sync(() => {
+          if (entry.step === "stop") stops += 1;
+        }),
+    });
+    const create = h.create("one");
+    const { scope, machine, workspaceId, name } = create;
+    const stop = { method: "stop", scope, machine, workspaceId, name } as const;
+    yield* h.run(create);
+    if (repeated) yield* h.run({ ...stop, requestId: "first-stop", generation: 1 });
+    else {
+      h.running.delete(workspaceId);
+      // Another workspace's visit records the exit before anyone asks for a stop.
+      yield* h.run(h.create("two"));
+    }
+    stops = 0;
+
+    const current = { ...stop, requestId: "current-stop", generation: repeated ? 2 : 1 };
+    expect(yield* h.run(current)).toMatchObject({ delivery: "settled", workspace: { state: "stopped" } });
+    expect(stops).toBe(1);
+  }).pipe(Effect.scoped, Effect.runPromise),
+);
+
 test("an explicit stop checks again when the app restarts after its first observation", () =>
   Effect.runPromise(
     Effect.gen(function* () {

@@ -10,7 +10,7 @@ import { Schema } from "effect";
 import type { RendererMode } from "../renderer-selection";
 import { stateText, visibleActions, workspaceActionCommand } from "./apps-workspace";
 
-export type WorkspaceCreateView = {
+export type WorkspaceMutationView = {
   readonly receipt: WorkspaceReceipt;
   readonly details?: WorkspaceDetails;
   readonly projectRoot?: string;
@@ -46,7 +46,7 @@ const warningLines = (receipt: WorkspaceReceipt): readonly string[] =>
     }
   });
 
-export const formatWorkspaceCreateError = (
+export const formatWorkspaceMutationError = (
   message: string,
   failure: ProjectedFailure,
   redactor: Redactor,
@@ -68,8 +68,14 @@ export const formatWorkspaceCreateError = (
     if (workspace.directory !== undefined) context.push(`  Folder    ${render(workspace.directory)}`);
   }
   for (const action of visibleActions(receipt.next)) {
-    const command = render(workspaceActionCommand(action, workspace?.name));
-    if (!message.includes(command)) context.push(`${actionLabel(action).padEnd(12)} ${command}`);
+    const retry = action.kind === "resume" && receipt.method === "stop" && receipt.machine?.alias === "local";
+    const command = render(
+      retry
+        ? `lando workspace:stop ${shellArg(workspace?.name ?? receipt.workspaceId)}`
+        : workspaceActionCommand(action, workspace?.name),
+    );
+    const label = retry ? "Retry:" : actionLabel(action);
+    if (!message.includes(command)) context.push(`${label.padEnd(12)} ${command}`);
   }
   lines.splice(insert, 0, ...context, ...warningLines(receipt).map(render));
   return lines.join("\n");
@@ -77,7 +83,8 @@ export const formatWorkspaceCreateError = (
 
 const seedAdvice = "To copy the project's data, start the project, then run this in the workspace folder:";
 
-const seedCommands = (view: WorkspaceCreateView): readonly string[] => {
+const seedCommands = (view: WorkspaceMutationView): readonly string[] => {
+  if (view.receipt.method !== "create") return [];
   const databases = view.details?.databases ?? [];
   const folder = view.receipt.workspace?.directory;
   const projectRoot = view.projectRoot;
@@ -90,7 +97,7 @@ const seedCommands = (view: WorkspaceCreateView): readonly string[] => {
   });
 };
 
-const createRows = (view: WorkspaceCreateView, hasSeedCommands: boolean): readonly Row[] => {
+const receiptRows = (view: WorkspaceMutationView, hasSeedCommands: boolean): readonly Row[] => {
   const workspace = view.receipt.workspace;
   if (workspace === undefined) return [];
   const rows: Row[] = [];
@@ -109,35 +116,47 @@ const createRows = (view: WorkspaceCreateView, hasSeedCommands: boolean): readon
   return rows;
 };
 
-const heading = (view: WorkspaceCreateView): string => {
-  const workspace = view.receipt.workspace;
-  const name = workspace?.name ?? view.receipt.workspaceId;
+const heading = ({ workspace, workspaceId, method }: WorkspaceReceipt): string => {
+  const name = workspace?.name ?? workspaceId;
+  if (method === "stop" && workspace?.state === "stopped" && workspace.directory !== undefined)
+    return `Workspace ${name} is stopped. Its folder and data are kept.`;
   return workspace === undefined
     ? `Workspace ${name} is pending.`
     : `Workspace ${name} is ${stateText(workspace)}.`;
 };
 
-export const buildWorkspaceCreateDocument = (view: WorkspaceCreateView, note?: string): UiDocument => {
+const releasedClaim = ({ method, delivery, completed, workspace }: WorkspaceReceipt): readonly string[] =>
+  method === "stop" &&
+  delivery === "settled" &&
+  completed?.includes("stop") === true &&
+  workspace?.state === "stopped" &&
+  workspace.claim === undefined
+    ? ["It no longer claims CPUs or memory."]
+    : [];
+
+export const buildWorkspaceMutationDocument = (view: WorkspaceMutationView, note?: string): UiDocument => {
   const commands = seedCommands(view);
-  const rows = createRows(view, commands.length > 0);
+  const rows = receiptRows(view, commands.length > 0);
   return uiDocument({
-    title: heading(view),
+    title: heading(view.receipt),
     blocks: [
       ...(note === undefined ? [] : [uiText(note, { dim: true })]),
       ...(rows.length === 0 ? [] : [uiKv(rows)]),
       ...(commands.length === 0 ? [] : [uiText(seedAdvice), uiCode(commands.join("\n"))]),
+      ...releasedClaim(view.receipt).map((line) => uiText(line)),
       ...warningLines(view.receipt).map((warning) => uiText(warning)),
     ],
   });
 };
 
-export const renderPlainWorkspaceCreateResult = (view: WorkspaceCreateView, note?: string): string => {
+export const renderPlainWorkspaceMutationResult = (view: WorkspaceMutationView, note?: string): string => {
   const commands = seedCommands(view);
   return [
     ...(note === undefined ? [] : [note]),
-    heading(view),
-    ...createRows(view, commands.length > 0).map((row) => `  ${row.label.padEnd(9)} ${row.value}`),
+    heading(view.receipt),
+    ...receiptRows(view, commands.length > 0).map((row) => `  ${row.label.padEnd(9)} ${row.value}`),
     ...(commands.length === 0 ? [] : [seedAdvice, ...commands.map((command) => `  ${command}`)]),
+    ...releasedClaim(view.receipt),
     ...warningLines(view.receipt),
   ].join("\n");
 };

@@ -47,7 +47,7 @@ struct ExpectedImage {
 /// Whether a refresh of this service's image runs a build.
 fn builds_image(service: plan.ServicePlan) -> bool fails { Failure } {
     match service.artifact {
-        .Some(.Ref { value }) => !(value.origin is .Some(.Build)) && !image_steps(service)?.is_empty(),
+        .Some(.Ref { value }) => !(value.origin is .Some(.Build)) && !artifact_steps(service)?.is_empty(),
         _ => true,
     }
 }

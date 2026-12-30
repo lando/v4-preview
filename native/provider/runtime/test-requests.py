@@ -103,7 +103,7 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
             env = fixture_env(host, version, workspace.parent / "home")
             env["LANDO_CONTAINER_HELPER_DIR"] = str(helper.parent.parent)
             for pin in pins:
-                if pinned_cache is None or not pin.seed(pinned_cache, host, reference=side == "reference"):
+                if pinned_cache is None or not pin.seed(pinned_cache, host):
                     missing.add(pin.name)
             plan = json.loads(plan_text)
             plan.pop("engineIdentity", None)
@@ -132,8 +132,6 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
                 receipt = data / "plugin-state" / "@lando" / f"provider-{provider}" / "applied-plans" / f"{plan['id']}.json"
                 applied = AppliedInput(receipt, workspace / f"{dialect}-applied.json")
                 flags = [f"--helper-bin={helper}", f"--cache-root={env['LANDO_USER_CACHE_ROOT']}"]
-                if pinned_cache is not None:
-                    flags.append(f"--acquisition-root={host / 'acquisitions'}")
                 flags += ["--docker"] if dialect == "docker" else []
                 steps = []
                 for name, action in lifecycle:

@@ -584,13 +584,14 @@ const runCompiledCli = async (
         }
 
         const previewsLifecycle = isLifecyclePreview(entry.id, parsed.success.input.flags);
-        const createsWorkspace = entry.id === "apps:workspace:create";
+        const canApproveWorkspace =
+          entry.id === "apps:workspace:create" || entry.id === "apps:workspace:start";
         const nothingToTrust = previewsLifecycle
           ? {
               conflict: "--dry-run, which saves no approval",
               remediation: "If the project is not approved yet, review it with `lando app:trust` first.",
             }
-          : createsWorkspace && parsed.success.input.flags.request !== undefined
+          : canApproveWorkspace && parsed.success.input.flags.request !== undefined
             ? {
                 conflict: "--request, which asks for no approval",
                 remediation: "If the workspace needs approval, the retry names the command that asks for it.",
@@ -659,7 +660,7 @@ const runCompiledCli = async (
         }
 
         // It finds the project and the workspace folder itself, wherever in the checkout it runs.
-        if (createsWorkspace && trustsProject) prompt.trustedRoots = new Set();
+        if (canApproveWorkspace && trustsProject) prompt.trustedRoots = new Set();
         if (
           entry.meta.appIndependent !== true &&
           (entry.meta.bootstrap === "app" ||

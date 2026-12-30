@@ -459,7 +459,7 @@ fn says_not_installed(error: Option<Failure>) -> bool {
 }
 
 test "global commands without a runtime name what is missing and claim nothing" {
-    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.FileGraphProof, engineapi.UnixConnector.Live, helper_payload.EmbeddedPayload, events.Sink.Silent, state.StateHost } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.FileGraphProof, engineapi.UnixConnector.Live, helper_payload.EmbeddedPayload, events.Sink.Silent, state.StateHost } {
         let (paths, _) = planned("global-lifecycle", DATABASE_APP)?
         let ctx = globalapp.runtime_ensure_context(paths, state.Env.from_process(), "test")
         assert global_rebuild_targets(ctx)?.is_empty()

@@ -1,12 +1,17 @@
 import { expect } from "bun:test";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
-import { lando, repository, succeed } from "./git-worktrees-case-support.ts";
+import { git, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
 
 type Context = Parameters<GuideCase["run"]>[0];
 
 export const smallWorkspaceClaim = ["--cpus", "0.125", "--memory", "256MiB"] as const;
+
+const unroutedWorkspaceApp =
+  "name: shop\nprovider: test\nrouter:\n  enabled: false\nservices:\n  web:\n    type: nginx\n";
 
 const WorkspaceList = Schema.Struct({
   workspaces: Schema.Array(
@@ -166,4 +171,84 @@ events:
     expect(replay.stderr).toContain(`Folder    ${folder}`);
     expect(replay.stderr).toContain("Run `lando workspace:start blocked` in a terminal.");
     expect(replay.stderr).not.toContain("app:trust");
+  });
+
+export const workspaceStartApproval: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "spike",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) throw new Error("Workspace checkout was not published.");
+    const linked = join(context.testDir, "shop-linked");
+    git(context, shop, "worktree", "add", "--quiet", "-b", "linked", linked);
+    yield* write(join(linked, ".lando.user.ts"), "throw new Error('calling worktree was evaluated');\n");
+    yield* write(join(shop, ".lando.user.ts"), "throw new Error('main checkout was evaluated');\n");
+    yield* write(
+      join(folder, ".lando.user.yml"),
+      `events:
+  pre-stop:
+    - cmd: touch unapproved-stop-hook-ran
+      service: ":host"
+`,
+    );
+    const stopped = yield* workspaceReceipt(context, linked, ["workspace:stop", "spike"]);
+    expect(stopped.workspace?.state).toBe("stopped");
+    expect(stopped.workspace?.claim).toBeUndefined();
+    expect(yield* Effect.promise(() => Bun.file(join(folder, "unapproved-stop-hook-ran")).exists())).toBe(
+      false,
+    );
+    yield* Effect.promise(() => rm(join(folder, ".lando.user.yml")));
+    yield* write(join(folder, ".lando.user.ts"), "export default {};\n");
+
+    const { error } = yield* workspaceRefuse(context, linked, ["workspace:start", "spike"]);
+    expect(error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [expect.objectContaining({ kind: "typescript", file: join(folder, ".lando.user.ts") })],
+      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+    });
+    const starts = ["workspace:start", created.workspaceId, "--trust-project"];
+    const started = yield* workspaceReceipt(context, linked, starts);
+    expect(started.workspace).toMatchObject({
+      state: "running",
+      directory: folder,
+      trust: "workspace-approved",
+    });
+    expect((yield* succeed(context, context.testDir, ["app:trust", "list"])).result()).toEqual({
+      action: "list",
+      roots: [folder],
+    });
+    const conflict = yield* workspaceRefuse(
+      context,
+      linked,
+      ["workspace:start", "--request", started.requestId, "--trust-project"],
+      2,
+    );
+    expect(conflict.error).toMatchObject({ _tag: "CommandInputValidationError", field: "trust-project" });
+  });
+
+export const workspaceStartRedirected: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "spike",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) throw new Error("Workspace checkout was not published.");
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "spike"]);
+    yield* Effect.promise(async () => {
+      await rename(join(folder, ".git"), join(folder, "original-git"));
+      await mkdir(join(folder, ".git"));
+    });
+    const { error } = yield* workspaceRefuse(context, folder, ["workspace:start", "spike"]);
+    expect(error).toMatchObject({
+      _tag: "GitRepositoryError",
+      reason: "git-redirected",
+      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+    });
   });

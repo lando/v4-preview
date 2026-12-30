@@ -63,7 +63,7 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion, warnings:
     text
 }
 
-fn doctor(id: str, inv: Invocation) -> support.Response needs {
+fn doctor(id: str, inv: Invocation) -> support.Response needs {acquire.Sources, 
     fetch.Native, std.sys.Tty, std.sys.Random, helper_payload.HelperPayload, router.CertificateCrypto,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,

@@ -17,6 +17,7 @@ import type {
 } from "@lando/sdk/errors";
 import type { WorkspaceClaim } from "@lando/sdk/schema";
 import type { Effect, Scope } from "effect";
+import type { StopAppError } from "../operations/stop.ts";
 import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
 import type { Activation, JournalEntry, TargetJournal, TargetWorkspace, WorkspaceStep } from "./state.ts";
@@ -39,7 +40,7 @@ type WorkspaceControllerError =
   | WorkspaceUncertainError
   | WorkspaceUseEndedError;
 
-export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError;
+export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError | StopAppError;
 export type WorkspaceTargetError = WorkspaceCapabilityError | ReplayedOwnerFailure;
 export type WorkspaceActivationError = WorkspaceCapabilityError | StartAppError;
 export type WorkspaceMutationError = WorkspaceTargetError | WorkspaceActivationError;
@@ -89,12 +90,12 @@ export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }
   | { readonly outcome: "complete"; readonly completed: CompletedStep };
 /**
- * "not-applied": the step never began. "incomplete": the named destroy or prune began, nothing of it
- * still runs, and running it again finishes it.
+ * "not-applied": the step never began. "incomplete": no previous attempt still runs, and running
+ * the named step again can finish it.
  */
 export type StepEvidence =
   | StopEvidence
-  | { readonly outcome: "incomplete"; readonly step: "destroy" | "prune" };
+  | { readonly outcome: "incomplete"; readonly step: "stop" | "destroy" | "prune" };
 
 export type StepCommand<S extends WorkspaceStep> = {
   readonly entry: JournalEntry & { readonly step: S };
@@ -110,6 +111,8 @@ export type StepCommand<S extends WorkspaceStep> = {
 };
 
 type Result<A, E = WorkspaceCapabilityError> = Effect.Effect<A, E, Scope.Scope>;
+type ObserveWorkspace = (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
+
 export type WorkspaceUseAuthorization = {
   /**
    * Re-read the exact direct or inherited approval record and digests that authorized this use.
@@ -167,6 +170,8 @@ export interface WorkspaceLifecycleCapability {
    * - An interrupted `destroy` or `prune` with something left to delete is "incomplete", never "unknown",
    *   once the app root mutation lock proves that nothing of it still runs. A `prune` is complete when no
    *   folder at the path is this workspace and nothing hidden is left.
+   * - A `stop` may return "incomplete" once the app root mutation lock fences the previous attempt.
+   *   This permits repeating the stop, including its events, but does not prove the app stopped.
    */
   readonly evidence: (command: StepCommand<WorkspaceStep>) => Result<StepEvidence>;
   /**
@@ -188,7 +193,9 @@ export interface WorkspaceLifecycleCapability {
     },
   ) => Result<void>;
   /** Prove runtime state for this exact workspace identity, or return "unknown". */
-  readonly observe: (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
+  readonly observe: ObserveWorkspace;
+  /** Prepare one read-only snapshot for sibling hints. Never use it to authorize a state change. */
+  readonly prepareSiblingHints?: Result<ObserveWorkspace>;
   /**
    * Checks exact-root ownership, stopped/drained state and Git/preservation guards. No deletion.
    * On the machine that holds the project, first bring the workspace's commits home as a fetch does,

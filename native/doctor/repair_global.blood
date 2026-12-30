@@ -8,7 +8,7 @@ fn global_warning(warning: globalapp.GlobalWarning) -> ui.CommandWarning {
 /// Start Traefik through the global app, after offering the helper that serves
 /// ports 80 and 443 when this host needs it. Returns why it could not.
 fn set_up_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
-    -> Option<str> needs {
+    -> Option<str> needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
     engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ctx = globalapp.runtime_ensure_context(paths, env, version)
@@ -52,7 +52,7 @@ fn observe_router(paths: state.Paths, config: state.Json, version: str, ends: u6
 }
 
 fn repair_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
-    -> Finding needs {
+    -> Finding needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
     engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let budget = doctor_budget(env).section_ms
@@ -69,7 +69,7 @@ fn seen_router(observation: Observation<RouterFacts>) -> Option<RouterFacts> {
 const SSH_WAIT_ATTEMPTS: u64 = 60
 
 /// Start the SSH sidecar and wait until it answers.
-fn repair_ssh(paths: state.Paths, env: state.Env, version: str) -> SshFacts needs {
+fn repair_ssh(paths: state.Paths, env: state.Env, version: str) -> SshFacts needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
     engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ready = provide_private_ssh_folder(join_path(paths.roots.user_data_root, "ssh"))

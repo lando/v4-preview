@@ -1,24 +1,12 @@
 namespace provider_runtime
 
 @derive(std.Json)
-struct Acquisition {
-    kind: str = "file"
-    url: str = ""
-    sha256: str = ""
-    contextName: str = ""
-    path: str = ""
-    executable: bool = false
-    destination: str = ""
-}
-
-@derive(std.Json)
 struct BuildStep {
     id: str = ""
     phase: str = ""
     command: Option<std.json.Value> = .None
     user: Option<str> = .None
     advisory: Option<std.json.Value> = .None
-    acquisitions: Vec<Acquisition> = []
 }
 
 @derive(std.Json)
@@ -618,13 +606,6 @@ fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { F
                 feature: "Build step ${label} uses a provider command object in the artifact build phase.",
             },
         }
-        for acquisition in step.acquisitions {
-            if acquisition.kind != "file" {
-                fail Failure.Unsupported {
-                    feature: "Build step ${label} uses acquisition kind ${acquisition.kind}, which this provider does not support.",
-                }
-            }
-        }
         return
     }
     fail Failure.Unsupported {
@@ -965,7 +946,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { 
             .Some(value) => value,
             .None => fail Failure.MissingService { service: keys[i].clone() },
         }
-        let _features = features_of(service)?
+        let _steps = artifact_steps(service)?
         if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
             append_helper_mounts(mut service, root)?
         }
@@ -981,11 +962,6 @@ fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { 
         for step in build_features.buildSteps {
             validate_build_step(service.name, step.clone(), step_index)?
             step_index += 1
-            if step.phase != "app" {
-                for acquisition in step.acquisitions {
-                    let _bytes = load_acquisition(client, acquisition)?
-                }
-            }
         }
         for mount in service.mounts {
             match mount {
@@ -1036,7 +1012,7 @@ fn ApplyScope.untouched(scope: ApplyScope, service: plan.ServicePlan) -> Option<
 }
 
 fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>)
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, recorded: Map<str, plan.ServicePlan>, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -1116,7 +1092,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             let (user, env) = app_step_identity(service, step.clone(), command)
             let attempt = AppBuildAttempt {
                 service: service.name.clone(), step: step_id.clone(), container: container_id.clone(),
-                key: app_build_key(client.runtime.core_version, prepared_service, step_id,
+                key: app_build_key(client.runtime.core_version, with_route_expressions(prepared_service, recorded.lookup(service.name)), step_id,
                     app_build_command(step, command, env), user),
             }
             if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
@@ -1201,7 +1177,7 @@ fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<tru
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
     move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Env, std.sys.Process, state.StateHost, events.Sink } fails { Failure } {
+        std.sys.Env, std.sys.Process, state.StateHost, acquire.Sources, events.Sink } fails { Failure } {
     let client = engine_client(engine, token)?
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
@@ -1270,7 +1246,8 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {
-        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets, mut created_ids)?
+        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets,
+            prepared.record.services, mut created_ids)?
         let record = prepared.record.clone()
         record_route_urls(prepared, mut realized)
         record.services = realized
