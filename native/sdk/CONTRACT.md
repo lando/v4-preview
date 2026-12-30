@@ -83,7 +83,9 @@ tooling and launchers. They can bind a parent connection's typed password
 to an environment field, not read its value.
 There are no guest fields for peer facts, log sources or certificate intent.
 A worker resolver gets redacted service config, service name, app name,
-data name, host facts and only authorized declared files. Planner
+data name, host facts and only authorized declared files. It can refuse
+invalid settings with the same `failure` shape as a command. A validated
+refusal becomes `PluginDocumentError`, not a worker crash. Planner
 validation and lowering are never guest operations. Reject unsupported
 defaults before emitting a partial plan. App selectors choose siblings. Substitutions
 are closed over `service`, `app`, `dataName`, `version`, `port`, never
@@ -97,11 +99,29 @@ framing. The host collects every declared input by request ID before the
 single call. Each requires an app effect grant and `--allow-request=ID`.
 Inputs are bounded project text, app info or a named service argv result.
 No worker can ask for more data or resume. Author tests have no host authority.
-`plugin:test [PATH] --command=ID [--inputs=JSON] [-- ARGS...]` requires the
+`plugin:test [PATH] [--command=ID] [--inputs=JSON] [-- ARGS...]` selects
+the only command when the ID is omitted. It requires the
 exact set of request IDs as keys, with string, `{name,services}` or
 `{exitCode,stdout,stderr}` values respectively. It calls one local command
 with JSON format. It neither installs nor grants the package. It never
 falls back to real inputs.
+
+### Terminal observers
+
+`commandTerminal: true` requires `entry`. The worker receives
+`{kind:"command-terminal",event:{commandId,durationMs,failureTag?},config:{enabled,thresholdMs,commands}}`.
+Success omits `failureTag`. This is an outer command event, with no argv,
+result, error details or broker inputs. A response is `{}` or
+`{notification:{_tag:"notify.desktop",title,body?,urgency?}}`. The host
+accepts printable titles up to 256 bytes, bodies up to 4096 bytes and
+`info`, `success` or `failure` urgency. It redacts before framing.
+
+The CLI dispatches after a selected app's `ops.start` returns, before the
+JSON or NDJSON result. It checks the original activation and rechecks each
+worker's owner. Disabled notifications skip dispatch. Invalid replies and
+worker failures cannot change the operation outcome or request an effect.
+Observers share the invocation budget. They don't run for previews,
+pre-dispatch failures, text output or single-envelope commands.
 
 ### Service execution
 
@@ -184,8 +204,10 @@ Check the effect grant before the action. A resolver read also requires
 `--allow-file=TYPE:PATH` for this invocation. Revocation blocks new calls
 and subsequent checks, not work already admitted.
 
-`sdk_planning.plan_project(plugins, request, redactor)` takes the invocation's
-`sdk.Plugins` and a `planner.PlanRequest` including `raw_document`.
+`sdk_planning.plan_project(plugins, loaded, host, move config)` takes the
+invocation's `sdk.Plugins`, `landofile.LoadScoped`, resolver host facts and
+`planner.PlanConfig`. The activation and observer selection stay outside
+the public plan.
 The admitted plan must also round-trip through
 the plan codec. There is no JSON decoder for authority. A command
 result is display data, never a plan input. Rebuild the snapshot per plan; a future
@@ -211,10 +233,10 @@ Coverage below is vocabulary, not a claim of implementation parity.
 | github-actions | Command, declared workflow reads | Arbitrary workflow enumeration |
 | schedule | App defaults and commands | Scheduler lowering and daemon operation |
 | sql | Commands, service argv | Snapshot participants, database movement |
-| notify-lando | No subscribers | Desktop notifications need native broker |
+| notify-lando | Terminal observer and validated notification event on streamed start | Other commands and desktop delivery |
 | lando3 | No translator | Translation and doctor checks |
 | lando4 | No translator | Translation |
-| template-mustache | No template engine | Template rendering |
+| template-mustache | Whole-file render command with explicit context | Engine selection before YAML loading |
 | proxy-traefik | No router or global services | Native route publication and TLS |
 | ssh-agent | No agent or global services | Native socket custody |
 | provider-docker | No provider | Native daemon access |

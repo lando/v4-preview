@@ -185,6 +185,10 @@ name, list it in `disablePlugins` in your user configuration.
 
 ## Choose a service example
 
+For a service with computed listeners, a whole-file renderer and a command
+observer, see [the three outside ports](ports/README.md). Their comparison
+test checks the full plan and sends real mail through the installed service.
+
 Copy the example's `.lando.yml` into the demo, install its directory and
 repeat review and activation for the package it selects. Unselected
 packages don't contribute, even when installed and reviewed.
