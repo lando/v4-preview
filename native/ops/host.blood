@@ -34,7 +34,7 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
-        if field.key == "sshAgent" || field.key == "gpgAgent" { continue }
+        if field.key == "sshAgent" || field.key == "gpgAgent" || field.key == "defaultSecretStore" { continue }
         if field.key == "hostProxy" && proxy_schemes(field.value).is_some() { continue }
         if field.key == "router" && published_ports_only(field.value) { continue }
         if !one_of(INERT_SETTINGS, field.key) {
@@ -76,6 +76,8 @@ pub fn project_agents(document: landofile.LoadScoped) -> Result<plan.AgentIntent
         .Err(issue) => .Err(issue),
     }
 }
+
+fn known_provider(id: str) -> bool { id is "lando" | "docker" | "podman" }
 
 pub fn host_provider() -> str needs { std.sys.Env, std.sys.Fs } {
     let env = state.Env.from_process()

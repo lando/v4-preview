@@ -50,14 +50,15 @@ fn lower_route_text(text: plan.RouteText, facts: Map<str, router.RouteFacts>) ->
     out
 }
 
+fn reads_route_urls(service: plan.ServicePlan) -> bool {
+    service.environment.entries().any { entry => entry.1 is .RouteText(_) }
+}
+
 /// Resolve against the router's acquisition, not the service listener or the preferred ports.
 pub fn prepare_route_url_bindings(desired: plan.AppPlan, paths: state.Paths, running: bool) -> PreparedRouteUrls
     needs { router.RouteProof } fails { Failure } {
     let authorities = Vec.new<(str, str, u64)>()
-    if running && desired.services.keys_view().any({ name =>
-        let service = desired.services.get_view(name) ?? return false
-        service.environment.entries().any { entry => entry.1 is .RouteText(_) }
-    }) {
+    if running && desired.services.values().any({ service => reads_route_urls(service) }) {
         if router.RouteProof.advertised(router.route_paths(global_app_root(paths))) is .Ok(ports) {
             authorities = router.authorities_for(desired.routes, ports)
         }
@@ -91,6 +92,61 @@ fn bind_route_urls(desired: plan.AppPlan, authorities: Vec<(str, str, u64)>) -> 
         proof.bindings.insert(name.clone(), provider_runtime.RouteBindings { environment, evidence: evidence.finish() })
     }
     proof
+}
+
+/// The bindings that give each service the URLs `record` was started with. Text
+/// it did not have yet becomes empty, so it still counts as a new setting.
+fn recorded_route_bindings(desired: plan.AppPlan, record: Option<plan.AppliedAppPlan>) -> Map<str, provider_runtime.RouteBindings> {
+    let out = Map.new<str, provider_runtime.RouteBindings>()
+    for name in desired.services.keys_view() {
+        let service = desired.services.lookup(name) ?? continue
+        if !reads_route_urls(service) { continue }
+        let known: Option<plan.ServicePlan> = match record { .Some(applied) => applied.services.lookup(name), .None => .None }
+        let environment = Map.new<str, str>()
+        for (key, value) in service.environment.entries() {
+            if !(value is .RouteText(_)) { continue }
+            let before: Option<plan.EnvironmentValue> = match known { .Some(applied) => applied.environment.lookup(key), .None => .None }
+            environment.insert(key.clone(), match before { .Some(.String(text)) => text.clone(), _ => "" })
+        }
+        out.insert(name.clone(), provider_runtime.RouteBindings { environment, evidence: std.json.Value.Null })
+    }
+    out
+}
+
+/// The record with the text its containers got instead of the expressions it keeps.
+fn with_recorded_urls(record: plan.AppliedAppPlan) -> plan.AppliedAppPlan {
+    let out = record.clone()
+    for name in record.services.keys_view() {
+        let service = record.services.lookup(name) ?? continue
+        let evidence = service.extensions.lookup(provider_runtime.ROUTE_URL_EVIDENCE) ?? continue
+        let facts = Map.new<str, router.RouteFacts>()
+        let environment = service.environment.clone()
+        for (key, value) in service.environment.entries() {
+            let .RouteText(text) = value else { continue }
+            for part in text.parts {
+                let .RouteUrlPart(read) = part else { continue }
+                let url = evidence.get_view(read.service).and_then({ move view => view.as_str() }) ?? continue
+                if recorded_facts(url) is .Some(found) { facts.insert(read.service.clone(), found) }
+            }
+            if (try lower_route_text(text, facts)) is .Ok(lowered) { environment.insert(key.clone(), .String(lowered)) }
+        }
+        service.environment = environment
+        out.services.insert(name.clone(), service)
+    }
+    out
+}
+
+/// Every fact of a route follows from its URL: scheme, hostname, optional port, path.
+fn recorded_facts(url: str) -> Option<router.RouteFacts> {
+    let scheme = if url.starts_with("https://") { "https" } else if url.starts_with("http://") { "http" } else { return .None }
+    let rest = url[scheme.len() + 3..].clone()
+    let authority = rest[..rest.find("/") ?? rest.len()].clone()
+    let colon = authority.find(":") ?? authority.len()
+    let public_port = if colon < authority.len() { authority[colon + 1..].clone() } else if scheme == "https" { "443" } else { "80" }
+    .Some(router.RouteFacts {
+        url: url.clone(), hostname: authority[..colon].clone(), origin: "$scheme://$authority",
+        scheme: scheme.clone(), public_port,
+    })
 }
 
 pub fn PreparedRouteUrls.verify(proof: PreparedRouteUrls, authorities: Vec<(str, str, u64)>) fails { Failure } {

@@ -84,7 +84,7 @@ def exercise(files, argv, reference=None):
             code, out, err = actual
             assert code == 2 and b"OpaqueCanary" not in out + err, (argv, code)
             if argv[-1] != "--format=json":
-                assert not out and err == b"This operation is unavailable in the native preview. Use the complete Lando CLI.\n"
+                assert not out and err == b"This operation is unavailable in the native preview. This build cannot do this. Change or remove the options you passed, or use another command.\n"
             else:
                 assert not err and b"NativeUnsupportedError" in out and b'"result"' not in out
 

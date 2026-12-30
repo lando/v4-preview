@@ -1,0 +1,265 @@
+namespace provider_runtime
+
+// What an apply does to a service's container. Applying, starting single services
+// and previewing all decide here, so a preview cannot promise something else.
+
+pub enum ContainerChange {
+    Kept,
+    Started,
+    Created,
+    Replaced { reason: str },
+    /// Kept or started as `running` says, unless one of the `open` facts turns out different.
+    Undecided { running: bool, open: Vec<str> },
+}
+
+/// What the container of a service has to look like to go on serving it.
+struct ExpectedContainer {
+    service: plan.ServicePlan,
+    labels: Map<str, str>,
+    /// Absent while the image is not known, because it is part of the fingerprint.
+    fingerprint: Option<str>,
+    /// What only the real command finds out.
+    open: Vec<str> = [],
+}
+
+fn CreateIdentity.expected(identity: CreateIdentity, service: plan.ServicePlan) -> ExpectedContainer {
+    ExpectedContainer { service: service.clone(), labels: identity.labels.clone(), fingerprint: .Some(identity.fingerprint.clone()) }
+}
+
+fn container_running(found: ContainerInspect) -> bool { found.State is .Some(state) && state.Running }
+
+/// `stopped` judges a running container as the stopped one it will be.
+fn judge_container(client: Client, app: plan.AppPlanBase, expected: ExpectedContainer, found: Option<ContainerInspect>, stopped: bool,
+    record: Option<plan.AppliedAppPlan>) -> ContainerChange needs { std.sys.Fs } fails { Failure } {
+    let current = found ?? return .Created
+    let _ = verify_container_owned(app, expected.service.name, current)?
+    if client.runtime.refresh { return .Replaced { reason: "reconcile" } }
+    let running = container_running(current) && !stopped
+    let open = expected.open.clone()
+    if replacement_reason(app, expected, current)? is .Some(reason) { return .Replaced { reason } }
+    if expected.fingerprint.is_none() {
+        match container_origin(record, expected.service, current)? {
+            .Some((before, service)) => {
+                if settled_projection(before, service)? != settled_projection(app, expected.service)? { return .Replaced { reason: "config" } }
+            },
+            .None => open.push("other-settings"),
+        }
+    }
+    if !open.is_empty() { return .Undecided { running, open } }
+    if running { .Kept } else { .Started }
+}
+
+fn replacement_reason(app: plan.AppPlanBase, expected: ExpectedContainer, found: ContainerInspect) -> Option<str> fails { Failure } {
+    if data_root(app).is_some() && container_labels_of(found).data_root.is_none() { return .Some("data-root") }
+    let planned = publications(expected.service)?
+    if !planned.is_empty() && !(planned.any { value => value.host_port.is_none() }) {
+        let wanted = [publication_binding(value) for value in planned]
+        let bound = bound_ports(found)
+        wanted.sort()
+        if !bound.is_empty() && bound != wanted { return .Some("publish-port") }
+    }
+    if !expected.open.contains("agent-forwarding") {
+        for target in [SSH_AGENT_DIRECTORY, GPG_AGENT_DIRECTORY] {
+            if planned_source(expected.service, target) != mounted_source(found, target) { return .Some("bind-source") }
+        }
+    }
+    let labels = (found.Config.clone().and_then { move config => config.Labels }) ?? Map.new<str, str>()
+    if !expected.open.contains("host-proxy") &&
+        labels.lookup(HOST_PROXY_CONTRACT_LABEL) != expected.labels.lookup(HOST_PROXY_CONTRACT_LABEL) { return .Some("bind-source") }
+    if found.NetworkSettings is .Some(settings) && settings.Networks is .Some(joined) {
+        for attachment in service_attachments(app, expected.service.name) {
+            if !joined.contains(attachment.name) { return .Some("network") }
+        }
+    }
+    // Only a first start proves that the environment upload completed.
+    if found.State is .Some(state) && !state.Running &&
+        (state.Status == "created" || (state.StartedAt ?? "").starts_with("0001-01-01T00:00:00")) { return .Some("config") }
+    match expected.fingerprint {
+        .Some(wanted) => if labels.lookup(CREATE_CONFIG_LABEL) != .Some(wanted.clone()) { return .Some("config") },
+        .None => if built_from_other_inputs(expected.service, found) { return .Some("config") },
+    }
+    .None
+}
+
+fn publication_binding(value: Publication) -> str {
+    let port = match value.host_port { .Some(number) => "$number", .None => "" }
+    "${value.port}/${value.transport}@${value.bind_address}:$port"
+}
+
+fn bound_ports(found: ContainerInspect) -> Vec<str> {
+    let out = Vec.new<str>()
+    let bindings = (found.HostConfig.clone().and_then { move host => host.PortBindings }) ?? return out
+    for key in bindings.keys_view() {
+        for binding in (bindings.lookup(key) ?? .None) ?? [] {
+            let address = match try std.sys.IpAddr.parse(binding.HostIp) { .Ok(ip) => ip.text(), .Err(_) => binding.HostIp.clone() }
+            let entry = "$key@$address:${binding.HostPort}"
+            if !out.contains(entry) { out.push(entry) }
+        }
+    }
+    out.sort()
+    out
+}
+
+fn planned_source(service: plan.ServicePlan, target: str) -> Option<str> {
+    for mount in service.mounts {
+        if mount_target(mount) != target { continue }
+        return .Some(match mount {
+            .Bind { value } => "bind:${value.source}",
+            .Volume { value } => "volume:${value.store}",
+            .Tmpfs { .. } => "tmpfs:",
+            .Inline { .. } => "inline:",
+        })
+    }
+    .None
+}
+
+fn mounted_source(found: ContainerInspect, target: str) -> Option<str> {
+    for mount in found.Mounts ?? [] {
+        if mount.Destination == target {
+            return .Some("${mount.Type}:${(if mount.Type == "volume" { mount.Name } else { mount.Source }) ?? ""}")
+        }
+    }
+    .None
+}
+
+/// Both names come from Lando's own builds, whose name changes with every input.
+fn built_from_other_inputs(service: plan.ServicePlan, found: ContainerInspect) -> bool {
+    let .Some(.Ref { value }) = service.artifact else { return false }
+    let config = found.Config ?? return false
+    let current = local_image_name(config.Image)
+    value.origin is .Some(.Build) && current.starts_with("lando-build-") && current != local_image_name(value.r#ref)
+}
+
+fn local_image_name(reference: str) -> str {
+    let name = reference.clone()
+    for prefix in ["docker.io/library/", "localhost/"] { if name.starts_with(prefix) { name = name[prefix.len()..].clone() } }
+    if name.ends_with(":latest") { name[..name.len() - 7].clone() } else { name }
+}
+
+/// The recorded service this very container was created from. A record can leave
+/// out the mounts Lando adds itself, so those of the planned service count too.
+fn container_origin(record: Option<plan.AppliedAppPlan>, planned: plan.ServicePlan, found: ContainerInspect)
+    -> Option<(plan.AppPlanBase, plan.ServicePlan)> needs { std.sys.Fs } fails { Failure } {
+    let applied = record ?? return .None
+    let before = applied.services.lookup(planned.name) ?? return .None
+    let labels = (found.Config.clone().and_then { move config => config.Labels }) ?? return .None
+    let app = applied.topology()
+    let completed = before.clone()
+    for mount in planned.mounts {
+        let target = mount_target(mount)
+        if mount_origin(mount) is .Some(.Integration) && !is_session_mount(planned, target) && !is_helper_mount(target) &&
+            !before.mounts.any({ other => mount_target(other) == target }) { completed.mounts.push(mount.clone()) }
+    }
+    plan.order_mounts(mut completed.mounts)
+    if helper_source(planned) is .Some(root) && helper_source(completed).is_none() { append_helper_mounts(mut completed, root)? }
+    for service in [before, completed] {
+        if (try create_identity(app, service)) is .Ok(identity) && labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint) {
+            return .Some((app, service.clone()))
+        }
+    }
+    .None
+}
+
+/// Everything a container is created with. Labels are Lando's own and have no setting to name.
+fn create_settings(app: plan.AppPlanBase, service: plan.ServicePlan) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { Failure } {
+    let unlabelled = Map.new<str, str>()
+    std.json.decode<Map<str, std.json.Value>>(create_projection_json(app, service, unlabelled)?) catch {
+        _ => fail Failure.InvalidJson { operation: "container.projection" },
+    }
+}
+
+/// Those settings without what a new image changes.
+fn settled_projection(app: plan.AppPlanBase, service: plan.ServicePlan) -> str needs { std.sys.Fs } fails { Failure } {
+    let fields = Vec.new<(str, str)>()
+    create_settings(app, service)?.for_each { name, value =>
+        if name != "artifact" && name != "artifactProvenance" { fields.push((name.clone(), canonical_json_value(value))) }
+    }
+    cj_obj(mut fields)
+}
+
+fn canonical_field(fields: Map<str, std.json.Value>, name: str) -> str {
+    match fields.lookup(name) { .Some(value) => canonical_json_value(value), .None => cj_null() }
+}
+
+fn json_fields(value: Option<std.json.Value>) -> Map<str, std.json.Value> {
+    let found = value ?? return Map.new<str, std.json.Value>()
+    std.json.decode<Map<str, std.json.Value>>(found.encode()) ?? Map.new<str, std.json.Value>()
+}
+
+fn changed_names(before: Map<str, std.json.Value>, after: Map<str, std.json.Value>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for fields in [before.clone(), after.clone()] {
+        for name in fields.keys_view() {
+            if !out.contains(name) && canonical_field(before, name) != canonical_field(after, name) { out.push(name.clone()) }
+        }
+    }
+    out
+}
+
+fn mount_origin(mount: plan.MountPlan) -> Option<plan.MountOrigin> {
+    match mount {
+        .Bind { value } => value.origin, .Volume { value } => value.origin,
+        .Tmpfs { value } => value.origin, .Inline { value } => value.origin,
+    }
+}
+
+/// The mounts the user asked for, by target.
+fn authored_mounts(fields: Map<str, std.json.Value>, service: plan.ServicePlan) -> Map<str, std.json.Value> {
+    let out = Map.new<str, std.json.Value>()
+    let rows = fields.lookup("mounts") ?? return out
+    let own = Vec.new<str>()
+    for mount in service.mounts {
+        let origin = mount_origin(mount)
+        if !(origin is .None || origin is .Some(.Authored)) { own.push(mount_target(mount)) }
+    }
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? continue
+        let target = jstr(row, "target") ?? continue
+        if !own.contains(target) { out.insert(target, row.to_owned()) }
+    }
+    out
+}
+
+fn is_built(service: plan.ServicePlan) -> bool {
+    match service.artifact { .Some(.Ref { value }) => value.origin is .Some(.Build), .Some(_) => true, .None => false }
+}
+
+/// The Landofile settings that differ between two plans of one service, by name only.
+fn changed_settings(record: Option<plan.AppliedAppPlan>, app: plan.AppPlanBase, service: plan.ServicePlan)
+    -> Vec<str> needs { std.sys.Fs } fails { Failure } {
+    let applied = record ?? return []
+    let old = applied.services.lookup(service.name) ?? return []
+    let before = create_settings(applied.topology(), old)?
+    let after = create_settings(app, service)?
+    let differing = changed_names(before, after)
+    let out = Vec.new<str>()
+    if differing.contains("artifact") || differing.contains("artifactProvenance") {
+        out.push(if differing.contains("artifact") && !(is_built(old) && is_built(service)) { "image" } else { "build" })
+    }
+    for name in ["command", "entrypoint"] { if differing.contains(name) { out.push(name.clone()) } }
+    let stop = (json_fields(before.lookup("supervision")), json_fields(after.lookup("supervision")))
+    if !stop.0.is_empty() && !stop.1.is_empty() {
+        for pair in [("stopSignal", "stop_signal"), ("stopTimeout", "stop_grace_period")] {
+            if canonical_field(stop.0, pair.0) != canonical_field(stop.1, pair.0) { out.push(pair.1.clone()) }
+        }
+    }
+    for pair in [("init", "init"), ("user", "user"), ("projectUser", "projectUser"), ("workingDirectory", "working_dir")] {
+        if differing.contains(pair.0) { out.push(pair.1.clone()) }
+    }
+    let named = Vec.new<str>()
+    for plan in [old.clone(), service.clone()] {
+        if plan.extensions.lookup("@lando/core/environment-settings") is .Some(settings) && settings.get_view("keys") is .Some(keys) {
+            for i in 0..keys.len() { if keys.at_view(i) is .Some(key) && key.as_str() is .Some(name) { named.push(name) } }
+        }
+    }
+    for name in changed_names(json_fields(before.lookup("environment")), json_fields(after.lookup("environment"))) {
+        if named.contains(name) { out.push("environment.$name") }
+    }
+    for target in changed_names(authored_mounts(before, old), authored_mounts(after, service)) { out.push("mounts.$target") }
+    for name in ["healthcheck", "readiness"] { if differing.contains(name) { out.push(name.clone()) } }
+    if differing.contains("exposedPorts") || differing.contains("publications") { out.push("endpoints") }
+    if differing.contains("hostAliases") { out.push("extra_hosts") }
+    if differing.contains("networks") { out.push("networks") }
+    for name in changed_names(json_fields(before.lookup("knobs")), json_fields(after.lookup("knobs"))) { out.push(name.clone()) }
+    out
+}

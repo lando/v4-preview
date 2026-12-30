@@ -106,7 +106,7 @@ fn bad_setting(name: str) -> GlobalError {
 pub fn unported(feature: str) -> GlobalError {
     GlobalError {
         tag: "NativeUnsupportedError", message: "$feature is not available for the global app in the native preview.",
-        remediation: "Use the complete Lando CLI.",
+        remediation: "This build cannot do this. If a setting asks for it, change or remove it, then retry.",
     }
 }
 
@@ -143,7 +143,7 @@ fn coordination_error(error: state.LockError) -> GlobalError {
 pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applied: Option<plan.AppliedAppPlan>, operation: str)
     -> provider_runtime.CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { GlobalError } {
     let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path,
-        ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper, .None)
+        ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper)
     runtime.core_version = ctx.version.clone()
     runtime.refresh = ctx.refresh
     let expected: Option<provider_runtime.EngineIdentity> = match applied {
@@ -161,6 +161,10 @@ pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applie
 
 pub fn provider_error(error: provider_runtime.Failure, operation: str) -> GlobalError {
     let (tag, message) = match error {
+        .ArtifactBuild { provider, service, message, remediation } => return GlobalError {
+            tag: "ArtifactBuildError", operation: "buildArtifact", message: message.clone(), remediation: remediation.clone(),
+            provider_id: provider.clone(), service: service.clone(),
+        },
         .Refused { message } | .InvalidPlan { message } => ("GlobalAppError", message.clone()),
         .MissingService { service } => ("GlobalAppError", "Service $service is not in the global plan."),
         .Http { operation: call, status, body } => ("ProviderUnavailableError", "The engine refused $call with HTTP $status.${engine_reason(body.expose())}"),
@@ -168,6 +172,7 @@ pub fn provider_error(error: provider_runtime.Failure, operation: str) -> Global
         .DockerEndpoint => return unported("The provider docker"),
         .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } => ("ProviderUnavailableError", "Lando's container engine is not running."),
         .MongoVersion { service, .. } => ("GlobalAppError", "Service $service exited during startup."),
+        .Transport { reason, .. } if reason is .Cancelled => ("CommandCancelledError", "The command was cancelled."),
         .Transport { operation: call, .. } => ("ProviderUnavailableError", "Lando could not reach its container engine for $call."),
         .ImagePull { image, status, cause, .. } => ("ProviderUnavailableError", if status == 200 { "Could not pull container image $image: $cause." }
             else { "Could not pull container image $image (HTTP $status): $cause." }),
@@ -176,6 +181,7 @@ pub fn provider_error(error: provider_runtime.Failure, operation: str) -> Global
         .InvalidJson { operation: call } => ("ProviderUnavailableError", "The container engine sent an unreadable answer to $call."),
         .State { message, .. } => ("StateStoreError", message.clone()),
         .Unsupported { feature } => return unported(feature),
+        .Publication(site) => ("GlobalAppError", "An earlier ${site.action} of volume ${site.store} was cut short, and Lando could not finish it."),
     }
     GlobalError {
         tag, message, operation: operation.clone(),

@@ -38,9 +38,10 @@ Name every other difference as a defect or a deliberate decision.
 | `provider` | Plan lowering, apply, stop, remove, exec, logs, build, pull, ownership. Docker and Podman dialects | `engineapi` |
 | `state` | Lando roots, installation config, atomic versioned stores, locks, app registry, applied plans | `Fs` |
 | `router` | Global app, Traefik configuration, certificate authority and leaves, host proxy, socket-helper ownership and apply-time revalidation | `state`, `provider`, host port and unit observations |
+| `events` | The typed event stream: `Event`, the `Sink` service every package emits through, and `Tree` for task trees | `Clock` |
 | `ops` | Lifecycle operations over the services above. Emits typed events, returns typed results | services only |
 | `sdk` | Plugin contract, discovery, trust, isolated execution, contributions | worker process |
-| `ui` | Envelopes, NDJSON frames, tables, prompts, redaction | `Stdio`, `Tty` |
+| `ui` | Envelopes, NDJSON frames, the event consumers, tables, prompts, redaction | `Stdio`, `Tty` |
 | `cli` | One command table: argv to typed options to an `ops` call to a rendered result | wiring only |
 
 An owner may split a package. Two packages never implement one concern: replacing
@@ -72,6 +73,56 @@ code means moving its callers and deleting the old path in the same change.
    SHA-256 verification, and runtime archives extract in-process through
    `acquire.Sources.archive` into a private staging directory. No host `curl`
    or `tar` subprocess is used by setup.
+
+## Events and progress
+
+A command tells its reader what it is doing through one stream. `ops`, `provider`,
+`global`, scratch, builds and `cli` all emit through the service `events.Sink`:
+
+```blood
+pub service Sink { fn emit(event: Event) -> () }
+```
+
+- **Typed at the source.** `events.Event` has one variant per event of the
+  reference's public stream. The wire name and the payload's key order come from
+  the variant (`Event.tag`, `Event.payload`), the plain line from `Event.line`.
+  A call site never spells an event name. A new event is a new variant.
+- **Task trees go through `events.Tree`.** It ports the reference's tree
+  controller: it prefixes child ids, measures durations, settles a child and the
+  tree at most once, and counts, so a closing event always agrees with its children.
+- **One consumer per output mode**, chosen once in the CLI dispatch from
+  `ui.Policy.route`: line narration and the live tree on stderr, the verbose and
+  JSON dumps, and NDJSON frames on stdout. Emitters do not know the mode.
+- **One redaction.** A consumer writes a payload only through `ui.Redactor`
+  (`Redactor.event` for a frame), with the invocation's tokens and every value a
+  secret store returned so far. Nothing else writes an event.
+- **Emitting cannot change an outcome.** `emit` has no failure row. It stamps the
+  event and hands it to the consumer. A consumer that cannot write (closed
+  stderr, a reader that fell behind) drops the event and counts it; the count
+  becomes the `LANDO_EVENT_FRAMES_DROPPED` warning of the result.
+- **Order is emission order.** Events reach the reader in the order `emit` was
+  called. Operations run their services one after another, so where the
+  reference starts services concurrently and its order varies between runs,
+  native always produces the same one of the reference's orders: plan order for
+  what is announced, dependency order for what is done.
+
+Designs weighed:
+
+1. *Events as part of the result* (`Completed<T>` grows an event list that the
+   CLI prints at the end, as `warnings` do). Needs no service, but nothing
+   appears while a start runs for 20 seconds, and a failure path loses its
+   events unless every failure type carries them too. Rejected.
+2. *Each package its own narrow progress service* (`provider_runtime.ImageProgress`
+   was one), adapted to output in the CLI. Each owner stays independent, but
+   the stream's order and the redaction would be assembled in the CLI from
+   several services, and every new producer adds a service to every `needs`
+   row between it and `main`. Rejected; `ImageProgress` is gone.
+3. *One sink service carrying one closed event type* (chosen). One `needs`
+   entry, one place that orders, stamps, redacts and writes. The cost is that
+   every producer depends on the `events` package, which depends only on `plan`.
+
+Inside design 3 the consumer may write on the emitting thread or behind a
+bounded queue. The interface is the same for both.
 
 ## Evidence
 

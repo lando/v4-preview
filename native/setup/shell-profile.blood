@@ -177,7 +177,7 @@ fn append_profile(path: str, text: str, how: std.sys.OpenHow) -> Result<ProfileO
         return .Err(profile_failure(path))
     }
     defer std.sys.Fs.close_quiet(move fd)
-    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { return .Err(profile_failure(path)) }
+    if state.fd_owner(fd, path) != 0 { return .Err(profile_failure(path)) }
     let .Ok(info) = try std.sys.Fs.stat_fd(fd) else { return .Err(profile_failure(path)) }
     let .Ok(named) = try std.sys.Fs.lstat(path) else { return .Err(profile_failure(path)) }
     if !same_profile_file(info, named) || (try std.sys.Fs.write_all(fd, std.bytes.of_str(text))).is_err() {
@@ -191,7 +191,7 @@ fn replace_profile(path: str, expected: str, next: str) -> Result<ProfileOutcome
     let .Ok(fd) = try std.sys.Fs.open(path, .WriteOnlyNoFollow) else { return .Err(profile_failure(path)) }
     defer std.sys.Fs.close_quiet(move fd)
     let .Ok(info) = try std.sys.Fs.stat_fd(fd) else { return .Err(profile_failure(path)) }
-    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 || !(info.kind is .File) {
+    if state.fd_owner(fd, path) != 0 || !(info.kind is .File) {
         return .Err(profile_failure(path))
     }
     let .Ok(stage) = try std.sys.AtomicFile.create(path, info.mode.to_u32() & 511) else {

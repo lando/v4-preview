@@ -6,10 +6,10 @@ namespace lando
 /// Flags the reference has and the native command does not do yet.
 fn unported_flags(id: str) -> Vec<str> {
     match id {
-        "app:start" => ["dry-run", "park", "web", "no-snapshot", "restore-point"],
-        "app:restart" => ["dry-run", "no-snapshot", "restore-point"],
-        "app:rebuild" => ["dry-run", "no-snapshot", "restore-point"],
-        "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
+        "app:start" => ["park", "web", "no-snapshot", "restore-point"],
+        "app:restart" => ["no-snapshot", "restore-point"],
+        "app:rebuild" => ["no-snapshot", "restore-point"],
+        "app:destroy" => ["provider", "root", "purge", "purge-caches"],
         "app:info" => ["deep", "create-config", "web"],
         "app:exec" => ["interactive"],
         "apps:list" => ["prune"],
@@ -31,18 +31,76 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
     ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
 }
 
-layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
-    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
-        match stage {
-            .Pulling => std.sys.Stdio.eprintln("Pulling image for $service"),
-            .Building => std.sys.Stdio.eprintln("Building image for $service"),
-            .Ready => {},
+/// Narrates a command's events on stderr, one line each.
+layer LineEvents: events.Sink needs { std.sys.Stdio } {
+    fn emit(event: events.Event) -> () {
+        if event.line() is .Some(text) {
+            for line in text.split("\n") { std.sys.Stdio.eprintln(ui.escape_diagnostic(line)) }
         }
     }
 }
 
+/// Collects what a lifecycle command resolved from secret stores, so that nothing it prints can repeat it.
+layer HiddenSecrets(values: std.sync.Shared<std.sync.Mutex<Vec<str>>>): ops.SecretOutput {
+    fn hide(found: Vec<str>) -> () {
+        values.with_mutex { known => for value in found { if !known.contains(value) { known.push(value.clone()) } } }
+    }
+}
+
+/// How a program can print `values`, as the reference's output layers spell them: with either
+/// line ending, URI-encoded, escaped in JSON, and in base64. A spelling too plain to tell from
+/// ordinary output is left out, as it is there.
+fn hidden_spellings(values: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for value in values {
+        let endings: Vec<str> = [value.clone()]
+        if value.contains("\n") {
+            let lf = std.text.replace(value, "\r\n", "\n")
+            endings.push(lf.clone())
+            endings.push(std.text.replace(lf, "\n", "\r\n"))
+        }
+        for spelling in endings {
+            let strict = planner.encode_uri_component(spelling)
+            let loose = strict.clone()
+            for (escaped, plain) in [("%21", "!"), ("%2A", "*"), ("%27", "'"), ("%28", "("), ("%29", ")")] {
+                loose = std.text.replace(loose, escaped, plain)
+            }
+            let quoted = std.json.encode(spelling)
+            let bytes = std.bytes.of_str(spelling)
+            for variant in [spelling.clone(), loose, strict, quoted[1..quoted.len() - 1].clone(),
+                std.enc.base64_str(bytes.view_of(), .Standard), std.enc.base64_str(bytes.view_of(), .StandardNoPad),
+                std.enc.base64_str(bytes.view_of(), .Url), std.enc.base64_str(bytes.view_of(), .UrlNoPad)] {
+                if ops.usable_redaction(variant) && !out.contains(variant) { out.push(variant.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// A value can come back in any text, such as an engine's answer or what a container printed.
+fn without_secrets(move response: support.Response, values: Vec<str>) -> support.Response {
+    if values.is_empty() { return response }
+    let hide = ui.redactor(hidden_spellings(values))
+    response.text = hide.literals(response.text)
+    response.notice = hide.literals(response.notice)
+    response.events = [hide.literals(event) for event in response.events]
+    response
+}
+
+test "what a secret store supplied is hidden in every spelling the reference hides" {
+    let shown = support.Response {
+        text: "{\"error\":\"auth s3cr3t-Demo/Value+1 failed\",\"header\":\"Basic czNjcjN0LURlbW8vVmFsdWUrMQ==\",\"quoted\":\"say \\\"hi\\\" 4ever\"}",
+        notice: "retry with ?token=s3cr3t-Demo%2FValue%2B1", events: ["line one\r\nline two", "port 1234"],
+    }
+    let hidden = without_secrets(move shown, ["s3cr3t-Demo/Value+1", "say \"hi\" 4ever", "line one\nline two", "1234"])
+    assert hidden.text == "{\"error\":\"auth [redacted] failed\",\"header\":\"Basic [redacted]\",\"quoted\":\"[redacted]\"}"
+    assert hidden.notice == "retry with ?token=[redacted]"
+    // Four digits are too common to hide, so they hide nothing.
+    assert hidden.events == ["[redacted]", "port 1234"]
+}
+
 fn ops_command(id: str, inv: Invocation) -> support.Response
-    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks, acquire.Sources,
         HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
         std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, fetch.Native } {
     let began = std.sys.Clock.now()
@@ -50,9 +108,19 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
     let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
-    if previews && inv.trust_project { return preview_conflict(id, inv) }
+    if previews && inv.trust_project {
+        return refused_flags(id, "trust-project", "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval.",
+            "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.", inv)
+    }
+    if id == "app:destroy" && is_set(input, "keep-data") {
+        let against = ["volumes", "purge"].to_vec().filter { name => is_set(input, name) }
+        if !against.is_empty() {
+            return refused_flags(id, "keep-data", "lando destroy: --keep-data cannot be combined with ${std.text.join(against.map { name => "--$name" }, " or ")}.",
+                "Keep --keep-data and remove --volumes and --purge, or omit --keep-data to delete named data volumes.", inv)
+        }
+    }
     for name in unported_flags(id) {
-        if is_set(input, name) && !(previews && name == "dry-run") { return not_ported(id, "--$name", inv) }
+        if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
@@ -70,6 +138,10 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    if id == "app:destroy" && is_set(input, "dry-run") {
+        let keep_data = is_set(input, "keep-data")
+        return run_destroy_preview(request, keep_data, inv) catch { error => ops_failure(id, error, "", inv) }
     }
     let observer: Option<str> = .None
     let info_error: Option<sdk.PluginError> = .None
@@ -98,14 +170,15 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }
     }
     if previews {
-        return match try ops.check_preview(request, id) {
-            .Ok(_) => not_ported(id, "--dry-run", inv),
+        return match try ops.preview(request, id) {
+            .Ok(result) => completed(id, std.json.encode(result), preview_text(result), [], inv),
             .Err(error) => ops_failure(id, error, "", inv),
         }
     }
     if activating || id is "app:stop" | "app:destroy" {
         let failure: Option<str> = .None
-        let result = provide { AppImageProgress } {
+        let hidden = std.sync.Shared.new_mutex(Vec.new<str>())
+        let answered = provide { LineEvents, HiddenSecrets(hidden) } {
             run_lifecycle(id, request, input, inv) catch {
                 ops.StartFailure { error, left } => {
                     failure = .Some(error.tag())
@@ -119,6 +192,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
                 },
             }
         }
+        let result = without_secrets(move answered, hidden.with_mutex { known => known.clone() })
+        hidden.release_mutex()
         if observer is .Some(activation) {
             PluginBudget.resume()
             let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
@@ -140,9 +215,9 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             completed(id, std.json.encode(result), info_text(result), [], inv)
         },
         "app:exec" => executed(id, request, input, inv),
-        "db:export" => exported_database(request, input, inv),
-        "db:import" => imported_database(request, input, inv),
-        "db:snapshot" => snapshot_database(request, input, inv),
+        "db:export" => provide { LineEvents } { exported_database(request, input, inv) },
+        "db:import" => provide { LineEvents } { imported_database(request, input, inv) },
+        "db:snapshot" => provide { LineEvents } { snapshot_database(request, input, inv) },
         "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
@@ -154,22 +229,20 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     }
 }
 
-fn preview_conflict(id: str, inv: Invocation) -> support.Response {
-    let message = "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval."
-    let remediation = "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first."
+fn refused_flags(id: str, flag: str, message: str, remediation: str, inv: Invocation) -> support.Response {
     if is_machine(inv) {
         let extra = Vec.new<(str, std.json.Value)>()
-        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", "trust-project"), ("kind", "flag")] {
+        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", flag.clone()), ("kind", "flag")] {
             extra.push((pair.0.clone(), std.json.Value.Str(pair.1.clone())))
         }
         let document = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
-            error: ui.TaggedError { tag: "CommandInputValidationError", message, remediation, extra },
+            error: ui.TaggedError { tag: "CommandInputValidationError", message: message.clone(), remediation: remediation.clone(), extra },
         }) }
         let yaml: Option<str> = if inv.format == "yaml" { (try ui.yaml_envelope(document)).ok() } else { .None }
         return support.Response { text: yaml ?? ui.json_envelope(document), status: 2 }
     }
-    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
-        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
+    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message.clone(), remediation: remediation.clone(),
+        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: flag.clone() },
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
     text_failure(inv, report, 2)
 }
@@ -190,7 +263,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
     }
     let keyboard = std.sys.Stdio.is_tty(0)
     if keyboard && std.sys.Stdio.is_tty(1) && !is_set(input, "no-interactive") {
-        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input, or use the complete Lando CLI.")
+        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input instead.")
     }
     let unreadable = false
     let unread = false
@@ -281,15 +354,18 @@ fn destroy_question(keep_data: bool) -> str {
 }
 
 /// Why the command may not go on: the user said no, or nobody could be asked.
-fn confirm_lifecycle(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation)
-    needs { HostSignals, std.sys.Poll, std.sys.Stdio } fails { ops.Failure } {
+fn confirm_lifecycle(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation, alternative: str = "")
+    needs { HostSignals, std.sys.Env, std.sys.Poll, std.sys.Stdio } fails { ops.Failure } {
     if is_set(input, "yes") { return }
-    if inv.format != "text" || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
-        fail .Confirmation { command: id.clone(), steps }
+    // Nobody watches a CI job, even one with a terminal.
+    let ci = state.Env.from_process().get_non_empty("CI") ?? "false"
+    if inv.format != "text" || is_set(input, "no-interactive") || !(ci is "false" | "0") ||
+        !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
+        fail .Confirmation { command: id.clone(), steps, alternative: alternative.clone() }
     }
     match ask_yes_no(question) {
         .Yes => {},
-        .No => fail .Confirmation { command: id.clone(), steps, declined: true },
+        .No => fail .Confirmation { command: id.clone(), steps, declined: true, alternative: alternative.clone() },
         .Interrupted => fail .Cancelled,
     }
 }
@@ -314,24 +390,46 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 }
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    failure_with_cleanup(id, error, .None, notice, inv)
+}
+
+/// The failure, and after it a cleanup problem that must not take its place.
+fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure>, notice: str, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     let status: u8 = match error {
         .Cancelled => 130, .NotPorted { .. } => 2, .Global { error: found } => if found.tag == "NativeUnsupportedError" { 2 } else { 1 }, _ => 1,
     }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
+    let body = message.clone()
+    if error is .SecretsUnavailable { failures } {
+        for failure in failures { body.push("\n${std.text.join(failure.services, ", ")}: ${failure.message} ${failure.remediation}") }
+    }
     let fields = error.fields()
     let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
         .Some(validation.map { issue => issue.validation_json() })
     } else { .None }
-    let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
+    let (refused, declined): (Option<trust.HostApprovalRequired>, bool) = match error {
+        .HostApproval { refusal, declined } => (.Some(refusal.clone()), declined),
+        .Scratch { approval, declined, .. } => (approval.clone(), declined),
+        _ => (.None, false),
+    }
+    let wanted: Vec<trust.ApprovalItem> = match refused { .Some(refusal) => refusal.items.clone(), .None => [] }
     if is_machine(inv) {
-        if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
+        if !wanted.is_empty() {
+            if error is .Scratch { .. } {
+                fields = fields.map { field => if field.0 == "cause" { ("cause", with_items(field.1, approval_items(wanted))) } else { field.clone() } }
+            } else { fields.push(("items", approval_items(wanted))) }
+        }
         let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
-        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged,
+            additional: if cleanup is .Some(problem) { [ui.Secondary { role: .Cleanup, error: ui.TaggedError {
+                tag: problem.tag(), message: problem.message(), remediation: problem.remediation(), extra: problem.fields() } }] } else { [] },
+        }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     let remediation = error.remediation()
-    if error is .Global { .. } { fields = with_cause(fields, mut message, mut remediation) }
+    if error is .Global { .. } { fields = with_cause(fields, mut body, mut remediation) }
     for field in fields {
         if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
@@ -346,6 +444,9 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
             .Object { .. } => if field.0 == "cause" {
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
+                if refused is .Some(refusal) { extra.push(ui.Detail { key: "appRoot", value: refusal.app_root.clone() }) }
+            } else if field.0 == "app" {
+                extra.push(ui.Detail { key: "appId", value: json_text(.Some(field.1.clone()), "id") })
             },
             .List(items) => {
                 let names = Vec.new<str>()
@@ -358,15 +459,17 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
         }
     }
     extra = in_report_order(extra)
-    if error is .HostApproval { refusal, declined } && !declined {
+    if refused is .Some(refusal) && !declined {
         let blocks = wanted.map { item => human_item(item, refusal.app_root) }
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation, extra,
+        primary: ui.Failure { code: error.tag(), body, remediation, extra,
             structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
+        additional: if cleanup is .Some(problem) { [ui.AdditionalError { role: .Cleanup, failure: ui.Failure {
+            code: problem.tag(), body: problem.message(), remediation: problem.remediation() } }] } else { [] },
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
     }, status)
     if !notice.is_empty() { reply.text.push("\n⚠ $notice") }
@@ -414,13 +517,25 @@ fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
     "$label did not complete. Resources were left in place. Running: ${listed(left.running)}; created/stopped: ${listed(left.stopped)}; unverified: ${listed(left.unverified)}. Inspect `lando info` and `lando logs`$next Run `lando stop` to shut down or `lando destroy --keep-data` to tear down the app without deleting named data volumes."
 }
 
+/// The cause of a failure with the listed items after the folder they are about.
+fn with_items(cause: std.json.Value, items: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = cause else { return cause.clone() }
+    let out = std.json.object()
+    let listed: Option<std.json.Value> = .Some(items.clone())
+    for at in 0..keys.view_of().len() {
+        out.push(keys.view_of()[at].clone(), values.view_of()[at].clone())
+        if keys.view_of()[at] == "appRoot" && listed.take() is .Some(rows) { out.push("items", rows) }
+    }
+    out.finish()
+}
+
 fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
     ui.redactor([]).value(json_value(state.encode_json(item_list(items)))) ?? std.json.Value.Str("[redacted]")
 }
 
 /// The reference's report names these first, in this order.
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode"].to_vec()
+    let first = ["appId", "providerId", "cause", "kind", "appRoot", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }

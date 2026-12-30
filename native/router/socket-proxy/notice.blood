@@ -1,0 +1,102 @@
+namespace socket_proxy
+
+/// Why the router answers on other ports than 80 and 443, and what to do about it.
+pub struct HelperNotice {
+    pub reason: str,
+    pub message: str,
+    pub remediation: Option<str> = .None,
+}
+
+enum UnitOwner { Nobody, Ours, Unmarked, Unstamped, Conflicting, Other(str) }
+
+/// What a start says when it could not use the preferred ports. `moved_http` and
+/// `moved_https` tell that 80 or 443 was wanted and another port chosen. Nothing
+/// on the host changes: only setup installs or takes over a helper.
+pub fn start_notice(installation: state.Paths, moved_http: bool, moved_https: bool) -> Option<HelperNotice>
+    needs { std.sys.Net, std.sys.Process, std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return .None }
+    let paths = artifact_paths()
+    let http = bind_state(80)
+    let https = bind_state(443)
+    let blocked = moved_http && (http is .Denied || http is .Occupied && helper_listens("lando-proxy-http.socket", paths[0], 80)) ||
+        moved_https && (https is .Denied || https is .Occupied && helper_listens("lando-proxy-https.socket", paths[2], 443))
+    if !blocked { return .None }
+    let root = canonical_root(installation.roots.user_data_root) ?? installation.roots.user_data_root.clone()
+    match unit_owner([artifact_at(path) for path in paths], root) {
+        .Nobody => if (http is .Denied || https is .Denied) && (std.sys.Fs.exists("/run/systemd/system") ?? false) { .Some(HelperNotice {
+            reason: "setup-needed", message: "Ports 80 and 443 need Lando's port helper. Lando keeps its fallback ports until then.",
+            remediation: .Some("Only `lando setup` or `lando doctor --fix` installs it, after asking."),
+        }) } else { .None },
+        .Ours => .None,
+        .Other(owner) => .Some(other_owner(owner, std.sys.Fs.exists(owner) ?? true)),
+        .Unmarked => .Some(HelperNotice {
+            reason: "unmarked", message: "Lando cannot use the port helper on this host because its systemd unit files were not created by Lando.",
+        }),
+        .Unstamped => .Some(HelperNotice {
+            reason: "unattributed", message: "Lando cannot use the port helper from an older Lando build.",
+            remediation: .Some("Run `lando setup` to take it over."),
+        }),
+        .Conflicting => .Some(HelperNotice {
+            reason: "mixed", message: "The socket proxy on ports 80 and 443 needs a manual check.", remediation: .Some("Run `lando doctor` for details."),
+        }),
+    }
+}
+
+fn other_owner(root: str, exists: bool) -> HelperNotice {
+    if exists {
+        return HelperNotice {
+            reason: "other-root", message: "Router socket proxy on ports 80 and 443 belongs to the Lando installation with data root $root.",
+        }
+    }
+    HelperNotice {
+        reason: "missing-root", message: "Lando cannot use the port helper left by a removed Lando install ($root).",
+        remediation: .Some("Run `lando setup` to take it over."),
+    }
+}
+
+/// Who installed the units. The polkit rule comes last; often only root can
+/// read it, and then the unit files alone say it.
+fn unit_owner(all: Vec<Artifact>, root: str) -> UnitOwner {
+    let units = all[0..4].to_vec()
+    let last = all[4].clone()
+    if !(last is .Unreadable && units.any { unit => unit is .Regular(_) }) { units.push(last) }
+    let found = units.filter { unit => !(unit is .Absent) }
+    if found.is_empty() { return .Nobody }
+    let marks = 0u64
+    for unit in found {
+        let .Regular(text) = unit else { return .Conflicting }
+        let lines = text.split("\n")
+        if lines.contains(marker(false)) || lines.contains(marker(true)) { marks += 1 }
+    }
+    if marks == 0 { return .Unmarked }
+    if marks != found.len() { return .Conflicting }
+    let seen: Option<Stamp> = .None
+    for unit in found {
+        let .Regular(text) = unit else { return .Conflicting }
+        let value = match try stamp(text, text.split("\n").contains(marker(true))) { .Ok(found) => found, .Err(_) => return .Conflicting }
+        if seen is .Some(previous) && previous != value { return .Conflicting }
+        seen = .Some(value.clone())
+    }
+    match seen {
+        .Some(.Owner(owner)) => if owner == root { .Ours } else { .Other(owner.clone()) },
+        _ => .Unstamped,
+    }
+}
+
+fn owner_of(move a: Artifact, move b: Artifact, move last: Artifact) -> UnitOwner {
+    unit_owner([a, b, .Absent, .Absent, last], "/home/me/lando")
+}
+
+test "the port helper's units say which install they belong to" {
+    let unit = "# lando-proxy-socket-helper\n"
+    let mine = "$unit# lando-data-root: \"/home/me/lando\"\n"
+    let rule = "// lando-proxy-socket-helper\n// lando-data-root: \"/home/me/lando\"\n"
+    assert owner_of(.Absent, .Absent, .Absent) is .Nobody
+    assert owner_of(.Regular(mine.clone()), .Regular(mine.clone()), .Regular(rule)) is .Ours && owner_of(.Regular(mine.clone()), .Absent, .Unreadable) is .Ours
+    assert owner_of(.Regular(unit.clone()), .Regular(unit.clone()), .Unreadable) is .Unstamped
+    assert owner_of(.Regular("[Unit]\n"), .Absent, .Absent) is .Unmarked
+    assert owner_of(.Regular(mine.clone()), .Regular(unit.clone()), .Absent) is .Conflicting && owner_of(.Regular(mine.clone()), .Regular("[Unit]\n"), .Absent) is .Conflicting
+    assert owner_of(.Regular(mine.clone()), .Unsafe, .Absent) is .Conflicting && owner_of(.Unreadable, .Absent, .Absent) is .Conflicting
+    assert owner_of(.Regular("$unit# lando-data-root: lando\n"), .Absent, .Absent) is .Conflicting
+    assert owner_of(.Regular(mine.replace("/home/me", "/home/other")), .Absent, .Absent) is .Other(owner) && owner == "/home/other/lando"
+}

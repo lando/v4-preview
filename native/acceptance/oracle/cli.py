@@ -143,9 +143,10 @@ def check(binary: str) -> int:
     answers = json.loads(STORE.read_text(encoding="utf-8"))
     for answer in answers.values():
         # Older captures stored the real fixture root rather than its placeholder.
-        answer["err"] = STORED_REPORT_ROOT.sub(
-            "logsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache", answer["err"],
-        )
+        captured = STORED_REPORT_ROOT.search(answer["err"])
+        if captured:
+            report = STORED_REPORT_ROOT.sub("logsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache", answer["err"])
+            answer["err"] = report.replace(captured["root"] + "/", "<tmp>/")
     found = collect(Path(binary).resolve())
     implemented: set[str] = set()
     refused_names: set[str] = set()

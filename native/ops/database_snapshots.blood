@@ -215,7 +215,7 @@ priv fn snapshot_entries(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs 
 }
 
 pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResult
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+    needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
         std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let command = "db:snapshot"
     let session = open_session(request, command, false)?
@@ -237,11 +237,12 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
             }
             let capture: Option<Failure> = .None
             let observation: Option<Failure> = .None
-            provider_runtime.with_quiet_database(engine, locked, record, target.service, session.cancel, { owned, running =>
+            provider_runtime.with_quiet_database(engine, locked, record, target.service, session.cancel, false, { owned, state =>
                 let observed = try {
-                    if !running { fail .ServiceNotRunning { service: target.service.clone(), state: .None, exit_code: .None } }
+                    if !state.running { fail .ServiceNotRunning { service: target.service.clone(), state: .None, exit_code: .None } }
                     let spec = database_client(record, target.service, .Version, command)?
-                    database_query(engine, owned, session.cancel, spec, command)?
+                    if state.starting { wait_for_database_query(engine, owned, session.cancel, spec, command)? }
+                    else { database_query(engine, owned, session.cancel, spec, command)? }
                 }
                 match observed {
                     .Ok(value) => if value.is_empty() {
@@ -252,7 +253,7 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
                         .Err(provider_runtime.Failure.Refused { message: "Could not verify the database version." })
                     },
                 }
-            }, { volume, version =>
+            }, { _, _ => false }, { volume, version =>
                 match try capture_database_snapshot(session, record, target, volume, "manual", .Some(version.clone()), asked) {
                     .Ok(point) => { id = .Some(point.id.clone()); chosen = .Some(target.clone()); .Ok(()) },
                     .Err(error) => {

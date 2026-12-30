@@ -1,0 +1,126 @@
+namespace lando
+
+// What lint says about a converted app that conversion itself can cause: files the app names that aren't there.
+priv struct LegacyLint { file: str, root: str, errors: Vec<(Vec<landofile.PathPart>, str)> = [] }
+
+priv fn is_readable(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)).is_ok() }
+
+// The file a load() expression reads.
+priv fn loaded_file(text: str) -> Option<str> {
+    if !text.starts_with("{{") { return .None }
+    let at = text_find(text, "load(") ?? return .None
+    let rest = text[at + 5..].clone()
+    if rest.is_empty() || !(rest.byte(0) is '\'' | '"') { return .None }
+    let end = text_find(rest[1..].clone(), rest[..1].clone()) ?? return .None
+    .Some(rest[1..end + 1].clone())
+}
+
+priv fn LegacyLint.loads(mut lint: LegacyLint, doc: config.Document, id: u64, path: Vec<landofile.PathPart>) needs { std.sys.Fs } {
+    let node = doc.nodes[id].clone()
+    if node.kind == .String {
+        let file = loaded_file(node.text) ?? return
+        if !is_readable(std.path.join(lint.root, file)) { lint.errors.push((path.clone(), "Landofile load could not read $file.")) }
+        return
+    }
+    for i in 0..node.children.len() {
+        let at = path.clone()
+        at.push(if node.kind == .Object { landofile.PathPart.Key(node.keys[i].clone()) } else { landofile.PathPart.Index(i) })
+        if path.len() == 1 && path_step(path[0]) == "includes" {
+            let source = legacy_field_text(legacy_value(doc, node.children[i]), "source") ?? continue
+            let file = std.path.join(lint.root, source)
+            if !source.contains("://") && !is_readable(file) {
+                lint.errors.push((at, "Include $source at ${landofile.normalize_path(file)} does not exist."))
+            }
+            continue
+        }
+        lint.loads(doc, node.children[i], at)
+    }
+}
+
+priv fn LegacyLint.services(mut lint: LegacyLint, services: std.json.Value) needs { std.sys.Fs } {
+    for name in landofile.object_keys(services) {
+        let service = legacy_field(services, name)
+        let webroot = legacy_field_text(service, "webroot") ?? continue
+        if type_of(service) != "php" || !(legacy_field(service, "appMount") is .Bool(false)) || webroot.starts_with("/") || webroot.starts_with("{{") { continue }
+        lint.errors.push(([.Key("services"), .Key(name.clone()), .Key("webroot")],
+            "PHP webroot \"$webroot\" is relative to the app mount, but appMount is false."))
+    }
+    for name in landofile.object_keys(services) {
+        if missing_dockerfile(legacy_field(legacy_field(services, name), "build"), lint.root) is .Some(path) {
+            lint.errors.push(([.Key("services"), .Key(name.clone()), .Key("build"), .Key("dockerfile")], "The Dockerfile for service $name, $path, doesn't exist."))
+        }
+    }
+    if !lint.errors.is_empty() { return }
+    // Planning stops at the first of these.
+    for name in landofile.object_keys(services) {
+        let files = legacy_field(legacy_field(services, name), "configFiles")
+        for key in ["server", "dir", "php"] {
+            let file = legacy_field_text(files, key) ?? continue
+            if is_readable(std.path.join(lint.root, file)) { continue }
+            lint.errors.push(([.Key("services"), .Key(name.clone()), .Key("configFiles"), .Key(key.clone())],
+                "path $file is missing, unreadable, or a dangling symlink. Create a readable source inside the app and repair any broken symlinks."))
+            return
+        }
+    }
+}
+
+// What lint finds first in the converted files, given lowest layer first.
+fn legacy_lint_note(root: str, outputs: Vec<(str, config.Document, u64)>) -> Option<TranslateDiagnostic> needs { std.sys.Fs } {
+    let found: Vec<(str, Vec<landofile.PathPart>, str)> = []
+    let services = landofile.json_object()
+    let last = ""
+    for (file, doc, id) in outputs {
+        let lint = LegacyLint { file: file.clone(), root: root.clone() }
+        lint.loads(doc, id, [])
+        for (path, message) in lint.errors { found.push((file.clone(), path.clone(), message.clone())) }
+        services = merge_wire(services, legacy_map(legacy_field(legacy_value(doc, id), "services")))
+        last = file.clone()
+    }
+    if found.is_empty() {
+        let lint = LegacyLint { file: last.clone(), root: root.clone() }
+        lint.services(services)
+        for (path, message) in lint.errors { found.push((last.clone(), path.clone(), message.clone())) }
+    }
+    if found.is_empty() { return .None }
+    let (file, path, message) = found[0].clone()
+    let more = found.len() - 1
+    let others = if more == 0 { "" } else if more == 1 { " There is 1 more error." } else { " There are $more more errors." }
+    .Some(TranslateDiagnostic {
+        kind: "needs-review", sourceId: file, keyPath: path, message: "The app doesn't pass lint: $message$others",
+        remediation: "To see everything lint finds in the converted app, run: lando app:config:lint",
+    })
+}
+
+priv fn include_problem(root: str, source: str) -> Option<str> needs { std.sys.Fs } {
+    let steps: Vec<str> = []
+    let path = source.replace("\\", "/")
+    let inside = !path.is_empty() && !path.starts_with("/") && !(path.len() > 2 && path.byte(1) == ':' && path.byte(2) == '/')
+    for step in path.split("/") {
+        if step.is_empty() || step == "." { continue }
+        if step != ".." { steps.push(step.clone()) } else if steps.is_empty() { inside = false } else { steps.truncate(steps.len() - 1) }
+    }
+    if !inside || steps.is_empty() { return .Some("target must be a relative path inside the app root") }
+    let file = std.path.join(root, std.text.join(steps, "/"))
+    let .Ok(info) = try std.sys.Fs.lstat(file) else { return .Some("target does not exist") }
+    if info.kind is .Symlink { return .Some("target is a symbolic link") }
+    if !(info.kind is .File) { return .Some("target is not a regular file") }
+    let real = (try std.sys.Fs.resolve(file)).ok() ?? return .Some("target resolves outside the app root")
+    let home = (try std.sys.Fs.resolve(root)).ok() ?? root.clone()
+    if real.starts_with("$home/") { .None } else { .Some("target resolves outside the app root") }
+}
+
+// The Compose files that a converted file includes and Lando can't read.
+fn legacy_include_notes(root: str, file: str, value: std.json.Value) -> Vec<TranslateDiagnostic> needs { std.sys.Fs } {
+    let notes: Vec<TranslateDiagnostic> = []
+    let entries = legacy_items(legacy_field(value, "includes"))
+    for i in 0..entries.len() {
+        let source = legacy_field_text(entries[i], "source") ?? continue
+        if legacy_field_text(entries[i], "kind") != .Some("compose") || source.contains("://") || source.starts_with("git@") { continue }
+        let problem = include_problem(root, source) ?? continue
+        notes.push(TranslateDiagnostic {
+            kind: "unsupported", sourceId: file.clone(), keyPath: [.Key("includes"), .Index(i)], message: "Compose include $problem.",
+            remediation: "Use an existing regular file inside the app root, referenced by a relative path without symlinks.",
+        })
+    }
+    notes
+}

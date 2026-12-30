@@ -1,0 +1,261 @@
+namespace lando
+
+priv struct ServiceUse { name: str, path: Vec<str> }
+
+priv fn add_use(mut uses: Vec<ServiceUse>, path: Vec<str>, name: std.json.Value) {
+    if name is .Str(text) { uses.push(ServiceUse { name: text.clone(), path: path.clone() }) }
+}
+
+priv fn add_uses(mut uses: Vec<ServiceUse>, path: Vec<str>, value: std.json.Value) {
+    if value.is_array() {
+        let items = legacy_items(value)
+        for i in 0..items.len() { add_use(mut uses, step_path(path, "$i"), items[i]) }
+    } else if is_legacy_map(value) {
+        for name in landofile.object_keys(value) { add_use(mut uses, step_path(path, name), .Str(name.clone())) }
+    } else { add_use(mut uses, path, value) }
+}
+
+// The one service a `{service: command}` step names. Lando 3 ran only the first.
+priv fn add_step(mut uses: Vec<ServiceUse>, path: Vec<str>, value: std.json.Value) -> str {
+    let names = landofile.object_keys(legacy_map(value))
+    if names.is_empty() { return "" }
+    add_use(mut uses, step_path(path, names[0]), .Str(names[0].clone()))
+    names[0].clone()
+}
+
+// Every place the file names a service.
+priv fn service_uses(doc: std.json.Value) -> Vec<ServiceUse> {
+    let uses: Vec<ServiceUse> = []
+    let services = legacy_map(legacy_field(doc, "services"))
+    for name in landofile.object_keys(services) {
+        let service = legacy_map(legacy_field(services, name))
+        let path: Vec<str> = ["services", name.clone()]
+        add_use(mut uses, path, .Str(name.clone()))
+        add_uses(mut uses, step_path(path, "depends_on"), legacy_field(service, "depends_on"))
+        for nested in ["overrides", "services"] {
+            add_uses(mut uses, step_path(step_path(path, nested), "depends_on"), legacy_field(legacy_field(service, nested), "depends_on"))
+        }
+        for key in ["backend", "backends", "hogfrom", "mailFrom", "sendFrom"] { add_uses(mut uses, step_path(path, key), legacy_field(service, key)) }
+    }
+    for name in landofile.object_keys(legacy_map(legacy_field(doc, "proxy"))) { add_use(mut uses, ["proxy", name.clone()], .Str(name.clone())) }
+    let tooling = legacy_map(legacy_field(doc, "tooling"))
+    for name in landofile.object_keys(tooling) {
+        let task = legacy_map(legacy_field(tooling, name))
+        let path: Vec<str> = ["tooling", name.clone()]
+        add_use(mut uses, step_path(path, "service"), legacy_field(task, "service"))
+        let targets: Vec<str> = [legacy_field_text(task, "service") ?? ""]
+        let cmd = legacy_field(task, "cmd")
+        let at = step_path(path, "cmd")
+        if cmd.is_array() {
+            let items = legacy_items(cmd)
+            for i in 0..items.len() { targets.push(add_step(mut uses, step_path(at, "$i"), items[i])) }
+        } else { targets.push(add_step(mut uses, at, cmd)) }
+        let options = legacy_map(legacy_field(task, "options"))
+        for option in landofile.object_keys(options) {
+            if !targets.contains(":$option") { continue }
+            for key in ["default", "choices"] {
+                add_uses(mut uses, step_path(step_path(step_path(path, "options"), option), key), legacy_field(legacy_field(options, option), key))
+            }
+        }
+    }
+    let events = legacy_map(legacy_field(doc, "events"))
+    for event in landofile.object_keys(events) {
+        let steps = legacy_items(legacy_field(events, event))
+        for i in 0..steps.len() { let _ = add_step(mut uses, ["events", event.clone(), "$i"], steps[i]) }
+    }
+    uses
+}
+
+fn is_nginx_via(via: std.json.Value) -> bool { if via is .Str(text) { text == "nginx" || text.starts_with("nginx:") } else { false } }
+
+priv fn defines_itself(service: std.json.Value) -> bool {
+    !(legacy_field(service, "type") is .Null) || legacy_field(service, "api").encode() == "4"
+}
+
+fn LegacyApp.frontends(app: LegacyApp, name: str) -> Vec<str> {
+    let recipe = app.recipe ?? return []
+    [nginx.clone() for (php, nginx) in recipe.frontends if php == name]
+}
+
+// Lando 3 put `<service>_nginx` beside every PHP service that ran `via: nginx`. Lando 4 has two plain services.
+fn LegacyApp.find_companions(mut app: LegacyApp) {
+    let services = app.authored()
+    let decided: Vec<str> = []
+    let uses = service_uses(app.doc)
+    for item in uses {
+        let legacy = item.name
+        if decided.contains(legacy) { continue }
+        decided.push(legacy.clone())
+        let base = legacy.strip_suffix("_nginx") ?? continue
+        if base.is_empty() { continue }
+        let base = base.clone()
+        let own = legacy_map(legacy_field(services, legacy))
+        if defines_itself(own) || defines_itself(app.below(legacy)) { continue }
+        let service = legacy_map(legacy_field(services, base))
+        let via = legacy_field(service, "via")
+        let type = type_of(service)
+        let typed = !(legacy_field(service, "type") is .Null)
+        let inherits = via is .Null || !typed || type == "php"
+        let known: Vec<str> = if inherits { app.frontends(base) } else { [] }
+        if known.is_empty() && is_nginx_via(via) && (type.is_empty() || type == "php") {
+            app.companions.push((legacy.clone(), "$base-nginx"))
+            continue
+        }
+        if known.is_empty() {
+            let is_known = is_legacy_map(legacy_field(services, base)) || has_items(app.below(base))
+            let overrides = legacy_field(own, "overrides")
+            if !is_known || has_items(app.below(legacy)) || !(legacy_field(overrides, "image") is .Null) || !(legacy_field(overrides, "build") is .Null) { continue }
+            if (uses.all { other => other.name != legacy || (other.path.len() > 2 && other.path[2] is "hogfrom" | "mailFrom" | "sendFrom") }) { continue }
+            let instead = "se $base instead of $legacy, or define a service named $legacy with its own type, then convert again."
+            let remediation = "U$instead"
+            if via is .Null && app.recipe is .Some(recipe) && (recipe.optional_frontends.find { item => item.php == base }) is .Some(found) {
+                let key = if recipe.id == "drupal" && found.option == "webserver" { "via" } else { found.option.clone() }
+                remediation = "The ${recipe.id} recipe adds one when its ${found.option} option is ${found.value}: set $key: ${found.value} under config here. Otherwise u$instead"
+            }
+            app.note("unsupported", item.path, "No nginx service fronts $base in the converted app, so $legacy does not exist.", remediation)
+            app.missing.push(legacy.clone())
+            continue
+        }
+        if known.len() > 1 {
+            app.note("unsupported", item.path, "$legacy could be any of ${std.text.join(known, ", ")}, which all serve $base.",
+                "Use the Lando 4 service name you mean instead of $legacy, then convert again.")
+            continue
+        }
+        let frontend = known[0].clone()
+        if defines_itself(legacy_map(legacy_field(services, frontend))) {
+            app.note("unsupported", ["services", frontend.clone()],
+                "$legacy is now $frontend, but this file already defines another service named $frontend.",
+                "Rename the authored $frontend service and update references to it before converting.")
+            continue
+        }
+        app.companions.push((legacy.clone(), frontend))
+    }
+    app.renames = app.companions.clone()
+    if app.recipe is .Some(recipe) && !recipe.primary.is_empty() && !landofile.object_has(recipe.services, "appserver") {
+        let primary = recipe.primary.clone()
+        if !(legacy_field(services, "appserver") is .Null) && !(legacy_field(services, primary) is .Null) {
+            app.note("unsupported", ["services", primary.clone()],
+                "The recipe's appserver is named $primary in Lando 4, so this $primary service would replace it.",
+                "Rename this service and update references to it. If you meant the app itself, move these settings to services.appserver.")
+        }
+        app.renames.push(("appserver", primary))
+    }
+}
+
+fn LegacyApp.note_companions(mut app: LegacyApp) {
+    for item in service_uses(app.doc) {
+        let target = app.new_name(item.name)
+        if !(app.renames.any { pair => pair.0 == item.name }) || (item.path[0] == "events" && !landofile.object_has(app.events, item.path[1])) { continue }
+        if app.is_default(item.path) { continue }
+        app.note("rewritten", item.path, "Lando 3's ${item.name} is the $target service in Lando 4.",
+            "Use $target instead of ${item.name} from now on.")
+    }
+}
+
+// Names in a text, a list, or the keys of a map.
+priv fn renamed_keys(value: std.json.Value, names: Vec<(str, str)>) -> std.json.Value {
+    match value {
+        .Str(text) => .Str(renamed(names, text)),
+        .List(_) => value_list([if item is .Str(text) { std.json.Value.Str(renamed(names, text)) } else { item.clone() } for item in legacy_items(value)]),
+        .Object { .. } => {
+            let out = landofile.json_object()
+            for key in landofile.object_keys(value) { out = landofile.object_put(out, renamed(names, key), legacy_field(value, key)) }
+            out
+        },
+        _ => value.clone(),
+    }
+}
+
+fn rename_references(service: std.json.Value, names: Vec<(str, str)>) -> std.json.Value {
+    let out = service.clone()
+    for key in ["depends_on", "backend"] {
+        if landofile.object_get(service, key) is .Some(value) { out = landofile.object_put(out, key, renamed_keys(value, names)) }
+    }
+    out
+}
+
+priv fn renamed_step(step: std.json.Value, names: Vec<(str, str)>) -> std.json.Value {
+    if legacy_field(step, "service") is .Str(service) { landofile.object_put(step, "service", .Str(renamed(names, service))) } else { step.clone() }
+}
+
+fn LegacyApp.rename_tasks(mut app: LegacyApp) {
+    let names = app.renames.clone()
+    if names.is_empty() { return }
+    let tasks = app.tasks.clone()
+    for name in landofile.object_keys(tasks) {
+        let task = legacy_field(tasks, name)
+        if !task.is_object() { continue }
+        let selectors: Vec<str> = []
+        let steps = legacy_items(legacy_field(task, "cmds"))
+        let holders = steps.clone()
+        holders.push(task.clone())
+        for holder in holders {
+            if legacy_field(holder, "service") is .Str(service) && service.starts_with(":") { selectors.push(service[1..].clone()) }
+        }
+        let out = renamed_step(task, names)
+        if !steps.is_empty() { out = landofile.object_put(out, "cmds", value_list([renamed_step(step, names) for step in steps])) }
+        let flags = legacy_field(task, "flags")
+        for flag in landofile.object_keys(flags) {
+            let value = legacy_field(flags, flag)
+            if !selectors.contains(flag) { continue }
+            for key in ["default", "choices"] {
+                if landofile.object_get(value, key) is .Some(held) { value = landofile.object_put(value, key, renamed_keys(held, names)) }
+            }
+            flags = landofile.object_put(flags, flag, value)
+        }
+        if flags.is_object() { out = landofile.object_put(out, "flags", flags) }
+        app.tasks = landofile.object_put(app.tasks, name, out)
+    }
+}
+
+fn LegacyApp.rename_events(mut app: LegacyApp) {
+    if app.renames.is_empty() { return }
+    for event in landofile.object_keys(app.events) {
+        let steps = legacy_items(legacy_field(app.events, event))
+        app.events = landofile.object_put(app.events, event, value_list([renamed_step(step, app.renames) for step in steps]))
+    }
+}
+
+// Routes for a companion join the routes written for its Lando 4 name.
+fn LegacyApp.rename_routes(mut app: LegacyApp) {
+    let out = landofile.json_object()
+    for name in landofile.object_keys(app.routes) {
+        let target = app.new_name(name)
+        let all = legacy_items(legacy_field(out, target))
+        for route in legacy_items(legacy_field(app.routes, name)) { all.push(route.clone()) }
+        out = landofile.object_put(out, target, value_list(all))
+    }
+    app.routes = out
+}
+
+// The nginx in front of the service already serves the app, whatever `via` says.
+fn LegacyApp.without_frontend_via(mut app: LegacyApp, legacy: str, service: std.json.Value, frontends: Vec<str>) -> std.json.Value {
+    let .Str(via) = legacy_field(service, "via") else { return service.clone() }
+    let names = std.text.join(frontends, ", ")
+    let path: Vec<str> = ["services", legacy.clone(), "via"]
+    if via == "nginx" || via.starts_with("nginx:") {
+        if via != "nginx" {
+            app.note("needs-review", path, "$names already serves this app with nginx, and the version after nginx: was not kept.",
+                "Set type: nginx:<version> on services.$names if the app needs a specific nginx version.")
+        }
+        return landofile.object_remove(service, "via")
+    }
+    if via != "apache" && !via.starts_with("apache:") { return service.clone() }
+    app.note("dropped", path,
+        "The converted app still serves PHP with nginx, through $names, not with Apache, so services.$legacy and services.$names stay as they are, and addresses are under services.$names.routes, not services.$legacy.routes. nginx ignores .htaccess files.",
+        "Move the rewrite and access rules in .htaccess to an nginx config file, or start from a recipe that uses Apache, such as lamp.")
+    landofile.object_remove(service, "via")
+}
+
+// Lando 3 read only `overrides` and `app_mount` from a companion's own entry.
+fn LegacyApp.companion_overrides(mut app: LegacyApp, legacy: str, service: std.json.Value, target: str) -> std.json.Value {
+    let out = landofile.json_object()
+    for key in landofile.object_keys(service) {
+        if key is "overrides" | "app_mount" { continue }
+        app.note("dropped", ["services", legacy.clone(), key.clone()],
+            "Lando 3 read only overrides and app_mount here, so $key never applied to $legacy.",
+            "Set it on services.$target if you want it to apply in Lando 4.")
+    }
+    for key in ["overrides", "app_mount"] { if landofile.object_get(service, key) is .Some(value) { out = landofile.object_put(out, key, value) } }
+    out
+}

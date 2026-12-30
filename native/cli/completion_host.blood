@@ -1,8 +1,6 @@
 namespace lando
 
 extern service CompletionSymbols {
-    fn admit() -> u64 = "lando_admit"
-    fn source(root: [u8], mut out: [u8]) -> u64 = "lando_source"
     fn names(mut out: [u8]) -> u64 = "lando_environment_names_v1"
     fn directory(path: [u8], missing: u64) -> u64 = "lando_directory"
     fn cache_slot_safe(directory: [u8]) -> u64 = "lando_cache_slot_safe"

@@ -29,13 +29,38 @@ pub fn json_number(value: f64) -> std.json.Value {
     number
 }
 
-fn is_js_space(c: std.text.Char) -> bool { c == 0xFEFF || c != 0x85 && std.text.is_whitespace(c) }
+/// Reads JSON as JavaScript does: a repeated key keeps its last value, and every number is a double.
+pub fn read_json(text: str) -> Option<std.json.Value> {
+    // JavaScript has no fixed limit; this one is far below what the stack holds.
+    let .Ok(value) = try std.json.decode_value_bytes(std.bytes.of_str(text), 1000) else { return .None }
+    .Some(plain_json(value))
+}
+
+priv fn plain_json(value: std.json.Value) -> std.json.Value {
+    match value {
+        .Number(_) => json_number(value.as_f64() ?? 0.0),
+        .List(items) => json_array(items.view_of().to_vec().map { item => plain_json(item) }),
+        .Object { keys, values } => {
+            let (names, found) = (std.buf.new<str>(), std.buf.new<std.json.Value>())
+            let last = Map.new<str, u64>()
+            for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
+            let seen = Set.new<str>()
+            for i in 0..keys.len() {
+                if !seen.insert(keys[i].clone()) { continue }
+                names.push(keys[i].clone())
+                found.push(plain_json(values[last.lookup(keys[i]) ?? i]))
+            }
+            .Object { keys: move names, values: move found }
+        },
+        _ => value.clone(),
+    }
+}
 
 pub fn js_trim_start(text: str) -> str {
     let start = 0u64
     while start < text.len() {
         let next = std.text.decode_char(text, start)
-        if !is_js_space(next.c) { break }
+        if !config.is_js_space(next.c) { break }
         start += next.len
     }
     text[start..].clone()
@@ -45,7 +70,7 @@ pub fn js_trim_end(text: str) -> str {
     let end = text.len()
     while end > 0 {
         let start = std.text.floor_char_boundary(text, end - 1)
-        if !is_js_space(std.text.decode_char(text, start).c) { break }
+        if !config.is_js_space(std.text.decode_char(text, start).c) { break }
         end = start
     }
     text[..end].clone()

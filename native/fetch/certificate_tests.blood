@@ -26,3 +26,73 @@ test "router leaf matches its own key, issuing root, identities and supplied ver
             "test@host", start, end)) is .Err(.Signing)
     }
 }
+
+/// A root as mkcert writes it: the organization is a PrintableString.
+const MKCERT_ROOT: str = "-----BEGIN CERTIFICATE-----
+MIIDczCCAlugAwIBAgIUTHPYx8jXIWtk89D2p295PyBcx1EwDQYJKoZIhvcNAQEL
+BQAwTzEeMBwGA1UEChMVbWtjZXJ0IGRldmVsb3BtZW50IENBMRIwEAYDVQQLDAl0
+ZXN0QGhvc3QxGTAXBgNVBAMMEG1rY2VydCB0ZXN0QGhvc3QwIBcNMjYxMjMwMjIz
+MzQ1WhgPMjEyNjEyMDYyMjMzNDVaME8xHjAcBgNVBAoTFW1rY2VydCBkZXZlbG9w
+bWVudCBDQTESMBAGA1UECwwJdGVzdEBob3N0MRkwFwYDVQQDDBBta2NlcnQgdGVz
+dEBob3N0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA18eRDntdMVPQ
+CQensH3BoS6pncUmLeh0t7Y/z7dDzHxZXVK203dwfeST36uieFXIQ3DssS+MjJZ8
+7uamAhkK0LG6DyMRByCnpgy8kN9ZyvKkdIMWNPjWAuZHECEUJEO00pKza+HjgDFx
+TFmzJVce7RqFzInW7BRh5uXGc4xTflmhAvkQ1iyEzrcJjRPuOJKwmKMzUNdOwEo2
+7viLxoTwKZuW4G3O5+o7l9QtfyoqvX5N8HcPovtUPhoRVyyxyJc4zERaYkEVePkU
+5NwVhqPMRo4+ovg/iOkJGruYivXJL6GQ1DyLgcKv01t9B0ikb8+V8QvupacN7Gms
+rxkofMZOrwIDAQABo0UwQzAOBgNVHQ8BAf8EBAMCAgQwEgYDVR0TAQH/BAgwBgEB
+/wIBADAdBgNVHQ4EFgQUGBOTaIOM/qfSNE3Yq/jgU5DxIXAwDQYJKoZIhvcNAQEL
+BQADggEBAFzhmsACtAVCgNi6nTLGCApZPHCY71gWQTR5mHpw/VWBLpzJ3lAQIx2l
+3vVhrXSMdcrJxQx59cXLCkKMM3wSOAQYPG7qyDz0tr7Z/EvH6jG9x+x4sMmGon0m
+wInVoau91W8cDRcDQCqSO39k4yb6s3CFcCovr1RUmS/pYJjgyMGi0Bx0hEd9UMPF
+UgvTfyMpiqBJAl+pDKbvaZAR2IPiPu6Yrlk5u5kK/Swrcz5uEiKvz1Au8YM/keH+
+Sr+q6QyPx6YMdh0K7JWPraH/OSQbrIPkRKRya9eHnN1HvNnpBbD4LG1KJhhTBchC
+lQadilePEcMLSXIZeiJiGTHS2BL/xno=
+-----END CERTIFICATE-----
+"
+const MKCERT_ROOT_KEY: str = "-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDXx5EOe10xU9AJ
+B6ewfcGhLqmdxSYt6HS3tj/Pt0PMfFldUrbTd3B95JPfq6J4VchDcOyxL4yMlnzu
+5qYCGQrQsboPIxEHIKemDLyQ31nK8qR0gxY0+NYC5kcQIRQkQ7TSkrNr4eOAMXFM
+WbMlVx7tGoXMidbsFGHm5cZzjFN+WaEC+RDWLITOtwmNE+44krCYozNQ107ASjbu
++IvGhPApm5bgbc7n6juX1C1/Kiq9fk3wdw+i+1Q+GhFXLLHIlzjMRFpiQRV4+RTk
+3BWGo8xGjj6i+D+I6Qkau5iK9ckvoZDUPIuBwq/TW30HSKRvz5XxC+6lpw3saayv
+GSh8xk6vAgMBAAECggEAV+p50Zq117k8U9GIo0I5uEBY321KJv5FP+zDhxA2UYSA
+rKNc1kAd101gaot1wO3CkKfb6D1lWIqgEH5tOQGXBHzFQBGbiHnnlKIv2h8GaMf/
+9XDLhX21RK0qWwn/ON9VN06KR/RbSwnaDa+mbBpZAWYDCdlHdhy/3uHTv5R3GE0Q
+sz7U/O8lvRmZ5pzTC5/yJigWfOGvwf8vybefQhdYDkyBqF1zdakETCASOQMZS2eQ
+W8pWEP3JX4lBfSSSwlfozwFvrCcNOVx0sG1ptVj0s8xpc0OpQ4NJ4OCimCsPRzv0
+HgcNzQmAkouFgxghK4vcUe1V2LN89z2JDwA0a+LcsQKBgQD162yX36+GIyvZvTrI
+vofh1JhoofTj1TJaHfNcZE+J2lE4snTZdpNYiWPENxBQnEUtl7HfgHb8Fntvpj6+
+2qcXHhkq7pTl7tnqTY7NXVp8Bm+ojQZJuhoauGtXf5xz7igOC9hWEhdXnMVMgS0k
+2hkKNkQDg4neUsBW3oAQcQP4FQKBgQDgn92KWz/cGI6+X3pocwPKvPbmyKdG7j96
+tem8pUaKUrK8UYfeYlwGsObjQpDneHCta6Gjw5qo+29zyIhmt02dp40VltndlVeK
+CJ9srnxk5O8Ai9HlLBZhreUSuuBij2NtjoLjxU9Khalrzki1pB9a/WWS/L/FQD7b
+F6C2N154swKBgCWYVyKktK26BMMl1a3IyvcwTBh64fhOqIL0Xzb5ststQAt95LU2
+FnKLlm/xxxG7wiulLDEx7368ZSR9csw0myTCmjBhBuxb5n6WWsV0hxe82CcZYCO3
+SrRZCzf2L1Hdz8vN7cXCwETJl7QJb4BZw0g3YZBz9IjDd9oP694XmPa9AoGBALiB
+mDA1k9buNRIayylQkCTP4t7eosiYmnvpQP07pR2poDcfoUMB+CVm2cCCxRPc0nEg
+n70sxrVXEs1AQwpcNtzw6+p35q0kJquzOYDEMlmN0uPX9akQ9bF2bVtdNULAFSPA
+k7MUN3U3JVrwLrlE/px22CBMjBkyFG9SkSgbgvYRAoGBANkuw0tGdrnopsNX1DiH
++yRUrvq5d19EYRajUp9Gacp/Xseryx1s5r69JAkJq/su1NSTkHAAKxuh9RJpIH6t
+0/DEuvwzDoLro2vG/uNwNvvImDeu2AtwODRtpulewxC2XadYpBeRsdzs3XdVLout
+mw72qDjBBmMRWR7A2JLDwgny
+-----END PRIVATE KEY-----
+"
+const MKCERT_ROOT_NAME: str = "304f311e301c060355040a13156d6b6365727420646576656c6f706d656e7420434131123010060355040b0c097465737440686f73743119301706035504030c106d6b63657274207465737440686f7374"
+
+priv fn der_hex(pem: str) -> str fails { std.Malformed } {
+    let lines = std.text.split(pem.trim(), "\n")
+    let body = std.text.join(lines.slice(1, lines.len() - 1), "")
+    std.enc.hex_str(std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)?.view_of())
+}
+
+test "a leaf names its issuer with the root's own bytes, which verifiers that compare names bytewise need" {
+    provide { Native, CertificateCrypto.Live } {
+        let start = 1_800_000_000_000i64
+        let names = CertificateSpec { cn: "app.test", sans: ["app.test"] }
+        let leaf = CertificateCrypto.issue_leaf(MKCERT_ROOT, MKCERT_ROOT_KEY, names, "test@host", start, start + 86_400_000)?
+        assert CertificateCrypto.verify_at(leaf.certificate, MKCERT_ROOT, start)
+        assert der_hex(MKCERT_ROOT)?.contains(MKCERT_ROOT_NAME) && der_hex(leaf.certificate)?.contains(MKCERT_ROOT_NAME)
+    }
+}

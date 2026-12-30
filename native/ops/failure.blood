@@ -15,6 +15,8 @@ pub enum Failure {
     /// The project asks for something on this computer that the user has not allowed.
     /// `declined` when the user just read the list and said no.
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
+    HostProxy { message: str, socket: str, remediation: str },
+    AgentRelay { gpg: bool, message: str, remediation: str },
     AgentUnavailable { tag: str, message: str, remediation: str, reason: str, socket: Option<str> },
     GpgHome { service: str },
     Web(WebError),
@@ -28,12 +30,22 @@ pub enum Failure {
     /// The engine's socket did not take the request for `path`.
     EngineUnreachable { message: str, path: str },
     Provider { message: str, remediation: str, operation: str },
+    ArtifactBuild { provider: str, service: str, message: str, remediation: str },
     NoAppliedDatabasePlan { app: str },
     DatabaseImportExit { exit_code: i64, stderr_tail: str, snapshot: str },
+    /// A database command met a restore, import or upgrade that was cut short and cannot finish it.
+    DatabaseRecovery { service: str, message: str, reason: str, remediation: str },
+    /// The same, met by a start.
+    VolumeSettlement { store: str, message: str, remediation: str },
+    /// A staging copy of a database that an import could not remove.
+    StagingLeft { service: str, volume: str },
     HelperUnavailable { message: str },
     Certificate { message: str, remediation: str },
     Routes { app: str, message: str, remediation: str },
     RouteUrl { service: str, reason: str, message: str, remediation: str, consumers: Vec<str> = [] },
+    Secret { failure: SecretFailure },
+    SecretsUnavailable { failures: Vec<SecretFailure> },
+    EnvironmentValue { variable: str, reason: str, message: str, remediation: str },
     DatabaseVersion { refusal: DatabaseVersionRefusal },
     MongoVersion { app: str, service: str, image: str, version: Option<str> },
     ServiceNotFound { app: str, service: str, available: Vec<str>, requested: Vec<str> = [] },
@@ -44,13 +56,24 @@ pub enum Failure {
     /// What the global app's own code reports.
     Global { error: globalapp.GlobalError },
     /// `declined` when the user was asked and said no.
-    Confirmation { command: str, steps: Vec<str>, declined: bool = false },
+    /// `alternative` names a narrower choice than --yes.
+    Confirmation { command: str, steps: Vec<str>, declined: bool = false, alternative: str = "" },
     /// What Lando recorded about the folder does not say which app to act on.
     AppState { message: str, remediation: str, reason: str, detail: str },
     /// A destroy would delete data without the event steps that may save it.
     HooksSkipped { reason: str },
     /// Another app already uses this app's name.
     NameTaken { taken: NameTaken },
+    /// A scratch app command failed at `operation`. `scratch` names the app only while it still exists.
+    /// `approval` is set when the cause is what the app may not do yet, so that a caller can list it.
+    Scratch {
+        operation: str, scratch: Option<str> = .None, message: str, remediation: str, cause: Option<std.json.Value> = .None,
+        approval: Option<trust.HostApprovalRequired> = .None, declined: bool = false,
+    },
+    ScratchNotFound { reference: str, suggestions: Vec<str>, message: str, remediation: str },
+    ScratchIdInvalid { id: str },
+    /// Neither a fork nor a recipe could be read as the source of a new scratch app.
+    ScratchSourceUnresolved { message: str, source: str, remediation: str },
     Cancelled,
 }
 
@@ -68,6 +91,8 @@ pub fn Failure.tag(failure: Failure) -> str {
         .HostApproval { .. } => "HostApprovalRequiredError",
         .AgentUnavailable { tag, .. } => tag.clone(),
         .GpgHome { .. } => "GpgAgentTransportError",
+        .HostProxy { .. } => "HostProxyTransportUnavailableError",
+        .AgentRelay { gpg, .. } => if gpg { "GpgAgentTransportError" } else { "SshAgentTransportError" },
         .Web(error) => error.tag(),
         .State { .. } => "StateStoreError",
         .Locked { .. } => "AppLockTimeoutError",
@@ -75,12 +100,18 @@ pub fn Failure.tag(failure: Failure) -> str {
         .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } | .ProviderUnavailable { .. } | .EngineUnreachable { .. } => "ProviderUnavailableError",
         .PlacementConflict { .. } => "AppPlacementError",
         .Provider { .. } => "ProviderInternalError",
+        .ArtifactBuild { .. } => "ArtifactBuildError",
         .NoAppliedDatabasePlan { .. } => "PlanReplanRequiredError",
         .DatabaseImportExit { .. } => "DataTransferError",
+        .DatabaseRecovery { .. } => "SqlRecoveryUnavailableError",
+        .VolumeSettlement { .. } | .StagingLeft { .. } => "VolumeOperationError",
         .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
         .Certificate { .. } => "CaError",
         .Routes { .. } => "ProxyApplyError",
         .RouteUrl { .. } => "RouteUrlBindingError",
+        .Secret { failure } => failure.tag.clone(),
+        .SecretsUnavailable { .. } => "SecretsUnavailableError",
+        .EnvironmentValue { .. } => "EnvironmentValueResolutionError",
         .DatabaseVersion { .. } => "ServiceDataVersionError",
         .MongoVersion { .. } => "ServiceNotReadyError",
         .ServiceNotFound { .. } => "ServiceNotFoundError",
@@ -91,6 +122,10 @@ pub fn Failure.tag(failure: Failure) -> str {
         .AppState { .. } => "AppResolveError",
         .HooksSkipped { .. } => "LandofileEventsSkippedError",
         .NameTaken { .. } => "AppIdCollisionError",
+        .Scratch { .. } => "ScratchAppError",
+        .ScratchNotFound { .. } => "ScratchAppNotFoundError",
+        .ScratchIdInvalid { .. } => "ScratchAppIdInvalidError",
+        .ScratchSourceUnresolved { .. } => "ScratchSourceUnresolvedError",
         .Cancelled => "CommandCancelledError",
     }
 }
@@ -104,15 +139,22 @@ pub fn Failure.message(failure: Failure) -> str {
         },
         .GpgHome { service } => "Unable to prepare the GPG home for service $service.",
         .Web(error) => error.message.clone(),
-        .RouteUrl { message, .. } | .Expression { message, .. } => message.clone(),
+        .RouteUrl { message, .. } | .Expression { message, .. } | .EnvironmentValue { message, .. } => message.clone(),
+        .Secret { failure } => failure.message.clone(),
+        .SecretsUnavailable { .. } => "Some secrets that this app needs are not available.",
+        .HostProxy { message, .. } | .AgentRelay { message, .. } |
         .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
-        .EngineUnreachable { message, .. } |
+        .EngineUnreachable { message, .. } | .ArtifactBuild { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
-        .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } => message.clone(),
+        .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } | .Scratch { message, .. } |
+        .ScratchNotFound { message, .. } | .ScratchSourceUnresolved { message, .. } => message.clone(),
+        .ScratchIdInvalid { .. } => "A scratch app id or name is required.",
         .Global { error } => error.message.clone(),
         .HooksSkipped { reason } => "Landofile events cannot run ($reason), and this destroy removes data.",
         .NoAppliedDatabasePlan { .. } => "No applied database plan is available for this app.",
+        .DatabaseRecovery { message, .. } | .VolumeSettlement { message, .. } => message.clone(),
+        .StagingLeft { service, volume } => "The staging volume $volume of the import into $service could not be removed.",
         .DatabaseImportExit { .. } => "The service command failed during the data transfer.",
         .HostApproval { refusal, .. } => refusal.message.clone(),
         .DatabaseVersion { refusal } => refusal.message.clone(),
@@ -137,20 +179,27 @@ pub fn Failure.message(failure: Failure) -> str {
 
 pub fn Failure.remediation(failure: Failure) -> str {
     match failure {
-        .NotPorted { .. } => "Use the complete Lando CLI.",
+        .NotPorted { .. } => "This build cannot do this. If an option or setting asks for it, change or remove it, then retry.",
         .LandofileNotFound { cwd, stopped_at, marker } => if marker {
             "Run `lando init` in $cwd, or move/remove the .lando.stop at $stopped_at to search above it."
         } else { "Run `lando init` in $cwd to create an app." },
         .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         .Web(error) => error.remediation.clone(),
-        .RouteUrl { remediation, .. } | .Expression { remediation, .. } => remediation.clone(),
+        .RouteUrl { remediation, .. } | .Expression { remediation, .. } | .EnvironmentValue { remediation, .. } => remediation.clone(),
+        .Secret { failure } => failure.remediation.clone(),
+        .SecretsUnavailable { .. } => "Provide each listed secret, then run the command again.",
+        .HostProxy { remediation, .. } | .AgentRelay { remediation, .. } |
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
-        .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
+        .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } | .ArtifactBuild { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
-        .Tooling { remediation, .. } | .AppState { remediation, .. } => remediation.clone(),
+        .Tooling { remediation, .. } | .AppState { remediation, .. } | .Scratch { remediation, .. } |
+        .ScratchNotFound { remediation, .. } | .ScratchSourceUnresolved { remediation, .. } => remediation.clone(),
+        .ScratchIdInvalid { .. } => "Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`.",
         .Global { error } => error.remediation.clone(),
         .HooksSkipped { .. } => "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
         .NoAppliedDatabasePlan { .. } => "Run `lando start` to apply the database plan, then retry.",
+        .DatabaseRecovery { remediation, .. } | .VolumeSettlement { remediation, .. } => remediation.clone(),
+        .StagingLeft { .. } => "It holds only a copy. Lando removes it at the next `lando start` or `lando db:import`.",
         .DatabaseImportExit { .. } => "Inspect the SQL error and retry with a corrected dump. The live data was not changed.",
         .HostApproval { refusal, .. } => refusal.remediation.clone(),
         .ProviderNotInstalled { .. } => "Run `lando setup` to install a runtime provider.",
@@ -174,14 +223,18 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .ServiceNotRunning { .. } => "Run `lando start`, then retry.",
         .HelperNotMounted { .. } => "Run lando start to recreate the service with its container helper mount, then retry.",
         .NameTaken { taken } => taken.remediation(),
-        .Confirmation { declined, .. } => if declined { "Re-run and confirm, or pass --yes." }
-            else { "Re-run where the prompt can be displayed, or pass --yes to skip it." },
+        .Confirmation { declined, alternative, .. } => {
+            let choice = if alternative.is_empty() { "" } else { ", $alternative" }
+            if declined { "Re-run and confirm, or pass --yes$choice." }
+                else { "Re-run where the prompt can be displayed, or pass --yes to skip it$choice." }
+        },
         .Cancelled => "Rerun the command when ready.",
     }
 }
 
 /// The global app's own failure as every command reports it.
 pub fn global_failure(error: globalapp.GlobalError) -> Failure {
+    if error.tag == "CommandCancelledError" { return .Cancelled }
     match error.approval { .Some(refusal) => .HostApproval { refusal: refusal.clone() }, .None => .Global { error: error.clone() } }
 }
 
@@ -196,12 +249,31 @@ fn list_value(items: Vec<str>) -> std.json.Value {
 pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
     let out = Vec.new<(str, std.json.Value)>()
     match failure {
+        .ArtifactBuild { provider, service, .. } => {
+            out.push(("providerId", text_value(provider)))
+            out.push(("operation", text_value("buildArtifact")))
+            out.push(("service", text_value(service)))
+        },
         .DatabaseImportExit { exit_code, stderr_tail, snapshot } => {
             out.push(("operation", text_value("exec")))
             out.push(("exitCode", std.json.Value.from_i64(exit_code)))
             if !stderr_tail.is_empty() { out.push(("stderrTail", text_value(stderr_tail))) }
             out.push(("recoverySnapshotId", text_value(snapshot)))
             out.push(("reason", text_value("exit")))
+        },
+        .DatabaseRecovery { service, reason, .. } => {
+            out.push(("service", text_value(service)))
+            out.push(("reason", text_value(reason)))
+        },
+        .VolumeSettlement { store, .. } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("finishInterruptedRestore")))
+            out.push(("store", text_value(store)))
+        },
+        .StagingLeft { volume, .. } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("removeVolume")))
+            out.push(("store", text_value(volume)))
         },
         .NoAppliedDatabasePlan { app } => {
             out.push(("providerId", text_value("unobserved")))
@@ -223,6 +295,20 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("dataVersion", finding.finish()))
         },
         .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
+        .Scratch { operation, scratch, cause, .. } => {
+            out.push(("operation", text_value(operation)))
+            if scratch is .Some(id) { out.push(("scratchId", text_value(id))) }
+            if cause is .Some(value) { out.push(("cause", value.clone())) }
+        },
+        .ScratchNotFound { reference, suggestions, .. } => {
+            out.push(("id", text_value(reference)))
+            out.push(("suggestions", list_value(suggestions)))
+        },
+        .ScratchIdInvalid { id } => out.push(("id", text_value(id))),
+        .ScratchSourceUnresolved { source, .. } => {
+            out.push(("source", text_value(source)))
+            out.push(("attempts", list_value([])))
+        },
         .Landofile { tag, file, location, .. } => {
             if tag == "Lando3LandofileDetected" {
                 out.push(("appRoot", text_value(std.path.parent(file) ?? "")))
@@ -241,6 +327,18 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             if socket is .Some(path) { out.push(("socketPath", text_value(path))) }
         },
         .GpgHome { .. } => out.push(("stage", text_value("worker"))),
+        .HostProxy { socket, .. } => out.push(("socketPath", text_value(socket))),
+        .AgentRelay { gpg, message, remediation } => {
+            out.push(("stage", text_value("worker")))
+            if gpg {
+                let cause = std.json.object()
+                cause.push("message", text_value(message))
+                cause.push("stage", text_value("worker"))
+                cause.push("remediation", text_value(remediation))
+                cause.push("_tag", text_value("SshAgentTransportError"))
+                out.push(("cause", cause.finish()))
+            }
+        },
         .Web(error) => return error.fields(),
         .Expression { expression, path, file, origin, .. } => {
             out.push(("expression", text_value(expression)))
@@ -259,6 +357,24 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
         .RouteUrl { service, reason, consumers, .. } => {
             out.push(("service", text_value(service)))
             if !consumers.is_empty() { out.push(("consumers", list_value(consumers))) }
+            out.push(("reason", text_value(reason)))
+        },
+        .Secret { failure } => {
+            if !failure.reason.is_empty() { out.push(("reason", text_value(failure.reason))) }
+            out.push((failure.subject_key(false), text_value(failure.subject)))
+        },
+        .SecretsUnavailable { failures } => out.push(("failures", std.json.Value.List([{
+            let entry = std.json.object()
+            entry.push("services", list_value(failure.services))
+            entry.push(failure.subject_key(true), text_value(failure.subject))
+            if !failure.reason.is_empty() { entry.push("reason", text_value(failure.reason)) }
+            entry.push("_tag", text_value(failure.tag))
+            entry.push("message", text_value(failure.message))
+            entry.push("remediation", text_value(failure.remediation))
+            entry.finish()
+        } for failure in failures].items))),
+        .EnvironmentValue { variable, reason, .. } => {
+            out.push(("variable", text_value(variable)))
             out.push(("reason", text_value(reason)))
         },
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
@@ -385,7 +501,7 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             }
         },
         .NameTaken { taken } => taken.fields(mut out),
-        .Confirmation { command, steps, declined } => {
+        .Confirmation { command, steps, declined, .. } => {
             if !declined { out.push(("steps", list_value(steps))) }
             out.push(("reason", text_value(if declined { "declined" } else { "non-interactive" })))
             out.push(("commandId", text_value(command)))
@@ -398,6 +514,9 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
 
 fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure {
     match error {
+        .ArtifactBuild { provider, service, message, remediation } => return .ArtifactBuild {
+            provider: provider.clone(), service: service.clone(), message: message.clone(), remediation: remediation.clone(),
+        },
         .NotInstalled { provider } => return .ProviderNotInstalled { provider: provider.clone() },
         .ConnectUnavailable { path, dialect } => return .ConnectUnavailable { path: path.clone(), dialect },
         .ManagedNotInstalled { bin_dir, operation } => return .ManagedNotInstalled { bin_dir: bin_dir.clone(), operation: operation.clone() },
@@ -426,7 +545,11 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
         .MongoVersion { app, service, image, version } => return .MongoVersion {
             app: app.clone(), service: service.clone(), image: image.clone(), version: version.clone(),
         },
+        .Publication(site) => return unfinished_failure(site),
         .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },
+        .State { message, remediation, detail, .. } if !detail.is_empty() => return .ProviderUnavailable {
+            message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
+        },
         .State { message, remediation, .. } => return .Provider {
             message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
         },
@@ -485,4 +608,14 @@ fn route_failure(app: str, error: router.RouteError) -> Failure {
         .Io { message } => (message.clone(), "Check that the Lando data root is writable, then retry."),
     }
     .Routes { app: app.clone(), message: "Traefik route application failed for $app.\n$message", remediation }
+}
+
+/// A failure as the cause another failure reports.
+fn Failure.as_cause(failure: Failure) -> std.json.Value {
+    let out = std.json.object()
+    for field in failure.fields() { out.push(field.0.clone(), field.1.clone()) }
+    out.push("_tag", text_value(failure.tag()))
+    out.push("message", text_value(failure.message()))
+    out.push("remediation", text_value(failure.remediation()))
+    out.finish()
 }

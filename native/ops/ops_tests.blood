@@ -191,7 +191,7 @@ test "a folder outside the project is refused, asked about once, and refused aga
 test "what the project does later does not stop a start" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("later", "$DATABASE_APP\ntooling:\n  build:\n    service: :host\n    cmd: make\n")?
-        session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
+        let _ = session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
     }
 }
 
@@ -220,6 +220,39 @@ test "agent approval binds both socket selections and revocation invalidates a r
     }
 }
 
+test "a scratch app reaches neither the host's lando nor the user's agents" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Random.Live, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.os.Libc, state.StateHost } {
+        let (paths, desired) = planned("scratch-reach", "$DATABASE_APP\nsshAgent: {mode: host, socket: /agent-one}\ngpgAgent: {forward: true}\n")?
+        let own = session_of(paths, desired.root)?
+        assert own.host_reach(.None, "digest").proxy is .Published { .. }
+        assert own.host_reach(.None, "digest").ssh is .ApprovedHost(_)
+
+        let shape = ScratchShape { id: "scratch-shop-0a1b2c", source_root: desired.root.clone() }
+        let notes = Vec.new<Warning>()
+        let project = load_scratch_project(own.pin, paths, shape, mut notes)?
+        let scratch = AppSession { desired: project.plan.clone(), project, scratch: .Some(shape), ..own.clone() }
+        assert !needs_managed_ssh(scratch.desired)
+        let reach = scratch.host_reach(.None, "digest")
+        assert reach.proxy is .Unsupported
+        assert reach.agents is .Unsupported
+        assert reach.gpg is .Disabled
+        assert reach.ssh is .Managed
+        // Starting its workers starts none, so no folder for one appears.
+        let helper = router.ContainerHelperArtifact { digest: "digest", path: "/tmp/unused", arch: "x64" }
+        assert (try router.start_workers(scratch.desired, reach, .Some(helper))).is_ok()
+        assert !(std.sys.Fs.exists("${paths.roots.user_data_root}/run") ?? true)
+        provide { router.StartOverlays(reach) } {
+            let facts = overlays.observe(scratch.desired) catch { _ => fail Failure.Cancelled }
+            assert facts.proxy.is_none() && facts.ssh.is_none() && facts.gpg.is_none()
+            let runs = overlays.project(scratch.desired, facts) catch { _ => fail Failure.Cancelled }
+            for service in runs.services.values_view() {
+                assert !service.mounts.any { mount => mount is .Bind { value } && value.target.starts_with("/run/lando/") && value.target != "/run/lando/helper" }
+                for name in service.environment.keys_view() { assert !name.starts_with("LANDO_HOST_PROXY") && name != "SSH_AUTH_SOCK" }
+            }
+        }
+    }
+}
+
 const THREE_SERVICES: str = "name: shop
 services:
   web:
@@ -235,13 +268,16 @@ services:
     image: redis:7
 "
 
-test "named services start with what they need, and only those" {
+test "named services start with what they need, in that order, and only those" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("selection", THREE_SERVICES)?
         let session = session_of(paths, desired.root)?
         assert session.selection(.Start)?.is_empty()
         session.wanted = ["api", "api"]
-        assert session.selection(.Start)? == ["api", "cache"]
+        assert session.selection(.Start)? == ["cache", "api"]
+        session.wanted = ["web"]
+        assert session.selection(.Start)? == ["cache", "api", "web"]
+        session.wanted = ["api", "api"]
         assert session.selection(.Restart)? == ["api"]
         session.wanted = ["web", "nope"]
         assert (try session.selection(.Start)) is .Err(.ServiceNotFound { service, available, .. }) && service == "nope" && available.len() == 3
@@ -309,6 +345,33 @@ test "without a runtime, destroy needs one only for what Lando noted" {
         let owner = planner.app_identity_key("owner", desired.root)
         assert state.Bucket.mutate(state.resource_ownership_bucket(paths, PROVIDER_PLUGIN, owner), { _ => state.Change.Set(state.Json.Str("volumes")) }).is_ok()
         assert (try site.destroy_found(agreed)).is_err()
+    }
+}
+
+test "a destroy preview answers for any app Lando has something of" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
+        let (paths, desired) = planned("destroy-preview", DATABASE_APP)?
+        let site = Site { command: "app:destroy", root: desired.root.clone(), paths: paths.clone(), version: "test",
+            cancel: provider_runtime.CancelToken.none(), wanted: [] }
+        std.sys.write_text("${desired.root}/.lando.yml", "name: [\n")?
+        let fresh = site.preview_destroy(false)?
+        assert fresh.root == desired.root && [row.provider.clone() for row in fresh.providers] == ["lando", "docker", "podman"]
+        assert fresh.providers.all { row => row.recorded is .Some(rows) && rows.is_empty() }
+
+        let gone = Site { missing: .Some(.LandofileNotFound { cwd: site.root.clone(), stopped_at: "/", marker: false }), ..site.clone() }
+        assert (try gone.preview_destroy(false)) is .Err(.LandofileNotFound { .. })
+        // What Lando once started on another provider is found without a Landofile.
+        let record = plan.applied_record(desired.clone(), .None)
+        record.provider = "docker"
+        let bucket = state.applied_plan_bucket(paths, "@lando/provider-docker", record.id)
+        let stored = state.parse_json(plan.encode_applied(record)) ?? state.Json.Null
+        assert state.Bucket.mutate(bucket, { _ => state.Change.Set(stored.clone()) }).is_ok()
+        let left = gone.preview_destroy(false)?
+        assert left.providers[1].recorded is .Some(rows) && rows.len() == 1 && rows[0].app == "shop" && rows[0].services == ["db", "web"]
+        assert left.providers[0].recorded is .Some(others) && others.is_empty()
+        // Records that cannot be read are not the same as none.
+        assert state.Bucket.mutate(bucket, { _ => state.Change.Set(state.Json.Str("damaged")) }).is_ok()
+        assert site.preview_destroy(false)?.providers[1].recorded.is_none()
     }
 }
 
@@ -388,5 +451,29 @@ test "global status without a runtime says so and reports unfinished work" {
         std.sys.write_text(file, "{")?
         let broken = global_status(ctx, [])?
         assert broken.pending.len() == 1 && broken.pending[0].phase == "evidence" && broken.diagnostics.len() == 2
+    }
+}
+
+fn says_not_installed(error: Option<Failure>) -> bool {
+    error is .Some(found) && found.tag() == "ProviderUnavailableError" && found.message() == "The managed runtime bundle is not installed."
+}
+
+test "global commands without a runtime name what is missing and claim nothing" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.FileGraphProof, engineapi.UnixConnector.Live, helper_payload.EmbeddedPayload, events.Sink.Silent, state.StateHost } {
+        let (paths, _) = planned("global-lifecycle", DATABASE_APP)?
+        let ctx = globalapp.runtime_ensure_context(paths, state.Env.from_process(), "test")
+        assert global_rebuild_targets(ctx)?.is_empty()
+        let stopped = global_stop(ctx, [])?
+        assert stopped.value.outcome == "unchanged" && stopped.value.containers.is_empty() && stopped.value.shutdown_observations.is_none()
+        assert stopped.warnings.len() == 1 && stopped.warnings[0].code == "LANDO_ROUTER_APP_NETWORK_FAILED"
+        assert global_stop(ctx, ["mailpit"])?.warnings.is_empty()
+        let gone = global_destroy(ctx, GlobalDestroyOptions { purge: true })?
+        assert gone.value.outcome == "unchanged" && gone.value.services_destroyed.is_empty() && gone.warnings.len() == 1
+        assert !(std.sys.Fs.exists(paths.global_app_root)?)
+
+        assert (try global_start(ctx, ["nope"])) is .Err(.Tooling { .. })
+        assert says_not_installed((try global_start(ctx, [])).err()) && says_not_installed((try global_restart(ctx)).err())
+        assert says_not_installed((try global_rebuild(ctx)).err())
+        assert global_record(ctx)?.is_none()
     }
 }

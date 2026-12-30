@@ -1,6 +1,12 @@
 import { resolveGitCommit } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import type { GitRepositoryError } from "@lando/git/repository-error";
+import {
+  type AbsolutePath,
+  clonedServiceParent,
+  isActiveRunStatus,
+  isIdleRunStatus,
+} from "@lando/sdk/schema";
 import { Duration, Effect, Option, type Scope } from "effect";
 import {
   observePlanRoutes,
@@ -12,11 +18,13 @@ import { exactUserPlan } from "../../operations/worktree-observation.ts";
 import type { WorkspaceCapabilityError, WorkspaceObservation } from "../capabilities.ts";
 import { unavailable } from "../receipts.ts";
 import type { TargetWorkspace } from "../state.ts";
+import { workspaceRuntimeRoot } from "./git.ts";
 
-type WorkspaceDetails = {
+export type WorkspaceDetails = {
   readonly appName?: string;
   readonly routes?: readonly string[];
-  readonly databaseServices: readonly string[];
+  /** Every database `lando db:seed` can pick from, and whether it can copy into it from another app. */
+  readonly databases: readonly { readonly service: string; readonly copies: boolean }[];
 };
 
 const HEAD_TIMEOUT_MS = 5_000;
@@ -25,7 +33,8 @@ export const workspaceRuntime = (inventory: HostInventory, root: string): Worksp
   const runtime = inventory.snapshots.flatMap((snapshot) =>
     snapshot.services.filter(({ appRoot, app }) => appRoot === root && app !== "global"),
   );
-  if (runtime.some(({ status }) => status === "running" || status === "restarting")) return "running";
+  if (runtime.some(({ status }) => isActiveRunStatus(status))) return "running";
+  if (!runtime.every(({ status }) => isIdleRunStatus(status))) return "unknown";
   if (inventory.providerIds.length === 0) return "unknown";
   if (inventory.listError !== undefined || inventory.dataRootError !== undefined) return "unknown";
 
@@ -74,26 +83,40 @@ export const workspaceDetails = Effect.fnUntraced(function* (inventory: HostInve
     if (entry.routes.length > 0 && active.length === 0 && routeEvidence?.observation.status !== "missing")
       routesUnknown = true;
   }
-  const databaseServices =
-    plan === undefined
-      ? []
-      : Object.values(plan.services)
-          .filter((service) => service.connection !== undefined)
-          .map((service) => String(service.name));
+  const databases = Object.values(plan?.services ?? {})
+    .filter(
+      (service) =>
+        clonedServiceParent(service) === undefined &&
+        (service.connection !== undefined || service.sqlite !== undefined),
+    )
+    .map((service) => ({
+      service: String(service.name),
+      copies: service.connection !== undefined && service.connection.family !== "mssql",
+    }));
 
   return {
     ...(plan === undefined ? {} : { appName: plan.name }),
     ...(routes.size > 0 || !routesUnknown ? { routes: [...routes].sort() } : {}),
-    databaseServices,
+    databases,
   } satisfies WorkspaceDetails;
 });
 
 export const workspaceObserver =
-  (inventory: Effect.Effect<HostInventory, never, Scope.Scope>) => (workspace: TargetWorkspace) =>
-    Effect.gen(function* () {
-      if (workspace.checkout === undefined) return { runtime: "unknown" } as const;
-      const observed = yield* inventory;
-      return { runtime: workspaceRuntime(observed, workspace.checkout.root), drained: false } as const;
+  (
+    host: InertGitHost,
+    inventory: Effect.Effect<HostInventory, never, Scope.Scope>,
+    drained?: (root: AbsolutePath, workspace: TargetWorkspace) => Effect.Effect<boolean>,
+  ) =>
+  (workspace: TargetWorkspace) =>
+    Effect.gen(function* (): Effect.fn.Return<WorkspaceObservation, never, Scope.Scope> {
+      const result = yield* Effect.result(workspaceRuntimeRoot(host, workspace));
+      if (result._tag === "Failure") return { runtime: "unknown" };
+      const root = result.success;
+      if (root === undefined) return { runtime: "absent", drained: true };
+      const runtime = workspaceRuntime(yield* inventory, root);
+      return runtime === "stopped" || runtime === "absent"
+        ? { runtime, drained: yield* drained?.(root, workspace) ?? Effect.succeed(false) }
+        : { runtime };
     });
 
 export const workspaceHead =

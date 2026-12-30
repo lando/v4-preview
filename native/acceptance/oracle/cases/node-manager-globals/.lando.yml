@@ -1,0 +1,5 @@
+name: app
+services:
+  app:
+    type: node:22
+    globals: {yarn: "1.22.4"}

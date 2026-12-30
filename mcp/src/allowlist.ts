@@ -29,8 +29,11 @@ const FORBIDDEN_ID_SET = new Set(MCP_ALLOWLIST_FORBIDDEN_IDS);
  */
 export const MCP_NEVER_ALLOWED_IDS: ReadonlySet<string> = new Set([
   "app:remote:tether",
+  "apps:workspace:create",
   "apps:workspace:list",
+  "apps:workspace:start",
   "apps:workspace:status",
+  "apps:workspace:stop",
   "db:creds:apply",
   "meta:templates:trust",
 ]);

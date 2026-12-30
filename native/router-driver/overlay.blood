@@ -27,11 +27,12 @@ fn overlay_case(action: str) -> u8
     let app = plan.decode(row.plan.encode()) ?? return 3
     if action == "stop-workers" || action == "retire-workers" {
         let intent: router.WorkerCleanup = if action == "stop-workers" { .Stop } else { .Retire }
-        router.stop_workers(.{ id: app.id, root: app.root }, row.data_root, intent) ?? return 5
-        return 0
+        let left = router.stop_workers(.{ id: app.id, root: app.root }, row.data_root, intent)
+        for worker in left { std.sys.Stdio.eprintln("${worker.worker}: ${worker.error}") }
+        return if left.is_empty() { 0 } else { 5 }
     }
     let config = router.OverlayConfig {
-        data_root: row.data_root, home: row.home, agents: .BindDirectory, proxy: .Unsupported,
+        data_root: row.data_root, home: row.home, logs_dir: "${row.data_root}/logs", agents: .BindDirectory, proxy: .Unsupported,
         debugger_host: row.debugger_host,
     }
     if row.global is .Some(global) { config.ready_global = .Some(plan.decode_applied(global.encode()) ?? return 4) }

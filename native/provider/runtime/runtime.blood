@@ -1,24 +1,13 @@
 namespace provider_runtime
 
 @derive(std.Json)
-struct Acquisition {
-    kind: str = "file"
-    url: str = ""
-    sha256: str = ""
-    contextName: str = ""
-    path: str = ""
-    executable: bool = false
-    destination: str = ""
-}
-
-@derive(std.Json)
 struct BuildStep {
     id: str = ""
     phase: str = ""
     command: Option<std.json.Value> = .None
     user: Option<str> = .None
+    dependsOn: Vec<str> = []
     advisory: Option<std.json.Value> = .None
-    acquisitions: Vec<Acquisition> = []
 }
 
 @derive(std.Json)
@@ -121,6 +110,11 @@ struct ContainerNetworkSettings {
 }
 
 @derive(std.Json)
+struct ContainerHostConfig {
+    PortBindings: Option<Map<str, Option<Vec<ContainerPort>>>> = .None
+}
+
+@derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
     Image: str = ""
@@ -128,6 +122,7 @@ struct ContainerInspect {
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
     NetworkSettings: Option<ContainerNetworkSettings> = .None
+    HostConfig: Option<ContainerHostConfig> = .None
     Mounts: Option<Vec<ContainerMount>> = .None
     RestartCount: Option<i64> = .None
 }
@@ -319,6 +314,7 @@ pub struct ApplyReport {
     pub created: Vec<str>,
     pub reused: Vec<str>,
     pub started: Vec<str>,
+    pub replaced: Vec<(str, str)> = [],
     pub stale: Vec<StaleImage> = [],
 }
 
@@ -611,13 +607,6 @@ fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { F
                 feature: "Build step ${label} uses a provider command object in the artifact build phase.",
             },
         }
-        for acquisition in step.acquisitions {
-            if acquisition.kind != "file" {
-                fail Failure.Unsupported {
-                    feature: "Build step ${label} uses acquisition kind ${acquisition.kind}, which this provider does not support.",
-                }
-            }
-        }
         return
     }
     fail Failure.Unsupported {
@@ -840,7 +829,17 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
     let start_period = hc.start_period_seconds ?? 0.0
     let limit_seconds = start_period + (interval * retries.to_f64()) + hc.timeout_seconds + 5.0
     let limit_ns = (limit_seconds * 1000000000.0).to_u64()
+    // The engine checks once at the start, mostly too early, and then after a whole
+    // interval. Failures inside the start period are free, so Lando asks more often there.
+    let early_ns = (start_period * 1000000000.0).to_u64()
+    let pace_ns = ((hc.start_interval_seconds ?? (if interval < 1.0 { interval } else { 1.0 })) * 1000000000.0).to_u64()
+    let asked = started
     loop {
+        let now = std.perf.now_ns()
+        if client.runtime.dialect is .Podman && now < started + early_ns && now >= asked + pace_ns {
+            check_health_now(client, id, hc, control)?
+            asked = std.perf.now_ns()
+        }
         let inspect = inspect_container(client, id, control)?
         match inspect {
             .Some(found) => match found.State {
@@ -866,6 +865,15 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         }
         std.sys.Clock.sleep(std.time.millis(250))
     }
+}
+
+/// Have Podman run the container's own check once, which also updates its state.
+/// Only a cancelled command matters here: the state says how the check went.
+fn check_health_now(client: Client, id: str, check: plan.HealthcheckPlan, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let bounded = engineapi.Control { cancel_fd: control.cancel_fd, deadline_ms: ((check.timeout_seconds + 1.0) * 1000.0).to_u64() }
+    if (try get(client, engineapi.build_path(["libpod", "containers", id.clone(), "healthcheck"]), bounded, "container.healthcheck")) is
+        .Err(.Transport { operation, reason }) && reason is .Cancelled { fail .Transport { operation, reason } }
 }
 
 fn wait_completed(client: Client, service: plan.ServicePlan, id: str, control: engineapi.Control)
@@ -895,63 +903,83 @@ fn wait_completed(client: Client, service: plan.ServicePlan, id: str, control: e
     }
 }
 
+/// A key that sorts service names as the reference's `localeCompare` does: `_`, `-`, `.`, digits, letters.
+fn service_name_key(name: str) -> str {
+    std.text.ascii_lower_str(name).replace("-", "#").replace("_", "!").replace(".", "$")
+}
+
+/// Services by dependency depth, and by name within one depth.
 fn service_order(plan: plan.AppPlanBase) -> Vec<str> {
-    let names = Vec.new<str>()
-    let keys = plan.services.keys_view()
-    for i in 0..keys.len() { names.push(keys[i].clone()) }
     let ordered = Vec.new<str>()
     let remaining = Vec.new<str>()
-    for name in names { remaining.push(name.clone()) }
-    loop {
-        if remaining.is_empty() { break }
-        let picked = -1i64
-        for i in 0..remaining.len() {
-            let candidate = remaining[i]
-            let service = match plan.services.lookup(candidate.clone()) {
-                .Some(value) => value,
-                .None => continue,
-            }
-            let ready = true
-            for dep in service.depends_on {
-                if ordered.contains(dep.service) || dep.service == candidate { continue }
-                ready = false
-                break
-            }
-            if ready {
-                picked = i.to_i64()
-                break
-            }
+    for name in plan.services.keys_view() { remaining.push(name.clone()) }
+    while !remaining.is_empty() {
+        let ready = Vec.new<str>()
+        let waiting = Vec.new<str>()
+        for name in remaining {
+            let service = plan.services.lookup(name) ?? continue
+            // A dependency outside the plan, as in a selected stop, orders nothing here.
+            let blocked = service.depends_on.view_of().any({ dep => dep.service != name && remaining.contains(dep.service) })
+            if blocked { waiting.push(name.clone()) } else { ready.push(name.clone()) }
         }
-        if picked < 0 {
+        if ready.is_empty() {
             // Cycle: preserve declaration order for the rest.
-            for item in remaining { ordered.push(item.clone()) }
+            for name in waiting { ordered.push(name.clone()) }
             break
         }
-        let index = picked.to_u64()
-        let chosen = remaining[index].clone()
-        ordered.push(chosen)
-        let next = Vec.new<str>()
-        for i in 0..remaining.len() {
-            if i != index { next.push(remaining[i].clone()) }
+        ready.sort_by { left, right =>
+            match std.text.cmp(service_name_key(left), service_name_key(right)) {
+                .Equal => std.text.cmp(right, left),
+                different => different,
+            }
         }
-        remaining = next
+        for name in ready { ordered.push(name.clone()) }
+        remaining = waiting
     }
     ordered
 }
 
-fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails { Failure } {
+fn check_bind_sources(service: plan.ServicePlan, pending: Vec<str>) needs { std.sys.Fs } fails { Failure } {
+    for mount in service.mounts {
+        match mount {
+            .Bind { value } => {
+                if pending.contains(value.source) { continue }
+                if value.create_host_path is .Some(false) {
+                    if !(std.sys.Fs.exists(value.source) ?? false) {
+                        fail Failure.Refused {
+                            message: "ServiceStartError: cannot start service ${service.name}: bind mount ${value.target} source ${value.source} does not exist and createHostPath is false.".clone(),
+                        }
+                    }
+                }
+                if value.file_mode is .Some(_) {
+                    if !(std.sys.Fs.exists(value.source) ?? false) {
+                        fail Failure.Refused {
+                            message: "ServiceStartError: cannot start service ${service.name}: cannot read the file-mode bind source for ${value.target} at ${value.source}.".clone(),
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// `pending` names files the command writes before it applies.
+fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { std.sys.Fs } fails { Failure } {
+    let waves = activation_waves(plan)?
+    let _steps = app_step_order([service.clone() for service in plan.services.values_view()])?
     let keys = plan.services.keys_view()
     for i in 0..keys.len() {
         let service = match plan.services.lookup(keys[i].clone()) {
             .Some(value) => value,
             .None => fail Failure.MissingService { service: keys[i].clone() },
         }
-        let _features = features_of(service)?
+        let _steps = artifact_steps(service)?
         if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
             append_helper_mounts(mut service, root)?
         }
         let _projection = create_projection_json(plan, service, create_labels(plan, service)?)?
-        if service.readiness is .Some(probe) {
+        if effective_readiness(service) is .Some(probe) {
             let _argv = probe_argv(plan, service, probe)?
             let _timeout = duration_ns(probe.timeout_seconds)?
             let _interval = duration_ns(probe.interval_seconds)?
@@ -962,33 +990,9 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
         for step in build_features.buildSteps {
             validate_build_step(service.name, step.clone(), step_index)?
             step_index += 1
-            if step.phase != "app" {
-                for acquisition in step.acquisitions {
-                    let _bytes = load_acquisition(client, acquisition)?
-                }
-            }
         }
-        for mount in service.mounts {
-            match mount {
-                .Bind { value } => {
-                    if value.create_host_path is .Some(false) {
-                        if !(std.sys.Fs.exists(value.source) ?? false) {
-                            fail Failure.Refused {
-                                message: "ServiceStartError: cannot start service ${service.name}: bind mount ${value.target} source ${value.source} does not exist and createHostPath is false.".clone(),
-                            }
-                        }
-                    }
-                    if value.file_mode is .Some(_) {
-                        if !(std.sys.Fs.exists(value.source) ?? false) {
-                            fail Failure.Refused {
-                                message: "ServiceStartError: cannot start service ${service.name}: cannot read the file-mode bind source for ${value.target} at ${value.source}.".clone(),
-                            }
-                        }
-                    }
-                },
-                _ => {},
-            }
-        }
+        // A later wave can need a file that an earlier one's build steps write.
+        if waves[0].contains(service.name) { check_bind_sources(service, pending)? }
         for dep in service.depends_on {
             if plan.services.lookup(dep.service).is_none() {
                 fail Failure.InvalidPlan {
@@ -1015,18 +1019,13 @@ fn ApplyScope.untouched(scope: ApplyScope, service: plan.ServicePlan) -> Option<
     .Some(recorded ?? service.clone())
 }
 
-fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, mut created_ids: Vec<str>)
-    -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
-        std.sys.Clock, std.sys.Process, state.StateHost }
-    fails { Failure } {
-    let report = ApplyReport {
-        services: Vec.new<str>(), created: Vec.new<str>(),
-        reused: Vec.new<str>(), started: Vec.new<str>(),
-    }
-    let order = service_order(plan)
-    let applied = Map.new<str, plan.ServicePlan>()
-    for service_name in order {
+/// Create and start one wave's services, each after the conditions it depends on hold.
+fn start_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, wave: Vec<str>, idle: Set<str>, control: engineapi.Control,
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>, mut report: ApplyReport,
+    mut applied: Map<str, plan.ServicePlan>, mut started: Map<str, StartedService>)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    for service_name in service_order(plan) {
+        if !wave.contains(service_name) { continue }
         let service = match plan.services.lookup(service_name.clone()) {
             .Some(value) => value,
             .None => fail Failure.MissingService { service: service_name.clone() },
@@ -1038,22 +1037,27 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         let name = container_name(plan, service.name)
         let image = images.lookup(service_name) ?? fail Failure.MissingService { service: service_name.clone() }
         if image.stale is .Some(stale) { report.stale.push(stale.clone()) }
-        let prepared_service = with_realized_artifact(service, image.artifact, image.context_digest)?
-        if client.runtime.helper_root is .Some(root) && helper_source(prepared_service).is_none() {
-            append_helper_mounts(mut prepared_service, root)?
+        check_bind_sources(service, [])?
+        let prepared_service = realized_service(client, service, image)?
+        if idle.contains(service_name) {
+            report.services.push(service.name.clone())
+            report.reused.push(service.name.clone())
+            applied.insert(service_name.clone(), prepared_service)
+            continue
         }
         let identity = create_identity(plan, prepared_service)?
         let reusable: Option<OwnedContainer> = .None
-        if inspect_container(client, name, control)? is .Some(found) {
-            let owned = verify_container_owned(plan, service.name, found)?
-            if created_from(found, identity) && !client.runtime.refresh {
-                reusable = .Some(owned)
-            } else {
-                if found.State is .Some(state) && state.Running {
-                    stop_container(client, owned_container_id(owned), control)?
-                }
+        let found = inspect_container(client, name, control)?
+        let change = judge_container(client, plan, identity.expected(prepared_service), found, false, scope.previous)?
+        if found is .Some(current) {
+            let owned = verify_container_owned(plan, service.name, current)?
+            if change is .Replaced { reason } {
+                // Whatever the new container needs has to be there before the old one goes.
+                let _ = secrets.creation(prepared_service)?
+                report.replaced.push((service.name.clone(), reason.clone()))
+                if container_running(current) { stop_container(client, owned_container_id(owned), control)? }
                 remove_container_by_id(client, owned_container_id(owned), control)?
-            }
+            } else { reusable = .Some(owned) }
         }
         let container_id = match reusable {
             .Some(owned) => {
@@ -1061,10 +1065,11 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
                 owned_container_id(owned)
             },
             .None => {
-                let request = build_container_request(client, plan, prepared_service, image, identity)?
+                let created = secrets.creation(prepared_service)?
+                let request = build_container_request(client, plan, created, image, identity)?
                 let id = create_container(client, name, request, control)?
                 created_ids.push(id.clone())
-                seed_service_environment(client, prepared_service, id, control)?
+                seed_service_environment(client, created, id, control)?
                 report.created.push(service.name.clone())
                 id
             },
@@ -1079,46 +1084,16 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         connect_service_networks(client, plan, service.name, container_id, scope.shared_network, control)?
         let running = current.State is .Some(state) && state.Running
         if !running {
+            for dep in service.depends_on {
+                if !(dep.condition is .ServiceStarted) { settle(client, plan, mut started, dep.service, control)? }
+            }
             start_container(client, container_id, control)?
             report.started.push(service.name.clone())
         }
-        // App-phase build steps run inside the started container with the
-        // same identity a user command gets.
-        let app_index = 0u64
-        for step in features_of(service)?.buildSteps {
-            if step.phase != "app" { continue }
-            let command = app_command(service.name, step.clone(), app_index)?
-            let step_name = if step.id.is_empty() { "${app_index + 1}" } else { step.id.clone() }
-            let step_id = "${service.name}:app:${step_name}"
-            app_index += 1
-            let (user, env) = app_step_identity(service, step.clone(), command)
-            let attempt = AppBuildAttempt {
-                service: service.name.clone(), step: step_id.clone(), container: container_id.clone(),
-                key: app_build_key(client.runtime.core_version, prepared_service, step_id,
-                    app_build_command(step, command, env), user),
-            }
-            if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
-            let started_at = std.sys.Clock.now()
-            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>(), command.tty)?
-            write_app_build(records, attempt, exit_code, (std.sys.Clock.now() - started_at).to_f64() / 1000000.0)?
-            if exit_code != 0 && step.advisory is .None {
-                fail Failure.Refused { message: "App build step ${step.id} for ${service.name} failed with exit code ${exit_code}.".clone() }
-            }
-        }
-        if service_health_completes(plan, service.name) {
-            wait_completed(client, service, container_id, control)?
-        } else {
-            wait_healthy(client, plan, service, container_id, control)?
-            wait_ready(client, plan, service, container_id, control)?
-        }
+        started.insert(service_name.clone(), StartedService { service: prepared_service.clone(), container: container_id.clone() })
         report.services.push(service.name)
         applied.insert(service_name.clone(), prepared_service)
     }
-    let ordered = Map.new<str, plan.ServicePlan>()
-    for name in plan.services.keys_view() {
-        if applied.lookup(name.clone()) is .Some(service) { ordered.insert(name.clone(), service.clone()) }
-    }
-    (report, ordered)
 }
 
 fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
@@ -1139,40 +1114,30 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
     }
 }
 
-/// Get everything `desired` needs before anything of the app changes: images are
-/// pulled or built here. `selection` limits this and the apply to those services.
-pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
-    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
-    -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
-    let client = engine_client(engine, token)?
-    let current = desired.desired().to_owned()
-    let topology = desired.desired().topology()
-    require_locked_app(locked, topology)?
-    let contexts = Map.new<str, BuildContext>()
+fn check_build_secrets(client: Client, topology: plan.AppPlanBase) fails { Failure } {
     for name in topology.services.keys_view() {
         let service = topology.services.lookup(name) ?? continue
         for secret in service.build_secrets ?? [] {
             if !(client.runtime.dialect is .Podman) {
                 fail Failure.Refused { message: "This engine cannot safely mount build secret ${secret.name}.".clone() }
             }
-            if !(secrets is .Some(access) && access.matches(current)) {
-                fail Failure.Refused { message: "Build secret ${secret.name} has no reviewed access.".clone() }
-            }
             if dockerfile_input(service.artifact).is_none() {
                 fail Failure.Refused { message: "Build secret ${secret.name} requires a Dockerfile build.".clone() }
             }
         }
     }
-    lower_route_urls(mut topology, mut current, route_urls)
+}
+
+/// The service whose image each of `names` runs, and the build contexts those images need.
+fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<trust.BuildSecretAccess>)
+    -> (Map<str, str>, Map<str, BuildContext>) needs { std.sys.Fs } fails { Failure } {
+    let contexts = Map.new<str, BuildContext>()
     let has_context = topology.services.keys_view().any { name =>
         topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
     }
     let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
     let sources = Map.new<str, str>()
-    let order = service_order(topology)
-    for name in order {
-        if !selection.is_empty() && !selection.contains(name) { continue }
+    for name in names {
         let source = image_source(topology, name)?
         sources.insert(name.clone(), source.clone())
         if contexts.contains(source) { continue }
@@ -1181,7 +1146,30 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
             contexts.insert(source.clone(), snapshot_context(input, protected)?)
         }
     }
-    preflight(client, topology)?
+    (sources, contexts)
+}
+
+/// Get everything `desired` needs before anything of the app changes: images are
+/// pulled or built here. `selection` limits this and the apply to those services.
+pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
+    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
+    -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Env, std.sys.Process, state.StateHost, acquire.Sources, events.Sink } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let current = desired.desired().to_owned()
+    let topology = desired.desired().topology()
+    require_locked_app(locked, topology)?
+    check_build_secrets(client, topology)?
+    let reviewed = secrets is .Some(access) && access.matches(current)
+    for service in topology.services.values_view() {
+        for secret in service.build_secrets ?? [] {
+            if !reviewed { fail Failure.Refused { message: "Build secret ${secret.name} has no reviewed access." } }
+        }
+    }
+    lower_route_urls(mut topology, mut current, route_urls)
+    let order = [name.clone() for name in topology.services.keys_view()]
+    let (sources, contexts) = image_inputs(topology, order.filter { name => selection.is_empty() || selection.contains(name) }, secrets)?
+    preflight(client, topology, [])?
     let paths = locked.installation()
     if read_applied_plan(paths, topology.provider, topology.id)? is .Some(record) {
         require_locked_app(locked, record.topology())?
@@ -1208,9 +1196,9 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
             },
         }
         images.insert(name.clone(), image)
-        ImageProgress.image(name, .Ready)
     }
-    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images }
+    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images,
+        secrets: SecretEnvironment {} }
 }
 
 pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
@@ -1227,21 +1215,28 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
         require_locked_app(locked, record.topology())?
         verify_record_placement(engine, record)?
     }
-    write_ownership(locked, plan, record_engine(engine, paths), previous)?
     let control = control_of(token)
+    prepared.require_delivered(client, control)?
+    write_ownership(locked, plan, record_engine(engine, paths), previous)?
     let shared_network = ensure_networks(client, plan, control)?
     let scope = ApplyScope { selection: prepared.selection.clone(), previous, shared_network }
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {
-        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, mut created_ids)?
+        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets,
+            prepared.record.services, mut created_ids)?
         let record = prepared.record.clone()
         record_route_urls(prepared, mut realized)
         record.services = realized
         persist_applied(locked, record)?
+        let images = Map.new<str, ServiceImage>()
+        for name in prepared.images.keys_view() {
+            let image = prepared.images.lookup(name) ?? continue
+            images.insert(name.clone(), image.used())
+        }
         ApplyOutcome {
             services: report.services, created: report.created,
-            reused: report.reused, started: report.started, stale: report.stale,
+            reused: report.reused, started: report.started, replaced: report.replaced, images, stale: report.stale,
         }
     } {
         .Ok(outcome) => outcome,
@@ -1301,9 +1296,10 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
                     .None => false,
                 }
                 let elapsed_ms: Option<u64> = .None
+                // An exited container can still have a restart pending, which only a stop cancels.
+                let asked = std.perf.now_ns()
+                stop_container(client, owned_container_id(owned), control)?
                 if running {
-                    let asked = std.perf.now_ns()
-                    stop_container(client, owned_container_id(owned), control)?
                     elapsed_ms = .Some((std.perf.now_ns() - asked) / 1000000)
                     stopped.push(service.name.clone())
                 }
@@ -1314,7 +1310,15 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
             .None => {},
         }
     }
-    StopReport { stopped, receipts }
+    // Reported in reverse plan order, whatever had to stop first.
+    let report = StopReport { stopped: [], receipts: [] }
+    let names = [name.clone() for name in plan.services.keys_view()]
+    names.reverse()
+    for name in names {
+        if stopped.contains(name) { report.stopped.push(name.clone()) }
+        for receipt in receipts { if receipt.service == name { report.receipts.push(receipt.clone()) } }
+    }
+    report
 }
 
 pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
@@ -1342,7 +1346,7 @@ pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAp
 }
 
 /// Stop the app's running containers that its plan does not name, such as one a
-/// failed start left. Containers that do not run are left alone.
+/// failed start left. One that does not run is only reported.
 pub fn stop_unplanned(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
     -> StopReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
@@ -1355,11 +1359,15 @@ pub fn stop_unplanned(engine: CheckedEngine, locked: state.AppMutation, target: 
         let labels = container_labels_of(inspect)
         let service = labels.service.clone() ?? continue
         let running = match inspect.State { .Some(state) => state.Running, .None => false }
-        if plan.services.contains(service) || !running || !container_labels_owned(plan, service, labels) { continue }
-        let asked = std.perf.now_ns()
-        stop_container(client, inspect.Id, control)?
-        report.stopped.push(service.clone())
-        report.receipts.push(StopReceipt { service, container_id: inspect.Id.clone(), elapsed_ms: .Some((std.perf.now_ns() - asked) / 1000000) })
+        if plan.services.contains(service) || !container_labels_owned(plan, service, labels) { continue }
+        let elapsed_ms: Option<u64> = .None
+        if running {
+            let asked = std.perf.now_ns()
+            stop_container(client, inspect.Id, control)?
+            elapsed_ms = .Some((std.perf.now_ns() - asked) / 1000000)
+            report.stopped.push(service.clone())
+        }
+        report.receipts.push(StopReceipt { service, container_id: inspect.Id.clone(), elapsed_ms })
     }
     report
 }

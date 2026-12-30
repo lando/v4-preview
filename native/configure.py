@@ -238,7 +238,6 @@ def write_handlers():
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
         ("meta:templates:trust", "template_trust_list(id, inv)"),
-        ("apps:scratch:list", "scratch_list(id, inv)"),
         ("app:config", "app_config_read(id, inv)"),
         ("app:config:set", "app_config_mutation(id, inv)"),
         ("app:config:unset", "app_config_mutation(id, inv)"),
@@ -273,11 +272,9 @@ def write_handlers():
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
-    if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if canonical(inv.command) == "app:start" && project_operation(inv) is .Some(response) { return .Some(response) }
     .None
 }""", file=out)
 

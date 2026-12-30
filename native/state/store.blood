@@ -16,7 +16,12 @@ pub enum BucketCodec { Json, Binary }
 pub enum CorruptPolicy { Fail, Discard, Quarantine }
 
 @derive(Copy, Eq, Show)
-pub enum VersionPolicy { Fail, Discard }
+pub enum VersionPolicy {
+    Fail,
+    Discard,
+    /// The older record is handed to the reader, which knows its earlier shapes.
+    Upgrade,
+}
 
 pub struct BucketSpec {
     priv key: str
@@ -164,7 +169,7 @@ fn read_consent_bytes(path: str) -> Result<Option<Vec<u8>>, StoreError> needs { 
     let .Ok(opened) = try std.sys.Fs.stat_fd(fd) else { return .Err(consent_read_error(path)) }
     consent_stat(path, opened)?
     if opened != named { return .Err(consent_access_error(path, "The approval file changed while opening it.")) }
-    match StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) {
+    match fd_owner(fd, path) {
         0 => {},
         -2 => return .Err(consent_access_error(path, "The approval file belongs to another user.")),
         _ => return .Err(consent_access_error(path, "Could not verify the approval file owner.")),
@@ -286,7 +291,7 @@ fn read_unlocked(bucket: Bucket) -> Result<Option<Json>, StoreError> needs { std
                 stored_version: envelope.version, supported_version: bucket.spec.version,
             })
         }
-        return .Ok(.None)
+        if bucket.spec.older is .Discard { return .Ok(.None) }
     }
     .Ok(.Some(envelope.data))
 }

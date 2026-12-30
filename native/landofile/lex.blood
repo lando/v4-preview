@@ -66,7 +66,7 @@ fn json_escape(source: str, at: u64, width: u64) -> Option<str> {
 fn skip_space(mut c: Cursor) {
     while c.index < c.source.len() {
         let next = std.text.decode_char(c.source, c.index)
-        if !is_js_space(next.c) { return }
+        if !config.is_js_space(next.c) { return }
         c.advance(next.len)
     }
 }

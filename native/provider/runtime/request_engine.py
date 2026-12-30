@@ -6,6 +6,7 @@
 """A recording Unix HTTP socket with isolated resource state."""
 
 from base64 import b64encode
+from collections import Counter
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
@@ -15,7 +16,7 @@ from typing import NamedTuple, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 import json
 import re
-from request_trace import Json, READ_METHODS, Request
+from request_trace import Json, READ_METHODS, Request, container_id
 
 
 class Reply(NamedTuple):
@@ -32,6 +33,23 @@ class ImageRecord(TypedDict):
 
 def response(status: int, value: object = None) -> Reply:
     return Reply(status, b"" if value is None else json.dumps(value).encode())
+
+
+def inspected_mounts(host: dict) -> list[dict[str, Json]]:
+    """The mounts a daemon reports for a create request's binds and mounts."""
+    requested = [
+        ("bind" if source.startswith("/") else "volume", source, target, "ro" not in options.split(","))
+        for source, target, options in ((*bind.split(":", 2), "")[:3] for bind in host.get("Binds") or [])
+    ]
+    requested += [
+        (mount["Type"], mount.get("Source", ""), mount["Target"], not mount.get("ReadOnly", False))
+        for mount in host.get("Mounts") or []
+    ]
+    return [
+        {"Type": kind, **({"Name": source, "Source": f"/engine/volumes/{source}/_data"} if kind == "volume"
+                          else {"Source": source}), "Destination": target, "RW": writable}
+        for kind, source, target, writable in requested
+    ]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -105,6 +123,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
         self.volumes: dict = {}
         self.images: dict[str, ImageRecord] = {}
         self.containers: dict = {}
+        self.creations: Counter[str] = Counter()
         self.execs: set[str] = set()
         self.completion_services = completion_services
 
@@ -238,13 +257,15 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             name = "/" + get("name")
             if name in self.containers:
                 return response(409, {"message": "Container name is already in use"})
-            identifier = sha256(name.encode()).hexdigest()
+            # A recreated container is a new container.
+            self.creations[name] += 1
+            identifier = container_id(name[1:], self.creations[name])
             self.containers[name] = {
                 "Id": identifier, "Name": name, "Config": body, "HostConfig": body.get("HostConfig", {}),
                 "State": {"Running": False, "Status": "created", "StartedAt": "0001-01-01T00:00:00Z"},
                 "NetworkSettings": {"Networks": body.get("NetworkingConfig", {}).get("EndpointsConfig", {}),
                                     "Ports": body.get("HostConfig", {}).get("PortBindings", {})},
-                "Mounts": [],
+                "Mounts": inspected_mounts(body.get("HostConfig", {})),
             }
             return response(201, {"Id": identifier})
         if path.startswith("/containers/"):

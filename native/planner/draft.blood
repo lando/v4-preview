@@ -18,6 +18,7 @@ pub struct PlannerContext {
     pub capabilities: Capabilities,
     pub router_enabled: bool,
     pub global: bool,
+    pub scratch: bool,
     // The entries of the app's top-level `configs` and `secrets`.
     pub configs: Option<std.json.Value> = .None,
     pub secrets: Option<std.json.Value> = .None,
@@ -368,7 +369,7 @@ pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move ho
         app_name: app_name.clone(), slug: normalize_app_slug(app_name.clone(), loaded.root.clone()),
         data_slug, data_name,
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
-        files: config.files, capabilities, provider, router_enabled, global: config.global, isolation,
+        files: config.files, capabilities, provider, router_enabled, global: config.global, scratch: config.scratch, isolation,
         configs: document.configs.clone(), secrets: document.secrets.clone(),
         host_ssh_agent: match object_str(document.ssh_agent ?? json_null(), "mode") {
             .Some(mode) => mode == "host", .None => config.agents.ssh == .Host,

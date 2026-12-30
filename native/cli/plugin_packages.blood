@@ -15,17 +15,21 @@ priv fn missing_package_argument(target: str, inv: Invocation) -> support.Respon
 priv fn source_refusal(id: str, inv: Invocation, error: acquire.Failure) -> support.Response {
     let remedy = match error {
         .InvalidLocator => return plugin_failure(id, inv, .Remote),
-        .ChecksumMismatch | .IntegrityMismatch => "Check the published integrity and the exact version. The package was not installed.",
+        .ChecksumMismatch | .IntegrityMismatch | .RegistryIntegrity(_) | .RegistryShasum => "Check the published integrity and the exact version. The package was not installed.",
         .IntegrityMissing => "Choose a package version with registry integrity metadata.",
         .OfflineMiss => "Acquire this exact source online before using --offline.",
         .Cache => "Check the source cache permissions and free disk space.",
-        .FetchFailed(reason) => fetch.remediation(reason),
+        .FetchFailed(reason) | .TarballFailed { reason, .. } => fetch.remediation(reason),
         .ExtractFailed => "Check that the archive contains a safe package tree.",
         .VersionNotFound => "Check the npm package name, version and registry.",
         .GitProtocol | .GitHostAccessRequired => "Check the HTTPS repository URL and full Git commit.",
     }
     let message = "Could not acquire the plugin."
-    let reason = std.text.show(error).replace("Failure.", "")
+    let reason = match error {
+        .RegistryIntegrity(_) | .RegistryShasum => "IntegrityMismatch",
+        .TarballFailed { reason, .. } => std.text.show(acquire.Failure.FetchFailed(reason)).replace("Failure.", ""),
+        _ => std.text.show(error).replace("Failure.", ""),
+    }
     if inv.format == "text" { return support.failure("$message $reason: $remedy", 1) }
     let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
         error: ui.TaggedError { tag: "PluginSourceError", message, reason: .Some(reason), remediation: remedy },

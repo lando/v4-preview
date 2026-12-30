@@ -8,6 +8,7 @@ import { AbsolutePath, AppPlan } from "@lando/sdk/schema";
 import { BuildOrchestrator, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Result, Schema } from "effect";
+import { waitForServiceReadiness } from "../../../engine/src/operations/service-readiness.ts";
 import { withBuildProvider } from "../../../engine/src/services/build-orchestrator.ts";
 import { makeRuntimeProvider as makeDocker } from "../../../plugins/provider-docker/src/index.ts";
 import { makeRuntimeProvider as makePodman } from "../../../plugins/provider-lando/src/index.ts";
@@ -63,6 +64,11 @@ const result = await Effect.runPromise(
                 if (operation === "restart") yield* provider.bringDown(target, { containers: "stop" });
                 const applied = yield* provider.apply(built.plan, { complete: true, reconcile: false });
                 yield* build.buildApp(built.plan);
+                yield* waitForServiceReadiness({
+                  provider,
+                  plan: built.plan,
+                  services: Object.values(built.plan.services).map(({ name }) => name),
+                });
                 return applied;
               }),
               provider,

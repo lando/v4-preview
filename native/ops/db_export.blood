@@ -58,7 +58,7 @@ priv fn defaults_failure() -> Failure {
 
 pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer) -> DbExportResult
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
-        std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+        std.sys.Random, std.sys.Stdio, events.Sink, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     let command = DB_EXPORT
     let session = open_session(request, command, false)?
     let record = session.applied.clone() ?? fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
@@ -110,6 +110,7 @@ pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer)
         .Engine(value) => value,
         .Down(observed) => fail runtime_failure(observed),
     }
+    provider_runtime.tidy_abandoned_helpers(engine, session.paths, session.cancel)
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
     let run = runs.lookup(service)
     if !(run is .Some(found) && found.running) { fail .ServiceNotRunning { service, state: .None, exit_code: .None } }

@@ -1,0 +1,17 @@
+namespace config
+
+test "a text setting comes from the last entry or from a merged mapping" {
+    for content in [
+        "nodeLinker: a\nnodeLinker: pnp\n", "base: &base {nodeLinker: pnp}\n<<: *base\n",
+        "base: &base {nodeLinker: a}\nnodeLinker: pnp\n<<: *base\n", "nodeLinker: 'pnp' # why\n", "nodeLinker: !!str pnp\n",
+    ] { assert yaml_text_setting(content, "nodeLinker")? == .Some("pnp") }
+    for content in ["", "# only a comment\n", "~\n", "other: 1\n"] { assert yaml_text_setting(content, "nodeLinker")?.is_none() }
+}
+
+test "a setting that YAML does not read as text is refused" {
+    for value in ["3", "-0x1", "0o7", "true", "~", "", ".5", "[pnp]", "!!int 3"] {
+        assert (try yaml_text_setting("nodeLinker: $value\n", "nodeLinker")) is .Err(.NotText)
+    }
+    for content in ["- a\n", "text\n", "a: 1\n---\nb: 2\n"] { assert (try yaml_text_setting(content, "nodeLinker")) is .Err(.NotMapping) }
+    for content in ["nodeLinker: [\n", "a: *missing\n"] { assert (try yaml_text_setting(content, "nodeLinker")) is .Err(.NotYaml) }
+}

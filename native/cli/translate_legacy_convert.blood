@@ -1,0 +1,381 @@
+namespace lando
+
+struct LegacyConversion {
+    value: std.json.Value,
+    notes: Vec<TranslateDiagnostic>,
+    // Lando 3 names of services that Lando 4 calls something else.
+    names: Vec<(str, str)> = [],
+    // What to say about home folders, once the app converts.
+    homes: Vec<TranslateDiagnostic> = [],
+}
+
+// API 4 services still read the parsed file.
+struct LegacyApi4Input { doc: config.Document, parsed: config.ParsedSource, file: str }
+
+// Converts one app, or nothing when it has a setting that native conversion doesn't cover yet.
+fn convert_legacy_app(source: LegacySource, slug: str, recipe: Option<LegacyRecipe>, api4: LegacyApi4Input) -> Option<LegacyConversion> {
+    let app = legacy_app(source, slug)
+    app.recipe = recipe.clone()
+    app.top_level()
+    app.find_companions()
+    app.tooling()
+    app.rename_tasks()
+    app.lower_events()
+    app.rename_events()
+    app.note_companions()
+    app.lower_services(api4)
+    if app.unported { return .None }
+    app.settle_services()
+    app.lower_proxy()
+    app.rename_routes()
+    app.move_routes()
+    app.move_default_route()
+    app.lando3_defaults()
+    app.follow_changes()
+    app.declare_http_listeners()
+    app.bind_routes()
+    app.settle_cli_routes()
+    let primary = app.lower_primary()
+    app.place_routes()
+    // Without a recipe there is nothing below to take a service from.
+    if app.unported || (app.recipe.is_none() && !app.removed.is_empty()) { return .None }
+    let value = landofile.json_object()
+    let services = app.services.clone()
+    for name in app.missing { services = landofile.object_remove(services, name) }
+    for name in app.removed { services = landofile.object_put(services, name, reset_value()) }
+    for (key, part) in [("services", services), ("tooling", app.tasks.clone()), ("events", app.events.clone())] {
+        if has_items(part) { value = landofile.object_put(value, key, part.clone()) }
+    }
+    for key in landofile.object_keys(app.fragment) { value = landofile.object_put(value, key, legacy_field(app.fragment, key)) }
+    if !primary.is_empty() { value = landofile.object_put(value, "primary", .Str(primary)) }
+    app.changes = app.changes.filter { change =>
+        !app.removed.contains(change.service) && (!change.setting.is_empty() || legacy_field_text(app.patch(change.service), "type") == .Some("${change.family}:${change.to}"))
+    }
+    let notes = top_level_dispositions(source)
+    for note in legacy_reference_notes(source) { notes.push(note.clone()) }
+    if app.recipe.is_none() && orphan_config_note(source) is .Some(note) { notes.push(note) }
+    for note in empty_section_notes(source) { notes.push(note.clone()) }
+    if app.version_note() is .Some(note) { notes.push(note) }
+    for list in [app.notes.clone(), app.undecided.clone(), app.php_reviews(value)] { for note in list { notes.push(note.clone()) } }
+    .Some(LegacyConversion { value, notes: settle_notes(notes), names: app.renames.clone(), homes: app.home_notes(value) })
+}
+
+priv fn note_place(note: TranslateDiagnostic) -> str { "${note.sourceId}\n${legacy_place_key(note.keyPath)}" }
+
+// Drops what repeats an earlier note, and what a better one about the same setting says.
+fn settle_notes(notes: Vec<TranslateDiagnostic>) -> Vec<TranslateDiagnostic> {
+    let told = Set.new<str>()
+    for note in notes { if !note.message.contains("is not a Lando 3 key") { let _ = told.insert(note_place(note)) } }
+    let seen = Set.new<str>()
+    let out: Vec<TranslateDiagnostic> = []
+    for note in notes {
+        if note.message.contains("is not a Lando 3 key") && told.contains(note_place(note)) { continue }
+        if seen.insert("${note.kind}\n${note_place(note)}\n${note.message}") { out.push(note.clone()) }
+    }
+    out.sort_by({ a, b => order_legacy_diagnostics(a, b) })
+    out
+}
+
+// What the service has without the app's own settings: from the recipe, or the nginx that conversion adds.
+priv fn LegacyApp.inherited(app: LegacyApp, name: str, companion: Option<str>) -> std.json.Value {
+    let target = companion ?? return app.below(name)
+    let held = app.below(target)
+    if has_items(held) { held } else { single_key("type", .Str("nginx")) }
+}
+
+fn LegacyApp.lower_services(mut app: LegacyApp, api4: LegacyApi4Input) {
+    let authored = app.authored()
+    let webroots: Vec<(str, std.json.Value)> = []
+    let ordered: Vec<str> = []
+    // A companion's overrides apply to the nginx service the PHP service generates, so they go last.
+    for last in [false, true] {
+        for name in landofile.object_keys(authored) { if (app.companions.any { pair => pair.0 == name }) == last { ordered.push(name.clone()) } }
+    }
+    for legacy in ordered {
+        let entry = legacy_field(authored, legacy)
+        if entry.encode() is "false" | "null" | "[]" || app.missing.contains(legacy) { continue }
+        let companion: Option<str> = .None
+        for (from, to) in app.companions { if from == legacy { companion = .Some(to.clone()) } }
+        let name = if companion.is_some() { legacy.clone() } else { app.new_name(legacy) }
+        if name != legacy && landofile.object_has(authored, name) { continue }
+        if !is_service_name(name) { app.unported = true; return }
+        if !is_legacy_map(entry) {
+            app.note("unsupported", ["services", legacy.clone()], "Service must be an explicit mapping to convert.",
+                "Inline the service mapping; tagged references are not read.")
+            continue
+        }
+        if legacy_field(entry, "api").encode() == "4" {
+            if app.recipe.is_some() || companion.is_some() || !app.lower_api4(name, api4) { app.unported = true; return }
+            continue
+        }
+        app.lower_service(name, legacy, entry, companion, mut webroots)
+        if app.unported { return }
+    }
+    for (name, webroot) in webroots {
+        let patch = app.patch(name)
+        if !landofile.object_has(patch, "webroot") { app.set(name, landofile.object_put(patch, "webroot", webroot.clone())) }
+    }
+}
+
+priv fn is_service_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 253 { return false }
+    for part in name.split(".") {
+        if part.is_empty() || part.len() > 63 || part.starts_with("-") || part.ends_with("-") { return false }
+        for i in 0..part.len() { if !std.text.is_ascii_alnum(part.byte(i)) && !(part.byte(i) is '-' | '_') { return false } }
+    }
+    true
+}
+
+priv fn LegacyApp.lower_api4(mut app: LegacyApp, name: str, input: LegacyApi4Input) -> bool {
+    let doc = input.doc.clone()
+    let services = doc.get(input.parsed.root, "services") ?? return false
+    let index = doc.get(services, name) ?? return false
+    let lowered = lower_literal_api4(doc, input.parsed, CatalogServiceInput { file: input.file.clone(), name: name.clone(), index }) ?? return false
+    for note in lowered.notes { app.notes.push(note.clone()) }
+    app.homes.push(name.clone())
+    app.set(name, lowered.output)
+    true
+}
+
+priv fn LegacyApp.lower_service(mut app: LegacyApp, name: str, legacy: str, entry: std.json.Value, companion: Option<str>, mut webroots: Vec<(str, std.json.Value)>) {
+    let service = if companion is .Some(target) { app.companion_overrides(legacy, entry, target) } else { entry.clone() }
+    let inherited = app.inherited(name, companion)
+    let frontends: Vec<str> = []
+    if legacy_field_text(inherited, "via") == .Some("fpm") && type_of(service) is "" | "php" {
+        frontends = app.frontends(name)
+        if !frontends.is_empty() { service = app.without_frontend_via(legacy, service, frontends) }
+    }
+    let lowered = LegacyService {
+        name: name.clone(), legacy: legacy.clone(), authored: entry.clone(), service: service.clone(), patch: landofile.json_object(), inherited: inherited.clone(),
+        routed: routed_ports(legacy_field(legacy_field(app.doc, "proxy"), legacy), legacy_field(inherited, "routes")),
+        used_by_others: is_used_by_others(legacy, app.authored()),
+    }
+    lowered.lower()
+    if lowered.unported { app.unported = true; return }
+    for note in lowered.notes {
+        let found = app.source.located(note)
+        if note.kind == "generated" && note.message.starts_with("Set port ") { app.undecided.push(found) } else { app.notes.push(found) }
+    }
+    let home = legacy_field(service, "home")
+    let raw = type_of(service) == "compose" || (legacy_field_text(service, "type") == .None && type_of(inherited) == "compose")
+    if !lowered.blocked && !landofile.object_has(lowered.patch, "home") && home.encode() is "null" | "true" && !raw { app.homes.push(name.clone()) }
+    if lowered.blocked { return }
+    if lowered.change is .Some(change) { app.changes.push(change.clone()) }
+    let patch = lowered.patch.clone()
+    let version = legacy_field(inherited, "composer")
+    // Lando 4 keeps the version and the packages in one setting, so packages alone would replace the version.
+    if legacy_field(patch, "composer").is_object() && version is .Str(written) {
+        let chosen = if written == "{{ recipe.composer }}" { (app.recipe ?? return).composer } else { written.clone() }
+        let own = single_key("version", .Str(chosen))
+        let composer = legacy_field(patch, "composer")
+        for key in landofile.object_keys(composer) { own = landofile.object_put(own, key, legacy_field(composer, key)) }
+        patch = landofile.object_put(patch, "composer", own)
+    }
+    let path: Vec<str> = ["services", legacy.clone()]
+    if landofile.object_has(service, "app_mount") && (!frontends.is_empty() || !lowered.companions.is_empty()) && lowered.keeps_app(legacy_field(patch, "volumes")) {
+        app.note("needs-review", step_path(path, "app_mount"),
+            "PHP runs here without the app mounted, behind nginx in another container. Lando 3's nginx passed every .php request on; Lando 4's answers 404 when it can't find the file itself, so pages that exist only in $name are not served.",
+            "Mount one named volume at /app in both services, or serve the app from the PHP service with via: apache.")
+    }
+    if name == "appserver" && legacy_field(patch, "composer").encode() == "false" && app.recipe is .Some(recipe) {
+        let tasks = landofile.object_keys(recipe.tasks).filter { task => is_composer_task(legacy_field(recipe.tasks, task)) }
+        if !tasks.is_empty() {
+            app.note("needs-review", step_path(path, "composer_version"),
+                "This turns Composer off, but the recipe file still has tasks that run it: ${std.text.join(tasks.map { task => "tooling.$task" }, ", ")}.",
+                "Remove those tasks from that file, or set each one to false under tooling.")
+        }
+    }
+    if companion is .Some(target) { app.set(target, rename_references(merge_service(app.patch(target), patch), app.renames)) }
+    else { app.set(name, rename_references(patch, app.renames)) }
+    // PHP without the app mount holds the full path, and its nginx a relative one.
+    if landofile.object_has(patch, "webroot") && frontends.len() == 1 {
+        let web = frontends[0].clone()
+        if !landofile.object_has(legacy_field(app.authored(), web), "type") &&
+            absolute_webroot(legacy_field_text(app.below(web), "webroot") ?? ".") == absolute_webroot(legacy_field_text(app.below(name), "webroot") ?? ".") {
+            webroots.push((web, legacy_field(patch, "webroot")))
+        }
+    }
+    if lowered.volumes.is_object() { app.fragment = merge_wire(app.fragment, lowered.volumes) }
+    for (other, generated) in lowered.companions {
+        if landofile.object_has(app.authored(), other) {
+            app.note("unsupported", path, "Generated companion $other collides with an authored service.",
+                "Rename the authored $other service or configure the companion manually.")
+        } else { app.add_frontend(name, other.clone(), generated.clone()) }
+    }
+}
+
+// Lando 4 reads a relative webroot from the app mount, so a service without one needs the whole path.
+priv fn absolute_webroot(webroot: str) -> str {
+    let text = webroot.trim()
+    if text.starts_with("{{") && text.ends_with("}}") && text_find(text[2..].clone(), "}}") == .Some(text.len() - 4) {
+        let expression = text[2..text.len() - 2].trim()
+        return if expression.starts_with("path.resolve(") { webroot.clone() } else { "{{ path.resolve(\"/app\", $expression) }}" }
+    }
+    let rest = if webroot == "/app" || webroot.starts_with("/app/") { webroot[4..].clone() } else { webroot.clone() }
+    let path = landofile.normalize_path("/app/$rest")
+    if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path }
+}
+
+priv fn unmounted_webroot(patch: std.json.Value, below: std.json.Value) -> Option<str> {
+    let service = merge_service(below, patch)
+    if legacy_field(service, "appMount").encode() != "false" || !(type_of(service) is "apache" | "nginx" | "php" | "tomcat") { return .None }
+    let held = legacy_field(below, "webroot")
+    if !landofile.object_has(patch, "webroot") {
+        // What already runs without the mount holds a path that works.
+        if !(held is .Null) && legacy_field(below, "appMount").encode() == "false" { return .None }
+        if (legacy_word(held) ?? "").starts_with("/") { return .None }
+    }
+    let webroot = landofile.object_get(service, "webroot") ?? return .Some("/app")
+    .Some(absolute_webroot(legacy_word(webroot) ?? return .None))
+}
+
+priv const APACHE_SITES: [str; 2] = ["/etc/apache2/sites-enabled/000-default.conf", "/usr/local/apache2/conf/extra/httpd-vhosts.conf"]
+
+priv fn has_own_site(service: std.json.Value) -> bool {
+    legacy_items(legacy_field(service, "mounts")).any { mount => has_name(APACHE_SITES, legacy_string(legacy_field(mount, "target"))) }
+}
+
+// Settings that the parts of a service make Lando 4 refuse once they are together.
+priv fn LegacyApp.settle_services(mut app: LegacyApp) {
+    for name in landofile.object_keys(app.services) {
+        let patch = app.patch(name)
+        let below = app.below(name)
+        let service = merge_service(below, patch)
+        // Lando 4 sets up Tomcat's web root only in its own image.
+        if type_of(service) == "tomcat" && legacy_field(service, "appMount").encode() == "false" && has_program(service) {
+            let had = landofile.object_has(patch, "webroot")
+            patch = landofile.object_remove(patch, "webroot")
+            app.set(name, if landofile.object_has(below, "webroot") { landofile.object_put(patch, "webroot", reset_value()) } else { patch })
+            if had && app.wrote(["services", name.clone(), "webroot"]) {
+                app.note("dropped", ["services", name.clone(), "webroot"],
+                    "The app isn't mounted in $name and it runs an image of your own, so nothing reads webroot there.", "Set the web root in the image.")
+            }
+            continue
+        }
+        if unmounted_webroot(patch, below) is .Some(webroot) { app.set(name, landofile.object_put(patch, "webroot", .Str(webroot))) }
+    }
+    for name in landofile.object_keys(app.services) {
+        let patch = app.patch(name)
+        let below = app.below(name)
+        let service = app.overlaid(name)
+        if type_of(service) != "redis" || legacy_field(service, "persist").encode() is "null" | "false" || is_reset(legacy_field(patch, "persist")) { continue }
+        if !has_value(service, "command") && !has_value(service, "entrypoint") { continue }
+        patch = landofile.object_remove(patch, "persist")
+        app.set(name, if landofile.object_has(below, "persist") { landofile.object_put(patch, "persist", reset_value()) } else { patch })
+        let place: Vec<str> = ["recipe"]
+        let paths: Vec<Vec<str>> = [["services", name.clone(), "persist"], ["services", name.clone()]]
+    for path in paths { if app.wrote(path) { place = path.clone(); break } }
+        app.note("needs-review", place, "Lando 3 made persist part of the Redis command, which this app replaces, so it did nothing.",
+            "To keep the data, add --appendonly yes to the command.")
+    }
+    for name in landofile.object_keys(app.services) {
+        app.settle_php_image(name)
+        app.settle_apache_site(name)
+        app.settle_apache_settings(name)
+    }
+}
+
+// Lando 4 installs `extensions` and loads `configFiles.php` only in its own PHP image.
+priv fn LegacyApp.settle_php_image(mut app: LegacyApp, name: str) {
+    let patch = app.patch(name)
+    let below = app.below(name)
+    let service = app.overlaid(name)
+    if type_of(service) != "php" || !has_program(service) { return }
+    if landofile.object_has(below, "extensions") { patch = landofile.object_put(patch, "extensions", reset_value()) }
+    if legacy_field(legacy_field(below, "configFiles"), "php") is .Str(file) {
+        let mount = bind_mount(file, "/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini")
+        let own = legacy_items(legacy_field(patch, "mounts"))
+        if !(own.any { held => legacy_field(held, "target").encode() == legacy_field(mount, "target").encode() }) {
+            let all: Vec<std.json.Value> = [mount]
+            for held in own { all.push(held.clone()) }
+            own = all
+        }
+        patch = landofile.object_put(landofile.object_put(patch, "configFiles", reset_value()), "mounts", value_list(own))
+    }
+    app.set(name, patch)
+}
+
+// Lando 4's Apache has a site of its own for HTTPS, which would answer in place of the app's.
+priv fn LegacyApp.settle_apache_site(mut app: LegacyApp, name: str) {
+    let patch = app.patch(name)
+    let below = app.below(name)
+    if !landofile.object_has(patch, "mounts") && !landofile.object_has(patch, "tls") { return }
+    if (!has_own_site(patch) && !has_own_site(below)) || !(type_of(app.overlaid(name)) is "php" | "apache") { return }
+    let cert = landofile.object_get(legacy_field(patch, "tls"), "cert") ?? legacy_field(legacy_field(below, "tls"), "cert")
+    if cert.encode() == "false" { return }
+    app.set(name, landofile.object_put(patch, "tls", landofile.object_put(legacy_map(legacy_field(patch, "tls")), "cert", .Bool(false))))
+}
+
+// Lando 4 writes the Apache config only for its own image and command, and `via: cli` has no web server at all.
+priv fn LegacyApp.settle_apache_settings(mut app: LegacyApp, name: str) {
+    let patch = app.patch(name)
+    let below = app.below(name)
+    let service = app.overlaid(name)
+    let id = type_of(service)
+    if !(id is "php" | "apache") { return }
+    let cli = id == "php" && legacy_field_text(service, "via") == .Some("cli")
+    let own = has_program(patch) || landofile.object_has(patch, "command") || landofile.object_has(patch, "entrypoint")
+    let refused: Vec<str> = if cli || own { ["allowOverride", "uploadDirs"] } else { [] }
+    if cli { refused.push("routes"); if legacy_port(legacy_field(below, "port")) == .Some(80) { refused.push("port") } }
+    refused = refused.filter { key => landofile.object_has(below, key) && !landofile.object_has(patch, key) }
+    if refused.is_empty() { return }
+    let out = patch.clone()
+    for key in refused { out = landofile.object_put(out, key, reset_value()) }
+    app.set(name, out)
+    let path: Vec<str> = ["services", name.clone()]
+    if cli {
+        if landofile.object_has(patch, "command") && refused.contains("routes") {
+            app.note_later("needs-review", step_path(path, "via"), "Lando 4 gives $name no address with via: cli, so the recipe's was removed.",
+                "If the command serves pages, set services.$name.via to apache and services.$name.port to its port, and add the address to services.$name.routes.")
+        }
+        return
+    }
+    let paths: Vec<Vec<str>> = [["overrides", "image"], ["overrides", "build"], ["overrides", "command"], ["overrides", "entrypoint"], ["image"], ["command"], ["entrypoint"]]
+    for keys in paths {
+        let at = path.clone()
+        for key in keys { at.push(key.clone()) }
+        if app.wrote(at) { path = at; break }
+    }
+    app.note("needs-review", path,
+        "Lando 3 set up Apache here even with your own image or command: the web root, .htaccess files, and the rewrite module. Lando 4 leaves all of that to your image.",
+        "If the app needs them, set them up in the image, or remove this setting and use the PHP image and command Lando 4 ships.")
+}
+
+// The API 4 service that says it is the main one.
+priv fn LegacyApp.lower_primary(mut app: LegacyApp) -> str {
+    let winner = ""
+    let authored = app.authored()
+    for name in landofile.object_keys(authored) {
+        let service = legacy_field(authored, name)
+        if legacy_field(service, "api").encode() != "4" || legacy_field(service, "primary").encode() != "true" { continue }
+        let path: Vec<str> = ["services", name.clone(), "primary"]
+        if !landofile.object_has(app.services, name) {
+            app.note("dropped", path, "The primary claim was omitted because its service could not be converted.", "Set top-level primary: after repairing the service.")
+        } else if winner.is_empty() { winner = name.clone() }
+        else {
+            app.note("dropped", path, "The primary claim was omitted because $winner is the first converted service that claims it.",
+                "Set top-level primary: to the intended default service.")
+        }
+    }
+    winner
+}
+
+// Extensions that Lando 3's PHP images had and Lando 4's leave out.
+priv fn LegacyApp.php_reviews(app: LegacyApp, output: std.json.Value) -> Vec<TranslateDiagnostic> {
+    let notes: Vec<TranslateDiagnostic> = []
+    if app.recipe.is_some() { return notes }
+    let appendable = app.source.file == ".lando.yml" && !landofile.object_has(output, "includes")
+    let services = legacy_field(output, "services")
+    for name in landofile.object_keys(services) {
+        let service = legacy_field(services, name)
+        let version = (legacy_field_text(service, "type") ?? "").strip_prefix("php:") ?? continue
+        if has_own_image(service) { continue }
+        let path: Vec<str> = ["services", app.legacy_name(name), "type"]
+        if !app.wrote(path) { continue }
+        let review = legacy_php_review(name, version.clone(), appendable) ?? continue
+        let note = app.source.note("needs-review", path, review.message, review.remediation)
+        note.compatibility = review.compatibility.clone()
+        notes.push(note)
+    }
+    notes
+}

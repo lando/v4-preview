@@ -42,7 +42,7 @@ fn verify_router_launch(paths: state.Paths)
     let .Ok(plan) = setup.plan_setup(paths, setup.SetupOptions {
         skip_install_ca: true, skip_proxy: true, skip_shell_integration: true,
     }) else { return 1 }
-    let .Ok(runtime) = setup.apply_setup(setup.approve_setup(plan)) else { return 1 }
+    let .Ok(runtime) = setup.apply_setup(setup.approve_setup(plan), { => .Ok(()) }) else { return 1 }
     let .Some(launch) = runtime.launched_engine() else {
         std.sys.Stdio.eprintln("No instance proof for the engine this setup launched.")
         return 1

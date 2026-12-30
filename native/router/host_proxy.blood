@@ -104,8 +104,7 @@ pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDi
         }
     }
     if !chmod_path(directory.clone(), CONTAINER_DIRECTORY_MODE) {
-        // Windows cannot fchmod directories; non-Windows must be exact.
-        if !(std.os.target() is .Windows) { return .Err(hp_error("Host-proxy container directory has wrong permissions.")) }
+        return .Err(hp_error("Host-proxy container directory has wrong permissions."))
     }
     let existing_generation = match read_generation(directory.clone()) {
         .Ok(v) => v,
@@ -121,7 +120,7 @@ pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDi
                 .Ok(fd) => {
                     let raw = std.os.into_raw(fd)
                     let ok = match try std.os.write_raw_all(raw, generated.clone()) {
-                        .Ok(_) => std.os.target() is .Windows || (try std.os.fchmod(raw, 0o444)).is_ok(),
+                        .Ok(_) => (try std.os.fchmod(raw, 0o444)).is_ok(),
                         .Err(_) => false,
                     }
                     std.os.close_quiet(std.os.from_raw(raw))

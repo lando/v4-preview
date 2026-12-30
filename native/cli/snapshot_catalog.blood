@@ -43,7 +43,7 @@ fn gc_record(path: str) -> (PurgeItem, str) needs { std.sys.Fs, state.StateHost 
     if info.kind != .File || info.nlink != 1 || (info.mode & 0o022) != 0 { fail error }
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail error
     defer std.sys.Fs.close_quiet(move fd)
-    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { fail error }
+    if state.fd_owner(fd, path) != 0 { fail error }
     let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 16_777_216) ?? fail error
     let after = std.sys.Fs.stat_fd(fd) ?? fail error
     if !same_install_file(info, after) || info.changed.ns != after.changed.ns { fail error }
@@ -59,6 +59,36 @@ fn gc_entries(dir: str) -> Vec<str> needs { std.sys.Fs, state.StateHost } fails 
     let names = [entry.name.clone() for entry in entries]
     names.sort()
     names
+}
+
+/// The snapshots saved for one app folder. `owner` is the folder's key and `base` its directory.
+fn read_owner_snapshots(paths: state.Paths, base: str, owner: str, mut catalog: SnapshotCatalog) needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
+    let error = CatalogError { path: base.clone() }
+    for store in gc_entries(base)? {
+        let folder = "$base/$store"
+        if (std.sys.Fs.lstat(folder) ?? fail error).kind == .File { continue }
+        for name in gc_entries(folder)? {
+            let id = std.text.strip_suffix(name, ".json") ?? continue
+            let path = "$folder/$name"
+            let invalid = CatalogError { path: path.clone() }
+            let (file, text) = gc_record(path)?
+            let document = std.json.decode<SnapshotEnvelope>(text) ?? fail invalid
+            let info = document.data
+            let app = info.owner.appRoot
+            if document.version < 1 || document.version > 7 || info.owner.ownerKey != owner ||
+                !std.path.is_abs(app) || planner.sha256_hex("owner\0$app") != owner ||
+                info.id != id || id.is_empty() || id is "." | ".." || info.store.store != store ||
+                info.store.app.is_empty() || (try std.time.parse_rfc3339(info.createdAt)).is_err() ||
+                (info.owner.dataRoot is .Some(data) && data != paths.roots.user_data_root) { fail invalid }
+            if info.native is .Some(native) {
+                if native.id != info.id || native.format != "native" || native.digest != info.digest ||
+                    native.sizeBytes != info.sizeBytes || native.provider.is_empty() { fail invalid }
+                catalog.protected.push((native.provider.clone(), native.id.clone()))
+                catalog.digests.push(std.text.strip_prefix(native.digest, "sha256:") ?? native.digest.clone())
+            }
+            catalog.snapshots.push(SavedSnapshot { info, file, text })
+        }
+    }
 }
 
 // Legacy indexes and current sidecars both pin engine images. A broken
@@ -85,31 +115,7 @@ fn snapshot_catalog(paths: state.Paths) -> SnapshotCatalog needs { std.sys.Fs, s
             }
             continue
         }
-        for store in gc_entries(base)? {
-            let folder = "$base/$store"
-            if (std.sys.Fs.lstat(folder) ?? fail error).kind == .File { continue }
-            for name in gc_entries(folder)? {
-                let id = std.text.strip_suffix(name, ".json") ?? continue
-                let path = "$folder/$name"
-                let invalid = CatalogError { path: path.clone() }
-                let (file, text) = gc_record(path)?
-                let document = std.json.decode<SnapshotEnvelope>(text) ?? fail invalid
-                let info = document.data
-                let app = info.owner.appRoot
-                if document.version < 1 || document.version > 7 || info.owner.ownerKey != owner ||
-                    !std.path.is_abs(app) || planner.sha256_hex("owner\0$app") != owner ||
-                    info.id != id || id.is_empty() || id is "." | ".." || info.store.store != store ||
-                    info.store.app.is_empty() || (try std.time.parse_rfc3339(info.createdAt)).is_err() ||
-                    (info.owner.dataRoot is .Some(data) && data != paths.roots.user_data_root) { fail invalid }
-                if info.native is .Some(native) {
-                    if native.id != info.id || native.format != "native" || native.digest != info.digest ||
-                        native.sizeBytes != info.sizeBytes || native.provider.is_empty() { fail invalid }
-                    catalog.protected.push((native.provider.clone(), native.id.clone()))
-                    catalog.digests.push(std.text.strip_prefix(native.digest, "sha256:") ?? native.digest.clone())
-                }
-                catalog.snapshots.push(SavedSnapshot { info, file, text })
-            }
-        }
+        read_owner_snapshots(paths, base, owner, mut catalog)?
     }
     catalog
 }

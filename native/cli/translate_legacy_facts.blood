@@ -1,0 +1,114 @@
+namespace lando
+
+// What Lando 3 and Lando 4 each know about a service type.
+struct LegacyTypeFacts {
+    // Where the Lando 4 type listens.
+    port: Option<u64> = .None,
+    // The variable that moves it.
+    variable: Option<str> = .None,
+    http: Option<u64> = .None,
+    // The version Lando 3 used when the file named none.
+    legacy: Option<str> = .None,
+}
+
+fn legacy_type_facts(id: str) -> Option<LegacyTypeFacts> {
+    let facts = match id {
+        "apache" => LegacyTypeFacts { port: .Some(80), http: .Some(80), legacy: .Some("2.4") },
+        "compose" | "lando" => LegacyTypeFacts {},
+        "dotnet" => LegacyTypeFacts { port: .Some(5000), variable: .Some("ASPNETCORE_HTTP_PORTS"), http: .Some(5000), legacy: .Some("2.1") },
+        "elasticsearch" => LegacyTypeFacts { port: .Some(9200), variable: .Some("http.port"), legacy: .Some("6") },
+        "go" => LegacyTypeFacts { port: .Some(8080), variable: .Some("PORT"), http: .Some(8080), legacy: .Some("1.26") },
+        "localstack" => LegacyTypeFacts { port: .Some(4566), http: .Some(4566) },
+        "mailpit" => LegacyTypeFacts { port: .Some(1025), http: .Some(8025), legacy: .Some("1.31") },
+        "mariadb" => LegacyTypeFacts { port: .Some(3306), variable: .Some("MYSQL_TCP_PORT"), legacy: .Some("10.3") },
+        "meilisearch" => LegacyTypeFacts { port: .Some(7700), http: .Some(7700) },
+        "memcached" => LegacyTypeFacts { port: .Some(11211), legacy: .Some("1") },
+        "minio" => LegacyTypeFacts { port: .Some(9000), http: .Some(9000) },
+        "mongodb" => LegacyTypeFacts { port: .Some(27017), legacy: .Some("4.2") },
+        "mssql" => LegacyTypeFacts { port: .Some(1433), variable: .Some("MSSQL_TCP_PORT"), legacy: .Some("2017-latest") },
+        "mysql" => LegacyTypeFacts { port: .Some(3306), variable: .Some("MYSQL_TCP_PORT"), legacy: .Some("5.7") },
+        "nginx" => LegacyTypeFacts { port: .Some(80), http: .Some(80), legacy: .Some("1.29") },
+        "node" => LegacyTypeFacts { port: .Some(3000), variable: .Some("PORT"), http: .Some(3000), legacy: .Some("14") },
+        "opensearch" => LegacyTypeFacts { port: .Some(9200), variable: .Some("http.port"), http: .Some(9200) },
+        "php" => LegacyTypeFacts { port: .Some(80), http: .Some(80), legacy: .Some("7.4") },
+        "phpmyadmin" => LegacyTypeFacts { port: .Some(80), variable: .Some("APACHE_PORT"), http: .Some(80), legacy: .Some("5.1") },
+        "postgres" => LegacyTypeFacts { port: .Some(5432), variable: .Some("PGPORT"), legacy: .Some("10") },
+        "python" => LegacyTypeFacts { port: .Some(8000), variable: .Some("PORT"), http: .Some(8000), legacy: .Some("3.7") },
+        "rabbitmq" => LegacyTypeFacts { port: .Some(5672), variable: .Some("RABBITMQ_NODE_PORT"), http: .Some(15672) },
+        "redis" => LegacyTypeFacts { port: .Some(6379), legacy: .Some("7.4") },
+        "ruby" => LegacyTypeFacts { port: .Some(3000), variable: .Some("PORT"), http: .Some(3000), legacy: .Some("2.7") },
+        "solr" => LegacyTypeFacts { port: .Some(8983), http: .Some(8983), legacy: .Some("7") },
+        "static" => LegacyTypeFacts { port: .Some(80), http: .Some(80) },
+        "tomcat" => LegacyTypeFacts { port: .Some(8080), http: .Some(8080), legacy: .Some("8") },
+        "valkey" => LegacyTypeFacts { port: .Some(6379) },
+        "varnish" => LegacyTypeFacts { port: .Some(80), http: .Some(80), legacy: .Some("6.0") },
+        _ => return .None,
+    }
+    .Some(facts)
+}
+
+// Portable recipes had types such as `lamp-php`, which are the plain type.
+fn legacy_type_id(type: str) -> str {
+    let id = type.split(":")[0].clone()
+    for recipe in ["lamp", "lemp", "drupal", "wordpress", "laravel", "symfony", "backdrop", "joomla", "mean"] {
+        if text_after(id, "$recipe-") is .Some(plain) && !plain.is_empty() { id = plain.clone(); break }
+    }
+    match id { "mongo" => "mongodb", "mailhog" => "mailpit", _ => id }
+}
+
+// Whether Lando 3 had the type, so what it did with a setting is known.
+fn is_legacy_builder(id: str) -> bool {
+    if id is "compose" | "lando" { return true }
+    if legacy_type_facts(id) is .Some(facts) { facts.legacy.is_some() } else { false }
+}
+
+// The types that run the app's own server, which Lando 3 reached on port 80.
+fn is_legacy_server(id: str) -> bool { id is "node" | "python" | "ruby" | "go" | "dotnet" }
+
+// These stayed on their own port in Lando 3, whatever `port` said.
+fn is_fixed_port(id: str) -> bool { id is "elasticsearch" | "solr" }
+
+fn serves_files(id: str) -> bool { id is "php" | "apache" | "nginx" | "tomcat" | "static" }
+
+fn legacy_creds_members(id: str) -> Vec<str> {
+    match id {
+        "mysql" | "mariadb" | "mongodb" => ["user", "password", "database"],
+        "postgres" => ["database"],
+        "mssql" => ["password"],
+        _ => [],
+    }
+}
+
+// Of the types Lando 3 had, only these read `image` outside `overrides`.
+fn reads_legacy_image(id: str) -> bool { id is "php" | "compose" | "lando" || legacy_type_facts(id).is_none() }
+
+fn legacy_config_target(id: str, slot: str) -> Option<str> {
+    match "$id $slot" {
+        "mariadb server" => .Some("/etc/mysql/conf.d/99-lando.cnf"),
+        "mongodb server" => .Some("/etc/lando/mongod.conf"),
+        "mysql server" => .Some("/etc/mysql/my.cnf"),
+        "php php" => .Some("/usr/local/etc/php/conf.d/zz-config-files.ini"),
+        "postgres server" => .Some("/etc/lando/postgresql.conf"),
+        "solr dir" => .Some("/etc/lando/solr/conf"),
+        _ => .None,
+    }
+}
+
+// The `configFiles` slot for a Lando 3 config key.
+fn legacy_config_slot(id: str, key: str) -> Option<str> {
+    match "$id $key" {
+        "php php" => .Some("php"),
+        "mysql database" | "mariadb database" | "postgres database" | "mongodb database" => .Some("server"),
+        "solr dir" => .Some("dir"),
+        _ => .None,
+    }
+}
+
+fn legacy_composer_pins(php: Option<str>) -> Vec<str> {
+    let pins: Vec<str> = []
+    for release in planner.php_composer_releases() {
+        if release.version == "2.7.7" && php is .Some(version) && version is "8.5" | "8.6" { continue }
+        pins.push(release.version.clone())
+    }
+    pins
+}

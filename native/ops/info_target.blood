@@ -79,6 +79,8 @@ fn InfoTarget.observe(target: InfoTarget, services: Vec<str>) -> InfoResult
     }
     let shown = rows.map { row => row.service.clone() }
     let planned: Option<FilesPolicy> = match target.desired {
+        // Nothing says how a provider Lando does not have would share the files.
+        .Some(desired) if !known_provider(desired.provider) => .None,
         .Some(desired) => .Some(files_policy("app:info", desired.services, desired.file_sync_policy, shown)?),
         .None => .None,
     }
