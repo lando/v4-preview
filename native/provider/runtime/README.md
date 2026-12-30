@@ -19,6 +19,7 @@ pub struct Runtime {
     pub cache_root: str = ""
     pub helper_root: Option<str> = .None
     pub acquisition_root: Option<str> = .None
+    pub core_version: str = "4.0.0-dev+native"
 }
 pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
     helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime
@@ -41,7 +42,8 @@ pub fn CancelToken.none() -> CancelToken
 
 pub enum Failure {
     Transport { operation: str, reason: engineapi.Failure },
-    Http { operation: str, status: u64, body: str },
+    Http { operation: str, status: u64 },
+    ImageTransfer { operation: str },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
@@ -78,6 +80,8 @@ pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: 
     token: CancelToken) -> VerifiedAppliedTarget fails { Failure }
 pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
     token: CancelToken) -> StopReport fails { Failure }
+pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provider_id: str, service: str,
+    token: CancelToken) -> bool fails { Failure }
 pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
     token: CancelToken, volumes: bool) -> RemoveReport fails { Failure }
 
@@ -87,7 +91,7 @@ pub fn reconcile_app_networks(engine: CheckedEngine, locked: state.AppMutation, 
     apps: Vec<plan.AppPlanBase>, aliases: Vec<str>,
     token: CancelToken) -> ReconcileReport fails { Failure }
 
-// Observation does not require a desired plan; ownership labels filter rows.
+// Observation does not require a desired plan; both list and inspect must match the scope.
 pub struct ObserveTarget {
     pub app: str
     pub app_root: Option<str> = .None
@@ -178,6 +182,20 @@ pub fn resolve_applied_plan(paths: state.Paths, root: str, provider: Option<str>
     -> Option<plan.AppliedAppPlan> fails { Failure }
 pub fn list_applied(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan> fails { Failure }
 ```
+
+`restart_running` reads the applied plan under the app mutation lock and
+restarts only the exact owned container ID it inspected as running. Like the
+reference, it cannot serialize an inspect and restart against clients that
+operate directly on the engine without taking the app lock.
+
+The helper bind is the reference's stable `tool-downloads/container-helper/linux-<arch>`
+directory. Immutable helper binaries live below it by digest; shared role links
+and stable shims live at the architecture level. Changing the bind root changes
+the create fingerprint; changing the binary digest does not.
+
+For mixed-CLI runs, use the same core version stamp in both binaries. The
+reference includes that stamp in image and app-step build keys. The standalone
+`provider_dev` probe takes it from `LANDO_CORE_VERSION`.
 
 Provider functions are effectful services. `prepare`, `apply`, `stop`, `remove`
 and `reconcile_app_networks` take `state.AppMutation` from

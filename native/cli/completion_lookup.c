@@ -263,7 +263,7 @@ static int cache_child(int parent, const char *leaf, int writing) {
     if (fd < 0) return errno == ENOENT ? -2 : -1;
     struct stat s;
     if (!fstat(fd, &s) && S_ISDIR(s.st_mode) && s.st_uid == geteuid() &&
-        (writing ? (s.st_mode & 07777) == 0700 : !(s.st_mode & 022))) return fd;
+        !(s.st_mode & 022)) return fd;
     close(fd);
     return -1;
 }

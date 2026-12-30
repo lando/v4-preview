@@ -1,16 +1,5 @@
 namespace landofile_cli
 
-priv fn layer_name(layer: landofile.Layer) -> str {
-    match layer {
-        .Base => "base",
-        .Dist => "dist",
-        .Upstream => "upstream",
-        .Canonical => "canonical",
-        .Local => "local",
-        .User => "user",
-    }
-}
-
 priv fn issue_error(issue: landofile.Issue) -> landofile.Error {
     landofile.Error {
         tag: issue.tag.clone(),
@@ -18,7 +7,7 @@ priv fn issue_error(issue: landofile.Issue) -> landofile.Error {
         remediation: issue.suggestion.clone(),
         path: landofile.format_path(issue.path),
         file: issue.file.clone(),
-        layer: layer_name(issue.layer),
+        layer: landofile.layer_name(issue.layer),
         line: issue.line,
         column: issue.column,
     }

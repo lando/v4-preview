@@ -39,7 +39,7 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
-        fail Failure.Http { operation: "engine.info", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "engine.info", status: response.status }
     }
     let value = parse_or_fail(response, "engine.info")?
     let endpoint = client.runtime.socket.clone()

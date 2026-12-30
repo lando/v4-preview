@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[1]
 FIXTURE = HERE / "fixtures/plan.json"
+DAEMON_PAYLOAD = "synthetic-daemon-secret"
 
 
 def load_plan(fake_root):
@@ -57,6 +58,10 @@ class FakeEngine:
         self.exec_bodies = []
         self.exec_stdin = {}
         self.disconnect_ids = []
+        self.created_labels = None
+        self.running = False
+        self.start_entered = threading.Event()
+        self.release_start = threading.Event()
         self.stop = False
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
@@ -162,18 +167,34 @@ class FakeEngine:
             }))
             return
         if route.startswith("/v6.0.0/libpod/images/") and route.endswith("/json"):
-            self.send(c, 200, json.dumps({"Id": "img-1", "Config": {"Entrypoint": None, "User": ""}}))
+            if self.scenario.startswith("pull-") or "lando-build-" in route:
+                self.send(c, 404)
+            else:
+                self.send(c, 200, json.dumps({"Id": "img-1", "Config": {"Entrypoint": None, "User": ""}}))
+            return
+        if route in ("/v6.0.0/libpod/images/pull", "/v6.0.0/build") and method == "POST":
+            status = 502 if self.scenario.endswith("-http") else 200
+            self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
             return
         if "/containers/create" in route and method == "POST":
+            self.created_labels = json.loads(body)["Labels"]
             self.send(c, 201, '{"Id":"cid"}')
             return
         if route.endswith("/archive") and method == "PUT":
             self.send(c, 200, b"")
             return
         if route.endswith("/start") and "/containers/" in route and "/exec/" not in route:
+            if self.scenario == "resume":
+                self.start_entered.set()
+                self.release_start.wait(10)
+                return
             if self.scenario == "cancel":
                 time.sleep(30)
                 return
+            self.running = True
+            self.send(c, 204, b"")
+            return
+        if route == "/v6.0.0/containers/cid/restart" and method == "POST":
             self.send(c, 204, b"")
             return
         # ---- remove flow ----
@@ -201,9 +222,20 @@ class FakeEngine:
             name = route[len("/v6.0.0/containers/"):-5]
             import urllib.parse
             name = urllib.parse.unquote(name)
-            if name == "cid" or (self.scenario not in ("apply", "cancel") and name == "lando-app--web"):
+            if self.scenario in ("resume", "helper"):
+                if self.created_labels is None or name not in ("cid", "lando-app--web"):
+                    self.send(c, 404)
+                    return
+                self.send(c, 200, json.dumps({
+                    "Id": "cid", "Name": "/lando-app--web",
+                    "State": {"Status": "running" if self.running else "created", "Running": self.running},
+                    "Config": {"Labels": self.created_labels},
+                }))
+            elif name == "cid" or (self.scenario not in ("apply", "cancel") and name == "lando-app--web"):
                 labels = self.labels_json()
                 labels["dev.lando.service"] = "web"
+                if self.scenario == "observe-foreign":
+                    labels["dev.lando.app-root"] += "-foreign"
                 running = self.scenario != "cancel"
                 self.send(c, 200, json.dumps({
                     "Id": "cid",
@@ -225,7 +257,10 @@ class FakeEngine:
         if route.endswith("/exec") and method == "POST" and "/containers/" in route:
             data = json.loads(body)
             self.exec_bodies.append(data)
-            self.send(c, 201, '{"Id":"eid"}')
+            if self.scenario == "exec-refused":
+                self.send(c, 403, json.dumps({"message": DAEMON_PAYLOAD}))
+            else:
+                self.send(c, 201, '{"Id":"eid"}')
             return
         if route == "/v6.0.0/exec/eid/start" and method == "POST":
             self.handle_exec_start(c, headers, body, trailing)
@@ -292,6 +327,7 @@ class FakeEngine:
 
     def close(self):
         self.stop = True
+        self.release_start.set()
         try:
             self.sock.close()
         except OSError:
@@ -371,6 +407,24 @@ def main():
               f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
     finally:
         engine.close()
+
+    for operation in ("pull", "build"):
+        for result in ("http", "frame"):
+            with tempfile.TemporaryDirectory(dir="/tmp") as root:
+                plan = load_plan(root)
+                if operation == "build":
+                    plan["services"]["web"]["extensions"]["@lando/core/service-features"] = {
+                        "buildSteps": [{"id": "artifact:1", "phase": "build", "command": ["true"]}],
+                    }
+                engine = FakeEngine(plan, f"{operation}-{result}")
+                try:
+                    res = run_apply(probe, plan, engine)
+                    check(f"image {operation} {result} failure excludes the daemon payload",
+                          res.returncode == 1 and f"image.{operation}" in res.stderr and
+                          DAEMON_PAYLOAD not in res.stdout + res.stderr,
+                          f"rc={res.returncode}")
+                finally:
+                    engine.close()
 
     # 2. object app-step form runs and unsupported form fails before any request
     plan = load_plan(app_root)
@@ -461,6 +515,100 @@ def main():
               f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
     finally:
         engine.close()
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        engine = FakeEngine(plan, "resume")
+        try:
+            plan_path = Path(root) / "plan.json"
+            plan_path.write_text(json.dumps(plan))
+            args = [str(probe), str(plan_path), engine.path]
+            with subprocess.Popen([*args, "apply"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                at_start = engine.start_entered.wait(10)
+                proc.kill()
+                proc.communicate(timeout=5)
+            # The first request did not start the container; allow retry to do so.
+            engine.scenario = "helper"
+            engine.release_start.set()
+            retry = subprocess.run([*args, "apply"], capture_output=True, text=True, timeout=30)
+            outcome = json.loads(retry.stdout) if retry.returncode == 0 else {}
+            check("SIGKILL after create resumes with the same container",
+                  at_start and outcome.get("reused") == ["web"] and outcome.get("started") == ["web"]
+                  and sum("/containers/create" in path for _, path, _ in engine.requests) == 1
+                  and not any(method == "DELETE" for method, _, _ in engine.requests),
+                  f"rc={retry.returncode} outcome={outcome} err={retry.stderr.strip()[:120]}")
+            cases = ((False, True, []), (True, False, []), (True, True, ["/v6.0.0/containers/cid/restart"]))
+            for running, owned, expected in cases:
+                engine.running = running
+                engine.created_labels["dev.lando.app-root"] = plan["root"] if owned else plan["root"] + "-foreign"
+                offset = len(engine.requests)
+                res = subprocess.run([*args, "restart-running", "--service=web"],
+                                     capture_output=True, text=True, timeout=30)
+                mutations = [path for method, path, _ in engine.requests[offset:] if method == "POST"]
+                check(f"restart-running running={running} owned={owned}",
+                      res.returncode == 0 and json.loads(res.stdout).get("restarted") == bool(expected)
+                      and mutations == expected, f"rc={res.returncode} mutations={mutations}")
+        finally:
+            engine.close()
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        plan["services"]["web"]["environment"]["UNRESOLVED"] = {
+            "_tag": "SecretRef", "reference": "secret://env/UNRESOLVED",
+        }
+        engine = FakeEngine(plan)
+        try:
+            res = run_apply(probe, plan, engine)
+            check("unresolved environment refuses apply before mutation",
+                  res.returncode == 1 and "unresolved environment" in res.stderr and
+                  all(method == "GET" and path.endswith("/libpod/info") for method, path, _ in engine.requests)
+                  and not (Path(plan["identity"]["dataRoot"]) / "plugin-state").exists(),
+                  f"rc={res.returncode} err={res.stderr.strip()[:140]}")
+        finally:
+            engine.close()
+
+    plan = load_plan(app_root)
+    engine = FakeEngine(plan, "observe-foreign")
+    try:
+        plan_path = Path(engine.dir.name) / "plan.json"
+        plan_path.write_text(json.dumps(plan))
+        res = subprocess.run([str(probe), str(plan_path), engine.path, "observe"],
+                             capture_output=True, text=True, timeout=30)
+        check("observe excludes an inspect that no longer matches the listed app scope",
+              res.returncode == 0 and json.loads(res.stdout).get("services") == [])
+    finally:
+        engine.close()
+
+    engine = FakeEngine(plan, "exec-refused")
+    try:
+        res = run_exec(probe, plan, engine, ["true"])
+        check("exec reports an HTTP failure without the daemon payload",
+              res.returncode == 1 and "exec.create" in res.stderr and "403" in res.stderr
+              and DAEMON_PAYLOAD not in res.stdout + res.stderr)
+    finally:
+        engine.close()
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        engine = FakeEngine(plan, "helper")
+        try:
+            helper = Path(root) / "helper"
+            helper.write_bytes(b"first helper")
+            first = run_apply(probe, plan, engine, helper=helper)
+            helper.write_bytes(b"second helper")
+            second = run_apply(probe, plan, engine, helper=helper)
+            arch = Path(root) / ".cache/lando/tool-downloads/container-helper/linux-x64"
+            create = next(json.loads(body) for _, path, body in engine.requests if "/containers/create" in path)
+            bind_sources = {binding.split(":", 1)[0] for binding in create["HostConfig"]["Binds"]}
+            check("helper upgrade preserves the architecture bind and container",
+                  first.returncode == second.returncode == 0
+                  and json.loads(second.stdout).get("reused") == ["web"]
+                  and create["Labels"]["dev.lando.helper-source"] == str(arch)
+                  and {str(arch), str(arch / "shims/lando-create-project")} <= bind_sources
+                  and (arch / "engines/lando-container-helper").read_bytes() == b"second helper",
+                  f"first={first.returncode} second={second.returncode} err={second.stderr.strip()[:120]}")
+        finally:
+            engine.close()
 
     # 6. cancelled apply removes containers it created
     plan = load_plan(app_root)
