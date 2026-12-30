@@ -6,12 +6,7 @@ import {
   LandofileWriteValidationError,
   NotImplementedError,
 } from "@lando/sdk/errors";
-import type {
-  ConfigUpgrade,
-  ConfigUpgradeChange,
-  NamedLandofile,
-  ValidationIssuePath,
-} from "@lando/sdk/schema";
+import type { ConfigUpgrade, ConfigUpgradeChange, ValidationIssuePath } from "@lando/sdk/schema";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { LandofileService } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
@@ -85,12 +80,14 @@ const applyChange = (
     if (list === undefined) return { next: tree, skip: true };
     if (list.some((item) => sameJson(item, change.value))) return { next: tree, skip: true };
     const written = Array.isArray(current) ? current : list;
+    if (written.some((item) => sameJson(item, change.value))) return { next: tree, skip: true };
     return {
       next: setAtPath(tree, path, [...written, change.value]) as Record<string, unknown>,
       skip: false,
     };
   }
   if (effective !== undefined) return { next: tree, skip: true };
+  if (current !== undefined) return { next: tree, skip: true };
   return { next: setAtPath(tree, path, change.value) as Record<string, unknown>, skip: false };
 };
 
@@ -120,7 +117,6 @@ export const applyConfigUpgradeEdits = Effect.fn("ConfigUpgrade.applyEdits")(fun
   readonly services: ReadonlyArray<string>;
   readonly dryRun: boolean;
   readonly local: boolean;
-  readonly landofile?: NamedLandofile;
 }) {
   const target = appConfigTarget(input.root, input.local ? "local" : "canonical");
   const snippet = snippetFor(input.upgrade, input.services);
@@ -137,8 +133,7 @@ export const applyConfigUpgradeEdits = Effect.fn("ConfigUpgrade.applyEdits")(fun
       const document = appConfigDocument(target, attempt, { verb: "set" });
       const source = yield* mapFailures(document.readText, snippetOrPass);
       const tree = yield* mapFailures(resolveDocumentEffect(document.syntax.parse(source)), snippetOrPass);
-      const landofile =
-        input.landofile ?? (yield* loadUserLandofileAt(yield* LandofileService, input.root)).document;
+      const landofile = (yield* loadUserLandofileAt(yield* LandofileService, input.root)).document;
       let text = source;
       let next = tree;
       const affected: ValidationIssuePath[] = [];
@@ -154,8 +149,9 @@ export const applyConfigUpgradeEdits = Effect.fn("ConfigUpgrade.applyEdits")(fun
           const selectedKey = selection.key;
           const selectedPath = yield* parsePath(selectedKey, target.file);
           const shadow = yield* shadowingLayer(input.root, target, selectedPath, document.syntax);
-          const fillFrom =
-            shadow !== undefined ? getAtPath(next, selectedPath) : getAtPath(landofile, selectedPath);
+          const current = getAtPath(next, selectedPath);
+          const effective = getAtPath(landofile, requested);
+          const fillFrom = shadow !== undefined ? current : effective;
           const applied = applyChange(next, selectedPath, change, fillFrom);
           if (applied.skip) continue;
           if (shadow !== undefined) {

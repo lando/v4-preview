@@ -200,7 +200,7 @@ test("yamlSnippetForServiceChanges emits a services overlay of the changed keys"
   );
 });
 
-test("yamlSnippetForServiceChanges renders unset as null and append as a list entry", () => {
+test("yamlSnippetForServiceChanges renders unset as a remove instruction and append as a list entry", () => {
   expect(
     yamlSnippetForServiceChanges([
       {
@@ -213,14 +213,16 @@ test("yamlSnippetForServiceChanges renders unset as null and append as a list en
     ]),
   ).toBe(
     [
+      "Remove services.web.environment.GONE",
       "services:",
       "  web:",
-      "    environment:",
-      "      GONE: null",
       "    volumes:",
       '      - "data:/data"',
     ].join("\n"),
   );
+  expect(
+    yamlSnippetForServiceChanges([{ name: "web", changes: [{ path: "environment.GONE", op: "unset" }] }]),
+  ).toBe("Remove services.web.environment.GONE");
   expect(
     yamlSnippetForServiceChanges([{ name: "web", changes: [{ path: "environment.GONE" }] }]),
   ).not.toContain("undefined");

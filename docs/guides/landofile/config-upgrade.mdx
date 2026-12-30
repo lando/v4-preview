@@ -28,7 +28,7 @@ No recommended Landofile upgrades.
 
 ## Apply one upgrade
 
-Pass the id from the listing. Lando writes `.lando.yml` by default, fills only absent values, and leaves a different value you already wrote alone. One upgrade runs per command. There is no `--all`.
+Pass the id from the listing. Lando writes `.lando.yml` by default, fills only absent values, and leaves a different value you already wrote alone, including a value defined on a variant. One upgrade runs per command. There is no `--all`.
 
 ```sh
 lando app:config:upgrade fixture.example-env

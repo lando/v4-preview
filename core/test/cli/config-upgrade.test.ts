@@ -249,6 +249,30 @@ test("doctor reports pending upgrades as warnings with the apply command", async
   );
 });
 
+test("a failed start does not mark the notice as shown", async () => {
+  const state = makeTestStateStore();
+  const failed = recordingRenderer({ isTTY: true });
+  const outcome = await Effect.runPromise(
+    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }).pipe(Effect.result), {
+      state,
+      renderer: failed.renderer,
+      start: Effect.fail(new Error("start failed")) as Effect.Effect<typeof startedApp>,
+    }),
+  );
+  expect(Result.isFailure(outcome)).toBe(true);
+  expect(warned(failed.transcript)).toBe(false);
+
+  const succeeded = recordingRenderer({ isTTY: true });
+  await Effect.runPromise(
+    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }), {
+      state,
+      renderer: succeeded.renderer,
+      start: Effect.succeed(startedApp),
+    }),
+  );
+  expect(warned(succeeded.transcript)).toBe(true);
+});
+
 test("startSpec.run publishes the notice after a successful start", async () => {
   const state = makeTestStateStore();
   const first = recordingRenderer({ isTTY: true });

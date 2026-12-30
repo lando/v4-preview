@@ -12,6 +12,7 @@ import {
   LandofileWriteValidationError,
   NotImplementedError,
 } from "@lando/sdk/errors";
+import type { ConfigUpgrade } from "@lando/sdk/schema";
 import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
@@ -82,16 +83,44 @@ const applyDirect = (options?: {
   readonly dryRun?: boolean;
   readonly local?: boolean;
   readonly services?: ReadonlyArray<string>;
+  readonly upgrade?: ConfigUpgrade;
 }) =>
   provide(
     applyConfigUpgradeEdits({
       root,
-      upgrade: fixtureUpgrade,
+      upgrade: options?.upgrade ?? fixtureUpgrade,
       services: options?.services ?? ["cli", "web"],
       dryRun: options?.dryRun === true,
       local: options?.local === true,
     }),
   );
+
+const variantWeb = `# keep this comment
+name: fixture-upgrade
+variants:
+  - config:
+      services:
+        web:
+          type: php:8.3
+          environment:
+            LANDO_FIXTURE_UPGRADE: "9"
+          volumes:
+            - data:/data
+`;
+
+const fixtureUnset: ConfigUpgrade = {
+  ...fixtureUpgrade,
+  id: "fixture.example-unset",
+  reason: "Remove a fixture environment key on matching PHP 8.3 services.",
+  changes: [{ op: "unset", path: "environment.LANDO_FIXTURE_UPGRADE" }],
+};
+
+const fixtureAppend: ConfigUpgrade = {
+  ...fixtureUpgrade,
+  id: "fixture.example-append",
+  reason: "Append a fixture volume on matching PHP 8.3 services.",
+  changes: [{ op: "append", path: "volumes", value: "data:/data" }],
+};
 
 describe("applyConfigUpgradeEdits", () => {
   test("writes only the changed key under each matched service and keeps comments", async () => {
@@ -224,6 +253,62 @@ services:
       expect((error as NotImplementedError).remediation).toContain("Add this YAML by hand:");
       expect((error as NotImplementedError).remediation).toContain("LANDO_FIXTURE_UPGRADE");
     }
+  });
+
+  test("set on a variant-defined service does not overwrite an existing value", async () => {
+    await Bun.write(join(root, ".lando.yml"), variantWeb);
+    const skipped = await applyDirect({ services: ["web"] });
+    expect(skipped.changed).toBe(false);
+    expect(Bun.YAML.parse(await Bun.file(join(root, ".lando.yml")).text())).toMatchObject({
+      variants: [
+        {
+          config: {
+            services: {
+              web: { environment: { LANDO_FIXTURE_UPGRADE: "9" } },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  test("unset on a variant-defined service removes an existing value", async () => {
+    await Bun.write(join(root, ".lando.yml"), variantWeb);
+    const result = await applyDirect({ services: ["web"], upgrade: fixtureUnset });
+    expect(result.changed).toBe(true);
+    const parsed = Bun.YAML.parse(await Bun.file(join(root, ".lando.yml")).text()) as {
+      readonly variants: ReadonlyArray<{
+        readonly config: {
+          readonly services: {
+            readonly web: {
+              readonly type?: string;
+              readonly environment?: Record<string, string>;
+              readonly volumes?: ReadonlyArray<string>;
+            };
+          };
+        };
+      }>;
+    };
+    expect(parsed.variants[0]?.config.services.web.type).toBe("php:8.3");
+    expect(parsed.variants[0]?.config.services.web.environment?.LANDO_FIXTURE_UPGRADE).toBeUndefined();
+    expect(parsed.variants[0]?.config.services.web.volumes).toEqual(["data:/data"]);
+  });
+
+  test("append on a variant-defined service does not duplicate an existing list entry", async () => {
+    await Bun.write(join(root, ".lando.yml"), variantWeb);
+    const skipped = await applyDirect({ services: ["web"], upgrade: fixtureAppend });
+    expect(skipped.changed).toBe(false);
+    expect(Bun.YAML.parse(await Bun.file(join(root, ".lando.yml")).text())).toMatchObject({
+      variants: [
+        {
+          config: {
+            services: {
+              web: { volumes: ["data:/data"] },
+            },
+          },
+        },
+      ],
+    });
   });
 
   test("refuses YAML anchors and prints the snippet", async () => {

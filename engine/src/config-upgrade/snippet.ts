@@ -57,12 +57,21 @@ export const yamlSnippetForServiceChanges = (
   }>,
 ): string => {
   let tree: unknown = {};
+  const removals: string[] = [];
   for (const { name, changes } of services) {
     for (const change of changes) {
       const segments = ["services", name, ...change.path.split(".").filter((segment) => segment.length > 0)];
-      const value = change.op === "unset" ? null : change.op === "append" ? [change.value] : change.value;
+      if (change.op === "unset") {
+        removals.push(`Remove ${segments.join(".")}`);
+        continue;
+      }
+      const value = change.op === "append" ? [change.value] : change.value;
       tree = nest(tree, segments, value);
     }
   }
-  return emitValue(tree, 0).trimEnd();
+  const yaml =
+    typeof tree === "object" && tree !== null && !Array.isArray(tree) && Object.keys(tree).length === 0
+      ? ""
+      : emitValue(tree, 0).trimEnd();
+  return [...removals, yaml].filter((part) => part.length > 0).join("\n");
 };

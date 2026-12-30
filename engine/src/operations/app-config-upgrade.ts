@@ -104,7 +104,6 @@ export const appConfigUpgrade = Effect.fn("AppConfig.upgrade")(function* (option
     services,
     dryRun: options.dryRun === true,
     local: options.local === true,
-    landofile: loaded.landofile,
   });
   const result: ConfigUpgradeApplyResult = {
     id: options.id,
