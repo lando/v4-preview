@@ -57,6 +57,26 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
                 }),
             }
         }
+        if user != identity.project_user_name {
+            return ProjectResult {
+                project_user: .None,
+                explanation: .Some(plan.ProjectUserExplanation {
+                    state: .Unresolved, explicit: false,
+                    detail: "No non-root project user could be resolved for this service type and authored user \"${user}\".".clone(),
+                }),
+            }
+        }
+    }
+    let replaced_launcher = draft.authored_command is .Some(_) || draft.authored_entrypoint is .Some(_)
+    if identity.project_user_default && replaced_launcher {
+        let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
+        return ProjectResult {
+            project_user: .None,
+            explanation: .Some(plan.ProjectUserExplanation {
+                state: .Unresolved, explicit: false,
+                detail: "No non-root project user could be resolved for this service type${authored}.".clone(),
+            }),
+        }
     }
     if draft.custom_image || identity.project_user_name.is_empty() {
         let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
@@ -84,22 +104,41 @@ struct HomeResult {
 }
 
 fn pinned_artifact_tag(draft: ServiceDraft) -> Option<str> {
-    let .Some(pair) = lookup_type(builtin_types(), draft.service_type_id.clone()) else {
-        return data_type_default_artifact(draft.service_type_id.clone())
-    }
+    let .Some(pair) = lookup_type(builtin_types(), draft.service_type_id.clone()) else { return .None }
     if !pair.0.default_artifact.is_empty() { return .Some(pair.0.default_artifact.clone()) }
     match pair.1 {
-        .Some(version) => match pair.0.artifacts.lookup(version) {
-            .Some(tag) => .Some(tag.clone()),
-            .None => data_type_default_artifact(draft.service_type_id.clone()),
-        },
-        .None => data_type_default_artifact(draft.service_type_id.clone()),
+        .Some(version) => pair.0.artifacts.lookup(version),
+        .None => .None,
     }
 }
 
-fn has_custom_image(config: ServiceConfig, _pinned: Option<str>) -> bool {
+fn has_build_context(config: ServiceConfig) -> bool {
+    match config.build.clone() {
+        .Some(.Object { keys, .. }) => {
+            let ks = keys.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "context" { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn same_image_reference(left: str, right: str) -> bool {
+    canonical_image_reference(left) == canonical_image_reference(right)
+}
+
+fn has_custom_image(config: ServiceConfig, pinned: Option<str>) -> bool {
+    if has_build_context(config.clone()) { return true }
     match config.image.clone() {
-        .Some(image) => !image.is_empty(),
+        .Some(image) => {
+            if image.is_empty() { return false }
+            match pinned {
+                .Some(tag) => !same_image_reference(image, tag),
+                .None => true,
+            }
+        },
         .None => false,
     }
 }
@@ -108,11 +147,28 @@ fn type_own_images(draft: ServiceDraft, pinned: Option<str>) -> Vec<str> {
     match pinned {
         .Some(tag) => [tag.clone()],
         .None => {
-            let .Some(pair) = lookup_type(builtin_types(), draft.service_type_id.clone()) else { return [] }
             let out = Vec.new<str>()
-            for key in pair.0.artifacts.keys_view() {
-                let .Some(value) = pair.0.artifacts.lookup(key.clone()) else { continue }
-                out.push(value.clone())
+            match lookup_type(builtin_types(), draft.service_type_id.clone()) {
+                .Some(pair) => {
+                    if !pair.0.default_artifact.is_empty() { out.push(pair.0.default_artifact.clone()) }
+                    for key in pair.0.artifacts.keys_view() {
+                        let .Some(value) = pair.0.artifacts.lookup(key.clone()) else { continue }
+                        out.push(value.clone())
+                    }
+                    match data_type_default_artifact(pair.0.id.clone()) {
+                        .Some(image) => out.push(image),
+                        .None => {},
+                    }
+                    match data_type_default_artifact(pair.0.family.clone()) {
+                        .Some(image) => out.push(image),
+                        .None => {},
+                    }
+                },
+                .None => {},
+            }
+            match data_type_default_artifact(draft.service_type_id.clone()) {
+                .Some(image) => out.push(image),
+                .None => {},
             }
             out
         },
@@ -159,15 +215,27 @@ pub fn apply_custom_image_intent(mut draft: ServiceDraft) {
     }
 }
 
+fn home_command_user(draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>, identity: ImageIdentity) -> Option<str> {
+    let command: Option<str> = match project_user {
+        .Some(user) => .Some(user.name.clone()),
+        .None => draft.user.clone(),
+    }
+    let raw: Option<str> = match command {
+        .Some(user) => .Some(user),
+        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
+    }
+    match raw {
+        .Some(user) => .Some(user_principal(user)),
+        .None => .None,
+    }
+}
+
 fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>) -> HomeResult {
     if draft.config.home is .Some(.Bool { value: false }) {
         return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
     }
     let identity = draft.image_identity.clone()
-    let known_user: Option<str> = match project_user.clone() {
-        .Some(user) => .Some(user.name.clone()),
-        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
-    }
+    let known_user = home_command_user(draft, project_user.clone(), identity.clone())
     let command_user: Option<str> = match project_user {
         .Some(user) => .Some(user.name.clone()),
         .None => draft.user.clone(),
@@ -177,18 +245,14 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
         .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
     }
     if identity.default_user.is_empty() && identity.homes.len() == 0 {
-        let user: Option<str> = match project_user.clone() {
-            .Some(value) => .Some(value.name.clone()),
-            .None => draft.user.clone(),
-        }
         if draft.custom_image || draft.config.image is .Some(_) {
             return HomeResult {
-                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user } },
+                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: known_user } },
                 mount: .None,
             }
         }
         return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user } },
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: known_user } },
             mount: .None,
         }
     }
