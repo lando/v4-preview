@@ -181,7 +181,8 @@ test "host-proxy run directory keeps its generation and credentials across reset
         let creds_path = "${first.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
         assert std.sys.Fs.read_text(creds_path.clone())? == "{\"version\":1,\"app\":\"demo\",\"session\":\"s1\",\"token\":\"tok\"}"
         assert (std.sys.Fs.stat(creds_path.clone())?.mode & 511) == 292
-        let _ = write_atomic("${first.directory}/${HOST_PROXY_SOCKET_NAME}", "sock", 438)?
+        let planted = state.write_atomic("${first.directory}/${HOST_PROXY_SOCKET_NAME}", "sock", .Some(438))
+        assert planted is .Ok
         reset_host_proxy_run_directory(run_dir.clone())
         assert std.sys.Fs.exists("${first.directory}/${HOST_PROXY_GENERATION_NAME}")?
         assert !std.sys.Fs.exists(creds_path)?
