@@ -51,6 +51,8 @@ export const fixture = (
     ) => ReturnType<WorkspaceLifecycleCapability["observe"]> | undefined;
     readonly missing?: boolean;
     readonly availableMemoryBytes?: number;
+    readonly detectedCpus?: number;
+    readonly detectedMemoryBytes?: number;
     readonly missingCommit?: string;
     readonly probeSource?: WorkspaceGitCapability["probeSource"];
     readonly quarantine?: WorkspaceGitCapability["quarantine"];
@@ -167,8 +169,8 @@ export const fixture = (
       ...(settings.resolveAgent === undefined ? {} : { resolveAgent: settings.resolveAgent }),
       sampleHeadroom: Effect.sync(() => ({
         availableMemoryBytes: settings.availableMemoryBytes ?? 12 * GiB,
-        detectedCpus: 8,
-        detectedMemoryBytes: 32 * GiB,
+        detectedCpus: settings.detectedCpus ?? 8,
+        detectedMemoryBytes: settings.detectedMemoryBytes ?? 32 * GiB,
       })),
     };
     const target = yield* makeWorkspaceTarget(capabilities).pipe(Effect.provide(storeContext));

@@ -174,6 +174,7 @@ test("a refusal honors a request ID another workspace recorded while the guard w
             ),
           ),
       });
+      yield* h.target.setBudget({ cpus: 4, memoryBytes: 16 * 1024 ** 3 });
       const one = h.create("one");
       yield* h.run(one);
       const operation = {

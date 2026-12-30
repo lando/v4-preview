@@ -87,6 +87,7 @@ test.each([
               )
             : Effect.succeed({ _tag: "Inspected", inspectionDigest: "b".repeat(64) }),
       });
+      if (mode === "unknown stop") yield* h.target.setBudget({ cpus: 4, memoryBytes: 16 * 1024 ** 3 });
       const create = h.create("one");
       const { machine, name, scope, workspaceId } = create;
       stopRunning = Effect.sync(() => void h.running.delete(workspaceId));
