@@ -196,27 +196,27 @@ fn classify_redirect(status: u64, location: str, url: str, published_origins: Ve
     let from_origin = parse_url_origin(url.clone())
     let from_protocol = if url.starts_with("https://") { "https" } else { "http" }
     // Resolve only the forms our settings produce: absolute http(s), or a path on the same origin.
-    let mut_target_origin = ""
-    let mut_protocol = from_protocol.clone()
-    let mut_host = parse_url_host(url.clone())
+    let target_origin = ""
+    let target_protocol = from_protocol.clone()
+    let target_host = parse_url_host(url.clone())
     if location.starts_with("http://") || location.starts_with("https://") {
-        mut_target_origin = parse_url_origin(location.clone())
-        mut_protocol = if location.starts_with("https://") { "https" } else { "http" }
-        mut_host = parse_url_host(location.clone())
+        target_origin = parse_url_origin(location.clone())
+        target_protocol = if location.starts_with("https://") { "https" } else { "http" }
+        target_host = parse_url_host(location.clone())
     } else {
-        mut_target_origin = from_origin.clone()
+        target_origin = from_origin.clone()
     }
-    if mut_protocol != "http" && mut_protocol != "https" {
+    if target_protocol != "http" && target_protocol != "https" {
         return ScanClassification { verdict: .AppError, detail: "${status} redirects to a non-HTTP URL" }
     }
-    if mut_target_origin == from_origin {
+    if target_origin == from_origin {
         let path = if location.starts_with("http") { parse_url_path(location) } else { location.clone() }
         return ScanClassification { verdict: .Ready, detail: "${status} → ${path}" }
     }
-    if mut_host != parse_url_host(url.clone()) {
+    if target_host != parse_url_host(url.clone()) {
         return ScanClassification { verdict: .AppError, detail: "${status} redirects to another host: ${location}" }
     }
-    if from_protocol == "http" && mut_protocol == "https" && published_origins.contains(mut_target_origin.clone()) {
+    if from_protocol == "http" && target_protocol == "https" && published_origins.contains(target_origin.clone()) {
         return ScanClassification { verdict: .Ready, detail: "${status} → ${location}" }
     }
     ScanClassification { verdict: .AppError, detail: "${status} redirects to ${location} with a different origin; configure your app's base URL to match ${from_origin}" }
