@@ -1,4 +1,4 @@
-# Native plugin contract, revision 2
+# Native plugin contract, revision 3
 
 ## Decision
 
@@ -18,8 +18,12 @@ closed inherited descriptors and a single result socket. Keep the no-new-privile
 and syscall filters, 8 MiB VM heap, 256 KiB stack, 100,000 dispatches, 20 ms
 cooperative CPU, 250 ms cooperative wall, 500 ms supervised wall, one-second
 hard CPU and 128 MiB address-space limits. No weaker in-process fallback.
-There is no claim of a qualified macOS or Windows worker. A job object alone
-would limit resources, not access.
+On macOS the required boundary is a fresh process, resource limits, closed
+descriptors and a deny-default sandbox profile before receiving guest bytes.
+On Windows it is a suspended child in a kill-on-close job (memory, CPU and one
+process), a no-capabilities AppContainer, only inherited IPC handles, then
+resume. A job alone limits resources, not access. Do not mark a target
+supported until its containment and negative tests run on that target.
 
 ## What authors ship
 
@@ -28,20 +32,41 @@ duplicate IDs, unsupported APIs and nonempty capabilities are errors.
 
 ```json
 {
-  "api": 2, "name": "@garden/tools", "version": "1.0.0", "capabilities": [],
-  "serviceTypes": [{"id":"garden","image":"nginx:alpine","port":80}],
+  "api": 3, "name": "@garden/tools", "version": "1.0.0", "capabilities": [],
+  "serviceTypes": [{"id":"garden","base":"l337","artifacts":{"default":"nginx:alpine"},"port":80}],
   "commands": [{"id":"garden:greet","summary":"Greet a visitor."}],
   "entry": "index.js"
 }
 ```
 
-Service types declare image and optional TCP port defaults. No guest code
-is needed. The planner owns overrides, topology, validation and lowering.
-Command descriptors are inert. Only a package with commands has `entry`,
+Service types are family contributions. `base`, optional built-in `extends`,
+versions and artifacts, image identity, planned port, project file requests
+and a resolution feed the planner. That resolution carries normalized
+defaults, service feature references, peer facts, tooling and launchers,
+log sources and certificate intent. A worker resolver gets the supplied
+config, service, app, data name, host facts and only authorized declared
+files. Its result passes the same resolution decoder as a literal. Planner
+validation and lowering are never guest operations. Reject unsupported
+edits before emitting a partial plan. Service and app features have numeric
+priority and ordered edits; app selectors choose siblings. Substitutions
+are closed over `service`, `app`, `dataName`, `version`, `port`, never
+environment, secrets, paths or evaluation.
+Command descriptors are inert. Only a package with worker steps has `entry`,
 always `index.js` (UTF-8, at most 16 KiB). Its strict expression evaluates to
-a function taking `{command, argv}` with public arguments only and returning
-one nonempty printable ASCII string of at most 256 bytes. No host callbacks,
-secret resolution, stdio, async jobs, arbitrary paths or environment. A
+a step function. A command receives `{kind:"command",command,args,flags,format}`
+and returns `{kind:"result",result,text}` or `{kind:"failure",code,message,remediation}`.
+Text is printable UTF-8. The wire budget is 64 KiB minus two bytes for
+framing, so one result fits a single bounded packet. A request is
+`{kind:"request",request:"declaration-id",state}`. The host checks the
+declaration against the selected owner and its digest, then applies its
+own authorization before reading a named project file, projecting app
+info or running an exact argv in a named service. Never exec on the host.
+Resume a fresh worker with the original input, `state` and `reply`; stop
+after eight steps. Author tests have no broker authority. Subscribers
+select events by family and optionally command. Only a redacted event
+projection goes to the worker, never command arguments, output or errors.
+No guest OS callbacks, secret resolution, stdio, async jobs, arbitrary paths
+or environment. A
 directory or a tar/tar.gz (including npm's `package/` wrapper) is transport,
 not executable input. Only the two contract files constitute the plugin.
 
@@ -67,9 +92,9 @@ versions and digests. No code, service defaults, file requests or callbacks.
 Neither `--trust-project`, a name wildcard, a serialized proposal, a challenge
 nor the old `plugin-trust.yml` authoring-root list can authorize execution.
 
-`ServiceTypeSource` projects only admitted defaults from the invocation's
+`ServiceTypeSource` projects only admitted families from the invocation's
 selected snapshot into the planner. No JSON decoder for authority. A command
-result is text, never a plan input. Rebuild the snapshot per plan; a future
+result is display data, never a plan input. Rebuild the snapshot per plan; a future
 plan cache must include the selection, consent and input facts or replan.
 Approval for applying a plan, using a provider, reading project files or
 exposing secrets remains a separate host decision. `plugin:test` explicitly
@@ -85,18 +110,29 @@ have command surfaces and one of those also supplies service types. **Zero
 of 17 complete implementations are just data.** Do not count a declared
 provider ID or an image default as the corresponding implementation.
 
-| Bundled owners | Covered in this slice | Later, or intentionally host-only |
-| --- | --- | --- |
-| service-lando | Simple service defaults, command declaration and pure execution | Version catalogs, inherited features, file inputs, tooling, profile reads, Mailpit and app wiring need typed extensions. |
-| github-actions, schedule, sql | Command shape, not their effects | Workflow inspection, schedule compilation, snapshot participants and database actions need scoped broker operations. |
-| lando3, lando4, template-mustache | None | Pure translation and rendering can use bounded document inputs and typed results. Doctor findings need host-supplied facts. |
-| notify-lando | None | Declarative event selectors and redacted payloads; notifications remain a host operation. |
-| proxy-traefik, ssh-agent | None | Global service declarations and doctor checks later. Router publication and agent sockets stay host-owned. |
-| provider-docker, provider-podman, provider-lando, file-sync-mutagen, ca-mkcert, secret-store-1password, renderer-lando | None | Intentionally native trusted adapters for daemon access, sync, signing, credentials and terminal ownership. Never grant these by accepting a descriptor. |
+Coverage below is vocabulary, not a claim of implementation parity.
 
-Other author needs: literal config defaults, recipes, template files and
-tooling argv can be data, but require the owning merger, scaffold and tooling
-policies before admission. Dynamic app/service features need typed draft
-operations with explicit input facts, not arbitrary document replacement.
+| Bundled owner | Contribution kinds and contract coverage | Missing or intentionally native |
+| --- | --- | --- |
+| service-lando | Service families, service/app edits, commands | Global services, full inheritance, profile and feature parity |
+| github-actions | Command, declared workflow reads | Arbitrary workflow enumeration |
+| schedule | App feature edits and commands | Scheduler lowering and daemon operation |
+| sql | Commands, service argv | Snapshot participants, database movement |
+| notify-lando | Event selectors, worker steps | Desktop notifications need native broker |
+| lando3 | No translator | Translation and doctor checks |
+| lando4 | No translator | Translation |
+| template-mustache | No template engine | Template rendering |
+| proxy-traefik | No router or global services | Native route publication and TLS |
+| ssh-agent | No agent or global services | Native socket custody |
+| provider-docker | No provider | Native daemon access |
+| provider-podman | No provider | Native daemon access |
+| provider-lando | No provider | Native runtime ownership |
+| file-sync-mutagen | No sync engine | Native synchronization |
+| ca-mkcert | No CA | Native certificate signing |
+| secret-store-1password | No secret store | Native secret resolution |
+| renderer-lando | No renderer | Native terminal ownership |
+
+Recipes and template files require the owning merger and scaffold policies
+before admission. Dynamic features must not replace arbitrary documents.
 The old scaffold's provider and template-engine variants are not evidence
 that a guest should get host authority. Unsupported kinds fail at decode.
