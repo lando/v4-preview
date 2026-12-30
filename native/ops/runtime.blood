@@ -1,0 +1,76 @@
+namespace ops
+
+const UNREACHABLE_REMEDIATION: str = "Run `lando doctor` to check the container runtime, then retry the command. Run `lando setup` if the runtime is not installed or healthy."
+const PROVIDER_PLUGIN: str = "@lando/provider-lando"
+
+/// The app's engine, or why it cannot be asked right now.
+enum Reached {
+    Engine(provider_runtime.CheckedEngine),
+    Down(setup.RuntimeState),
+}
+
+/// Start the installed engine if it does not run. Only a command that needs a
+/// running app may call this, and only once everything else that can refuse has.
+fn ensure_engine(paths: state.Paths)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, std.os.Libc,
+        state.StateHost } fails { Failure } {
+    let failure = match setup.ensure_ready(setup.ManagedTarget.for_host(paths, state.current_host(), false)) {
+        .Ok(_) => return,
+        .Err(error) => error,
+    }
+    let details: Option<std.json.Value> = .None
+    if setup.observe_runtime(paths) is .Missing {
+        let found = std.json.object()
+        found.push("podmanBin", text_value("${paths.runtime_bin_dir}/podman"))
+        found.push("runtimeBinDir", text_value(paths.runtime_bin_dir))
+        details = .Some(found.finish())
+    }
+    fail .ProviderUnavailable { message: failure.message(), remediation: failure.remediation(), operation: "setup", details }
+}
+
+/// Connect to a running engine. It never starts one.
+fn reach_engine(paths: state.Paths, version: str, expected: Option<provider_runtime.EngineIdentity>, cancel: provider_runtime.CancelToken) -> Reached
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost } fails { Failure } {
+    let first = match try open_engine(paths, version, .None, expected, false, cancel) {
+        .Ok(engine) => return .Engine(engine),
+        .Err(error) => error,
+    }
+    if first is .Cancelled { fail first }
+    let observed = setup.observe_runtime(paths)
+    if observed != .Running { return .Down(observed) }
+    // Another command may have started it just now.
+    .Engine(open_engine(paths, version, .None, expected, false, cancel)?)
+}
+
+fn AppSession.reach(session: AppSession) -> Reached
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost } fails { Failure } {
+    reach_engine(session.paths, session.version, session.recorded_engine(), session.cancel)?
+}
+
+/// The failure of a command that needs to know whether the engine runs.
+fn runtime_failure(observed: setup.RuntimeState) -> Failure {
+    let details: Option<std.json.Value> = .None
+    if observed is .Denied { return .EngineUnreachable { message: observed.message(), path: "/info" } }
+    if observed is .Silent { pids } {
+        let numbers = Vec.new<std.json.Value>()
+        for pid in pids { numbers.push(std.json.Value.from_i64(pid.to_i64())) }
+        let found = std.json.object()
+        found.push("pids", std.json.Value.List(numbers.items))
+        details = .Some(found.finish())
+    }
+    .ProviderUnavailable { message: observed.message(), remediation: observed.remediation(), operation: "getStatus", details }
+}
+
+/// The failure of a command that asked the engine about one container.
+fn unreachable_container(observed: setup.RuntimeState, container: str) -> Failure {
+    let message = if observed is .Denied { observed.message() } else { "Failed to connect to the container runtime socket." }
+    .EngineUnreachable { message, path: "/containers/$container/json" }
+}
+
+/// Whether Lando noted containers, networks or volumes of this app.
+fn AppSession.holds_resources(session: AppSession) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } {
+    if session.applied.is_some() { return true }
+    let owner = record_owner(session.record()).owner_key()
+    !(state.Bucket.read(state.resource_ownership_bucket(session.paths, PROVIDER_PLUGIN, owner)) is .Ok(.None))
+}

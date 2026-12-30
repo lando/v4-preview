@@ -1,0 +1,51 @@
+namespace ops
+
+// A volume can outlive the record of what wrote it, as `destroy --keep-data`
+// leaves it. Only that record says which version of a database the data is for,
+// and a newer or older server can damage it.
+
+/// Refuse to open a database's existing volume without knowing what wrote it.
+/// `runs` are the containers there now, from a start that did not finish.
+fn AppSession.refuse_unknown_data(session: AppSession, how: Activation, engine: provider_runtime.CheckedEngine,
+    applied: Option<plan.AppliedAppPlan>, runs: Map<str, provider_runtime.ServiceObservation>)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    for name in session.desired.services.keys_view() {
+        let service = session.desired.services.lookup(name) ?? continue
+        for store in database_stores(session.desired.stores, service) {
+            if applied is .Some(record) && record.services.lookup(name) is .Some(old) && mounts_store(old, store) { continue }
+            if runs.lookup(name) is .Some(run) && wrote_with(run, service) { continue }
+            let state = match try provider_runtime.stored_volume(engine, store, session.cancel) {
+                .Ok(value) => value,
+                .Err(error) => fail provider_failure(error, "inspect"),
+            }
+            if state == .Used {
+                fail .NotPorted { command: how.command(), feature: "Starting the database service $name on data kept from an earlier start" }
+            }
+        }
+    }
+}
+
+/// The volumes that hold a database's data; empty for any other service.
+fn database_stores(stores: Vec<plan.DataStorePlan>, service: plan.ServicePlan) -> Vec<str> {
+    let is_database = service.data_version.is_some() || service.database is .Some(.Connection(_)) || service.database is .Some(.NonSqlCreds(_))
+    let out = Vec.new<str>()
+    if !is_database { return out }
+    for mount in service.mounts {
+        let volume = match mount { .Volume(value) => value, _ => continue }
+        if service.data_version is .Some(version) && volume.target != version.target { continue }
+        let cache = stores.any { store => store.name == volume.store && store.kind is .Some(.Cache) }
+        if !cache { out.push(volume.store.clone()) }
+    }
+    out
+}
+
+fn mounts_store(service: plan.ServicePlan, store: str) -> bool {
+    service.mounts.any { mount => mount is .Volume(value) && value.store == store }
+}
+
+/// Whether this container already ran on the volume with the image wanted now.
+fn wrote_with(run: provider_runtime.ServiceObservation, service: plan.ServicePlan) -> bool {
+    let image = image_of(service)
+    let wanted = [image.clone(), "docker.io/$image", "docker.io/library/$image"]
+    !image.is_empty() && one_of(wanted, run.image)
+}

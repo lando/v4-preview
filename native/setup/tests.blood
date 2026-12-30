@@ -181,3 +181,36 @@ test "launch env comparison ignores only the host PATH suffix" {
     map.insert("EXTRA", "1")
     assert !same_launch_env(map, expected)
 }
+
+fn receipt_from_boot(receipt: Option<state.Json>, boot: str) -> state.Json {
+    let fields = Vec.new<state.Field>()
+    if receipt is .Some(.Obj(existing)) {
+        for field in existing { if field.key != "bootId" { fields.push(field.clone()) } }
+    }
+    fields.push(state.Field { key: "bootId", value: state.Json.Str(boot.clone()) })
+    .Obj(fields)
+}
+
+test "a stopped runtime is idle only after a shutdown by Lando or a restart of the computer" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, state.StateHost } {
+        let root = "/tmp/opencode/platform/setup-status"
+        let _ = try std.sys.Fs.remove_tree(root)
+        let paths = state.paths_for(state.Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache", user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        assert observe_runtime(paths) == .Missing
+        std.sys.Fs.make_dir_all(paths.runtime_bin_dir)?
+        std.sys.Fs.copy_file("/usr/bin/true", "${paths.runtime_bin_dir}/podman")?
+        std.sys.write_text("${paths.runtime_bin_dir}/.runtime-installed-version", "1")?
+        // It may have died and left its containers behind.
+        assert observe_runtime(paths) == .Unknown
+        admit_runtime(paths)?
+        assert observe_runtime(paths) == .Unknown
+        quiesce_runtime(paths, receipt_generation_before_shutdown(paths) ?? "")?
+        assert observe_runtime(paths) == .Idle
+        admit_runtime(paths)?
+        assert state.Bucket.mutate(state.runtime_shutdown_bucket(paths), { found => state.Change.Set(receipt_from_boot(found, "another-boot")) }).is_ok()
+        assert observe_runtime(paths) == .Idle
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}

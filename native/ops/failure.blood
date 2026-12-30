@@ -12,7 +12,9 @@ pub enum Failure {
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
     State { message: str, remediation: str, path: str },
     Locked { message: str, remediation: str },
-    ProviderUnavailable { message: str, remediation: str, operation: str },
+    ProviderUnavailable { message: str, remediation: str, operation: str, details: Option<std.json.Value> = .None },
+    /// The engine's socket did not take the request for `path`.
+    EngineUnreachable { message: str, path: str },
     Provider { message: str, remediation: str, operation: str },
     HelperUnavailable { message: str },
     Certificate { message: str, remediation: str },
@@ -42,7 +44,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .HostApproval { .. } => "HostApprovalRequiredError",
         .State { .. } => "StateStoreError",
         .Locked { .. } => "AppLockTimeoutError",
-        .ProviderUnavailable { .. } => "ProviderUnavailableError",
+        .ProviderUnavailable { .. } | .EngineUnreachable { .. } => "ProviderUnavailableError",
         .Provider { .. } => "ProviderInternalError",
         .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
         .Certificate { .. } => "CaError",
@@ -65,6 +67,7 @@ pub fn Failure.message(failure: Failure) -> str {
         },
         .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
+        .EngineUnreachable { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
         .Routes { message, .. } | .Tooling { message, .. } => message.clone(),
         .HostApproval { refusal, .. } => refusal.message.clone(),
@@ -90,6 +93,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
         .Tooling { remediation, .. } => remediation.clone(),
         .HostApproval { refusal, .. } => refusal.remediation.clone(),
+        .EngineUnreachable { .. } => UNREACHABLE_REMEDIATION.clone(),
         .HelperUnavailable { .. } => HELPER_REMEDIATION.clone(),
         .ServiceNotFound { available, .. } => if available.is_empty() {
             "Add a service to the Landofile, then retry with a defined service name."
@@ -118,9 +122,31 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
         .Landofile { file, .. } => if !file.is_empty() { out.push(("file", text_value(file))) },
         .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
-        .ProviderUnavailable { operation, .. } | .Provider { operation, .. } => {
+        .ProviderUnavailable { operation, details, .. } => {
             out.push(("providerId", text_value(PROVIDER_ID)))
             out.push(("operation", text_value(operation)))
+            if details is .Some(value) { out.push(("details", value.clone())) }
+        },
+        .Provider { operation, .. } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value(operation)))
+        },
+        .EngineUnreachable { message, path } => {
+            let request = std.json.object()
+            request.push("method", text_value("GET"))
+            request.push("path", text_value(path))
+            let details = request.finish()
+            let cause = std.json.object()
+            cause.push("kind", text_value("connect"))
+            cause.push("operation", text_value("podman-api"))
+            cause.push("details", details.clone())
+            cause.push("_tag", text_value("ContainerTransportError"))
+            cause.push("message", text_value(message))
+            cause.push("remediation", text_value("Run `lando doctor` to check the container runtime, then retry the command."))
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("podman-api")))
+            out.push(("details", details))
+            out.push(("cause", cause.finish()))
         },
         .Certificate { .. } => out.push(("caId", text_value("mkcert"))),
         .Routes { app, .. } => {
@@ -154,9 +180,9 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
         .NameTaken { taken } => taken.fields(mut out),
         .Confirmation { command, steps, declined } => {
             if !declined { out.push(("steps", list_value(steps))) }
-            out.push(("flag", text_value("yes")))
             out.push(("reason", text_value(if declined { "declined" } else { "non-interactive" })))
             out.push(("commandId", text_value(command)))
+            out.push(("flag", text_value("yes")))
         },
         _ => {},
     }

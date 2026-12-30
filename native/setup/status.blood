@@ -1,0 +1,121 @@
+namespace setup
+
+/// The managed runtime as seen without starting it.
+@derive(Eq)
+pub enum RuntimeState {
+    Running,
+    /// Installed, and proven to run nothing: Lando stopped it, or the computer restarted since.
+    Idle,
+    Missing,
+    /// Its processes live, but its API does not answer.
+    Silent { pids: Vec<u64> },
+    /// It is gone without a proof that its containers are too.
+    Unknown,
+    Denied,
+    Unreadable,
+}
+
+pub fn RuntimeState.message(observed: RuntimeState) -> str {
+    match observed {
+        .Running => "runtime socket reachable",
+        .Idle => "idle (starts on demand)",
+        .Missing => "The managed runtime bundle is not installed.",
+        .Silent { .. } => "Managed runtime processes are alive but the runtime API is not answering.",
+        .Unknown => "The managed runtime API is absent; process observations cannot prove that no workloads are running. Runtime state is unknown.",
+        .Denied => "Permission denied while connecting to the container runtime socket.",
+        .Unreadable => "Managed runtime process evidence could not be read; runtime state is unknown.",
+    }
+}
+
+pub fn RuntimeState.remediation(observed: RuntimeState) -> str {
+    match observed {
+        .Running | .Idle => "",
+        .Missing => "Run `lando setup` to install the managed runtime.",
+        .Silent { .. } => "Inspect the runtime service with `lando doctor` and its service log before retrying.",
+        .Unknown => "Inspect the runtime service with `lando doctor` and its service log. `lando start` can restore runtime access; observation and stop do not launch it.",
+        .Denied => "Run `lando doctor` to check the container runtime, then retry the command. Run `lando setup` if the runtime is not installed or healthy.",
+        .Unreadable => "Restore read access to your processes in /proc, then rerun `lando doctor`.",
+    }
+}
+
+/// Observe the Linux managed runtime. It never starts, stops or repairs anything.
+pub fn observe_runtime(paths: state.Paths) -> RuntimeState
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost } {
+    let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
+    let request = engineapi.Request { method: .Get, path: "/v6.0.0/libpod/_ping", control: engineapi.Control { deadline_ms: 10000 } }
+    match try engineapi.request(endpoint, request) {
+        .Ok(_) => return .Running,
+        .Err(.SocketMissing) | .Err(.ConnectionRefused) => {},
+        .Err(.SocketAccessDenied) => return .Denied,
+        .Err(_) => return .Running,
+    }
+    let pids = managed_pids(paths) ?? return .Unreadable
+    if !pids.is_empty() { return .Silent { pids } }
+    if installed_runtime_version(paths).is_none() || !podman_entrypoint_ready(paths) { return .Missing }
+    if shutdown_proven(paths) { .Idle } else { .Unknown }
+}
+
+/// The last launch was in an earlier boot, or Lando shut it down since.
+fn shutdown_proven(paths: state.Paths) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Ok(.Some(receipt)) = state.Bucket.read(state.runtime_shutdown_bucket(paths)) else { return false }
+    let .Ok(boot) = read_boot_id() else { return false }
+    let recorded = match receipt.get("bootId") { .Some(value) => value.as_str_value() ?? "", .None => "" }
+    if recorded.is_empty() { return false }
+    recorded != boot || receipt_state(.Some(receipt)) == "stopped"
+}
+
+struct RunningProcess { pid: u64, parent: u64, argv: Vec<str> }
+
+/// The user's processes that belong to this runtime. None when /proc cannot be read.
+fn managed_pids(paths: state.Paths) -> Option<Vec<u64>> needs { std.sys.Fs } {
+    let .Ok(uid) = current_uid() else { return .None }
+    let .Ok(entries) = try std.sys.Fs.list("/proc") else { return .None }
+    let running = Vec.new<RunningProcess>()
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? continue
+        let status = read_text_optional("/proc/$pid/status") ?? continue
+        if status_uid(status) != .Some(uid) || status.contains("\nState:\tZ") { continue }
+        running.push(RunningProcess { pid, parent: status_parent(status), argv: process_argv(pid) ?? continue })
+    }
+    let bins = [paths.runtime_bin_dir.clone(), std.sys.Fs.resolve(paths.runtime_bin_dir) ?? paths.runtime_bin_dir.clone()]
+    let recorded = recorded_pid(paths)
+    let service: Option<u64> = .None
+    for process in running {
+        if recorded is .Some(pid) && pid.to_u64() == process.pid && serves_socket(process.argv, paths) { service = .Some(process.pid) }
+    }
+    let out = Vec.new<u64>()
+    for process in running {
+        let from_bundle = process.argv[0].starts_with("${bins[0]}/") || process.argv[0].starts_with("${bins[1]}/")
+        if from_bundle || serves_socket(process.argv, paths) || service is .Some(root) && descends(running, process.pid, root) {
+            out.push(process.pid)
+        }
+    }
+    .Some(out)
+}
+
+fn serves_socket(argv: Vec<str>, paths: state.Paths) -> bool {
+    let service = false
+    let socket = false
+    for i in 0..argv.len() {
+        if argv[i] == "system" && i + 1 < argv.len() && argv[i + 1] == "service" { service = true }
+        if socket_arg_matches(argv[i], paths.provider_socket_path) { socket = true }
+    }
+    service && socket
+}
+
+fn descends(running: Vec<RunningProcess>, start: u64, ancestor: u64) -> bool {
+    let current = start
+    for _step in 0..running.len() {
+        if current == ancestor { return true }
+        let parent = 0u64
+        for process in running { if process.pid == current { parent = process.parent } }
+        if parent <= 1 { return false }
+        current = parent
+    }
+    false
+}
+
+fn status_parent(status: str) -> u64 {
+    for line in status.lines() { if line.starts_with("PPid:") { return std.num.parse_u64(line[5..].trim()) ?? 0 } }
+    0
+}
