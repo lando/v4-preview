@@ -3,7 +3,7 @@ namespace plan
 @derive(Copy, Eq, Show)
 pub enum AdmissionProblem {
     ValueModelRequired, UnassignableEnvironmentName, InvalidMountTarget, RouteIndexOutOfBounds,
-    UnsupportedProbeTarget,
+    UnsupportedProbeTarget, InvalidInlineMode, InvalidInlineContent,
 }
 
 @derive(Show)
@@ -36,11 +36,26 @@ pub fn admit(move x: AppPlan) -> ExecutablePlan fails { AdmissionError } {
             }
         }
         for i in 0..service.mounts.len() {
-            if !container_destination(mount_target(service.mounts[i])) {
+            let mount = service.mounts[i]
+            if !container_destination(mount_target(mount)) {
                 issues.push(AdmissionIssue {
                     path: "$path[\"mounts\"][$i][\"target\"]",
                     problem: .InvalidMountTarget,
                 })
+            }
+            if mount is .Inline(inline) {
+                if (try check_inline_mode(inline.mode)).is_err() {
+                    issues.push(AdmissionIssue {
+                        path: "$path[\"mounts\"][$i][\"mode\"]",
+                        problem: .InvalidInlineMode,
+                    })
+                }
+                if !valid_text(inline.content, .InlineContent) {
+                    issues.push(AdmissionIssue {
+                        path: "$path[\"mounts\"][$i][\"content\"]",
+                        problem: .InvalidInlineContent,
+                    })
+                }
             }
         }
         for i in 0..service.routes.len() {

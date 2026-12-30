@@ -1,0 +1,20 @@
+namespace plan
+
+test "inline mount validity depends on permission bits and encoded UTF-8, not just number and string shape" {
+    provide { std.sys.SystemFs } {
+        let input = fixture("compose-build")?
+        let tmpfs = r#"{"type":"tmpfs","target":"/scratch","readOnly":false,"origin":"authored"}"#
+        let good = r#"{"type":"inline","target":"/scratch","content":"hi","mode":365,"readOnly":true,"origin":"authored"}"#
+        assert encode(decode(input.replace(tmpfs, good))?) == input.replace(tmpfs, good)
+        let cases = [
+            (good.replace("365", "272"), "mode"),
+            (good.replace("\"hi\"", r#""\ud800""#), "content"),
+        ]
+        for row in cases {
+            let result = try decode(input.replace(tmpfs, row.0))
+            let .Err(e) = result else { assert false; return }
+            assert e.path == "$$[\"services\"][\"build\"][\"mounts\"][1][${std.json.encode(row.1)}]"
+            assert e.problem == .InvalidValue
+        }
+    }
+}

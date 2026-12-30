@@ -60,6 +60,15 @@ priv fn require_literal<T: Wire + Eq>(n: std.json.DocNode, key: str, expected: T
 
 priv fn field_is(n: std.json.DocNode, key: str, kind: std.json.Kind) -> bool {
     let .Some(child) = n.get(key) else { return false }
+    node_is(child, kind)
+}
+
+priv fn element_is(n: std.json.DocNode, kind: std.json.Kind) -> bool {
+    let .Some(child) = n.at(0) else { return false }
+    node_is(child, kind)
+}
+
+priv fn node_is(child: std.json.DocNode, kind: std.json.Kind) -> bool {
     match kind {
         .Null => child.is_null(),
         .Bool => child.is_bool(),

@@ -10,9 +10,8 @@ pub fn ProbeUrl.checked(text: str) -> ProbeUrl fails { ProbeUrlError } {
     let offset: u64 = if lower.starts_with("https://") { 8 } else if lower.starts_with("http://") {
         7
     } else { fail .InvalidHttpUrl }
-    if text.len() <= offset || text.byte(offset) == '/' || text.contains("\\") { fail .InvalidHttpUrl }
-    for c in text.chars() {
-        if c != 0x85 && (std.text.is_whitespace(c) || c == 0xFEFF) { fail .InvalidHttpUrl }
+    if text.len() <= offset || text.byte(offset) == '/' || text.contains("\\") || !no_space(text) {
+        fail .InvalidHttpUrl
     }
     let parsed = std.url.parse_view(text) catch { _ => fail .InvalidHttpUrl }
     if parsed.host.is_empty() { fail .InvalidHttpUrl }
