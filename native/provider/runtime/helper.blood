@@ -1,0 +1,182 @@
+namespace provider_runtime
+
+pub enum HelperArch { X64, Arm64 }
+
+pub fn helper_directory(source_bin: str, paths: state.Paths, arch: HelperArch)
+    -> str needs { std.sys.Fs, std.sys.Random, state.StateHost } fails { Failure } {
+    let bytes = std.sys.Fs.read(source_bin) ?? fail Failure.Io { operation: "helper.read", path: source_bin.clone() }
+    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    let platform = match arch { .X64 => "linux-x64", .Arm64 => "linux-arm64" }
+    let root = "${paths.tool_downloads_dir}/container-helper/${platform}"
+    let immutable = "${root}/${digest}"
+    let file = "lando-container-helper"
+    let artifact = "${immutable}/${file}"
+    publish_helper(immutable, file, bytes, 493)?
+    let engines = "${root}/engines"
+    let .Ok(engine_dir) = state.ensure_owned_dir(engines, 493) else {
+        fail Failure.Io { operation: "helper.mkdir", path: engines.clone() }
+    }
+    let source = std.sys.Fs.lstat(artifact) ?? fail Failure.Io { operation: "helper.stat", path: artifact.clone() }
+    for name in HELPER_COMMANDS {
+        let shim = "#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec /run/lando/helper/engines/$name \"$@\"\n"
+        publish_helper("${root}/shims", name, std.bytes.of_str(shim), 493)?
+        publish_helper_engine(engine_dir, engines, name, artifact, source, bytes)?
+    }
+    for name in [file, "lando-service-run", "lando-scheduler", "lando-park"] {
+        publish_helper_engine(engine_dir, engines, name, artifact, source, bytes)?
+    }
+    let profile = "${root}/profile"
+    publish_helper(profile, "zz-lando-service-path.sh", std.bytes.of_str(HELPER_PROFILE_STUB), 420)?
+    publish_helper(profile, "service-path.sh", std.bytes.of_str(HELPER_PROFILE_HOOK), 420)?
+    root
+}
+
+fn publish_helper(directory: str, name: str, bytes: Vec<u8>, mode: u32)
+    needs { std.sys.Fs, state.StateHost } fails { Failure } {
+    let .Ok(dir) = state.ensure_owned_dir(directory, 493) else {
+        fail Failure.Io { operation: "helper.mkdir", path: directory.clone() }
+    }
+    let path = "${directory}/${name}"
+    if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .File &&
+        (info.mode & 511u16).to_u32() == mode && (try std.sys.Fs.read(path)) is .Ok(found) && found == bytes { return }
+    if state.publish_file(dir, name, bytes, .Some(mode)).is_err() {
+        fail Failure.Io { operation: "helper.publish", path: path.clone() }
+    }
+}
+
+fn publish_helper_engine(dir: state.OwnedDir, directory: str, name: str, artifact: str, source: std.sys.Stat, bytes: Vec<u8>)
+    needs { std.sys.Fs, std.sys.Random } fails { Failure } {
+    let path = "${directory}/${name}"
+    if (try std.sys.Fs.lstat(path)) is .Ok(found) {
+        if found.kind is .File && found.dev == source.dev && found.inode == source.inode && found.inode_hi == source.inode_hi { return }
+        if !(found.kind is .File) { fail Failure.Io { operation: "helper.publish", path: path.clone() } }
+    }
+    let random = std.sys.Random.bytes(16) ?? fail Failure.Io { operation: "helper.stage", path: path.clone() }
+    let staged = "${path}.lando-stage.${std.enc.hex_str(random)}"
+    match try std.sys.Fs.link_os(std.path.OsPath.from_str(artifact), std.path.OsPath.from_str(staged)) {
+        .Ok(_) => {
+            defer { let _ = try std.sys.Fs.remove(staged) }
+            std.sys.Fs.rename(staged, path) ?? fail Failure.Io { operation: "helper.publish", path: path.clone() }
+        },
+        .Err(_) => if state.publish_file(dir, name, bytes, .Some(493)).is_err() {
+            fail Failure.Io { operation: "helper.publish", path: path.clone() }
+        },
+    }
+}
+
+const HELPER_PROFILE_STUB: str = "# Lando: keep the service PATH in login shells; the body ships with the helper.\nif [ -r /run/lando/helper/profile/service-path.sh ]; then\n  . /run/lando/helper/profile/service-path.sh\nfi\n"
+
+const HELPER_PROFILE_HOOK: str = r#"# Lando: keep the service environment in login shells.
+if [ -r "/proc/$$/environ" ] && __lando_path=$(
+  exec 2>/dev/null
+  __lando_initial=$(tr '\n\000' '\001\n' <"/proc/$$/environ") || exit 1
+  __lando_found_path=
+  printf '%s\n' "$__lando_initial" | while IFS= read -r __lando_record; do
+    case $__lando_record in
+      PATH=*)
+        [ -z "$__lando_found_path" ] || continue
+        printf '%s' "${__lando_record#PATH=}"
+        __lando_found_path=yes
+        ;;
+    esac
+  done
+); then
+  __lando_soh=$(printf '\001')
+  __lando_snapshot='/etc/lando-service-environment'
+  if [ -f "$__lando_snapshot" ] && [ ! -L "$__lando_snapshot" ] &&
+     [ -O "$__lando_snapshot" ] && [ -r "$__lando_snapshot" ] && __lando_names=$(
+    exec 2>/dev/null
+    __lando_initial=$(tr '\n\000' '\001\n' <"/proc/$$/environ") || exit 1
+    printf ':'
+    printf '%s\n' "$__lando_initial" | while IFS= read -r __lando_record; do
+      case $__lando_record in *=*) ;; *) continue ;; esac
+      __lando_name=${__lando_record%%=*}
+      case $__lando_name in
+        "" | [!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_]* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789]*) ;;
+        *) printf '%s:' "$__lando_name" ;;
+      esac
+    done
+  ); then
+    __lando_missing=
+    __lando_snapshot_path=
+    __lando_has_path=
+    if {
+      if IFS= read -r __lando_record && [ "$__lando_record" = '# lando service environment v1' ]; then
+        while IFS= read -r __lando_record; do
+          case $__lando_record in *=*) ;; *) continue ;; esac
+          __lando_name=${__lando_record%%=*}
+          case $__lando_name in
+            "" | [!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_]* | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789]*) continue ;;
+          esac
+          # A variable the shell started with is never filled, so only PATH needs decoding.
+          case $__lando_names in
+            *":$__lando_name:"*) [ "$__lando_name" = PATH ] || continue ;;
+          esac
+          __lando_encoded=${__lando_record#*=}
+          __lando_rest=$__lando_encoded
+          while :; do
+            case $__lando_rest in
+              *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789./:@%+,=-]*)
+                __lando_prefix=${__lando_rest%%[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789./:@%+,=-]*}
+                __lando_rest=${__lando_rest#"$__lando_prefix"}
+                case $__lando_rest in
+                  \\0000*) continue 2 ;;
+                  \\0[0-3][0-7][0-7]*) __lando_rest=${__lando_rest#?????} ;;
+                  *) continue 2 ;;
+                esac ;;
+              *) break ;;
+            esac
+          done
+          case $__lando_names in
+            *":$__lando_name:"*) ;;
+            *) __lando_missing=yes ;;
+          esac
+          case $__lando_name in
+            PATH)
+              __lando_snapshot_path=$(printf '%b_' "$__lando_encoded") || continue
+              __lando_snapshot_path=${__lando_snapshot_path%_}
+              __lando_has_path=yes ;;
+            HOME | USER | LOGNAME | SHELL | MAIL | TERM | PWD | OLDPWD | SHLVL | IFS | ENV | BASH_* | CDPATH | PS1 | PS2 | PS4 | PPID | OPTIND | OPTARG | SHELLOPTS | BASHOPTS | _ | __lando_*) ;;
+            # Bash changes shell options immediately when these are assigned.
+            POSIXLY_CORRECT | GLOBIGNORE) ;;
+            *)
+              if eval '[ -z "${'"$__lando_name"'+x}" ]'; then
+                __lando_value=$(printf '%b_' "$__lando_encoded") || continue
+                __lando_value=${__lando_value%_}
+                if (export "$__lando_name=$__lando_value"); then
+                  export "$__lando_name=$__lando_value"
+                fi
+              fi ;;
+          esac
+        done
+      fi
+    } 2>/dev/null <"$__lando_snapshot"; then :; fi
+    if [ -n "$__lando_missing" ] && [ -n "$__lando_has_path" ]; then
+      __lando_path=$__lando_snapshot_path
+    fi
+  fi
+
+  case $__lando_path in
+    "" | *"$__lando_soh"* | *'
+'*) ;;
+    *)
+      if (PATH=$__lando_path) 2>/dev/null; then
+        __lando_rest=${PATH-}:
+        while [ -n "$__lando_rest" ]; do
+          __lando_entry=${__lando_rest%%:*}
+          __lando_rest=${__lando_rest#*:}
+          [ -n "$__lando_entry" ] || continue
+          case :$__lando_path: in
+            *":$__lando_entry:"*) ;;
+            *) __lando_path=$__lando_path:$__lando_entry ;;
+          esac
+        done
+        PATH=$__lando_path
+        export PATH
+      fi ;;
+  esac
+fi
+unset __lando_soh __lando_names __lando_record __lando_name __lando_path \
+  __lando_snapshot __lando_missing __lando_snapshot_path __lando_has_path __lando_encoded \
+  __lando_prefix __lando_value __lando_rest __lando_entry
+"#

@@ -80,7 +80,7 @@ pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, 
     let create = post_json(client, engineapi.build_path(["containers", container.clone(), "exec"]),
         json_object(parts), control, "exec.create")?
     if create.status != 201 && create.status != 200 {
-        fail Failure.Http { operation: "exec.create", status: create.status, body: body_text(create) }
+        fail Failure.Http { operation: "exec.create", status: create.status }
     }
     let created = parse_or_fail(create, "exec.create")?
     let exec_id = jstr(created, "Id") ?? ""
@@ -101,7 +101,7 @@ pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, 
     if duplex.status != 101 && duplex.status != 200 {
         let status = duplex.status
         duplex.close()
-        fail Failure.Http { operation: "exec.start", status, body: "" }
+        fail Failure.Http { operation: "exec.start", status }
     }
     ExecStream {
         duplex,
@@ -188,7 +188,7 @@ pub fn ExecStream.resize(mut stream: ExecStream, cols: u64, rows: u64)
         [("w", "${cols}".clone()), ("h", "${rows}".clone())])
     let response = post_empty(stream.client, path, stream.control, "exec.resize")?
     if response.status != 200 && response.status != 201 && response.status != 204 {
-        fail Failure.Http { operation: "exec.resize", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "exec.resize", status: response.status }
     }
 }
 
@@ -242,7 +242,7 @@ pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions, 
     if http.status != 200 {
         let status = http.status
         http.close()
-        fail Failure.Http { operation: "logs.open", status, body: "" }
+        fail Failure.Http { operation: "logs.open", status }
     }
     LogStream {
         ready: Vec.new<LogLine>(),
