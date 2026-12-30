@@ -75,31 +75,28 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
         .Invalid { issues } => fail invalid_landofile(root, issues),
     }
-    let document = std.json.decode<planner.Document>(scoped.document.encode()) catch {
-        std.json.Bad { field, expected, .. } => fail .Landofile {
-            tag: "LandofileValidationError",
-            message: "The Landofile at $root has a value Lando cannot plan: ${field ?? "a setting"} must be $expected.",
-            remediation: "Fix the Landofile, then retry.", file: scoped.entry_file.clone(),
-        },
+    let document = match planner.typed_document(scoped) {
+        .Ok(value) => value,
+        .Err(issue) => fail plan_failure(command, issue),
     }
-    let data_name = document.name.clone()
     let has_events = document.events is .Some(value) && !(value is .Null)
-    let base = match try planner.plan_app(planner.LoadScoped {
-        document,
-        source: if scoped.entry_file.is_empty() { "$root/.lando.yml" } else { scoped.entry_file.clone() },
-        raw_document: .Some(scoped.document.clone()),
-    }, host_facts()?, planner.PlanConfig {
-        app_root: root.clone(), data_root: paths.roots.user_data_root.clone(), data_name,
-        resolved_at: iso_now(), files: project_files(root),
+    let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
+        data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
+        resolved_at: iso_now(), files: project_files(root, document),
     }) {
         .Ok(value) => value,
-        .Err(issue) => if issue.tag == "Unsupported" {
-            fail .NotPorted { command: command.clone(), feature: "The Landofile setting ${std.text.join(issue.path, ".")}" }
-        } else { fail .Plan { message: issue.message.clone(), remediation: issue.remediation.clone() } },
+        .Err(issue) => fail plan_failure(command, issue),
     }
     if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
     if base.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
     trust.ProjectInput { document: scoped, plan: executable(base) }
+}
+
+fn plan_failure(command: str, issue: planner.Issue) -> Failure {
+    if issue.tag == "Unsupported" {
+        return .NotPorted { command: command.clone(), feature: "The Landofile setting ${std.text.join(issue.path, ".")}" }
+    }
+    .Plan { message: issue.message.clone(), remediation: issue.remediation.clone() }
 }
 
 fn blocked_landofile(command: str, root: str, gaps: Vec<landofile.Gap>) -> Failure {
@@ -151,16 +148,27 @@ fn executable(move base: plan.AppPlanBase) -> plan.AppPlan {
 }
 
 // Files the planner reads to pick package managers, versions and mounts.
-fn project_files(root: str) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
+/// The app's files that this document's plan depends on. A config file reached
+/// through a symlink is left out, and the planner then refuses the app.
+pub fn project_files(root: str, document: planner.Document) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
     let files = Map.new<str, planner.FileFact>()
-    for name in ["package.json", ".yarnrc.yml", ".nvmrc", "composer.json"] {
-        let bytes = std.sys.Fs.read("$root/$name") ?? continue
-        files.insert(name.clone(), planner.FileFact {
-            present: true, text: std.bytes.to_str(bytes.view_of()) ?? "",
-            sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())),
-        })
+    for name in planner.FAMILY_FILES {
+        if project_file(std.path.join(root, name)) is .Some(fact) { files.insert(name.clone(), fact) }
+    }
+    for name in planner.config_file_paths(document) {
+        let path = std.path.join(root, name)
+        if (std.sys.Fs.resolve(path) ?? "") != path { continue }
+        if project_file(path) is .Some(fact) { files.insert(name.clone(), fact) }
     }
     files
+}
+
+fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    .Some(planner.FileFact {
+        present: true, text: std.bytes.to_str(bytes.view_of()) ?? "",
+        sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())),
+    })
 }
 
 /// Connect to the engine that holds this app, and refuse a different one.

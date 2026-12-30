@@ -1,0 +1,9 @@
+name: ruby-rails
+services:
+  web:
+    type: ruby:3.3
+    framework: rails
+    webroot: public
+    build:
+      artifact:
+        - gem install rails --no-document

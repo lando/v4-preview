@@ -1,0 +1,540 @@
+{
+ "ok": true,
+ "document": {
+  "name": "python-basic",
+  "services": {
+   "app": {
+    "type": "python:3.12",
+    "command": [
+     "uvicorn",
+     "main:app",
+     "--port",
+     "{{ service.port }}"
+    ],
+    "port": 8200,
+    "framework": "fastapi",
+    "readiness": {
+     "kind": "command",
+     "command": [
+      "python",
+      "-c",
+      "print(1)"
+     ]
+    }
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "python-basic",
+  "name": "python-basic",
+  "slug": "python-basic",
+  "root": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "d996d242a398a5eaf66c6c14ee79c1eedcb9bcb145ccde771f726a3e849acaa0",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "python-basic"
+  },
+  "provider": "lando",
+  "services": {
+   "app": {
+    "name": "app",
+    "type": "python:3.12",
+    "serviceTypeId": "python:3.12",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "python:3.12-slim"
+    },
+    "command": [
+     "uvicorn",
+     "main:app",
+     "--port",
+     "8200"
+    ],
+    "init": true,
+    "environment": {
+     "FORWARDED_ALLOW_IPS": "*",
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "python-basic",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "python-basic",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "app",
+     "LANDO_SERVICE_TYPE": "python:3.12",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem",
+     "PATH": "/app/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin",
+     "PORT": "8200",
+     "PYTHONDONTWRITEBYTECODE": "1",
+     "PYTHONUNBUFFERED": "1",
+     "UVICORN_HOST": "0.0.0.0",
+     "UVICORN_PORT": "8200",
+     "VIRTUAL_ENV": "/app/.venv"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "persisted",
+     "target": "/root",
+     "store": "lando-python-basic--app--home--root-92f082dc",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [
+       "__pycache__",
+       ".venv"
+      ],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-python-basic--app--home--root-92f082dc",
+      "target": "/root",
+      "readOnly": false,
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-python-basic--env--python-2b78335807e33aed",
+      "target": "/app/.venv",
+      "readOnly": false,
+      "origin": "service"
+     },
+     {
+      "type": "volume",
+      "store": "lando-python-basic--app--shadow--app-pycache-cd30129b",
+      "target": "/app/__pycache__",
+      "readOnly": false,
+      "initialization": {
+       "owner": "user",
+       "mode": 493
+      },
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/d996d242a398a5eaf66c6c14ee79c1eedcb9bcb145ccde771f726a3e849acaa0/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 8200,
+      "name": "app",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 8200,
+    "routes": [
+     {
+      "index": 0
+     }
+    ],
+    "dependsOn": [
+     {
+      "service": "python-env",
+      "condition": "service_completed_successfully",
+      "required": true
+     }
+    ],
+    "readiness": {
+     "kind": "command",
+     "command": [
+      "python",
+      "-c",
+      "print(1)"
+     ],
+     "intervalSeconds": 10,
+     "timeoutSeconds": 5,
+     "retries": 5
+    },
+    "readinessSource": "authored",
+    "listenerAuthority": {
+     "owner": "application",
+     "daemon": "FastAPI",
+     "port": 8200,
+     "variables": [
+      "PORT",
+      "UVICORN_PORT"
+     ]
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T10:28:13.618Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.python",
+       "lando.env",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "buildSteps": [
+       {
+        "id": "service-lando.python:uv",
+        "phase": "build",
+        "command": [
+         "sh",
+         "-c",
+         "set -eu\nrequirements=$(mktemp)\ntrap 'rm -f \"$requirements\"' EXIT\nprintf '%s\\n' 'uv==0.13.9 --hash=sha256:5435c5ce14a56431208ca0996416d310f1598e8c2c8ba707688985a16bb82dbe --hash=sha256:d7f459fe4fd247d830351c75686d3996ace3c6f3f728eb0e85a30b7ada0cef19 --hash=sha256:ecb6028d79dc96fbeafffe5c8af62a7099487ebc05a701e76714eebcffd06375 --hash=sha256:2c45530751517d6c3bbc69a19473f6effe47cce047bede01ffd8af7ea7b36b25' > \"$requirements\"\n/usr/local/bin/python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r \"$requirements\""
+        ],
+        "user": "root"
+       },
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service app could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in app that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       }
+      ],
+      "dataTrees": []
+     },
+     "lando-service-python": {
+      "framework": "fastapi",
+      "version": "3.12",
+      "port": 8200
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     },
+     "@lando/core/command-supervision": "service-run"
+    }
+   },
+   "python-env": {
+    "name": "python-env",
+    "type": "python:3.12",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "python:3.12-slim"
+    },
+    "command": [
+     "/bin/sh",
+     "-c",
+     "set -eu\nexec /usr/local/bin/python -I -S - \"$1\" \"$2\" \"$3\" <<'PY'\nimport hashlib\nimport os\nfrom pathlib import Path\nimport re\nimport shlex\nimport subprocess\nimport sys\nimport tempfile\n\nBASE = '/usr/local/bin/python'\nUV = '/usr/local/bin/uv'\nREVISION = b'1'\nROOT = Path.cwd().resolve()\nTARGET = Path(sys.argv[1])\nUV_VERSION = sys.argv[2]\nOWNER = sys.argv[3]\nPYTHON = TARGET / 'bin/python'\nMARKER = TARGET / '.lando-dependencies'\nREQUIREMENTS = ROOT / 'requirements.txt'\n\ndef refuse_nested_mounts() -> None:\n    with open('/proc/self/mountinfo', encoding='utf-8') as mounts:\n        for line in mounts:\n            mount = re.sub(r'\\\\([0-7]{3})', lambda match: chr(int(match[1], 8)), line.split()[4])\n            if mount.startswith(str(TARGET).rstrip('/') + '/'):\n                sys.exit(f'Refusing to prepare {TARGET}: nested mount at {mount}')\n    if TARGET.resolve() != TARGET:\n        sys.exit(f'Refusing to prepare a symlinked environment: {TARGET}')\n\ndef valid_venv() -> bool:\n    if not (TARGET / 'pyvenv.cfg').is_file() or not PYTHON.is_file():\n        return False\n    check = 'import os,sys; print((sys.prefix, sys.version_info[:2], os.path.realpath(sys._base_executable)))'\n    result = subprocess.run([PYTHON, '-I', '-c', check], capture_output=True, text=True, check=False)\n    expected = repr((str(TARGET), sys.version_info[:2], os.path.realpath(BASE))) + '\\n'\n    return result.returncode == 0 and result.stdout == expected\n\ndef include_paths(contents: bytes):\n    text = re.sub(r'\\\\\\r?\\n', '', contents.decode('utf-8-sig'))\n    for line in text.splitlines():\n        if not line.lstrip().startswith(('-r', '-c', '--requirement', '--constraint')):\n            continue\n        values = shlex.split(line, comments=True)\n        if not values:\n            continue\n        option, *args = values\n        if option in ('-r', '-c', '--requirement', '--constraint'):\n            if len(args) != 1:\n                sys.exit('Expected exactly one path after ' + option)\n            yield args[0]\n        elif option.startswith(('--requirement=', '--constraint=')):\n            yield option.split('=', 1)[1]\n        elif option.startswith(('-r', '-c')):\n            yield option[2:].removeprefix('=')\n\ndef digest() -> tuple[str, bool]:\n    has_inputs = REQUIREMENTS.exists() or REQUIREMENTS.is_symlink()\n    hashed = hashlib.sha256()\n    seen: set[Path] = set()\n    active: set[Path] = set()\n\n    def frame(value: bytes) -> None:\n        hashed.update(len(value).to_bytes(8, 'big'))\n        hashed.update(value)\n\n    def visit(path: Path, depth: int) -> None:\n        resolved = path.resolve()\n        if not resolved.is_relative_to(ROOT):\n            sys.exit(f'Requirements include is outside the app root: {path}')\n        if depth > 16 or (len(seen) >= 128 and path not in seen) or path in active:\n            sys.exit(f'Requirements include limit or cycle at {path}')\n        if path in seen:\n            return\n        if not resolved.is_file():\n            sys.exit(f'Requirements file is missing or not a regular file: {path}')\n        contents = resolved.read_bytes()\n        frame(os.fsencode(path.relative_to(ROOT)))\n        frame(contents)\n        seen.add(path)\n        active.add(path)\n        for child in include_paths(contents):\n            expanded = os.path.expandvars(child)\n            if '://' in expanded:\n                sys.exit(f'Requirements includes must be local to the app: {path}')\n            visit(Path(os.path.abspath(path.parent / expanded)), depth + 1)\n        active.remove(path)\n\n    for value in (b'requirements' if has_inputs else b'no-inputs', REVISION, sys.version.encode(), UV_VERSION.encode()):\n        frame(value)\n    if has_inputs:\n        visit(REQUIREMENTS, 0)\n    return hashed.hexdigest(), has_inputs\n\ndef main() -> None:\n    refuse_nested_mounts()\n    valid = valid_venv()\n    previous = MARKER.read_text().strip() if valid and not MARKER.is_symlink() and MARKER.is_file() else None\n    try:\n        expected, has_inputs = digest()\n    except (OSError, ValueError, RuntimeError, SystemExit):\n        MARKER.unlink(missing_ok=True)\n        raise\n    if valid and previous == expected:\n        print('Python dependencies are up to date.', flush=True)\n        return\n    MARKER.unlink(missing_ok=True)\n    marker_path: Path | None = None\n    try:\n        try:\n            if not valid:\n                print(f'Preparing Python environment at {TARGET}.', flush=True)\n                subprocess.run([BASE, '-I', '-m', 'venv', '--clear', '--system-site-packages', TARGET], check=True)\n            if has_inputs:\n                print('Installing requirements.txt.', flush=True)\n                subprocess.run([UV, 'pip', 'install', '--python', PYTHON, '-r', 'requirements.txt'],\n                               env={**os.environ, 'UV_LINK_MODE': 'copy'}, check=True)\n            if digest()[0] != expected:\n                sys.exit('Requirements changed during preparation. Restart to retry.')\n            with tempfile.NamedTemporaryFile(mode='w', dir=TARGET, delete=False) as marker:\n                marker_path = Path(marker.name)\n                marker.write(expected + '\\n')\n            marker_path.chmod(0o644)\n        finally:\n            subprocess.run(['/usr/bin/chown', '-hR', '--', OWNER, TARGET], check=True)\n        marker_path.replace(MARKER)\n    finally:\n        if marker_path is not None:\n            marker_path.unlink(missing_ok=True)\n\ntry:\n    main()\nexcept subprocess.CalledProcessError as error:\n    sys.exit(error.returncode)\nexcept (OSError, ValueError, RuntimeError) as error:\n    sys.exit(f'Could not prepare Python dependencies: {error}')\nPY",
+     "lando-python-prepare",
+     "/app/.venv",
+     "0.13.9",
+     "root"
+    ],
+    "entrypoint": [],
+    "init": true,
+    "environment": {
+     "FORWARDED_ALLOW_IPS": "*",
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "python-basic",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "python-basic",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "app",
+     "LANDO_SERVICE_TYPE": "python:3.12",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem",
+     "PATH": "/app/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin",
+     "PORT": "8200",
+     "PYTHONDONTWRITEBYTECODE": "1",
+     "PYTHONUNBUFFERED": "1",
+     "UVICORN_HOST": "0.0.0.0",
+     "UVICORN_PORT": "8200",
+     "VIRTUAL_ENV": "/app/.venv",
+     "UV_CACHE_DIR": "/var/lib/lando/uv-cache"
+    },
+    "user": "root",
+    "processUser": {
+     "source": "user",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-python-basic--env--python-2b78335807e33aed",
+      "target": "/app/.venv",
+      "readOnly": false,
+      "origin": "service"
+     },
+     {
+      "type": "volume",
+      "store": "lando-cache-uv",
+      "target": "/var/lib/lando/uv-cache",
+      "readOnly": false,
+      "origin": "service"
+     }
+    ],
+    "endpoints": [],
+    "routes": [],
+    "dependsOn": [],
+    "healthcheck": {
+     "kind": "none",
+     "intervalSeconds": 10,
+     "timeoutSeconds": 5,
+     "retries": 5
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T10:28:13.618Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic/.lando.yml",
+     "runtime": 4
+    },
+    "provenance": {
+     "clonedBy": {
+      "feature": "@lando/core/dependency-environment",
+      "from": "app"
+     }
+    },
+    "extensions": {
+     "compose": {
+      "restart": "no"
+     },
+     "@lando/core/service-features": {
+      "buildSteps": [
+       {
+        "id": "service-lando.python:uv",
+        "phase": "build",
+        "command": [
+         "sh",
+         "-c",
+         "set -eu\nrequirements=$(mktemp)\ntrap 'rm -f \"$requirements\"' EXIT\nprintf '%s\\n' 'uv==0.13.9 --hash=sha256:5435c5ce14a56431208ca0996416d310f1598e8c2c8ba707688985a16bb82dbe --hash=sha256:d7f459fe4fd247d830351c75686d3996ace3c6f3f728eb0e85a30b7ada0cef19 --hash=sha256:ecb6028d79dc96fbeafffe5c8af62a7099487ebc05a701e76714eebcffd06375 --hash=sha256:2c45530751517d6c3bbc69a19473f6effe47cce047bede01ffd8af7ea7b36b25' > \"$requirements\"\n/usr/local/bin/python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r \"$requirements\""
+        ],
+        "user": "root"
+       }
+      ]
+     },
+     "@lando/core/dependency-environment": {
+      "kind": "python",
+      "consumers": [
+       "app"
+      ],
+      "inputs": "requirements.txt"
+     }
+    }
+   }
+  },
+  "primaryService": "app",
+  "routes": [
+   {
+    "priority": 65540,
+    "hostname": "app.python-basic.lndo.site",
+    "scheme": "https",
+    "service": "app",
+    "endpoint": "app",
+    "backend": {
+     "service": "app",
+     "protocol": "http",
+     "port": 8200
+    }
+   }
+  ],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-python-basic",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e9c781ee95b39848",
+    "aliases": {
+     "app": [
+      "app.python-basic.internal"
+     ],
+     "python-env": [
+      "python-env.python-basic.internal"
+     ]
+    }
+   }
+  },
+  "stores": [
+   {
+    "name": "lando-python-basic--app--home--root-92f082dc",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-python-basic--env--python-2b78335807e33aed",
+    "scope": "app",
+    "kind": "data",
+    "key": "2b78335807e33aedc1e4435375bb0aad52b58311a93e8953c08e1746d79b4296"
+   },
+   {
+    "name": "lando-python-basic--app--shadow--app-pycache-cd30129b",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-cache-uv",
+    "scope": "global",
+    "kind": "cache"
+   }
+  ],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "app": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    },
+    "python-env": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T10:28:13.618Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {},
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "app": {
+      "serviceTypeId": "python:3.12",
+      "launchers": {
+       ":python-local": [
+        "python",
+        "-I",
+        "-S",
+        "-c",
+        "import os\nimport stat\nimport sys\nfrom pathlib import Path\n\ndef regular_file(path: Path) -> bool:\n    try:\n        mode = path.stat().st_mode\n    except FileNotFoundError:\n        try:\n            path.lstat()\n        except FileNotFoundError:\n            return False\n        raise OSError(f\"Broken file link: {str(path)!r}\") from None\n    if not stat.S_ISREG(mode):\n        raise OSError(f\"Not a regular file: {str(path)!r}\")\n    return True\n\ntry:\n    args = sys.argv[1:]\n    if not args:\n        raise OSError(\"Missing command after the launcher\")\n\n    mount = os.environ.get(\"LANDO_APP_ROOT\")\n    app_root = Path(os.path.realpath(mount, strict=True)) if mount else None\n    cwd = Path.cwd()\n    for directory in (cwd, *cwd.parents):\n        manifest = directory / \"pyproject.toml\"\n        if regular_file(manifest):\n            with manifest.open(\"rb\"):\n                pass\n            os.execvp(\"uv\", [\"uv\", \"run\", \"--\", *args])\n        if directory == app_root:\n            break\n\n    if app_root is not None:\n        venv = app_root / \".venv\"\n        interpreter = venv / \"bin\" / \"python\"\n        if regular_file(interpreter) and os.access(interpreter, os.X_OK, effective_ids=True):\n            os.environ[\"VIRTUAL_ENV\"] = str(venv)\n            os.environ[\"PATH\"] = os.pathsep.join([str(interpreter.parent), *os.get_exec_path()])\n            os.environ.pop(\"PYTHONHOME\", None)\n\n    os.execvp(args[0], args)\nexcept OSError as error:\n    sys.exit(\"python-local: \" + \" \".join(str(error).splitlines()))"
+       ]
+      }
+     }
+    },
+    "provenance": {}
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true,
+   "id": "traefik"
+  },
+  "requires": {
+   "globalServices": [
+    "traefik"
+   ]
+  },
+  "events": {}
+ }
+}

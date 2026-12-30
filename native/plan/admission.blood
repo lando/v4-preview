@@ -72,7 +72,7 @@ pub fn admit(move x: AppPlan) -> ExecutablePlan fails { AdmissionError } {
     ExecutablePlan { plan: x }
 }
 
-priv fn mount_target(mount: MountPlan) -> str {
+pub fn mount_target(mount: MountPlan) -> str {
     match mount {
         .Bind(m) => m.target.clone(),
         .Volume(m) => m.target.clone(),

@@ -58,7 +58,7 @@ fn host_arch() -> Option<str> {
     }
 }
 
-fn host_facts() -> planner.HostFacts needs { state.StateHost } fails { Failure } {
+pub fn host_facts() -> planner.HostFacts needs { state.StateHost } fails { Failure } {
     let account = state.current_account() ?? fail .State {
         message: "The operating system has no user record for the current user.", path: "",
         remediation: "Run Lando as a user listed by `getent passwd`, then retry.",

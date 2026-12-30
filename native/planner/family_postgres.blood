@@ -52,9 +52,12 @@ fn postgres_setting_issue(name: str, key: str, message: str, suggestion: str) ->
     validation_issue(path, message, suggestion)
 }
 
+fn postgres_known_launcher(config: ServiceConfig) -> bool {
+    has_known_launcher(config, "postgres", ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+}
+
 fn postgres_conf_issue(name: str, config: ServiceConfig, conf: Map<str, std.json.Value>) -> Option<Issue> {
-    let known = has_known_launcher(config.clone(), "postgres",
-        ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+    let known = postgres_known_launcher(config)
     let builds = match config.build.clone() {
         .Some(build) => object_field(build, "context") is .Some(_),
         .None => false,
@@ -141,10 +144,9 @@ fn postgres_setting_of(token: str, next: Option<str>) -> Option<(str, str)> {
     }
     let .Some(raw) = assignment else { return .None }
     let eq = raw.find("=") ?? raw.len()
-    if eq == raw.len() { return .None }
     let name = std.text.ascii_lower_str(raw[0..eq].clone().trim())
     let name = name.replace("-", "_")
-    .Some((name, raw[eq + 1..].clone()))
+    .Some((name, if eq == raw.len() { "" } else { raw[eq + 1..].clone() }))
 }
 
 fn postgres_server_settings_from_args(args: Vec<str>) -> Vec<str> {
@@ -152,6 +154,7 @@ fn postgres_server_settings_from_args(args: Vec<str>) -> Vec<str> {
     for i in 0..args.len() {
         let token = args[i].clone()
         let next: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        if !(if token == "-c" { next ?? "" } else { token }).contains("=") { continue }
         let .Some(pair) = postgres_setting_of(token, next) else { continue }
         if !pair.0.is_empty() { out.push("${pair.0}=${pair.1}".clone()) }
     }
@@ -280,7 +283,7 @@ fn postgres_drop_series_if_foreign_data(contract: plan.ServiceDataVersion, confi
 }
 
 fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = match draft.planned_port { .Some(value) => port_number(value), .None => POSTGRES_DEFAULT_PORT }
+    let port = draft_port_number(draft, POSTGRES_DEFAULT_PORT)
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     set_lando_db_env(mut draft, creds.clone(), port)
@@ -288,10 +291,9 @@ fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     env_text(mut draft, "PGPORT", "${port}")
     add_service_volume(mut draft, ctx.data_slug.clone(), "postgresql-data", POSTGRES_DATA.clone())
     draft.healthcheck = .Some(postgres_healthcheck(port, creds.user.clone(), creds.database.clone()))
-    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", POSTGRES_CONFIG_TARGET.clone())
+    let server_config = add_config_file_mount(mut draft, "server", POSTGRES_CONFIG_TARGET.clone())
     let config = draft.config.clone()
-    let known_launcher = has_known_launcher(config.clone(), "postgres",
-        ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+    let known_launcher = postgres_known_launcher(config)
     let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
     let conf_args = match config.conf.clone() { .Some(conf) => postgres_conf_args(conf), .None => [] }
     let has_extra = config.extra_args.len() > 0
@@ -337,7 +339,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_files: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -354,12 +356,11 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     draft.plan_type = "postgres"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    match require_port(draft.name.clone(), port.to_i64()) {
-        .Ok(checked) => draft.planned_port = .Some(checked),
-        .Err(issue) => return .Err(issue),
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_root_identity([])
     let image = data_artifact(reference_type.clone(), draft.config.image.clone())
     let .Some(ref_value) = image else {
         return .Err(validation_issue(["services", name.clone(), "type"],
@@ -373,27 +374,21 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     }
     normalize_database_environment(mut draft, "postgres", creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
-        family: .Postgres, creds, port: take_port(draft),
+        family: .Postgres, creds, port: planned,
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "postgres",
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
         extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
     }
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, POSTGRES_FEATURE_ID.clone(), apply_postgres_feature)
     .Ok(())
 }
 
+fn postgres_claims() -> Vec<str> { ["creds", "conf", "healthcheck", "readiness", "home"] }
 pub fn postgres_family() -> Family {
-    Family { id: "postgres", types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
+    Family { id: "postgres", base: "lando", claims: postgres_claims, resolve: postgres_family_resolve }
 }
-
-
-fn postgres_types() -> Vec<TypeDef> {
-    [TypeDef { id: "postgres", family: "postgres", base: "lando" }]
-}
-
-fn postgres_claims() -> Vec<str> { [] }
