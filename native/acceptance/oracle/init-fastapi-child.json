@@ -1,0 +1,9 @@
+{
+  "code": 0,
+  "stderr": "",
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"child\",\"directory\":\"<PROJECT>/child\",\"answers\":{\"name\":\"child\"},\"messages\":[\"Run 'lando start' inside the new app directory to bring FastAPI up.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: child\\nrecipe:\\n  id: fastapi\\n  options: {}\\n  producer:\\n    contentDigest: sha256:be588f57ff5dd35908d78eab0028bc89af4b5afde2ee1794e788c59494000638\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-fastapi\\\"\\n    recipeId: fastapi\\n    sourceKind: bundled\\n  version: 0.1.0\\nservices:\\n  cache:\\n    type: redis\\n  database:\\n    type: postgres\\n  web:\\n    depends_on: [database, cache]\\n    framework: fastapi\\n    port: 8000\\n    routes:\\n      - hostname: \\\"{{ app.name }}.{{ router.defaultDomain }}\\\"\\n    type: python:3.12\\ntooling:\\n  pip:\\n    cmds: [pip]\\n    description: \\\"Run pip inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  uvicorn:\\n    cmds: [uvicorn]\\n    description: \\\"Run uvicorn inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:27198925cd45db465a7edf9bb2e94268a3d5f782ba11b2c12828d1235b8e8403\",\"bytes\":871}],\"messages\":[\"Run 'lando start' inside the new app directory to bring FastAPI up.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"27198925cd45db465a7edf9bb2e94268a3d5f782ba11b2c12828d1235b8e8403\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "modes": {
+    "child": 493,
+    "child/.lando.yml": 420
+  }
+}

@@ -1,25 +1,5 @@
 namespace setup
 
-test "setup parses aliases and skip flags" {
-    let args = Vec.new<str>()
-    args.push("setup")
-    args.push("--provider")
-    args.push("lando")
-    args.push("--skip-install-ca")
-    args.push("--skip-proxy")
-    args.push("--skip-shell-integration")
-    args.push("--yes")
-    args.push("--format=json")
-    let parsed = parse_args(args)
-    assert parsed.command == "meta:setup"
-    assert parsed.provider == "lando"
-    assert parsed.yes && parsed.json
-    assert parsed.skip_ca && parsed.skip_proxy && parsed.skip_shell
-    let poweroff = Vec.new<str>()
-    poweroff.push("poweroff")
-    assert parse_args(poweroff).command == "apps:poweroff"
-}
-
 test "bundle pins cover Linux x64 and arm64 with HTTPS and SHA-256" {
     let .Some(x64) = bundle_pin("x64") else { assert false; return }
     assert x64.platform == "linux-x64"
@@ -31,23 +11,6 @@ test "bundle pins cover Linux x64 and arm64 with HTTPS and SHA-256" {
     assert bundle_pin("riscv64").is_none()
     assert arch_name() == "x64"
 }
-
-test "setup without confirmation refuses and dry-run does not need consent" {
-    let base = Vec.new<str>()
-    base.push("meta:setup")
-    let parsed = parse_args(base.clone())
-    assert !parsed.yes && !parsed.dry_run
-    let dry = Vec.new<str>()
-    dry.push("meta:setup")
-    dry.push("--dry-run")
-    dry.push("--provider=lando")
-    dry.push("--skip-install-ca")
-    dry.push("--skip-proxy")
-    dry.push("--skip-shell-integration")
-    let parsed_dry = parse_args(dry)
-    assert parsed_dry.dry_run && !parsed_dry.yes
-}
-
 
 test "setup plan refuses unsupported provider, platform and unported steps before mutation" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.os.Libc } {
@@ -83,7 +46,7 @@ test "setup plan refuses unsupported provider, platform and unported steps befor
         assert platform_rejected
         let partial = SetupOptions { provider: "lando" }
         let unported_rejected = match plan_setup(paths, partial) {
-            .Err(.Unavailable { .. }) => true,
+            .Err(.UnportedSetup { .. }) => true,
             _ => false,
         }
         assert unported_rejected

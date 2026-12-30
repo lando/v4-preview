@@ -71,15 +71,33 @@ priv fn allowed(previous: Locality, next: Locality, mirror: bool) -> Locality fa
     next
 }
 
-priv fn resolve(host: str, port: u16) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { Failure } {
-    if (try std.sys.SocketAddr.parse_ip(host, port)) is .Ok(addr) { return [addr] }
-    let ips = match try std.sys.Dns.resolve(host) {
-        .Ok(v) => v,
-        .Err(.TemporaryFailure { .. }) => fail .DnsTemporary,
-        .Err(_) => fail .HostNotFound,
+priv fn wait_lookup(control: Control, deadline: u64, poll: () -> i32) -> u64
+    needs { std.sys.Poll } fails { Failure } {
+    let delay = 1u64
+    loop {
+        let n = poll()
+        if n == -1 { fail .HostNotFound }
+        if n < 0 { fail .DnsTemporary }
+        if n > 0 { return n.to_u64() }
+        checkpoint(control, deadline, delay)?
+        if delay < 8 { delay *= 2 }
     }
-    if ips.is_empty() { fail .HostNotFound }
-    std.sys.SocketAddr.from_dns(ips, port) ?? fail .HostNotFound
+}
+
+priv fn resolve(host: str, port: u16, control: Control, deadline: u64) -> Vec<std.sys.SocketAddr>
+    needs { Bridge, std.sys.Poll } fails { Failure } {
+    checkpoint(control, deadline, 0)?
+    if (try std.sys.SocketAddr.parse_ip(host, port)) is .Ok(addr) { return [addr] }
+    if host.is_empty() || host.len() > 255 || !clean(host, false) { fail .HostNotFound }
+    let job = provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(host) ?? fail .InvalidRequest
+        Bridge.dns_start(name) ?? fail .DnsTemporary
+    }
+    defer Bridge.dns_release(job)
+    let out = std.bytes.Bytes.zeroed(8192)
+    let n = wait_lookup(control, deadline) { => Bridge.dns_result(job, mut out.slice_mut(0, 8192)) }?
+    let text = out.to_str_range(0, n) ?? fail .HostNotFound
+    std.sys.SocketAddr.from_dns(std.text.split(text, "\n"), port) ?? fail .HostNotFound
 }
 
 priv fn prefix_matches(a: [u8], b: [u8], bits: u64) -> bool {

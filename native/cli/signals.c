@@ -3,10 +3,47 @@
 #include <signal.h>
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
 
 static int cancel_r = -1;
 static int cancel_w = -1;
+
+#if defined(_WIN32)
+#include <io.h>
+#include <windows.h>
+
+static volatile LONG armed;
+
+static BOOL WINAPI on_control(DWORD event) {
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
+    if (!InterlockedExchange(&armed, 0)) return FALSE;
+    unsigned char byte = SIGINT;
+    return _write(cancel_w, &byte, 1) == 1;
+}
+
+uint32_t lando_install_signals(void) {
+    int fds[2];
+    if (cancel_r >= 0) return 1;
+    if (_pipe(fds, 256, _O_BINARY | _O_NOINHERIT) != 0) return 0;
+    cancel_r = fds[0];
+    cancel_w = fds[1];
+    armed = 1;
+    if (SetConsoleCtrlHandler(on_control, TRUE)) return 1;
+    _close(cancel_r);
+    _close(cancel_w);
+    cancel_r = cancel_w = -1;
+    return 0;
+}
+
+uint32_t lando_take_signal(void) {
+    DWORD available = 0;
+    unsigned char byte;
+    if (cancel_r < 0 || !PeekNamedPipe((HANDLE)_get_osfhandle(cancel_r), NULL, 0, NULL,
+                                       &available, NULL) || !available) return 0;
+    return _read(cancel_r, &byte, 1) == 1 ? byte : 0;
+}
+#else
+#include <unistd.h>
+
 static volatile sig_atomic_t armed;
 
 static void on_sig(int sig) {
@@ -51,11 +88,12 @@ uint32_t lando_install_signals(void) {
     return 1;
 }
 
-int32_t lando_cancel_fd(void) { return cancel_r; }
-
 uint32_t lando_take_signal(void) {
     unsigned char byte = 0;
     ssize_t n = read(cancel_r, &byte, 1);
     if (n == 1) return byte;
     return 0;
 }
+#endif
+
+int32_t lando_cancel_fd(void) { return cancel_r; }

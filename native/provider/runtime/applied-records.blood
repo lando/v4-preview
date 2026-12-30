@@ -1,0 +1,184 @@
+namespace provider_runtime
+
+pub enum AppliedResolution { Exact, Ancestor }
+
+fn provider_plugin(provider: str) -> str fails { Failure } {
+    match provider {
+        "lando" => "@lando/provider-lando",
+        "docker" => "@lando/provider-docker",
+        _ => fail Failure.Unsupported { feature: "Applied records for provider ${provider}".clone() },
+    }
+}
+
+fn state_failure(operation: str, error: state.StoreError) -> Failure {
+    Failure.State { operation: operation.clone(), message: error.message.clone(), remediation: error.remediation.clone() }
+}
+
+fn invalid_record(operation: str) -> Failure {
+    Failure.State {
+        operation: operation.clone(),
+        message: "The provider record is unreadable or does not identify the app at its recorded location.",
+        remediation: "Leave the record in place and retry with a compatible Lando version.",
+    }
+}
+
+fn applied_bucket(paths: state.Paths, provider: str, id: str) -> state.Bucket fails { Failure } {
+    if id.is_empty() || id == "." || id == ".." || id.contains("/") || id.contains("\\") {
+        fail invalid_record("applied-plan.path")
+    }
+    state.applied_plan_bucket(paths, provider_plugin(provider)?, id)
+}
+
+pub fn read_applied_plan(paths: state.Paths, provider: str, id: str) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let value = match applied_bucket(paths, provider, id)?.read() {
+        .Ok(.Some(found)) => found,
+        .Ok(.None) => return .None,
+        .Err(error) => fail state_failure("applied-plan.read", error),
+    }
+    .Some(decode_applied_record(value, provider, id, paths)?)
+}
+
+fn decode_applied_record(value: state.Json, provider: str, id: str, paths: state.Paths) -> plan.AppliedAppPlan fails { Failure } {
+    let record = plan.decode_applied(state.encode_json(value)) catch {
+        _ => fail invalid_record("applied-plan.decode"),
+    }
+    if record.id != id || record.provider != provider || app_root(record.topology()) != record.root {
+        fail invalid_record("applied-plan.identity")
+    }
+    if data_root(record.topology()) is .Some(root) && root != paths.roots.user_data_root {
+        fail invalid_record("applied-plan.data-root")
+    }
+    record
+}
+
+pub fn list_applied(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let base = state.plugin_state_root(paths, provider_plugin(provider)?)
+    let dir = std.path.join(base, "applied-plans")
+    let records = Vec.new<plan.AppliedAppPlan>()
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return records,
+        _ => fail Failure.Io { operation: "applied-plan.list", path: dir.clone() },
+    }
+    for entry in entries {
+        if !entry.name.ends_with(".json") { continue }
+        let id = entry.name[0..entry.name.len() - 5].clone()
+        if read_applied_plan(paths, provider, id)? is .Some(record) {
+            records.push(record)
+        }
+    }
+    records
+}
+
+pub fn resolve_applied_plan(paths: state.Paths, root: str, provider: Option<str>, mode: AppliedResolution)
+    -> Option<plan.AppliedAppPlan> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let canonical = match state.canonical_missing_app_root(root) {
+        .Ok(found) => found,
+        .Err(error) => fail Failure.State {
+            operation: "applied-plan.resolve", message: error.message(), remediation: error.remediation(),
+        },
+    }
+    let providers: Vec<str> = match provider {
+        .Some(id) => [id.clone()],
+        .None => ["lando", "docker"],
+    }
+    let best: Option<plan.AppliedAppPlan> = .None
+    let depth = 0u64
+    let ambiguous = false
+    for id in providers {
+        for record in list_applied(paths, id)? {
+            let matches = canonical == record.root ||
+                (mode is .Ancestor && target_covers(record.root, canonical))
+            if !matches || record.root.len() < depth { continue }
+            if record.root.len() == depth && best.is_some() {
+                ambiguous = true
+            } else {
+                ambiguous = false
+                depth = record.root.len()
+                best = .Some(record.clone())
+            }
+        }
+    }
+    if ambiguous { fail invalid_record("applied-plan.ambiguous") }
+    best
+}
+
+fn remove_start_overlays(service: plan.ServicePlan) -> plan.ServicePlan {
+    let recorded = service.clone()
+    let _contract = recorded.extensions.remove("@lando/core/host-proxy-transport")
+    let env = service.environment.keys_view()
+    for i in 0..env.len() {
+        let key = env[i]
+        if is_proxy_env(key) ||
+            (key == "SSH_AUTH_SOCK" && ssh_overlay(service)) ||
+            (key == "GNUPGHOME" && literal_environment(service, key) == .Some("/tmp/lando-gnupg")) ||
+            (key == "LANDO_GPG_AGENT_SOCKET" && literal_environment(service, key) == .Some("${GPG_AGENT_DIRECTORY}/S.gpg-agent")) ||
+            (key == "LANDO_GPG_KEYRING" && literal_environment(service, key) == .Some(GPG_KEYRING_TARGET.clone())) {
+            let _value = recorded.environment.remove(key.clone())
+        }
+    }
+    let mounts = Vec.new<plan.MountPlan>()
+    for mount in service.mounts {
+        let target = mount_target(mount)
+        let origin = match mount {
+            .Bind { value } => value.origin,
+            .Volume { value } => value.origin,
+            .Tmpfs { value } => value.origin,
+            .Inline { value } => value.origin,
+        }
+        if origin.is_none() || origin is .Some(.Integration) {
+            if target == SSH_AGENT_DIRECTORY || target == GPG_AGENT_DIRECTORY || target == GPG_KEYRING_TARGET ||
+                target == "/etc/ssh/ssh_known_hosts" || is_proxy_mount(target) { continue }
+        }
+        if origin is .Some(.Integration) && is_helper_mount(target) { continue }
+        mounts.push(mount.clone())
+    }
+    recorded.mounts = mounts
+    recorded
+}
+
+fn persist_applied(locked: state.AppMutation, applied: plan.AppliedAppPlan)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    require_locked_app(locked, applied.topology())?
+    let record = applied.clone()
+    record.services = Map.new<str, plan.ServicePlan>()
+    applied.services.for_each { name, service =>
+        record.services.insert(name.clone(), remove_start_overlays(service))
+    }
+    let value = state.parse_json(plan.encode_applied(record)) ?? fail invalid_record("applied-plan.encode")
+    let paths = locked.installation()
+    let bucket = applied_bucket(paths, applied.provider, applied.id)?
+    let failure: Option<Failure> = .None
+    let settled = bucket.mutate { current =>
+        if current is .Some(raw) {
+            match try check_applied_slot(locked, raw, applied.provider, applied.id) {
+                .Ok(_) => {},
+                .Err(error) => { failure = .Some(error); return state.Change.Keep },
+            }
+        }
+        if current == .Some(value.clone()) { .Keep } else { .Set(value.clone()) }
+    }
+    if failure is .Some(error) { fail error }
+    if settled is .Err(error) { fail state_failure("applied-plan.write", error) }
+}
+
+fn check_applied_slot(locked: state.AppMutation, raw: state.Json, provider: str, id: str) fails { Failure } {
+    let record = decode_applied_record(raw, provider, id, locked.installation())?
+    require_locked_app(locked, record.topology())?
+}
+
+fn retire_applied(locked: state.AppMutation, plan: plan.AppPlanBase)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let bucket = applied_bucket(locked.installation(), plan.provider, plan.id)?
+    let failure: Option<Failure> = .None
+    let settled = bucket.mutate { current =>
+        let raw = current ?? return state.Change.Keep
+        match try check_applied_slot(locked, raw, plan.provider, plan.id) {
+            .Ok(_) => state.Change.Remove,
+            .Err(error) => { failure = .Some(error); state.Change.Keep },
+        }
+    }
+    if failure is .Some(error) { fail error }
+    if settled is .Err(error) { fail state_failure("applied-plan.remove", error) }
+}

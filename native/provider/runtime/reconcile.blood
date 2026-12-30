@@ -1,0 +1,291 @@
+namespace provider_runtime
+
+pub struct ReconcileFailure {
+    pub network: str
+    pub reason: str,
+}
+
+pub struct ReconcileReport {
+    pub failed: Vec<ReconcileFailure>,
+}
+
+fn disconnect_container(client: Client, network: str, container: str, control: engineapi.Control)
+    -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let body = json_object([("Container", q(container))])
+    let path = engineapi.build_path(["networks", network.clone(), "disconnect"])
+    let response = match try post_json(client, path, body, control, "network.disconnect") {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    if response.status == 200 || response.status == 204 || response.status == 404 { return true }
+    if response.status >= 400 {
+        let text = std.text.ascii_lower_str(body_text(response))
+        if text.contains("not connected") || text.contains("is not attached") ||
+            text.contains("no such container") || text.contains("no such network") {
+            return true
+        }
+    }
+    false
+}
+
+fn connect_container(client: Client, network: str, container: str, aliases: Vec<str>,
+    control: engineapi.Control) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let alias_items = Vec.new<str>()
+    for alias in aliases { alias_items.push(q(alias)) }
+    let body = json_object([
+        ("Container", q(container)),
+        ("EndpointConfig", json_object([("Aliases", json_array(alias_items))])),
+    ])
+    let path = engineapi.build_path(["networks", network.clone(), "connect"])
+    let response = match try post_json(client, path, body, control, "network.connect") {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    if response.status == 200 || response.status == 201 || response.status == 204 || response.status == 409 {
+        return true
+    }
+    if response.status == 403 {
+        let text = std.text.ascii_lower_str(body_text(response))
+        if text.contains("already exists") || text.contains("already connected") ||
+            text.contains("endpoint") || text.contains("same name") {
+            return true
+        }
+    }
+    false
+}
+
+// Disconnects only containers labelled as the global app from an app network
+// before the network is deleted. Another app's container stays attached so the
+// engine refuses the delete loudly instead of silently cutting it off.
+fn disconnect_global_app_containers(client: Client, plan: plan.AppPlanBase, network_id: str,
+    control: engineapi.Control) -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    if plan.id == "global" { return }
+    let filters = "{\"label\":[\"${APP_LABEL}=global\"],\"network\":[${q(network_id)}]}"
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
+        [("all", "true"), ("filters", filters)])
+    let listing = get(client, path, control, "container.list")?
+    if listing.status != 200 {
+        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
+    }
+    let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
+        .Ok(value) => value,
+        .Err(_) => fail Failure.InvalidJson { operation: "container.list" },
+    }
+    for row in rows {
+        if row.Id.is_empty() { continue }
+        let row_app = match row.Labels {
+            .Some(map) => map.lookup(APP_LABEL) ?? "",
+            .None => "",
+        }
+        if row_app != "global" { continue }
+        if !disconnect_container(client, network_id, row.Id, control) {
+            fail Failure.Refused {
+                message: "Failed to disconnect global app container ${row.Id} from network ${network_id} before removal.".clone(),
+            }
+        }
+    }
+}
+
+struct ReconcileEndpoint {
+    name: str
+    network_id: Option<str>
+    aliases: Vec<str>,
+}
+
+struct DesiredNetwork {
+    name: str
+    network_id: str,
+}
+
+fn container_endpoints(inspect: ContainerInspect) -> Vec<ReconcileEndpoint> {
+    let out = Vec.new<ReconcileEndpoint>()
+    match inspect.NetworkSettings {
+        .Some(settings) => match settings.Networks {
+            .Some(map) => {
+                let keys = map.keys_view()
+                for i in 0..keys.len() {
+                    match map.lookup(keys[i]) {
+                        .Some(entry) => {
+                            let aliases = Vec.new<str>()
+                            match entry.Aliases {
+                                .Some(list) => for item in list { aliases.push(item.clone()) },
+                                .None => {},
+                            }
+                            out.push(ReconcileEndpoint {
+                                name: keys[i].clone(),
+                                network_id: entry.NetworkID,
+                                aliases,
+                            })
+                        },
+                        .None => {},
+                    }
+                }
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    out
+}
+
+struct InspectedNetwork {
+    id: str
+    labels: Labels,
+}
+
+fn inspect_network(client: Client, reference: str, control: engineapi.Control)
+    -> Option<InspectedNetwork> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let response = get(client, engineapi.build_path(["networks", reference.clone()]), control, "network.inspect")?
+    if response.status == 404 { return .None }
+    if response.status != 200 {
+        fail Failure.Http { operation: "network.inspect", status: response.status, body: body_text(response) }
+    }
+    let value = parse_or_fail(response, "network.inspect")?
+    let id = jstr(value, "Id") ?? jstr(value, "ID") ?? jstr(value, "id") ?? reference.clone()
+    let labels = match value.get_view("Labels") {
+        .Some(labels) => read_labels(value).clone(),
+        .None => Labels {},
+    }
+    .Some(InspectedNetwork { id, labels })
+}
+
+fn add_reconcile_failure(mut report: ReconcileReport, network: str, reason: str) {
+    report.failed.push(ReconcileFailure { network: network.clone(), reason: reason.clone() })
+}
+
+fn reconcile_base(client: Client, plan: plan.AppPlanBase, service_name: str,
+    apps: Vec<plan.AppPlanBase>, aliases: Vec<str>, control: engineapi.Control)
+    -> ReconcileReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let report = ReconcileReport { failed: Vec.new<ReconcileFailure>() }
+    let service = match plan.services.lookup(service_name.clone()) {
+        .Some(value) => value,
+        .None => return report,
+    }
+    let own_names = Vec.new<str>()
+    for attachment in service_attachments(plan, service.name) { own_names.push(attachment.name.clone()) }
+    let container_name_value = container_name(plan, service.name)
+    let inspected = inspect_container(client, container_name_value.clone(), control)?
+    let inspect = match inspected {
+        .Some(value) => value,
+        .None => return report,
+    }
+    let labels = container_labels_of(inspect)
+    if !container_labels_owned(plan, service.name, labels) {
+        fail Failure.Refused { message: "Container ${container_name_value} is not verifiably owned by this app; refusing network reconciliation.".clone() }
+    }
+    let container_id = inspect.Id.clone()
+    let endpoints = container_endpoints(inspect)
+
+    let desired = Vec.new<DesiredNetwork>()
+    let unresolved = Vec.new<str>()
+    for app in apps {
+        let name = match app_network_name(app) {
+            .Some(value) => value,
+            .None => continue,
+        }
+        if own_names.contains(name) { continue }
+        let inspected_net = match try inspect_network(client, name.clone(), control) {
+            .Ok(value) => value,
+            .Err(error) => {
+                add_reconcile_failure(mut report, name, "${error}")
+                unresolved.push(name.clone())
+                continue
+            },
+        }
+        let found = match inspected_net {
+            .Some(value) => value,
+            .None => continue,
+        }
+        if !network_labels_owned(app, name, found.labels) { continue }
+        let exists = false
+        for existing in desired { if existing.name == name { exists = true } }
+        if !exists { desired.push(DesiredNetwork { name, network_id: found.id }) }
+    }
+
+    let engine_aliases = Vec.new<str>()
+    engine_aliases.push(container_name_value.clone())
+    let short = if container_id.len() >= 12 { container_id[0..12].clone() } else { container_id.clone() }
+    engine_aliases.push(short)
+    let wanted = Vec.new<str>()
+    for alias in aliases { wanted.push(alias.clone()) }
+
+    // Join missing networks first.
+    for network in desired {
+        let present = false
+        for endpoint in endpoints {
+            if endpoint.name == network.name ||
+                (endpoint.network_id is .Some(id) && id == network.name) {
+                present = true
+            }
+            match endpoint.network_id {
+                .Some(id) => if id == network.network_id { present = true },
+                .None => {},
+            }
+        }
+        if !present {
+            if !connect_container(client, network.network_id, container_id, aliases, control) {
+                add_reconcile_failure(mut report, network.name, "Could not join the app network.")
+            }
+        }
+    }
+    // Reconnect endpoints whose aliases drifted.
+    for endpoint in endpoints {
+        let matched = false
+        for network in desired {
+            let same = endpoint.name == network.name ||
+                (endpoint.network_id is .Some(id) && (id == network.name || id == network.network_id))
+            if !same { continue }
+            matched = true
+            let drift = false
+            for alias in endpoint.aliases {
+                if !wanted.contains(alias) && !engine_aliases.contains(alias) { drift = true }
+            }
+            let missing = false
+            for alias in wanted {
+                if !endpoint.aliases.contains(alias) { missing = true }
+            }
+            if drift || missing {
+                let id = endpoint.network_id ?? network.network_id
+                if !disconnect_container(client, id.clone(), container_id, control) {
+                    add_reconcile_failure(mut report, network.name, "Could not leave the network to refresh aliases.")
+                } else if !connect_container(client, id, container_id, aliases, control) {
+                    add_reconcile_failure(mut report, network.name, "Could not rejoin the network with refreshed aliases.")
+                }
+            }
+        }
+        if matched || own_names.contains(endpoint.name) { continue }
+        let mut_unresolved = false
+        for name in unresolved { if name == endpoint.name { mut_unresolved = true } }
+        if mut_unresolved { continue }
+        let reference = endpoint.network_id ?? endpoint.name
+        let inspected_net = match try inspect_network(client, reference.clone(), control) {
+            .Ok(value) => value,
+            .Err(error) => {
+                add_reconcile_failure(mut report, endpoint.name, "${error}")
+                continue
+            },
+        }
+        match inspected_net {
+            .Some(found) => {
+                match found.labels.app {
+                    .Some(owner) => if owner != plan.id {
+                        if !disconnect_container(client, reference, container_id, control) {
+                            add_reconcile_failure(mut report, endpoint.name, "Could not leave another app's network.")
+                        }
+                    },
+                    .None => {},
+                }
+            },
+            .None => {},
+        }
+    }
+    report
+}
+
+pub fn reconcile_app_networks(engine: CheckedEngine, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
+    apps: Vec<plan.AppPlanBase>, aliases: Vec<str>, token: CancelToken)
+    -> ReconcileReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
+    require_locked_app(locked, plan)?
+    reconcile_base(client, plan, service, apps, aliases, control_of(token))?
+}
