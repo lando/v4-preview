@@ -1,0 +1,26 @@
+namespace sql
+
+pub enum SqliteAction {
+    Version,
+    Integrity,
+    Mutate,
+    TextDump { scratch: str },
+    Backup { scratch: str },
+}
+
+pub fn sqlite_argv(database_path: str, action: SqliteAction) -> Vec<str> {
+    match action {
+        .Version => ["sqlite3", "-readonly", "-ifexists", database_path.clone(), "SELECT sqlite_version();"],
+        .Integrity => ["sqlite3", "-bail", "-readonly", "-ifexists", database_path.clone(), "PRAGMA main.integrity_check;"],
+        .Mutate => ["sqlite3", "-bail", "-ifexists", database_path.clone()],
+        .TextDump { scratch } => [
+            "sh", "-c",
+            r#"sqlite3 -bail -readonly -ifexists "$1" ".dump --preserve-rowids" "SELECT 'PRAGMA user_version=' || user_version || ';' FROM pragma_user_version UNION ALL SELECT 'PRAGMA application_id=' || application_id || ';' FROM pragma_application_id;" > "$2""#,
+            "sqlite-dump", database_path.clone(), scratch.clone(),
+        ],
+        .Backup { scratch } => [
+            "sqlite3", "-bail", "-readonly", "-ifexists", database_path.clone(), ".timeout 5000",
+            ".backup main ${std.json.encode(scratch)}",
+        ],
+    }
+}

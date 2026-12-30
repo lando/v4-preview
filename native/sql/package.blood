@@ -1,0 +1,6 @@
+Package {
+    name: "sql"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "plan", caps: [] }, Dep { name: "planner", caps: [] }]
+}

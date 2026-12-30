@@ -1,0 +1,187 @@
+namespace sql
+
+@derive(Copy, Eq, Show)
+pub enum Action { Export, Import, Occupancy, Readiness, Reset, Version }
+
+pub struct ClientRequest {
+    pub action: Action,
+    pub source_database: Option<str> = .None,
+}
+
+pub struct Client {
+    pub argv: Vec<str>,
+    pub environment: Vec<(str, plan.EnvironmentValue)>,
+}
+
+@derive(Copy)
+pub enum ClientError { UnresolvedCredential }
+
+priv fn extend(mut argv: Vec<str>, rest: Vec<str>) {
+    for arg in rest { argv.push(arg.clone()) }
+}
+
+priv fn mysql_arguments(db: plan.DatabaseConnection, family: str) -> Vec<str> {
+    let args = ["-h", "127.0.0.1", "-P", std.text.show(db.port.number()), "-u", db.creds.user.clone()]
+    extend(mut args, planner.mysql_local_client_args(family))
+    args
+}
+
+priv fn mysql_has(kind: str) -> str {
+    "EXISTS (SELECT 1 FROM information_schema.${kind}s WHERE ${kind}_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR ${kind}_schema=CAST(DATABASE() AS BINARY)))"
+}
+
+priv fn mysql_argv(db: plan.DatabaseConnection, family: str, action: Action) -> Vec<str> {
+    let args = mysql_arguments(db, family)
+    let name = db.creds.database
+    let maria = family == "mariadb"
+    if action == .Export {
+        let script = "tool=${planner.mysql_tool_shell_word(family, "dump")}\n"
+        script.push(r#"help=$("$tool" --no-defaults --help) || exit $?
+case "$help" in
+  *"  --masking-policies "*) set -- --skip-masking-policies "$@" ;;
+esac
+exec "$tool" "$@""#)
+        let argv: Vec<str> = ["sh", "-c", script, if maria { "mariadb-dump" } else { "mysqldump" }]
+        extend(mut argv, args)
+        extend(mut argv, ["--single-transaction", "--quick", "--max-allowed-packet=1G"])
+        if !maria { argv.push("--set-gtid-purged=OFF") }
+        extend(mut argv, ["--no-tablespaces", "--skip-compact", "--comments", "--set-charset", "--routines", "--", name.clone()])
+        return argv
+    }
+    let extra: Vec<str> = match action {
+        .Import => if maria { ["--comments", "--loose-sandbox", "--loose-print-query-on-error=OFF", "--", name.clone()] }
+            else { ["--comments", "--loose-system-command=OFF", "--loose-commands=OFF", "--", name.clone()] },
+        .Occupancy => ["-D", name.clone(), "-N", "-e",
+            "SELECT ${mysql_has("table")} OR ${mysql_has("routine")} OR ${mysql_has("event")} FROM DUAL WHERE DATABASE() IS NOT NULL"],
+        .Readiness => ["-D", name.clone(), "-N", "-e", "SELECT 1"],
+        .Version => ["-N", "-B", "-e", "SELECT VERSION()"],
+        .Reset => {
+            let quoted = "`${name.replace("`", "``")}`"
+            ["-e", "DROP DATABASE IF EXISTS $quoted; CREATE DATABASE $quoted;"]
+        },
+        .Export => [],
+    }
+    extend(mut args, extra)
+    planner.mysql_tool_argv(family, "client", args)
+}
+
+priv fn postgres_argument(database: str) -> str {
+    if database.contains("=") || database.starts_with("postgres://") || database.starts_with("postgresql://") {
+        return "dbname='${database.replace("\\", "\\\\").replace("'", "\\'")}'"
+    }
+    database.clone()
+}
+
+priv fn postgres_argv(db: plan.DatabaseConnection, action: Action) -> Vec<str> {
+    let port = std.text.show(db.port.number())
+    let name = postgres_argument(db.creds.database)
+    let user = db.creds.user
+    let argv: Vec<str> = ["psql", "-X", "-v", "ON_ERROR_STOP=on", "-p", port.clone(), "-U", user.clone(), "-d", name.clone()]
+    let extra: Vec<str> = match action {
+        .Export => return ["pg_dump", "--clean", "--if-exists", "--no-owner", "--no-acl", "-p", port, "-U", user.clone(), "-d", name],
+        .Import => [],
+        .Readiness => ["-tAc", "SELECT 1"],
+        .Version => ["-tAc", "SHOW server_version"],
+        .Reset => ["-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO \"${user.replace("\"", "\"\"")}\";"],
+        .Occupancy => ["-tAc", r#"SELECT EXISTS (
+  SELECT 1 FROM (
+    SELECT 'pg_catalog.pg_class'::regclass AS classid, oid AS objid, relnamespace AS nsp
+    FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+    UNION ALL
+    SELECT 'pg_catalog.pg_proc'::regclass, oid, pronamespace FROM pg_catalog.pg_proc
+  ) obj
+  JOIN pg_catalog.pg_namespace n ON n.oid = obj.nsp
+  WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_depend d
+      WHERE d.classid = obj.classid AND d.objid = obj.objid AND d.deptype = 'e'
+    )
+)::int"#],
+    }
+    extend(mut argv, extra)
+    argv
+}
+
+priv fn shell_word(value: str) -> str { "'${value.replace("'", "'\\''")}'" }
+
+priv fn mongo_tool(tool: str, args: str) -> Vec<str> {
+    let prefix = r#"exec 3< <(mongosh --nodb --quiet --eval 'print(JSON.stringify({uri:process.env.MONGO_URI}))' </dev/null); "#
+    ["bash", "-c", "${prefix}exec $tool --config=/dev/fd/3 $args"]
+}
+
+priv fn mongo_argv(db: plan.DatabaseConnection, request: ClientRequest) -> Vec<str> {
+    let database = db.creds.database
+    let script = match request.action {
+        .Export => return mongo_tool("mongodump --archive", "--db=${shell_word(database)}"),
+        .Import => {
+            let target = shell_word("$database.*")
+            if request.source_database is .Some(source) {
+                let from = shell_word("$source.*")
+                return mongo_tool("mongorestore --archive", "--nsInclude=$from --nsFrom=$from --nsTo=$target")
+            }
+            return mongo_tool("mongorestore --archive", "--nsInclude=$target")
+        },
+        .Occupancy | .Readiness => "db.getCollectionNames().length",
+        .Version => "print(db.version())",
+        .Reset => "db.dropDatabase()",
+    }
+    ["mongosh", "--nodb", "--quiet", "--eval", "db=connect(process.env.MONGO_URI)", "--eval", script]
+}
+
+pub fn mssql_backup_path(database: str) -> str {
+    let name = planner.encode_uri_component(database).replace("%21", "!").replace("%27", "'")
+        .replace("%28", "(").replace("%29", ")").replace("%2A", "*")
+    "/var/opt/mssql/backup/$name.bak"
+}
+
+priv fn mssql_argv(db: plan.DatabaseConnection, action: Action) -> Vec<str> {
+    let name = db.creds.database
+    let quoted = "[${name.replace("]", "]]")}]"
+    let path = "N'${mssql_backup_path(name).replace("'", "''")}'"
+    let argv: Vec<str> = ["/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost,${db.port.number()}", "-U", "sa", "-C", "-b", "-r1", "-x"]
+    let extra: Vec<str> = match action {
+        .Export => ["-d", "master", "-Q", "BACKUP DATABASE $quoted TO DISK = $path WITH INIT"],
+        .Import => ["-d", "master", "-Q", "RESTORE DATABASE $quoted FROM DISK = $path WITH REPLACE"],
+        .Reset => ["-d", "master", "-Q",
+            "ALTER DATABASE $quoted SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE $quoted; CREATE DATABASE $quoted;"],
+        .Readiness | .Occupancy => ["-d", name.clone(), "-Q", "SELECT COUNT(*) FROM sys.tables", "-h", "-1"],
+        .Version => ["-d", "master", "-h", "-1", "-W", "-Q", "SET NOCOUNT ON; SELECT CONVERT(varchar(128), SERVERPROPERTY('ProductVersion'))"],
+    }
+    extend(mut argv, extra)
+    argv
+}
+
+priv fn mongo_uri(db: plan.DatabaseConnection) -> Option<plan.EnvironmentValue> {
+    let user = planner.encode_uri_component(db.creds.user)
+    let database = planner.encode_uri_component(db.creds.database)
+    planner.concat_env_values([
+        .String { value: "mongodb://$user:" },
+        planner.encode_env_component(db.creds.password) ?? return .None,
+        .String { value: "@127.0.0.1:${db.port.number()}/$database?authSource=admin" },
+    ])
+}
+
+pub fn client_environment(db: plan.DatabaseConnection) -> Result<Vec<(str, plan.EnvironmentValue)>, ClientError> {
+    let password = db.creds.password
+    let environment: Vec<(str, plan.EnvironmentValue)> = match db.family {
+        .Mysql | .Mariadb => [("MYSQL_PWD", password.clone())],
+        .Postgres => [("PGPASSWORD", password.clone())],
+        .Mongodb => [("MONGO_URI", mongo_uri(db) ?? return .Err(.UnresolvedCredential))],
+        .Mssql => {
+            let admin = db.creds.root_password.clone() ?? password.clone()
+            [("SQLCMDPASSWORD", admin.clone()), ("SA_PASSWORD", admin.clone()), ("MSSQL_SA_PASSWORD", admin)]
+        },
+    }
+    .Ok(environment)
+}
+
+pub fn client(db: plan.DatabaseConnection, request: ClientRequest) -> Result<Client, ClientError> {
+    let argv = match db.family {
+        .Mysql => mysql_argv(db, "mysql", request.action),
+        .Mariadb => mysql_argv(db, "mariadb", request.action),
+        .Postgres => postgres_argv(db, request.action),
+        .Mongodb => mongo_argv(db, request),
+        .Mssql => mssql_argv(db, request.action),
+    }
+    .Ok(Client { argv, environment: client_environment(db)? })
+}
