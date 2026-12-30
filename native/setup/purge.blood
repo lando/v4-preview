@@ -31,7 +31,7 @@ pub fn purge_private_dir(paths: state.Paths, live: bool) -> Option<str>
 // the same shutdown as poweroff and the removal of the quiescent runtime.
 pub fn purge_runtime(paths: state.Paths, live: bool, check: () -> bool, retire: () -> bool)
     -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     if !(paths.host is .Linux) { return .Err(.ShutdownInventory) }
     match state.with_provider_launch_lock(paths, { =>

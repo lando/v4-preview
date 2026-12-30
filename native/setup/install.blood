@@ -183,6 +183,12 @@ pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -
     if !write_stage_file(marker, RUNTIME_VERSION.clone(), 420) {
         return .Err(extract_failure("Could not record the installed runtime version.", "Verify the Lando runtime directory is writable."))
     }
+    if pin.size_bytes == 0 {
+        let digest_marker = std.path.join(stage.bin, ".runtime-installed-sha256")
+        if !write_stage_file(digest_marker, pin.sha256, 420) {
+            return .Err(extract_failure("Could not record the installed runtime checksum.", "Verify the Lando runtime directory is writable."))
+        }
+    }
     .Ok(VerifiedBundle { version: RUNTIME_VERSION.clone(), digest: pin.sha256.clone(), stage })
 }
 
@@ -336,8 +342,10 @@ fn write_readiness(paths: state.Paths, result: SetupReadiness) -> Result<(), Fai
     match result {
         .Applying => {},
         .Failed => readiness_step(mut doc, "provider", ("failed", "Managed runtime setup did not finish. Rerun `lando setup` to resume.")),
-        .Ready { skip_shell, skip_proxy, skip_ca, .. } => {
-            readiness_step(mut doc, "provider", ("satisfied", "Provider $provider setup completed."))
+        .Ready { runtime, skip_shell, skip_proxy, skip_ca } => {
+            if runtime.provider_skipped {
+                readiness_step(mut doc, "provider", ("skipped", "Provider $provider setup skipped by --skip-provider."))
+            } else { readiness_step(mut doc, "provider", ("satisfied", "Provider $provider setup completed.")) }
             if skip_ca { readiness_step(mut doc, "ca", ("skipped", "Certificate authority trust installation skipped by --skip-install-ca.")) }
             else { readiness_step(mut doc, "ca", ("unavailable", "System trust setup has not been recorded.")) }
             if skip_proxy { readiness_step(mut doc, "proxy", ("skipped", "Router setup skipped by --skip-proxy.")) }
@@ -376,6 +384,19 @@ fn installed_runtime_version(paths: state.Paths) -> Option<str> needs { std.sys.
     }
     let value = raw.trim().clone()
     if value.is_empty() { .None } else { .Some(value) }
+}
+
+fn installed_bundle_matches(paths: state.Paths, pin: BundlePin) -> bool needs { std.sys.Fs } {
+    if installed_runtime_version(paths) != .Some(RUNTIME_VERSION.clone()) || !podman_entrypoint_ready(paths) {
+        return false
+    }
+    let marker = std.path.join(paths.runtime_bin_dir, ".runtime-installed-sha256")
+    match try std.sys.Fs.read_regular_bounded_nofollow(marker, 64) {
+        .Ok(raw) => (try std.bytes.to_str(raw)) is .Ok(text) && text == pin.sha256,
+        .Err(error) if error.kind is .NotFound => bundle_pin(arch_name()) is .Some(default_pin) &&
+            default_pin.sha256 == pin.sha256 && pin.size_bytes != 0,
+        .Err(_) => false,
+    }
 }
 
 fn podman_entrypoint_ready(paths: state.Paths) -> bool needs { std.sys.Fs } {

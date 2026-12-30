@@ -13,14 +13,34 @@ pub struct ListFilter {
 
 /// Every app Lando started on this host, with whether any of it runs.
 pub fn list(request: Request, filter: ListFilter) -> Completed<ListResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     require_supported_host("apps:list", false)?
     let paths = installation()?
     let records = all_records(paths)?
     let apps = Vec.new<ListedApp>()
-    if records.is_empty() { return Completed { value: ListResult { apps } } }
+    if records.is_empty() && !(std.sys.Fs.exists(paths.provider_socket_path) ?? false) { return Completed { value: ListResult { apps } } }
     let reached = reach_engine(paths, request.version, .None, request.cancel)?
+    // The first global start can leave running services before it has a plan.
+    if reached is .Engine(engine) && !(records.any { record => record.id == "global" }) {
+        let root = global_app_root(paths)
+        let target = provider_runtime.ObserveTarget {
+            app: "global", app_root: .Some(root.clone()), data_root: .Some(paths.roots.user_data_root.clone()),
+        }
+        let runs = provider_runtime.observe(engine, target, request.cancel) catch { error => fail provider_failure(error, "list") }
+        let services = Vec.new<str>()
+        let active = false
+        for run in runs {
+            if run.service.is_empty() { continue }
+            if !services.contains(run.service) { services.push(run.service.clone()) }
+            if run.running { active = true }
+        }
+        let status = if active { "active" } else { "stopped" }
+        if !services.is_empty() && path_matches(filter.path, root, request.cwd) && (filter.statuses.is_empty() || filter.statuses.contains(status)) {
+            services.sort_by { a, b => std.text.cmp(a, b) }
+            apps.push(ListedApp { app_id: "global", app_name: "global", app_root: root, provider_id: PROVIDER_ID.clone(), services, status })
+        }
+    }
     for record in records {
         let root = record_root(record)
         let scratch = record.extensions.lookup(SCRATCH).is_some()
@@ -39,6 +59,7 @@ pub fn list(request: Request, filter: ListFilter) -> Completed<ListResult>
             services, status, scratch: if scratch { Option.Some(true) } else { Option.None },
         })
     }
+    apps.sort_by { a, b => std.text.cmp(a.app_id, b.app_id) }
     let warnings = Vec.new<Warning>()
     if reached is .Down(observed) && observed != .Idle {
         warnings.push(Warning {

@@ -38,16 +38,19 @@ priv fn same_root(left: str, right: str) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn runtime_volume(app: plan.AppPlan, config: OverlayConfig) -> Option<str> needs { std.sys.Fs } {
-    let .Some(global) = config.ready_global else { return .None }
+pub fn managed_ssh_volume(app: plan.AppPlan, data_root: str, global: plan.AppliedAppPlan) -> Option<str> needs { std.sys.Fs } {
     if global.id != "global" || global.provider != app.provider { return .None }
-    if !same_root(global.root, std.path.join(config.data_root, "global")) { return .None }
-    if global.identity is .Some(id) && id.data_root is .Some(root) && !same_root(root, config.data_root) { return .None }
+    if !same_root(global.root, std.path.join(data_root, "global")) { return .None }
+    if global.identity is .Some(id) && id.data_root is .Some(root) && !same_root(root, data_root) { return .None }
     let .Some(sidecar) = global.services.get_view("ssh-agent") else { return .None }
+    let store: Option<str> = .None
     for m in sidecar.mounts {
-        if m is .Volume(v) && v.target == overlays.SSH_DIR { return .Some(v.store.clone()) }
+        if plan.mount_target(m) != overlays.SSH_DIR { continue }
+        let .Volume(v) = m else { return .None }
+        if store.is_some() || v.store.is_empty() { return .None }
+        store = .Some(v.store.clone())
     }
-    .None
+    store
 }
 
 priv struct Discovery {
@@ -57,13 +60,15 @@ priv struct Discovery {
 }
 
 priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, mut found: Discovery) -> Option<overlays.Delivery>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     if config.agents is .Unsupported { return .None }
     if config.ssh is .ApprovedHost(explicit) {
         found.ssh = .Some(host_ssh(explicit, config.home)?)
     } else {
-        if runtime_volume(app, config) is .Some(store) { return .Some(.Volume(store)) }
+        if config.ready_global is .Some(global) && managed_ssh_volume(app, config.data_root, global) is .Some(store) {
+            return .Some(.Volume(store))
+        }
         let socket = std.path.join(config.data_root, "ssh/ssh-agent.sock")
         if !ssh_answers(socket) { return .None }
         found.ssh = .Some(socket)
@@ -79,7 +84,7 @@ priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, mut found: Discov
 }
 
 priv fn gpg_delivery(config: OverlayConfig, run: str, mut found: Discovery) -> Option<overlays.Gpg>
-    needs { std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     let .ApprovedHost(explicit) = config.gpg else { return .None }
     let mount: overlays.Delivery = match config.agents {
@@ -114,7 +119,7 @@ priv fn published_proxy(run: str, delivery: ProxyDelivery) -> Option<overlays.Pr
 }
 
 priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig) -> Discovery
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     let found = Discovery { facts: overlays.Facts { debugger_host: debugger_host(app, config.debugger_host)? } }
     if app.id == "global" { return found }
@@ -145,7 +150,7 @@ priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig) -> Discovery
 }
 
 pub layer StartOverlays(config: view OverlayConfig): overlays.Host
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } {
         let found = discover_overlays(app, config)?
         if app.id != "global" && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) }) {

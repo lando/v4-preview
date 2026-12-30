@@ -1,7 +1,7 @@
 Package {
     name: "socket_proxy"
     caps: [.Fs, .Net, .Process, .Env, .Random, .Clock]
-    deps: [
+    deps: [Dep { name: "engineapi", caps: [.Net] }, 
         Dep { name: "platform", caps: [.Process, .Env] }
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }

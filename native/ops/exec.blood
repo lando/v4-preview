@@ -27,7 +27,7 @@ pub struct ExecRequest {
 /// arrives. Once `emit` returns false nobody reads it, and the command is
 /// stopped and reported as cancelled.
 pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> ExecResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     let session = open_session(request, "app:exec", false)?
     let (name, command) = split_words(session.desired, asked)?

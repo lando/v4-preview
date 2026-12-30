@@ -423,6 +423,19 @@ pub struct ProjectFiles {
 }
 
 @derive(std.Json)
+pub struct RunLando {
+    pub availability: str,
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct HostProxy {
+    @std.Json(rename: "runLando")
+    pub run_lando: RunLando,
+}
+
+@derive(std.Json)
 pub struct InfoResult {
     pub app: str,
     @std.Json(rename: "dataName", omit_empty)
@@ -434,11 +447,3 @@ pub struct InfoResult {
     pub file_sync: ProjectFiles,
 }
 
-@derive(std.Json)
-pub struct HostProxy {
-    @std.Json(rename: "runLando")
-    pub run_lando: Availability,
-}
-
-@derive(std.Json)
-pub struct Availability { pub availability: str }

@@ -1,6 +1,6 @@
 namespace lando
 
-enum SetupTargetPlan { Managed(setup.SetupPlan), Docker(setup.DockerSetupPlan) }
+enum SetupTargetPlan { Skipped, Managed(setup.SetupPlan), External(setup.ExternalSetupPlan) }
 
 fn setup_failure(inv: Invocation, error: setup.Failure, status: u8) -> support.Response {
     let doc = ui.Envelope { command: "meta:setup", outcome: .Failure(ui.CommandFailure {
@@ -24,7 +24,7 @@ fn setup_config_failure() -> setup.Failure {
 }
 
 fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Process,
-    std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     let .Some(spec) = load_spec("meta:setup") else { return unsupported(inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format("meta:setup", inv) }
@@ -37,7 +37,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     if !input.positionals.is_empty() { return argument_error("meta:setup", "setup", input.positionals[0], inv) }
     let dry_run = input.values("dry-run") == ["true"]
     let unsupported_options = Vec.new<str>()
-    for flag in ["skip-provider", "smoke", "enable-linger", "runtime-bundle-url", "runtime-bundle-sha256"] {
+    for flag in ["smoke", "enable-linger"] {
         let values = input.values(flag)
         if !values.is_empty() && values != ["false"] { unsupported_options.push("--$flag") }
     }
@@ -63,12 +63,18 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         skip_install_ca: input.values("skip-install-ca") == ["true"],
         skip_proxy: input.values("skip-proxy") == ["true"],
         skip_shell_integration: input.values("skip-shell-integration") == ["true"],
+        skip_provider: input.values("skip-provider") == ["true"],
+        runtime_bundle_url: input.values("runtime-bundle-url").get_cloned(0),
+        runtime_bundle_sha256: input.values("runtime-bundle-sha256").get_cloned(0),
     }
     let skip_shell = options.skip_shell_integration || input.values("no-interactive") == ["true"]
-    let plan: SetupTargetPlan = if provider_id == "docker" {
-        let persist = source == "flag" && !(sources.setting(["defaultProvider"]) is .Known { value: .Str("docker"), .. })
-        match setup.plan_docker_setup(paths, options, persist) {
-            .Ok(value) => .Docker(value),
+    let external = provider_id == "docker" || provider_id == "podman"
+    let plan: SetupTargetPlan = if options.skip_provider && (provider_id == "lando" || external) {
+        .Skipped
+    } else if external {
+        let persist = source == "flag" && !(sources.setting(["defaultProvider"]) is .Known { value: .Str(id), .. } && id == provider_id)
+        match setup.plan_external_setup(paths, options, persist) {
+            .Ok(value) => .External(value),
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else {
@@ -86,7 +92,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             .Err(error) => return setup_failure(inv, error, 1),
         }
     }
-    let offer: Option<setup.RouterOffer> = if options.skip_proxy || plan is .Docker(_) { .None } else {
+    let offer: Option<setup.RouterOffer> = if options.skip_proxy || provider_id != "lando" { .None } else {
         let router = if sources.setting(["router"]) is .Known { value, .. } { value } else { state.Json.Null }
         match setup.plan_router(paths, router) {
             .Ok(value) => value,
@@ -134,8 +140,9 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         }
     } else { "" }
     let applied = match plan {
+        .Skipped => setup.apply_setup_without_provider(paths, options),
         .Managed(value) => setup.apply_setup(setup.approve_setup(value)),
-        .Docker(value) => setup.apply_docker_setup(value),
+        .External(value) => setup.apply_external_setup(value),
     }
     let runtime = match applied {
         .Ok(value) => value,

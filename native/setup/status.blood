@@ -40,7 +40,7 @@ pub fn RuntimeState.remediation(observed: RuntimeState) -> str {
 
 /// Observe the Linux managed runtime. It never starts, stops or repairs anything.
 pub fn observe_runtime(paths: state.Paths) -> RuntimeState
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, state.StateHost } {
     let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
     let request = engineapi.Request { method: .Get, path: "/v6.0.0/libpod/_ping", control: engineapi.Control { deadline_ms: 10000 } }
     match try engineapi.request(endpoint, request) {

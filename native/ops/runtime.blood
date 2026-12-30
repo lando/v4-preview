@@ -12,7 +12,7 @@ enum Reached {
 /// Start the installed engine if it does not run. Only a command that needs a
 /// running app may call this, and only once everything else that can refuse has.
 fn ensure_engine(paths: state.Paths)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, std.os.Libc,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
         state.StateHost } fails { Failure } {
     let failure = match setup.ensure_ready(setup.ManagedTarget.for_host(paths, state.current_host(), false)) {
         .Ok(_) => return,
@@ -30,7 +30,7 @@ fn ensure_engine(paths: state.Paths)
 
 /// Connect to a running engine. It never starts one.
 fn reach_engine(paths: state.Paths, version: str, expected: Option<provider_runtime.EngineIdentity>, cancel: provider_runtime.CancelToken) -> Reached
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost } fails { Failure } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     let first = match try open_engine(paths, version, .None, expected, false, cancel) {
         .Ok(engine) => return .Engine(engine),
         .Err(error) => error,
@@ -43,7 +43,7 @@ fn reach_engine(paths: state.Paths, version: str, expected: Option<provider_runt
 }
 
 fn AppSession.reach(session: AppSession) -> Reached
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost } fails { Failure } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     reach_engine(session.paths, session.version, session.recorded_engine(), session.cancel)?
 }
 

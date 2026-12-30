@@ -198,7 +198,7 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
             }
         },
         .Http { operation: call, status, body } => return .ProviderUnavailable {
-            message: engine_refusal(call, status, body), operation: operation.clone(),
+            message: engine_refusal(call, status, body.expose()), operation: operation.clone(),
             remediation: if operation == "apply" { APPLY_REMEDIATION.clone() }
                 else { "Run `lando doctor` to inspect the runtime, then run the same command again." },
         },

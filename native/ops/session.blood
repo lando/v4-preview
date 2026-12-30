@@ -40,8 +40,18 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     let project = load_project(command, root, paths)?
     let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
+    if applied.is_none() || command is "app:start" | "app:restart" | "app:rebuild" { require_selected_provider(command, project)? }
     AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone(),
         wanted: request.services.clone() }
+}
+
+/// `provider:` in the Landofile wins over the environment. Without either the
+/// app runs on the managed engine, the only one these commands can open.
+fn require_selected_provider(command: str, project: trust.ProjectInput) needs { std.sys.Env } fails { Failure } {
+    let selected = std.text.trim(std.sys.Env.var("LANDO_PROVIDER") ?? "")
+    if selected.is_empty() || selected == PROVIDER_ID { return }
+    if (try project.document.document.get("provider")) is .Ok(_) { return }
+    fail .NotPorted { command: command.clone(), feature: "A provider other than lando" }
 }
 
 fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -173,7 +183,7 @@ fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
 
 /// Connect to the engine that holds this app, and refuse a different one.
 fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     open_engine(session.paths, session.version, helper, session.recorded_engine(), session.refresh, session.cancel)?
 }
 
@@ -185,7 +195,7 @@ fn AppSession.recorded_engine(session: AppSession) -> Option<provider_runtime.En
 
 fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
     refresh: bool, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     let runtime = provider_runtime.Runtime.new(.Podman, paths.provider_socket_path,
         paths.roots.user_data_root, paths.roots.user_cache_root, helper, .None)
     runtime.core_version = version.clone()

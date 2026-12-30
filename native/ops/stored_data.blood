@@ -8,7 +8,7 @@ namespace ops
 /// `runs` are the containers there now, from a start that did not finish.
 fn AppSession.refuse_unknown_data(session: AppSession, how: Activation, engine: provider_runtime.CheckedEngine,
     applied: Option<plan.AppliedAppPlan>, runs: Map<str, provider_runtime.ServiceObservation>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     for name in session.desired.services.keys_view() {
         let service = session.desired.services.lookup(name) ?? continue
         for store in database_stores(session.desired.stores, service) {

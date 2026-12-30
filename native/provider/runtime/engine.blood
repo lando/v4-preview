@@ -34,11 +34,11 @@ fn nested_str(value: std.json.Value, outer: str, inner: str) -> Option<str> {
 }
 
 fn read_engine_identity(client: Client, control: engineapi.Control)
-    -> (EngineIdentity, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> (EngineIdentity, str) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
-        fail Failure.Http { operation: "engine.info", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "engine.info", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     let value = parse_or_fail(response, "engine.info")?
     let endpoint = client.runtime.socket.clone()
@@ -92,12 +92,12 @@ fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failu
 }
 
 pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
-    -> CheckedEngine needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = Client { runtime }
     let generation = ""
     let identity = match managed_paths(client.runtime) {
         .Some(paths) => {
-            let proof = verify_managed(paths)?
+            let proof = verify_managed(paths, control_of(token))?
             let observed = managed_identity(proof)?
             client.managed = .Some(proof)
             observed
@@ -118,7 +118,7 @@ pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, toke
 }
 
 fn engine_client(engine: CheckedEngine, token: CancelToken)
-    -> Client needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> Client needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if engine.client.managed is .Some(proof) {
         reverify_managed(proof)?
         return clone_client(engine.client)
@@ -140,7 +140,7 @@ pub struct StorageInventory {
 }
 
 fn inventory_count(engine: CheckedEngine, token: CancelToken, path: str) -> u64
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = engine_client(engine, token)?
     let response = get(client, path, control_of(token), "uninstall.inventory")?
     if response.status != 200 { fail Failure.Refused { message: "Cannot read the managed inventory." } }
@@ -151,7 +151,7 @@ fn inventory_count(engine: CheckedEngine, token: CancelToken, path: str) -> u64
 
 // Never infer private placement from a socket name or a data-root label.
 pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInventory
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
         data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
     let engine = open_engine(move runtime, .None, token)?

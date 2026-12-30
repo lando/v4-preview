@@ -192,7 +192,7 @@ fn receipt_from_boot(receipt: Option<state.Json>, boot: str) -> state.Json {
 }
 
 test "a stopped runtime is idle only after a shutdown by Lando or a restart of the computer" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Unix.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, state.StateHost } {
         let root = "/tmp/opencode/platform/setup-status"
         let _ = try std.sys.Fs.remove_tree(root)
         let paths = state.paths_for(state.Roots {

@@ -150,7 +150,7 @@ struct ArtifactBuildReceipt {
     service: str,
     buildKey: str,
     artifactRef: str,
-    sourceArtifactRef: str,
+    @std.Json(omit_empty) sourceArtifactRef: Option<str> = .None,
     @std.Json(omit_empty) sourceArtifactDigest: Option<str> = .None,
     artifactOrigin: str = "build",
     outcome: str = "complete",
@@ -169,7 +169,7 @@ fn artifact_record_exists(store: BuildRecords, receipt: ArtifactBuildReceipt) ->
     let .Some(.List(rows)) = current.get("results") else { fail invalid_record("artifact-build-results.decode") }
     for row in rows {
         if artifact_record_slot(row, receipt) && json_string(row, "artifactRef") == .Some(receipt.artifactRef.clone()) &&
-            json_string(row, "sourceArtifactRef") == .Some(receipt.sourceArtifactRef.clone()) &&
+            json_string(row, "sourceArtifactRef") == receipt.sourceArtifactRef &&
             json_string(row, "sourceArtifactDigest") == receipt.sourceArtifactDigest &&
             json_string(row, "outcome") == .Some("complete") && row.get("releasedAt").is_none() { return true }
     }

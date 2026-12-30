@@ -6,7 +6,7 @@ const REDACTED: str = "[redacted]"
 
 /// The app as it runs now. `services` limits the rows; empty means all.
 pub fn info(request: Request, services: Vec<str>) -> InfoResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
         router.RouteProof, state.StateHost }
     fails { Failure } {
     let session = open_session(request, "app:info", false)?
@@ -52,14 +52,11 @@ pub fn info(request: Request, services: Vec<str>) -> InfoResult
     }
     let pending = applied is .Some(now) && std.json.encode(now) != std.json.encode(planned)
     let data_name: Option<str> = match record.identity { .Some(identity) => identity.data_name.clone(), .None => .None }
-    let proxied = session.desired.services.values().any { service => overlays.eligible(service, .Proxy) }
-    // A native start does not give its containers the host proxy yet.
-    let without = !runs.is_empty() && !runs.values().any { run => run.has_host_proxy() }
     InfoResult {
-        host_proxy: if proxied && !without { Option.Some(HostProxy { run_lando: Availability { availability: "available" } }) } else { Option.None },
         app: session.desired.name.clone(), services: rows,
         data_name: if data_name is .Some(name) && name != session.desired.name { Option.Some(name.clone()) } else { Option.None },
         file_sync: ProjectFiles { planned: .Some(planned), applied, pending_change: pending },
+        host_proxy: proxy_info(record, shown),
     }
 }
 
@@ -69,6 +66,19 @@ fn first_container(record: plan.AppliedAppPlan, wanted: Vec<str>) -> str {
         if wanted.is_empty() || wanted.contains(name) { return provider_runtime.container_name(record.topology(), name) }
     }
     ""
+}
+
+fn proxy_info(record: plan.AppliedAppPlan, shown: Vec<str>) -> Option<HostProxy> {
+    let eligible = record.services.values_view().any { s => shown.contains(s.name) && overlays.eligible(s, .Proxy) }
+    if !eligible { return .None }
+    let run = RunLando { availability: "available" }
+    if record.extensions.get_view("@lando/core/host-proxy") is .Some(ext) && ext.get_view("runLando") is .Some(value) {
+        if json_at(value, "availability") is .Some(.Str(status)) && (status == "available" || status == "unavailable") {
+            run.availability = status
+            if json_at(value, "reason") is .Some(.Str(reason)) { run.reason = .Some(reason) }
+        }
+    }
+    .Some(HostProxy { run_lando: run })
 }
 
 struct Subject {
@@ -368,8 +378,12 @@ fn origin_name(origin: Option<plan.MountOrigin>) -> Option<str> {
 /// the container knows. Lando's own helper files are left out.
 fn service_mounts(service: plan.ServicePlan, run: Option<provider_runtime.ServiceObservation>) -> Vec<ServiceMount> {
     let observed: Vec<provider_runtime.ObservedMount> = match run { .Some(found) => found.mounts.clone(), .None => [] }
+    let integrations = match run { .Some(found) => found.integrations, .None => provider_runtime.Integrations {} }
     let used = Vec.new<u64>()
     let internal = Vec.new<str>()
+    for mount in observed {
+        if integrations.internal(service, mount.target) { internal.push(mount.target.clone()) }
+    }
     let rows = Vec.new<ServiceMount>()
     for planned in service.mounts {
         // A copied file is bound from a private path, so only its target can be compared.
@@ -379,10 +393,11 @@ fn service_mounts(service: plan.ServicePlan, run: Option<provider_runtime.Servic
             .Tmpfs(value) => ("tmpfs", value.target.clone(), value.read_only, .None, false, value.origin),
             .Inline(value) => ("bind", value.target.clone(), true, .None, false, value.origin),
         }
-        if origin is .Some(.Integration) {
+        if origin is .Some(.Integration) || origin.is_none() && integrations.internal(service, target) {
             internal.push(target)
             continue
         }
+        if origin.is_some() { internal.retain { path => path != target } }
         let actual: Option<u64> = .None
         let unclear = false
         for i in 0..observed.len() {

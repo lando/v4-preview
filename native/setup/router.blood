@@ -43,7 +43,7 @@ pub fn RouterElevation.text(elevation: RouterElevation) -> str {
 }
 
 pub fn plan_router(paths: state.Paths, config: state.Json) -> Result<Option<RouterOffer>, Failure>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process } {
     if config.get("enabled") == .Some(state.Json.Bool(false)) ||
         config.get("portHelper") == .Some(state.Json.Bool(false)) { return .Ok(.None) }
     if (config.get("httpPort").is_some() && config.get("httpPort") != .Some(state.Json.Num("80"))) ||
@@ -219,7 +219,7 @@ layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Proces
 }
 
 pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, terminal: bool) -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
     let offer = approval.offer
     let cold = offer.proposal.cold()
     let launch = runtime.launched_engine()
