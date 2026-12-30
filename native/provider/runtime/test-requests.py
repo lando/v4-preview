@@ -128,7 +128,7 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
                     elif action == "stop":
                         command = [probe, applied.plan, socket, "stop", *flags]
                     else:
-                        command = [probe, applied.plan, socket, "remove", *flags]
+                        command = [probe, applied.plan, socket, "destroy", *flags]
                         if action == "keep-data":
                             command.append("--no-volumes")
                     steps.append(Step(name, command, None if action in ("apply", "restart") else applied))

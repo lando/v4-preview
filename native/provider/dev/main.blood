@@ -11,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     provide { state.StateHost, engineapi.UnixConnector.Live, ImageProgress } {
     let args = std.os.args()
     if args.len() < 3 {
-        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <prepare|apply|restart|stop|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
+        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <prepare|apply|restart|stop|destroy|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
         return 2
     }
     let plan_path = args[0].clone()
@@ -307,11 +307,16 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                 .Err(error) => lock_failure(error),
             }
         },
-        "remove" => {
+        action if action == "remove" || action == "destroy" => {
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
                 let target = match try provider_runtime.verify_applied(engine, locked, plan, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("remove", error),
+                }
+                if action == "destroy" {
+                    if (try provider_runtime.stop(engine, locked, target, token)) is .Err(error) {
+                        return report_failure("destroy", error)
+                    }
                 }
                 let report = match try provider_runtime.remove(engine, locked, target, token, remove_volumes) {
                     .Ok(value) => value,

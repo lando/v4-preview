@@ -239,8 +239,10 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 self.lock.notify_all()
                 return response(204)
             if action == "wait" and method == "POST":
-                self.lock.wait_for(lambda: self.closing or row["Name"] not in self.containers
-                                   or row["State"]["Status"] == "exited", timeout=30)
+                settled = self.lock.wait_for(lambda: self.closing or row["Name"] not in self.containers
+                                             or row["State"]["Status"] == "exited", timeout=30)
+                if not settled:
+                    self.unhandled.append(f"POST {path} (wait did not settle)")
                 if row["State"]["Status"] != "exited":
                     return response(404 if row["Name"] not in self.containers else 503)
                 code = row["State"]["ExitCode"]

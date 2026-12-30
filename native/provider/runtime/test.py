@@ -471,9 +471,32 @@ def wire_selection(probe, check):
                 worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
                 worker.start()
                 try:
-                    cmd = [str(probe), str(path), str(socket), "apply", *(["--docker"] if docker else [])]
-                    cold = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-                    warm = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    flags = ["--docker"] if docker else []
+                    cmd = [str(probe), str(path), str(socket)]
+                    cold = subprocess.run([*cmd, "apply", *flags], capture_output=True, text=True, timeout=30)
+                    warm = subprocess.run([*cmd, "apply", *flags], capture_output=True, text=True, timeout=30)
+                    apply_trace = engine.requests.copy()
+                    if cold.returncode == warm.returncode == 0:
+                        provider = plan["provider"]
+                        receipt = Path(plan["identity"]["dataRoot"]) / "plugin-state" / "@lando" / (
+                            f"provider-{provider}/applied-plans/app.json"
+                        )
+                        applied = Path(root) / "applied.json"
+                        restart = subprocess.run([*cmd, "restart", *flags], capture_output=True, text=True, timeout=30)
+                        applied.write_text(json.dumps(json.loads(receipt.read_text())["data"]))
+                        teardown = [str(probe), str(applied), str(socket)]
+                        first = subprocess.run([*teardown, "destroy", "--no-volumes", *flags],
+                                               capture_output=True, text=True, timeout=30)
+                        kept = "lando-app-data" in engine.volumes and not engine.containers
+                        again = subprocess.run([*cmd, "apply", *flags], capture_output=True, text=True, timeout=30)
+                        applied.write_text(json.dumps(json.loads(receipt.read_text())["data"]))
+                        second = subprocess.run([*teardown, "destroy", *flags],
+                                                capture_output=True, text=True, timeout=30)
+                        check(f"{dialect} restart reuses the container and only destroy deletes data",
+                              restart.returncode == first.returncode == again.returncode == second.returncode == 0 and
+                              json.loads(restart.stdout)["reused"] == ["web"] and kept and
+                              "lando-app-data" not in engine.volumes and not engine.containers,
+                              " ".join(run.stderr.strip() for run in (restart, first, again, second)))
                 finally:
                     engine.shutdown()
                     worker.join()
@@ -482,7 +505,7 @@ def wire_selection(probe, check):
                       f"{cold.stderr.strip()} {warm.stderr.strip()} {engine.unhandled}")
                 continue
             writes = [(row["method"], row["path"].split("/", 2)[2], parse_qs(row["query"]),
-                       b64decode(row["bodyBase64"])) for row in engine.requests if row["method"] != "GET"]
+                       b64decode(row["bodyBase64"])) for row in apply_trace if row["method"] != "GET"]
             pull_path = "images/create" if docker else "libpod/images/pull"
             pull_query = {"fromImage": ["test/image"], "tag": ["1"]} if docker else {
                 "reference": ["test/image:1"], "pullProgress": ["true"],

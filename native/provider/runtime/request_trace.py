@@ -132,6 +132,22 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
                 target = body.get("Container")
                 if isinstance(target, str) and ENGINE_ID.fullmatch(target):
                     body["Container"] = symbols.replace("containers", target)
+        if resource == ["containers", "json"] and "filters" in query:
+            for index, raw_filters in enumerate(query["filters"]):
+                try:
+                    filters = READ_JSON(raw_filters.encode())
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(filters, dict):
+                    for key, family in (("network", "networks"), ("id", "containers")):
+                        values = filters.get(key)
+                        if isinstance(values, list):
+                            filters[key] = [
+                                symbols.replace(family, value)
+                                if isinstance(value, str) and ENGINE_ID.fullmatch(value) else value
+                                for value in values
+                            ]
+                    query["filters"][index] = json.dumps(filters, sort_keys=True)
         if resource == ["containers", "create"] and isinstance(body, dict):
             host = body.get("HostConfig")
             if isinstance(host, dict):
