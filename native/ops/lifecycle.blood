@@ -535,6 +535,8 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     let unstopped = if scope is .Purge { [] } else { retire_app_workers(lock.app, paths) }
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
     let (stops, endings) = shutdown_facts(record, down, runs)
+    // An abandoned helper can still hold a volume that goes now.
+    let abandoned = if scope is .Purge { [] } else { provider_runtime.reclaim_abandoned_helpers(engine, paths, cancel) }
     // Removing the containers also retires the applied record, so routes go first.
     let withdrawn = withdraw_routes(record, paths)?
     let target = record.clone()
@@ -559,6 +561,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
         .Ok(report) => report,
         .Err(error) => fail provider_failure(error, "destroy"),
     }
+    if !(scope is .Purge) && !keep_data { abandoned = provider_runtime.reclaim_destroyed_app(engine, lock, target, cancel) }
     for stop in mut stops { stop.action = "removed" }
     // Purge retires prepared files through its no-follow installation snapshot.
     if scope is .App { .. } | .Scratch { .. } { let _ = remove_prepared_files(record, paths)? }
@@ -571,6 +574,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     }
     let changed = had_record || withdrawn || removed.containers + removed.networks + removed.volumes > 0
     let warnings = shutdown_warnings(endings)
+    if !abandoned.is_empty() { warnings.push(abandoned_warning(abandoned)) }
     for warning in unstopped { warnings.push(warning.clone()) }
     if images.incomplete is .Some(error) { warnings.push(images_left(provider_failure(error, "image.remove"), record.provider)) }
     let destroyed = Vec.new<str>()
@@ -586,6 +590,11 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
         },
         warnings,
     }
+}
+
+fn abandoned_warning(left: Vec<str>) -> Warning {
+    Warning { code: "LANDO_ABANDONED_HELPERS_KEPT", message: provider_runtime.abandoned_message(left),
+        remediation: "Lando tries again with the next command that uses the database. Run `lando doctor` if this repeats." }
 }
 
 fn image_removal(images: provider_runtime.BuiltImages) -> BuiltImageRemoval {

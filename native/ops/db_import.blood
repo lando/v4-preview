@@ -83,18 +83,18 @@ priv fn import_client(record: plan.AppliedAppPlan, target: DatabaseTarget, actio
     spec
 }
 
-pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Answer) -> DbImportResult
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Answer, leftover: (Failure) -> ()) -> DbImportResult
+    needs { provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
         std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let session = open_session(request, DB_IMPORT, false)?
     let path = std.path.normalize(if std.path.is_abs(asked.file) { asked.file.clone() } else { std.path.join(request.cwd, asked.file) })
     let outcome: Result<DbImportResult, Failure> = .Err(.Cancelled)
-    session.mutate { locked => outcome = try import_locked(session, locked, asked, path, confirm) }?
+    session.mutate { locked => outcome = try import_locked(session, locked, asked, path, confirm, leftover) }?
     outcome?
 }
 
-priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbImportRequest, path: str, confirm: (str) -> Answer)
-    -> DbImportResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbImportRequest, path: str, confirm: (str) -> Answer,
+    leftover: (Failure) -> ()) -> DbImportResult needs { provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let record = applied_at(DB_IMPORT, session.paths, session.desired)? ??
         fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
@@ -111,23 +111,27 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
         .Down(observed) => fail runtime_failure(observed),
     }
     let steps: Vec<DbExportStep> = [DbExportStep { id: "import", label: "import $service", target: service.clone(), destructive: true }]
+    let contract = record.services.get_cloned(service).and_then { move current => current.data_version }
     let failure_before: Option<Failure> = .None
     let failure_stage: Option<Failure> = .None
     let recovery: Option<str> = .None
     let delivery: Option<sql.DumpDelivery> = .None
     let ready = import_client(record, import.target, .Readiness)?
-    provider_runtime.with_quiet_database(engine, locked, record, service, session.cancel, { live, running =>
+    provider_runtime.with_quiet_database(engine, locked, record, service, session.cancel, true, { live, state =>
         let admit = try {
-            if !running { fail .ServiceNotRunning { service: service.clone(), state: .None, exit_code: .None } }
-            let count = database_query(engine, live, session.cancel, import_client(record, import.target, .Occupancy)?, DB_IMPORT)?
-            if count != "0" && !asked.confirmed {
-                match confirm(service) {
-                    .Yes => {},
-                    .No => fail .Confirmation { command: DB_IMPORT, steps: ["Import the dump into $service."] },
-                    .Interrupted => fail .Cancelled,
-                }
+            if !state.running { fail .ServiceNotRunning { service: service.clone(), state: .None, exit_code: .None } }
+            let occupancy = import_client(record, import.target, .Occupancy)?
+            let version_client = import_client(record, import.target, .Version)?
+            if state.unsettled {
+                // Half-replaced data cannot show whether the database is empty, and may keep the server from answering.
+                let version = database_query(engine, live, session.cancel, version_client, DB_IMPORT) ?? ""
+                if !asked.confirmed { confirmed_import(service, confirm)? }
+                return .Ok(version)
             }
-            let version = database_query(engine, live, session.cancel, import_client(record, import.target, .Version)?, DB_IMPORT)?
+            if state.starting { let _ = wait_for_database_query(engine, live, session.cancel, ready, DB_IMPORT)? }
+            let count = database_query(engine, live, session.cancel, occupancy, DB_IMPORT)?
+            if count != "0" && !asked.confirmed { confirmed_import(service, confirm)? }
+            let version = database_query(engine, live, session.cancel, version_client, DB_IMPORT)?
             if version.is_empty() { fail import_error("Could not verify the running database version.") }
             version
         }
@@ -135,9 +139,9 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
             .Ok(version) => .Ok(version),
             .Err(error) => { failure_before = .Some(error); .Err(provider_runtime.Failure.Refused { message: "Import was not admitted." }) },
         }
-    }, { volume, version =>
+    }, { version, found => server_opens(contract, found, version) }, { volume, version =>
         let staged = try {
-            let capture = capture_database_snapshot(session, record, import.target, volume, "import", .Some(version.clone()),
+            let capture = capture_database_snapshot(session, record, import.target, volume, "import", if version.is_empty() || volume.replaced { .None } else { .Some(version.clone()) },
                 DbSnapshotRequest { compression: .Zstd })?
             recovery = .Some(capture.id.clone())
             let client = import_client(record, import.target, .Import)?
@@ -146,10 +150,10 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
             provider_runtime.import_into_database(volume, import.launch, capture.id, { isolated =>
                 let loaded = try {
                     let actual = wait_for_database_query(engine, isolated, session.cancel, version_client, DB_IMPORT)?
-                    if actual != version { fail import_error("The staged database server differs from the applied version.") }
+                    if actual.is_empty() || (!version.is_empty() && actual != version) { fail import_error("The staged database server differs from the applied version.") }
                     delivery = .Some(deliver_database_dump(engine, isolated, session.cancel, client, path, import.connection, capture.id)?)
                     let verified = database_query(engine, isolated, session.cancel, version_client, DB_IMPORT)?
-                    if verified != version { fail import_error("The staged database did not pass verification after import.") }
+                    if verified != actual { fail import_error("The staged database did not pass verification after import.") }
                     let _ = database_query(engine, isolated, session.cancel, ready, DB_IMPORT)?
                 }
                 match loaded {
@@ -159,7 +163,7 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
                         .Err(provider_runtime.Failure.Refused { message: "The staged import failed verification." })
                     },
                 }
-            }) catch { error => fail stage_failure ?? provider_failure(error, DB_IMPORT) }
+            }, { name => leftover(.StagingLeft { service: service.clone(), volume: name.clone() }) }) catch { error => fail stage_failure ?? provider_failure(error, DB_IMPORT) }
         }
         match staged {
             .Ok(_) => .Ok(()),
@@ -185,6 +189,14 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
     DbImportResult { service: service.clone(), family: import.target.family.clone(), file: path.clone(), sizeBytes: delivered.size,
         dumpAdjustments: adjustments,
         recoverySnapshotId: recovery ?? fail import_error("The required recovery point was not committed."), steps }
+}
+
+priv fn confirmed_import(service: str, confirm: (str) -> Answer) fails { Failure } {
+    match confirm(service) {
+        .Yes => {},
+        .No => fail .Confirmation { command: DB_IMPORT, steps: ["Import the dump into $service."] },
+        .Interrupted => fail .Cancelled,
+    }
 }
 
 fn import_error(message: str) -> Failure {

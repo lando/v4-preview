@@ -1,0 +1,81 @@
+namespace provider_runtime
+
+/// What settling a cut-short restore, import or upgrade found. Only `Finished` changes the data.
+@derive(Copy, Eq)
+enum PublicationOutcome { Unchanged, Finished, Discarded, Deferred }
+
+/// What to do about this app's own running containers that have the volume open.
+@derive(Copy, Eq)
+enum OwnServers {
+    /// The command brings them back itself.
+    Stop,
+    Refuse,
+    /// The caller stops the database and settles again.
+    Defer,
+}
+
+/// Why an interrupted publication could not be finished. Its record stays in every case.
+@derive(Show)
+pub enum PublicationRefusal {
+    OwnServer,
+    Held { names: Vec<str>, helpers: bool },
+    HelperImage,
+    HelperFailed,
+    Record,
+    Observation,
+    VolumeChanged,
+    Cleanup,
+    EngineUnverified,
+}
+
+@derive(Show)
+pub struct UnfinishedPublication {
+    pub service: str,
+    pub store: str,
+    pub action: str,
+    /// A start, restart or rebuild met it, not a database command.
+    pub activating: bool,
+    pub refusal: PublicationRefusal,
+    /// The database was stopped for this and must not start again before it is finished.
+    pub stopped: bool = false,
+}
+
+/// What the message calls the interrupted work. The reference's database commands only tell an upgrade apart.
+fn publication_action(operation: Option<str>, activating: bool) -> str {
+    if !activating { return if operation is .Some("upgrade") { "upgrade" } else { "restore" } }
+    match operation {
+        .None => "restore, import, or upgrade",
+        .Some("import") => "import",
+        .Some("upgrade") => "upgrade",
+        .Some(_) => "restore",
+    }
+}
+
+priv fn cancelled(error: Failure) -> bool {
+    error is .Transport { reason, .. } && reason is .Cancelled
+}
+
+/// The refusal for a step that failed. A cancel stays a cancel.
+fn UnfinishedPublication.failed(site: UnfinishedPublication, refusal: PublicationRefusal, error: Failure) -> Failure {
+    if cancelled(error) { error.clone() } else { site.because(refusal) }
+}
+
+fn UnfinishedPublication.because(site: UnfinishedPublication, refusal: PublicationRefusal) -> Failure {
+    .Publication(UnfinishedPublication { refusal: refusal.clone(), ..site.clone() })
+}
+
+fn UnfinishedPublication.tell(site: UnfinishedPublication, outcome: PublicationOutcome) needs { ImageProgress } {
+    match outcome {
+        .Finished => ImageProgress.note("Finished an interrupted ${site.action} of ${site.service}."),
+        .Discarded => ImageProgress.note("Discarded an interrupted ${site.action} of ${site.service}; its previous data is unchanged."),
+        .Unchanged | .Deferred => {},
+    }
+}
+
+test "database commands and activation name the interrupted work as the reference does" {
+    assert publication_action(.Some("import"), false) == "restore"
+    assert publication_action(.Some("upgrade"), false) == "upgrade"
+    assert publication_action(.Some("import"), true) == "import"
+    assert publication_action(.Some("restore-native"), true) == "restore"
+    assert publication_action(.None, true) == "restore, import, or upgrade"
+}

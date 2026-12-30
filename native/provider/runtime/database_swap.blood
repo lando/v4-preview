@@ -83,10 +83,12 @@ fn publish_database_stage(stage: DatabaseStage, snapshot: str)
     let control = control_of(database.check.cancel)
     let prepared = try stage_helper(stage, [live.clone(), source], [PREPARE_DATABASE_SWAP.clone(), stage.id.clone()], control)
     if prepared is .Err(error) {
-        reprove_database_volume(database)?
-        stage_helper(stage, [live.clone()], [DISCARD_DATABASE_STAGE.clone(), stage.id.clone()],
-            engineapi.Control { deadline_ms: 30000 })?
-        clear_database_publication(catalog, directory, filename)?
+        // Whatever this leaves, the record stays with it, and the next step settles both.
+        let _ = try {
+            stage_helper(stage, [live.clone()], [DISCARD_DATABASE_STAGE.clone(), stage.id.clone()],
+                engineapi.Control { deadline_ms: 30000 })?
+            clear_database_publication(catalog, directory, filename)?
+        }
         fail error
     }
     reprove_database_volume(database)?

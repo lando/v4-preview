@@ -17,6 +17,7 @@ layer Progress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
             .Ready => {},
         }
     }
+    fn note(text: str) -> () { std.sys.Stdio.eprintln(text) }
 }
 
 /// `globaltool ensure SERVICE...` starts global services on this installation.
