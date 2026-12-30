@@ -1050,6 +1050,8 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         if found is .Some(current) {
             let owned = verify_container_owned(plan, service.name, current)?
             if change is .Replaced { reason } {
+                // Whatever the new container needs has to be there before the old one goes.
+                let _ = secrets.creation(prepared_service)?
                 report.replaced.push((service.name.clone(), reason.clone()))
                 if container_running(current) { stop_container(client, owned_container_id(owned), control)? }
                 remove_container_by_id(client, owned_container_id(owned), control)?
@@ -1186,11 +1188,11 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     let topology = desired.desired().topology()
     require_locked_app(locked, topology)?
     check_build_secrets(client, topology)?
-    let needs_secrets = topology.services.keys_view().any { name =>
-        !(topology.services.lookup(name).and_then({ move service => service.build_secrets }) ?? []).is_empty()
-    }
-    if needs_secrets && !(secrets is .Some(access) && access.matches(current)) {
-        fail Failure.Refused { message: "This app's build secrets have no reviewed access." }
+    let reviewed = secrets is .Some(access) && access.matches(current)
+    for service in topology.services.values_view() {
+        for secret in service.build_secrets ?? [] {
+            if !reviewed { fail Failure.Refused { message: "Build secret ${secret.name} has no reviewed access." } }
+        }
     }
     lower_route_urls(mut topology, mut current, route_urls)
     let order = [name.clone() for name in topology.services.keys_view()]
@@ -1242,6 +1244,7 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
         require_locked_app(locked, record.topology())?
         verify_record_placement(engine, record)?
     }
+    prepared.require_delivered(token)?
     write_ownership(locked, plan, record_engine(engine, paths), previous)?
     let control = control_of(token)
     let shared_network = ensure_networks(client, plan, control)?
