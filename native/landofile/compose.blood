@@ -92,8 +92,7 @@ priv fn resolve_include(file: str, source: str) -> str {
 }
 
 priv fn read_include(path: str) -> str needs { std.sys.Fs } fails { Error } {
-    try { std.sys.Fs.read_text(path)? } catch {
-        std.Malformed { .. } => fail Error.syntax(path, "Invalid encoding.", "Use UTF-8."),
+    try { read_landofile_text(path)? } catch {
         std.sys.IoError { .. } => fail Error {
             tag: "LandofileIncludeError",
             message: "Could not read include $path.",
@@ -305,7 +304,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     let named = ensure_name(mut doc, evaluated, folder)
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, named, mut report)
-    for item in report.issues { issues.push(Error.from_config(item)) }
+    if report.issues.len() > 0 { issues.push(Error.from_config(report.issues[0])) }
     if issues.len() > 0 || decoded.is_none() {
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
@@ -389,7 +388,7 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
     for i in 0..contents.len() {
         if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
         let parsed = parsed_root(mut doc, files[i], layers[i], contents[i], env)?
-        collect_env_node(doc, parsed, mut names)?
+        collect_env_node(doc, parsed, mut names)
         roots.push(parsed)
         let digest = layer_digest(contents[i])
         sources.push(AuthoredSource { file: files[i].clone(), layer: Layer.from_name(layers[i]), digest: digest.clone() })
