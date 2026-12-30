@@ -515,77 +515,102 @@ fn dispatch_run_lando(body: std.json.Value, path: str, depth: u64, caller: str, 
     }
 }
 
-pub fn evaluate_request(req: HttpRequest, options: HostProxyOptions) -> HostProxyAction {
-    let path = request_pathname(req.path.clone())
-    let method = req.method.clone()
-    let allowed_path = path == "/runLando" || path == "/openUrl" || path == "/openPath" ||
-        path == "/_lando/host-proxy/identify" || path == "/_lando/host-proxy/shutdown" || path == "/_lando/host-proxy/configure"
-    let is_action_path = path == "/runLando" || path == "/openUrl" || path == "/openPath"
+pub enum HostProxyAdmission {
+    Error { failure: HostProxyFailure }
+    Identify
+    Shutdown
+    NeedBody { path: str, depth: u64, caller: str }
+}
+
+/// Authenticate from headers only. The body is unread until this returns NeedBody.
+pub fn admit_host_proxy(method: str, path: str, headers: Vec<(str, str)>, options: HostProxyOptions) -> HostProxyAdmission {
+    let req = HttpRequest { method: method.clone(), path: path.clone(), headers: headers.clone(), body: "" }
+    let pathname = request_pathname(path.clone())
+    let allowed_path = pathname == "/runLando" || pathname == "/openUrl" || pathname == "/openPath" ||
+        pathname == "/_lando/host-proxy/identify" || pathname == "/_lando/host-proxy/shutdown" || pathname == "/_lando/host-proxy/configure"
+    let is_action_path = pathname == "/runLando" || pathname == "/openUrl" || pathname == "/openPath"
     let allowed_method = (is_action_path && method == "POST") ||
-        (path == "/_lando/host-proxy/identify" && method == "GET") ||
-        (path == "/_lando/host-proxy/shutdown" && method == "POST") ||
-        (path == "/_lando/host-proxy/configure" && method == "POST")
+        (pathname == "/_lando/host-proxy/identify" && method == "GET") ||
+        (pathname == "/_lando/host-proxy/shutdown" && method == "POST") ||
+        (pathname == "/_lando/host-proxy/configure" && method == "POST")
     if !allowed_method {
-        return HostProxyAction.Error { failure: HostProxyFailure {
+        return HostProxyAdmission.Error { failure: HostProxyFailure {
             tag: "HostProxyTransportUnavailableError", status: if allowed_path { 405 } else { 404 },
             message: if allowed_path { "Host-proxy method is not allowed." } else { "Host-proxy route was not found." },
         } }
     }
-    if path.starts_with("/_lando/host-proxy/") {
+    if pathname.starts_with("/_lando/host-proxy/") {
         let control = header_value(req.clone(), "x-lando-host-proxy-control")
         let has_credentials = false
-        for pair in req.headers {
+        for pair in headers {
             if pair.0 == "authorization" || pair.0 == "x-lando-host-proxy-session" || pair.0 == "x-lando-host-proxy-app" { has_credentials = true }
         }
-        let headers = request_headers(req.clone(), options.clone())
-        let creds_ok = constant_time_equal(headers.2, options.session.token) &&
-            constant_time_equal(headers.0, options.session.session_id) &&
-            constant_time_equal(headers.1, options.session.app_id)
+        let parsed = request_headers(req.clone(), options.clone())
+        let creds_ok = constant_time_equal(parsed.2, options.session.token) &&
+            constant_time_equal(parsed.0, options.session.session_id) &&
+            constant_time_equal(parsed.1, options.session.app_id)
         let denied = !constant_time_equal(control, options.session.control_token) ||
-            ((has_credentials || path == "/_lando/host-proxy/configure") && !creds_ok)
+            ((has_credentials || pathname == "/_lando/host-proxy/configure") && !creds_ok)
         if denied {
-            return HostProxyAction.Error { failure: HostProxyFailure {
+            return HostProxyAdmission.Error { failure: HostProxyFailure {
                 tag: "HostProxyAuthenticationError", status: 401, message: "unauthorized",
             } }
         }
-        if path == "/_lando/host-proxy/identify" { return HostProxyAction.Identify }
-        if path == "/_lando/host-proxy/configure" { return HostProxyAction.Configure { body: req.body.clone() } }
-        return HostProxyAction.Shutdown
+        if pathname == "/_lando/host-proxy/identify" { return HostProxyAdmission.Identify }
+        if pathname == "/_lando/host-proxy/configure" {
+            return HostProxyAdmission.NeedBody { path: pathname, depth: 0, caller: parsed.4.clone() }
+        }
+        return HostProxyAdmission.Shutdown
     }
-    let headers = request_headers(req.clone(), options.clone())
-    if authentication_failure(headers.0.clone(), headers.1.clone(), headers.2.clone(), options.session.clone()) is .Some(failure) {
-        return HostProxyAction.Error { failure: failure }
+    let parsed = request_headers(req, options.clone())
+    if authentication_failure(parsed.0.clone(), parsed.1.clone(), parsed.2.clone(), options.session.clone()) is .Some(failure) {
+        return HostProxyAdmission.Error { failure: failure }
     }
-    let parsed_depth = parse_depth(headers.3.clone())
+    let parsed_depth = parse_depth(parsed.3.clone())
     if parsed_depth is .None || (parsed_depth ?? 0) >= options.max_depth {
-        let depth = match parsed_depth { .Some(v) => if v > 2147483647 { 2147483647 } else { v }, .None => 0 }
-        let _ = depth
-        return HostProxyAction.Error { failure: HostProxyFailure {
+        return HostProxyAdmission.Error { failure: HostProxyFailure {
             tag: "HostProxyRecursionError", status: 500,
             message: "Nested host-proxy runLando calls are not allowed.",
             remediation: Option.Some("Run nested Lando lifecycle commands on the host instead of through the container shim."),
         } }
     }
     if options.active >= options.concurrency {
-        return HostProxyAction.Error { failure: HostProxyFailure {
+        return HostProxyAdmission.Error { failure: HostProxyFailure {
             tag: "HostProxyBackpressureError", status: 429,
             message: "The host-proxy runLando transport is saturated.",
             remediation: Option.Some("Retry after the current in-container Lando command finishes."),
         } }
     }
-    let body = request_body_json(req.clone()) ?? return HostProxyAction.Error { failure: invalid_request_failure() }
-    if path == "/runLando" {
-        return dispatch_run_lando(body, path, parsed_depth ?? 0, headers.4.clone(), options)
+    HostProxyAdmission.NeedBody { path: pathname, depth: parsed_depth ?? 0, caller: parsed.4.clone() }
+}
+
+fn dispatch_admitted_body(body: str, path: str, depth: u64, caller: str, options: HostProxyOptions) -> HostProxyAction {
+    if path == "/_lando/host-proxy/configure" {
+        return HostProxyAction.Configure { body: body.clone() }
     }
-    let tag = json_string(body.clone(), "_tag") ?? ""
+    let parsed = request_body_json(HttpRequest { method: "POST", path: path.clone(), headers: [], body: body.clone() }) ??
+        return HostProxyAction.Error { failure: invalid_request_failure() }
+    if path == "/runLando" {
+        return dispatch_run_lando(parsed, path, depth, caller, options)
+    }
+    let tag = json_string(parsed.clone(), "_tag") ?? ""
     if path == "/openUrl" {
         if tag != "openUrl" { return HostProxyAction.Error { failure: invalid_request_failure() } }
-        let url = json_string(body, "url") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
-        return HostProxyAction.OpenUrl { url: url, depth: parsed_depth ?? 0, caller: headers.4.clone() }
+        let url = json_string(parsed, "url") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+        return HostProxyAction.OpenUrl { url: url, depth: depth, caller: caller.clone() }
     }
     if tag != "openPath" { return HostProxyAction.Error { failure: invalid_request_failure() } }
-    let path_value = json_string(body, "path") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
-    HostProxyAction.OpenPath { path: path_value, depth: parsed_depth ?? 0, caller: headers.4.clone() }
+    let path_value = json_string(parsed, "path") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+    HostProxyAction.OpenPath { path: path_value, depth: depth, caller: caller.clone() }
+}
+
+pub fn evaluate_request(req: HttpRequest, options: HostProxyOptions) -> HostProxyAction {
+    match admit_host_proxy(req.method.clone(), req.path.clone(), req.headers.clone(), options.clone()) {
+        .Error { failure } => HostProxyAction.Error { failure: failure },
+        .Identify => HostProxyAction.Identify,
+        .Shutdown => HostProxyAction.Shutdown,
+        .NeedBody { path, depth, caller } => dispatch_admitted_body(req.body.clone(), path, depth, caller, options),
+    }
 }
 
 pub fn validate_open_url(url_text: str, allowed_schemes: Vec<str>) -> OpenResult {

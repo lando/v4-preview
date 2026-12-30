@@ -30,6 +30,18 @@ test "host-proxy authentication failures and recursion limits match the referenc
         },
         _ => assert false,
     }
+    let malformed = evaluate_request(hp_request("POST", "/runLando", [], "{not-json}"), opts.clone())
+    match malformed {
+        .Error { failure: f } => {
+            assert f.status == 401 && f.tag == "HostProxyAuthenticationError"
+        },
+        _ => assert false,
+    }
+    let headers_only = admit_host_proxy("POST", "/runLando", [], opts.clone())
+    match headers_only {
+        .Error { failure: f } => { assert f.status == 401 && f.reason == Option.Some("missing") },
+        _ => assert false,
+    }
     let cross_headers: Vec<(str, str)> = [
         ("authorization", "Bearer tok"), ("x-lando-host-proxy-app", "other"),
         ("x-lando-host-proxy-session", "s1"),
