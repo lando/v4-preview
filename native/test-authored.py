@@ -175,6 +175,9 @@ def acceptance_cases():
         yield f"numeric selector {index}", files, args
     for label, files, args, _ in cases():
         yield label, files, args
+    yield "missing set value", VALID, ["app:config", "set", "name", "--local", "--format=json"]
+    yield "missing unset key", VALID, ["app:config:unset", "--format=json"]
+    yield "missing editor", VALID, ["app:config:edit", "--format=json"]
     yield from explain_cases()
 
 

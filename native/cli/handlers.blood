@@ -17,6 +17,9 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "meta:recipes:describe" { return .Some(recipes(id, inv)) }
     if id == "meta:templates:describe" { return .Some(describe_template(inv, host)) }
     if id == "app:config" { return .Some(app_config_read(id, inv)) }
+    if id == "app:config:set" { return .Some(app_config_mutation(id, inv)) }
+    if id == "app:config:unset" { return .Some(app_config_mutation(id, inv)) }
+    if id == "app:config:edit" { return .Some(app_config_mutation(id, inv)) }
     if id == "app:config:explain" { return .Some(app_config_explain(id, inv)) }
     if id == "app:config:validate" { return .Some(app_config_validate(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }

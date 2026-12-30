@@ -3278,6 +3278,75 @@
     ]
   },
   {
+    "label": "missing set value",
+    "args": [
+      "app:config",
+      "set",
+      "name",
+      "--local",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"`app config set` requires a <key.path> and a <value>.\",\"remediation\":\"Usage: `lando app config set --local <key.path> <value>`.\",\"issues\":[{\"path\":[],\"message\":\"Missing key path or value.\"}],\"file\":\"\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "missing unset key",
+    "args": [
+      "app:config:unset",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:unset\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"`app config unset` requires a <key.path>.\",\"remediation\":\"Usage: `lando app config unset <key.path>`.\",\"issues\":[{\"path\":[],\"message\":\"Missing key path or value.\"}],\"file\":\"\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "missing editor",
+    "args": [
+      "app:config:edit",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:edit\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"No editor is configured.\",\"remediation\":\"Set `$VISUAL` or `$EDITOR`, or pass `--editor <bin>`.\",\"issues\":[{\"path\":[],\"message\":\"Neither $VISUAL nor $EDITOR is set.\"}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
     "label": "recipe-managed",
     "args": [
       "app:config:explain",
