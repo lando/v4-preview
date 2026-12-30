@@ -52,7 +52,7 @@ def load_plan(fake_root):
 
 
 class FakeEngine:
-    def __init__(self, plan, scenario="apply"):
+    def __init__(self, plan, scenario="apply", *, docker_minimum="1.43"):
         self.dir = tempfile.TemporaryDirectory(dir="/tmp")
         self.path = os.path.join(self.dir.name, "e.sock")
         self.sock = socket.socket(socket.AF_UNIX)
@@ -60,6 +60,7 @@ class FakeEngine:
         self.sock.listen(32)
         self.plan = plan
         self.scenario = scenario
+        self.docker_minimum = docker_minimum
         self.lock = threading.Lock()
         self.requests = []
         self.networks = {}
@@ -159,10 +160,18 @@ class FakeEngine:
         route = path.split("?", 1)[0]
         query = path.split("?", 1)[1] if "?" in path else ""
         if self.scenario == "docker":
-            if route == "/v1.44/info" and method == "GET":
+            if not route.startswith(("/v1.43/", "/v1.44/")) or "/libpod/" in route:
+                self.send(c, 400)
+                return
+            version, route = route.split("/", 2)[1:]
+            if version == "v1.43" and self.docker_minimum == "1.44":
+                self.send(c, 400, '{"message":"client version 1.43 is too old"}',
+                          extra="Min-API-Version: 1.44\r\nAPI-Version: 1.44\r\n")
+                return
+            if route == "info" and method == "GET":
                 self.send(c, 200, '{"ID":"test-docker-engine","DockerRootDir":"/var/lib/docker"}')
                 return
-            if route == "/v1.44/images/create" and method == "POST":
+            if route == "images/create" and method == "POST":
                 expected = "fromImage=test%2Fimage&tag=1"
                 if self.plan["services"]["web"]["artifact"].get("digest"):
                     expected = "fromImage=test%2Fimage%3A1%40sha256%3A" + "f" * 64
@@ -172,16 +181,13 @@ class FakeEngine:
                 self.docker_image = True
                 self.send(c, 200, '{"status":"Pulled"}\n')
                 return
-            if route.startswith("/v1.44/images/test%2Fimage%3A1") and route.endswith("/json") and method == "GET":
+            if route.startswith("images/test%2Fimage%3A1") and route.endswith("/json") and method == "GET":
                 if self.docker_image:
                     self.send(c, 200, '{"Id":"img-1","Config":{"User":""}}')
                 else:
                     self.send(c, 404)
                 return
-            if not route.startswith("/v1.44/") or "/libpod/" in route:
-                self.send(c, 400)
-                return
-            route = "/v6.0.0/" + route[len("/v1.44/"):]
+            route = "/v6.0.0/" + route
             if route.startswith("/v6.0.0/networks/") and route.endswith("/connect") and method == "POST":
                 name = route[len("/v6.0.0/networks/"):-len("/connect")]
                 data = json.loads(body)
@@ -201,11 +207,11 @@ class FakeEngine:
             else:
                 self.send(c, 404, '{"message":"not found"}')
             return
-        create_network = "/v6.0.0/networks/create" if self.scenario == "docker" else "/v6.0.0/libpod/networks/create"
-        if route == create_network and method == "POST":
+        if route in ("/v6.0.0/networks/create", "/v6.0.0/libpod/networks/create") and method == "POST":
             data = json.loads(body)
-            name = data["Name" if self.scenario == "docker" else "name"]
-            labels = data["Labels" if self.scenario == "docker" else "labels"]
+            compat = route == "/v6.0.0/networks/create"
+            name = data["Name" if compat else "name"]
+            labels = data["Labels" if compat else "labels"]
             self.networks[name] = {"Id": "netid-" + name, "Name": name, "Driver": "bridge",
                                    "Labels": labels}
             self.send(c, 201, json.dumps({"Id": self.networks[name]["Id"]}))
@@ -561,6 +567,16 @@ def wire_selection(probe, check):
                 check("Docker gateway priority uses the daemon-advertised API",
                       any(row["path"] == "/v1.48/containers/create" for row in engine.requests) and
                       endpoints.get("lando-app", {}).get("GwPriority") == 1)
+            else:
+                networks = [(route, json.loads(body)) for method, route, _, body in writes
+                            if method == "POST" and route.endswith("networks/create")]
+                check("Podman creates the private metric-50 bridge before the shared default bridge",
+                      [(route, {key: value for key, value in body.items() if key not in ("Labels", "labels")})
+                       for route, body in networks] == [
+                          ("libpod/networks/create", {"name": "lando-app", "driver": "bridge",
+                                                      "dns_enabled": True, "options": {"metric": "50"}}),
+                          ("networks/create", {"Name": "lando_bridge_wire", "Driver": "bridge"}),
+                      ])
 
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         plan = load_plan(root)
@@ -759,30 +775,54 @@ def main():
             plan["provider"] = plan["services"]["web"]["provider"] = "docker"
             if digest is not None:
                 plan["services"]["web"]["artifact"]["digest"] = digest
-            engine = FakeEngine(plan, "docker")
+            minimum = "1.43" if digest is None else "1.44"
+            engine = FakeEngine(plan, "docker", docker_minimum=minimum)
             try:
                 desired = Path(root) / "plan.json"
                 desired.write_text(json.dumps(plan))
                 preparing = subprocess.run([str(probe), str(desired), engine.path, "prepare", "--docker"],
                                            capture_output=True, text=True, timeout=30)
                 source = "tag" if digest is None else "digest"
+                preferred = ["/v1.43/info"]
+                initial_reads = preferred if digest is None else [*preferred, "/v1.44/info"]
                 check(f"prepare pulls Docker image by {source} before creating app resources",
                       preparing.returncode == 0 and engine.docker_image and
-                      engine.created_labels is None and not engine.networks,
-                      preparing.stderr.strip())
+                      engine.created_labels is None and not engine.networks and
+                      [path for _, path, _ in engine.requests[:len(initial_reads)]] == initial_reads,
+                      f"{preparing.stderr.strip()} {engine.requests[:len(initial_reads)]}")
                 first = run_apply(probe, plan, engine, docker=True)
                 warm = run_apply(probe, plan, engine, docker=True)
                 pulls = [path for method, path, _ in engine.requests
-                         if method == "POST" and path.startswith("/v1.44/images/create?")]
+                         if method == "POST" and path.startswith(f"/v{minimum}/images/create?")]
                 creates = [path for method, path, _ in engine.requests
-                           if method == "POST" and path.startswith("/v1.44/containers/create?")]
+                           if method == "POST" and path.startswith(f"/v{minimum}/containers/create?")]
                 check(f"Docker pulls by {source}, then reuses the same container",
                       first.returncode == warm.returncode == 0 and
                       json.loads(first.stdout)["created"] == ["web"] and
                       json.loads(warm.stdout)["reused"] == ["web"] and
                       len(pulls) == len(creates) == 1 and
-                      all(path.startswith("/v1.44/") for _, path, _ in engine.requests),
+                      all(path.startswith(f"/v{minimum}/") for _, path, _ in engine.requests
+                          if path != "/v1.43/info"),
                       f"first={first.stderr.strip()} warm={warm.stderr.strip()}")
+            finally:
+                engine.close()
+
+    for mapping, expected_namespace in (("userns-keep-id", "keep-id:uid=1801,gid=1802"), ("image-renumber", None)):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            service = plan["services"]["web"]
+            plan["provider"] = service["provider"] = "docker"
+            service["projectUser"] = {"name": "project", "uid": 1801, "gid": 1802}
+            service["processUser"] = {"source": "project-user", "user": "1801:1802"}
+            service["extensions"]["@lando/core/project-user-mapping"] = mapping
+            engine = FakeEngine(plan, "docker")
+            try:
+                result = run_apply(probe, plan, engine, docker=True)
+                creates = [json.loads(body) for method, path, body in engine.requests
+                           if method == "POST" and "/containers/create?" in path]
+                check(f"Docker lowers the planned {mapping} project user",
+                      result.returncode == 0 and len(creates) == 1 and creates[0]["User"] == "1801:1802" and
+                      creates[0]["HostConfig"].get("UsernsMode") == expected_namespace, result.stderr.strip())
             finally:
                 engine.close()
 

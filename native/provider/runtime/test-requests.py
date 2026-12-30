@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
-from request_capture import AppliedInput, Recorder, Sandbox, Step
+from request_capture import AppliedInput, PinnedFile, Recorder, Sandbox, Step
 from request_compare import compare_phases
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[1]
@@ -62,7 +62,7 @@ def native_admission(binary, app, sandbox, socket, dialects):
     return outcomes
 
 
-def run_case(source, stored, workspace, ref, probe, helper, version, dialects, lifecycle, cli):
+def run_case(source, stored, workspace, ref, probe, helper, version, dialects, lifecycle, cli, pinned_cache):
     workspace.mkdir()
     app = workspace / "app"
     shutil.copytree(source, app, symlinks=True)
@@ -85,6 +85,15 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
         .replace(old_data, str(data))
         .replace(saved["identity"]["ownerKey"], owner_key)
     )
+    pins = {
+        PinnedFile(item["contextName"], item["sha256"])
+        for service in saved["services"].values()
+        for step in service.get("extensions", {}).get("@lando/core/service-features", {}).get("buildSteps", [])
+        if step.get("phase") == "build"
+        for item in step.get("acquisitions", [])
+        if item.get("kind") == "file"
+    }
+    missing = set()
     shutil.rmtree(host)
     for dialect in dialects:
         for side in ("reference", "native"):
@@ -93,6 +102,9 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
             shutil.copytree(source, app, symlinks=True)
             env = fixture_env(host, version, workspace.parent / "home")
             env["LANDO_CONTAINER_HELPER_DIR"] = str(helper.parent.parent)
+            for pin in pins:
+                if pinned_cache is None or not pin.seed(pinned_cache, host, reference=side == "reference"):
+                    missing.add(pin.name)
             plan = json.loads(plan_text)
             plan.pop("engineIdentity", None)
             plan.get("extensions", {}).pop("@lando/core/engine-identity", None)
@@ -120,6 +132,8 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
                 receipt = data / "plugin-state" / "@lando" / f"provider-{provider}" / "applied-plans" / f"{plan['id']}.json"
                 applied = AppliedInput(receipt, workspace / f"{dialect}-applied.json")
                 flags = [f"--helper-bin={helper}", f"--cache-root={env['LANDO_USER_CACHE_ROOT']}"]
+                if pinned_cache is not None:
+                    flags.append(f"--acquisition-root={host / 'acquisitions'}")
                 flags += ["--docker"] if dialect == "docker" else []
                 steps = []
                 for name, action in lifecycle:
@@ -141,7 +155,7 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects, l
                 suffix = "" if name == "apply" else f"-{name}"
                 (workspace / f"{dialect}-{side}{suffix}.json").write_text(json.dumps(captured, indent=2))
             shutil.rmtree(host)
-    return {}
+    return {"missingPinnedFiles": sorted(missing)} if missing else {}
 
 
 def main():
@@ -154,6 +168,7 @@ def main():
     parser.add_argument("--dialect", choices=["docker", "podman"], action="append")
     parser.add_argument("--case", action="append")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--pinned-file-cache", type=Path, help="Read-only source cache file/ directory to seed pinned inputs")
     parser.add_argument("corpus", type=Path, nargs="+")
     args = parser.parse_args()
     output = args.output.resolve()
@@ -187,9 +202,9 @@ def main():
     def record(case):
         app, stored, workspace = case
         result = run_case(app, stored, workspace, ref, args.probe.resolve(), oracle / HELPER,
-                          version, dialects, steps, args.native_cli.resolve())
+                          version, dialects, steps, args.native_cli.resolve(), args.pinned_file_cache)
         counts = Counter()
-        if not result:
+        if "planner" not in result:
             for dialect in dialects:
                 compared = compare_phases(workspace, dialect, [name for name, _ in steps])
                 result.update(compared)

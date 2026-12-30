@@ -125,7 +125,7 @@ priv fn archive_attach(client: Client, id: str, control: engineapi.Control, emit
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "attach"]),
         [("stream", "true"), ("stdout", "true"), ("stderr", "true")])
-    let req = engineapi.Request { method: .Post, path: "${prefix(client.runtime)}$path", control, upgrade: true }
+    let req = engineapi.Request { method: .Post, path: "${prefix(client)}$path", control, upgrade: true }
     let channel = match try engineapi.open_duplex(mutation_endpoint(client)?, req) {
         .Ok(open) => open,
         .Err(error) => fail transport("volume.archive.attach", error),
