@@ -696,7 +696,7 @@ pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: s
 }
 
 pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
-    env: state.Env, options: DoctorOptions, version: str) -> ProviderSectionResult needs {
+    env: state.Env, options: DoctorOptions, version: str) -> ProviderSectionResult needs { fetch.Native,
     std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, state.StateHost,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
@@ -763,30 +763,11 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     }
     // Proxy contributions in bundled plugin order.
     let platform_name = platform.clone()
-    let live_or_unverified = facts.state == "running" ||
-        (id == "lando" && lstat_host(paths.provider_socket_path) is .Some(stat) && stat.kind == "socket")
     if proxy_tls_check(observe_proxy_tls(paths.clone())) is .Some(finding) {
         findings.push(at("provider", finding))
     }
-    if live_or_unverified {
-        let pair = acquisition_publish_pair(paths)
-        let bin = resolve_runtime_bin_dir(paths)
-        let bin_opt: Option<str> = if bin.is_empty() { .None } else { .Some(bin) }
-        let http = observe_loopback_snapshot(pair.0, "http", bin_opt, platform)
-        let https = observe_loopback_snapshot(pair.1, "https", bin_opt, platform, false)
-        if http.kind == "leftover-rootlessport" {
-            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTP forwarder could not be associated with a stopped router."))
-        }
-        if https.kind == "unknown" {
-            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTPS forwarder's HTTP response was not verified."))
-        }
-        for finding in proxy_loopback_ports_checks(if http.kind == "leftover-rootlessport" { [https] } else { [http, https] }) {
-            findings.push(at("provider", finding.clone()))
-        }
-    } else {
-        for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
-            findings.push(at("provider", finding.clone()))
-        }
+    for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
+        findings.push(at("provider", finding.clone()))
     }
     let claim = preferred_claim(paths.clone())
     let bin = resolve_runtime_bin_dir(paths.clone())
@@ -796,19 +777,9 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         claim, bin_opt, current_root) {
         findings.push(at("provider", finding.clone()))
     }
-    if live_or_unverified {
-        let (http, https, bind) = advertised_pair(paths)
-        let host = advertised_probe_host(bind)
-        let snapshot = observe_advertised_snapshot(host, http, "http")
-        if advertised_proxy_ports_check(host, [snapshot]) is .Some(finding) { findings.push(at("provider", finding)) }
-        if tcp_probe(host, https, 200) != "refused" {
-            skipped.push(unchecked("provider", "proxy-advertised-ports", "The advertised HTTPS port's HTTP response was not verified."))
-        }
-    } else {
-        let advertised = observe_advertised_proxy_ports(paths.clone())
-        if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
-            findings.push(at("provider", finding))
-        }
+    let advertised = observe_advertised_proxy_ports(paths.clone())
+    if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
+        findings.push(at("provider", finding))
     }
     if router_file_watcher_check(observe_watcher_record(paths.clone()), platform_name.clone()) is .Some(finding) {
         findings.push(at("provider", finding))
@@ -865,7 +836,6 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     }
     if facts.state == "running" {
         if id == "lando" {
-            skipped.push(unchecked("provider", "provider-advisory", "The selected provider's advisory details are unavailable."))
             match observe_oom(paths) {
                 .Observed(events) => for event in events { findings.push(oom_finding(event)) },
                 .Absent => {},

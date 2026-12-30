@@ -30,6 +30,7 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
 }
 
 pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
+    fetch.Native,
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let started = std.sys.Clock.now()
