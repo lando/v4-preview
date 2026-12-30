@@ -142,9 +142,12 @@ fn ensure_nft(paths: state.Paths, platform: str) -> Result<(), Failure>
     needs { acquire.Sources, std.sys.Fs, std.sys.Process, std.sys.Env, state.StateHost } {
     let bin = paths.runtime_bin_dir
     let marker = std.path.join(bin, NFT_MARKER.clone())
-    if nft_usable(paths) && (!(std.sys.Fs.exists(marker) ?? false) ||
-        read_owned_text(bin, NFT_MARKER.clone(), 128).map({ move value => value.trim() }) == .Some(NFT_VERSION.clone())) {
-        return .Ok(())
+    if nft_usable(paths) {
+        let version = read_owned_text(bin, NFT_MARKER.clone(), 128).map({ move value => value.trim() })
+        if version == .Some(NFT_VERSION.clone()) { return .Ok(()) }
+        // A bundle may ship nft without a marker. Our wrapper is published before its marker.
+        if !(std.sys.Fs.exists(marker) ?? false) &&
+            read_owned_text(bin, "nft", NFT_WRAPPER.len()) != .Some(NFT_WRAPPER.clone()) { return .Ok(()) }
     }
     let packages = nft_packages(platform)
     if packages.is_empty() { return .Err(nft_failure("No pinned nft helper packages for $platform.")) }

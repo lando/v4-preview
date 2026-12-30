@@ -3,6 +3,7 @@
 // and per-thread app-lock reentry tracking for same-process nesting.
 #include <stdint.h>
 #include <stddef.h>
+#include "private_write.h"
 #if defined(_MSC_VER)
 #define LANDO_STATE_TLS __declspec(thread)
 #else
@@ -11,6 +12,10 @@
 
 #if defined(_WIN32)
 int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return 0; }
+int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
+    (void)fd;
+    return lando_state_write_access_v1(mode, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+}
 int64_t lando_state_consent_owner_v1(int32_t fd) { (void)fd; return -1; }
 int64_t lando_state_consent_mode_v1(int32_t fd) { (void)fd; return -1; }
 int64_t lando_state_managed_mode_v1(int32_t fd, uint32_t mode) { (void)fd; (void)mode; return -1; }
@@ -25,6 +30,17 @@ int64_t lando_state_fd_owner_v1(int32_t fd) {
     if (fstat(fd, &st) != 0) return -1;
     if (st.st_uid != geteuid()) return -2;
     return 0;
+}
+int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
+    struct stat st, after;
+    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 07777) != (mode & 07777))
+        return -1;
+    if (st.st_uid != geteuid()) return -2;
+    uint32_t access = lando_state_write_access_v1(st.st_mode, st.st_gid, st.st_uid, st.st_uid);
+    if (fstat(fd, &after) != 0 || after.st_dev != st.st_dev || after.st_ino != st.st_ino ||
+        after.st_uid != st.st_uid || after.st_gid != st.st_gid || after.st_mode != st.st_mode)
+        return -1;
+    return access;
 }
 int64_t lando_state_consent_owner_v1(int32_t fd) {
     return lando_state_fd_owner_v1(fd);
