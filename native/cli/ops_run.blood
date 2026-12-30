@@ -9,7 +9,7 @@ fn unported_flags(id: str) -> Vec<str> {
         "app:start" => ["park", "web", "no-snapshot", "restore-point"],
         "app:restart" => ["no-snapshot", "restore-point"],
         "app:rebuild" => ["no-snapshot", "restore-point"],
-        "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
+        "app:destroy" => ["provider", "root", "purge", "purge-caches"],
         "app:info" => ["deep", "create-config", "web"],
         "app:exec" => ["interactive"],
         "apps:list" => ["prune"],
@@ -108,7 +108,17 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
     let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
-    if previews && inv.trust_project { return preview_conflict(id, inv) }
+    if previews && inv.trust_project {
+        return refused_flags(id, "trust-project", "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval.",
+            "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.", inv)
+    }
+    if id == "app:destroy" && is_set(input, "keep-data") {
+        let against = ["volumes", "purge"].to_vec().filter { name => is_set(input, name) }
+        if !against.is_empty() {
+            return refused_flags(id, "keep-data", "lando destroy: --keep-data cannot be combined with ${std.text.join(against.map { name => "--$name" }, " or ")}.",
+                "Keep --keep-data and remove --volumes and --purge, or omit --keep-data to delete named data volumes.", inv)
+        }
+    }
     for name in unported_flags(id) {
         if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
@@ -128,6 +138,10 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    if id == "app:destroy" && is_set(input, "dry-run") {
+        let keep_data = is_set(input, "keep-data")
+        return run_destroy_preview(request, keep_data, inv) catch { error => ops_failure(id, error, "", inv) }
     }
     let observer: Option<str> = .None
     let info_error: Option<sdk.PluginError> = .None
@@ -215,22 +229,20 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     }
 }
 
-fn preview_conflict(id: str, inv: Invocation) -> support.Response {
-    let message = "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval."
-    let remediation = "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first."
+fn refused_flags(id: str, flag: str, message: str, remediation: str, inv: Invocation) -> support.Response {
     if is_machine(inv) {
         let extra = Vec.new<(str, std.json.Value)>()
-        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", "trust-project"), ("kind", "flag")] {
+        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", flag.clone()), ("kind", "flag")] {
             extra.push((pair.0.clone(), std.json.Value.Str(pair.1.clone())))
         }
         let document = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
-            error: ui.TaggedError { tag: "CommandInputValidationError", message, remediation, extra },
+            error: ui.TaggedError { tag: "CommandInputValidationError", message: message.clone(), remediation: remediation.clone(), extra },
         }) }
         let yaml: Option<str> = if inv.format == "yaml" { (try ui.yaml_envelope(document)).ok() } else { .None }
         return support.Response { text: yaml ?? ui.json_envelope(document), status: 2 }
     }
-    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
-        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
+    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message.clone(), remediation: remediation.clone(),
+        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: flag.clone() },
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
     text_failure(inv, report, 2)
 }
