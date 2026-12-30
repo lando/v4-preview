@@ -36,6 +36,8 @@ pub struct Request {
     pub redirect: Redirect = .Follow
     pub control: Control = Control {}
     pub trust: Trust = Trust {}
+    /// Dial this host or address instead of the URL host. SNI and Host stay the URL host.
+    pub connection_target: Option<str> = .None
 }
 
 pub struct Response {

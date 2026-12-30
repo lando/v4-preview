@@ -196,7 +196,11 @@ priv fn exchange(request: Request, hop: Hop, total: u64,
     let addresses = match proxy {
         .Some(p) => resolve(unbracket(p.host), port_of(p))?,
         .None => {
-            let direct = resolve(host, port)?
+            let dial = match request.connection_target {
+                .Some(addr) => std.text.ascii_lower_str(unbracket(addr)),
+                .None => host.clone(),
+            }
+            let direct = resolve(dial, port)?
             if hop.previous is .Some(previous) {
                 let target = Locality.Public
                 for addr in direct {

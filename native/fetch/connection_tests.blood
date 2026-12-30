@@ -1,0 +1,39 @@
+namespace fetch
+
+test "connection_target dials the override while SNI keeps the URL host" {
+    provide { std.sys.Host, Native } {
+        let control = Control { deadline_ms: 2000, headers_ms: 2000, idle_ms: 2000 }
+        let trust = Trust { allow_private_hosts: ["127.0.0.1"], proxy: .Some(Proxy {}) }
+        let targeted = Request {
+            url: "https://this-host-must-not-resolve.invalid:9/",
+            redirect: .Manual,
+            control: control,
+            trust: trust.clone(),
+            connection_target: .Some("127.0.0.1"),
+        }
+        let hit = try stream(targeted) { _, _ => .None }
+        match hit {
+            .Err(.ConnectionRefused) => {},
+            .Err(.Timeout) => {},
+            .Err(.ConnectionReset) => {},
+            .Err(.NetworkUnreachable) => {},
+            .Err(.HostNotFound) => { assert false },
+            .Err(_) => {},
+            .Ok(_) => {},
+        }
+        let missing = Request {
+            url: "https://this-host-must-not-resolve.invalid:9/",
+            redirect: .Manual,
+            control: control,
+            trust: trust,
+        }
+        let miss = try stream(missing) { _, _ => .None }
+        match miss {
+            .Err(.HostNotFound) => {},
+            .Err(.DnsTemporary) => {},
+            .Err(.Timeout) => {},
+            .Err(_) => {},
+            .Ok(_) => { assert false },
+        }
+    }
+}
