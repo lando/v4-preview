@@ -44,11 +44,12 @@ priv fn reads_parameters(cmd: str) -> bool {
 priv fn LegacyApp.task_steps(mut app: LegacyApp, value: std.json.Value, path: Vec<str>) -> Option<Vec<TaskStep>> {
     let listed = value.is_array()
     let items: Vec<std.json.Value> = if listed { legacy_items(value) } else { [value.clone()] }
+    let places: Vec<Vec<str>> = if listed { [step_path(path, "$i") for i in 0..items.len()] } else { [path.clone()] }
     let steps: Vec<TaskStep> = []
     let failed = false
     for i in 0..items.len() {
         let item = items[i].clone()
-        let at = if listed { step_path(path, "$i") } else { path.clone() }
+        let at = places[i]
         if is_legacy_map(item) {
             let names = landofile.object_keys(item)
             let service = names.get_cloned(0) ?? "undefined"
