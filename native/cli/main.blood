@@ -85,6 +85,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if !id.is_empty() && !inv.rest.contains("--preview") {
         if prepare_command(id, mut inv) is .Some(error) { return error }
     }
+    if id.starts_with("app:worktree:") {
+        if worktree_repository_failure(id, inv) is .Some(error) { return error }
+    }
     if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
     }
