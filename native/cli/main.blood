@@ -176,7 +176,7 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     router.CertificateCrypto, router.RouteProof,
 } {
     let id = canonical(inv.command)
-    let effectful_metadata = id is "apps:init" | "apps:create" | "app:cache:refresh" | "app:trust" |
+    let effectful_metadata = id is "apps:init" | "app:cache:refresh" | "app:trust" |
         "app:config:validate" | "app:config:set" | "app:config:unset" | "app:config:edit" | "meta:plugin:run"
     if effectful_metadata && inv.error.is_empty() && inv.json_list && !inv.help && !inv.version {
         let response = if inv.has_jq { version_conflict(inv) }
@@ -184,7 +184,7 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
         return ui.committer().commit([ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)], response.status)
     }
     if run_bundled_init(inv) is .Some(status) { return status }
-    let bundled_create = templates.owned_bundled_create(args)
+    let bundled_create: Option<templates.OwnedCreate> = if inv.json_list { .None } else { templates.owned_bundled_create(args) }
     if bundled_create is .Some(request) {
         if bundled_create_environment() {
             return templates.run_owned_bundled_create(request)
