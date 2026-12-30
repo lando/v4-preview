@@ -6,7 +6,7 @@ fn global_app_root(paths: state.Paths) -> str { "${paths.roots.user_data_root}/g
 /// return what the user should know about them. They stay up when the app then fails.
 fn AppSession.start_required_globals(session: AppSession, command: str) -> Vec<Warning>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost, events.Sink }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let needed: Vec<str> = match session.desired.r#requires { .Some(value) => value.global_services.clone(), .None => [] }
     if needed.is_empty() { return [] }
@@ -30,7 +30,7 @@ fn AppSession.start_required_globals(session: AppSession, command: str) -> Vec<W
 /// one, so a problem is only noted.
 fn AppSession.start_ssh_agent(mut session: AppSession, engine: provider_runtime.CheckedEngine) -> Vec<Warning>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost, events.Sink }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     if session.desired.provider != "lando" || !needs_managed_ssh(session.desired) || session.ready_agent(engine)?.is_some() { return [] }
     let ctx = globalapp.runtime_ensure_context(session.paths, state.Env.from_process(), session.version)
