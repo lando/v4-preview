@@ -1,0 +1,124 @@
+namespace engineapi
+
+@derive(Eq, Show)
+pub enum DuplexRead { Data(Vec<u8>), Idle, Eof }
+
+linear struct Stream {
+    conn: Connection,
+    status: u64,
+    headers: Map<str, str>,
+    dec: Decoder,
+    eof: bool,
+}
+
+fn begin(endpoint: Endpoint, req: Request)
+    -> (Connection, Head) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let conn = open(endpoint, req.control)?
+    let payload = build_request(req)
+    let write_result = try conn.write_all(payload, 0)
+    if write_result is .Err(failure) {
+        conn.close()
+        fail failure
+    }
+    let head = match try read_head(mut conn) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            conn.close()
+            fail failure
+        },
+    }
+    (conn, head)
+}
+
+pub fn open_stream(endpoint: Endpoint, req: Request)
+    -> Stream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let (conn, head) = begin(endpoint, req)?
+    let mode = body_mode(req.method, head)
+    Stream {
+        conn, status: head.status, headers: head.headers,
+        dec: Decoder { mode }, eof: false,
+    }
+}
+
+
+
+pub fn Stream.header(s: Stream, name: str) -> Option<str> {
+    s.headers.lookup(name)
+}
+
+// Next decoded body bytes, or None once the response body has ended.
+pub fn Stream.next(mut s: Stream) -> Option<Vec<u8>>
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    loop {
+        let piece = pull(mut s.dec, mut s.conn.buf, s.eof)?
+        if piece is .Some(bytes) { return .Some(bytes) }
+        if s.dec.done { return .None }
+        if s.eof { fail .Protocol }
+        let n = s.conn.recv_once()?
+        if n == 0 { s.eof = true }
+    }
+}
+
+pub fn Stream.close(move s: Stream) needs { std.sys.Net, std.sys.Poll } {
+    let Stream { conn, status, headers, dec, eof } = s
+    conn.close()
+}
+
+linear struct Duplex {
+    conn: Connection,
+    status: u64,
+    headers: Map<str, str>,
+    dec: Decoder,
+    eof: bool,
+}
+
+pub fn open_duplex(endpoint: Endpoint, req: Request)
+    -> Duplex needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let (conn, head) = begin(endpoint, req)?
+    let mode = body_mode(.Post, head)
+    Duplex {
+        conn, status: head.status, headers: head.headers,
+        dec: Decoder { mode }, eof: false,
+    }
+}
+
+
+
+pub fn Duplex.header(d: Duplex, name: str) -> Option<str> {
+    d.headers.lookup(name)
+}
+
+// Reads whatever the duplex has available now, waiting up to wait_ms when only
+// idle bytes remain. An upgraded stream stays open after EOF; the caller decides.
+pub fn Duplex.read_some(mut d: Duplex, wait_ms: u64) -> DuplexRead
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    loop {
+        let piece = pull(mut d.dec, mut d.conn.buf, d.eof)?
+        if piece is .Some(bytes) { return .Data(bytes) }
+        if d.dec.done { return .Eof }
+        if d.eof { fail .Protocol }
+        if !d.conn.await_soft(wait_ms)? { return .Idle }
+        let n = d.conn.recv_once()?
+        if n == 0 { d.eof = true }
+    }
+}
+
+pub fn Duplex.write(mut d: Duplex, bytes: [u8])
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    if bytes.is_empty() { return }
+    let payload = std.bytes.Bytes.new()
+    payload.push_bytes(bytes)
+    d.conn.write_all(payload, 0)?
+}
+
+pub fn Duplex.end_stdin(mut d: Duplex) -> bool needs { std.sys.Net } {
+    match try std.sys.Net.shutdown_write(d.conn.fd) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+pub fn Duplex.close(move d: Duplex) needs { std.sys.Net, std.sys.Poll } {
+    let Duplex { conn, status, headers, dec, eof } = d
+    conn.close()
+}

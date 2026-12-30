@@ -1,0 +1,215 @@
+namespace engineapi
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    SocketMissing,
+    SocketAccessDenied,
+    ConnectionRefused,
+    Unreachable,
+    Cancelled,
+    Timeout,
+    Io,
+    Protocol,
+    TooLarge,
+    Closed,
+    InvalidRequest,
+}
+
+// A local engine endpoint. A Windows adapter adds its named-pipe variant and
+// implements the same wire operations; HTTP framing never inspects the path.
+pub enum Endpoint {
+    Unix { path: str },
+}
+
+// Per-request limits. A non-negative cancel_fd is a pipe or socketpair read end
+// that the caller owns; readability, EOF or an error on it cancels the request.
+pub struct Control {
+    pub cancel_fd: i32 = -1,
+    pub deadline_ms: u64 = 0,
+}
+
+const POLL_SLICE_NS: u64 = 50_000_000
+const RECV_LIMIT: u64 = 65536
+
+linear struct Connection {
+    fd: std.os.Fd,
+    poll: std.sys.Poller,
+    events: Vec<std.sys.PollEvent>,
+    buf: std.bytes.Bytes,
+    deadline_ns: u64,
+    cancel_fd: i32,
+}
+
+fn deadline_after(ms: u64) -> u64 {
+    if ms == 0 { return 0 }
+    let span = if ms > 1_000_000_000 { 1_000_000_000u64 } else { ms }
+    std.perf.now_ns() + span * 1_000_000
+}
+
+fn connect_failure(error: std.sys.IoError) -> Failure {
+    match error.kind {
+        .NotFound => .SocketMissing,
+        .Denied => .SocketAccessDenied,
+        .NotPermitted => .SocketAccessDenied,
+        .Other { code } => if code == std.os.ECONNREFUSED { .ConnectionRefused } else { .Io },
+        _ => .Io,
+    }
+}
+
+fn open(endpoint: Endpoint, control: Control)
+    -> Connection needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let path = match endpoint { .Unix { path } => path }
+    let fd = match try std.sys.Unix.connect(path) {
+        .Ok(value) => value,
+        .Err(error) => fail connect_failure(error),
+    }
+    std.sys.Net.set_nonblocking(fd, true) ?? {
+        std.sys.Net.close_quiet(move fd)
+        fail .Io
+    }
+    let poll = std.sys.Poll.open() ?? {
+        std.sys.Net.close_quiet(move fd)
+        fail .Io
+    }
+    let events = Vec.new<std.sys.PollEvent>()
+    let socket_raw = fd.borrow().raw_fd()
+    std.sys.Poll.register(mut poll, socket_raw, std.sys.Token { raw: 1 },
+        std.sys.Interest.of(.Readable)) ?? {
+        std.sys.Net.close_quiet(move fd)
+        let spent = poll
+        std.sys.Poll.close(mut spent) ?? ()
+        fail .Io
+    }
+    if control.cancel_fd >= 0 {
+        if (try std.sys.Poll.register(mut poll, control.cancel_fd,
+            std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))).is_err() {
+            std.sys.Net.close_quiet(move fd)
+            let spent = poll
+            std.sys.Poll.close(mut spent) ?? ()
+            fail .InvalidRequest
+        }
+    }
+    Connection {
+        fd, poll, events, buf: std.bytes.Bytes.new(),
+        deadline_ns: deadline_after(control.deadline_ms),
+        cancel_fd: control.cancel_fd,
+    }
+}
+
+fn Connection.close(move c: Connection) needs { std.sys.Net, std.sys.Poll } {
+    let Connection { fd, poll, buf, events, deadline_ns, cancel_fd } = c
+    std.sys.Net.close_quiet(move fd)
+    let spent = poll
+    std.sys.Poll.close(mut spent) ?? ()
+}
+
+fn timed_out(c: Connection) -> bool {
+    c.deadline_ns != 0 && std.perf.now_ns() >= c.deadline_ns
+}
+
+// Waits until the socket is ready in the requested direction, a cancel event
+// arrives, or the deadline passes.
+fn Connection.await(mut c: Connection, want: std.sys.InterestFlag) -> bool needs { std.sys.Poll } fails { Failure } {
+    let socket_raw = c.fd.borrow().raw_fd()
+    std.sys.Poll.modify(mut c.poll, socket_raw, std.sys.Token { raw: 1 },
+        std.sys.Interest.of(want)) ?? fail .Io
+    loop {
+        let timeout = if c.deadline_ns == 0 {
+            POLL_SLICE_NS
+        } else {
+            let now = std.perf.now_ns()
+            if now >= c.deadline_ns { fail .Timeout }
+            let left = c.deadline_ns - now
+            if left < POLL_SLICE_NS { left } else { POLL_SLICE_NS }
+        }
+        let ready = std.sys.Poll.wait(mut c.poll, mut c.events, .Some(timeout)) ?? fail .Io
+        if ready == 0 {
+            if timed_out(c) { fail .Timeout }
+            continue
+        }
+        let socket_ready = false
+        let cancelled = false
+        let timeout = false
+        if c.deadline_ns != 0 && std.perf.now_ns() >= c.deadline_ns { timeout = true }
+        for event in c.events {
+            if event.token == (std.sys.Token { raw: 2 }) {
+                if event.readable || event.hangup || event.error { cancelled = true }
+            } else if event.token == (std.sys.Token { raw: 1 }) {
+                if event.readable || event.writable || event.hangup || event.error { socket_ready = true }
+            }
+        }
+        if cancelled { fail .Cancelled }
+        if timeout { fail .Timeout }
+        if socket_ready { return true }
+    }
+}
+
+// Reads more response bytes into the connection buffer. Returns 0 at EOF.
+fn Connection.fill(mut c: Connection) -> u64 needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    loop {
+        match try std.sys.Net.recv_upto(c.fd, mut c.buf, RECV_LIMIT) {
+            .Ok(n) => return n,
+            .Err(error) => match error.kind {
+                .WouldBlock => {
+                    let _ = c.await(.Readable)?
+                    continue
+                },
+                .BrokenPipe => return 0,
+                .Other { code } => if code == std.os.ECONNRESET { return 0 } else { fail .Io },
+                _ => fail .Io,
+            },
+        }
+    }
+}
+
+fn Connection.write_all(mut c: Connection, bytes: std.bytes.Bytes, from: u64) needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let at = from
+    while at < bytes.len() {
+        match try std.sys.Net.send_from(c.fd, bytes, at) {
+            .Ok(n) => at += n,
+            .Err(error) => match error.kind {
+                .WouldBlock => {
+                    let _ = c.await(.Writable)?
+                },
+                .BrokenPipe => fail .Closed,
+                _ => fail .Io,
+            },
+        }
+    }
+}
+
+// Non-blocking read of whatever is ready. 0 means EOF, -1 means nothing was
+// ready; positive counts are bytes appended to the connection buffer.
+fn Connection.recv_once(mut c: Connection) -> i64 needs { std.sys.Net } fails { Failure } {
+    match try std.sys.Net.recv_upto(c.fd, mut c.buf, RECV_LIMIT) {
+        .Ok(n) => n.to_i64(),
+        .Err(error) => match error.kind {
+            .WouldBlock => -1,
+            .BrokenPipe => 0,
+            .Other { code } => if code == std.os.ECONNRESET { 0 } else { fail .Io },
+            _ => fail .Io,
+        },
+    }
+}
+
+// Waits up to wait_ms for the socket to be readable. Returns false when the
+// wait elapsed with nothing ready.
+fn Connection.await_soft(mut c: Connection, wait_ms: u64) -> bool needs { std.sys.Poll } fails { Failure } {
+    let socket_raw = c.fd.borrow().raw_fd()
+    std.sys.Poll.modify(mut c.poll, socket_raw, std.sys.Token { raw: 1 },
+        std.sys.Interest.of(.Readable)) ?? fail .Io
+    let span = if wait_ms > 1000 { 1000u64 } else { wait_ms }
+    let timeout = span * 1_000_000
+    let ready = std.sys.Poll.wait(mut c.poll, mut c.events, .Some(timeout)) ?? fail .Io
+    if c.deadline_ns != 0 && std.perf.now_ns() >= c.deadline_ns { fail .Timeout }
+    let socket_ready = false
+    for event in c.events {
+        if event.token == (std.sys.Token { raw: 2 }) {
+            if event.readable || event.hangup || event.error { fail .Cancelled }
+        } else if event.token == (std.sys.Token { raw: 1 }) {
+            if event.readable || event.writable || event.hangup || event.error { socket_ready = true }
+        }
+    }
+    if ready == 0 { return false }
+    socket_ready
+}

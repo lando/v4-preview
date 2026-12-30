@@ -1,0 +1,362 @@
+namespace engineapi
+
+@derive(Copy, Eq, Show)
+pub enum Method { Get, Head, Post, Put, Delete }
+
+fn method_text(method: Method) -> str {
+    match method {
+        .Get => "GET",
+        .Head => "HEAD",
+        .Post => "POST",
+        .Put => "PUT",
+        .Delete => "DELETE",
+    }
+}
+
+pub struct Header {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct Request {
+    pub method: Method
+    pub path: str
+    pub body: Vec<u8> = []
+    pub content_type: str = ""
+    pub headers: Vec<Header> = []
+    pub upgrade: bool = false
+    pub control: Control = Control {}
+}
+
+pub struct Response {
+    pub status: u64
+    pub headers: Map<str, str>
+    pub body: Vec<u8>
+}
+
+const HEAD_LIMIT: u64 = 65536
+const BODY_LIMIT: u64 = 67108864
+const PIECE_LIMIT: u64 = 65536
+
+fn find_crlf(bytes: [u8], from: u64) -> Option<u64> {
+    if bytes.len() < 2 || from + 1 >= bytes.len() { return .None }
+    let i = from
+    while i + 1 < bytes.len() {
+        if bytes[i] == 13 && bytes[i + 1] == 10 { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn find_header_end(bytes: [u8]) -> Option<u64> {
+    if bytes.len() < 4 { return .None }
+    let i: u64 = 0
+    while i + 3 < bytes.len() {
+        if bytes[i] == 13 && bytes[i + 1] == 10 && bytes[i + 2] == 13 && bytes[i + 3] == 10 {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+struct Head {
+    status: u64,
+    headers: Map<str, str>,
+}
+
+fn parse_head(text: str) -> Head fails { Failure } {
+    let lines = text.split("\r\n")
+    if lines.is_empty() { fail .Protocol }
+    let status_line = lines[0]
+    let parts = status_line.split(" ")
+    if parts.len() < 2 { fail .Protocol }
+    if !parts[0].starts_with("HTTP/1.") { fail .Protocol }
+    let status = parse_decimal(parts[1]) ?? fail .Protocol
+    if status < 100 || status > 999 { fail .Protocol }
+    let headers = Map.new<str, str>()
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.is_empty() { continue }
+        let colon = line.find(":") ?? fail .Protocol
+        if colon == 0 { fail .Protocol }
+        let name = std.text.ascii_lower_str(line[0..colon].trim())
+        let value = line[colon + 1..].trim().clone()
+        if name.is_empty() { fail .Protocol }
+        headers.insert(name, value)
+    }
+    Head { status, headers }
+}
+
+// Reads one final response head, skipping 1xx interim responses except 101.
+fn read_head(mut c: Connection) -> Head needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let interim = 0u64
+    loop {
+        if c.buf.len() > HEAD_LIMIT { fail .TooLarge }
+        if find_header_end(c.buf.view_of()) is .Some(end) {
+            let text = c.buf.to_str_range(0, end) ?? fail .Protocol
+            c.buf.consume(end + 4)
+            let head = parse_head(text)?
+            if head.status >= 100 && head.status < 200 && head.status != 101 {
+                interim += 1
+                if interim > 16 { fail .Protocol }
+                continue
+            }
+            return head
+        }
+        let n = c.fill()?
+        if n == 0 { fail .Protocol }
+    }
+}
+
+@derive(Copy, Eq)
+enum BodyMode { None, Length(u64), Chunked, Close }
+
+fn body_mode(method: Method, head: Head) -> BodyMode {
+    if method == .Head || head.status == 204 || head.status == 304 || head.status < 200 {
+        return .None
+    }
+    if head.status == 101 { return .Close }
+    if head.headers.lookup("transfer-encoding") is .Some(encoding) {
+        if std.text.ascii_lower_str(encoding).contains("chunked") { return .Chunked }
+    }
+    if head.headers.lookup("content-length") is .Some(length) {
+        let parsed = parse_decimal(length.trim())
+        if parsed is .Some(n) { return .Length(n) }
+    }
+    .Close
+}
+
+fn build_request(req: Request) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(method_text(req.method))
+    out.push_str(" ")
+    out.push_str(req.path)
+    out.push_str(" HTTP/1.1\r\nHost: localhost\r\n")
+    if req.upgrade {
+        out.push_str("Connection: Upgrade\r\nUpgrade: tcp\r\n")
+    } else {
+        out.push_str("Connection: close\r\n")
+    }
+    if !req.content_type.is_empty() {
+        out.push_str("Content-Type: ")
+        out.push_str(req.content_type)
+        out.push_str("\r\n")
+    }
+    if !req.body.is_empty() || !req.content_type.is_empty() {
+        out.push_str("Content-Length: ")
+        out.push_u64(req.body.len())
+        out.push_str("\r\n")
+    }
+    for header in req.headers {
+        out.push_str(header.name)
+        out.push_str(": ")
+        out.push_str(header.value)
+        out.push_str("\r\n")
+    }
+    out.push_str("\r\n")
+    if !req.body.is_empty() { out.push_bytes(req.body.view_of()) }
+    out
+}
+
+struct Decoder {
+    mode: BodyMode,
+    done: bool = false,
+    remaining: u64 = 0,
+    chunk_left: u64 = 0,
+    phase: u8 = 0,
+}
+
+fn take_piece(mut buf: std.bytes.Bytes, count: u64) -> Vec<u8> {
+    let piece = Vec.with_capacity<u8>(count)
+    let bytes = buf.view_of()
+    for i in 0..count { piece.push_byte(bytes[i]) }
+    buf.consume(count)
+    piece
+}
+
+fn parse_decimal(text: str) -> Option<u64> {
+    let value = std.num.parse_u64(text) ?? return .None
+    .Some(value)
+}
+
+fn parse_hex(text: str) -> u64 fails { Failure } {
+    let trimmed = text.trim()
+    let stop = trimmed.find(";") ?? trimmed.len()
+    let digits = trimmed[0..stop].trim()
+    if digits.is_empty() || digits.len() > 16 { fail .Protocol }
+    let value = 0u64
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        let d = if c >= 48 && c <= 57 {
+            c.to_u64() - 48
+        } else if c >= 97 && c <= 102 {
+            c.to_u64() - 87
+        } else if c >= 65 && c <= 70 {
+            c.to_u64() - 55
+        } else {
+            fail .Protocol
+        }
+        value = value * 16 + d
+    }
+    value
+}
+
+fn pull_chunked(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option<Vec<u8>> fails { Failure } {
+    loop {
+        match dec.phase {
+            0 => {
+                let bytes = buf.view_of()
+                let line = find_crlf(bytes, 0) ?? {
+                    if eof || buf.len() > 8192 { fail .Protocol }
+                    return .None
+                }
+                let text = buf.to_str_range(0, line) ?? fail .Protocol
+                let size = parse_hex(text)?
+                buf.consume(line + 2)
+                if size == 0 {
+                    dec.phase = 3
+                } else {
+                    dec.chunk_left = size
+                    dec.phase = 1
+                }
+            },
+            1 => {
+                if dec.chunk_left == 0 {
+                    dec.phase = 2
+                    continue
+                }
+                let avail = buf.len()
+                if avail == 0 {
+                    if eof { fail .Protocol }
+                    return .None
+                }
+                let count = if avail < dec.chunk_left { avail } else { dec.chunk_left }
+                let n = if count > PIECE_LIMIT { PIECE_LIMIT } else { count }
+                dec.chunk_left -= n
+                if dec.chunk_left == 0 { dec.phase = 2 }
+                return .Some(take_piece(mut buf, n))
+            },
+            2 => {
+                if buf.len() < 2 {
+                    if eof { fail .Protocol }
+                    return .None
+                }
+                let bytes = buf.view_of()
+                if bytes[0] != 13 || bytes[1] != 10 { fail .Protocol }
+                buf.consume(2)
+                dec.phase = 0
+            },
+            3 => {
+                let bytes = buf.view_of()
+                let line = find_crlf(bytes, 0) ?? {
+                    if eof || buf.len() > 8192 { fail .Protocol }
+                    return .None
+                }
+                buf.consume(line + 2)
+                if line == 0 { dec.done = true }
+                return .None
+            },
+            _ => fail .Protocol,
+        }
+    }
+}
+
+// Produces at most one decoded body piece from buffered bytes. An empty result
+// with done false means more bytes are needed unless eof is set.
+fn pull(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option<Vec<u8>> fails { Failure } {
+    if dec.done { return .None }
+    match dec.mode {
+        .None => {
+            dec.done = true
+            .None
+        },
+        .Length(total) => {
+            if dec.phase == 0 {
+                dec.remaining = total
+                dec.phase = 1
+            }
+            if dec.remaining == 0 {
+                dec.done = true
+                return .None
+            }
+            let avail = buf.len()
+            if avail == 0 {
+                if eof { fail .Protocol }
+                return .None
+            }
+            let count = if avail < dec.remaining { avail } else { dec.remaining }
+            let n = if count > PIECE_LIMIT { PIECE_LIMIT } else { count }
+            dec.remaining -= n
+            if dec.remaining == 0 { dec.done = true }
+            .Some(take_piece(mut buf, n))
+        },
+        .Close => {
+            let avail = buf.len()
+            if avail == 0 {
+                if eof { dec.done = true }
+                return .None
+            }
+            let n = if avail > PIECE_LIMIT { PIECE_LIMIT } else { avail }
+            .Some(take_piece(mut buf, n))
+        },
+        .Chunked => pull_chunked(mut dec, mut buf, eof)?,
+    }
+}
+
+pub fn request(endpoint: Endpoint, req: Request)
+    -> Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let conn = open(endpoint, req.control)?
+    let payload = build_request(req)
+    let write_result = try conn.write_all(payload, 0)
+    if write_result is .Err(failure) {
+        conn.close()
+        fail failure
+    }
+    let head = match try read_head(mut conn) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            conn.close()
+            fail failure
+        },
+    }
+    read_all(move conn, move head, req.method)?
+}
+
+fn read_all(move conn: Connection, move head: Head, method: Method) -> Response
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let c = conn
+    let mode = body_mode(method, head)
+    let dec = Decoder { mode }
+    let body = Vec.new<u8>()
+    if mode is .None {
+        c.close()
+        return Response { status: head.status, headers: head.headers, body }
+    }
+    let eof = false
+    loop {
+        if !dec.done {
+            let piece = match try pull(mut dec, mut c.buf, eof) {
+                .Ok(value) => value,
+                .Err(failure) => { c.close(); fail failure },
+            }
+            if piece is .Some(bytes) {
+                if body.len() + bytes.len() > BODY_LIMIT {
+                    c.close()
+                    fail .TooLarge
+                }
+                for i in 0..bytes.len() { body.push_byte(bytes[i]) }
+                continue
+            }
+        }
+        if dec.done { break }
+        if eof { c.close(); fail .Protocol }
+        let n = match try c.fill() {
+            .Ok(value) => value,
+            .Err(failure) => { c.close(); fail failure },
+        }
+        if n == 0 { eof = true }
+    }
+    c.close()
+    Response { status: head.status, headers: head.headers, body }
+}
