@@ -117,6 +117,11 @@ fn finish_atomic_bytes(move file: std.sys.AtomicFile, path: str, content: Vec<u8
     }
 }
 
+fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+    let file = stage_atomic_bytes(path, mode)?
+    finish_atomic_bytes(move file, path, content)
+}
+
 priv fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
     write_atomic_bytes(path, std.bytes.of_str(content), mode)
 }
