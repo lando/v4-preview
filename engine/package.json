@@ -375,7 +375,11 @@
     "./testing/state-store": "./src/testing/state-store.ts",
     "./testing/temp-root-reap": "./src/testing/temp-root-reap.ts",
     "./testing/temp-root-retirement": "./src/testing/temp-root-retirement.ts",
-    "./version": "./src/version.ts"
+    "./version": "./src/version.ts",
+    "./workspaces/capabilities": "./src/workspaces/capabilities.ts",
+    "./workspaces/client": "./src/workspaces/client.ts",
+    "./workspaces/intent": "./src/workspaces/intent.ts",
+    "./workspaces/target": "./src/workspaces/target.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],
   "keywords": ["lando", "engine", "runtime"],
