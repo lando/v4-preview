@@ -118,7 +118,7 @@ priv fn cold(args: Vec<str>, host: ui.Host) -> bool {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     let args = std.os.args()
     // Discovery owns the protocol stream. Never parse the words being completed.
-    if !args.is_empty() && args[0] == "__internal:complete" { return discovery.run(args, version()) }
+    if !args.is_empty() && args[0] == "__internal:complete" { return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) } }
     // The selected raw route checks environment names before using any
     // admitted values. Keep renderer selection from reading ambient settings.
     let host = if !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }

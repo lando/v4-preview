@@ -1,36 +1,30 @@
 namespace discovery
 
-pub extern service Startup {
-    fn admit() -> u64 = "lando_admit"
-    fn source(root: [u8], mut out: [u8]) -> u64 = "lando_source"
-    fn names(mut out: [u8]) -> u64 = "lando_environment_names_v1"
-    fn directory(path: [u8], missing: u64) -> u64 = "lando_directory"
-    fn tooling(cache: [u8], key: [u8], mut out: [u8]) -> u64 = "lando_tooling"
+pub service Startup {
+    fn admit() -> u64;
+    fn source(root: [u8], mut out: [u8]) -> u64;
+    fn names(mut out: [u8]) -> u64;
+    fn directory(path: [u8], missing: u64) -> u64;
+    fn tooling(cache: [u8], key: [u8], mut out: [u8]) -> u64;
 }
 
-// Only root settings can affect this literal, bundled-only projection.
-// Do not read arbitrary environment values, including the profile path.
-priv fn startup_roots() -> Option<Roots> needs { Startup, std.sys.Env } {
+priv fn startup_frame() -> Option<support.EnvironmentNames> needs { Startup } {
     if Startup.admit() != 1 { return .None }
     let bytes = [0u8; 65536]
-    let n = Startup.names(mut bytes)
-    if n == 0 || n > bytes.len() || bytes[n-1] != 10 { return .None }
-    let .Ok(text) = try std.bytes.to_str(bytes[..n]) else { return .None }
-    let keys: Vec<str> = []
-    let seen = Set.new<str>()
-    for key in text.lines() {
-        if key.is_empty() || !safe_text(key) || !seen.insert(key.clone()) { return .None }
-        if key == "LANDO_CONFIG__TELEMETRY__ENABLED" {
-            let .Ok(.Some(flag)) = try std.sys.Env.var_strict(key) else { return .None }
-            if flag != "0" && flag != "false" { return .None }
-        } else if key != "LANDO_SHELL_PROFILE" { keys.push(key.clone()) }
-    }
+    let size = Startup.names(mut bytes)
+    support.environment_names(bytes, size)
+}
+
+priv fn startup_roots(frame: support.EnvironmentNames, opt_out: support.TelemetryOptOut)
+    -> Option<Roots> needs { Startup, std.sys.Env } {
+    if Startup.admit() != 1 { return .None }
+    let keys = support.ordered_environment_names(frame)
     for key in ["HOME", "USERPROFILE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
         "LANDO_USER_CACHE_ROOT", "LANDO_CONFIG__USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT",
         "LANDO_CONFIG__USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_CONFIG__USER_CONF_ROOT",
         "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT"] {
         let .Ok(value) = try std.sys.Env.var_strict(key) else { return .None }
-        if value.is_some() != seen.contains(key) { return .None }
+        if value.is_some() != keys.contains(key) { return .None }
         if value is .Some(path) && (!path.starts_with("/") || !safe_text(path) ||
             path != std.path.normalize(path) || path == "/") { return .None }
     }
@@ -40,7 +34,7 @@ priv fn startup_roots() -> Option<Roots> needs { Startup, std.sys.Env } {
     let .Some(p) = roots() else { return .None }
     let paths = with_installation(p, Installation { system_plugin_root: system.clone(),
         environment_names: keys, complete: true })
-    if system_plugins(paths).is_none() { return .None }
+    if system_plugins_with_opt_out(paths, opt_out).is_none() { return .None }
     for absent in [paths.data.clone(), paths.conf.clone(), system] {
         if Startup.directory(absent, 1) != 1 { return .None }
     }
@@ -75,8 +69,12 @@ priv fn read_authored(root: str) -> Option<Authored> needs { Startup } {
 
 priv fn acquire_index(version: str) -> Option<Index> needs { Startup, std.sys.Fs, std.sys.Env } {
     if version.trim().is_empty() || !safe_text(version) { return .None }
-    let .Some(paths) = startup_roots() else { return .None }
-    let .Some(system) = system_plugins(paths) else { return .None }
+    let .Some(frame) = startup_frame() else { return .None }
+    let .Ok(value) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    let opt_out = support.telemetry_opt_out(frame, value)
+    if !(opt_out is .Explicit) { return .None }
+    let .Some(paths) = startup_roots(frame, opt_out) else { return .None }
+    let .Some(system) = system_plugins_with_opt_out(paths, opt_out) else { return .None }
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
     let root = cwd.clone()
     let first = read_authored(root)
@@ -126,8 +124,8 @@ priv fn acquire_index(version: str) -> Option<Index> needs { Startup, std.sys.Fs
         observed, proof, manifest: manifest.clone() })
     if expected != body { return .None }
 
-    let .Some(last_paths) = startup_roots() else { return .None }
-    let .Some(last_system) = system_plugins(last_paths) else { return .None }
+    let .Some(last_paths) = startup_roots(frame, opt_out) else { return .None }
+    let .Some(last_system) = system_plugins_with_opt_out(last_paths, opt_out) else { return .None }
     if last_paths.cache != paths.cache || last_paths.data != paths.data ||
         last_paths.conf != paths.conf || last_system != system { return .None }
     let .Some(last) = read_tooling(paths.cache, root) else { return .None }

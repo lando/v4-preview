@@ -2,5 +2,5 @@ Package {
     name: "discovery"
     entry: "discovery.main"
     caps: [.Fs, .Stdio, .Env]
-    deps: [Dep { name: "config", source: .Path { path: "../config" }, caps: [] }]
+    deps: [Dep { name: "support", caps: [] }, Dep { name: "config", source: .Path { path: "../config" }, caps: [] }]
 }

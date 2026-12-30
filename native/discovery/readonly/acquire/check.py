@@ -19,7 +19,7 @@ VERSION = "4.0.0-dev+48d4e9187"
 
 def build(work):
     host = work / "discovery"
-    for name in ["discovery", "config"]:
+    for name in ["discovery", "config", "support"]:
         (work / name).mkdir()
         for path in (DISC.parent / name).glob("*.blood"):
             shutil.copy(path, work / name)
@@ -27,12 +27,14 @@ def build(work):
     config.write_text(config.read_text().replace('    toolchain: "0.0.26"\n', ''))
     shutil.copy(DISC.parent / "config/package.lock", work)
     (work / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["discovery", "config"] }')
-    for path in [HERE / "lookup.c", HERE / "read.blood",
+        'Workspace { toolchain: "0.0.26", members: ["discovery", "config", "support"] }')
+    for path in [
                  DISC / "installed/handles/observe.c", DISC / "installed/handles/observe.h",
                  DISC / "installed/handles/pinned.h", DISC.parent / "cli/ordinary.h",
                  DISC.parent / "cli/names.c", DISC.parent / "cli/raw_observation.c"]:
         shutil.copy(path, host)
+    lookup = (DISC.parent / "cli/completion_lookup.c").read_text()
+    (host / "lookup.c").write_text(lookup.replace("../discovery/installed/handles/pinned.h", "pinned.h"))
     manifest = host / "package.blood"
     manifest.write_text(manifest.read_text().rstrip().removesuffix("}") +
         '    ffi: Ffi { symbols: ["lando_environment_names_v1", "lando_directory", "lando_tooling", '
@@ -41,9 +43,11 @@ def build(work):
     stamp = (DISC.parent / "cli/stamp.blood").read_text()
     assert f'fn version() -> str {{ "{VERSION}" }}' in stamp
     (host / "stamp.blood").write_text(stamp.replace("namespace lando", "namespace discovery.driver"))
+    binding = (DISC.parent / "cli/completion_host.blood").read_text()
+    (host / "binding.blood").write_text(binding.replace("namespace lando", "namespace discovery.driver"))
     (host / "driver.blood").write_text("""namespace discovery.driver
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
-    provide { discovery.Startup } { discovery.invocation_completion(std.os.args(), version()) }
+    provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(std.os.args(), version()) }
 }
 """)
     combined_link(host)

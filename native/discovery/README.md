@@ -201,7 +201,8 @@ handles only the internal completion protocol. Unlike the existing
 It uses Fs and Stdio, reads no environment settings and never refreshes,
 repairs, authorizes or executes anything. Blood's Fs grant includes write
 operations, so read-only behavior is enforced by the call path and tests.
-The default CLI route remains unchanged.
+The integrated CLI uses the pinned invocation reader described in
+[read-only invocation cache acquisition](readonly/acquire/README.md).
 
 Run `python3 -B readonly/check.py` with the pinned YAML dependency cached.
 It configures two scratch consumers using the default and a custom CLI

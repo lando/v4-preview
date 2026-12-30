@@ -17,7 +17,7 @@ VERSION = "4.0.0-dev+48d4e9187"
 
 
 def stage(work, root):
-    for name in ("config", "sdk", "discovery"):
+    for name in ("config", "sdk", "discovery", "support"):
         dest = work / name
         dest.mkdir()
         for path in (NATIVE / name).glob("*.blood"):
@@ -26,7 +26,7 @@ def stage(work, root):
     config = work / "config/package.blood"
     config.write_text(config.read_text().replace('    toolchain: "0.0.26"\n', ''))
     (work / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["config", "sdk", "discovery"] }')
+        'Workspace { toolchain: "0.0.26", members: ["config", "sdk", "discovery", "support"] }')
     host = work / "discovery"
     package = host / "package.blood"
     package.write_text(package.read_text().replace("deps: [", 'deps: [Dep { name: "sdk", caps: [] }, '))

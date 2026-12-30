@@ -3,8 +3,8 @@ Package {
     entry: "lando.main"
     caps: [.Stdio, .Env, .Fs, .Tty]
     ffi: Ffi {
-        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1"]
-        common: Link { c_sources: ["names.c", "raw_observation.c"] }
+        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1", "lando_admit", "lando_source", "lando_directory", "lando_tooling"]
+        common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c"] }
     }
     deps: [
         Dep { name: "app", caps: [] }

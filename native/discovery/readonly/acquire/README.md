@@ -1,18 +1,16 @@
 # Read-only invocation cache acquisition
 
-This Linux experiment has no shipping entry, publication path or manifest
-change. The scratch build uses the CLI build stamp, CLI names-only scanner,
-discovery's static compiler, Config's ordinary() from cli/raw_observation.c
-and the openat2 and procfs helpers in installed/handles/pinned.h. Compile
-lookup.c and raw_observation.c as separate translation units. The scratch
-harness also links both with observe.c and checks for unique definitions
-with and without handle support.
+The native CLI uses this Linux reader at the early completion entry.
+The reader shares the names-only scanner, Config's ordinary-process check
+and pinned descriptor helpers. Its explicit telemetry opt-out applies
+only to this completion path. Standalone discovery, refresh and Config
+retain their separate policies.
 
 ## Three inputs
 
 1. Immutable startup environment. Collect key names in a bounded buffer and
    read only root settings and the telemetry-disabled flag by value. Treat the
-   profile path as opaque. Neither setting affects supported literal metadata.
+   profile path as opaque. Require a typed explicit telemetry opt-out.
    Refuse unknown LANDO_ overrides. Resolve direct and nested aliases, XDG
    and home defaults. Directories are hints. The reader derives device,
    inode and effective owner from opened objects. Before startup observation
@@ -33,8 +31,8 @@ with and without handle support.
 3. The compiled version. Rebuild the expected static-3 record from authored
    bytes and observed absences. Require full canonical byte equality. Use
    the reprojected manifest and recheck roots, record bytes and the full
-   source receipt before returning suggestions. Cached identity, a recomputable proof, CLI arguments and
-   caller-supplied descriptors never establish permission.
+   source receipt before returning suggestions. Cache contents and CLI
+   words supply no authority to open additional inputs.
 
 Only apps/tooling-<key>/commands.v1.json is consumed. No named copy or LCAC
 file is required. Every acquired record must be a same-user single-link
@@ -70,25 +68,15 @@ Source identity covers the app and file, with no guarantee against inode
 reuse, changes reverted between samples or changes after the final check.
 The filesystem allowlist is limited to ext4, tmpfs, Btrfs, XFS and overlay
 types and cannot attest an overlay's backing store. Run only in disposable
-local trees. Windows and macOS are unsupported. Production dispatch and
-independent host review remain outstanding. No official case passes solely
-from this test because every case also requires successful refresh.
+local trees in tests. Windows and macOS fall back to built-in completions.
+The shipped main has no static-3 producer or refresh binding. Existing
+read-only records can be used only after full rederivation and recheck.
 
-## Actual CLI trial
+## Built CLI regression
 
-Run `python3 -B cli_trial.py` from this directory with Blood 0.0.26 and
-the pinned dependencies available locally. It stages the committed CLI
-in a disposable tree and binds the reader at its early completion branch.
-Only that build uses the trial binding. The shared environment parser
-receives the complete startup frame from the existing C adapter. The trial
-requires a verified explicit telemetry opt-out and retains every name for
-policy validation. The regular compiler still uses its existing policy.
-The staged discovery package consumes the pure support parser with zero
-grants. The CLI binds the existing read-only C helpers with its current
-capability set.
-
-The test invokes that CLI with synthetic roots and an independently seeded
-canonical static-3 record. It checks cache hits, built-in fallback, stale
-source, corrupt and missing records, and refusal under uncertain startup
-settings. Filesystem snapshots bracket each call. The temporary binary is
-a local integration trial. Shipping routing and refresh remain separate.
+Build native with Blood 0.0.26 and set the build version to
+4.0.0-dev+48d4e9187. Run `python3 -B cli_trial.py /path/to/lando` from this
+directory. The test invokes the normal CLI with private temporary roots
+and an independently seeded static-3 record. Filesystem snapshots bracket
+every call. Linux inotify checks that rejected names and a rejected
+Landofile symlink never open source or cache payloads.

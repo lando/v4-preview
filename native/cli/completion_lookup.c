@@ -1,9 +1,9 @@
-// Standalone Linux reader. Reuse the reviewed openat2 and procfs helpers
+// Linux completion reader. Reuse the reviewed openat2 and procfs helpers
 // through internal headers. No descriptor or identity arrives over the CLI.
 #define _GNU_SOURCE
 #include <stddef.h>
 #include <stdint.h>
-#include "pinned.h"
+#include "../discovery/installed/handles/pinned.h"
 #include "ordinary.h"
 
 uint64_t lando_admit(void) {
