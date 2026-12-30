@@ -19,6 +19,11 @@ from test import prepare_probe, run_probe
 from toolchain import NOTICES, VERSION, build, check_machine, check_package_binary, host, install_modes, payload
 
 BUILDERS = {"darwin-x64": "darwin-arm64", "windows-arm64": "windows-x64"}
+QUICKJS_NOTICES = {
+    "quickjs/LICENSE": "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d",
+    "quickjs/COPYRIGHTS": "66edc9a318eec57b6d8cd50a8c071520498c35c6e8ab3167067f19fc15ec258a",
+    "quickjs/NOTICE": "c45ea9ad5a03e19f5e00fd9da6b87a79a2df8432f2f5ca487c9f92dd33e9c1ba",
+}
 
 
 def revision():
@@ -44,16 +49,22 @@ def fingerprint(root, target, commit):
         raise SystemExit("Expected a local handoff directory")
     files = payload(root)
     expected = set()
-    for binary in binaries(root, target):
+    probe, cli = binaries(root, target)
+    for binary in (probe, cli):
         expected.add(binary.relative_to(root))
-        for name, pin in NOTICES.items():
-            path = binary.parent.relative_to(root) / "licenses" / "blood" / name
+        notices = {f"blood/{name}": pin for name, pin in NOTICES.items()}
+        if binary == cli and target.startswith("linux-"):
+            notices["llhttp/LICENSE-MIT"] = "ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277"
+            if target == "linux-x64":
+                notices.update(QUICKJS_NOTICES)
+        for name, pin in notices.items():
+            path = binary.parent.relative_to(root) / "licenses" / name
             if path not in files or files[path][1] != pin:
                 raise SystemExit(f"Invalid notice: {path}")
             expected.add(path)
     if files.keys() != expected:
         raise SystemExit("Unexpected handoff file set")
-    for binary in binaries(root, target):
+    for binary in (probe, cli):
         check_package_binary(binary, target)
     record = {path.as_posix(): value for path, value in files.items()}
     data = json.dumps([commit, target, VERSION, record], sort_keys=True, separators=(",", ":"))
