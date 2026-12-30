@@ -118,8 +118,8 @@ priv fn version_parts(value: str) -> Option<Vec<u64>> {
     if pieces.len() != 3 { return .None }
     let out: Vec<u64> = []
     for piece in pieces {
-        let value: Option<u64> = try std.num.parse_u64(piece)
-        let .Some(n) = value else { return .None }
+        let parsed: Option<u64> = try std.num.parse_u64(piece)
+        let .Some(n) = parsed else { return .None }
         out.push(n)
     }
     .Some(out)

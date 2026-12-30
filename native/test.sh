@@ -23,6 +23,7 @@ python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
     python3 -B acceptance/oracle/init.py check dist/lando
+    python3 -B acceptance/oracle/init-recovery.py dist/lando
     python3 -B test-create-hugo.py
     python3 -B test-init-empty.py
     python3 -B test-stock-publication.py --native
