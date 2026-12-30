@@ -1,0 +1,235 @@
+namespace provider_runtime
+
+struct DockerfileInput {
+    root: str,
+    content: DockerfileSource,
+    args: Option<Map<str, str>>,
+    target: Option<str>,
+}
+
+enum DockerfileSource { Path(Option<str>), Inline(str) }
+
+struct ContextEntry {
+    member: TarMember,
+    content: Vec<u8>,
+}
+
+struct BuildContext {
+    entries: Vec<ContextEntry>,
+    digest: str,
+    dockerfile: str,
+    input: DockerfileInput,
+}
+
+struct ProtectedSource {
+    name: str,
+    path: str,
+    physical: str,
+    identity: FileIdentity,
+}
+
+fn dockerfile_input(artifact: Option<plan.Artifact>) -> Option<DockerfileInput> {
+    match artifact {
+        .Some(.Build { value }) => .Some(DockerfileInput {
+            root: value.context.clone(), content: .Path(value.spec.clone()),
+            args: value.args.clone(), target: value.target.clone(),
+        }),
+        .Some(.InlineBuild { value }) => .Some(DockerfileInput {
+            root: value.context.clone(), content: .Inline(value.spec_inline.clone()),
+            args: value.args.clone(), target: value.target.clone(),
+        }),
+        .Some(.Ref { .. }) | .None => .None,
+    }
+}
+
+fn context_io(path: str) -> Failure {
+    Failure.Io { operation: "build-context.read", path: path.clone() }
+}
+
+fn secret_source(name: str, source: plan.SecretFileSource) -> Option<ProtectedSource> needs { std.sys.Fs } fails { Failure } {
+    let .File { value } = source else { return .None }
+    let physical = std.sys.Fs.resolve(value.path) ?? fail context_io(value.path)
+    let info = std.sys.Fs.lstat(physical) ?? fail context_io(physical)
+    if !(info.kind is .File) { fail context_io(physical) }
+    .Some(ProtectedSource { name: name.clone(), path: value.path.clone(), physical, identity: file_identity(info) })
+}
+
+fn protected_sources(plan: plan.AppPlanBase, access: Option<trust.BuildSecretAccess>)
+    -> Vec<ProtectedSource> needs { std.sys.Fs } fails { Failure } {
+    let sources = Vec.new<ProtectedSource>()
+    if access is .Some(reviewed) {
+        for file in reviewed.files() {
+            if (try std.sys.Fs.resolve(file.authored)) != .Ok(file.physical.clone()) ||
+                (try std.sys.Fs.lstat(file.physical)) != .Ok(file.stat) {
+                fail Failure.Refused { message: "Source ${file.authored} for build secret ${file.name} changed after review.".clone() }
+            }
+            sources.push(ProtectedSource {
+                name: file.name.clone(), path: file.authored.clone(), physical: file.physical.clone(),
+                identity: file_identity(file.stat),
+            })
+        }
+    }
+    for name in plan.services.keys_view() {
+        let service = plan.services.lookup(name) ?? continue
+        for secret in service.secret_files ?? [] {
+            if secret_source(secret.name, secret.source)? is .Some(source) { sources.push(source) }
+        }
+    }
+    sources
+}
+
+fn refuse_context_secret(file: str, secret: ProtectedSource) fails { Failure } {
+    fail Failure.Refused {
+        message: "Build context file ${file} exposes secret ${secret.name} (${secret.path}). Exclude it in .dockerignore or move the secret file outside the build context.".clone(),
+    }
+}
+
+fn prove_context_file(file: str, info: std.sys.Stat, protected: Vec<ProtectedSource>) fails { Failure } {
+    let identity = file_identity(info)
+    for secret in protected {
+        if identity == secret.identity { refuse_context_secret(file, secret)? }
+    }
+}
+
+fn anchored_directory(fd: std.os.Fd) -> str {
+    "/proc/self/fd/${fd.borrow().raw_fd()}"
+}
+
+fn open_context(path: str) -> std.os.Fd needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail context_io(path)
+}
+
+fn close_context(move fd: std.os.Fd) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.close(move fd)
+}
+
+fn ignore_file(dir: str, protected: Vec<ProtectedSource>) -> Vec<IgnorePattern> needs { std.sys.Fs } fails { Failure } {
+    let path = "$dir/.dockerignore"
+    let fd = match try std.sys.Fs.open(path, .ReadNonBlockNoFollow) {
+        .Ok(fd) => fd,
+        .Err(error) => {
+            if error.kind is .NotFound { return [] }
+            fail context_io(".dockerignore")
+        },
+    }
+    defer close_context(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? fail context_io(".dockerignore")
+    prove_context_file(".dockerignore", info, protected)?
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? fail context_io(".dockerignore")
+    ignore_patterns(bytes.to_str() ?? fail context_io(".dockerignore"))
+}
+
+fn read_context_file(path: str, name: str, protected: Vec<ProtectedSource>)
+    -> ContextEntry needs { std.sys.Fs } fails { Failure } {
+    let fd = open_context(path)?
+    defer close_context(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? fail context_io(name)
+    if !(info.kind is .File) || info.len > 8589934591u64 { fail context_io(name) }
+    prove_context_file(name, info, protected)?
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, info.len) ?? fail context_io(name)
+    ContextEntry {
+        member: TarMember { name: name.clone(), mode: (info.mode & 511u16).to_u64() },
+        content: std.bytes.Bytes.into_vec(move bytes),
+    }
+}
+
+fn read_context_link(dir: str, path: str, name: str, info: std.sys.Stat, protected: Vec<ProtectedSource>)
+    -> ContextEntry needs { std.sys.Fs } fails { Failure } {
+    let link = std.sys.Fs.read_link(path) ?? fail context_io(name)
+    let target = if link.starts_with("/") { link.clone() } else { "$dir/$link" }
+    if protected.len() > 0 {
+        match try std.sys.Fs.resolve(target) {
+            .Ok(physical) => {
+                let target_info = std.sys.Fs.lstat(physical) ?? fail context_io(name)
+                prove_context_file(name, target_info, protected)?
+                for secret in protected {
+                    if physical == secret.physical || (target_info.kind is .Dir &&
+                        (physical == "/" || secret.physical.starts_with("$physical/"))) {
+                        refuse_context_secret(name, secret)?
+                    }
+                }
+            },
+            .Err(error) => if !(error.kind is .NotFound) { fail context_io(name) },
+        }
+    }
+    ContextEntry {
+        member: TarMember { name: name.clone(), mode: (info.mode & 511u16).to_u64(), link: .Some(link) },
+        content: [],
+    }
+}
+
+fn walk_context(fd: std.os.Fd, prefix: str, patterns: Vec<IgnorePattern>, protected: Vec<ProtectedSource>,
+    mut entries: Vec<ContextEntry>) needs { std.sys.Fs } fails { Failure } {
+    let dir = anchored_directory(fd)
+    let children = std.sys.Fs.list(dir) ?? fail context_io(prefix)
+    for child in children {
+        let name = if prefix.is_empty() { child.name.clone() } else { "$prefix/${child.name}" }
+        let skip = ignored(patterns, name)
+        if skip && (!(child.kind is .Dir) || !patterns.any { p => can_reinclude(p, name.split("/")) }) { continue }
+        let path = "$dir/${child.name}"
+        let info = match try std.sys.Fs.lstat(path) {
+            .Ok(info) => info,
+            .Err(error) => {
+                if error.kind is .NotFound { continue }
+                fail context_io(name)
+            },
+        }
+        match info.kind {
+            .Dir => {
+                let next = open_context(path)?
+                defer close_context(move next)
+                walk_context(next, name, patterns, protected, mut entries)?
+            },
+            .File => if !skip { entries.push(read_context_file(path, name, protected)?) },
+            .Symlink => if !skip { entries.push(read_context_link(dir, path, name, info, protected)?) },
+            .Other => {},
+        }
+    }
+}
+
+fn context_tar(entries: Vec<ContextEntry>) -> Vec<u8> fails { Failure } {
+    let tar = Tar.new()
+    for entry in entries { add_context_member(mut tar, entry.member, entry.content.view_of())? }
+    tar.finish()
+}
+
+fn snapshot_context(input: DockerfileInput, protected: Vec<ProtectedSource>)
+    -> BuildContext needs { std.sys.Fs } fails { Failure } {
+    if !std.os.linux() { fail Failure.Unsupported { feature: "Descriptor-relative Dockerfile build contexts on this host" } }
+    let root = std.sys.Fs.resolve(input.root) ?? fail context_io(input.root)
+    let fd = open_context(root)?
+    defer close_context(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? fail context_io(root)
+    if !(info.kind is .Dir) { fail context_io(root) }
+    let patterns = ignore_file(anchored_directory(fd), protected)?
+    let entries = Vec.new<ContextEntry>()
+    walk_context(fd, "", patterns, protected, mut entries)?
+    for secret in protected {
+        let current = std.sys.Fs.resolve(secret.path) ?? fail context_io(secret.path)
+        let info = std.sys.Fs.lstat(current) ?? fail context_io(secret.path)
+        if current != secret.physical || file_identity(info) != secret.identity {
+            fail Failure.Refused { message: "Build secret source ${secret.path} changed while capturing the context. Retry the build.".clone() }
+        }
+    }
+    entries.sort_by { left, right => utf16_order(left.member.name, right.member.name) }
+    let digest = "sha256:${std.enc.hex_str(std.crypto.sha256(context_tar(entries)?))}"
+    let dockerfile = match input.content {
+        .Inline(text) => {
+            let name = ".lando.Dockerfile.inline"
+            entries.retain { entry => entry.member.name != name }
+            entries.push(ContextEntry { member: TarMember { name: name.clone(), mode: 420 }, content: std.bytes.of_str(text) })
+            name.clone()
+        },
+        .Path(spec) => {
+            let default = if !entries.any({ entry => entry.member.name == "Dockerfile" }) &&
+                entries.any({ entry => entry.member.name == "dockerfile" }) { "dockerfile" } else { "Dockerfile" }
+            let name = spec ?? default
+            let normalized = std.path.normalize(name)
+            if !entries.any({ entry => entry.member.name == normalized }) {
+                fail Failure.InvalidPlan { message: "Dockerfile ${name} is missing from build context ${input.root}.".clone() }
+            }
+            name.clone()
+        },
+    }
+    BuildContext { entries, digest, dockerfile, input: input.clone() }
+}

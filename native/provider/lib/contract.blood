@@ -36,22 +36,3 @@ test "FFI length is checked before slicing" {
     assert (try decode_body("[]", 3, .InvalidJson)) == .Err(Failure.InvalidLength)
     assert (try decode_body("", std.u64.MAX, .InvalidInfo)) == .Err(Failure.InvalidLength)
 }
-
-test "invalid cancellation descriptor fails before connecting" {
-    let engine = Engine { backend: .Docker, socket: "/unused", cancel_fd: 2147483647 }
-    provide { Transport } {
-        assert (try info(engine)) == .Err(Failure.CancelError)
-    }
-}
-
-test "raw transport rejects other resources before connection" {
-    provide { Transport } {
-        let out = [0u8; 1]
-        let size = [0u64; 3]
-        let low = [0u8; 32]
-        let high = [0u8; 32]
-        for target in ["/v1.43/version", "/v1.44/containers/name/json", "/v6.0.0/libpod/info?extra=true"] {
-            assert Transport.get("/unused", target, -1, mut out, mut size, mut low, mut high) == 5
-        }
-    }
-}

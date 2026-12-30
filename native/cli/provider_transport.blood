@@ -1,0 +1,142 @@
+namespace lando
+
+// This layer implements the numeric result contract shared by the provider's
+// standalone host adapters. It never returns a daemon error body to doctor.
+layer NativeObservation: provider.Transport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.os.Libc } {
+    fn get(socket: [u8], target: [u8], cancel: i32, mut out: [u8], mut size: [u64], mut minimum: [u8], mut maximum: [u8]) -> u64 {
+        observation_get(socket, target, cancel, 0, mut out, mut size, mut minimum, mut maximum)
+    }
+    fn get_until(socket: [u8], target: [u8], cancel: i32, deadline: u64, mut out: [u8], mut size: [u64], mut minimum: [u8], mut maximum: [u8]) -> u64 {
+        observation_get(socket, target, cancel, deadline, mut out, mut size, mut minimum, mut maximum)
+    }
+    fn monotonic_ms() -> u64 { observation_clock() }
+    fn checkpoint(deadline: u64, cancel: i32) -> u64 { observation_checkpoint(deadline, cancel) }
+}
+
+fn observation_clock() -> u64 { std.perf.now_ns() / 1_000_000 + 1 }
+
+fn observation_checkpoint(deadline: u64, cancel: i32) -> u64 needs { std.sys.Poll, std.sys.Fs, std.os.Libc } {
+    if cancel != -1 {
+        let flags = std.os.Libc.fcntl(cancel, std.os.F_GETFL, 0) ?? return 4
+        let kind = std.sys.Fs.read_link("/proc/self/fd/$cancel") ?? return 4
+        if (flags & 3) != std.os.O_RDONLY || !kind.starts_with("pipe:[") { return 4 }
+        let poll = std.sys.Poll.open() ?? return 4
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        std.sys.Poll.register(mut poll, cancel, std.sys.Token { raw: 1 },
+            std.sys.Interest.of(.Readable)) ?? return 4
+        let events = Vec.new<std.sys.PollEvent>()
+        let ready = std.sys.Poll.wait(mut poll, mut events, .Some(0)) ?? return 4
+        if ready != 0 { return 1 }
+    }
+    if deadline != 0 && observation_clock() >= deadline { return 9 }
+    0
+}
+
+fn ascii_alnum(byte: u8) -> bool {
+    (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+}
+
+fn observation_target(target: str, bounded: bool) -> bool {
+    let docker = target.starts_with("/v1.43/") || target.starts_with("/v1.44/")
+    if !docker && (!bounded || !target.starts_with("/v6.0.0/")) { return false }
+    let version_len = if docker { 6 } else { 7 }
+    let route = target[version_len..]
+    if route == (if docker { "/info" } else { "/libpod/info" }) { return true }
+    let list = "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3D"
+    let tail = "%22%5D%7D"
+    if route.starts_with(list) && route.ends_with(tail) {
+        let app = route[list.len()..route.len() - tail.len()]
+        if app.is_empty() || app.len() > 128 || !ascii_alnum(app.byte(0)) { return false }
+        for byte in std.bytes.of_str(app) {
+            if !ascii_alnum(byte) && byte != 45 && byte != 46 && byte != 95 { return false }
+        }
+        return true
+    }
+    let prefix = "/containers/"
+    if !route.starts_with(prefix) || !route.ends_with("/json") || route.len() != prefix.len() + 64 + 5 {
+        return false
+    }
+    for byte in std.bytes.of_str(route[prefix.len()..prefix.len() + 64]) {
+        if !(byte >= 48 && byte <= 57 || byte >= 97 && byte <= 102) { return false }
+    }
+    true
+}
+
+fn observation_error(reason: engineapi.Failure, bounded: bool) -> u64 {
+    match reason {
+        .Cancelled => 1,
+        .TooLarge => 2,
+        .Timeout => if bounded { 9 } else { 3 },
+        .InvalidRequest => 5,
+        .SocketMissing => 6,
+        .SocketAccessDenied => 7,
+        .ConnectionRefused => 8,
+        .Unreachable | .Io | .Protocol | .Closed | .PeerChanged => 0,
+    }
+}
+
+fn observation_get(socket: [u8], target: [u8], cancel: i32, deadline: u64,
+    mut out: [u8], mut size: [u64], mut minimum: [u8], mut maximum: [u8]) -> u64
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.os.Libc } {
+    if !std.os.linux() { return 0 }
+    let path = std.bytes.to_str(socket) ?? return 5
+    let route = std.bytes.to_str(target) ?? return 5
+    if size.len() != 3 || path.len() >= 108 || !path.starts_with("/") || path.contains("\0") ||
+        !observation_target(route, deadline != 0) { return 5 }
+    let budget = observation_checkpoint(deadline, cancel)
+    if budget != 0 { return budget }
+    let now = observation_clock()
+    if deadline != 0 && now >= deadline { return 9 }
+    let control = engineapi.Control { cancel_fd: cancel, deadline_ms: if deadline == 0 { 5000 } else { deadline - now } }
+    let request = engineapi.Request { method: .Get, path: route.clone(), control }
+    let stream = match try engineapi.open_bounded_stream(.Unix { path: path.clone() }, request, out.len()) {
+        .Ok(value) => value,
+        .Err(reason) => return observation_error(reason, deadline != 0),
+    }
+    defer stream.close()
+    size[1] = 0
+    size[2] = 0
+    if stream.status == 400 {
+        let low = stream.header("min-api-version") ?? ""
+        let high = stream.header("api-version") ?? ""
+        if low.len() > minimum.len() || high.len() > maximum.len() { return 0 }
+        for i in 0..low.len() { minimum[i] = low.byte(i) }
+        for i in 0..high.len() { maximum[i] = high.byte(i) }
+        size[1] = low.len()
+        size[2] = high.len()
+    }
+    let offset = 0u64
+    loop {
+        match try stream.next() {
+            .Ok(.Some(chunk)) => {
+                if chunk.len() > out.len() - offset { return 2 }
+                for i in 0..chunk.len() { out[offset + i] = chunk[i] }
+                offset += chunk.len()
+            },
+            .Ok(.None) => break,
+            .Err(reason) => return observation_error(reason, deadline != 0),
+        }
+    }
+    let result = observation_checkpoint(deadline, cancel)
+    if result != 0 { return result }
+    size[0] = offset
+    stream.status
+}
+
+test "native observation rejects an invalid cancellation descriptor and unscoped routes before connecting" {
+    provide { std.sys.Host, std.os.Libc, engineapi.UnixConnector.Live, NativeObservation } {
+        let engine = provider.Engine { backend: .Docker, socket: "/unused", cancel_fd: 2147483647 }
+        if std.os.linux() {
+            assert (try provider.info(engine)) == .Err(provider.Failure.CancelError)
+            let out = [0u8; 1]
+            let size = [0u64; 3]
+            let low = [0u8; 32]
+            let high = [0u8; 32]
+            for target in ["/v1.43/version", "/v1.44/containers/name/json", "/v6.0.0/libpod/info?extra=true"] {
+                assert provider.Transport.get("/unused", target, -1, mut out, mut size, mut low, mut high) == 5
+            }
+        } else {
+            assert (try provider.info(engine)) == .Err(provider.Failure.Unavailable)
+        }
+    }
+}

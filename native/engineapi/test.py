@@ -10,6 +10,8 @@ import time
 import resource
 from pathlib import Path
 
+from test_connect import connect_budget_checks
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
@@ -182,6 +184,9 @@ def main():
             print(f"FAIL {name} {detail}".rstrip())
 
     sock = server.path
+    for name, ok, detail in connect_budget_checks(probe):
+        check(name, ok, detail)
+
     rc, out, err, elapsed, cpu = run(probe, ["request", sock, "/ok"])
     check("request", rc == 0 and out == "status=200 body=ok", f"{rc} {out} {err}")
 

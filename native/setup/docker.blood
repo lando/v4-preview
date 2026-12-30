@@ -86,7 +86,7 @@ fn docker_current_context(base: str) -> Result<str, Failure> needs { std.sys.Fs 
 }
 
 fn external_identity(provider: ExternalProvider, socket: str) -> Result<provider_runtime.EngineIdentity, Failure>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let dialect: provider_runtime.Dialect = match provider { .Docker => .Docker, .Podman => .Podman }
     let runtime = provider_runtime.Runtime { dialect, socket: socket.clone() }
     match try provider_runtime.open_engine(move runtime, .None, provider_runtime.CancelToken { deadline_ms: 3000 }) {
@@ -146,7 +146,7 @@ fn selected_external_socket(provider: ExternalProvider, paths: state.Paths) -> R
 struct PodmanSetupRecord { socketPath: Option<str> = .None }
 
 pub fn plan_external_setup(paths: state.Paths, options: SetupOptions, persist: bool) -> Result<ExternalSetupPlan, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
     if !(paths.host is .Linux) {
         return .Err(unavailable("Native setup for external engines is implemented for Linux only.",
             "Use the reference CLI on this platform."))
@@ -163,7 +163,7 @@ pub fn plan_external_setup(paths: state.Paths, options: SetupOptions, persist: b
 }
 
 fn recheck_external(plan: ExternalSetupPlan) -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
     let current = selected_external_socket(plan.provider, plan.paths)?
     let id = plan.provider.id()
     if current != plan.socket || external_identity(plan.provider, current)?.fingerprint != plan.identity.fingerprint {
@@ -175,7 +175,7 @@ fn recheck_external(plan: ExternalSetupPlan) -> Result<(), Failure>
 }
 
 pub fn apply_external_setup(plan: ExternalSetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll,
         std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     recheck_external(plan)?
     ensure_mkcert(plan.paths, plan.arch)?
@@ -187,7 +187,7 @@ pub fn apply_external_setup(plan: ExternalSetupPlan) -> Result<ReadyRuntime, Fai
 }
 
 fn finish_external_setup(plan: ExternalSetupPlan, ca: EnsuredCa) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, state.StateHost } {
     recheck_external(plan)?
     let id = plan.provider.id()
     if plan.persist && state.set_config(plan.paths, ["defaultProvider"], id).is_err() {

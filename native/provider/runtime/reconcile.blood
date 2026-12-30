@@ -10,7 +10,7 @@ pub struct ReconcileReport {
 }
 
 fn disconnect_container(client: Client, network: str, container: str, control: engineapi.Control)
-    -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    -> bool needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } {
     let body = json_object([("Container", q(container))])
     let path = engineapi.build_path(["networks", network.clone(), "disconnect"])
     let response = match try post_json(client, path, body, control, "network.disconnect") {
@@ -29,12 +29,12 @@ fn disconnect_container(client: Client, network: str, container: str, control: e
 }
 
 fn connect_container(client: Client, network: str, container: str, aliases: Vec<str>,
-    control: engineapi.Control) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    control: engineapi.Control) -> bool needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } {
     (try ensure_network_connection(client, network, container, aliases, control)).is_ok()
 }
 
 fn ensure_network_connection(client: Client, network: str, container: str, aliases: Vec<str>,
-    control: engineapi.Control) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    control: engineapi.Control) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let body = json_object([
         ("Container", q(container)),
         ("EndpointConfig", json_object([("Aliases", json_string_array(aliases))])),
@@ -58,7 +58,7 @@ fn ensure_network_connection(client: Client, network: str, container: str, alias
 // before the network is deleted. Another app's container stays attached so the
 // engine refuses the delete loudly instead of silently cutting it off.
 fn disconnect_global_app_containers(client: Client, plan: plan.AppPlanBase, network_id: str,
-    control: engineapi.Control) -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    control: engineapi.Control) -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if plan.id == "global" { return }
     let filters = "{\"label\":[\"${APP_LABEL}=global\"],\"network\":[${q(network_id)}]}"
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
@@ -134,7 +134,7 @@ struct InspectedNetwork {
 }
 
 fn inspect_network(client: Client, reference: str, control: engineapi.Control)
-    -> Option<InspectedNetwork> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<InspectedNetwork> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let response = get(client, engineapi.build_path(["networks", reference.clone()]), control, "network.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
@@ -155,7 +155,7 @@ fn add_reconcile_failure(mut report: ReconcileReport, network: str, reason: str)
 
 fn reconcile_base(client: Client, plan: plan.AppPlanBase, service_name: str,
     apps: Vec<plan.AppPlanBase>, aliases: Vec<str>, control: engineapi.Control)
-    -> ReconcileReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> ReconcileReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = ReconcileReport { failed: Vec.new<ReconcileFailure>() }
     let service = match plan.services.lookup(service_name.clone()) {
         .Some(value) => value,
@@ -284,7 +284,7 @@ fn reconcile_base(client: Client, plan: plan.AppPlanBase, service_name: str,
 
 pub fn reconcile_app_networks(engine: CheckedEngine, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
     apps: Vec<plan.AppPlanBase>, aliases: Vec<str>, token: CancelToken)
-    -> ReconcileReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> ReconcileReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     require_locked_app(locked, plan)?
     reconcile_base(client, plan, service, apps, aliases, control_of(token))?

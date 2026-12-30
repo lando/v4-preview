@@ -1,0 +1,63 @@
+namespace trust
+
+fn host_command_text(command: state.Json) -> Option<str> {
+    match command {
+        .Str(value) => if !value.is_empty() && !templated(value) { .Some(value.clone()) } else { .None },
+        .List(values) => {
+            let words: Vec<str> = []
+            for entry in values {
+                let .Str(word) = entry else { return .None }
+                if templated(word) { return .None }
+                let formatted = if shown(word) == word { word.clone() } else { "'${word.replace("'", "'\\''")}'" }
+                words.push(formatted)
+            }
+            if words.is_empty() { .None } else { .Some(std.text.join(words, " ")) }
+        },
+        .Null | .Bool(_) | .Num(_) | .Obj(_) => .None,
+    }
+}
+
+fn host_command_lines(headline: str, command: state.Json, dir: Option<str>) -> Option<Vec<str>> {
+    let text = host_command_text(command) ?? return .None
+    let from = "the folder you run Lando from"
+    let location = dir.clone() ?? ""
+    if templated(location) { return .None }
+    let here = location.is_empty() || (location.starts_with(".") && location[1..].clone().replace("/", "").is_empty())
+    let folder = if here {
+        "  in $from"
+    } else if std.path.is_abs(location) {
+        "  in ${shown(location)}"
+    } else { "  in ${shown(location)}, starting from $from" }
+    let lines: Vec<str> = [headline.clone()]
+    for line in text.replace("\r\n", "\n").split("\n") { lines.push("    $line") }
+    lines.push(folder)
+    .Some(lines)
+}
+
+fn describe_tool(name: str, task: state.Json, site: CodeSite, command: state.Json, step: state.Json) -> Option<Vec<str>> {
+    if site.kind != "tooling-command" || (["env", "flags", "args", "vars"].any { key => task.get(key).is_some() }) ||
+        (fields(step).any { field => field.key != "cmd" && field.key != "service" && field.key != "dir" }) { return .None }
+    let dir: Option<str> = if string_at(step, "dir") is .Some(value) { .Some(value) } else { string_at(task, "dir") }
+    host_command_lines("Run when you use `lando ${shown(name)}`", command, dir)
+}
+
+fn describe_event(event: str, step: state.Json) -> Option<Vec<str>> {
+    if (fields(step).any { field => field.key != "cmd" && field.key != "service" && field.key != "dir" }) { return .None }
+    let when = if event.starts_with("pre-") { "before" } else { "after" }
+    let phase = if event.starts_with("pre-") || event.starts_with("post-") {
+        let name = event[if when == "before" { 4u64 } else { 5u64 }..].clone()
+        let about = match name {
+            "init" => "the app gets ready to start",
+            "start" => "the app starts",
+            "stop" => "the app stops",
+            "restart" => "the app restarts",
+            "rebuild" => "the app is rebuilt",
+            "destroy" => "the app is destroyed",
+            "switch" => "the app switches to another remote",
+            "code-sync" => "code is copied from or to a remote",
+            _ => "`lando ${shown(name)}`",
+        }
+        "$when $about"
+    } else { "at ${shown(event)}" }
+    host_command_lines("Run $phase", step.get("cmd") ?? return .None, string_at(step, "dir"))
+}

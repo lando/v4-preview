@@ -8,6 +8,16 @@ fn simple_exposure(input: ProjectInput, kind: str, path: Vec<state.Json>, conten
     })
 }
 
+fn multi_exposure(input: ProjectInput, path: Vec<state.Json>, values: Vec<state.Json>) -> Option<DiscoveredApproval> {
+    if values.is_empty() { return .None }
+    let additional: Vec<Digest> = []
+    for i in 1..values.len() { additional.push(exposure_digest(values[i])) }
+    .Some(.Grant(ProjectGrant {
+        scope: "container-security:${state.encode_json(.List(path.clone()))}",
+        item: item_at(input, "container-security", path), first: exposure_digest(values[0]), additional,
+    }))
+}
+
 fn report_readiness(input: ProjectInput, service: plan.ServicePlan, mut out: Vec<DiscoveredApproval>) {
     if service.readiness_source == .Some(.Contributed) { return }
     let probe = service.readiness ?? (service.healthcheck ?? return)
@@ -29,56 +39,20 @@ fn known_local_logging(value: state.Json) -> bool {
     fields(value.get("options") ?? .Null).all { field => options.contains(field.key) }
 }
 
-fn caps(value: state.Json) -> Vec<str> {
-    let entries = array(.Some(value.clone()))
-    let names: Vec<str> = []
-    for entry in entries {
-        if entry is .Str(name) {
-            let spelling = std.text.ascii_upper_str(name)
-            let normalized = if spelling.starts_with("CAP_") { spelling[4..].clone() } else { spelling.clone() }
-            if !names.contains(normalized) { names.push(normalized) }
-        }
-    }
-    names
-}
-
-fn net_capabilities(added: state.Json, dropped: state.Json) -> Vec<state.Json> {
-    let standard: Vec<str> = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "NET_BIND_SERVICE",
-        "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT"]
-    let others: Vec<str> = ["AUDIT_CONTROL", "AUDIT_READ", "AUDIT_WRITE", "BLOCK_SUSPEND", "BPF",
-        "CHECKPOINT_RESTORE", "DAC_READ_SEARCH", "IPC_LOCK", "IPC_OWNER", "LEASE", "LINUX_IMMUTABLE",
-        "MAC_ADMIN", "MAC_OVERRIDE", "MKNOD", "NET_ADMIN", "NET_BROADCAST", "NET_RAW", "PERFMON",
-        "SYS_ADMIN", "SYS_BOOT", "SYS_MODULE", "SYS_NICE", "SYS_PACCT", "SYS_PTRACE", "SYS_RAWIO",
-        "SYS_RESOURCE", "SYS_TIME", "SYS_TTY_CONFIG", "SYSLOG", "WAKE_ALARM"]
-    let names = caps(added).filter { name => !standard.contains(name) }
-    if names.contains("ALL") {
-        let without = caps(dropped)
-        for name in others {
-            if !without.contains(name) && !names.contains(name) { names.push(name.clone()) }
-        }
-    }
-    key_path(names)
-}
-
-fn multi_exposure(input: ProjectInput, path: Vec<state.Json>, values: Vec<state.Json>) -> Option<DiscoveredApproval> {
-    if values.is_empty() { return .None }
-    let additional: Vec<Digest> = []
-    for i in 1..values.len() { additional.push(exposure_digest(values[i])) }
-    .Some(.Grant(ProjectGrant {
-        scope: "container-security:${state.encode_json(.List(path.clone()))}",
-        item: item_at(input, "container-security", path),
-        first: exposure_digest(values[0]), additional,
-    }))
-}
-
 fn security(input: ProjectInput, settings: state.Json, name: str, mut out: Vec<DiscoveredApproval>) {
     for option in fields(settings) {
         let path = key_path(["services", name.clone(), option.key.clone()])
         let value = option.value
         match option.key {
-            "privileged" => if value == .Bool(true) { out.push(simple_exposure(input, "container-security", path, value)) },
-            "cap_add" => if multi_exposure(input, path, net_capabilities(value, settings.get("cap_drop") ?? .Null)) is .Some(grant) {
-                out.push(grant)
+            "privileged" | "cap_add" => {
+                if value == .Bool(false) || value == .List([]) { continue }
+                let service = shown(name)
+                let headline = if option.key == "privileged" {
+                    "Give service $service almost full control of this computer"
+                } else { "Give service $service extra system powers on this computer" }
+                let item = item_at(input, "container-security", path)
+                item.detail = [headline, "    ${option.key}: ${state.encode_json(value)}"]
+                out.push(unreviewable(item, "Native Lando does not support `${option.key}` yet."))
             },
             "logging" => if value.get_path(["options", "path"]).is_some() {
                 out.push(unreviewable(item_at(input, "container-security", path), "A container log destination cannot name a host path."))
