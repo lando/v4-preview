@@ -23,6 +23,17 @@ fn lower_route_urls(mut topology: plan.AppPlanBase, mut current: plan.AppPlan, b
     }
 }
 
+/// `service` with each public URL as the plan writes it. An app build step is keyed by that, as in
+/// the reference, so a router that moves to another port does not run the step again.
+fn with_route_expressions(service: plan.ServicePlan, recorded: Option<plan.ServicePlan>) -> plan.ServicePlan {
+    let source = recorded ?? return service.clone()
+    let out = service.clone()
+    for (key, value) in source.environment.entries() {
+        if value is .RouteText(_) { out.environment.insert(key.clone(), value.clone()) }
+    }
+    out
+}
+
 /// Keep the realized artifact, but never persist the physical URL in place of its expression.
 fn record_route_urls(prepared: PreparedApply, mut realized: Map<str, plan.ServicePlan>) {
     for name in prepared.record.services.keys_view() {
