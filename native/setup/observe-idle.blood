@@ -1,11 +1,10 @@
 namespace setup
 
-pub fn prove_managed_idle(paths: state.Paths) -> bool
-    needs { std.sys.Fs, std.sys.Clock, state.StateHost } {
+pub fn prove_managed_idle(paths: state.Paths) -> bool needs { std.sys.Fs } {
     if !std.os.linux() { return false }
     let .Err(socket) = try std.sys.Fs.lstat(paths.provider_socket_path) else { return false }
     if !(socket.kind is .NotFound) { return false }
-    let .Ok(.Some(receipt)) = state.observe_runtime_shutdown(paths) else { return false }
+    let .Some(receipt) = state.observe_runtime_shutdown(paths) else { return false }
     let generation = receipt.get("generation") ?? return false
     if (generation.as_str_value() ?? "").is_empty() { return false }
     let boot_field = receipt.get("bootId") ?? return false
@@ -29,6 +28,6 @@ pub fn prove_managed_idle(paths: state.Paths) -> bool
     }
     let .Err(current) = try std.sys.Fs.lstat(paths.provider_socket_path) else { return false }
     if !(current.kind is .NotFound) { return false }
-    let .Ok(.Some(after)) = state.observe_runtime_shutdown(paths) else { return false }
+    let .Some(after) = state.observe_runtime_shutdown(paths) else { return false }
     after == receipt
 }
