@@ -11,8 +11,9 @@ import { AppCheckpointConflictError } from "@lando/sdk/errors";
 import type { SnapshotParticipant } from "@lando/sdk/plugins";
 import { type AppCheckpointInfo, type SnapshotHandle, planAppIdentity, planDataId } from "@lando/sdk/schema";
 import { DataMover } from "@lando/sdk/services";
-import { DateTime, Effect, Exit } from "effect";
+import { DateTime, Effect, Exit, Result } from "effect";
 import { mergeFailure, runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
+import { makeEngineGitHost } from "../services/git-host.ts";
 import type { LockedCheckpoint } from "./checkpoint-context.ts";
 import { assertQuietCheckpointVolumes } from "./checkpoint-observation.ts";
 import { withCheckpointSuspension } from "./checkpoint-runtime.ts";
@@ -58,7 +59,8 @@ export const prepareCheckpointCapture = Effect.fn("AppCheckpoint.prepareCapture"
   { plan }: LockedCheckpoint,
   { databases, ...input }: CapturePreparation,
 ) {
-  const git = yield* gitHeadInfo(plan.root);
+  const host = yield* Effect.result(makeEngineGitHost());
+  const git = Result.isSuccess(host) ? yield* gitHeadInfo(host.success, plan.root) : undefined;
   const prepared = yield* Effect.forEach(databases, ({ entry, prepare }) =>
     prepare.pipe(
       mapFailures((cause) =>

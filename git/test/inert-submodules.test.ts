@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { inspectGitWorktree } from "../src/worktree-inspection.ts";
@@ -190,20 +190,23 @@ describe.skipIf(Bun.which("git") === null)("inert submodules", () => {
   test("names each submodule whose Git data remains, however deep its name", () =>
     withGitFixture(async (f) => {
       const leaf = await f.init("leaf");
-      await f.file(leaf, "file", "history\n");
+      await f.file(leaf, "file", "leaf\n");
       f.commit(leaf);
       const source = await f.init("source");
-      for (const path of ["top", "vendor/one", "vendor/objects", "vendor/deep/two"])
-        f.git(source, "-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf, path);
+      await f.file(source, "file", "root\n");
       f.commit(source);
-      f.git(source, "rm", "-q", "vendor/one");
-      f.commit(source);
+      f.git(source, "-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf, "top");
+      for (const path of ["vendor/one", "vendor/objects", "vendor/deep/two"]) {
+        const modules = join(source, ".git", "modules", path);
+        await f.file(modules, "HEAD", "ref: refs/heads/main\n");
+        await mkdir(join(modules, "objects"));
+        await mkdir(join(modules, "refs"));
+      }
       const pin = await run(pinGitWorktree(f.host, source));
       const metadata = async () => (await run(inspectGitWorktree(f.host, pin))).submoduleMetadata;
 
       expect(await metadata()).toEqual(["top", "vendor/deep/two", "vendor/objects", "vendor/one"]);
       await rm(join(source, ".git/modules/vendor/one"), { recursive: true });
-      f.git(source, "rm", "-q", "vendor/deep/two");
       await rm(join(source, ".git/modules/vendor/deep/two"), { recursive: true });
       expect(await metadata()).toEqual(["top", "vendor/objects"]);
       await writeFile(join(source, ".git/modules/vendor/deep/notes"), "not a repository\n");
