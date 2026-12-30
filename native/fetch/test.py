@@ -223,6 +223,23 @@ class Fetch(unittest.TestCase):
             self.probe(peer.url, ROOT="", CUSTOM_ONLY="", LANDO_TLS_CA_CERTS=json.dumps([str(self.root / "root.pem")]))
             self.probe(peer.url, LANDO_TLS_CA_CERTS="not-json", expected="DownloadFetchError Failure.MissingCustomCa")
 
+    def test_mkcert_rsa_key_encodings(self) -> None:
+        def run(*args: str | Path, pem: bytes | None = None) -> bytes:
+            return subprocess.run(args, cwd=self.root, input=pem, capture_output=True, check=True).stdout
+
+        run("openssl", "req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048",
+            "-subj", "/O=mkcert development CA/OU=test@host/CN=mkcert test@host",
+            "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign",
+            "-keyout", "pkcs8.pem", "-out", "rsa.pem")
+        run("openssl", "rsa", "-in", "pkcs8.pem", "-traditional", "-out", "pkcs1.pem")
+        for key in ("pkcs1.pem", "pkcs8.pem"):
+            with self.subTest(key=key):
+                leaf = run(self.client, "sign", "rsa.pem", key)
+                self.assertNotIn(b"PRIVATE KEY", leaf)
+                for flag, name in [("-verify_hostname", "app.test"), ("-verify_hostname", "web.app.test"),
+                                   ("-verify_ip", "127.0.0.1"), ("-verify_ip", "::1")]:
+                    run("openssl", "verify", "-purpose", "sslserver", flag, name, "-CAfile", "rsa.pem", pem=leaf)
+
     def test_atomicity_and_cache(self) -> None:
         with self.peer() as peer:
             dest = self.probe(peer.url)

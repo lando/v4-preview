@@ -41,8 +41,22 @@ priv fn run() -> str needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Fs,
     "${result.size} ${result.from_cache}"
 }
 
+priv fn sign(root: str, path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, fetch.CertificateCrypto } {
+    let ca = std.sys.Fs.read_text(root) ?? return 2
+    let key = std.sys.Fs.read_text(path) ?? return 2
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let spec = fetch.CertificateSpec { cn: "app.test", sans: ["*.app.test", "127.0.0.1", "::1"] }
+    let leaf = fetch.CertificateCrypto.issue_leaf(ca, key, spec, "test@host", now - 1000, now + 86_400_000) ?? return 3
+    if !fetch.CertificateCrypto.verify_at(leaf.certificate, ca, now) ||
+        !fetch.CertificateCrypto.key_matches(leaf.certificate, leaf.private_key) { return 4 }
+    std.sys.Stdio.write_out(leaf.certificate) ?? return 2
+    0
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, fetch.Native, fetch.Downloader.Live } {
+    provide { std.sys.Host, fetch.Native, fetch.Downloader.Live, fetch.CertificateCrypto.Live } {
+        let args = std.os.args()
+        if args.len() == 3 && args[0] == "sign" { return sign(args[1], args[2]) }
         match try run() {
             .Ok(summary) => { std.sys.Stdio.write_out("$summary\n") ?? return 2; 0 },
             .Err(error) => {

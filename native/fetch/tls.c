@@ -2,19 +2,20 @@
 #include <string.h>
 #include "mbedtls/ssl.h"
 #include "psa/crypto.h"
+#include "crypto_lock.h"
 
 /* PSA has process-wide key slots. Serialize library calls, never network I/O.
  * Use the same boundary on platforms without pthreads. */
 #ifdef _WIN32
 #include <windows.h>
 static SRWLOCK lock = SRWLOCK_INIT;
-static void enter(void) { AcquireSRWLockExclusive(&lock); }
-static void leave(void) { ReleaseSRWLockExclusive(&lock); }
+void enter(void) { AcquireSRWLockExclusive(&lock); }
+void leave(void) { ReleaseSRWLockExclusive(&lock); }
 #else
 #include <pthread.h>
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static void enter(void) { pthread_mutex_lock(&lock); }
-static void leave(void) { pthread_mutex_unlock(&lock); }
+void enter(void) { pthread_mutex_lock(&lock); }
+void leave(void) { pthread_mutex_unlock(&lock); }
 #endif
 
 typedef struct denied {
