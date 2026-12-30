@@ -61,9 +61,7 @@ pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer)
         std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     let command = DB_EXPORT
     let session = open_session(request, command, false)?
-    let record = session.applied.clone() ?? fail .Provider {
-        message: "This app has no applied database plan.", operation: command, remediation: "Run `lando start` first.",
-    }
+    let record = session.applied.clone() ?? fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
     let .Ok(chosen) = sql.select(record.topology(), asked.service) else {
         fail .NotPorted { command, feature: "Export without a uniquely selected database service" }
     }

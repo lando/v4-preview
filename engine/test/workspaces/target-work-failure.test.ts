@@ -89,7 +89,7 @@ test.each([
       next: [{ kind: "inspect" }],
     });
     expect(yield* host.target.status({ ...intent, origin: host.origin })).toMatchObject({
-      workspace: { state: "creating", claim: { cpus: 2 } },
+      workspace: { state: "partial", claim: { cpus: 2 } },
       pending: { delivery: "unfinished", completed },
     });
   }).pipe(Effect.scoped, Effect.runPromise),

@@ -34,6 +34,12 @@ fn app_load_failure(id: str, inv: Invocation, root: str, error: landofile.Error)
     if error.tag == "LandofileValidationError" && !error.path.is_empty() {
         return app_validation_issue(id, inv, error)
     }
+    if error.tag == "Lando3LandofileDetected" {
+        return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(),
+            extra: [ui.Detail { key: "appRoot", value: root.clone() }, ui.Detail { key: "sourceFile", value: error.file.clone() }],
+        }), 1)
+    }
     landofile_failure(id, inv, error)
 }
 
@@ -122,12 +128,10 @@ priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> 
         else if shell { "${err.path}: ${err.message}" } else { "Landofile has invalid values (1 issue)." }
     let remediation = if validate { "Fix the reported issue(s), then retry the write. The file was left unchanged." } else { err.remediation.clone() }
     let code = if validate { "LandofileWriteValidationError" } else { "LandofileValidationError" }
-    let extra: Vec<ui.Detail> = [ui.Detail { key: "file", value: err.file.clone() }]
-    if range_type { extra.push(ui.Detail { key: "issues", value: "\n${err.file}: lando: $message_for_issue" }) }
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code, body: message, remediation,
         structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
-        extra,
+        extra: [ui.Detail { key: "file", value: err.file.clone() }],
     }), 1)
 }
 
@@ -152,6 +156,20 @@ fn as_load_error(issue: landofile.Issue) -> landofile.Error {
     landofile.Error { tag: issue.tag.clone(), message: issue.message.clone(),
         remediation: issue.suggestion.clone(), file: issue.file.clone(), path: landofile.format_path(issue.path),
         layer: landofile.layer_name(issue.layer), line: issue.line, column: issue.column }
+}
+
+fn report_landofile_issues(id: str, inv: Invocation, summary: landofile.Issue, issues: Vec<landofile.Issue>) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let validate = canonical(inv.command) == "app:config:validate"
+    let file = if validate { issues[0].file.clone() } else { summary.file.clone() }
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: if validate { "LandofileWriteValidationError" } else { summary.tag.clone() },
+        body: if validate { "The resulting config failed validation for $file." } else { summary.message.clone() },
+        remediation: if validate { "Fix the reported issue(s), then retry the write. The file was left unchanged." }
+            else { summary.suggestion.clone() },
+        structured: ui.StructuredDetails { issues: .Some(issues.map { issue => issue.validation_json() }) },
+        extra: [ui.Detail { key: "file", value: file.clone() }],
+    }), 1)
 }
 
 fn reserved_app_failure(id: str, inv: Invocation, slug: str) -> Option<support.Response>

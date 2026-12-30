@@ -10,11 +10,12 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
 from threading import Condition
+from time import perf_counter_ns
 from typing import NamedTuple, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 import json
 import re
-from request_trace import Json, Request
+from request_trace import Json, READ_METHODS, Request
 
 
 class Reply(NamedTuple):
@@ -117,7 +118,13 @@ class Engine(ThreadingMixIn, UnixStreamServer):
         identifier = f"sha256:{reference.removeprefix('sha256:')}"
         return self.images.get(reference) or next((row for row in self.images.values() if row["Id"] == identifier), None)
 
+    def container(self, reference: str):
+        return self.containers.get("/" + reference) or next(
+            (row for row in self.containers.values() if row["Id"] == reference), None,
+        )
+
     def request(self, method: str, target: str, raw: bytes, session: str | None = None) -> Reply:
+        start = perf_counter_ns()
         url = urlsplit(target)
         with self.lock:
             recorded: Request = {"method": method, "path": url.path, "query": url.query,
@@ -130,6 +137,8 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             reply = Reply(101, b"") if path == "/session" and method == "POST" and session else (
                 self.dispatch(method, path, query, raw)
             )
+            if method in READ_METHODS:
+                recorded["serviceNs"] = perf_counter_ns() - start
             if reply is None:
                 self.unhandled.append(f"{method} {target}")
                 return response(501, {"message": f"Unhandled fixture request {method} {path}"})
@@ -177,7 +186,15 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             if method == "DELETE":
                 del inventory[row["Name"]]
                 return response(204)
-            if action in ("connect", "disconnect"):
+            if kind == "networks" and method == "POST" and action in ("connect", "disconnect"):
+                container = self.container(body["Container"])
+                if container is None:
+                    return response(404, {"message": "No such container"})
+                networks = container["NetworkSettings"]["Networks"]
+                if action == "connect":
+                    networks[row["Name"]] = {**body.get("EndpointConfig", {}), "NetworkID": row["Id"]}
+                else:
+                    networks.pop(row["Name"], None)
                 return response(200)
             return response(200, row)
         if path in ("/images/pull", "/images/create", "/build") and method == "POST":
@@ -232,9 +249,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             return response(201, {"Id": identifier})
         if path.startswith("/containers/"):
             name, _, action = path[len("/containers/"):].partition("/")
-            row = self.containers.get("/" + name) or next(
-                (v for v in self.containers.values() if v["Id"] == name), None,
-            )
+            row = self.container(name)
             if row is None:
                 return response(404, {"message": "No such container"})
             if action == "json":

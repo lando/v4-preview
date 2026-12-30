@@ -50,7 +50,7 @@ fn cli_failure(id: str, inv: Invocation, report: ui.Report, status: u8) -> suppo
     out.end_object()
     let redactor = ui.redactor([])
     let payload = redactor.text(out.finish())
-    if inv.format == "json" {
+    if inv.format is "json" | "ndjson" {
         return support.Response { text: support.envelope(id, false, payload), status }
     }
     if inv.format == "yaml" {

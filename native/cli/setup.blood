@@ -77,7 +77,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else {
-        match setup.plan_setup_with_manager(paths, options, manager) {
+        match setup.plan_setup(paths, options) {
             .Ok(value) => .Managed(value),
             .Err(error) => return setup_failure(inv, error, 2),
         }
@@ -130,6 +130,22 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         .Err(error) => return setup_failure(inv, error, 1),
     }
     defer setup.close_setup_privilege(approvals.session, owns_ticket)
+    let warnings = Vec.new<ui.CommandWarning>()
+    if trust_offer is .Some(trust) && approvals.trust.is_none() {
+        let notice = setup.trust_skipped_notice(trust)
+        let redactor = ui.redactor([])
+        let message = redactor.text(notice.message)
+        let remediation = redactor.text(notice.remediation)
+        if inv.format == "text" {
+            let line = ui.escape_diagnostic("$message $remediation")
+            let _ = try std.sys.Stdio.write_err_bytes_no_sigpipe(std.bytes.of_str("⚠ $line\n"))
+        } else {
+            let context = Map.new<str, str>()
+            context.insert("change", notice.id)
+            warnings.push(ui.CommandWarning { code: "LANDO_HOST_CHANGE_SKIPPED", message,
+                remediation: .Some(remediation), context: .Some(context) })
+        }
+    }
     let approved = approvals.router
     let profile: Option<setup.ShellProfile> = if skip_shell { .None } else { setup.shell_profile(env) }
     let body = if profile is .Some(target) {
@@ -149,19 +165,13 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     }
     let applied: Result<setup.ReadyRuntime, setup.Failure> = match plan {
         .Skipped => setup.apply_setup_without_provider(paths, options),
-        .Managed(value) => {
-            if approvals.manager.is_empty() { setup.apply_setup(setup.approve_setup(value)) }
-            else {
-                match setup.plan_setup(paths, options) {
-                    .Ok(fresh) => setup.apply_setup(setup.approve_setup(fresh)),
-                    .Err(error) => .Err(error),
-                }
-            }
-        },
+        .Managed(value) => setup.apply_setup(setup.approve_setup(value)),
         .External(value) => setup.apply_external_setup(value),
     }
     let runtime = match applied {
         .Ok(value) => value,
+        .Err(.BundleFetch(download)) => return setup_bundle_failure(inv, paths, download, warnings,
+            input.values("smoke") == ["true"]),
         .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
         .Err(error) => return setup_failure(inv, error, 1),
     }
@@ -189,7 +199,6 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             return setup_failure(inv, error, 1)
         }
     }
-    let warnings = Vec.new<ui.CommandWarning>()
     if !options.skip_install_ca {
         for row in trust_stores {
             if row.state != "trusted" { warnings.push(setup_trust_warning(row)) }

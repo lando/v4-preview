@@ -1,0 +1,50 @@
+namespace lando
+
+@derive(std.Json)
+priv struct UnlinkedPlugin { pluginName: str, registryEntry: str, action: str }
+
+fn unlink_plugin(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs, InstalledRegistry, sdk.PluginStore } {
+    let spec = load_spec(id) ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    if command_flags(id, input, inv) is .Some(error) { return error }
+    if input.positionals.get_view(1) is .Some(arg) { return unexpected_argument(id, "$id <NAME>", arg, inv) }
+    let keys: Vec<str> = ["pluginName", "registryEntry", "action"]
+    if inv.json_list && !inv.has_jq { return support.line(std.json.encode(keys)) }
+    if refused_output(id, spec, inv) is .Some(response) { return response }
+    if inv.fields.any({ field => field.contains(".") }) { return command_projection_error(id, inv, keys, "unknown_key") }
+    let name = input.positionals.get_cloned(0) ?? ""
+    let roots = plugin_roots() catch { error => return plugin_failure(id, inv, error) }
+    if !sdk.valid_plugin_name(name) {
+        let safe = if name.len() <= 96 { name.clone() } else { "[redacted]" }
+        for c in name.chars() {
+            if c < 32 || c >= 127 || c == 61 || c == 58 { safe = "[redacted]"; break }
+        }
+        let path = std.path.normalize(std.path.join(roots.user, safe))
+        let detail = "refusing to write $path"
+        let issue = std.json.object()
+        issue.push("path", landofile.json_list())
+        issue.push("message", .Str(detail.clone()))
+        return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "PluginManifestError", body: "Plugin $safe link target resolves outside ${roots.user}.",
+            remediation: "Set the manifest name to an npm package name without parent-directory segments.",
+            structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
+            extra: [ui.Detail { key: "pluginName", value: safe }, ui.Detail { key: "issues", value: "\n$detail" }],
+        }), 1)
+    }
+    let edit = sdk.Edit { name: name.clone(), scope: .User, action: .Unlink }
+    match try sdk.edit_plugin(roots, edit) {
+        .Ok(_) => {},
+        .Err(.Missing) | .Err(.WrongKind) => {
+            return command_refusal(id, inv, ui.Failure { code: "PluginUnlinkNotLinkedError",
+                body: "Plugin $name is not linked; nothing to unlink.",
+                remediation: "Only locally linked plugins can be unlinked. Use `lando plugin:remove <name>` to remove an installed plugin.",
+                extra: [ui.Detail { key: "pluginName", value: name.clone() }] })
+        },
+        .Err(error) => return plugin_failure(id, inv, error),
+    }
+    let entry = "${roots.user}/registry-v2.json"
+    let text = "plugin-unlink: $name\nregistry-entry: $entry\nresult: removed"
+    let result = UnlinkedPlugin { pluginName: name, registryEntry: entry, action: "removed" }
+    global_result(id, inv, std.json.encode(result), text, keys)
+}

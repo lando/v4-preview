@@ -2774,7 +2774,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "command",
       "strict": false,
       "positional_service": true,
@@ -3180,7 +3180,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -3752,7 +3752,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -4800,7 +4800,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "command",
       "strict": false,
       "positional_service": false,
@@ -4963,7 +4963,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -5223,7 +5223,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -6625,7 +6625,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -6778,7 +6778,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "command",
       "strict": false,
       "positional_service": false,
@@ -8837,7 +8837,7 @@
         "yaml",
         "ndjson"
       ],
-      "streaming": false,
+      "streaming": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -11593,6 +11593,7 @@
         "ndjson"
       ],
       "streaming": true,
+      "plugin_stream": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -11732,6 +11733,7 @@
         "ndjson"
       ],
       "streaming": true,
+      "plugin_stream": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -12313,6 +12315,7 @@
         "ndjson"
       ],
       "streaming": true,
+      "plugin_stream": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -12570,6 +12573,7 @@
         "ndjson"
       ],
       "streaming": true,
+      "plugin_stream": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,
@@ -12700,6 +12704,7 @@
         "ndjson"
       ],
       "streaming": true,
+      "plugin_stream": true,
       "tail": "none",
       "strict": true,
       "positional_service": false,

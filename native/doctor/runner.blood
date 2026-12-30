@@ -29,8 +29,12 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
     }
 }
 
+pub service ProviderChecks {
+    fn inspect(facts: ExecutableLocationFacts) -> SectionResult;
+}
+
 pub fn inspect(move version: str, options: DoctorOptions) -> Inspection needs {
-    fetch.Native,
+    fetch.Native, ProviderChecks,
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Random,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost,
     provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto } {
@@ -86,6 +90,9 @@ pub fn inspect(move version: str, options: DoctorOptions) -> Inspection needs {
             let result = observe_provider_section(sources.tree, paths_value, host, env, options, version)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
+            let extra = ProviderChecks.inspect(result.executable)
+            for finding in extra.findings { findings.push(finding.clone()) }
+            for skip in extra.skipped { skipped.push(skip.clone()) }
             provider_result = result.provider
         } else if section == "certificate-authority" {
             let finding = certs_check(observe_certs(paths_value, host, env, options.fix))

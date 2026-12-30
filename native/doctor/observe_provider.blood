@@ -1,6 +1,7 @@
 namespace doctor
 
 pub struct ProviderSectionResult {
+    pub executable: ExecutableLocationFacts
     pub provider: Option<Provider> = .None
     pub findings: Vec<Finding> = []
     pub skipped: Vec<Skip> = []
@@ -373,7 +374,7 @@ fn private_runtime_dir_name(canonical_runtime_dir: str) -> str {
 }
 
 pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: state.Paths,
-    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let family = host_platform_family(host)
     let runtime_dir = paths.runtime_dir.clone()
     let canonical = canonicalize_runtime_dir(runtime_dir)
@@ -869,7 +870,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         for finding in host_proxy.findings { findings.push(finding.clone()) }
         for skip in host_proxy.skipped { skipped.push(skip.clone()) }
     }
-    ProviderSectionResult { provider: .Some(result.provider), findings, skipped }
+    ProviderSectionResult { provider: .Some(result.provider), findings, skipped, executable: shadow_facts }
 }
 
 fn basename_of(path: str) -> str {

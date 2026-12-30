@@ -60,6 +60,4 @@ fn resolve_varnish(_ctx: PlannerContext, config: ServiceConfig, mut draft: Servi
     .Ok(())
 }
 
-fn varnish_claims() -> Vec<str> { ["backend"] }
-
-pub fn varnish_family() -> Family { Family { id: "varnish", base: "lando", claims: varnish_claims, resolve: resolve_varnish } }
+pub fn varnish_family() -> Family { Family { id: "varnish", base: "lando", resolve: resolve_varnish } }

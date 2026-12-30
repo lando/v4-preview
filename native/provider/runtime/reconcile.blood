@@ -1,5 +1,21 @@
 namespace provider_runtime
 
+fn connect_service_networks(client: Client, plan: plan.AppPlanBase, service: str, container: str,
+    shared: Option<OwnedNetwork>, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    if !(client.runtime.dialect is .Docker) { return }
+    let own = app_network_name(plan) ?? ""
+    let shared_name = shared_network(plan)
+    for attachment in service_attachments(plan, service) {
+        if attachment.name == own { continue }
+        let target = if shared_name == .Some(attachment.name.clone()) {
+            let owned = shared ?? fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+            owned_network_id(owned)
+        } else { attachment.name.clone() }
+        ensure_network_connection(client, target, container, attachment.aliases, control)?
+    }
+}
+
 pub struct ReconcileFailure {
     pub network: str
     pub reason: str,

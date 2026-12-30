@@ -1,3 +1,4 @@
+import type { GitRepositoryError } from "@lando/git/repository-error";
 import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import type { StartAppError } from "@lando/sdk/app";
 import type {
@@ -133,7 +134,9 @@ export interface WorkspaceGitCapability {
     readonly manifest: BundleManifest;
   }) => Result<{ readonly path: string }>;
   /** Reads the workspace's own HEAD, verifying its recorded pin. Takes no lock, waits for none, writes nothing. */
-  readonly head: (workspace: TargetWorkspace) => Result<string>;
+  readonly head: (
+    workspace: TargetWorkspace,
+  ) => Result<string, WorkspaceCapabilityError | GitRepositoryError>;
 }
 
 export interface WorkspaceLifecycleCapability {
@@ -159,8 +162,8 @@ export interface WorkspaceLifecycleCapability {
    * Token-specific evidence.
    *
    * - A `checkout` is complete when the folder at its path records this workspace, "not-applied" when
-   *   nothing is there, and "unknown" when that can't be read. For any other folder, fail with
-   *   `name-in-use`.
+   *   nothing is there, and fails with its Git error when the folder cannot be verified. For any other
+   *   folder, fail with `name-in-use`.
    * - An interrupted `destroy` or `prune` with something left to delete is "incomplete", never "unknown",
    *   once the app root mutation lock proves that nothing of it still runs. A `prune` is complete when no
    *   folder at the path is this workspace and nothing hidden is left.
@@ -173,7 +176,10 @@ export interface WorkspaceLifecycleCapability {
    * if the owner cannot safely fence or continue it. Record completion against this token.
    */
   readonly resolveMaintenanceStop: (command: StepCommand<"stop">) => Result<StopEvidence>;
-  /** Read-only approval/agent gate when reusing an existing activation instead of calling activate. */
+  /**
+   * Approval/agent gate when reusing an existing activation instead of calling activate. A running
+   * workspace may ask about its TypeScript layers as activate does; a resume only checks.
+   */
   readonly authorizeStart: (
     workspace: TargetWorkspace,
     policy: {

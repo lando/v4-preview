@@ -9,7 +9,7 @@ enum CatalogPublication {
 fn legacy_tcp_port(written: config.Node) -> Option<u64> {
     match written.kind {
         .Number => {
-            let number = landofile.json_number_text(written.text).as_f64() ?? 0.0
+            let number = std.num.parse_f64(written.text) ?? 0.0
             if number > 0.0 && number <= 65535.0 && number == number.trunc() { .Some(number.to_u64()) }
             else { .None }
         },

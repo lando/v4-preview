@@ -1,0 +1,171 @@
+namespace lando
+
+@derive(std.Json)
+struct McpTool {
+    name: str
+    title: str
+    description: str
+    inputSchema: std.json.Value
+    outputSchema: std.json.Value
+    annotations: std.json.Value
+}
+
+@derive(std.Json)
+struct McpEntry {
+    tool: McpTool
+    enabled: bool
+    plugin: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+struct McpListing {
+    id: str
+    summary: str
+    source: str
+    @std.Json(omit_empty)
+    plugin: Option<std.json.Value> = .None
+    destructive: bool
+}
+
+@derive(std.Json)
+struct McpDiagnostic {
+    @std.Json(rename: "_tag")
+    tag: str
+    message: str
+    remediation: str
+}
+
+@derive(std.Json)
+struct McpList {
+    tools: Vec<McpListing> = []
+    diagnostics: Vec<McpDiagnostic> = []
+    omittedDiagnosticCount: u64 = 0
+}
+
+@derive(std.Json)
+struct McpPolicy {
+    allow: Vec<str> = []
+    deny: Vec<str> = []
+    tooling: bool = false
+}
+
+struct McpCatalog {
+    tools: Vec<McpTool> = []
+    listing: McpList = McpList {}
+}
+
+fn canonical_tool(id: str) -> bool {
+    if !id.contains(":") { return false }
+    for part in id.split(":") {
+        if part.is_empty() || part.byte(0) < 'a' || part.byte(0) > 'z' { return false }
+        for c in std.bytes.of_str(part) {
+            if !(c >= 'a' && c <= 'z') && c != '-' && !std.text.is_ascii_digit(c) { return false }
+        }
+    }
+    true
+}
+
+fn mcp_catalog(policy: McpPolicy) -> McpCatalog fails { McpInputError } {
+    let entries = std.json.decode<Vec<McpEntry>>(mcp_specs()) ?? fail McpInputError {
+        path: "catalog", message: "Invalid built-in MCP catalog.", remediation: "Reinstall Lando.",
+    }
+    let catalog = McpCatalog {}
+    for id in policy.allow {
+        let error = McpInputError { path: "flags.allow", tool: id.clone(),
+            message: "Command id \"$id\" in mcp.allow is not a canonical Lando command id.",
+            remediation: "Use a canonical colon-separated id such as `app:info`; run `lando mcp --list` to see available ids." }
+        if id is "app:remote:tether" | "db:creds:apply" | "meta:templates:trust" {
+            error.message = "Command id \"$id\" in mcp.allow can never be exposed through MCP."
+            error.remediation = "Remove $id from mcp.allow/--allow and run `lando $id` interactively from a terminal."
+            fail error
+        }
+        if id is "app:config" | "app:config:edit" | "app:config:set" | "app:config:unset" | "app:config:validate" {
+            error.message = "Command id \"$id\" in mcp.allow is not an MCP tool; app configuration is exposed read-only."
+            error.remediation = "Remove $id from mcp.allow/--allow; use the app:config:get or app:config:view tools instead."
+            fail error
+        }
+        if entries.any({ entry => entry.tool.name == id }) { continue }
+        if !canonical_tool(id) { fail error }
+        catalog.listing.diagnostics.push(McpDiagnostic {
+            tag: "McpPendingAllowance", message: "Allowed id $id matches no command for this app yet; it stays pending.",
+            remediation: "Call a tool with appPath set to an app whose plugin defines $id to expose it, or remove it from mcp.allow/--allow.",
+        })
+    }
+    for entry in entries {
+        let id = entry.tool.name
+        let added = policy.allow.contains(id)
+        if policy.deny.contains(id) || !(entry.enabled || added) { continue }
+        catalog.tools.push(entry.tool.clone())
+        catalog.listing.tools.push(McpListing {
+            id: id.clone(), summary: entry.tool.title.clone(), plugin: entry.plugin.clone(),
+            destructive: entry.tool.annotations.get_view("destructiveHint") is .Some(.Bool(true)),
+            source: if !added { "default" } else if entry.enabled { "default+allow" } else { "allow" },
+        })
+    }
+    catalog.listing.tools.sort_by({ a, b => a.id.cmp(b.id) })
+    catalog
+}
+
+fn mcp_failure(error: ui.TaggedError, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let extra = Vec.new<ui.Detail>()
+    for field in error.extra {
+        if field.1 is .Str(value) { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) }
+    }
+    text_failure(inv, cli_report("meta:mcp", ui.Failure {
+        code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(), extra,
+    }), 1)
+}
+
+/// Whether the protocol can use this standard stream: a file, a pipe or a socket.
+fn mcp_endpoint(stream: i32) -> bool needs { std.sys.Fs } {
+    let fd = std.os.from_raw(stream)
+    let stat = try std.sys.Fs.stat_fd(fd)
+    let _ = std.os.into_raw(move fd)
+    stat is .Ok(found) && mcp_carries_frames(found.mode)
+}
+
+fn mcp_carries_frames(mode: u16) -> bool { (mode & 61440u16) is 32768u16 | 4096u16 | 49152u16 }
+
+fn mcp(inv: Invocation) -> support.Response
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Poll, HostSignals } {
+    let spec = load_spec("meta:mcp") ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    if !input.positionals.is_empty() { return argument_error("meta:mcp", "mcp", input.positionals[0], inv) }
+    if refused_output("meta:mcp", spec, inv) is .Some(refusal) { return refusal }
+    let listing = is_set(input, "list")
+    if !listing {
+        // Standard output belongs to the protocol, so these go to stderr in every format.
+        if inv.format != "text" {
+            return mcp_failure(ui.TaggedError { tag: "McpTransportError",
+                message: "MCP serve mode cannot use command-result machine output.",
+                remediation: "Remove --format, or add --list to inspect the MCP catalog as machine output." }, inv)
+        }
+        if !mcp_endpoint(0) || !mcp_endpoint(1) {
+            return mcp_failure(ui.TaggedError { tag: "McpTransportError",
+                message: "MCP serve mode requires usable non-TTY stdin and stdout descriptors.",
+                remediation: "Launch `lando mcp` from an MCP client with stdin and stdout connected as pipes." }, inv)
+        }
+    }
+    let sources = state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
+    if sources.has_errors() || sources.has_env_rejections() || !sources.valid_installation() { return unsupported(inv) }
+    let raw = sources.tree.get("mcp") ?? state.Json.Obj([])
+    let policy = std.json.decode<McpPolicy>(state.encode_json(raw)) ?? return unsupported(inv)
+    for id in input.values("allow") { policy.allow.push(id.clone()) }
+    for id in input.values("deny") { policy.deny.push(id.clone()) }
+    let catalog = match try mcp_catalog(policy) {
+        .Err(error) => {
+            let tagged = error.tagged()
+            if !is_machine(inv) { return mcp_failure(tagged, inv) }
+            return machine_output(ui.Envelope { command: "meta:mcp", outcome: .Failure(ui.CommandFailure { error: tagged }) }, 1, inv)
+        },
+        .Ok(value) => value,
+    }
+    if !listing { return support.Response { text: "", silent: true, status: mcp_serve(catalog.tools) } }
+    let lines: Vec<str> = [if catalog.tools.is_empty() { "(no MCP tools)" } else { "tool\tsource\tdestructive\tsummary" }]
+    for row in catalog.listing.tools {
+        let marker = if row.destructive { "destructive" } else { "-" }
+        lines.push("${row.id}\t${row.source}\t$marker\t${row.summary}")
+    }
+    for d in catalog.listing.diagnostics { lines.push("${d.tag}: ${d.message}") }
+    completed("meta:mcp", std.json.encode(catalog.listing), std.text.join(lines, "\n"), [], inv)
+}

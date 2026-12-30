@@ -3,35 +3,34 @@ namespace router
 // Each direction has one bounded buffer. Stop reading until its peer drains it.
 linear struct RelayEnd {
     fd: std.os.Fd
+    token: u64
     pending: std.bytes.Bytes
-    registered: bool = true
+    registered: bool = false
 }
 
 linear struct RelayPair {
-    id: u64
     local: RelayEnd
     upstream: RelayEnd
 }
 
 fn RelayPair.close(move pair: RelayPair) needs { std.sys.Net } {
-    let RelayPair { local, upstream, id: _ } = pair
+    let RelayPair { local, upstream } = pair
     let RelayEnd { fd: client, .. } = local
     let RelayEnd { fd: agent, .. } = upstream
     std.sys.Net.close_quiet(move client)
     std.sys.Net.close_quiet(move agent)
 }
 
-priv fn accept_pair(listener: std.os.Fd, path: str, id: u64) -> RelayPair
-    needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+priv fn accept_pair(listener: std.os.Fd, input: WorkerInput, id: u64) -> RelayPair
+    needs { std.sys.Net, std.sys.Unix, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let local = std.sys.Unix.accept(listener)?
     errdefer std.sys.Net.close_quiet(move local)
-    let upstream = std.sys.Unix.connect(path)?
+    let upstream = std.os.unix_connect_nonblocking(input.upstream)?
     errdefer std.sys.Net.close_quiet(move upstream)
     std.sys.Net.set_nonblocking(local, true)?
-    std.sys.Net.set_nonblocking(upstream, true)?
     RelayPair {
-        id, local: RelayEnd { fd: local, pending: std.bytes.Bytes.new() },
-        upstream: RelayEnd { fd: upstream, pending: std.bytes.Bytes.new() },
+        local: RelayEnd { fd: local, token: id, pending: std.bytes.Bytes.new() },
+        upstream: RelayEnd { fd: upstream, token: id + 1, pending: std.bytes.Bytes.new() },
     }
 }
 
@@ -48,37 +47,36 @@ priv fn pump(mut source: RelayEnd, mut target: RelayEnd, event: std.sys.PollEven
     !event.hangup
 }
 
-priv fn watch_end(mut poll: std.sys.Poller, mut pair: RelayPair, local: bool)
+priv fn watch_end(mut poll: std.sys.Poller, mut end: RelayEnd, read: bool)
     needs { std.sys.Poll } fails { std.sys.IoError } {
-    let read = if local { pair.upstream.pending.is_empty() } else { pair.local.pending.is_empty() }
-    let write = if local { !pair.local.pending.is_empty() } else { !pair.upstream.pending.is_empty() }
     let interest = std.sys.Interest.empty()
     if read { interest = interest.with(.Readable) }
-    if write { interest = interest.with(.Writable) }
-    let fd = if local { pair.local.fd.borrow().raw_fd() } else { pair.upstream.fd.borrow().raw_fd() }
-    let token = if local { pair.id } else { pair.id + 1 }
-    let registered = if local { pair.local.registered } else { pair.upstream.registered }
+    if !end.pending.is_empty() { interest = interest.with(.Writable) }
+    let fd = end.fd.borrow().raw_fd()
     if interest.is_empty() {
-        if registered { std.sys.Poll.deregister(mut poll, fd)? }
-    } else if registered {
-        std.sys.Poll.modify(mut poll, fd, .{ raw: token }, interest)?
+        if end.registered { std.sys.Poll.deregister(mut poll, fd)? }
+    } else if end.registered {
+        std.sys.Poll.modify(mut poll, fd, .{ raw: end.token }, interest)?
     } else {
-        std.sys.Poll.register(mut poll, fd, .{ raw: token }, interest)?
+        std.sys.Poll.register(mut poll, fd, .{ raw: end.token }, interest)?
     }
-    if local { pair.local.registered = !interest.is_empty() } else { pair.upstream.registered = !interest.is_empty() }
+    end.registered = !interest.is_empty()
+}
+
+priv fn watch_pair(mut poll: std.sys.Poller, mut pair: RelayPair)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    watch_end(mut poll, mut pair.local, pair.upstream.pending.is_empty())?
+    watch_end(mut poll, mut pair.upstream, pair.local.pending.is_empty())?
 }
 
 priv fn relay_event(mut poll: std.sys.Poller, mut pair: RelayPair, event: std.sys.PollEvent) -> bool
     needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let keep = if event.token.raw == pair.id {
+    let keep = if event.token.raw == pair.local.token {
         pump(mut pair.local, mut pair.upstream, event)?
     } else {
         pump(mut pair.upstream, mut pair.local, event)?
     }
-    if keep {
-        watch_end(mut poll, mut pair, true)?
-        watch_end(mut poll, mut pair, false)?
-    }
+    if keep { watch_pair(mut poll, mut pair)? }
     keep
 }
 
@@ -93,7 +91,7 @@ priv fn identify_relay(listener: std.os.Fd, record: WorkerRecord)
 }
 
 priv fn serve_relay(listener: std.os.Fd, input: WorkerInput)
-    needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Unix, std.sys.Stdio } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Unix, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
     let control = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move control)
     let record = WorkerRecord {
@@ -120,15 +118,22 @@ priv fn serve_relay(listener: std.os.Fd, input: WorkerInput)
                     std.sys.Net.close_quiet(std.sys.Unix.accept(listener)?)
                     continue
                 }
-                let pair = accept_pair(listener, input.upstream, next) ?? continue
+                let pair = accept_pair(listener, input, next) ?? continue
+                // The socket may have been replaced since start. Check the very
+                // connection being handed over and replace its consumed greeting.
+                if input.kind == "gpg" {
+                    if !((probe_agent(pair.upstream.fd, .Gpg) ?? .Failed) is .Ready) ||
+                        (try std.sys.Net.send(pair.local.fd, "OK\n")).is_err() {
+                        pair.close()
+                        continue
+                    }
+                }
                 next += 2
-                if (try std.sys.Poll.register_fd(mut poll, pair.local.fd.borrow(), .{ raw: pair.id }, read)).is_err() ||
-                    (try std.sys.Poll.register_fd(mut poll, pair.upstream.fd.borrow(), .{ raw: pair.id + 1 }, read)).is_err() {
-                    pair.close()
-                } else { pairs.push_linear(move pair) }
+                if (try watch_pair(mut poll, mut pair)).is_err() { pair.close() }
+                else { pairs.push_linear(move pair) }
             } else {
                 for j in 0..pairs.len_linear() {
-                    if pairs.view_linear()[j].id != (event.token.raw & ~1u64) { continue }
+                    if pairs.view_linear()[j].local.token != (event.token.raw & ~1u64) { continue }
                     let pair = pairs.swap_remove(j) ?? break
                     if relay_event(mut poll, mut pair, event) ?? false { pairs.push_linear(move pair) }
                     else { pair.close() }

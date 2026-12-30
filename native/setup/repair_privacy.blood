@@ -23,7 +23,7 @@ pub fn DirectoryPrivacyTarget.manual(target: DirectoryPrivacyTarget) -> str {
 }
 
 pub fn plan_directory_privacy(path: str, policy: DirectoryPrivacy, uid: u32) -> Option<DirectoryPrivacyTarget>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     if !std.os.linux() || !path.starts_with("/") || path == "/" { return .None }
     let .Ok(stat) = try std.os.lstat_bytes(path) else { return .None }
     let mode = std.sys.stat_mode(stat).to_u32()
@@ -36,7 +36,7 @@ pub fn plan_directory_privacy(path: str, policy: DirectoryPrivacy, uid: u32) -> 
 }
 
 pub fn repair_directory_privacy(target: DirectoryPrivacyTarget, terminal: bool) -> DirectoryRepair
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc, state.StateHost } {
     if !terminal { return .Skipped }
     if !approve_doctor_changes(["$PRIVACY_SUMMARY (recommended)"]) { return .Declined }
     let .Some(current) = plan_directory_privacy(target.path, target.policy, target.uid) else {

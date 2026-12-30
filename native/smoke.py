@@ -294,8 +294,12 @@ def smoke(binary, stamp):
     code, out, err = invoke(binary, ["version", "--bad"])
     if code != 2 or out or b"UnknownCliFlagError" not in err:
         raise SystemExit("Invalid flag accepted or misreported")
-    for args in [["db:reset"], ["db:reset", "-j"], ["db:import", "--yes"],
-                 ["schedule:run", "--help", "extra"], ["__internal:sdk"], ["global:list"],
+    for args, want, text in [(["db:reset"], 1, b"LandofileNotFoundError"), (["db:reset", "-j"], 1, b"LandofileNotFoundError"),
+                             (["global:list"], 0, b"")]:
+        code, out, err = invoke(binary, args)
+        if code != want or text not in out + err:
+            raise SystemExit(f"Unexpected result outside a project: {args} exited {code}")
+    for args in [["db:import", "--yes"], ["schedule:run", "--help", "extra"], ["__internal:sdk"],
                  ["templates:describe", "./untrusted"], ["templates:describe", "https://example.invalid"],
                  ["templates:describe", "rails", "--yes"], ["recipes:describe", "node-ts"],
                  ["recipes:describe", "hugo", "--json=readiness"], ["apps:create", "rails"]]:

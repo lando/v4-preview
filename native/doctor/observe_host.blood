@@ -29,17 +29,17 @@ pub fn lstat_host(path: str) -> Option<HostStat> needs { std.os.Libc } {
     })
 }
 
-fn write_access_reason(stat: HostStat, uid: u64) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+fn write_access_reason(stat: HostStat, uid: u64) -> Option<str> needs { state.StateHost } {
     setup.write_refusal(stat.mode, stat.uid.to_u32(), uid.to_u32(), stat.gid.to_u32())
 }
 
-fn walk_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+fn walk_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let .Refused(found) = setup.walk_private_folders(path, uid.to_u32()) else { return .None }
     let mode: Option<str> = if found.mode is .Some(bits) { .Some(format_mode(bits)) } else { .None }
     .Some(PermissionRefusal { reason: found.reason.clone(), path: found.path.clone(), mode })
 }
 
-fn ancestry_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+fn ancestry_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     walk_refusal(std.path.parent(path) ?? "/", uid)
 }
 

@@ -1,0 +1,80 @@
+namespace ops
+
+// A star consumes at least one character and cannot cross a label boundary.
+fn matches_hostname(host: str, pattern: str) -> bool {
+    let lower = std.text.ascii_lower_str(pattern)
+    if !is_wildcard(lower) { return host == lower }
+    let positions: Vec<u64> = [0]
+    for i in 0..host.len() {
+        let next = Vec.new<u64>()
+        for j in positions {
+            if j > 0 && lower.byte(j - 1) == '*' && host.byte(i) != '.' && !next.contains(j) { next.push(j) }
+            if j == lower.len() { continue }
+            let token = lower.byte(j)
+            if token == host.byte(i) || token == '*' && host.byte(i) != '.' { next.push(j + 1) }
+        }
+        if next.is_empty() { return false }
+        positions = next
+    }
+    positions.contains(lower.len())
+}
+
+fn hostname_address(web: WebView, host: str) -> WebAddress fails { Failure } {
+    let app = web.record.name
+    let declared = Vec.new<str>()
+    let matches = Vec.new<str>()
+    for route in web.record.routes {
+        if !declared.contains(route.hostname) { declared.push(route.hostname.clone()) }
+        if matches_hostname(host, route.hostname) && !matches.contains(route.hostname) { matches.push(route.hostname.clone()) }
+    }
+    if matches.is_empty() {
+        let names = if declared.is_empty() { "none" } else { std.text.join(declared, ", ") }
+        let hint = if web.record.services.contains(host) { " To open that service, run `lando open --service $host`." } else { "" }
+        fail web.unresolved("No route of $app matches $host. Declared route hostnames: $names.",
+            "Pass a hostname one of those routes matches, or add a route for it and run `lando start`.$hint")
+    }
+    if web.record.router is .Some(policy) && !policy.enabled {
+        fail web.unresolved("No openable URL for $host in $app: a declared route matches it but the router is disabled.", "$ENABLE_ROUTER.")
+    }
+    let exact = matches.any { name => !is_wildcard(name) }
+    let first: Option<(str, str)> = .None
+    for scheme in ["https", "http"] {
+        for route in web.record.routes {
+            if !matches.contains(route.hostname) || exact && is_wildcard(route.hostname) || !route_protocols(route).contains(scheme) { continue }
+            let path = route.path_prefix ?? ""
+            let request_path = if path.is_empty() { "/" } else { path.clone() }
+            let tied = Vec.new<str>()
+            let names = Vec.new<str>()
+            let shadowed = for other in web.record.routes {
+                if !matches.contains(other.hostname) || !route_protocols(other).contains(scheme) ||
+                    !request_path.starts_with(other.path_prefix ?? "") { continue }
+                if router.route_priority_value(other) > router.route_priority_value(route) { break true }
+                if router.route_priority_value(other) == router.route_priority_value(route) && !tied.contains(other.service) {
+                    tied.push(other.service.clone())
+                    names.push(other.hostname.clone())
+                }
+            } else { false }
+            if shadowed { continue }
+            for address in web.addresses {
+                if address.service != route.service || address.protocol != scheme || address.prefix != .Some(path.clone()) ||
+                    address.host != std.text.ascii_lower_str(route.hostname) { continue }
+                if first.is_none() { first = .Some((route.hostname.clone(), route.service.clone())) }
+                if !address.active { continue }
+                let chosen = address.clone()
+                chosen.host = host.clone()
+                if tied.len() > 1 {
+                    let last = tied.pop() ?? ""
+                    fail web.unresolved("${chosen.url()} is matched equally by routes of services ${std.text.join(tied, ", ")} and $last (${std.text.join(names, ", ")}). Lando cannot guarantee which service answers.",
+                        "Give one route a more specific hostname or a longer path prefix.")
+                }
+                return chosen
+            }
+        }
+    }
+    if web.serving && first is .Some(route) {
+        fail web.unresolved("Route ${route.0} matches $host, but service ${route.1} is not running.",
+            "Run `lando start`, then rerun `lando open $host`.")
+    }
+    fail web.unresolved("Route ${std.text.join(matches, ", ")} of $app matches $host but the router is not serving it.",
+        "Run `lando start`, then check the route with `lando info`.")
+}

@@ -29,7 +29,7 @@ fn commit_init_scaffold(root: str, data_root: str, rendered: RenderedInit, revie
     let preview = inspect_init_scaffold(root, rendered)
     if preview != 0 && preview != 16 { return preview }
     if reviewed is .Some(expected) && expected != preview { return 20 }
-    if (try std.sys.Fs.make_dir_all(root)) is .Err(error) { return init_path_code(error) }
+    if (try state.make_dirs(root)) is .Err(error) { return init_path_code(error) }
     let location = state.managed_location(root, data_root) ?? return 8
     let targets: Vec<state.ManagedTarget> = []
     if preview == 0 {

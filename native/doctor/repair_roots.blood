@@ -20,7 +20,7 @@ fn plan_ownership(paths: state.Paths) -> (RootOwnershipFacts, Vec<state.Ownershi
 }
 
 fn repair_ownership(paths: state.Paths, options: DoctorOptions) -> RootOwnershipFacts
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc, state.StateHost } {
     let (before, targets) = plan_ownership(paths)
     if targets.is_empty() { return before }
     let repairable = before.repairable.clone() ?? []
@@ -52,7 +52,7 @@ fn repair_ownership(paths: state.Paths, options: DoctorOptions) -> RootOwnership
 }
 
 fn privacy_repair_target(paths: state.Paths, defaults: state.Roots, refusal: PermissionRefusal) -> Option<setup.DirectoryPrivacyTarget>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let data = paths.roots.user_data_root
     let cache = paths.roots.user_cache_root
     let report = join_path(cache, "web-reports")
@@ -70,7 +70,7 @@ fn privacy_repair_target(paths: state.Paths, defaults: state.Roots, refusal: Per
 
 /// A privacy check, and what Lando may change to make it pass.
 fn inspect_privacy(repair: Repair, paths: state.Paths, defaults: state.Roots) -> (Finding, Option<setup.DirectoryPrivacyTarget>)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let (finding, refusal) = if repair is .SeedRoot {
         let facts = observe_seed_root(paths, DoctorOptions {})
         (database_admin_seed_root_check(facts), facts.refusal.clone())
@@ -93,7 +93,7 @@ fn explain_privacy(move finding: Finding, prefix: str) -> Finding {
 }
 
 fn repair_privacy(repair: Repair, paths: state.Paths, defaults: state.Roots, options: DoctorOptions, mut warnings: Vec<ui.CommandWarning>)
-    -> Finding needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    -> Finding needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc, state.StateHost } {
     let (before, planned) = inspect_privacy(repair, paths, defaults)
     let .Some(target) = planned else { return before }
     let outcome = setup.repair_directory_privacy(target, options.terminal)

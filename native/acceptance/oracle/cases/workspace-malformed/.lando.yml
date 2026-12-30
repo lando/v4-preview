@@ -1,0 +1,4 @@
+name: workspace-malformed
+services:
+  web: { type: node:22 }
+  own: { type: compose, image: alpine:3 }

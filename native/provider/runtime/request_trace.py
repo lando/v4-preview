@@ -24,6 +24,11 @@ class Request(TypedDict):
     query: str
     bodyBase64: str
     session: NotRequired[str]
+    serviceNs: NotRequired[int]
+
+
+WRITE_METHODS: Final = frozenset(("POST", "PUT", "DELETE"))
+READ_METHODS: Final = frozenset(("GET", "HEAD"))
 
 
 VOLUME_INSTANCE: Final = "dev.lando.volume-instance"
@@ -118,6 +123,11 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
             family, target = resource[:2]
             if ENGINE_ID.fullmatch(target):
                 path[offset + 1] = symbols.replace(family, target)
+        if resource == ["networks", "create"] and isinstance(body, dict):
+            name = body.get("Name", body.get("name"))
+            if isinstance(name, str):
+                # This recorder assigns network IDs from their create names.
+                symbols.replace("networks", sha256(name.encode()).hexdigest())
         if resource == ["volumes", "create"]:
             if isinstance(body, dict):
                 labels = body.get("Labels", body.get("labels"))

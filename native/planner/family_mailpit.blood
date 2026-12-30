@@ -71,13 +71,9 @@ fn resolve_mailhog(_ctx: PlannerContext, _config: ServiceConfig, mut draft: Serv
     .Ok(())
 }
 
-fn mailpit_claims() -> Vec<str> { ["mailFrom"] }
+pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", resolve: resolve_mailpit } }
 
-fn mailhog_claims() -> Vec<str> { [] }
-
-pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", claims: mailpit_claims, resolve: resolve_mailpit } }
-
-pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", claims: mailhog_claims, resolve: resolve_mailhog } }
+pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", resolve: resolve_mailhog } }
 
 // The PHP services one Mailpit serves: the listed ones, or all of them.
 fn mail_senders(mail: ServiceDraft, php: Vec<str>) -> std.Result<Vec<str>, Issue> {
@@ -111,6 +107,8 @@ fn msmtp_step_for(draft: ServiceDraft) -> std.Result<(str, str), Issue> {
         "Use a canonical php:<version>-<via>-bookworm or php:<version>-<via>-bullseye reference without a replacement build. Leave ${draft.name} out of mailFrom by listing other services, or set mailFrom: false."))
 }
 
+const MAILPIT_WIRE: str = "service-lando.mailpit.wire"
+
 fn apply_mailpit_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     let php: Vec<str> = []
     for draft in drafts { if uses_feature(draft, "service-lando.php") { php.push(draft.name.clone()) } }
@@ -122,8 +120,8 @@ fn apply_mailpit_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> st
             if !senders.contains(drafts[i].name) { continue }
             let draft = drafts[i].clone()
             let (command, pin) = msmtp_step_for(draft)?
-            env_text(mut draft, "LANDO_MAIL_HOST", mail.name)
-            env_text(mut draft, "LANDO_MAIL_PORT", "${port}")
+            wire_env(MAILPIT_WIRE, mut draft, "LANDO_MAIL_HOST", mail.name)?
+            wire_env(MAILPIT_WIRE, mut draft, "LANDO_MAIL_PORT", "${port}")?
             add_dependency(mut draft, mail.name, .ServiceStarted, true)
             let inputs = Map.new<str, std.json.Value>()
             inputs.insert("mailpit", json_object([("host", json_str(mail.name)), ("port", json_u64(port))]))
@@ -139,5 +137,5 @@ fn apply_mailpit_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> st
 }
 
 pub fn mailpit_wire_feature() -> AppFeature {
-    AppFeature { id: "service-lando.mailpit.wire", declare_endpoints: declare_no_endpoints, apply: apply_mailpit_wire }
+    AppFeature { id: MAILPIT_WIRE.clone(), declare_endpoints: declare_no_endpoints, apply: apply_mailpit_wire }
 }

@@ -7,8 +7,7 @@ pub fn worker_command(args: Vec<str>) -> bool {
     args.len() == 3 && args[1] == "--app-id" && (args[0] == PROXY_COMMAND || args[0] == RELAY_COMMAND)
 }
 
-// The native CLI does not yet implement the host opener. Never pass through
-// client argv or environment, even when the first word was a global flag.
+// Never pass through client argv or environment, even for a global flag.
 priv layer RestrictedProxy(input: view WorkerInput): HostProxyExecutor needs { std.sys.Fs, std.sys.Process } {
     fn run_lando(request: RunLandoRequest) -> RunLandoResult {
         let denied = RunLandoResult { stdout: "", stderr: "This command is not available through the host proxy.\n", exit_code: 1 }
@@ -24,8 +23,11 @@ priv layer RestrictedProxy(input: view WorkerInput): HostProxyExecutor needs { s
         let code = match output.status { .Code { code } => code.to_i64(), _ => 1i64 }
         RunLandoResult { stdout: output.stdout, stderr: output.stderr, exit_code: code }
     }
-    fn open_url(_url: str, _allowed: Vec<str>) -> OpenResult {
-        OpenResult { ok: false, code: "command-not-allowed", message: "Host opening is unavailable." }
+    fn open_url(url: str, _allowed: Vec<str>) -> OpenResult {
+        match launch_url(url) {
+            .Ok(_) => OpenResult { ok: true, code: "", message: "" },
+            .Err(_) => OpenResult { ok: false, code: "internal", message: "The host opener failed." },
+        }
     }
     fn open_path(_container_root: str, _host_root: str, _path: str) -> OpenResult {
         OpenResult { ok: false, code: "command-not-allowed", message: "Host opening is unavailable." }
@@ -36,6 +38,7 @@ priv fn proxy_loop(listener: std.os.Fd, input: WorkerInput) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Stdio } {
     let mount = input.mount ?? return 2
     let options = HostProxyOptions {
+        allowed_schemes: input.schemes.clone(),
         session: HostProxySession {
             app_id: input.app.clone(), app_root: input.root.clone(), provider_id: input.provider.clone(),
             session_id: input.session.clone(), token: input.token.clone(), control_token: input.control.clone(),
@@ -65,9 +68,8 @@ pub fn run_worker(args: Vec<str>) -> u8
     let site = WorkerSite {
         data: input.data.clone(), app: .{ id: input.app.clone(), root: input.root.clone() }, feature,
     }
-    let mode = if feature == .Proxy { 0o700 } else { 0o711 }
     if owned_mode("${site.data}/run") != .Some(0x4000 | 0o700) ||
-        owned_mode(site.directory()) != .Some(0x4000 | mode) || owned_mode(site.bound()) != .Some(0x4000 | 0o711) { return 2 }
+        owned_mode(site.directory()) != .Some(0x4000 | site.mode()) || owned_mode(site.bound()) != .Some(0x4000 | 0o711) { return 2 }
     let listener = std.sys.Unix.listen_with_mode(site.endpoint(), 128, SOCKET_MODE) ?? return 1
     defer std.sys.Net.close_quiet(move listener)
     if owned_mode(site.endpoint()) != .Some(0xc000 | 0o666) { return 1 }

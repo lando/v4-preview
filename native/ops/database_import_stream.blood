@@ -1,36 +1,71 @@
 namespace ops
 
+struct DatabaseStderr {
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new(),
+    overflow: bool = false,
+}
+
 fn deliver_database_dump(engine: provider_runtime.CheckedEngine, container: provider_runtime.OwnedContainer,
-    token: provider_runtime.CancelToken, spec: provider_runtime.ExecSpec, path: str, family: plan.DatabaseConnectionFamily)
-    -> u64 needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    token: provider_runtime.CancelToken, spec: provider_runtime.ExecSpec, path: str, connection: plan.DatabaseConnection,
+    snapshot: str)
+    -> sql.DumpDelivery needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
     let command = "db:import"
     let stream = provider_runtime.open_exec(engine, container, spec, token) catch {
         error => fail provider_failure(error, command),
     }
     let observed: Option<Failure> = .None
-    let transfer = try {
-        let count = sql.stream_dump(path, family, { bytes =>
-            match try send_database_chunk(mut stream, bytes) {
-                .Ok(value) => value,
-                .Err(error) => { observed = .Some(error); false },
-            }
-        }) catch { error => fail observed ?? dump_read_failure(error) }
-        stream.end_stdin()
-        loop {
-            let received = stream.read(65536) catch { error => fail provider_failure(error, command) }
-            if received is .Eof { break }
+    let stderr = DatabaseStderr {}
+    let transfer = try sql.stream_dump(path, connection.family, { bytes =>
+        match try send_database_chunk(mut stream, bytes, mut stderr) {
+            .Ok(value) => value,
+            .Err(error) => { observed = .Some(error); false },
         }
-        count
+    })
+    if transfer is .Err(error) {
+        if !(error is .Sink) || observed.is_some() {
+            stream.close()
+            fail observed ?? dump_read_failure(error)
+        }
     }
-    if transfer is .Err(error) { stream.close(); fail error.clone() }
+    stream.end_stdin()
+    let drain = try drain_database_stderr(mut stream, mut stderr)
+    if drain is .Err(error) { stream.close(); fail error.clone() }
     let exit = stream.finish() catch { error => fail provider_failure(error, command) }
     if exit.exit_code != 0 {
-        fail import_error("The staged database import client exited with status ${exit.exit_code}.")
+        let secrets: Vec<str> = []
+        if connection.creds.password is .String { value } { secrets.push(value.clone()) }
+        if connection.creds.root_password is .Some(.String { value }) { secrets.push(value.clone()) }
+        let text = if stderr.overflow { "" } else { std.bytes.to_str(stderr.bytes.view_of()) ?? "" }
+        fail .DatabaseImportExit { exit_code: exit.exit_code, stderr_tail: ui.redactor(secrets).text(text), snapshot: snapshot.clone() }
     }
-    transfer?
+    match transfer {
+        .Ok(delivery) => delivery,
+        .Err(error) => fail dump_read_failure(error),
+    }
 }
 
-priv fn send_database_chunk(mut stream: provider_runtime.ExecStream, bytes: [u8]) -> bool
+priv fn drain_database_stderr(mut stream: provider_runtime.ExecStream, mut stderr: DatabaseStderr)
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    loop {
+        let output = stream.read(65536) catch { error => fail provider_failure(error, DB_IMPORT) }
+        if output is .Eof { return }
+        capture_import_stderr(output, mut stderr)
+    }
+}
+
+priv fn capture_import_stderr(output: provider_runtime.ExecRead, mut stderr: DatabaseStderr) {
+    if stderr.overflow { return }
+    if output is .Data(chunk) && chunk.channel == "stderr" {
+        if chunk.bytes.len() > 16384 - stderr.bytes.len() {
+            stderr.bytes.clear()
+            stderr.overflow = true
+        } else {
+            stderr.bytes.push_bytes(chunk.bytes.view_of())
+        }
+    }
+}
+
+priv fn send_database_chunk(mut stream: provider_runtime.ExecStream, bytes: [u8], mut stderr: DatabaseStderr) -> bool
     needs { std.sys.Net, std.sys.Poll } fails { Failure } {
     let pending = std.bytes.Bytes.new()
     pending.push_bytes(bytes)
@@ -41,5 +76,6 @@ priv fn send_database_chunk(mut stream: provider_runtime.ExecStream, bytes: [u8]
         if sent > 0 { remaining = remaining.slice(sent, remaining.len()) }
         let output = stream.read(65536) catch { error => fail provider_failure(error, DB_IMPORT) }
         if output is .Eof { return false }
+        capture_import_stderr(output, mut stderr)
     }
 }

@@ -73,7 +73,7 @@ fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.F
 }
 
 pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let binary_name = if host is .Win32 { "mkcert.exe" } else { "mkcert" }
     let binary = join_path(paths.bin_dir.clone(), binary_name.clone())
     let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version")
@@ -698,7 +698,7 @@ fn gitignore_covers(content: str, name: str) -> bool {
     ignored
 }
 
-pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let home = env.get("HOME") ?? env.get("USERPROFILE") ?? ""
     let path_env = env.get("PATH") ?? env.get("Path") ?? ""
     if home.is_empty() || path_env.is_empty() {
@@ -860,7 +860,7 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
 // ---------- lando-roots: seed root and web report ----------
 
 /// Why Lando would not keep private files in this directory, reached without links.
-fn own_directory_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+fn own_directory_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let .Some(stat) = lstat_host(path.clone()) else { return .None }
     if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink", path: path.clone(), mode: .None }) }
     let reason = if stat.kind != "dir" { "not-directory" }
@@ -870,13 +870,13 @@ fn own_directory_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs
 }
 
 /// The data root's own fault comes before one above it.
-fn seed_root_refusal(root: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+fn seed_root_refusal(root: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let real = (try std.sys.Fs.resolve(root)).ok() ?? root
     if own_directory_refusal(real, uid) is .Some(refusal) { return .Some(refusal) }
     walk_refusal(root, uid)
 }
 
-fn report_cache_refusal(cache: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+fn report_cache_refusal(cache: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     match setup.walk_private_folders(cache, uid.to_u32()) {
         .Private(real) => own_directory_refusal(real, uid),
         .Missing => .None,
@@ -884,7 +884,7 @@ fn report_cache_refusal(cache: str, uid: u64) -> Option<PermissionRefusal> needs
     }
 }
 
-pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let root = paths.roots.user_data_root.clone()
     let (uid, _) = read_uid_gid()
     let seed = join_path(join_path(root.clone(), "db-admin"), "key.v1")
@@ -893,7 +893,7 @@ pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRoot
     SeedRootFacts { path: root, refusal, seed_exists, fix_enabled: options.fix }
 }
 
-pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let cache = paths.roots.user_cache_root.clone()
     let report = join_path(cache.clone(), "web-reports")
     let (uid, _) = read_uid_gid()

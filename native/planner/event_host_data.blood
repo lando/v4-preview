@@ -1,0 +1,271 @@
+namespace planner
+
+// The user approves what a project runs on this computer before it runs, and an
+// event's values can change after that. So a step or task with such code reads
+// them only in `if`, in `for`, and in variables named for them.
+
+const EVENT_VARIABLE: str = "LANDO_EVENT_"
+
+// The event steps and tasks of an app, with every expression a run evaluates.
+struct EventCode {
+    events: std.json.Value,
+    tasks: Map<str, std.json.Value>,
+    sites: Vec<landofile.Site>,
+    scope: ReadScope,
+}
+
+// What a step runs on this computer.
+struct HostCode {
+    // The step itself: its command, a script, or a Lando command.
+    step: bool = false,
+    tasks: Vec<str> = [],
+    // A script that the step names, or a name that belongs to nothing.
+    script: Option<str> = .None,
+    // Only a run can tell what the step names.
+    unknown: bool = false,
+}
+
+fn sites_under(sites: Vec<landofile.Site>, at: Vec<landofile.PathPart>) -> Vec<landofile.Site> {
+    let out: Vec<landofile.Site> = []
+    let prefix = path_words(at)
+    for site in sites {
+        if site.destination.len() < at.len() || path_words(site.destination[0..at.len()].to_vec()) != prefix { continue }
+        let own = site.clone()
+        own.destination = site.destination[at.len()..].to_vec()
+        out.push(own)
+    }
+    out
+}
+
+fn is_field(site: landofile.Site, name: str) -> bool { !site.destination.is_empty() && site.destination[0] is .Key(field) && field == name }
+
+// `event.plan` holds nearly every setting of the project. The whole event, or a
+// member that only a run knows, can give it too.
+fn reads_event_plan(site: landofile.Site) -> bool {
+    site_reads(site).any { read => read.head == "event" && (read.segs.is_empty() || (segment_name(read.segs[0]) ?? "plan") == "plan") }
+}
+
+fn reads_event_data(site: landofile.Site, looped: bool) -> bool {
+    reads_scope(site, "event") || looped && (reads_scope(site, "item") || reads_scope(site, "key"))
+}
+
+fn is_event_variable(words: Vec<str>) -> bool {
+    (words.len() == 2 || words.len() == 4) && words[words.len() - 2] == "env" && words[words.len() - 1].starts_with(EVENT_VARIABLE)
+}
+
+fn variable_name(source: str) -> str {
+    let out = ""
+    for byte in std.bytes.of_str(source.replace("event.", " ")) {
+        if std.text.is_ascii_alnum(byte) { out.push_char(std.text.Char(byte.to_u32())) }
+        else if !out.is_empty() && !out.ends_with("_") { out.push("_") }
+    }
+    "$EVENT_VARIABLE${std.text.ascii_upper_str(out)}"
+}
+
+// The first field of a step or task with host code that reads what it may not.
+// `looped` is for a step whose `for` reads the event, which makes its items event data.
+fn check_reads(sites: Vec<landofile.Site>, looped: bool, subject: str, at: Vec<str>) -> std.Result<(), Issue> {
+    for site in sites {
+        if is_field(site, "if") || !reads_event_data(site, looped) { continue }
+        let words = path_words(site.destination)
+        let whole_plan = reads_event_plan(site)
+        if !whole_plan && (is_field(site, "for") || is_event_variable(words)) { continue }
+        let sources: Vec<str> = []
+        for read in site_reads(site) { if read.head == "event" || looped && (read.head == "item" || read.head == "key") { sources.push(read_source(read)) } }
+        let field = if words.is_empty() { "its command" } else { "`${landofile.format_path(site.destination)}`" }
+        let used = "$subject $field can't use `${std.text.join(sources, "` and `")}`"
+        let path = at.clone()
+        for word in words { path.push(word.clone()) }
+        if whole_plan {
+            return .Err(validation_issue(path, "$used: it holds project settings, which could change after you approve the step.",
+                "Use the setting itself, such as `{{ app.name }}`. Lando asks you again when a setting you approved changes."))
+        }
+        let name = variable_name(sources[0])
+        let advice = if words.len() >= 2 && words[words.len() - 2] == "env" { "Rename the variable to `${variable_name(words[words.len() - 1])}`, and use it in the command." }
+            else { "Set `$name: '{{ ${sources[0]} }}'` in `env`, and use `$$$name` in the command." }
+        return .Err(validation_issue(path, "$used: the value could change after you approve the step.", advice))
+    }
+    .Ok(())
+}
+
+// Each captured value in place, so that only `item` and `key` are left to read.
+fn settled(code: EventCode, site: landofile.Site) -> landofile.Template {
+    let captures = Captures { scope: site_scope(code.scope, site), values: Map.new<str, std.json.Value>() }
+    let template = site.template.clone()
+    for i in 0..template.pieces.len() {
+        if template.pieces[i] is .Code(expr) { template.pieces[i] = .Code(settled_expression(captures, expr)) }
+    }
+    template
+}
+
+fn settled_expression(captures: Captures, expr: landofile.Expr) -> landofile.Expr {
+    if expr.whole_path() is .Some(read) {
+        if is_invocation_scope(read.head) { return expr.clone() }
+        let value = captured_value(captures, read.head, read.segs) ?? json_null()
+        return if value is .Null { landofile.path_expr("missing") } else { .Literal(value) }
+    }
+    match expr {
+        .Literal(_) | .Path { .. } => expr.clone(),
+        .Access { target, segs } => .Access { target: std.Box.new(settled_expression(captures, target.get())), segs: segs.clone() },
+        .Call { callee, args } => {
+            let read: Vec<landofile.Expr> = []
+            for arg in args { read.push(settled_expression(captures, arg)) }
+            landofile.call_expr(callee, read)
+        },
+        .Cond { pred, yes, no } => .Cond {
+            pred: std.Box.new(settled_expression(captures, pred.get())), yes: std.Box.new(settled_expression(captures, yes.get())),
+            no: std.Box.new(settled_expression(captures, no.get())),
+        },
+    }
+}
+
+fn settled_value(code: EventCode, site: landofile.Site, vars: std.json.Value) -> Option<std.json.Value> {
+    match try landofile.eval_template(settled(code, site), landofile.Scope { vars: vars.clone() }) { .Ok(value) => .Some(value), .Err(_) => .None }
+}
+
+fn is_templated(value: std.json.Value) -> bool { landofile.has_opener(value.encode()) }
+
+// One item for each combination of the axes, the last one changing fastest.
+fn matrix_items(names: [str], axes: [std.json.Value]) -> Vec<std.json.Value> {
+    let items: Vec<std.json.Value> = [json_object([])]
+    for i in 0..names.len() {
+        let .List { items: values } = axes[i] else { return [] }
+        let next: Vec<std.json.Value> = []
+        for item in items { for value in values.view_of() { next.push(landofile.object_put(item, names[i], value.clone())) } }
+        items = next
+    }
+    items
+}
+
+// The names that a field written as an expression gives, one for each item of
+// the step's loop. None when only the run can tell.
+fn names_of_items(code: EventCode, step: std.json.Value, field: str, own: Vec<landofile.Site>, has_data: bool) -> Option<Vec<str>> {
+    let site = own.find({ site => is_field(site, field) })?
+    let waits = site_reads(site).any { read => route_read(read) is .Some(_) || is_invocation_scope(read.head) && read.head != "item" && read.head != "key" }
+    if has_data && waits { return .None }
+    let selector = object_field(step, "for")
+    let items: Vec<std.json.Value> = []
+    if selector is .Some(written) {
+        let loop_value = written.clone()
+        if !has_data {
+            for part in own { if is_field(part, "for") { loop_value = replace_at(loop_value, part.destination[1..], settled_value(code, part, json_object([]))?) } }
+        }
+        if is_templated(loop_value) { return .None }
+        items = if object_field(loop_value, "matrix") is .Some(.Object { keys, values }) { matrix_items(keys.view_of(), values.view_of()) }
+            else if loop_value is .List { items: listed } { listed.view_of().to_vec() } else { [] }
+    }
+    let runs: Vec<std.json.Value> = []
+    if selector is .None { runs.push(json_object([])) }
+    for i in 0..items.len() { runs.push(json_object([("item", items[i].clone()), ("key", json_u64(i))])) }
+    let names: Vec<str> = []
+    for vars in runs {
+        let .Str { value: name } = settled_value(code, site, vars)? else { return .None }
+        if landofile.has_opener(name) { return .None }
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    if names.is_empty() { .None } else { .Some(names) }
+}
+
+// A disabled task runs nothing, from anywhere.
+fn is_off(task: std.json.Value) -> bool { task == .Bool { value: false } || object_field(task, "disabled") == .Some(.Bool { value: true }) }
+
+fn task_uses_host(task: std.json.Value) -> bool {
+    if is_off(task) { return false }
+    let fallback = object_str(task, "service") ?? ""
+    if object_field(task, "cmd") is .Some(_) && landofile.host_target(fallback) != .Container { return true }
+    let owners: Vec<std.json.Value> = []
+    if object_field(task, "cmds") is .Some(.List { items }) { owners = items.view_of().to_vec() }
+    if object_field(task, "vars") is .Some(.Object { values, .. }) { for variable in values.view_of() { if variable is .Object { .. } { owners.push(variable.clone()) } } }
+    owners.any { owner => landofile.host_target(object_str(owner, "service") ?? fallback) != .Container }
+}
+
+fn command_uses_host(step: std.json.Value, id: str) -> bool {
+    let raw = object_field(step, "raw") is .Some(.List { items }) && !items.view_of().is_empty()
+    match landofile.event_command_rule(id) {
+        .Always => true,
+        .Never | .Unlisted => false,
+        .Except(safe) => raw || !safe.contains(object_str(object_field(step, "args") ?? json_null(), "subcommand") ?? "view"),
+        .Flags { flags, file, .. } => {
+            let given = object_field(step, "flags") ?? json_null()
+            file is .Some(_) && raw || flags.any { flag => (object_field(given, flag) ?? json_bool(false)) != json_bool(false) }
+        },
+    }
+}
+
+fn add_name(code: EventCode, step: std.json.Value, field: str, name: str, mut out: HostCode) {
+    let task = name.clone()
+    if field == "lando" {
+        if !(landofile.event_command_rule(name) is .Unlisted) || !name.starts_with("app:") {
+            if command_uses_host(step, name) || landofile.event_command_rule(name) is .Unlisted && name.contains(":") { out.step = true }
+            return
+        }
+        task = name["app:".len()..].clone()
+    }
+    match code.tasks.lookup(task) {
+        .Some(found) => if task_uses_host(found) { out.tasks.push(task) },
+        // Every task is known here, so another name is a script, a plugin's command or a typo.
+        .None => { out.step = true; out.script = .Some(name.clone()) },
+    }
+}
+
+fn step_host_code(code: EventCode, step: std.json.Value, own: Vec<landofile.Site>) -> HostCode {
+    let out = HostCode {}
+    for field in ["task", "lando"] {
+        let name = object_str(step, field) ?? continue
+        if !landofile.has_opener(name) { add_name(code, step, field, name, mut out); return out }
+        let names = names_of_items(code, step, field, own, true) ?? { out.unknown = true; return out }
+        for item in names { add_name(code, step, field, item, mut out) }
+        return out
+    }
+    let service = object_str(step, "service") ?? return out
+    let target = landofile.host_target(service)
+    // A run refuses an expression that picks this computer.
+    let waits = own.any { site => is_field(site, "service") && reads_event_data(site, true) }
+    out.step = target == .Host || target == .Unresolved && !waits
+    out
+}
+
+fn check_event_step(code: EventCode, event: str, index: u64, step: std.json.Value) -> std.Result<(), Issue> {
+    let at: Vec<landofile.PathPart> = [.Key("events"), .Key(event.clone()), .Index(index)]
+    let words = path_words(at)
+    let place = landofile.format_path(at)
+    let own = sites_under(code.sites, at)
+    // The steps around a task get no event data.
+    let has_data = is_lando_event(event)
+    if own.any({ site => is_field(site, "service") }) && (names_of_items(code, step, "service", own, has_data) ?? []).contains(":host") {
+        return .Err(validation_issue(append_str_path(words, "service"), "An expression can't choose `\":host\"`, because the project could change it after you approve the step.",
+            "Write `service: \":host\"` as text, in a step of its own."))
+    }
+    if !has_data { return .Ok(()) }
+    let reached = step_host_code(code, step, own)
+    let field = if object_field(step, "task") is .Some(_) { "task" } else { "lando" }
+    if reached.unknown {
+        return .Err(validation_issue(append_str_path(words, field), "Lando can't tell which ${if field == "lando" { "command" } else { field }} this is before the step runs, so you couldn't review it first.",
+            "Write the name as text, or as `{{ item }}` with the names listed as text in `for`."))
+    }
+    if !reached.step && reached.tasks.is_empty() { return .Ok(()) }
+    let looped = own.any { site => is_field(site, "for") && reads_scope(site, "event") }
+    let subject = if reached.script is .Some(name) { "No task is called `$name`, so it's a script or a typo. Scripts run on your computer, so" } else { "This step runs on your computer, so" }
+    check_reads(own, looped, subject, words)?
+    for task in reached.tasks {
+        check_reads(sites_under(code.sites, [.Key("tooling"), .Key(task.clone())]), looped && field == "task", "`$place` runs this task, which uses your computer, so", ["tooling", task.clone()])?
+    }
+    .Ok(())
+}
+
+// Refuses a step that lets an event decide what runs on this computer. The user
+// could not review that before the step runs.
+fn check_event_host_data(code: EventCode) -> std.Result<(), Issue> {
+    let .Object { keys, values } = code.events else { return .Ok(()) }
+    for i in 0..keys.view_of().len() {
+        let event = keys.view_of()[i]
+        let around = std.text.strip_prefix(event, "pre-") ?? std.text.strip_prefix(event, "post-") ?? event.clone()
+        if !is_lando_event(event) && is_off(code.tasks.lookup(around) ?? json_null()) { continue }
+        let .List { items } = values.view_of()[i] else { continue }
+        for j in 0..items.view_of().len() {
+            let step = items.view_of()[j]
+            if step is .Object { .. } && !is_skipped_step(step) { check_event_step(code, event, j, step)? }
+        }
+    }
+    .Ok(())
+}

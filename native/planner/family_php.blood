@@ -6,14 +6,6 @@ const PHP_SECURITY_SUPPORT_EXTENSION: str = "@lando/php-security-support"
 const PHP_RUNTIME_POLICY_PROVENANCE: str = "@lando/service-lando/php-runtime-policy"
 const PHP_SERVICE_EXTENSION: str = "lando-service-php"
 
-fn php_claims() -> Vec<str> {
-    [
-        "allowOverride", "composer", "dbClient",
-        "extensions", "framework", "ini", "uploadDirs",
-        "tls", "via", "webroot", "xdebug", "xhprof",
-    ]
-}
-
 fn php_image_tag_head_valid(text: str) -> bool {
     if text.is_empty() { return false }
     let first = text.byte(0)
@@ -542,16 +534,6 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
     tasks
 }
 
-pub fn unused_allow_override(name: str) -> Issue {
-    php_issue(name, ["allowOverride"], "Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.",
-        "Use allowOverride only on apache or php (via: apache) services using Lando's generated Apache configuration. Otherwise remove allowOverride and configure AllowOverride in your own server configuration.")
-}
-
-pub fn unguarded_uploads(name: str) -> Issue {
-    php_issue(name, ["uploadDirs"], "Service ${name} lists uploadDirs, but Lando can't keep PHP out of them on this service.",
-        "Set uploadDirs on the service that serves PHP: an nginx service with a PHP-FPM backend, or a php service using via: apache, with Lando's generated server configuration. Otherwise remove it or set uploadDirs: [], and block PHP in those directories in your own server configuration.")
-}
-
 fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config.clone())
     if !reference.starts_with("php:") {
@@ -611,9 +593,9 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     let extensions = php_extensions_validate(draft.name.clone(), version.clone(), policy.artifact_source.clone(), config.extensions.clone())?
     // Both settings live in the Apache configuration Lando generates.
     if via != "apache" || policy.process_authority != "lando" {
-        if !config.upload_dirs.is_empty() { return .Err(unguarded_uploads(draft.name)) }
+        if !config.upload_dirs.is_empty() { return .Err(unread_setting(draft.name, "uploadDirs", "php")) }
         if config.allow_override is .Some(_) {
-            return .Err(unused_allow_override(draft.name))
+            return .Err(unread_setting(draft.name, "allowOverride", "php"))
         }
     }
     let ini = php_ini_render(draft.name.clone(), config.ini.clone(), policy.base_reason.clone())
@@ -687,5 +669,5 @@ fn php_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: Ser
 }
 
 pub fn php_family() -> Family {
-    Family { id: "php", base: "lando", claims: php_claims, resolve: php_family_resolve }
+    Family { id: "php", base: "lando", reads: ["allowOverride", "extensions", "framework", "ini", "uploadDirs", "webroot", "xhprof"], resolve: php_family_resolve }
 }

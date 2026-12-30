@@ -24,11 +24,19 @@ priv struct BuiltPlugin { path: str, digest: str }
 
 priv fn build_plugin(root: str) -> str needs { std.sys.Fs, sdk.PluginStore, ProjectReader } fails { sdk.PluginError } {
     let release = sdk.build_plugin(root)?
+    let (path, _) = write_release(root, release)?
+    std.json.encode(BuiltPlugin { path, digest: release.digest })
+}
+
+priv fn write_release(root: str, release: sdk.Release) -> (str, bool) needs { std.sys.Fs, ProjectReader } fails { sdk.PluginError } {
     let name = "plugin-${release.digest}.tgz"
     let path = "$root/$name"
     match project_bytes(root, name, release.bytes.len()) ?? fail .Storage {
-        .None => create_plugin_file(path, release.bytes.view_of())?,
+        .None => {
+            create_plugin_file(path, release.bytes.view_of())?
+            return (path, true)
+        },
         .Some(existing) => if existing != release.bytes { fail .Storage },
     }
-    std.json.encode(BuiltPlugin { path, digest: release.digest })
+    (path, false)
 }

@@ -1,0 +1,62 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct ExecutableFacts {
+    pub runningAsLando: bool
+    pub candidate: str
+    @std.Json(omit_empty) pub same: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct DoctorStep { kind: str = "doctor", check: str, executable: ExecutableFacts }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct DoctorReply {
+    status: str
+    runtimeStatus: str
+    advice: Option<str> = .None
+}
+
+@derive(Copy)
+pub enum CheckStatus { Pass, Warn, Fail }
+
+pub struct CheckResult {
+    pub status: CheckStatus
+    pub runtime_status: str
+    pub advice: Option<str>
+}
+
+pub struct DoctorCheck {
+    pub contributor: str
+    pub name: str
+    pub result: Option<CheckResult>
+}
+
+priv fn doctor_result(package: PackageSnapshot, step: DoctorStep) -> CheckResult
+    needs { PluginWorker } fails { PluginError } {
+    let wire = checked_worker(request_owner(package, step.check), package.source, std.json.encode(step))?
+    let reply = std.json.decode<DoctorReply>(wire) ?? fail .Execution
+    let status: CheckStatus = match reply.status {
+        "pass" => .Pass,
+        "warn" => .Warn,
+        "fail" => .Fail,
+        _ => fail .Execution,
+    }
+    if reply.runtimeStatus.len() > 128 || !token(reply.runtimeStatus) { fail .Execution }
+    if reply.advice is .Some(text) && (text.len() > 2000 || !public_text(text)) { fail .Execution }
+    CheckResult { status, runtime_status: reply.runtimeStatus.clone(), advice: reply.advice.clone() }
+}
+
+pub fn Plugins.doctor_checks(plugins: Plugins, facts: ExecutableFacts) -> Vec<DoctorCheck> needs { PluginWorker } {
+    let checks = Vec.new<DoctorCheck>()
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        for name in row.info.doctorChecks {
+            let step = DoctorStep { check: name.clone(), executable: facts.clone() }
+            checks.push(DoctorCheck { contributor: row.info.name.clone(), name: "${row.info.name}:$name",
+                result: (try doctor_result(row.package, step)).ok() })
+        }
+    }
+    checks
+}

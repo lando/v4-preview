@@ -1,0 +1,8 @@
+{
+  "api": 3,
+  "name": "@outside/lando3",
+  "version": "1.0.0",
+  "capabilities": [],
+  "entry": "index.js",
+  "doctorChecks": ["lando3-shadow"]
+}

@@ -10,7 +10,33 @@ import subprocess
 import sys
 import tempfile
 
+from .doctor_checks import shadow
 from .native_plugins import SDK, Shell
+
+
+def meilisearch(cli: Shell) -> None:
+    app = cli.cwd / ".lando.yml"
+    config = ('name: myapp\nx-lando-plugins: ["@outside/meilisearch"]\nservices:\n'
+              '  search:\n    type: outside-meilisearch:1\n    port: 7701\n')
+    app.write_text(config)
+    cli.install(SDK / "ports/meilisearch")
+    plan = ("plugin:plan", "--full")
+    result = json.loads(cli.run(*plan))
+    search = result["services"]["search"]
+    data, = [mount for mount in search["mounts"] if mount["target"] == "/meili_data"]
+    assert data["origin"] == "service" and not data["readOnly"], data
+    assert data["store"].endswith("-myapp--search--meilisearch-data"), data
+    assert result["routes"][0]["backend"] == {"service": "search", "protocol": "http", "port": 7701}
+    assert search["healthcheck"]["command"] == ["sh", "-c", "curl -sf http://localhost:7701/health"]
+    assert search["environment"]["MEILI_HTTP_ADDR"] == "0.0.0.0:7701"
+    assert search["artifact"]["ref"] == "getmeili/meilisearch:v1.11"
+    app.write_text(config + '    environment: {MEILI_HTTP_ADDR: "[::]:07701"}\n')
+    cli.refuse("PluginCapabilityError", *plan)
+    cli.allow("@outside/meilisearch", "MEILI_HTTP_ADDR")
+    assert json.loads(cli.run(*plan))["services"]["search"]["environment"]["MEILI_HTTP_ADDR"] == "[::]:07701"
+    for bind in ("0.0.0.0:7702", "127.0.0.1:7701", ":65536"):
+        app.write_text(config + f'    environment: {{MEILI_HTTP_ADDR: "{bind}"}}\n')
+        cli.refuse("PluginDocumentError", *plan)
 
 
 def mailpit(cli: Shell) -> None:
@@ -142,7 +168,8 @@ def notify(cli: Shell) -> None:
     cli.install(broken)
     cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = "0"
     start = ("start", "--format=ndjson")
-    event, result = [json.loads(line) for line in cli.run(*start, status=1).splitlines()]
+    init, failed, event, result = [json.loads(line) for line in cli.run(*start, status=1).splitlines()]
+    assert (init["event"], failed["event"]) == ("cli-app:start-init", "cli-app:start-error")
     assert event["_tag"] == "event" and event["event"] == "notify.desktop"
     assert event["payload"]["urgency"] == "failure"
     assert "HostApprovalRequiredError" in event["payload"]["body"]
@@ -151,7 +178,10 @@ def notify(cli: Shell) -> None:
     assert json.loads(cli.run("start", "--json=app", status=1)) == result["envelope"]
     yaml = cli.run("start", "--format=yaml", status=1)
     assert yaml.startswith("apiVersion: v4\n") and "notify.desktop" not in yaml
-    notice, rebuilt = [json.loads(line) for line in cli.run("rebuild", "--yes", "--format=json", status=1).splitlines()]
+    init, failed, notice, rebuilt = [
+        json.loads(line) for line in cli.run("rebuild", "--yes", "--format=json", status=1).splitlines()
+    ]
+    assert (init["event"], failed["event"]) == ("cli-app:rebuild-init", "cli-app:rebuild-error")
     assert notice["event"] == "notify.desktop" and "app:rebuild" in notice["payload"]["title"]
     assert rebuilt["envelope"]["error"]["_tag"] == "HostApprovalRequiredError"
     for args, tag in (
@@ -170,11 +200,13 @@ def notify(cli: Shell) -> None:
     for enabled, threshold in (("false", "0"), ("true", "3600000")):
         cli.env["LANDO_NOTIFY_ENABLED"] = enabled
         cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = threshold
-        assert json.loads(cli.run(*start, status=1)) == result
+        init, failed, final = map(json.loads, cli.run(*start, status=1).splitlines())
+        assert (init["event"], failed["event"]) == ("cli-app:start-init", "cli-app:start-error")
+        assert final == result
 
 
 if __name__ == "__main__":
-    for check in (mailpit, php_mail, invalid_mail_endpoint, mustache, notify):
+    for check in (mailpit, php_mail, invalid_mail_endpoint, mustache, notify, meilisearch, shadow):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Outside package {check.__name__} passed")

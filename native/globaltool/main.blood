@@ -72,11 +72,7 @@ fn run() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, st
                     return 1u8
                 },
             }
-            let capabilities = match input.capabilities {
-                .Some(value) => value,
-                .None => planner.Capabilities {},
-            }
-            let resolved = globalapp.resolve_global_services(policy, capabilities, input.data_root.clone(), input.home.clone())
+            let resolved = globalapp.resolve_global_services(policy, planner.Capabilities {}, input.data_root.clone(), input.home.clone())
             std.sys.Stdio.write_out(globalapp.render_global_dist(resolved.composable))?
             return 0u8
         }
