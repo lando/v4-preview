@@ -76,6 +76,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
         if section == "provider" {
             let result = observe_provider_section(sources.tree, paths_value, host, env, options)
             for finding in result.findings { findings.push(finding.clone()) }
+            for skip in result.skipped { skipped.push(skip.clone()) }
             provider_result = result.provider
         } else if section == "certificate-authority" {
             let finding = certs_check(observe_certs(paths_value, host, env, options.fix))
@@ -116,6 +117,14 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
         } else if section == "template-consents" {
             findings.push(at("template-consents", template_consents_check(observe_template_consents(paths_value.clone()))))
         } else if section == "orphaned-volume-snapshots" {
+            if lstat_host(paths_value.provider_socket_path) is .Some(stat) && stat.kind == "socket" {
+                skipped.push(Skip {
+                    section: "orphaned-volume-snapshots",
+                    check: .Some("orphaned-volume-snapshots"),
+                    reason: "Not checked: native doctor has not inventoried snapshots on the managed runtime.",
+                })
+                continue
+            }
             let finding = orphaned_snapshots_check(OrphanedSnapshotsFacts {
                 count: 0,
                 size: "0 B",

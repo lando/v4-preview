@@ -1,0 +1,114 @@
+namespace doctor
+
+@derive(std.Json)
+struct SetupReadiness {
+    status: str,
+    providerId: str,
+    updatedAt: str,
+    steps: Vec<SetupStep>,
+    runtimeService: Option<SetupRuntime> = .None,
+}
+
+@derive(std.Json)
+struct SetupStep {
+    id: str,
+    status: str,
+    evidence: str,
+    remediation: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct SetupRuntime {
+    running: bool,
+    socketPath: str,
+    pid: Option<u64> = .None,
+    runtimeVersion: Option<str> = .None,
+}
+
+fn observe_setup_readiness(paths: state.Paths) -> Option<SetupReadiness> needs { std.sys.Fs } {
+    let path = join_path(paths.roots.user_data_root, "setup/readiness.json")
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, 1048576) else { return .None }
+    let .Ok(text) = try bytes.to_str() else { return .None }
+    let .Ok(summary) = try std.json.decode<SetupReadiness>(text) else { return .None }
+    let complete = "ready"
+    for step in summary.steps {
+        match step.status {
+            "failed" | "unavailable" => complete = "failed",
+            "deferred" => if complete != "failed" { complete = "deferred" },
+            "installed" | "satisfied" | "skipped" => {},
+            _ => return .None,
+        }
+    }
+    if summary.status != "in-progress" && summary.status != "failed" && summary.status != complete { return .None }
+    .Some(summary)
+}
+
+fn setup_step_key(id: str) -> str {
+    let key = "step"
+    for part in id.split("-") {
+        if part.is_empty() { continue }
+        let end = std.text.decode_char(part, 0).len
+        key.push_scalar(std.text.upper_char(std.text.decode_char(part, 0).c))
+        key.push(part[end..])
+    }
+    key
+}
+
+fn setup_readiness_check(summary: SetupReadiness) -> Finding {
+    let redactor = ui.redactor([])
+    let provider = redactor.text(summary.providerId)
+    let context: Vec<(str, ContextValue)> = [
+        kv("setupProviderId", provider), kv("setupStatus", summary.status),
+        kv("updatedAt", redactor.text(summary.updatedAt)),
+    ]
+    let failed: Option<SetupStep> = .None
+    for step in summary.steps {
+        if step.status == "failed" || step.status == "unavailable" {
+            failed = .Some(step.clone())
+            context.push(kv("lastFailedStep", redactor.text(step.id)))
+            break
+        }
+    }
+    for step in summary.steps {
+        let key = setup_step_key(redactor.text(step.id))
+        context.push(kv(key, step.status))
+        if step.status == "failed" || step.status == "unavailable" {
+            context.push(kv("${key}Evidence", redactor.text(step.evidence)))
+        }
+    }
+    if summary.status == "ready" { return pass_check("setup-readiness", context) }
+    let command = if provider == "lando" { "lando setup" } else { "lando setup --provider=$provider" }
+    let solutions: Vec<Solution> = []
+    if summary.status == "in-progress" {
+        solutions.push(manual_cmd("Setup did not finish. Rerun `$command` to complete host setup.", command))
+    } else if failed is .Some(step) {
+        let remedy = step.remediation ?? "Rerun `$command` to resume host setup."
+        solutions.push(manual_cmd(redactor.text(remedy), command))
+    } else if summary.status == "failed" {
+        solutions.push(manual_cmd("Rerun `$command` to resume host setup.", command))
+    }
+    warn_check("setup-readiness", context, solutions)
+}
+
+fn runtime_service_check(facts: ProviderFacts, recorded: Option<SetupRuntime>) -> Finding {
+    let running = facts.state == "running"
+    let context: Vec<(str, ContextValue)> = [
+        kv("runtimeRunning", bool_text(running)),
+        kv("socketReachable", bool_text(running)),
+        kv("ownedServiceProcess", bool_text(facts.runtime_pid.is_some())),
+    ]
+    if facts.runtime_pid is .Some(pid) { context.push(kv("runtimePid", "${pid}")) }
+    if recorded is .Some(runtime) {
+        let redactor = ui.redactor([])
+        context.push(kv("lastRecordedRunning", bool_text(runtime.running)))
+        context.push(kv("lastRecordedSocketPath", redactor.text(runtime.socketPath)))
+        if runtime.pid is .Some(pid) { context.push(kv("lastRecordedPid", "${pid}")) }
+        if runtime.runtimeVersion is .Some(version) {
+            context.push(kv("lastRecordedRuntimeVersion", redactor.text(version)))
+        }
+    }
+    let check = pass_check("runtime-service", context)
+    check.runtime_status = .Some(if running { "running" } else { "idle (starts on demand)" })
+    check.runtime = .Some(Runtime { running, version: facts.runtime_version.clone() })
+    check
+}

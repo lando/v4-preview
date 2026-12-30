@@ -19,6 +19,7 @@ pub struct ProviderFacts {
     pub state: str = "failed"
     pub status_message: Option<str> = .None
     pub runtime_version: Option<str> = .None
+    pub runtime_pid: Option<u64> = .None
     pub bundle_version: Option<str> = .None
     pub status_probe: Option<str> = .None
     pub platform: str = "linux"

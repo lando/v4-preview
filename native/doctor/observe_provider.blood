@@ -3,6 +3,7 @@ namespace doctor
 pub struct ProviderSectionResult {
     pub provider: Option<Provider> = .None
     pub findings: Vec<Finding> = []
+    pub skipped: Vec<Skip> = []
 }
 
 pub fn host_platform_name(host: state.Host) -> str {
@@ -199,7 +200,7 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
 }
 
 fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths) -> ProviderFacts
-    needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, state.StateHost } {
     if managed_bundle_version(paths).is_none() {
         let message = "The managed runtime bundle is not installed."
         return ProviderFacts {
@@ -216,14 +217,22 @@ fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths)
             status_probe: .Some("failure"), platform: platform.clone(),
         }
     }
-    if (try provider_runtime.check_managed_api(paths, provider_runtime.CancelToken { deadline_ms: 1500 })).is_ok() {
+    if (try provider_runtime.check_managed_api(paths, provider_runtime.CancelToken { deadline_ms: 1500 })) is .Ok(pid) {
         return ProviderFacts {
             selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
             kind: "managed", version: "4.0.0-dev",
             capabilities_json: .Some(lando_capabilities()),
             available: true, failure_kind: "", failure: .None,
             state: "running", status_message: .Some("runtime socket reachable"),
+            runtime_pid: .Some(pid),
             status_probe: .None, platform: platform.clone(),
+        }
+    }
+    if setup.prove_managed_idle(paths) {
+        return ProviderFacts {
+            selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
+            kind: "managed", version: "4.0.0-dev", capabilities_json: .Some(lando_capabilities()),
+            state: "idle", status_message: .Some("idle (starts on demand)"), platform: platform.clone(),
         }
     }
     let message = "The managed runtime API is absent; process observations cannot prove that no workloads are running. Runtime state is unknown."
@@ -629,7 +638,7 @@ pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: s
 
 pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
     env: state.Env, options: DoctorOptions) -> ProviderSectionResult needs {
-    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, state.StateHost } {
     let platform = host_platform_name(host)
     let family = host_platform_family(host)
     let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())
@@ -645,6 +654,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     }
     let result = selected_provider_check(facts.clone())
     let findings: Vec<Finding> = [at("provider", result.finding)]
+    let skipped: Vec<Skip> = []
     // Provider contributions in bundled plugin order.
     if id == "lando" && family == "linux" {
         if host is .Wsl {
@@ -735,6 +745,14 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     })))
     let shadow_facts = observe_executable_location(env.clone(), platform.clone())
     findings.push(at("provider", lando3_shadow_check(shadow_facts)))
+    let readiness = observe_setup_readiness(paths)
+    if readiness is .Some(summary) {
+        findings.push(at("provider", setup_readiness_check(summary)))
+    }
+    if id == "lando" && (facts.state == "running" || facts.state == "idle") {
+        let recorded: Option<SetupRuntime> = if readiness is .Some(summary) { summary.runtimeService } else { .None }
+        findings.push(at("provider", runtime_service_check(facts, recorded)))
+    }
     if facts.available && facts.state != "idle" {
         let umask = exec_umask_check(ExecUmaskFacts {
             engine_version: facts.runtime_version.clone(),
@@ -745,7 +763,15 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         })
         findings.push(at("provider", umask))
     }
-    ProviderSectionResult { provider: .Some(result.provider), findings }
+    if facts.state == "running" {
+        for check in ["provider-advisory", "artifact-refresh", "host-proxy-transport", "runtime-oom"] {
+            skipped.push(Skip {
+                section: "provider", check: .Some(check.clone()),
+                reason: "Not checked: this runtime diagnostic is not yet implemented in native doctor.",
+            })
+        }
+    }
+    ProviderSectionResult { provider: .Some(result.provider), findings, skipped }
 }
 
 fn basename_of(path: str) -> str {

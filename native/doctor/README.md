@@ -21,9 +21,10 @@ rendering in `render.blood`.
 - Status/severity pairs are `pass`/`info`, `warn`/`warn`, and `fail`/`error`.
   `doctor-self` failures also carry `name: "doctor-self"` and count toward
   `summary.selfFailed`.
-- Completion uses the whole-report summary: any failed check exits `1`
-  (`ok: false`), otherwise `0` (`ok: true`). Filtering with `--status` or paging
-  with `--limit`/`--after` never changes completion.
+- Completion uses the whole-report summary: any failed check exits `1`,
+  otherwise `0`. The JSON envelope's `ok` is false only for doctor self
+  failures. Filtering with `--status` or paging with `--limit`/`--after`
+  never changes completion.
 - JSON always includes every check and skip; `--status`, `--section`, `--limit`,
   and `--after` filter the view. `--limit` accepts 1..1000; `--after` requires
   `--limit` and a valid section-prefixed id. Malformed flag values return
@@ -52,7 +53,7 @@ rendering in `render.blood`.
 | `unused-volumes/unused-volumes/<app>` | 4 | `--app`; app storage inventory | `info/pass` none; `warn/warn` unused; incomplete skipped | `app`, `volumes` | `lando storage:list`; `lando storage:prune` | No | warn only | No | not checked |
 | `app-version-constraints/app-version-constraint` | 5 | `--app`; discovered Landofile `lando:` ranges and skip env | `info/pass` valid; `error/fail` invalid/unsatisfied; `warn/warn` skipped | `runningVersion`, `skipped`, `declared`, optional `invalid`/`unsatisfied`/`skipEnv`/`loadFailure` | `lando update`, edit range, or `lando app:includes:update` | No | fail -> 1 | No | not checked |
 | `deprecations/deprecation/<kind>:<id>` | 6 | `--deprecations`; deprecation service summary and loaded plugin/app uses | maps notice severity (`error/fail`, `warn/warn`, `info/pass`) | `kind`, `id`, `since`, optional `removeIn`/`replacement`/`docsUrl`, `source`, `count` | Manual notice note | May record authored Mailhog use | fail -> 1; machine formats suppress diagnostics | Yes for plugin/core notices | not checked |
-| `app-config/app-config-lint` (clean) or `app-config/<rule>/<file>#<location>` | 7 | `--app`; current Landofile lint/parse/config violations | clean `info/pass`; violation maps `info->pass`, `warning->warn`, `error->fail` | `file`, `location`, `message`, optional `reason`/`line`/`column`/`source`; `details` full violation | Optional suggestion as manual solution | No | fail -> 1 | No | not checked |
+| `app-config/app-config-lint` (clean) or `app-config/<rule>/<file>#<location>` | 7 | `--app`; current Landofile lint/parse/config violations | clean `info/pass`; violation maps `info->pass`, `warning->warn`, `error->fail` | `file`, `location`, `message`, optional `reason`/`line`/`column`/`source`; `details` full violation | Optional suggestion as manual solution | No | fail -> 1 | No | discovery and authored syntax implemented; effective lint not checked |
 | `global-config/doctor-self/<subject>` | any | Doctor's own probes, plugin checks, sections | always `error/fail` | `reason` (`failure`/`defect`/`timeout`), `message`, optional `probe`/`failure`; typed `ConfigError` remediation takes precedence | Rerun `--format=json` and report issue, unless typed remediation exists | None | fail -> 1 | Yes | not checked |
 
 ### provider section
@@ -68,8 +69,8 @@ plugin, lando3 plugin, then core `exec-umask` and provider-level runtime checks.
 | `provider/artifact-refresh` | 3 | StateStore pull-check records for runtime identity | `info/pass`; `warn/warn` overdue | `tracked`, `overdue`; overdue adds `oldestRef`, `oldestAgeDays` | `lando rebuild` | No | warn only | Yes | not checked |
 | `provider/plugin-catalog` | 4 | Plugin graph diagnostics, catalog, `disablePlugins` | conflict `warn/warn`; other diagnostic `fail/error`; matched disable `pass/info`; unmatched `warn/warn` | Diagnostics: `tag`, `message`, optional ids/source/winner/loser; disable entries `PluginDisabled`/`UnknownDisabledPlugin` | Diagnostic remediation; fix disable spelling/remove | No | fail -> 1 | Yes | not checked |
 | `provider/plugin-catalog-truncated` | 4 | Catalog/graph diagnostics over cap | `warn/warn` | `message` names limit | Fix reported issues and rerun doctor | No | warn only | Yes | not checked |
-| `provider/setup-readiness` | after plugin reports | Persisted setup-readiness summary | `info/pass` ready; `warn/warn` not ready | `setupProviderId`, `setupStatus`, `updatedAt`, optional failed step/evidence | Step remediation / `lando setup` | No | warn only | Yes | not checked |
-| `provider/runtime-service` | after setup readiness | Managed provider service status and prior setup record | `info/pass` or `warn/warn` stopped/orphans | `runtimeRunning`, `socketReachable`, `ownedServiceProcess`, optional `runtimePid`, `orphanPids`, last recorded fields | Orphan explanation / `kill <pids>` | No | warn only | Yes | not checked |
+| `provider/setup-readiness` | after plugin reports | Persisted setup-readiness summary | `info/pass` ready; `warn/warn` not ready | `setupProviderId`, `setupStatus`, `updatedAt`, optional failed step/evidence | Step remediation / `lando setup` | No | warn only | Yes | implemented for an existing setup receipt |
+| `provider/runtime-service` | after setup readiness | Managed provider service status and prior setup record | `info/pass` or `warn/warn` stopped/orphans | `runtimeRunning`, `socketReachable`, `ownedServiceProcess`, optional `runtimePid`, `orphanPids`, last recorded fields | Orphan explanation / `kill <pids>` | No | warn only | Yes | managed running and confirmed idle implemented; orphan classification not checked |
 | `provider/exec-umask` | after runtime-service; omitted at idle | Runtime version and first running service/container; raw exec probe | `info/pass`; `warn/warn` unprobed/world-writable | `engineVersion`, `execUmask`, `effectiveExecUmask`, `compensating`, `probeStatus` | Compensation diagnostic | No | warn only | Yes if provider running | implemented (unprobed baseline) |
 | `provider/host-proxy-state` | after exec-umask | Host-proxy state root and worker records | `warn/warn` unreadable/malformed | `workerState`, `statePath`, root `reason`, `errorCode` | Inspect/remove malformed worker state | No | warn only | Yes | not checked |
 | `provider/host-proxy-privacy` | after host-proxy state | Worker record, run-directory/socket privacy, active provider probes | `info/pass`; `warn/warn` privacy or reachability | `appId`, `transport`, `endpoint`, `privateRunDirectory`, `reachability`; optional metadata/failure | Restore private directory/socket or `lando restart` | No | warn only | Yes (per worker) | not checked |
@@ -130,6 +131,7 @@ plugin, lando3 plugin, then core `exec-umask` and provider-level runtime checks.
 ### Remaining app-gated and deprecation sections
 
 The checks in `app-listeners`, `database-credentials`, `unused-volumes`,
-`app-version-constraints`, `deprecations`, and `app-config` are listed in the
-first table. Until those sections are implemented natively, selecting them emits
-a `Not checked: ...` skip entry rather than a passing finding.
+`app-version-constraints` and `deprecations` are listed in the first table.
+Selecting them emits a `Not checked: ...` skip entry rather than a passing
+finding. `app-config` reports discovery and syntax failures, but skips
+effective lint until it can run with project trust and planner services.

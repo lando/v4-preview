@@ -150,6 +150,11 @@ pub fn runtime_shutdown_bucket(paths: Paths) -> Bucket {
     make_bucket(path, "runtime-shutdown.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
 }
 
+pub fn observe_runtime_shutdown(paths: Paths) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(runtime_shutdown_bucket(paths))
+}
+
 pub fn setup_plugin_state_dir(paths: Paths) -> str {
     plugin_state(paths, "@lando/provider-lando")
 }

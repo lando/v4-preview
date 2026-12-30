@@ -8,5 +8,6 @@ Package {
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
+        Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
     ]
 }

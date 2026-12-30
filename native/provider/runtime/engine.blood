@@ -130,7 +130,7 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
     clone_client(engine.client)
 }
 
-pub fn check_managed_api(paths: state.Paths, token: CancelToken)
+pub fn check_managed_api(paths: state.Paths, token: CancelToken) -> u64
     needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
         data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
@@ -139,6 +139,9 @@ pub fn check_managed_api(paths: state.Paths, token: CancelToken)
     if observed.1 != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
+    let .Some(proof) = engine.client.managed else { fail managed_refused() }
+    reverify_managed(proof)?
+    proof.launch.pid
 }
 
 @derive(std.Json, Eq, Copy)
