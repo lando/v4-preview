@@ -22,7 +22,7 @@ SOURCES: Final = (
     (".lando.recipe.yml", "name: old-recipe\n"),
     (".lando.yml",
      "name: old-demo\nservices:\n  cache:\n    type: compose\n    services:\n      image: redis:6\n" +
-     '      command: [redis-server, --appendonly, "yes"]\n      entrypoint: [entrypoint.sh]\n' +
+     '      command: redis-server --appendonly "yes" ; echo not-run\n      entrypoint: [entrypoint.sh]\n' +
      "      user: nobody\n    overrides:\n      image: redis:7\n      init: true\n      working_dir: /data\n"),
     (".lando.local.yml", "name: old-local\n"),
 )
@@ -250,7 +250,8 @@ def verify(binaries: tuple[Path, ...]) -> None:
         assert json.loads(preview.stdout)["result"]["targets"] == [
             {"layer": layer, "path": str(app.root / name), "content": yaml} for layer, name, yaml in TARGETS
         ]
-        assert json.loads(preview.stdout)["result"]["diagnostics"] == []
+        assert json.loads(preview.stdout)["result"]["diagnostics"][0]["kind"] == "needs-review"
+        assert json.loads(preview.stdout)["result"]["diagnostics"][0]["keyPath"] == ["services", "cache", "services", "command"]
         assert json.loads(preview.stdout)["result"]["deletions"] == [{
             "sourceId": DELETED,
             "reason": "Folded into .lando.dist.yml; the legacy recipe layer is no longer loaded.",
@@ -258,7 +259,8 @@ def verify(binaries: tuple[Path, ...]) -> None:
         text = check(binaries, app, ("--from", "lando3", "--format=text"))
         assert text.returncode == 0, text
         expected = "\n\n".join(f"# {app.root / name}\n{yaml.rstrip()}" for _, name, yaml in TARGETS)
-        assert text.stdout.decode() == f"{expected}\n# deletions: {DELETED}\n"
+        assert text.stdout.decode().startswith(f"{expected}\n")
+        assert text.stdout.decode().endswith(f"\n# deletions: {DELETED}\n")
         verify_write(binaries, root)
         refuse_removal_link(binaries, root)
         verify_catalog_versions(binaries, root)
