@@ -82,6 +82,39 @@ export const isCommitPreserved = (host: InertGitHost, pin: GitWorktreePin, commi
     }),
   );
 
+/** The commits that `HEAD`, a branch, a tag or a stash of the repository names. */
+export const namedCommits = Effect.fnUntraced(function* (git: Git) {
+  const named: { readonly name: string; readonly commit: string }[] = [
+    { name: "HEAD", commit: yield* requireCommit(git, "HEAD", "The checkout has no usable HEAD commit.") },
+  ];
+  const listed = yield* gitBytes(git, [
+    "for-each-ref",
+    "--format=%(refname)%00%(objecttype) %(objectname)%00%(*objecttype) %(*objectname)",
+    "refs/heads",
+    "refs/tags",
+    "refs/stash",
+  ]);
+  for (const line of listed.toString("utf8").split("\n")) {
+    const [name, ...objects] = line.split("\0");
+    if (name === undefined || name === "") continue;
+    const direct = objects.find((object) => object.startsWith("commit "))?.slice("commit ".length);
+    // A tag can name another tag, or no commit at all.
+    const commit = direct ?? (yield* resolveCommit(git, name));
+    if (commit === undefined) continue;
+    if (name !== "refs/stash") {
+      named.push({ name, commit });
+      continue;
+    }
+    // Only the newest stash is a ref. The older ones are its reflog.
+    const stashes = (yield* gitOutput(git, ["rev-list", "--walk-reflogs", name, "--"]))
+      .split("\n")
+      .filter(oid);
+    for (const [at, stash] of (stashes.length === 0 ? [commit] : stashes).entries())
+      named.push({ name: `stash@{${at}}`, commit: stash });
+  }
+  return named;
+});
+
 export const treeContainsPath = Effect.fnUntraced(function* (git: Git, commit: string, path: string) {
   if (!oid(commit)) return yield* repositoryError("commit-missing", "A full Git commit ID is required.");
   const files = yield* gitBytes(git, ["ls-tree", "-rtz", commit]);
