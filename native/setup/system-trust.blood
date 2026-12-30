@@ -1,6 +1,7 @@
 namespace setup
 
 const TRUST_ID: str = "ca-mkcert:trust-system-store"
+const TRUST_OWNER: str = "@lando/ca-mkcert"
 const TRUST_SUMMARY: str = "Trust Lando's local CA in the system store"
 const PEM_BEGIN: str = "-----BEGIN CERTIFICATE-----"
 const PEM_END: str = "-----END CERTIFICATE-----"
@@ -106,13 +107,14 @@ fn system_store(fingerprint: str) -> TrustStore needs { std.sys.Fs } {
         detail: .Some("None of ${std.text.join(SYSTEM_BUNDLES, ", ")} is readable."), remediation: .Some(INSTALL_TRUST_REMEDIATION.clone()) }
 }
 
-pub fn plan_trust() -> Result<Option<TrustOffer>, Failure>
-    needs { std.sys.Fs, std.sys.Env, fetch.CertificateCrypto } {
+pub fn plan_trust(paths: state.Paths) -> Result<Option<TrustOffer>, Failure>
+    needs { std.sys.Fs, std.sys.Env, fetch.CertificateCrypto, std.sys.Clock, std.sys.Process, state.StateHost } {
     let .Some(store) = anchor_store() else { return .Ok(.None) }
     let path = std.path.join(ca_root(state.Env.from_process())?, ROOT_CERT.clone())
     let pem = read_ca_file(path)?
     if pem is .Some(root) && root_fingerprint(root) is .Some(fingerprint) && system_store(fingerprint).state == "trusted" {
-        return .Ok(.None)
+        let previous = receipt_entry(state.host_change_receipts_bucket(paths), TRUST_ID.clone())?
+        if !(previous is .Some(row) && row.get("phase") == .Some(state.Json.Str("applying"))) { return .Ok(.None) }
     }
     let digest: Option<str> = if pem is .Some(root) { .Some(sha256_hex(std.bytes.of_str(root))) } else { .None }
     .Ok(.Some(TrustOffer { store, path, digest }))
@@ -126,6 +128,14 @@ fn trust_steps(offer: TrustOffer) -> Vec<TrustStep> {
         argv: ["/usr/bin/tee", anchor.clone()], stdin: .Some(input) },
         TrustStep { id: "chmod-anchor", summary: "Make $anchor readable", argv: ["/usr/bin/chmod", "0644", anchor] },
         TrustStep { id: "refresh", summary: "Rebuild the system trust store", argv: offer.store.refresh.clone() }].to_vec()
+}
+
+fn trust_undo(store: AnchorStore) -> TrustUndo {
+    let anchor = trust_anchor(store)
+    TrustUndo { summary: "Remove Lando's local CA from the system store", steps: [
+        TrustStep { id: "remove-anchor", summary: "Remove $anchor", argv: ["/usr/bin/rm", "-f", "--", anchor] },
+        TrustStep { id: "refresh", summary: "Rebuild the system trust store", argv: store.refresh.clone() },
+    ] }
 }
 
 fn trust_reason(offer: TrustOffer) -> str {
@@ -148,10 +158,7 @@ pub fn trust_preview(offer: TrustOffer, interaction: RouterInteraction) -> str {
         change: TrustView {
             id: TRUST_ID.clone(), summary: TRUST_SUMMARY.clone(), reason: trust_reason(offer), details, manual,
             steps: trust_steps(offer),
-            undo: TrustUndo { summary: "Remove Lando's local CA from the system store", steps: [
-                TrustStep { id: "remove-anchor", summary: "Remove $anchor", argv: ["/usr/bin/rm", "-f", "--", anchor] },
-                TrustStep { id: "refresh", summary: "Rebuild the system trust store", argv: offer.store.refresh.clone() },
-            ] },
+            undo: trust_undo(offer.store),
         },
         approval: trust_decision(interaction),
     })
@@ -196,9 +203,10 @@ fn trust_stale() -> Failure {
     .TrustChange { stale: true, message: "The local CA or its system trust target changed after setup planned to trust it, so Lando did not trust it." }
 }
 
-pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, session: SudoSession,
-    owns_ticket: view std.cell.Cell<bool>) -> Result<TrustResult, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, fetch.CertificateCrypto } {
+pub fn install_trust(paths: state.Paths, approval: ApprovedTrustOffer, runtime: ReadyRuntime, session: SudoSession,
+    owns_ticket: view std.cell.Cell<bool>, cancel_fd: i32) -> Result<TrustResult, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, fetch.CertificateCrypto,
+        std.sys.Clock, std.sys.Random, std.sys.Poll, state.StateHost } {
     let offer = approval.offer
     let .Some(ca) = runtime.setup_ca else { return .Err(trust_stale()) }
     if ca.path != offer.path || read_ca_file(ca.path)? != .Some(ca.pem.clone()) ||
@@ -207,8 +215,24 @@ pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, sessio
     let .Some(fingerprint) = root_fingerprint(ca.pem) else {
         return .Err(trust_failure("Lando will not trust the local CA: expected exactly one readable X.509 CA certificate."))
     }
-    if system_store(fingerprint).state == "trusted" { return .Ok(.AlreadySatisfied) }
     let anchor = trust_anchor(offer.store)
+    let digest = sha256_hex(std.bytes.of_str(ca.pem))
+    let bucket = state.host_change_receipts_bucket(paths)
+    let previous = receipt_entry(bucket, TRUST_ID.clone())?
+    let prior_phase: Option<str> = if previous is .Some(row) {
+        row.get("phase").and_then({ move phase => phase.as_str_value() })
+    } else { .None }
+    if system_store(fingerprint).state == "trusted" && prior_phase != .Some("applying") {
+        return .Ok(.AlreadySatisfied)
+    }
+    if previous is .Some(row) {
+        let owner = row.get("owner").and_then({ move owner => owner.as_str_value() })
+        let facts = row.get("facts") ?? state.Json.Null
+        if owner != .Some(TRUST_OWNER.clone()) || facts.get("anchor") != .Some(state.Json.Str(anchor.clone())) ||
+            facts.get("sha256") != .Some(state.Json.Str(digest.clone())) {
+            return .Err(trust_failure("The recorded system trust change belongs to a different anchor or certificate."))
+        }
+    }
     if !((try std.sys.Fs.lstat(offer.store.dir)) is .Ok(info) && info.kind is .Dir &&
         (info.mode & 0o022u16) == 0 && (std.sys.Fs.resolve(offer.store.dir) ?? "") == offer.store.dir) {
         return .Err(trust_failure("Lando could not prove that $anchor is in a safe trust store directory."))
@@ -223,13 +247,31 @@ pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, sessio
         },
         .Err(_) | .Ok(_) => return .Err(trust_failure("Lando could not prove that $anchor is a safe trust anchor.")),
     }
+    let facts = Map.new<str, str>()
+    facts.insert("anchor", anchor.clone())
+    facts.insert("sha256", digest.clone())
+    let receipt = HostReceipt { id: TRUST_ID.clone(), owner: TRUST_OWNER.clone(), summary: TRUST_SUMMARY.clone(),
+        phase: "applying", startedAt: iso_utc_now(), attempt: .Some(new_host_attempt()?), facts, undo: trust_undo(offer.store) }
+    if host_change_cancelled(cancel_fd) { return .Err(trust_failure("Interrupted before trusting the local CA.")) }
+    let last = receipt_write(bucket, previous, receipt)?
     for step in trust_steps(offer) {
+        if host_change_cancelled(cancel_fd) { return .Err(trust_failure("Interrupted while trusting the local CA.")) }
         let args = checked_sudo_args(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while trusting the local CA."))
+        if host_change_cancelled(cancel_fd) { return .Err(trust_failure("Interrupted while trusting the local CA.")) }
         let ok = if step.stdin.is_some() { sudo_with_certificate(session.program, args, ca.pem) }
             else { sudo_ok(session.program, args, 30_000_000_000) }
         if !ok { return .Err(trust_failure("${step.summary} failed.")) }
+        receipt.facts.insert("completedStep", step.id.clone())
+        if step.stdin.is_some() { receipt.facts.insert("stdin.write-anchor.sha256", digest.clone()) }
+        last = receipt_write(bucket, .Some(last.clone()), receipt)?
     }
-    .Ok(.Applied { digest: sha256_hex(std.bytes.of_str(ca.pem)) })
+    if host_change_cancelled(cancel_fd) { return .Err(trust_failure("Interrupted while trusting the local CA.")) }
+    receipt.facts.remove("completedStep")
+    receipt.phase = "applied"
+    receipt.attempt = .None
+    receipt.appliedAt = .Some(iso_utc_now())
+    let _ = receipt_write(bucket, .Some(last), receipt)?
+    .Ok(.Applied { digest })
 }
 
 fn sudo_with_certificate(program: str, args: Vec<str>, pem: str) -> bool needs { std.sys.Process, std.sys.Env } {

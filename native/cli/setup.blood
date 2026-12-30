@@ -87,7 +87,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         terminal: input.values("no-interactive") != ["true"] &&
             std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) }
     let trust_offer: Option<setup.TrustOffer> = if options.skip_install_ca { .None } else {
-        match setup.plan_trust() {
+        match setup.plan_trust(paths) {
             .Ok(value) => value,
             .Err(error) => return setup_failure(inv, error, 1),
         }
@@ -155,7 +155,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     }
     let trust_before = setup.inspect_trust_stores(runtime)
     let trust_result: Option<setup.TrustResult> = if approvals.trust is .Some(change) && approvals.session is .Some(session) {
-        match setup.install_trust(change, runtime, session, owns_ticket) {
+        match setup.install_trust(paths, change, runtime, session, owns_ticket, HostSignals.cancel_fd()) {
             .Ok(applied) => .Some(applied),
             .Err(error) => return setup_failure(inv, error, 1),
         }

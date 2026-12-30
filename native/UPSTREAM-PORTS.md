@@ -12,6 +12,12 @@ recorded executable path containing a `..` component, even if it resolves back
 to the expected directory, and a world-writable install record. Neither is
 trusted as proof of ownership. Both the executable and record stay in place.
 
+Native system-trust setup records the public anchor's path and digest before
+the first privileged write, including when it just created the root. The
+version-1 reference receipt stays readable while applying; its transient
+`completedStep` fact is removed when the receipt settles. This preserves
+ownership evidence even when setup is killed before it can settle the receipt.
+
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
 | #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |

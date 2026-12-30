@@ -1,19 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
-python3 - "$PWD/dist/lando" <<'PY'
+python3 - "$PWD/dist/lando" "$@" <<'PY'
 import errno
+import hashlib
+import json
 import os
 from pathlib import Path
 import pty
 import select
 import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 FAKE_SUDO = r'''#!/bin/sh
 set -eu
+interrupt() {
+    if [ -f "$HOME/interrupt-at" ]; then
+        read -r step signal < "$HOME/interrupt-at"
+        if [ "$step" = "$1" ]; then kill -s "$signal" "$LANDO_FIXTURE_PID"; fi
+    fi
+}
 printf '%s\n' "$*" >> "$HOME/argv"
 case "$*" in
     '-n -v') test -f "$HOME/ticket";;
@@ -35,9 +44,10 @@ case "$*" in
         case "$3" in
             /usr/bin/tee)
                 cat > "$HOME/anchor.pem"
-                if [ -f "$HOME/expire-after-tee" ]; then rm -f "$HOME/ticket"; fi;;
-            /usr/bin/chmod) chmod 0644 "$HOME/anchor.pem";;
-            /usr/sbin/update-ca-certificates) touch "$HOME/refreshed";;
+                if [ -f "$HOME/expire-after-tee" ]; then rm -f "$HOME/ticket"; fi
+                interrupt write-anchor;;
+            /usr/bin/chmod) chmod 0644 "$HOME/anchor.pem"; interrupt chmod-anchor;;
+            /usr/sbin/update-ca-certificates) touch "$HOME/refreshed"; interrupt refresh;;
             *) exit 99;;
         esac;;
 esac
@@ -59,6 +69,7 @@ def drive(home: Path, answers: tuple[bytes, ...]) -> tuple[int, bytes]:
     binary = sys.argv[1]
     pid, master = pty.fork()
     if pid == 0:
+        env["LANDO_FIXTURE_PID"] = str(os.getpid())
         os.execve(binary, [binary, "setup", "--yes", "--skip-provider",
                           "--skip-proxy", "--skip-shell-integration", "--format=json"], env)
     data = bytearray()
@@ -124,4 +135,34 @@ for name, answers, cached, expires, expected in [
             assert not (home / "anchor.pem").exists(), name
             assert not (home / ".local").exists(), name
         print(f"{name}: passed")
+
+
+for step in ("write-anchor", "chmod-anchor", "refresh"):
+    for sig, expected in (("INT", 130), ("KILL", -9)):
+        with TemporaryDirectory(dir="/tmp/opencode", prefix="bl-trust-interrupted-") as directory:
+            home = Path(directory)
+            (home / "interrupt-at").write_text(f"{step} {sig}\n")
+            status, output = drive(home, ())
+            assert status == expected, (step, sig, status, output)
+            record = home / ".local/share/lando/host-changes/receipts"
+            saved = json.loads(record.read_bytes())
+            receipt, = saved["data"]
+            assert saved["version"] == 1 and receipt["phase"] == "applying"
+            assert receipt["facts"]["sha256"] == hashlib.sha256((home / "anchor.pem").read_bytes()).hexdigest()
+            assert receipt["facts"]["anchor"] == "/usr/local/share/ca-certificates/lando-local-ca.crt"
+            if len(sys.argv) > 2:
+                reference = subprocess.run(
+                    [sys.argv[2], "uninstall", "--purge", "--dry-run", "--undo", receipt["id"], "--format=json"],
+                    env={"HOME": directory, "PATH": f"{directory}:/usr/bin:/bin", "LANDO_TELEMETRY": "0"},
+                    capture_output=True, text=True, check=True, timeout=20,
+                )
+                entries = json.loads(reference.stdout)["result"]["steps"]
+                assert any(row["id"].endswith(":trust-system-store") for row in entries), reference.stdout
+            (home / "interrupt-at").unlink()
+            status, output = drive(home, ())
+            assert status == 0, (step, sig, status, output)
+            settled, = json.loads(record.read_bytes())["data"]
+            assert settled["phase"] == "applied" and "attempt" not in settled
+            assert "completedStep" not in settled["facts"] and (home / "refreshed").is_file()
+            print(f"{sig} after {step}: resumed")
 PY
