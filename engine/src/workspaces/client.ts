@@ -105,6 +105,7 @@ export const workspaceClient = Effect.fn("WorkspaceClient.open")(function* (repo
       scope,
       info: { workspaceId },
     } = workspace;
+    // A request ID only selects a stored request to ask about; it grants no authority or permission to resume.
     const request =
       requestId === undefined
         ? latestPending(project, workspaceId)
