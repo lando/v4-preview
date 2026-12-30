@@ -92,8 +92,9 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         all: doctor_flag_true(input, "all"),
     }
     let full = doctor.collect(version(), options.clone())
-    let progress = if inv.format == "text" && !inv.has_jq && !inv.json_list && inv.fields.is_empty() &&
-        !(inv.policy.log_level() is .None) { (try doctor.render_progress(full)).ok() ?? "" } else { "" }
+    let progress = if inv.format == "text" && !inv.has_jq && !inv.json_list && inv.fields.is_empty() {
+        (try doctor.render_progress(full)).ok() ?? ""
+    } else { "" }
     let report = doctor.select_view(full, doctor.ViewOptions { statuses: statuses.clone(), limit, after: after.clone() })
     let completion = doctor.completion(report.clone())
     let exit = completion.exit_code
