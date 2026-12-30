@@ -60,7 +60,7 @@ class Handler(socketserver.BaseRequestHandler):
                     return
                 path = line.split()[1]
                 redirects = {
-                    "/loop": "/loop", "/same": "/ok",
+                    "/loop": "/loop", "/same": "/ok", "/replay": "/ok",
                     "/other": peer.url.replace("localhost", "127.0.0.1") + "/ok",
                     "/down": "http://localhost/", "/local": peer.url,
                     "/creds": f"https://user:{SECRET}@localhost/",
@@ -74,7 +74,8 @@ class Handler(socketserver.BaseRequestHandler):
                     conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
                     conn.sendall(payload)
                 elif path in redirects:
-                    conn.sendall(f"HTTP/1.1 302 Found\r\nLocation: {redirects[path]}\r\nContent-Length: 0\r\n\r\n".encode())
+                    code = 307 if path == "/replay" else 302
+                    conn.sendall(f"HTTP/1.1 {code} Redirect\r\nLocation: {redirects[path]}\r\nContent-Length: 0\r\n\r\n".encode())
                 elif path == "/retry" and len(peer.requests) < 2:
                     conn.sendall(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
                 elif path in ("/idle", "/stall"):

@@ -22,7 +22,9 @@ Verification checks every presented chain against configured revocations.
 
 `fetch.stream` calls the sink first with response headers and zero bytes,
 then with decoded body chunks. Only a successful return proves completion.
-POST takes an in-memory byte vector. Decoding supports identity, gzip and
+Use `Method.Post` for bytes or `Method.PostFile` for bounded reads from a
+regular file. File redirects that retain the body require the same origin
+and unchanged file identity. Decoding supports identity, gzip and
 zstd; other or stacked codings fail with `Encoding`. Proxy URLs must use
 HTTP, including the CONNECT proxy for HTTPS. `Request.connection_target`
 dials a specific address directly, preserving Host, SNI and verification

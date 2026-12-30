@@ -59,13 +59,13 @@ priv struct Hop {
     previous: Option<Locality> = .None
     credentials: bool = true
     targeted: bool = false
-    post: bool
+    body: Body
 }
 
 priv fn request_head(request: Request, hop: Hop, proxy: Option<std.url.Url>) -> str fails { Failure } {
     let url = hop.url
     let host = authority(url, false)
-    let method = if hop.post { "POST" } else { "GET" }
+    let method = if hop.body is .Empty { "GET" } else { "POST" }
     let path = if url.path.is_empty() { "/" } else { url.path.clone() }
     let query = match url.query { .Some(q) => "?$q", .None => "" }
     let target = if proxy is .Some(_) && url.scheme == "http" { "http://$host$path$query" } else { "$path$query" }
@@ -77,13 +77,17 @@ priv fn request_head(request: Request, hop: Hop, proxy: Option<std.url.Url>) -> 
         let name = std.text.ascii_lower_str(h.name)
         if name == "proxy-authorization" { continue }
         if !hop.credentials && (name is "authorization" | "cookie" | "cookie2") { continue }
-        if !hop.post && request.method is .Post(_) &&
+        if hop.body is .Empty && !(request.method is .Get) &&
             (name is "content-type" | "content-encoding" | "content-language" | "content-location") { continue }
         if name == "accept-encoding" { encoding = true }
         head.push("${h.name}: ${h.value}\r\n")
     }
     if !encoding { head.push("Accept-Encoding: gzip, zstd\r\n") }
-    if hop.post && request.method is .Post(bytes) { head.push("Content-Length: ${bytes.len()}\r\n") }
+    match hop.body {
+        .Empty => {},
+        .Bytes(n) => head.push("Content-Length: $n\r\n"),
+        .File(stat) => head.push("Content-Length: ${stat.len}\r\n"),
+    }
     head.push("\r\n")
     head
 }
@@ -129,8 +133,9 @@ priv fn next_hop(hop: Hop, locality: Locality, status: u16, location: str) -> Ho
     if hop.url.scheme == "https" && url.scheme != "https" { fail .Downgrade }
     let same = hop.url.scheme == url.scheme && port_of(hop.url) == port_of(url) &&
         std.text.ascii_lower_str(hop.url.host) == std.text.ascii_lower_str(url.host)
-    Hop { url, previous: .Some(locality), credentials: hop.credentials && same, targeted: hop.targeted && same,
-        post: hop.post && !(status is 301 | 302 | 303) }
+    let body: Body = if status is 301 | 302 | 303 { .Empty } else { hop.body.clone() }
+    if !same && body is .File(_) { fail .RedirectForbidden }
+    Hop { url, previous: .Some(locality), credentials: hop.credentials && same, targeted: hop.targeted && same, body }
 }
 
 priv fn read_response(mut w: Wire, hop: Hop, locality: Locality, redirect: Redirect,
@@ -216,7 +221,7 @@ priv fn exchange(request: Request, hop: Hop, total: u64,
         start_tls(mut w, host, request.trust)?
     }
     send_bytes(mut w, head)?
-    if hop.post && request.method is .Post(bytes) { send_bytes(mut w, bytes)? }
+    send_body(mut w, request.method, hop.body)?
     read_response(mut w, hop, locality, request.redirect, sink)?
 }
 
@@ -226,7 +231,7 @@ priv fn transfer(request: Request, total: u64, sink: (Response, [u8]) -> Option<
     let url = std.url.parse(request.url) ?? fail .InvalidRequest
     validate(url)?
     validate_headers(request.headers)?
-    let hop = Hop { url, post: request.method is .Post(_), targeted: request.connection_target is .Some(_) }
+    let hop = Hop { url, body: prepare_body(request.method)?, targeted: request.connection_target is .Some(_) }
     let redirects = 0u64
     loop {
         let .Some(next) = exchange(request, hop, total, sink)? else { return }

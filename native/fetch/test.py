@@ -217,6 +217,12 @@ class Fetch(PeerCase):
             for path, failure in [("/down", "Downgrade"), ("/loop", "RedirectLoop"), ("/creds", "RedirectForbidden")]:
                 self.probe(peer.url + path, expected=f"DownloadFetchError Failure.{failure}")
 
+            upload = self.root / "upload"
+            payload = bytes(range(256)) * 1025
+            _ = upload.write_bytes(payload)
+            _ = self.probe(peer.url + "/replay", "stream", "200 3", UPLOAD=str(upload))
+            self.assertEqual([body for _, _, body in peer.requests[-2:]], [payload, payload])
+
     def test_proxy(self) -> None:
         with self.peer("") as proxy:
             url = "http://mirror.test/ok?x=1"

@@ -21,7 +21,8 @@ priv fn run() -> str needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Fs,
         headers.push(fetch.Header { name: "Proxy-Authorization", value: token.clone() })
     }
     if args[2] == "stream" {
-        let method: fetch.Method = if std.sys.Env.var("POST") is .Some(_) { .Post([97, 98, 99]) } else { .Get }
+        let method: fetch.Method = if std.sys.Env.var("UPLOAD") is .Some(file) { .PostFile(file.clone()) }
+            else if std.sys.Env.var("POST") is .Some(_) { .Post([97, 98, 99]) } else { .Get }
         let request = fetch.Request { url: args[0].clone(), control, trust, headers, method,
             connection_target: std.sys.Env.var("TARGET") }
         let status = 0u16
