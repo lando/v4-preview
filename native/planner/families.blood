@@ -50,7 +50,11 @@ pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: Ser
         if family.id == family_id {
             let resolve = family.resolve
             match resolve(ctx, config, mut draft) {
-                .Ok(_) => return .Ok(()),
+                .Ok(_) => {
+                    let claims = family.claims
+                    for field in claims() { use_field(mut draft, field) }
+                    return .Ok(())
+                },
                 .Err(issue) => return .Err(issue.clone()),
             }
         }

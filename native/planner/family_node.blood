@@ -90,7 +90,8 @@ fn apply_node_package_cache_feature(_ctx: PlannerContext, mut draft: ServiceDraf
     }
 }
 
-fn node_files_provenance(ctx: PlannerContext) -> std.json.Value {
+fn node_files_provenance(ctx: PlannerContext, stock: bool) -> std.json.Value {
+    if !stock { return json_array([]) }
     let pkg = ctx.files.lookup("package.json")
     let yarn = ctx.files.lookup(".yarnrc.yml")
     let pkg_entry = match pkg {
@@ -112,15 +113,16 @@ fn node_files_provenance(ctx: PlannerContext) -> std.json.Value {
     json_array([pkg_entry, yarn_entry])
 }
 
-fn node_launchers() -> Vec<LauncherSpec> {
-    [
-        LauncherSpec { name: ":node-local", argv: ["npm", "exec", "--no", "--"] },
-        LauncherSpec { name: ":node-install-run", argv: [
-            "sh", "-c",
-            "npm install --no-audit --no-fund || exit $$?\nscript=$$1\nshift\nexec npm run \"$$script\" -- \"$$@\"",
-            "node-install-run",
-        ] },
-    ]
+fn node_local_launcher() -> LauncherSpec {
+    LauncherSpec { name: ":node-local", argv: ["npm", "exec", "--no", "--"] }
+}
+
+fn node_install_run_launcher() -> LauncherSpec {
+    LauncherSpec { name: ":node-install-run", argv: [
+        "sh", "-c",
+        "npm install --no-audit --no-fund || exit $$?\nscript=$$1\nshift\nexec npm run \"$$script\" -- \"$$@\"",
+        "node-install-run",
+    ] }
 }
 
 fn node_tooling_tasks(service: str) -> Vec<ToolingTaskSpec> {
@@ -160,20 +162,28 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     homes.insert("root", "/root")
     homes.insert("node", "/home/node")
     draft.image_identity = ImageIdentity { default_user: "root", homes }
-    let launchers = node_launchers()
-    for launcher in launchers.clone() { add_launcher(mut draft, launcher) }
+    let stock = match draft.config.image.clone() {
+        .None => true,
+        .Some(value) => value == node_artifact(version),
+    }
+    add_launcher(mut draft, node_local_launcher())
+    if stock {
+        add_launcher(mut draft, node_install_run_launcher())
+    }
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.node", 600, apply_node_feature))
-    if draft.config.package_cache != .Some(false) {
+    if stock && draft.config.package_cache != .Some(false) {
         draft.features.push(feature_spec("service-lando.node-package-cache", 750, apply_node_package_cache_feature))
     }
-    for task in node_tooling_tasks(draft.name.clone()) { add_tooling_task(mut draft, task) }
+    if stock {
+        for task in node_tooling_tasks(draft.name.clone()) { add_tooling_task(mut draft, task) }
+    }
+    let provenance_fields = Vec.new<(str, std.json.Value)>()
+    provenance_fields.push(("artifact", json_str(node_artifact(version))))
+    provenance_fields.push(("files", node_files_provenance(ctx, stock)))
+    if stock { provenance_fields.push(("packageManager", json_null())) }
     let provenance = Map.new<str, std.json.Value>()
-    provenance.insert("node", json_object([
-        ("artifact", json_str(node_artifact(version))),
-        ("files", node_files_provenance(ctx)),
-        ("packageManager", json_null()),
-    ]))
+    provenance.insert("node", json_object(provenance_fields))
     draft.provenance = .Some(provenance)
     let _ = ctx
     .Ok(())
