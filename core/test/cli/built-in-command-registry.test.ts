@@ -76,12 +76,14 @@ describe("built-in command registry contract", () => {
     }
   });
 
-  test("workspace read commands are hidden aliases of their canonical ids", async () => {
+  test("workspace commands are hidden aliases of their canonical ids", async () => {
     const registry = await import("../../src/cli/built-in-command-registry.ts");
 
+    expect(registry.resolveBuiltInCommand("workspace:create")?.id).toBe("apps:workspace:create");
     expect(registry.resolveBuiltInCommand("workspace:list")?.id).toBe("apps:workspace:list");
     expect(registry.resolveBuiltInCommand("workspace:status")?.id).toBe("apps:workspace:status");
     for (const [id, bootstrap] of [
+      ["apps:workspace:create", "app"],
       ["apps:workspace:list", "minimal"],
       ["apps:workspace:status", "provider"],
     ] as const) {

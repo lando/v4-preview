@@ -35,7 +35,7 @@ const bindingAction = "Check the machine binding and host offer.";
 const admissionGuidance = {
   "over-budget": [
     "The workspace claim exceeds the remaining budget.",
-    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create a smaller one with --cpus and --memory.",
+    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create this one with a smaller --cpus and --memory.",
   ],
   "host-pressure": [
     "The target does not have enough available memory for this claim.",
@@ -169,7 +169,8 @@ export const uncertainRemediation = (value: WorkspaceReceipt) => {
     return local
       ? `Run \`lando workspace:start ${value.workspace.name}\` to finish it.`
       : `Run \`lando workspace:start ${value.workspace.name}\` to finish the partial workspace. Do not run this request on another machine.`;
-  if (local) return "Run workspace:status and use only the actions it offers.";
+  if (local)
+    return `Run \`lando workspace:status ${value.workspace?.name ?? value.workspaceId}\`, then use only the commands it offers.`;
   const warning = "Do not run this request on another machine.";
   return remediationForReceipt(
     value,
@@ -256,6 +257,11 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
       }
       return requestGuidance[failure.reason];
     case "admission":
+      if (failure.reason === "budget-unknown" && receipt?.machine?.alias === "local")
+        return [
+          admissionGuidance["budget-unknown"][0],
+          "Check that the host reports its CPU count and has at least 512MiB of physical memory, then retry.",
+        ];
       return admissionGuidance[failure.reason];
     case "start":
       return failure.reason === "approval-required"

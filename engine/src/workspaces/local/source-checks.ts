@@ -15,6 +15,7 @@ import { Effect, Schema } from "effect";
 import { normalizeWorktreeSlug } from "../../operations/worktree-request.ts";
 import { workspacesFolder } from "../folder.ts";
 import { WorkspaceSlug } from "../intent.ts";
+import { admitTypeScriptLayers } from "./activate.ts";
 import { linksIntoProject, readProjectPlan } from "./checkout.ts";
 import { appPluginsError } from "./git.ts";
 
@@ -29,9 +30,11 @@ const invalidName = (name: string) =>
       "Use lowercase letters and digits, with single hyphens only between them, at most 46 characters.",
   });
 
-const checkedName = (name: string) => {
+export const validateWorkspaceName = (name: string) => {
   const slug = `${name}-00000000`;
-  return Schema.is(WorkspaceSlug)(name) && normalizeWorktreeSlug(slug) === slug;
+  return Schema.is(WorkspaceSlug)(name) && normalizeWorktreeSlug(slug) === slug
+    ? Effect.void
+    : Effect.fail(invalidName(name));
 };
 
 const sourceDirty = () =>
@@ -128,23 +131,21 @@ const requireWritableFolder = Effect.fnUntraced(function* (root: string) {
 });
 
 /**
- * The client-side `create` checks after location (steps 3 to 9), in order. The first failure wins and
+ * The client-side `create` checks after name and location admission. The first failure wins and
  * nothing is stored. Resolves `--ref` or a clean HEAD to the full commit ID to record.
  */
 export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
   readonly host: InertGitHost;
   readonly root: AbsolutePath;
-  readonly name: string;
   readonly ref?: string;
 }) {
-  const { host, root, name, ref } = input;
+  const { host, root, ref } = input;
   if ((yield* findAppRoot(root)) !== root)
     return yield* new WorkspaceSourceError({
       reason: "not-an-app",
       message: "The Git checkout is not a Lando app at its root.",
       remediation: "Add a Landofile at the checkout root, then create the workspace again.",
     });
-  if (!checkedName(name)) return yield* invalidName(name);
   const pin = yield* pinGitWorktree(host, root);
   const commit =
     ref === undefined
@@ -165,6 +166,7 @@ export const checkWorkspaceSource = Effect.fnUntraced(function* (input: {
       "The selected commit contains .lando/plugins, which a workspace does not allow.",
     );
   yield* requireWritableFolder(root);
+  yield* admitTypeScriptLayers(root);
   yield* Effect.asVoid(readProjectPlan(root));
   return { commit };
 });
