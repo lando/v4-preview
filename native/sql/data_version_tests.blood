@@ -21,3 +21,10 @@ test "conflicting records can prove a downgrade but cannot authorize a start" {
     assert judge_offline_version(.Empty, .None, .V1) is .Compatible
     assert judge_offline_version(.Unknown("no record"), .None, .V1) is .Unknown(_)
 }
+
+test "image metadata can report a series when a partial storage record cannot prove one" {
+    assert parse_data_series("10.6-not-a-complete-record", .V2).is_none()
+    let .Some(data) = parse_data_series("10.6.22-MariaDB", .V2) else { assert false; return }
+    let image = parse_image_series("1:11.4.7+maria~ubu2404", .V2)
+    assert judge_offline_version(.Recorded(data), image, .V2) is .Upgrade { to, .. } && to == "11.4"
+}

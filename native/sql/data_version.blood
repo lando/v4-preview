@@ -20,7 +20,7 @@ pub enum VersionVerdict {
     Unknown(str),
 }
 
-pub fn parse_data_series(text: str, depth: plan.ServiceDataVersionSeriesDepth) -> Option<DataSeries> {
+priv fn parse_series(text: str, components: u64) -> Option<DataSeries> {
     let numbers: Vec<u64> = []
     let at = 0u64
     loop {
@@ -28,23 +28,27 @@ pub fn parse_data_series(text: str, depth: plan.ServiceDataVersionSeriesDepth) -
         while at < text.len() && std.text.is_ascii_digit(text.byte(at)) { at += 1 }
         if start == at { return .None }
         numbers.push(std.num.parse_u64(text[start..at].clone()) ?? return .None)
-        if at == text.len() || text.byte(at) != 46 || numbers.len() == 3 { break }
+        if numbers.len() == components { break }
+        if at == text.len() || text.byte(at) != 46 { return .None }
         at += 1
     }
-    if depth == .V2 && numbers.len() < 2 { return .None }
     .Some(DataSeries {
         major: numbers[0], minor: if numbers.len() < 2 { .None } else { .Some(numbers[1]) },
         text: text[..at].clone(),
     })
 }
 
+pub fn parse_data_series(text: str, depth: plan.ServiceDataVersionSeriesDepth) -> Option<DataSeries> {
+    parse_series(text, if depth == .V1 { 1 } else { 3 })
+}
+
 pub fn parse_image_series(text: str, depth: plan.ServiceDataVersionSeriesDepth) -> Option<DataSeries> {
     let version = text.clone()
-    if (try text.find(":")) is .Ok(colon) {
+    if depth == .V2 && (try text.find(":")) is .Ok(colon) {
         let _ = std.num.parse_u64(text[..colon].clone()) ?? return .None
         version = text[colon + 1..].clone()
     }
-    let series = parse_data_series(version, depth) ?? return .None
+    let series = parse_series(version, if depth == .V1 { 1 } else { 2 }) ?? return .None
     series.text = if depth == .V1 { std.text.show(series.major) }
         else { "${series.major}.${series.minor ?? return .None}" }
     .Some(series)

@@ -3,14 +3,14 @@
 set -euo pipefail
 native=$(realpath "$1")
 reference=$(realpath "$2")
-name=data-version-$(date +%s)-$$
+name=dv-$$
 engine=/tmp/opencode/bl-eng-$name
 socket=$engine/.local/share/lando/runtime/run/podman.sock
-helper=docker.io/library/alpine:3.20.3@sha256:beefdbd8a1da6d2915566fde36db0b524eb737fc57cd1367effd16dc0d06d
+helper=docker.io/library/alpine:3.20.3@sha256:beefdbd8a1da6d2915566fde36db9db0b524eb737fc57cd1367effd16dc0d06d
 test ! -e "$engine"
 
 run() { sh /tmp/opencode/bl-env.sh "$engine" "$@"; }
-api() { curl -qfsS --max-time 120 --unix-socket "$socket" "$@"; }
+api() { curl -q --fail-with-body -sS --max-time 120 --unix-socket "$socket" "$@"; }
 cleanup() {
     if [[ -S $socket ]]; then
         (cd "$engine"; run "$reference" poweroff --format=json >poweroff.json)
@@ -18,7 +18,11 @@ cleanup() {
 }
 trap cleanup EXIT
 ~/.local/opt/blood-clang/new-engine.sh "$name"
-api --request POST --get --data-urlencode "reference=$helper" http://localhost/v6.0.0/libpod/images/pull >"$engine/helper.json"
+if ! api --request POST --get --data-urlencode "reference=$helper" --data-urlencode pullProgress=true \
+    http://localhost/v6.0.0/libpod/images/pull >"$engine/helper.json"; then
+    cat "$engine/helper.json" >&2
+    exit 1
+fi
 
 config() {
     local type=$1 image=$2
@@ -52,7 +56,7 @@ prove_refusal() (
     mkdir "$engine/apps/$case_name"
     cd "$engine/apps/$case_name"
     config "$type" "$from"
-    run "$reference" start --format=json >"$engine/$case_name-source.json"
+    run "$native" start --format=json >"$engine/$case_name-source.json"
     run "$native" destroy --keep-data --yes --format=json >"$engine/$case_name-keep.json"
     jq -e '.ok and (.result.dataVolumesRemoved == false)' "$engine/$case_name-keep.json" >/dev/null
     local volume
@@ -64,12 +68,16 @@ prove_refusal() (
     if run "$native" start --format=json >"$engine/$case_name-refusal.json"; then exit 1; fi
     local expected=record
     if [[ $direction == incompatible ]]; then expected=guard; fi
-    tail -1 "$engine/$case_name-refusal.json" | jq -e --arg direction "$direction" --arg evidence "$expected" '
+    tail -1 "$engine/$case_name-refusal.json" | jq -e --arg direction "$direction" --arg evidence "$expected" \
+        --arg from "${from##*:}" --arg to "${to##*:}" '
         (.envelope // .) | .error._tag == "ServiceDataVersionError" and
-        .error.dataVersion.direction == $direction and .error.dataVersion.evidence == $evidence' >/dev/null
+        (.error.dataVersion | .direction == $direction and .evidence == $evidence and
+          if $evidence == "record" then
+            .imageVersion == $to and (.dataVersion | . == $from or startswith($from + "."))
+          else (has("imageVersion") or has("dataVersion")) | not end)' >/dev/null
     volume_hash "$volume" >"$engine/$case_name-after.sha"
     diff -u "$engine/$case_name-before.sha" "$engine/$case_name-after.sha"
-    printf '%s: %s refused, volume hash unchanged\n' "$case_name" "$direction"
+    printf '%s → %s: %s refused, volume hash unchanged\n' "$from" "$to" "$direction"
     if [[ $direction != incompatible ]]; then
         config "$type" "$from"
         run "$native" start --format=json >"$engine/$case_name-compatible.json"
@@ -77,7 +85,7 @@ prove_refusal() (
     fi
 )
 
-prove_refusal mariadb-up mariadb mariadb:10.6 mariadb:11.4 mariadb-data upgrade
-prove_refusal mariadb-down mariadb mariadb:11.4 mariadb:10.6 mariadb-data downgrade
-prove_refusal postgres-up postgres postgres:15 postgres:16 postgresql-data upgrade
-prove_refusal mongodb-up mongodb mongo:6 mongo:7 mongodb-data incompatible
+prove_refusal mu mariadb mariadb:10.6 mariadb:11.4 mariadb-data upgrade
+prove_refusal md mariadb mariadb:11.4 mariadb:10.6 mariadb-data downgrade
+prove_refusal pg postgres postgres:15 postgres:16 postgresql-data upgrade
+prove_refusal mg mongodb mongo:6 mongo:7 mongodb-data incompatible

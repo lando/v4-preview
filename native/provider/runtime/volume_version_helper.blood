@@ -1,8 +1,7 @@
 namespace provider_runtime
 
-const STORAGE_HELPER: str =
-    "docker.io/library/alpine:3.20.3@sha256:beefdbd8a1da6d2915566fde36db0b524eb737fc57cd1367effd16dc0d06d"
-const STORAGE_HELPER_DIGEST: str = "sha256:beefdbd8a1da6d2915566fde36db0b524eb737fc57cd1367effd16dc0d06d"
+// Use the same pinned, network-disabled storage helper as the reference rather than executing a database image.
+const STORAGE_HELPER_DIGEST: str = "sha256:beefdbd8a1da6d2915566fde36db9db0b524eb737fc57cd1367effd16dc0d06d"
 
 const VOLUME_VERSION_SCRIPT: str = r####"set -eu
 root=/lando-data
@@ -34,13 +33,14 @@ done"####
 
 priv fn storage_helper(client: Client, control: engineapi.Control) -> str
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let image = inspect_image(client, STORAGE_HELPER, control)?
+    let reference = "docker.io/library/alpine:3.20.3@$STORAGE_HELPER_DIGEST"
+    let image = inspect_image(client, reference, control)?
     if image.is_none() {
-        pull_image(client, STORAGE_HELPER, control)?
-        image = inspect_image(client, STORAGE_HELPER, control)?
+        pull_image(client, reference, control)?
+        image = inspect_image(client, reference, control)?
     }
     let found = image ?? fail Failure.Refused { message: "The storage helper image could not be acquired." }
-    if found.Id.is_empty() || repo_digest(found, STORAGE_HELPER) != .Some(STORAGE_HELPER_DIGEST) {
+    if found.Id.is_empty() || repo_digest(found, reference) != .Some(STORAGE_HELPER_DIGEST) {
         fail Failure.Refused { message: "Lando refused to run its helper because the image doesn't match its verified digest." }
     }
     found.Id.clone()
