@@ -5,14 +5,14 @@ namespace ops
 struct Site {
     command: str,
     root: str,
-    /// Whether the folder has a Landofile, readable or not.
-    landofile: bool,
+    /// Set when neither the folder nor one above it has a Landofile, readable or not.
+    missing: Option<Failure> = .None,
     paths: state.Paths,
     version: str,
     cancel: provider_runtime.CancelToken,
     wanted: Vec<str>,
-    /// The project as its plugins complete it, when they could.
-    planned: Option<trust.ProjectInput> = .None,
+    /// The plan made with the app's plugins, if it uses any and they answered.
+    planned: Option<(trust.ProjectRoot, trust.ProjectInput)> = .None,
 }
 
 /// Whether the app's own event steps ran, or why they did not.
@@ -23,24 +23,18 @@ struct Hooks {
 
 fn open_site(request: Request, command: str) -> Site needs { std.sys.Env, std.sys.Fs } fails { Failure } {
     require_supported_host(command, false)?
-    let landofile = true
-    let root = match try app_root(request.cwd) {
+    let paths = installation()?
+    let missing: Option<Failure> = .None
+    let root = match try app_root(request.cwd, paths) {
         .Ok(found) => found,
         .Err(error) => {
             if !(error is .LandofileNotFound { .. }) { fail error }
-            landofile = false
+            missing = .Some(error)
             request.cwd.clone()
         },
     }
-    Site { command: command.clone(), root, landofile, paths: installation()?, version: request.version.clone(),
-        cancel: request.cancel, wanted: request.services.clone(),
-        planned: match request.planned { .Some((_, input)) => .Some(input.clone()), .None => .None } }
-}
-
-fn Site.project(site: Site) -> trust.ProjectInput
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
-    if site.planned is .Some(input) && input.plan.root == site.root { return input.clone() }
-    load_project(site.command, site.root, site.paths)?
+    Site { command: command.clone(), root, missing, paths, version: request.version.clone(),
+        cancel: request.cancel, wanted: request.services.clone(), planned: request.planned.clone() }
 }
 
 fn Site.name(site: Site) -> str { std.path.file_name(site.root) ?? site.root.clone() }
@@ -87,11 +81,18 @@ fn Site.noted(site: Site) -> Option<(str, str)>
     .None
 }
 
+/// What the Landofile describes now.
+fn Site.project(site: Site) -> trust.ProjectInput needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    let pin = observe_root(site.root)?
+    if site.planned is .Some((observed, input)) && fits_project(pin, site.paths, observed, input) { return input.clone() }
+    load_project(site.command, pin, site.paths)?
+}
+
 /// The app the Landofile describes. Only its name matters here, for an app Lando
 /// knows nothing about, so a broken Landofile is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
-    if !site.landofile { return .None }
+    if site.missing.is_some() { return .None }
     match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
         .Err(error) if error is .NotPorted { .. } => fail error,
@@ -145,7 +146,7 @@ fn with_leftovers(record: plan.AppliedAppPlan, left: provider_runtime.AppRemains
 /// are skipped, and that is said, when it no longer describes the applied app.
 fn Site.hooks(site: Site, record: plan.AppliedAppPlan) -> Hooks
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
-    if !site.landofile { return skipped_hooks(record, "no Landofile in ${site.root}", false) }
+    if site.missing.is_some() { return skipped_hooks(record, "no Landofile in ${site.root}", false) }
     let unreadable = "the Landofile in ${site.root} could not be loaded"
     let project = match try site.project() {
         .Ok(value) => value,
@@ -244,7 +245,7 @@ fn Site.stop_found(site: Site) -> Completed<StopResult>
         return Completed { value: StopResult { app: record.name.clone(), outcome: "unchanged", services_stopped: [] } }
     }
     let .Some(app) = desired else {
-        if !site.landofile { fail no_landofile(site.root) }
+        if site.missing is .Some(error) { fail error.clone() }
         return Completed { value: StopResult { app: site.name(), outcome: "unchanged", services_stopped: [] } }
     }
     if name_owner(site.paths, app)?.is_some() { return Completed { value: nothing_stopped(app.name) } }
@@ -436,7 +437,7 @@ fn Site.destroy_found(site: Site, options: DestroyOptions) -> Completed<DestroyR
             if name_owner(site.paths, app)?.is_some() { return Completed { value: nothing_destroyed(app.name) } }
             app.name.clone()
         },
-        .None => if site.landofile { site.name() } else { fail no_landofile(site.root) },
+        .None => match site.missing { .None => site.name(), .Some(error) => fail error.clone() },
     }
     // Lando never noted a container of this app, so only files a start prepared can be left.
     let record = site.record_of(provider, provider_runtime.AppRemains { app: name.clone() })

@@ -77,33 +77,34 @@ priv fn alter(current: std.json.Value, path: Vec<Segment>, at: u64, change: Conf
 priv struct EditSyntax {
     text: view str,
     tree: yaml.Doc,
-    spans: Vec<SourceSpan>,
+    tokens: Vec<SourceToken>,
 }
 
-priv fn EditSyntax.span(s: EditSyntax, id: yaml.NodeId) -> SourceSpan {
-    s.spans[id.idx.to_u64()]
+priv fn EditSyntax.range(s: EditSyntax, id: yaml.NodeId) -> SourceRange {
+    s.tokens[id.idx.to_u64()].range
 }
 
 priv fn EditSyntax.member(s: EditSyntax, key: Option<yaml.NodeId>, value: yaml.NodeId) -> EditMember {
-    let val = s.span(value)
-    let mark = if key is .Some(k) { s.span(k) } else { val }
-    let start = mark.start
-    let header = if key.is_some() { mark.end + 1 } else { val.start }
+    let val = s.range(value)
+    let mark = if key is .Some(k) { s.range(k) } else { val }
+    let start = mark.start.offset
+    let header = if key.is_some() { mark.end.offset + 1 } else { val.start.offset }
     let marker = start
     if key.is_none() {
         while marker > 0 && s.text.byte(marker - 1) == ' ' { marker -= 1 }
         if marker > 0 && s.text.byte(marker - 1) == '-' { marker -= 1 } else { marker = start }
     }
-    EditMember { start: marker, header, value_start: val.start, value_end: val.end,
-        column: mark.at.column - 1 - (start - marker),
-        block: mark.at.line != val.at.line }
+    EditMember { start: marker, header, value_start: val.start.offset, value_end: val.end.offset,
+        column: mark.start.column - 1 - (start - marker),
+        block: mark.start.line != val.start.line }
 }
 
 priv fn EditSyntax.replaces_reference(s: EditSyntax, member: EditMember) -> bool {
-    for i in 0..s.spans.len() {
-        if s.spans[i].start < member.value_start || s.spans[i].start >= member.value_end { continue }
+    for i in 0..s.tokens.len() {
+        let token = s.tokens[i]
+        if token.range.start.offset < member.value_start || token.range.start.offset >= member.value_end { continue }
         let node = yaml.NodeId { idx: i.to_u32() }
-        if s.tree.anchor(node).is_some() || s.tree.tag(node).is_some() || s.tree.kind(node) == .Alias { return true }
+        if token.anchor.is_some() || s.tree.tag(node).is_some() || token.role == .Alias { return true }
     }
     false
 }
@@ -145,8 +146,8 @@ priv fn EditSyntax.locate(s: EditSyntax, root: yaml.NodeId, path: Vec<Segment>, 
             }
             if change is .Set(data) && s.tree.kind(value) == .Scalar && s.tree.anchor(value).is_some() &&
                 s.tree.tag(value).is_none() && !(data.is_array() || data.is_object()) {
-                let start = member.value_start
-                while start < member.value_end && s.text.byte(start) > 32 { start += 1 }
+                let anchor = s.tokens[value.idx.to_u64()].anchor ?? fail .Syntax
+                let start = anchor.end.offset
                 while start < member.value_end && s.text.byte(start) == ' ' { start += 1 }
                 if start >= member.value_end || s.text.byte(start) == '|' || s.text.byte(start) == '>' { fail .Reference }
                 let aliases: Vec<str> = []
@@ -204,10 +205,10 @@ priv fn EditSyntax.flow(s: EditSyntax, scope: yaml.NodeId, holder: EditMember, p
     let child = s.tree.first_child(scope)
     while child is .Some(k) {
         let value = if map { s.tree.next_child(scope, k) ?? fail .Syntax } else { k }
-        let field = s.span(k)
-        let item = s.span(value)
-        let lead = if map { "${s.text[field.start..field.end]}:" } else { "-" }
-        children.push("$lead ${s.text[item.start..item.end]}")
+        let field = s.range(k)
+        let item = s.range(value)
+        let lead = if map { "${s.text[field.start.offset..field.end.offset]}:" } else { "-" }
+        children.push("$lead ${s.text[item.start.offset..item.end.offset]}")
         items.push(value)
         child = s.tree.next_child(scope, value)
     }
@@ -215,24 +216,24 @@ priv fn EditSyntax.flow(s: EditSyntax, scope: yaml.NodeId, holder: EditMember, p
         let index = sequence_index(path[at]) ?? fail .Path
         if index > items.len() { fail .Path }
         if index == items.len() {
-            let end = s.span(items[index - 1]).end
+            let end = s.range(items[index - 1]).end.offset
             if change is .Set(data) && !data.is_array() && !data.is_object() {
                 return .FlowItem { start: end, end, append: true, quote: "" }
             }
         } else {
             let id = items[index]
-            let item = s.span(id)
+            let item = s.range(id)
             if s.replaces_reference(s.member(.None, id)) { fail .Reference }
             if change is .Unset {
-                let start = if index == items.len() - 1 && index > 0 { s.span(items[index - 1]).end } else { item.start }
-                let end = if index + 1 < items.len() { s.span(items[index + 1]).start } else { item.end }
+                let start = if index == items.len() - 1 && index > 0 { s.range(items[index - 1]).end.offset } else { item.start.offset }
+                let end = if index + 1 < items.len() { s.range(items[index + 1]).start.offset } else { item.end.offset }
                 return .FlowItem { start, end, append: false, quote: "" }
             }
             if change is .Set(data) && !data.is_array() && !data.is_object() {
                 let quote = match s.tree.scalar_style(id) {
                     .Single => "'", .Double => "\"", _ => "",
                 }
-                return .FlowItem { start: item.start, end: item.end, append: false, quote }
+                return .FlowItem { start: item.start.offset, end: item.end.offset, append: false, quote }
             }
         }
     }
@@ -254,14 +255,14 @@ pub fn plan_config_edit(text: str, selector: str, change: ConfigChange) -> Confi
     let expected = alter(original, path, 0, change)?
     if expected.encode() == original.encode() { return ConfigEdit { site: .Unchanged, expected } }
     let tree = yaml.parse_with(text, yaml.Options { max_depth: 64, max_input_bytes: 65536, validate_aliases: true }) ?? fail .Syntax
-    let spans = source_spans(tree, text, "", "canonical", .Canonical) ?? fail .Syntax
+    let marks = document_marks(tree, text, "", "canonical", .Canonical, true) ?? fail .Syntax
     let .Some(root) = tree.root_id() else {
         let .Set(data) = change else { fail .Syntax }
         let affected_paths = edit_impact(original, expected, selector)
         return ConfigEdit { site: .Insert { offset: text.len(), indent: 0, key: mapping_key(path[0]),
             value: if path.len() == 1 { data.clone() } else { alter(.Null, path, 1, change)? } }, expected, affected_paths }
     }
-    let syntax = EditSyntax { text, tree: move tree, spans: move spans }
+    let syntax = EditSyntax { text, tree: move tree, tokens: move marks.tokens }
     let site = syntax.locate(root, path, change)?
     if site is .AnchorScalar { aliases, .. } {
         for selector in aliases {

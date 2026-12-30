@@ -32,3 +32,24 @@ test "resolve applied plan selects the nearest ancestor and never a prefix sibli
         assert provider_runtime.resolve_applied_plan(paths, "${root}/apps/site-other", .None, .Ancestor)?.is_none()
     }
 }
+
+test "a damaged applied record names its file, its expected version and the way back" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let dir = std.r#test.TempDir.with_prefix("applied-damaged")?
+        defer dir.close()?
+        let root = dir.path()
+        let paths = state.paths_for(state.Roots {
+            user_data_root: "${root}/data", user_cache_root: "${root}/cache",
+            user_conf_root: "${root}/conf", system_plugin_root: "${root}/system",
+        }, .Linux)
+        let folder = "${root}/data/plugin-state/@lando/provider-lando/applied-plans"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write("$folder/site.json", std.bytes.of_str("damaged applied plan\n"))?
+        let .Err(.State { message, remediation, .. }) = try provider_runtime.read_applied_plan(paths, "lando", "site") else {
+            assert false
+            return
+        }
+        assert message == "The applied provider state file \"$folder/site.json\" is unreadable; refusing to mutate runtime resources. Found an unreadable version, expected v28; invalid at envelope."
+        assert remediation == "Restore \"$folder/site.json\" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun `lando destroy --keep-data`, which then cleans up by ownership labels."
+    }
+}

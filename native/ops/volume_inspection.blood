@@ -4,13 +4,20 @@ pub enum VolumeInspection {
     Observed { app: str, volumes: Vec<str> },
     Idle,
     Unverified(str),
+    /// The app's applied record cannot be read; the text is the provider's message and its repair.
+    Unreadable(str),
 }
 
 pub fn inspect_app_volumes(paths: state.Paths, cwd: str, version: str) -> VolumeInspection
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
-    let .Ok(.Some(root)) = try landofile.discover(cwd) else { return .Unverified("No project Landofile could be read.") }
-    let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) else {
-        return .Unverified("The applied plan could not be verified.")
+    let .Ok(.Found(root)) = try find_project(cwd, paths) else { return .Unverified("No project Landofile could be read.") }
+    let record = match try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) {
+        .Ok(record) => record,
+        .Err(.State { message, remediation, detail, .. }) => {
+            let summary = if detail.is_empty() { message } else { message.replace(detail, "") }
+            return .Unreadable("$summary $remediation")
+        },
+        .Err(_) => return .Unverified("The applied plan could not be verified."),
     }
     let loaded = landofile.inspect_without_environment(root)
     let .Ready(scoped) = loaded.outcome else { return .Unverified("The native planner could not load the current Landofile.") }

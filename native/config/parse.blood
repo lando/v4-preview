@@ -18,6 +18,9 @@ priv struct Projection {
     file: str,
     layer: str,
     mode: ParseMode,
+    capture_ranges: bool,
+    values: Map<u64, u64> = Map.new<u64, u64>(),
+    keys: Map<u64, u64> = Map.new<u64, u64>(),
 }
 
 @derive(Copy, Eq)
@@ -49,7 +52,7 @@ priv fn child_path(path: str, key: str) -> str {
     "$path.$key"
 }
 
-priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
+priv fn mapping(mut p: Projection, id: yaml.NodeId, path: str, depth: u64,
                 mut doc: Document, mut node: Node, mut budget: Budget) fails { Diagnostic } {
     let index = Map.new<str, u64>()
     let seen = Map.new<str, Mark>()
@@ -77,8 +80,9 @@ priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
             if !merges { seen.insert(key.clone(), Mark { line: field.line, column: field.column }) }
             let nested = child_path(path, key)
             let site = if merges { path } else { nested }
-            let child = project(p, v, site, depth+1, !p.tree.is_flow(id) && !merges, merges, mut doc, mut budget)?
+            let child = project(mut p, v, site, depth+1, !p.tree.is_flow(id) && !merges, merges, mut doc, mut budget)?
             if doc.capture_keys { doc.key_marks.insert(child, Mark { line: field.line, column: field.column }) }
+            if p.capture_ranges { p.keys.insert(child, k.idx.to_u64()) }
             if merges {
                 let source = doc.nodes[child]
                 if source.kind == .Array {
@@ -95,7 +99,7 @@ priv fn mapping(p: Projection, id: yaml.NodeId, path: str, depth: u64,
     }
 }
 
-priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member: bool,
+priv fn project(mut p: Projection, input: yaml.NodeId, path: str, depth: u64, member: bool,
                 merges: bool, mut doc: Document, mut budget: Budget) -> u64 fails { Diagnostic } {
     let node = p.at(input)
     if merges || p.tree.kind(input) == .Alias || p.tree.tag(input).is_some() { doc.indirect = true }
@@ -116,20 +120,20 @@ priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member
         let fix = "Use !override with an explicit value, or !reset with an ignored scalar or empty collection, on a mapping member."
         if p.mode == .Canonical && node.directive == "!reset" {
             if p.tree.child_count(id) != 0 { fail syntax(node, "!reset does not accept a populated collection payload.", fix) }
-            return doc.add(move node)
+            return add_projected(mut p, mut doc, input, move node)
         }
         if p.mode == .Canonical && p.tree.kind(id) == .Scalar && p.tree.scalar_style(id) == .Plain && (p.tree.as_str(id) ?? "").is_empty() {
             fail syntax(node, "!override requires an explicit value or an indented payload.", fix)
         }
     }
     match p.tree.kind(id) {
-        .Map => mapping(p, id, path, depth, mut doc, mut node, mut budget)?,
+        .Map => mapping(mut p, id, path, depth, mut doc, mut node, mut budget)?,
         .Seq => {
             node.kind = .Array
             let site = if merges { path.clone() } else { "$path.*" }
             let cur = p.tree.first_child(id)
             while cur is .Some(v) {
-                let child = project(p, v, site, depth+1, false, false, mut doc, mut budget)?
+                let child = project(mut p, v, site, depth+1, false, false, mut doc, mut budget)?
                 node.children.push(child)
                 cur = p.tree.next_child(id, v)
             }
@@ -145,18 +149,28 @@ priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member
         },
         _ => fail unsupported(node, path, "Unsupported YAML node."),
     }
-    doc.add(move node)
+    add_projected(mut p, mut doc, input, move node)
+}
+
+priv fn add_projected(mut p: Projection, mut doc: Document, input: yaml.NodeId, move node: Node) -> u64 {
+    let id = doc.add(move node)
+    if p.capture_ranges { p.values.insert(id, input.idx.to_u64()) }
+    id
 }
 
 pub fn parse(mut doc: Document, file: str, layer: str, content: str) -> u64 fails { Diagnostic } {
-    parse_document(mut doc, file, layer, content, .Canonical)?
+    parse_document(mut doc, file, layer, content, .Canonical, false)?.root
 }
 
 pub fn parse_legacy(mut doc: Document, file: str, layer: str, content: str) -> u64 fails { Diagnostic } {
-    parse_document(mut doc, file, layer, content, .Legacy)?
+    parse_document(mut doc, file, layer, content, .Legacy, false)?.root
 }
 
-priv fn parse_document(mut doc: Document, file: str, layer: str, content: str, mode: ParseMode) -> u64 fails { Diagnostic } {
+pub fn parse_legacy_with_ranges(mut doc: Document, file: str, layer: str, content: str) -> ParsedSource fails { Diagnostic } {
+    parse_document(mut doc, file, layer, content, .Legacy, true)?
+}
+
+priv fn parse_document(mut doc: Document, file: str, layer: str, content: str, mode: ParseMode, capture_ranges: bool) -> ParsedSource fails { Diagnostic } {
     let origin = Node { kind: .Object, file: file.clone(), layer: layer.clone(), line: 1, column: 1 }
     check_lines(content, origin)?
     let tree = try {
@@ -168,29 +182,30 @@ priv fn parse_document(mut doc: Document, file: str, layer: str, content: str, m
             fail syntax(origin, "Malformed YAML at line $line", "Correct the YAML syntax in $file at line $line.")
         },
     }
-    let .Some(root) = tree.root_id() else { return doc.add(move origin) }
+    let .Some(root) = tree.root_id() else {
+        return ParsedSource { root: doc.add(move origin), tokens: [], comments: [], values: Map.new<u64, u64>(), keys: Map.new<u64, u64>() }
+    }
     if mode == .Canonical && (tree.kind(root) != .Map || (tree.is_flow(root) && tree.child_count(root) != 0)) {
         fail syntax(origin, "Malformed YAML at line 1", "Correct the YAML syntax in $file at line 1.")
     }
-    let positions = if mode == .Canonical { marks(tree, content, file, layer)? }
-        else { document_marks(tree, content, file, layer, mode)? }
+    let source = document_marks(tree, content, file, layer, mode, capture_ranges)?
     let anchors = Set.new<str>()
     for i in 0..tree.node_count() {
         let id = yaml.NodeId { idx: i.to_u32() }
         if tree.anchor(id) is .Some(raw) {
             let name = std.text.from_utf8_lossy(raw)
             if anchors.contains(name) {
-                origin.line = positions[i].line
-                origin.column = positions[i].column
+                origin.line = source.points[i].line
+                origin.column = source.points[i].column
                 fail syntax(origin, "Duplicate YAML anchor &$name.",
                     "Define each anchor once before use, avoid recursive aliases, and merge only mapping aliases.")
             }
             anchors.insert(move name)
         }
     }
-    let p = Projection { tree: move tree, marks: move positions, file: file.clone(), layer: layer.clone(), mode }
+    let p = Projection { tree: move tree, marks: move source.points, file: file.clone(), layer: layer.clone(), mode, capture_ranges }
     let budget = Budget { nodes: if content.len() > 50000 { content.len() } else { 50000 } }
-    let id = project(p, root, "", 1, false, false, mut doc, mut budget)?
+    let id = project(mut p, root, "", 1, false, false, mut doc, mut budget)?
     doc.parsed.push(ParsedFile { root: id })
-    id
+    ParsedSource { root: id, tokens: move source.tokens, comments: move source.comments, values: move p.values, keys: move p.keys }
 }

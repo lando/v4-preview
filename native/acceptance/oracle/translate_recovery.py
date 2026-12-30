@@ -100,6 +100,41 @@ def verify_edit(batch: Batch, binary: Path) -> None:
                 writer.kill()
 
 
+@dataclass(frozen=True, slots=True)
+class BackupEdit:
+    content: bytes | None = None
+    mode: int | None = None
+
+
+def refuse_tampered_removal_backup(batch: Batch, binaries: tuple[Path, Path], tamper: BackupEdit) -> None:
+    writer, reader = binaries
+    initial = next(content for name, content in SOURCES if name == DELETED)
+    backup = batch.project / backup_name(DELETED, initial)
+    stopped = subprocess.run([writer, *ARGS], cwd=batch.project,
+                             env=batch.environment("recipe-removal"), capture_output=True, timeout=30)
+    assert stopped.returncode == -signal.SIGKILL, stopped
+    journal, = batch.home.rglob("transaction.json")
+    pending = journal.read_bytes()
+    before = authored(batch.project)
+    assert (batch.project / DELETED).read_text() == initial
+    assert backup.read_bytes() == initial.encode() and backup.stat().st_mode & 0o777 == 0o600
+
+    if tamper.content is not None:
+        _ = backup.write_bytes(tamper.content)
+    if tamper.mode is not None:
+        backup.chmod(tamper.mode)
+    argv = [reader, "app:config", "--format=json"]
+    refused = subprocess.run(argv, cwd=batch.project, env=batch.environment(), capture_output=True, timeout=30)
+    assert refused.returncode == 1 and json.loads(refused.stdout)["error"]["_tag"] == "ManagedFileTransactionError", refused
+    assert authored(batch.project) == before and journal.read_bytes() == pending
+
+    backup.chmod(0o600)
+    _ = backup.write_bytes(initial.encode())
+    resumed = subprocess.run(argv, cwd=batch.project, env=batch.environment(), capture_output=True, timeout=30)
+    assert resumed.returncode == 0 and not journal.exists(), resumed
+    committed(batch.project)
+
+
 def prepare(work: Path, shim: Path, name: str) -> Batch:
     root = work / name
     root.mkdir()
@@ -123,8 +158,16 @@ def verify(binaries: tuple[Path, ...]) -> None:
         for index, (writer, reader) in enumerate(directions):
             for stage in (*PRECOMMIT, *COMMITTING):
                 recovery(prepare(root, shim, f"{index}-{stage}"), writer, reader, stage)
+        for index, writer in enumerate(binaries):
+            refuse_tampered_removal_backup(
+                prepare(root, shim, f"{index}-changed-bytes"), (writer, native), BackupEdit(content=b"bad backup")
+            )
+            refuse_tampered_removal_backup(
+                prepare(root, shim, f"{index}-changed-mode"), (writer, native), BackupEdit(mode=0o644)
+            )
         verify_edit(prepare(root, shim, "concurrent-edit"), native)
-    print(f"{len(directions) * (len(PRECOMMIT) + len(COMMITTING))} conversion crash recoveries and one concurrent edit passed")
+    recovered = len(directions) * (len(PRECOMMIT) + len(COMMITTING))
+    print(f"{recovered} conversion crash recoveries, {2 * len(binaries)} tampered backup refusals, and one concurrent edit passed")
 
 
 if __name__ == "__main__":

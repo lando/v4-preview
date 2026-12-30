@@ -53,20 +53,42 @@ priv fn masked_key(r: Redactor, candidate: str, mut taken: Set<str>, mut suffixe
     fail .KeyCollision
 }
 
-priv fn redact_node(r: Redactor, value: std.json.Value, secret: bool, depth: u64,
-    strip_private: bool, mut budget: Budget) -> std.json.Value fails { RedactionError } {
+@derive(Copy, Eq)
+priv enum RedactionKeys { Generic, Landofile, Names, Variants, Variant }
+
+@derive(Copy)
+priv struct RedactionSite {
+    secret: bool = false,
+    strip_private: bool = false,
+    keys: RedactionKeys = .Generic,
+}
+
+priv fn child_keys(parent: RedactionKeys, key: str) -> RedactionKeys {
+    match parent {
+        .Landofile => match key {
+            "services" | "tooling" | "events" => .Names,
+            "variants" => .Variants,
+            _ => .Generic,
+        },
+        .Variant => if key == "config" { .Landofile } else { .Generic },
+        .Generic | .Names | .Variants => .Generic,
+    }
+}
+
+priv fn redact_node(r: Redactor, value: std.json.Value, site: RedactionSite, depth: u64,
+    mut budget: Budget) -> std.json.Value fails { RedactionError } {
     visit(mut budget, depth)?
     match value {
         .Str(s) => {
             charge(mut budget, s.len())?
-            if secret && !s.is_empty() { return .Str("[redacted]") }
+            if site.secret && !s.is_empty() { return .Str("[redacted]") }
             .Str(r.text(s))
         },
         .Null | .Bool(_) => value.clone(),
         .Number(_) => {
             let number = value.encode()
             charge(mut budget, number.len())?
-            if secret || r.text(number) != number { return .Str("[redacted]") }
+            if site.secret || r.text(number) != number { return .Str("[redacted]") }
             // The same envelope may later be emitted with decimal YAML spelling.
             let decimal = try { yaml_decimal(value)? } catch { _ => fail .InvalidValue }
             if decimal != number && r.text(decimal) != decimal { return .Str("[redacted]") }
@@ -75,13 +97,14 @@ priv fn redact_node(r: Redactor, value: std.json.Value, secret: bool, depth: u64
         .List(items) => {
             if items.len() > budget.nodes { fail .ValueLimit }
             let result = std.buf.new<std.json.Value>()
+            let item_site = RedactionSite { secret: site.secret, keys: if site.keys == .Variants { .Variant } else { .Generic } }
             for i in 0..items.len() {
-                result.push(redact_node(r, items[i], secret, depth + 1, false, mut budget)?)
+                result.push(redact_node(r, items[i], item_site, depth + 1, mut budget)?)
             }
             .List(result)
         },
         .Object { keys, values } => {
-            if secret { return .Str("[redacted]") }
+            if site.secret { return .Str("[redacted]") }
             if keys.len() != values.len() { fail .InvalidValue }
             if keys.len() > budget.nodes { fail .ValueLimit }
             let taken = Set.new<str>()
@@ -98,7 +121,7 @@ priv fn redact_node(r: Redactor, value: std.json.Value, secret: bool, depth: u64
             let inline = inline_mount(value)
             for i in 0..keys.len() {
                 let key = keys[i]
-                if strip_private && key == "redactionTokens" { continue }
+                if site.strip_private && key == "redactionTokens" { continue }
                 let name = if names[i] == key { key.clone() }
                     else { masked_key(r, names[i], mut taken, mut suffixes)? }
                 if inline && key == "content" && values[i] is .Str(s) {
@@ -107,8 +130,10 @@ priv fn redact_node(r: Redactor, value: std.json.Value, secret: bool, depth: u64
                     output.push(name, .Str(r.text(inline_label(s))))
                     continue
                 }
-                let sensitive = secret_field(key) || secret_field(name)
-                let child = redact_node(r, values[i], sensitive, depth + 1, false, mut budget)?
+                // Resource names are identifiers, not field names; their values still need redaction.
+                let sensitive = site.keys != .Names && (secret_field(key) || secret_field(name))
+                let at = RedactionSite { secret: sensitive, keys: child_keys(site.keys, key) }
+                let child = redact_node(r, values[i], at, depth + 1, mut budget)?
                 output.push(name, child)
             }
             output.finish()
@@ -116,20 +141,24 @@ priv fn redact_node(r: Redactor, value: std.json.Value, secret: bool, depth: u64
     }
 }
 
-priv fn project_value(r: Redactor, value: std.json.Value, strip_private: bool) -> std.json.Value fails { RedactionError } {
+priv fn project_value(r: Redactor, value: std.json.Value, site: RedactionSite) -> std.json.Value fails { RedactionError } {
     if r.rejected { fail .RegistryLimit }
     let budget = Budget {}
-    redact_node(r, value, false, 0, strip_private, mut budget)?
+    redact_node(r, value, site, 0, mut budget)?
 }
 
 pub fn Redactor.value(r: Redactor, value: std.json.Value) -> std.json.Value fails { RedactionError } {
-    project_value(r, value, false)?
+    project_value(r, value, RedactionSite {})?
+}
+
+fn Redactor.landofile_preview(r: Redactor, value: std.json.Value) -> std.json.Value fails { RedactionError } {
+    project_value(r, value, RedactionSite { keys: .Landofile })?
 }
 
 // The host supplies an already schema-encoded result, never arbitrary argv
 // or an existing envelope. Private token metadata is not a registration API.
 pub fn Redactor.success(r: Redactor, command: str, result: std.json.Value) -> Envelope fails { RedactionError } {
-    let safe = project_value(r, result, true)?
+    let safe = project_value(r, result, RedactionSite { strip_private: true })?
     Envelope { command: r.text(command), outcome: .Success(safe) }
 }
 
@@ -161,7 +190,7 @@ test "inline content charges UTF-8 input before projection" {
     assert safe.encode().contains("[inline content: 6 bytes]")
     assert r.value(safe)?.encode() == safe.encode()
     let budget = Budget { bytes: 32 }
-    assert (try redact_node(r, v, false, 0, false, mut budget)) is .Err(.ValueLimit)
+    assert (try redact_node(r, v, RedactionSite {}, 0, mut budget)) is .Err(.ValueLimit)
 }
 
 test "whole document rejection on exhausted depth or registry" {
