@@ -1,0 +1,74 @@
+namespace plan
+
+pub fn decode(text: str) -> AppPlan fails { DecodeError } { decode_wire<AppPlan>(text)? }
+
+pub fn encode(plan: AppPlan) -> str {
+    let w = std.json.Writer.new()
+    Wire.write(plan, mut w)
+    std.json.Writer.finish(move w)
+}
+
+pub enum ServiceDatabase {
+    Connection { value: DatabaseConnection },
+    NonSqlCreds { value: ServiceCreds },
+    Sqlite { value: SqliteTargetConfig },
+}
+
+priv fn read_database(n: std.json.DocNode) -> Option<ServiceDatabase> fails { DecodeError } {
+    if n.get("sqlite").is_some() {
+        if n.get("connection").is_some() { fail at_key(error(.InvalidValue, "exclusive database field"), "connection") }
+        if n.get("nonSqlCreds").is_some() { fail at_key(error(.InvalidValue, "exclusive database field"), "nonSqlCreds") }
+        return .Some(.Sqlite(read_key<SqliteTargetConfig>(n, "sqlite")?))
+    }
+    if n.get("nonSqlCreds").is_some() {
+        if n.get("connection").is_some() { fail at_key(error(.InvalidValue, "exclusive database field"), "nonSqlCreds") }
+        return .Some(.NonSqlCreds(read_key<ServiceCreds>(n, "nonSqlCreds")?))
+    }
+    if n.get("connection").is_some() { return .Some(.Connection(read_key<DatabaseConnection>(n, "connection")?)) }
+    .None
+}
+
+priv fn write_database(mut w: std.json.Writer, db: Option<ServiceDatabase>) {
+    match db {
+        .None => (),
+        .Some(.Connection(value)) => write_key(mut w, "connection", value),
+        .Some(.NonSqlCreds(value)) => write_key(mut w, "nonSqlCreds", value),
+        .Some(.Sqlite(value)) => write_key(mut w, "sqlite", value),
+    }
+}
+
+// UTC milliseconds are the common value of the oracle and live-event encodings.
+@derive(Copy, Eq, Show)
+pub struct ResolvedAt { pub epoch_milliseconds: i64 }
+
+impl Wire for ResolvedAt {
+    fn read(n: std.json.DocNode) -> ResolvedAt fails { DecodeError } {
+        if n.is_object() {
+            check_object(n, ["epochMilliseconds"])?
+            let ms = read_key<i64>(n, "epochMilliseconds")?
+            if ms < -8640000000000000 || ms > 8640000000000000 {
+                fail at_key(error(.InvalidValue, "UTC milliseconds in the JavaScript date range"), "epochMilliseconds")
+            }
+            return ResolvedAt { epoch_milliseconds: ms }
+        }
+        let text = Wire.read<str>(n)?
+        let date = std.time.parse_rfc3339(text) catch {
+            std.Malformed { .. } => fail error(.InvalidValue, "ISO UTC timestamp"),
+        }
+        ResolvedAt { epoch_milliseconds: date.ns / 1000000 }
+    }
+
+    fn write(x: ResolvedAt, mut w: std.json.Writer) {
+        let days = x.epoch_milliseconds / 86400000
+        let ms = x.epoch_milliseconds % 86400000
+        if ms < 0 {
+            days -= 1
+            ms += 86400000
+        }
+        let date = std.time.civil_from_days(days)
+        let clock = std.time.utc(std.time.Timestamp { ns: ms * 1000000 }).time
+        let time = std.time.format_time(clock)
+        let fraction = "${1000 + ms % 1000}"
+        w.str("${std.time.format_date(date)}T$time.${fraction[1..4]}Z")
+    }
+}
