@@ -3,6 +3,17 @@ namespace landofile
 @derive(Copy, Eq, Show)
 pub enum Layer { Base, Dist, Upstream, Canonical, Local, User }
 
+pub fn layer_name(layer: Layer) -> str {
+    match layer {
+        .Base => "base",
+        .Dist => "dist",
+        .Upstream => "upstream",
+        .Canonical => "canonical",
+        .Local => "local",
+        .User => "user",
+    }
+}
+
 pub fn Layer.from_name(name: str) -> Layer {
     match name {
         "base" => .Base,
@@ -150,7 +161,7 @@ pub enum Gap {
 pub enum Dependency {
     HostEnvironment { name: str },
     LocalFile { path: str, digest: str },
-    Include { source: str },
+    Include { source: str, digest: str },
 }
 
 pub struct LoadScoped {

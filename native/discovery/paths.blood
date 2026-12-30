@@ -38,7 +38,7 @@ pub fn system_plugin_root() -> str needs { std.sys.Env, std.sys.Fs } {
     let .Ok(resolved) = state.roots_from_env(host, env) else {
         return "/usr/local/share/lando"
     }
-    if resolved.system_plugin_root.is_empty() { "/usr/local/share/lando".clone() }
+    if resolved.system_plugin_root.is_empty() { "/usr/local/share/lando" }
     else { resolved.system_plugin_root.clone() }
 }
 

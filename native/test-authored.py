@@ -1,8 +1,12 @@
 """Exercise authored config views and fail-closed boundaries on disposable apps."""
 import argparse
+import json
 import secrets
 import shutil
+import stat
+import subprocess
 from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from acceptance.cases import APP
@@ -14,17 +18,18 @@ VALID = {".lando.yml": CANONICAL, ".lando.local.yml": "name: demo-local\n"}
 LAYERS = {".lando.yml": CANONICAL + "x-list: [one, two]\n",
           ".lando.local.yml": "name: demo-local\nservices:\n  web:\n    working_dir: /site\n"}
 MARKER = "synthetic-never-print-375"
-REFUSALS = {
-    "pin": {".lando.yml": CANONICAL + f"x-data:\n  pin: {MARKER}\n"},
-    "pwd": {".lando.yml": CANONICAL + f"x-data:\n  pwd: {MARKER}\n"},
+AUTHORING = {
+    "pin": {".lando.yml": CANONICAL + f"x-data:\n  pin: {MARKER}\n  pinned: keep-pinned\n"},
+    "pwd": {".lando.yml": CANONICAL + f"x-data:\n  pwd: {MARKER}\n  pwdless: keep-pwdless\n"},
     "password": {".lando.yml": CANONICAL + f"x-data:\n  password: {MARKER}\n"},
     "token": {".lando.yml": CANONICAL, ".lando.local.yml": f"x-data:\n  token: {MARKER}\n"},
-    "environment": {".lando.yml": CANONICAL.replace("    type:", f"    environment:\n      SAMPLE: {MARKER}\n    type:", 1)},
+    "environment": {".lando.yml": CANONICAL.replace("    type:", f"    environment:\n      SAMPLE_PASSWORD: {MARKER}\n    type:", 1)},
     "expression": {".lando.yml": "name: ${DYNAMIC_NAME}\n"},
     "layer override": {".lando.yml": CANONICAL, ".lando.local.ts": "throw Error('no')"},
     "typescript": {".lando.ts": f'throw new Error("{MARKER}");\n'},
-    "includes": {".lando.yml": CANONICAL + "includes: [./extra.yml]\n", "extra.yml": f"x-note: {MARKER}\n"},
+    "includes": {".lando.yml": CANONICAL + "includes: [./extra.yml]\n", "extra.yml": f"x-data:\n  password: {MARKER}\n"},
 }
+ANSWERS = ROOT / "acceptance/oracle/authored.json"
 
 
 def views():
@@ -61,12 +66,12 @@ def numeric_refusals():
     yield files, [*command, "get", NUMERIC_PATH]
     yield files, [*command, "--path", NUMERIC_PATH, "--trust-project"]
     yield files, [*command, "--path", NUMERIC_PATH, "--json=value"]
-    yield files, [*command, "--path", "a." * 64 + MARKER]
+    yield {".lando.yml": NUMERIC + f"      password: {MARKER}\n"}, [*command, "--path", "a." * 64 + "missing-leaf"]
     yield {**files, ".lando.local.yml": "name: local\n"}, [*command, "--path", NUMERIC_PATH]
     sequence = NUMERIC.split("    environment:")[0] + f"    environment: [{MARKER}]\n"
     for content in (NUMERIC + f"      password: {MARKER}\n",
                     NUMERIC + f'      "01": {MARKER}\n',
-                    NUMERIC.replace("padded", "${" + MARKER + "}"),
+                    NUMERIC.replace("padded", "${DYNAMIC_NAME}") + f"      password: {MARKER}\n",
                     sequence):
         yield {".lando.yml": content}, [*command, "--path", NUMERIC_PATH]
 
@@ -116,7 +121,7 @@ def snapshot(root):
 @contextmanager
 def fixture_root():
     # A random alphabetic suffix can accidentally trigger secret-name checks.
-    root = Path("/tmp") / f"lando-views-{secrets.randbits(96)}"
+    root = Path("/tmp/opencode") / f"lando-views-{secrets.randbits(96)}"
     root.mkdir(mode=0o700)
     try:
         yield root
@@ -124,7 +129,7 @@ def fixture_root():
         shutil.rmtree(root)
 
 
-def check(files, args, baseline=None, code=0):
+def observe(files, args, binary, *, capture=False):
     with fixture_root() as root:
         env = environment(str(root))
         (root / ".lando.stop").touch()
@@ -133,75 +138,80 @@ def check(files, args, baseline=None, code=0):
         for name, content in files.items():
             (app / name).write_text(content)
         before = snapshot(root)
-        actual = run(ROOT / "dist/lando", args, app, env)
-        if before != snapshot(root):
-            return "native process changed the fixture or its isolated roots"
-        if MARKER.encode() in actual[1] + actual[2]:
-            return "synthetic marker leaked"
-        if baseline is None:
-            if actual[0] != 2:
-                return f"expected refusal exit 2, got {actual[0]}"
-            return None
-        # Raw layer paths are absolute. Run the reference second in the same
-        # directory so it cannot prime the native process with caches or state.
-        expected = run(baseline, args, app, env)
-        if expected[0] != code:
-            return f"reference fixture failed: {expected!r}"
-        if actual != expected:
-            return f"expected {expected!r}, got {actual!r}"
-    return None
+        if capture:
+            result = subprocess.run(["unshare", "-cn", binary, *args], cwd=app, env=env,
+                                    capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+            code, out, err = result.returncode, result.stdout, result.stderr
+        else:
+            code, out, err = run(binary, args, app, env)
+        after = snapshot(root)
+        for path, prior in before.items():
+            current = after.get(path)
+            if current is None or (prior != current and not (stat.S_ISDIR(prior[1]) and prior[:2] == current[:2])):
+                raise AssertionError(f"fixture changed: {path}")
+        additions = [[str(path), stat.S_IMODE(row[1]), None if row[4] is None else row[4].hex()]
+                     for path, row in sorted(after.items()) if path not in before]
+        return {"code": code, "out": out.decode().replace(str(root), "<ROOT>"),
+                "err": err.decode().replace(str(root), "<ROOT>"), "files": additions}
+
+
+def acceptance_cases():
+    for label, files in AUTHORING.items():
+        for args in (["app:config", "-j"], ["app:config", "--source", "raw", "-j"],
+                     ["app:config", "--source", "merged", "-j"], ["app:config:validate", "-j"]):
+            yield label, files, args
+    for index, content in enumerate(("name: global\n", "name: Global\n", "name: scratch-app\n",
+                    CANONICAL.replace("node:22", "undefined"), CANONICAL.replace("service: web", "service: missing"),
+                    CANONICAL + "x-extra: other\n", CANONICAL.replace("postgres", "23"))):
+        yield f"document {index}", {".lando.yml": content}, ["app:config", "-j"]
+    for index, (files, args) in enumerate([({".lando.yml": CANONICAL, ".env": f"X={MARKER}"}, []),
+                        (VALID, ["get", "variants"]), (VALID, ["--trust-project"])]):
+        yield f"invocation {index}", files, ["app:config", "-j", *args]
+    yield "invalid schedule", schedule("99 6 1 1 5"), ["app:config:validate", "--format=json"]
+    for index, (files, args) in enumerate(numeric_refusals()):
+        yield f"numeric selector {index}", files, args
+    for label, files, args, _ in cases():
+        yield label, files, args
+
+
+def expected_view(label, row):
+    if label not in ("pin", "pwd"):
+        return row
+    key = f'"{label}":"{MARKER}"'
+    return row | {"out": row["out"].replace(key, f'"{label}":"[redacted]"')}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, help="compiled reference for exact comparisons")
+    parser.add_argument("--baseline", type=Path, help="compare with a live reference instead of stored answers")
+    parser.add_argument("--record", type=Path, help="refresh stored answers from this compiled reference")
     options = parser.parse_args()
-    failures = []
-    refusals = 0
-    for label, files in REFUSALS.items():
-        for args in (["app:config", "-j"], ["app:config", "--source", "raw", "-j"],
-                     ["app:config", "--source", "merged", "-j"], ["app:config:validate", "-j"]):
-            refusals += 1
-            error = check(files, args)
-            if error:
-                failures.append(f"{label} {' '.join(args)}: {error}")
-    for content in ("name: global\n", "name: Global\n", "name: scratch-app\n",
-                    CANONICAL.replace("node:22", "undefined"), CANONICAL.replace("service: web", "service: missing"),
-                    CANONICAL + "x-extra: other\n", CANONICAL.replace("postgres", "23")):
-        refusals += 1
-        error = check({".lando.yml": content}, ["app:config", "-j"])
-        if error:
-            failures.append(f"unexpected resolved success: {error}")
-    for files, args in [({".lando.yml": CANONICAL, ".env": f"X={MARKER}"}, []),
-                        (VALID, ["get", "variants"]), (VALID, ["--trust-project"])]:
-        refusals += 1
-        error = check(files, ["app:config", "-j", *args])
-        if error:
-            failures.append(f"unsafe resolved context: {error}")
-    # The public CLI supports fewer diagnostic renderings than the parser.
-    refusals += 1
-    error = check(schedule("99 6 1 1 5"), ["app:config:validate", "--format=json"])
-    if error:
-        failures.append(f"invalid schedule: {error}")
-    for files, args in numeric_refusals():
-        refusals += 1
-        error = check(files, args)
-        if error:
-            failures.append(f"quoted numeric key refusal: {error}")
-    print(f"Authored refusals {refusals - len(failures)}/{refusals}")
-    probes = list(cases())
-    if options.baseline:
-        baseline = options.baseline.resolve(strict=True)
-        passed = 0
-        for label, files, args, code in probes:
-            error = check(files, args, baseline, code)
-            if error:
-                failures.append(f"{label} {' '.join(args)}: {error}")
-            else:
-                passed += 1
-        print(f"Authored reference comparisons {passed}/{len(probes)}")
+    probes = list(acceptance_cases())
+    if options.record or options.baseline:
+        binary = (options.record or options.baseline).resolve(strict=True)
+        def record(probe):
+            label, files, args = probe
+            return {"label": label, "args": args, **observe(files, args, binary, capture=True)}
+
+        with ThreadPoolExecutor(6) as pool:
+            answers = list(pool.map(record, probes))
+        if options.record:
+            ANSWERS.write_text(json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
+            return
+        reference = answers
     else:
-        print(f"Skipped {len(probes)} reference comparisons (no --baseline)")
+        reference = json.loads(ANSWERS.read_text())
+    failures = []
+    for (label, files, args), answer in zip(probes, reference, strict=True):
+        if answer["label"] != label or answer["args"] != args:
+            raise AssertionError(f"stored answer is for a different probe: {label} {args}")
+        native = observe(files, args, ROOT / "dist/lando")
+        target = expected_view(label, {name: answer[name] for name in native})
+        if MARKER in native["out"] + native["err"]:
+            failures.append(f"{label} {args}: synthetic marker leaked")
+        elif native != target:
+            failures.append(f"{label} {args}: expected {target!r}; got {native!r}")
+    print(f"Authored reference comparisons {len(probes) - len(failures)}/{len(probes)}")
     if failures:
         raise SystemExit("\n".join(failures))
 

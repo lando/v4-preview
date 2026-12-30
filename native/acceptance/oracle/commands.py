@@ -21,7 +21,7 @@ import sys
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Final, Literal
 
@@ -45,6 +45,15 @@ tooling:
 """
 Context = Literal["app", "empty"]
 Format = Literal["json", "text"]
+ConfigSource = Literal["resolved", "raw", "merged"]
+REDACTION_FIXTURE: Final = """\
+x-data:
+  pin: synthetic-pin-value
+  pwd: synthetic-pwd-value
+  pinned: keep-pinned
+  pwdless: keep-pwdless
+"""
+CANARIES: Final = ("synthetic-pin-value", "synthetic-pwd-value")
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,8 +61,11 @@ class Probe:
     command: str
     context: Context
     format: Format
+    config_source: ConfigSource | None = None
 
     def key(self) -> str:
+        if self.config_source:
+            return f"{self.command}/redaction/{self.config_source}/{self.format}"
         return f"{self.command}/{self.context}/{self.format}"
 
 
@@ -94,11 +106,13 @@ def run(binary: Path, probe: Probe, root: Path) -> Observation:
     cwd = root / "app"
     cwd.mkdir()
     if probe.context == "app":
-        (cwd / ".lando.yml").write_text(APP)
+        (cwd / ".lando.yml").write_text(APP + (REDACTION_FIXTURE if probe.config_source else ""))
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0", "LANG": "C.UTF-8", "TERM": "dumb"}
     argv = ["unshare", "-cn", str(binary), probe.command]
     if probe.format == "json":
         argv.append("--format=json")
+    if probe.config_source:
+        argv.append(f"--source={probe.config_source}")
     proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
 
     def normalize(data: bytes) -> str:
@@ -110,7 +124,18 @@ def run(binary: Path, probe: Probe, root: Path) -> Observation:
     return Observation(proc.returncode, normalize(proc.stdout), normalize(proc.stderr), snapshot(root))
 
 
-def compare(reference: Observation, native: Observation) -> str:
+def compare(probe: Probe, reference: Observation, native: Observation) -> str:
+    if probe.config_source:
+        if any(canary in native.stdout + native.stderr for canary in CANARIES):
+            return "secret-leak"
+        stdout = reference.stdout
+        for name, canary in zip(("pin", "pwd"), CANARIES, strict=True):
+            expected = f'"{name}":"{canary}"'
+            if stdout.count(expected) != 1:
+                return "redaction-reference-changed"
+            stdout = stdout.replace(expected, f'"{name}":"[redacted]"')
+        if native == replace(reference, stdout=stdout):
+            return "intentional:x-data.pin+x-data.pwd"
     if native == reference:
         return "equal"
     if (native.code, native.stdout, native.stderr) == (reference.code, reference.stdout, reference.stderr):
@@ -129,6 +154,7 @@ def main(native: Path, reference: Path) -> int:
     catalog = json.loads((HERE.parents[1] / "catalog.json").read_text())["commandsMeta"]
     jobs = [Probe(command, context, style) for command in sorted(catalog)
             for context in ("app", "empty") for style in ("json", "text")]
+    jobs.extend(Probe("app:config", "app", "json", source) for source in ("resolved", "raw", "merged"))
     known = set(KNOWN.read_text().splitlines())
     SCRATCH.mkdir(parents=True, exist_ok=True)
     counts: Counter[str] = Counter()
@@ -144,11 +170,11 @@ def main(native: Path, reference: Path) -> int:
 
         with ThreadPoolExecutor(6) as pool:
             for probe, (ref, nat) in zip(jobs, pool.map(observe, jobs), strict=True):
-                verdict = compare(ref, nat)
+                verdict = compare(probe, ref, nat)
                 key = probe.key()
                 counts[verdict] += 1
                 rows[key] = {"verdict": verdict, "reference": asdict(ref), "native": asdict(nat)}
-                if verdict != "equal":
+                if verdict not in ("equal", "intentional:x-data.pin+x-data.pwd"):
                     differences[key] = verdict
     REPORT.write_text(json.dumps(rows) + "\n")
     print(dict(sorted(counts.items())))
@@ -158,7 +184,7 @@ def main(native: Path, reference: Path) -> int:
         print(f"remove or inspect: {row}")
     for row in sorted(key for key in known & differences.keys() if differences[key] == "wrong-success"):
         print(f"wrong success: {row}")
-    return int(known != differences.keys() or counts["wrong-success"] > 0)
+    return int(known != differences.keys() or counts["wrong-success"] > 0 or counts["secret-leak"] > 0)
 
 
 if __name__ == "__main__":

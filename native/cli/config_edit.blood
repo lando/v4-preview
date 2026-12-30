@@ -23,7 +23,7 @@ priv fn edit_environment() -> bool needs { std.sys.Env, EnvironmentNames } {
     support.telemetry_opt_out(frame, telemetry) is .Explicit
 }
 
-priv struct EditDocument { name: str, recipe: str = "" }
+priv struct EditDocument { name: str }
 
 // YAML parsing owns quoting and duplicate detection. Only the name-only
 // model and the pinned empty bundled recipe can enter this edit route.
@@ -49,9 +49,7 @@ priv fn edit_document(text: str) -> Option<EditDocument> {
         lint_field(doc, producer, "manifestVersion") != "0.1.0" { return .None }
     let digest = lint_field(doc, producer, "contentDigest")
     if digest != "sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639" { return .None }
-    let fingerprint = std.json.encode(digest)
-    let recipe_json = "{\"id\":\"empty\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-empty\",\"recipeId\":\"empty\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":$fingerprint},\"options\":{}}"
-    .Some(EditDocument { name, recipe: recipe_json })
+    .Some(EditDocument { name })
 }
 
 priv struct EditSource { root: str, frame: str, canonical: EditDocument, local: str }
@@ -75,31 +73,11 @@ priv fn edit_source() -> Option<EditSource> needs { std.sys.Fs, ConfigEditFiles 
     .Some(EditSource { root, frame, canonical, local })
 }
 
-priv fn scoped_config_view() -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
-    if !edit_environment() { return .None }
-    let .Some(source) = edit_source() else { return .None }
-    let recipe = source.canonical.recipe
-    if recipe.is_empty() { return .None }
-    let name = if source.local.is_empty() { source.canonical.name } else { source.local }
-    let value = std.json.encode(name)
-    let payload = "{\"app\":$value,\"source\":\"resolved\",\"landofile\":{\"name\":$value,\"lando\":\"^4\",\"recipe\":$recipe},\"sources\":[]}"
-    .Some(support.line(support.envelope("app:config", true, payload)))
-}
-
 fn scoped_config(inv: Invocation) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
     let json_inv = Invocation { format: "json" }
     if inv.format != "json" || inv.help || inv.version { return .None }
     let id = if !inv.owner.is_empty() { inv.owner.clone() } else { inv.command.clone() }
     let owned = canonical(inv.command)
-    if owned == "app:config" && inv.rest.is_empty() && !inv.has_jq && !inv.json_list && inv.fields.is_empty() {
-        return scoped_config_view()
-    }
-    if owned == "app:config" && inv.rest == ["get", "name"] && inv.has_jq && inv.jq == ".result.value" &&
-        inv.fields.is_empty() && !inv.json_list {
-        if !edit_environment() { return .Some(unsupported(json_inv)) }
-        let .Some(source) = edit_source() else { return .Some(unsupported(json_inv)) }
-        return .Some(support.line(if source.local.is_empty() { source.canonical.name } else { source.local }))
-    }
     let set = owned == "app:config:set"
     if !set && owned != "app:config:unset" { return .None }
     let flags_at = if set { 2u64 } else { 1u64 }

@@ -1,14 +1,20 @@
 namespace lando
 
-fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if id == "meta:version" { return .Some(print_version(inv, host)) }
     if id == "meta:completion" { return .Some(completion_script(inv)) }
     if id == "meta:shellenv" { return .Some(shellenv(inv)) }
+    if id == "meta:config" { return .Some(meta_config(id, inv)) }
+    if id == "meta:global:config" { return .Some(global_config(id, inv)) }
+    if id == "meta:global:config:validate" { return .Some(global_config(id, inv)) }
+    if id == "app:config:describe" { return .Some(describe_config_command(id, inv, "Landofile")) }
+    if id == "meta:global:config:describe" { return .Some(describe_config_command(id, inv, "Global Landofile")) }
     if id == "meta:recipes:list" { return .Some(recipes(id, inv)) }
     if id == "meta:recipes:describe" { return .Some(recipes(id, inv)) }
     if id == "meta:templates:describe" { return .Some(describe_template(inv, host)) }
-    if id == "app:config" { return .Some(authored(id, inv)) }
-    if id == "app:config:validate" { return .Some(authored(id, inv)) }
+    if id == "app:config" { return .Some(app_config_read(id, inv)) }
+    if id == "app:config:explain" { return .Some(app_config_explain(id, inv)) }
+    if id == "app:config:validate" { return .Some(app_config_validate(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }
     if id == "experimental:config:fold" { return .Some(fold(inv)) }
     .None
