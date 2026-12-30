@@ -38,6 +38,7 @@ pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: st
 
 pub struct Client {
     pub runtime: Runtime
+    priv managed: Option<ManagedEngine> = .None
 }
 
 // Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
@@ -61,8 +62,17 @@ fn transport(operation: str, reason: engineapi.Failure) -> Failure {
     Failure.Transport { operation: operation.clone(), reason }
 }
 
-fn endpoint(runtime: Runtime) -> engineapi.Endpoint {
-    .Unix { path: runtime.socket.clone() }
+fn endpoint(client: Client) -> engineapi.Endpoint {
+    let path = client.runtime.socket.clone()
+    match client.managed {
+        .Some(proof) => .VerifiedUnix { path, peer: proof.peer },
+        .None => .Unix { path },
+    }
+}
+
+fn mutation_endpoint(client: Client) -> engineapi.Endpoint needs { std.sys.Fs } fails { Failure } {
+    if client.managed is .Some(proof) { reverify_managed(proof)? }
+    endpoint(client)
 }
 
 fn prefix(runtime: Runtime) -> str {
@@ -72,7 +82,7 @@ fn prefix(runtime: Runtime) -> str {
     }
 }
 
-fn send(client: Client, method: engineapi.Method, path: str, body: str,
+fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let req = engineapi.Request {
@@ -81,7 +91,7 @@ fn send(client: Client, method: engineapi.Method, path: str, body: str,
         body: std.bytes.of_str(body),
         content_type: content_type.clone(), control: control,
     }
-    match try engineapi.request(endpoint(client.runtime), req) {
+    match try engineapi.request(endpoint, req) {
         .Ok(response) => response,
         .Err(reason) => fail transport(operation, reason),
     }
@@ -89,22 +99,22 @@ fn send(client: Client, method: engineapi.Method, path: str, body: str,
 
 fn get(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    send(client, .Get, path, "", "", control, operation)?
+    send(client, endpoint(client), .Get, path, "", "", control, operation)?
 }
 
 fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    send(client, .Delete, path, "", "", control, operation)?
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    send(client, mutation_endpoint(client)?, .Delete, path, "", "", control, operation)?
 }
 
 fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    send(client, .Post, path, body, "application/json", control, operation)?
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    send(client, mutation_endpoint(client)?, .Post, path, body, "application/json", control, operation)?
 }
 
 fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    send(client, .Post, path, "", "", control, operation)?
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    send(client, mutation_endpoint(client)?, .Post, path, "", "", control, operation)?
 }
 
 pub fn body_text(response: engineapi.Response) -> str {

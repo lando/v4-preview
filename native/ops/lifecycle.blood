@@ -169,7 +169,7 @@ fn start_warnings(record: plan.AppliedAppPlan, serves_routes: bool) -> Vec<Warni
 /// What a failed start left, read with a fresh connection so a cancelled
 /// command can still report it.
 fn AppSession.remaining(session: AppSession, engine: provider_runtime.CheckedEngine, record: plan.AppliedAppPlan) -> Remaining
-    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     let left = Remaining {}
     let runs = try observe_app(engine, record.id, record_root(record), provider_runtime.CancelToken.none())
     for name in record.services.keys_view() {
@@ -231,7 +231,7 @@ struct BroughtDown {
 
 fn stop_containers(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
     cancel: provider_runtime.CancelToken) -> BroughtDown
-    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
     let target = verified(engine, lock, record, cancel)?
     match try provider_runtime.stop(engine, lock, target, cancel) {
         .Ok(report) => BroughtDown { receipts: report.receipts, stopped: report.stopped },
@@ -241,7 +241,7 @@ fn stop_containers(engine: provider_runtime.CheckedEngine, lock: state.AppMutati
 
 fn verified(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
     cancel: provider_runtime.CancelToken) -> provider_runtime.VerifiedAppliedTarget
-    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
     match try provider_runtime.verify_applied(engine, lock, record, cancel) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "inspect"),

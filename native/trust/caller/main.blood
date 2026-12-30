@@ -100,7 +100,19 @@ fn result(paths: state.Paths, root: str, action: Action) -> state.Json
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     provide { state.StateHost } {
         let args = std.os.args()
+        if args.len() == 5 && args[0] == "check-operation" {
+            let operation: trust.Operation = if args[4].is_empty() { .Activation { events: ["pre-start", "post-start"] } }
+                else { .Script { relative: args[4].clone() } }
+            let answer = observe_operation(args[1], args[2], args[3], operation)
+            if (try std.sys.Stdio.write_out("${state.encode_json(answer)}\n")).is_err() { return 2 }
+            return if answer == .Str("Allowed") { 0 } else { 1 }
+        }
         if args.len() != 3 { return 2 }
+        if args[0] == "inventory" {
+            let answer = inventory(args[1], args[2])
+            if (try std.sys.Stdio.write_out("${state.encode_json(answer)}\n")).is_err() { return 2 }
+            return if answer is .Null { 1 } else { 0 }
+        }
         let action: Action = match args[0] {
             "approve" => .Review,
             "start" => .Start,

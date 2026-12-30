@@ -1,0 +1,93 @@
+namespace trustcaller
+
+fn loaded_project(root: str) -> Option<trust.ProjectInput> needs { std.sys.Fs, std.sys.Env } {
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    let .Ready(document) = report.outcome else { return .None }
+    let fixture = std.sys.Fs.read_text("plan/fixtures/compose.json") ?? return .None
+    let desired = plan.decode(fixture) ?? return .None
+    desired.root = root.clone()
+    .Some(trust.ProjectInput { document, plan: desired })
+}
+
+fn script_request(root: trust.ProjectRoot, input: trust.ProjectInput) -> Option<trust.ProjectRequest>
+    needs { std.sys.Fs, std.sys.Env } {
+    let .Ok(facts) = trust.observe_project(root, input) else { return .None }
+    let entries = trust.discover_project(input, facts, .Script { relative: "proof.bun.sh" })
+    match trust.discovered_request(facts, entries, .Ask) {
+        .Ok(request) => .Some(request),
+        .Err(_) => .None,
+    }
+}
+
+test "operation check returns reviewed script bytes and refuses a one-byte edit at use" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-use")?
+        defer { dir.close_quiet() }
+        let app = dir.join("app")?
+        let scripts = dir.join("app/.lando/scripts")?
+        std.sys.Fs.make_dir_all(scripts)?
+        let source = dir.join("app/.lando.yml")?
+        let script = dir.join("app/.lando/scripts/proof.bun.sh")?
+        std.sys.write_text(source, "name: proof\nservices:\n  web:\n    image: nginx\n")?
+        std.sys.write_text(script, "echo a\n")?
+        let root = trust.observe_project_root(app)?
+        let .Some(input) = loaded_project(app) else { assert false; return }
+        let roots = paths(dir.join("conf")?)
+        let .Some(request) = script_request(root, input) else { assert false; return }
+        let .Needs(.Project(intent)) = trust.check_project(roots, request) else { assert false; return }
+        trust.approve_project(roots, intent, { => script_request(root, input) })?
+        let check = trust.OperationCheck {
+            root: root.clone(), input: input.clone(), operation: .Script { relative: "proof.bun.sh" },
+        }
+        let .Script(snapshot) = trust.check_operation(roots, check) else { assert false; return }
+        assert snapshot.bytes() == std.bytes.of_str("echo a\n")
+        std.sys.write_text(script, "echo b\n")?
+        let .Refused(.Project(error)) = trust.check_operation(roots, check) else { assert false; return }
+        assert error.items[0].kind == "script"
+        assert error.items[0].changed
+    }
+}
+
+test "a symlinked project script is unreviewable even if its target is a regular file" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-linked-script")?
+        defer { dir.close_quiet() }
+        let app = dir.join("app")?
+        std.sys.Fs.make_dir_all(dir.join("app/.lando/scripts")?)?
+        let source = dir.join("app/.lando.yml")?
+        let outside = dir.join("elsewhere.bun.sh")?
+        std.sys.write_text(source, "name: proof\nservices:\n  web:\n    image: nginx\n")?
+        std.sys.write_text(outside, "echo outside\n")?
+        std.sys.Fs.symlink(outside, dir.join("app/.lando/scripts/proof.bun.sh")?)?
+        let root = trust.observe_project_root(app)?
+        let .Some(input) = loaded_project(app) else { assert false; return }
+        let facts = trust.observe_project(root, input)?
+        let results = trust.discover_project(input, facts, .Script { relative: "proof.bun.sh" })
+        assert results.len() == 1
+        let .Unreviewable { item, .. } = results[0] else { assert false; return }
+        assert item.kind == "script"
+        assert item.file == dir.join("app/.lando/scripts/proof.bun.sh")?
+    }
+}
+
+test "an environment file outside the root grants the physical destination, not the file's bytes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-env-file")?
+        defer { dir.close_quiet() }
+        let app = dir.join("app")?
+        let physical = dir.join("shared.env")?
+        std.sys.Fs.make_dir_all(app)?
+        std.sys.write_text(physical, "APP_MODE=demo\n")?
+        std.sys.Fs.symlink(physical, dir.join("app/outside.env")?)?
+        std.sys.write_text(dir.join("app/.lando.yml")?,
+            "name: proof\nservices:\n  web:\n    image: nginx\n    env_file: [outside.env]\n")?
+        let root = trust.observe_project_root(app)?
+        let .Some(input) = loaded_project(app) else { assert false; return }
+        let facts = trust.observe_project(root, input)?
+        let entries = trust.discover_project(input, facts, .Review)
+        assert entries.len() == 1
+        let .Grant(grant) = entries[0] else { assert false; return }
+        assert grant.scope == r#"env-file:["services","web","env_file"]"#
+        assert grant.first == trust.exposure_digest(.Str(physical))
+    }
+}
