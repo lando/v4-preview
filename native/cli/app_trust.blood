@@ -98,7 +98,8 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
 
 fn app_trust(inv: Invocation) -> support.Response
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
-        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+        std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost, std.os.Libc,
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let .Some(action) = trust_action(inv.rest) else {
         return trust_error("CommandInputValidationError", "Expected list or revoke without --revoke.",
             "Run `lando app:trust list` to audit approvals or `lando app:trust revoke` in the project to remove them.",
@@ -136,7 +137,13 @@ fn app_trust(inv: Invocation) -> support.Response
     }
     if action == .Revoke {
         return match trust.revoke_project(paths, root) {
-            .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: true, items: [] }, inv),
+            .Ok(_) => {
+                if (try router.revoke_agents(paths.roots.user_data_root, root.path())).is_err() {
+                    return trust_error("StateStoreError", "Approval was revoked, but Lando could not stop the project's agent relays.",
+                        "Stop the app and check its worker state with `lando doctor`.", [], inv)
+                }
+                render_trust_result(.Project { root: root.path(), revoked: true, items: [] }, inv)
+            },
             .Err(refusal) => render_trust_refusal(refusal, inv),
         }
     }

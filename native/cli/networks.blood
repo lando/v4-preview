@@ -6,7 +6,7 @@ priv fn network_key(key: str) -> bool {
 
 // Plain lowercase repositories and optional simple tags only. An invalid
 // image can preempt the effective network checks.
-priv fn network_image(image: str) -> bool {
+fn lint_image_reference(image: str) -> bool {
     if image.is_empty() || image.len() > 128 { return false }
     let parts = image.split(":")
     if parts.len() > 2 || parts[0].is_empty() { return false }
@@ -55,7 +55,7 @@ priv fn attachment_findings(doc: config.Document, root: u64) -> Vec<planner.Netw
     let service = group.keys[0]
     let child = group.children[0]
     if !network_key(service) || doc.nodes[child].keys.len() != 3 || lint_field(doc, child, "type") != "compose" { return [] }
-    if !network_image(lint_field(doc, child, "image")) { return [] }
+    if !lint_image_reference(lint_field(doc, child, "image")) { return [] }
     let .Some(nets) = doc.get(child, "networks") else { return [] }
     let attached = doc.nodes[nets]
     if attached.kind == .Array {

@@ -137,6 +137,9 @@ export const projectRootChanged = (
     remediation: `Check that nothing else is changing the ${directory}, then run the command again.`,
   });
 
+export const declinedApprovalMessage = "You didn't approve this, so Lando didn't do it.";
+export const declinedApprovalRemediation = "Run the command again if you change your mind.";
+
 type Items = Arr.NonEmptyReadonlyArray<PendingApproval>;
 type Grants = Arr.NonEmptyReadonlyArray<ApprovalGrant>;
 
@@ -313,8 +316,8 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
     if (missing.every((grant) => prompt?.declined?.has(askedAs(grant)))) {
       const refusal = new HostApprovalRequiredError({
         ...(scratch === undefined ? refused : scratchSubject(scratch, refused)),
-        message: "You didn't approve this, so Lando didn't do it.",
-        remediation: "Run the command again if you change your mind.",
+        message: declinedApprovalMessage,
+        remediation: declinedApprovalRemediation,
       });
       rememberDeclined(refusal.items);
       return yield* refusal;

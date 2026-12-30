@@ -17,12 +17,14 @@ EXAMPLES = [
     APP,
     "name: project-map-key\n",
     APP + "services:\n  db: {type: postgres}\n  ui: {type: adminer}\n",
+    APP + 'services:\n  site: {type: compose, image: nginx:stable, ports: ["127.0.0.1:18080:80"]}\n',
     WEB + "    logging: {driver: passthrough}\n",
     WEB + "    routes: [{hostname: app.lint-sample.lndo.site, scheme: both}]\n",
     WEB + '    environment: {APP_ENV: dev, "0": zero-key}\ntooling:\n  test: {service: web, cmds: [echo hello, echo world]}\n',
     WEB + "    packageCache: True\n",
 ]
 REFUSED = [
+    {".lando.yml": APP + 'services:\n  site: {type: compose, image: nginx:stable, ports: ["8080:65536"]}\n'},
     {".lando.yml": APP + "services:\n  ui: {type: adminer}\n"},
     {".lando.yml": APP + "services:\n  ui: {type: adminer}\n  a: {type: postgres}\n  b: {type: postgres}\n"},
     {".lando.yml": WEB + "    environment: {TOKEN: synthetic-never-print-375}\n"},
@@ -91,11 +93,13 @@ def shell_checks(reference):
     roots = ("LANDO_USER_CONF_ROOT", "LANDO_USER_CACHE_ROOT")
     profiles = [({"TERM": "xterm"}, ()), ({"TERM": "dumb"}, ()),
                 ({"PWD": names["PWD"], "USER": names["USER"]}, ()),
-                ({"SHELL": "/bin/zsh", "SSH_AUTH_SOCK": "/tmp/agent", "COLORTERM": "truecolor"}, ()),
+                ({"SHELL": "/bin/zsh", "COLORTERM": "truecolor"}, ()),
                 ({}, roots[:1]), ({}, roots[1:]), (names, roots)]
     for overrides, empty in profiles:
         with fixture_root() as root:
             env = environment(str(root)) | overrides
+            if "SHELL" in overrides:
+                env["SSH_AUTH_SOCK"] = str(root / "agent.sock")
             for key in empty:
                 Path(env[key]).mkdir()
             app = root / "app"

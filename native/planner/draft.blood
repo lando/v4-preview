@@ -370,8 +370,12 @@ pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move ho
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
         files: config.files, capabilities, provider, router_enabled, global: config.global, isolation,
         configs: document.configs.clone(), secrets: document.secrets.clone(),
-        host_ssh_agent: object_str(document.ssh_agent ?? json_null(), "mode") == .Some("host"),
-        gpg_forward: object_field(document.gpg_agent ?? json_null(), "forward") == .Some(.Bool { value: true }),
+        host_ssh_agent: match object_str(document.ssh_agent ?? json_null(), "mode") {
+            .Some(mode) => mode == "host", .None => config.agents.ssh == .Host,
+        },
+        gpg_forward: match object_field(document.gpg_agent ?? json_null(), "forward") {
+            .Some(.Bool { value }) => value, _ => config.agents.gpg,
+        },
     }
 }
 

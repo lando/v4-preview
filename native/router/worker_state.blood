@@ -1,5 +1,48 @@
 namespace router
 
+struct WorkerSite {
+    priv app: state.AppRef
+    priv data: str
+    priv feature: overlays.Feature
+}
+
+fn OverlayConfig.site(config: OverlayConfig, app: plan.AppPlan, feature: overlays.Feature) -> WorkerSite {
+    WorkerSite { app: .{ id: app.id.clone(), root: app.root.clone() }, data: config.data_root.clone(), feature }
+}
+
+fn WorkerSite.kind(site: WorkerSite) -> str {
+    match site.feature { .Ssh => "ssh", .Gpg => "gpg", .Proxy => "proxy" }
+}
+
+fn WorkerSite.directory(site: WorkerSite) -> str {
+    let run = host_proxy_run_dir(site.data, site.app.id, site.app.root)
+    if site.feature == .Proxy { run } else { "$run-${site.kind()}-agent" }
+}
+
+fn WorkerSite.socket_name(site: WorkerSite) -> str {
+    match site.feature { .Ssh => "agent.sock", .Gpg => "S.gpg-agent", .Proxy => HOST_PROXY_SOCKET_NAME }
+}
+
+fn WorkerSite.bound(site: WorkerSite) -> str {
+    if site.feature == .Proxy { host_proxy_container_directory(site.directory()) } else { "${site.directory()}/socket" }
+}
+
+fn WorkerSite.endpoint(site: WorkerSite) -> str { "${site.bound()}/${site.socket_name()}" }
+fn WorkerSite.keyring(site: WorkerSite) -> str { "${site.directory()}/keyring" }
+fn WorkerSite.mode(site: WorkerSite) -> u16 { if site.feature == .Proxy { 0o700 } else { 0o711 } }
+
+fn WorkerSite.claim(site: WorkerSite) -> state.LockHandle
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { WorkerError } {
+    let label = if site.feature == .Proxy { "host-proxy-worker" } else { "agent-relay-worker" }
+    let key = "$label-${sha256_hex(std.path.normalize(site.directory()))}"
+    let owner = state.LockOwner {
+        token: "$label-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}", resource: label.clone(), command: label, app: site.app.id.clone(),
+    }
+    let .Ok(lock) = state.lock_acquire_simple(.Sentinel { path: "${site.data}/operation-locks/$key.lck" }, owner,
+        state.LockOptions { wait: .Operation }) else { fail .Lock }
+    lock
+}
+
 priv fn entry_mode(path: str) -> Option<u16> needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
     match try std.sys.Fs.lstat(path) {
         .Err(std.sys.IoError { kind: .NotFound, .. }) => .None,
@@ -29,8 +72,7 @@ fn WorkerSite.prepare(site: WorkerSite, create: bool) -> bool
     needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
     if !site.data.starts_with("/") || !site.app.root.starts_with("/") || site.app.id.is_empty() { fail .UnsafeState }
     if !worker_dir("${site.data}/run", 0o700, create)? { return false }
-    let mode = if site.feature == .Proxy { 0o700 } else { 0o711 }
-    if !worker_dir(site.directory(), mode, create)? { return false }
+    if !worker_dir(site.directory(), site.mode(), create)? { return false }
     let _ = worker_dir(site.bound(), 0o711, create)?
     true
 }
@@ -49,17 +91,17 @@ priv fn retire_empty(path: str) needs { std.sys.Fs, std.os.Libc } fails { Worker
 
 fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
     unlink_owned(site.endpoint(), 0xc000)?
-    if site.feature == .Proxy { unlink_owned("${site.bound()}/credentials", 0x8000)? }
+    if site.feature == .Proxy { unlink_owned("${site.bound()}/$HOST_PROXY_CREDENTIALS_NAME", 0x8000)? }
     unlink_owned("${site.directory()}/worker.json", 0x8000)?
     if cleanup is .Retire {
         if site.feature == .Proxy {
-            unlink_owned("${site.bound()}/.generation", 0x8000)?
+            unlink_owned("${site.bound()}/$HOST_PROXY_GENERATION_NAME", 0x8000)?
             unlink_owned("${site.directory()}/lando", 0x8000)?
         }
-        if site.feature == .Gpg && worker_dir("${site.directory()}/keyring", 0o711, false)? {
-            unlink_owned("${site.directory()}/keyring/pubring.gpg", 0x8000)?
-            unlink_owned("${site.directory()}/keyring/otrust.txt", 0x8000)?
-            retire_empty("${site.directory()}/keyring")?
+        if site.feature == .Gpg && worker_dir(site.keyring(), 0o711, false)? {
+            unlink_owned("${site.keyring()}/pubring.gpg", 0x8000)?
+            unlink_owned("${site.keyring()}/otrust.txt", 0x8000)?
+            retire_empty(site.keyring())?
         }
         retire_empty(site.bound())?
         retire_empty(site.directory())?
@@ -82,10 +124,9 @@ pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     if app.id == "global" { return }
-    let site = WorkerSite { app: app.clone(), data: data_root.clone(), feature: .Proxy }
     let failure: Option<WorkerError> = .None
     for feature in [overlays.Feature.Proxy, .Ssh, .Gpg] {
-        site.feature = feature
+        let site = WorkerSite { app: app.clone(), data: data_root.clone(), feature }
         if (try stop_one(site, cleanup, .None)) is .Err(error) { failure = .Some(error) }
     }
     if failure is .Some(error) { fail error }
@@ -127,10 +168,11 @@ pub fn worker_owners(data: str) -> Vec<WorkerOwner> needs { std.sys.Fs, std.os.L
     owners
 }
 
-priv fn stop_recorded_worker(data: str, name: str)
+priv fn stop_recorded_worker(data: str, name: str, agent_root: Option<str>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     let site = recorded_site(data, name)? ?? return
+    if agent_root is .Some(root) && root != site.app.root { return }
     // The read above only locates the owner. Re-read and verify under its lock.
     stop_one(site, .Stop, .None)?
 }
@@ -140,6 +182,19 @@ priv fn stop_recorded_worker(data: str, name: str)
 pub fn stop_all_workers(data_root: str)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
+    stop_recorded(data_root, .None)?
+}
+
+/// Revocation must work even when the project has been renamed or no longer parses.
+pub fn revoke_agents(data_root: str, app_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    stop_recorded(data_root, .Some(app_root.clone()))?
+}
+
+priv fn stop_recorded(data_root: str, agent_root: Option<str>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
     if !data_root.starts_with("/") { fail .UnsafeState }
     let directory = "$data_root/run"
     if !worker_dir(directory, 0o700, false)? { return }
@@ -147,7 +202,8 @@ pub fn stop_all_workers(data_root: str)
     let failure: Option<WorkerError> = .None
     for name in names {
         if name == "tunnels" { continue }
-        if (try stop_recorded_worker(data_root, name)) is .Err(error) { failure = .Some(error) }
+        if agent_root.is_some() && !name.ends_with("-ssh-agent") && !name.ends_with("-gpg-agent") { continue }
+        if (try stop_recorded_worker(data_root, name, agent_root)) is .Err(error) { failure = .Some(error) }
     }
     if failure is .Some(error) { fail error }
 }

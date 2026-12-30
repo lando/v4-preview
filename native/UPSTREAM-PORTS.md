@@ -205,6 +205,15 @@ Native `doctor` does not echo a malformed `DOCKER_HOST` endpoint: a value
 that cannot be parsed can contain credentials that cannot be separated
 from the rest of the endpoint.
 
+Native purge refuses a missing socket named explicitly by `DOCKER_HOST`.
+The reference marks the engine skipped. Native keeps the installation
+because it cannot inspect the configured engine for resources it owns.
+
+If setup dies after publishing the managed nft wrapper but before its version
+marker, Native reinstalls from the verified Debian packages and writes the
+marker. The reference accepts that working wrapper without a marker. Both
+can still use nft shipped as part of a runtime bundle without a marker.
+
 ## First-run Linux comparison
 
 Two empty homes used separate managed engines, no privileged changes,

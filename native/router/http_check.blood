@@ -1,0 +1,66 @@
+namespace router
+
+pub struct UrlCheck {
+    pub classification: ScanClassification
+    pub status: Option<u64> = .None
+}
+
+pub struct ProbeRequest {
+    pub url: str
+    pub policy: ScanDefaults
+    pub origins: Vec<str>
+    pub cancel_fd: i32
+}
+
+pub service UrlProbe {
+    fn get(url: str, timeout: u64, cancel_fd: i32) -> Result<HttpProbe, str>;
+}
+
+pub layer HttpUrlProbe: UrlProbe needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots } {
+    fn get(url: str, timeout: u64, cancel_fd: i32) -> Result<HttpProbe, str> {
+        let request = fetch.Request {
+            url: url.clone(), redirect: .Manual,
+            headers: [fetch.Header { name: "User-Agent", value: URL_CHECK_USER_AGENT }],
+            control: fetch.Control { cancel_fd, deadline_ms: timeout, headers_ms: timeout, idle_ms: timeout },
+        }
+        let probe = HttpProbe {}
+        let outcome = try fetch.stream(request, { response, _ =>
+            probe.status = response.status.to_u64()
+            for header in response.headers {
+                let key = lower_ascii(header.name)
+                if key == "location" || key == "x-lando-router" { probe.headers.push((key, header.value.clone())) }
+            }
+            // Only headers count. Stop the transfer even for an unbounded stream.
+            .Some(fetch.Failure.Cancelled)
+        })
+        if probe.status != 0 { return .Ok(probe) }
+        let .Err(error) = outcome else { return .Err("transport") }
+        .Err(match error {
+            .HostNotFound => "host-not-found", .DnsTemporary => "dns-temporary",
+            .ConnectionRefused => "connection-refused", .ConnectionReset => "connection-reset",
+            .NetworkUnreachable => "network-unreachable", .Timeout => "timeout",
+            .TlsHandshake | .MissingCustomCa | .CertificateInvalid => "tls-handshake",
+            .Cancelled => "cancelled", _ => "transport",
+        })
+    }
+}
+
+pub fn check_url(request: ProbeRequest) -> UrlCheck needs { UrlProbe, std.sys.Clock } {
+    let deadline = std.perf.now_ns() / 1000000 + request.policy.timeout_ms
+    let attempt = 0u64
+    loop {
+        let now = std.perf.now_ns() / 1000000
+        if now >= deadline { return UrlCheck { classification: .{ verdict: .LandoError, cause: .Some("timeout") } } }
+        let timeout = if deadline - now > 5000 { 5000u64 } else { deadline - now }
+        let response = UrlProbe.get(request.url, timeout, request.cancel_fd)
+        let classification = scan_url_verdict(response, request.policy.ok_codes, request.url, .None, request.origins)
+        let retry = classification.verdict is .LandoError | .ServiceError
+        if !retry || attempt >= request.policy.retries || std.perf.now_ns() / 1000000 + 1000 >= deadline ||
+            response is .Err("cancelled") {
+            let status: Option<u64> = match response { .Ok(probe) => .Some(probe.status), .Err(_) => .None }
+            return UrlCheck { classification, status }
+        }
+        attempt += 1
+        std.sys.Clock.sleep(std.time.millis(1000))
+    }
+}
