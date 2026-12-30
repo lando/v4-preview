@@ -133,8 +133,7 @@ priv fn selected_installed(app_metadata: bool, declarations: bool) -> Option<Ins
     let .Some(first) = observe_registries(policy_roots, disabled) else { return .None }
     let occupied = if declarations { declaration_reserved() } else { occupied_commands().split(" ") }
     let .Ok(snapshot) = try sdk.discover_npm_for_completion(1, first.sources, occupied, disabled) else { return .None }
-    // The limited catalog has no custom alias policy. Do not publish a
-    // partial alias graph for packages declaring other spellings.
+    // Inspection and execution retain their canonical-only admission.
     for row in snapshot.commands { if !declarations && !row.aliases.is_empty() { return .None } }
     .Some(InstalledObservation { snapshot, first, roots: policy_roots, disabled })
 }
@@ -148,9 +147,9 @@ fn installed_catalog(inv: Invocation, host: ui.Host) -> Option<support.Response>
     needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
     if inv.format != "text" || inv.trust_project || inv.help || inv.version || inv.json_list ||
         inv.has_jq || !inv.fields.is_empty() || host.stdout_tty { return .None }
-    let .Some(view) = selected_installed(true, false) else { return .None }
+    let .Some(view) = selected_installed(true, true) else { return .None }
     if !stable_installed(view) { return .None }
-    .Some(observed_catalog_page(view.snapshot, inv, host))
+    .Some(observed_catalog_page(view.snapshot, discovery.visible_declaration_aliases(declaration_rows(view)), inv, host))
 }
 
 // An inspection receipt describes bytes observed this invocation. It is not

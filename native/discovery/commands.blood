@@ -217,6 +217,21 @@ pub fn declared_id(rows: Vec<Declaration>, token: str) -> Option<str> {
     .None
 }
 
+// Only visible aliases that survived the same route graph as help and Tab.
+pub fn visible_declaration_aliases(rows: Vec<Declaration>) -> Map<str, Vec<str>> {
+    let result = Map.new<str, Vec<str>>()
+    if rows.is_empty() { return result }
+    let ids = Set.new<str>()
+    for row in rows { let _ = ids.insert(row.id.clone()) }
+    for entry in declaration_catalog(rows) {
+        if entry.source != "plugin" || entry.names.is_empty() || !ids.contains(entry.id) { continue }
+        let aliases: Vec<str> = []
+        for name in entry.names { if name != entry.id { aliases.push(name.clone()) } }
+        result.insert(entry.id.clone(), aliases)
+    }
+    result
+}
+
 pub fn declared_first(rows: Vec<Declaration>, prefix: str) -> Option<str> {
     let entries = declaration_catalog(rows)
     let index = Index { status: "unproven" }

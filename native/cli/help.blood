@@ -160,14 +160,16 @@ fn installed_listing(id: str, summary: str, inv: Invocation, host: ui.Host) -> s
 
 // Print canonical discovered IDs and bounded provenance. Package-authored
 // summaries never enter the output because no public text pin is established.
-fn observed_catalog_page(snapshot: sdk.Installed, inv: Invocation, host: ui.Host) -> support.Response {
+fn observed_catalog_page(snapshot: sdk.Installed, aliases: Map<str, Vec<str>>, inv: Invocation, host: ui.Host) -> support.Response {
     let .Ok(page) = try std.json.decode<Page>(page_data("--all")) else { return unsupported(inv) }
     if page.sections.len() != 1 { return unsupported(inv) }
     let rows: Vec<Row> = []
     for command in snapshot.commands {
-        if command.hidden { continue }
+        let .Ok(accepted) = try aliases.get(command.id) else { continue }
+        let joined = std.text.join(accepted, ", ")
+        let aside = if joined.is_empty() { "" } else { "aliases: $joined" }
         rows.push(Row { term: command.id.clone(),
-            summary: "${command.plugin} ${command.version} (${command.provenance}, discovered)", aside: "" })
+            summary: "${command.plugin} ${command.version} (${command.provenance}, discovered)", aside })
     }
     if !rows.is_empty() {
         page.sections.push(Section { title: "INSTALLED PLUGIN COMMANDS", intro: "", rows })

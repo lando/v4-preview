@@ -212,7 +212,10 @@ def check(binary, baseline, base, original=None):
     command = authored["landoPlugin"]["contributes"]["commands"][0]
     command["aliases"] = ["synthetic-alias"]
     desc.write_text(json.dumps(authored))
-    run(fallback=True)
+    for args in (bare, exact):
+        visible = run(args=args)
+        assert "synthetic:user" in visible and "(aliases: synthetic-alias)" in visible
+    inspect(refused=True)
     del command["aliases"]
     command["hidden"] = True
     desc.write_text(json.dumps(authored))
@@ -272,6 +275,23 @@ def check(binary, baseline, base, original=None):
     declaration["aliases"] = ["sample-app", "help", "app:worktree:list", "experimental:config:fold"]
     local_manifest.write_text(json.dumps(alias_body))
     assert "(app, discovered)" in run(args=("sample-app", "--help"))
+    for args in (bare, exact):
+        disabled_out = run(args=args, updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
+        assert "synthetic:app" not in disabled_out and "sample-app" not in disabled_out
+    for args in (bare, exact):
+        visible = run(args=args)
+        assert "synthetic:app" in visible and "(aliases: sample-app)" in visible
+        assert "synthetic:user" not in visible and "synthetic:system" not in visible
+    declaration["aliases"].append("synthetic:other")
+    rival = dict(id="synthetic:other", summary="SUMMARY_CANARY", aliases=["sample-app", "example-extra"])
+    alias_body["landoPlugin"]["contributes"]["commands"].append(rival)
+    local_manifest.write_text(json.dumps(alias_body))
+    visible = run(args=bare)
+    assert visible.count("sample-app") == 1 and visible.count("synthetic:other") == 1
+    assert "(aliases: example-extra)" in visible
+    declaration["aliases"].pop()
+    alias_body["landoPlugin"]["contributes"]["commands"].pop()
+    local_manifest.write_text(json.dumps(alias_body))
     assert run(args=tab("sample-")) == "lando-completion 1 none\nsample-app\n"
     run(args=("help", "help"), fallback=True)
     run(args=tab("app:worktree:"), fallback=True)
@@ -279,11 +299,13 @@ def check(binary, baseline, base, original=None):
     run(args=("help", "app:worktree:list"), fallback=True)
     declaration["hidden"] = True
     local_manifest.write_text(json.dumps(alias_body))
+    assert "synthetic:app" not in run(args=bare) and "sample-app" not in run(args=exact)
     run(status=2, args=("sample-app", "--help"))
     run(args=tab("sample-"), fallback=True)
     declaration["hidden"] = False
     declaration["id"] = "app:worktree:create"
     local_manifest.write_text(json.dumps(alias_body))
+    assert "@synthetic/fixture" not in run(args=bare)
     run(args=tab("sample-"), fallback=True)
     run(args=("help", "app:worktree:create"), fallback=True)
     local_manifest.write_bytes(local_body)
