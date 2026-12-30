@@ -1,9 +1,16 @@
-// Narrow host adapter private to state: owner proof for a held file descriptor.
-#if defined(_WIN32)
+// Narrow host adapter private to state: owner proof for a held file descriptor
+// and per-thread app-lock reentry tracking for same-process nesting.
 #include <stdint.h>
+#include <stddef.h>
+#if defined(_MSC_VER)
+#define LANDO_STATE_TLS __declspec(thread)
+#else
+#define LANDO_STATE_TLS _Thread_local
+#endif
+
+#if defined(_WIN32)
 int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return 0; }
 #else
-#include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
 int64_t lando_state_fd_owner_v1(int32_t fd) {
@@ -13,3 +20,36 @@ int64_t lando_state_fd_owner_v1(int32_t fd) {
     return 0;
 }
 #endif
+
+#define LANDO_STATE_HELD_KEYS 64
+static LANDO_STATE_TLS uint64_t lando_state_held_keys[LANDO_STATE_HELD_KEYS];
+static LANDO_STATE_TLS int32_t lando_state_held_count;
+
+static uint64_t lando_state_key_hash(const unsigned char *key, size_t len) {
+    uint64_t hash = 1469598103934665603ULL;
+    for (size_t i = 0; i < len; i++) {
+        hash ^= (uint64_t)key[i];
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+int32_t lando_state_app_lock_enter_v1(const unsigned char *key, size_t len) {
+    uint64_t hash = lando_state_key_hash(key, len);
+    for (int32_t i = 0; i < lando_state_held_count; i++) {
+        if (lando_state_held_keys[i] == hash) return 0;
+    }
+    if (lando_state_held_count >= LANDO_STATE_HELD_KEYS) return -1;
+    lando_state_held_keys[lando_state_held_count++] = hash;
+    return 1;
+}
+
+void lando_state_app_lock_leave_v1(const unsigned char *key, size_t len) {
+    uint64_t hash = lando_state_key_hash(key, len);
+    for (int32_t i = 0; i < lando_state_held_count; i++) {
+        if (lando_state_held_keys[i] == hash) {
+            lando_state_held_keys[i] = lando_state_held_keys[--lando_state_held_count];
+            return;
+        }
+    }
+}
