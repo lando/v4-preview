@@ -1,14 +1,37 @@
 namespace planner
 
 const STATIC_DEFAULT_IMAGE: str = "nginx:1.30-alpine"
+const CADDY_IMAGE: str = "caddy:2-alpine"
+const CADDY_CONFIG_PATH: str = "/usr/share/lando/caddy/Caddyfile"
 
-fn apply_static_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    let .Some(port) = draft.planned_port else { return }
+// Lando's Caddyfile needs its own launcher in the image the type ships. Any
+// other command or image brings its own configuration.
+fn apply_static_caddy(mut draft: ServiceDraft, port: plan.Port, doc_root: str) {
     let config = draft.config.clone()
-    let doc_root = draft.resolved_webroot ?? ""
+    let image = config.image ?? CADDY_IMAGE
+    let number = port_number(port)
+    draft.artifact = .Some(ref_artifact(image))
+    let file: Option<str> = .Some("/etc/caddy/Caddyfile")
+    if config.command is .None && config.entrypoint is .None && !has_build_context(config) && same_image(image, CADDY_IMAGE) {
+        let root = json_str(doc_root).encode()
+        let mounted = add_inline_file(mut draft, CADDY_CONFIG_PATH, caddyfile_template().replace("{{PORT}}", "${number}").replace("{{ROOT}}", root))
+        for status in ["403", "404"] { let _ = add_inline_file(mut draft, "${NGINX_ERROR_ALIAS}/${status}.html", error_page(status)) }
+        draft.command = .Some(.Argv { value: caddy_launcher_command() })
+        if mounted { return }
+        file = .Some(CADDY_CONFIG_PATH)
+    } else if draft.authored_command is .Some(command) {
+        draft.command = .Some(command.clone())
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "caddy", port, setting: "--config ${CADDY_CONFIG_PATH} --adapter caddyfile",
+        } })
+        return
+    }
+    draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage { daemon: "caddy", port, setting: "Caddyfile site address http://:${number}", file } })
+}
+
+fn apply_static_nginx(mut draft: ServiceDraft, port: plan.Port, doc_root: str) {
+    let config = draft.config.clone()
     draft.artifact = .Some(ref_artifact(config.image.clone() ?? STATIC_DEFAULT_IMAGE))
-    draft.user = config.user.clone()
-    draft.entrypoint = draft.authored_entrypoint.clone()
     for status in ["403", "404"] {
         let _ = add_inline_file(mut draft, "${NGINX_ERROR_ALIAS}/${status}.html", error_page(status))
     }
@@ -25,25 +48,35 @@ fn apply_static_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         draft.launcher_project_user = true
         draft.command = .Some(.Argv { value: nginx_launcher_command(config.user, nginx_static_http_block(doc_root, port_number(port))) })
     }
+}
+
+fn apply_static_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(port) = draft.planned_port else { return }
+    let doc_root = draft.resolved_webroot ?? ""
+    let caddy = draft.plan_type == "static:caddy"
+    if caddy { apply_static_caddy(mut draft, port, doc_root) } else { apply_static_nginx(mut draft, port, doc_root) }
+    draft.user = draft.config.user.clone()
+    draft.entrypoint = draft.authored_entrypoint.clone()
     draft.healthcheck = .Some(lang_tcp_probe(port, 10.0))
     add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
     extension_set(mut draft, "lando-service-static", json_object([
-        ("server", json_str("nginx")),
+        ("server", json_str(if caddy { "caddy" } else { "nginx" })),
         ("webroot", json_str(doc_root)),
     ]))
 }
 
 fn static_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config)
-    if reference != "static" && reference != "static:nginx" {
+    if reference != "static" && reference != "static:nginx" && reference != "static:caddy" {
         return .Err(Issue {
             tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported static service type ${reference}.",
-            remediation: "Only type: static and static:nginx are supported.",
+            remediation: "Set type to static:nginx or static:caddy.",
         })
     }
-    draft.plan_type = "static:nginx"
-    draft.service_type_id = "static"
+    let caddy = reference == "static:caddy"
+    draft.plan_type = if caddy { "static:caddy" } else { "static:nginx" }
+    draft.service_type_id = if caddy { "static:caddy" } else { "static" }
     let port = require_port(draft.name, (config.port ?? 80u64).to_i64())?
     draft.planned_port = .Some(port)
     let doc_root = resolve_webroot(draft.name, "Static", config.webroot, config)?

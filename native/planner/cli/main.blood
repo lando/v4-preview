@@ -56,6 +56,7 @@ struct AppRequest {
     source: str = "",
     files: Map<str, planner.FileFact> = Map.new<str, planner.FileFact>(),
     capabilities: planner.Capabilities = planner.Capabilities {},
+    global: bool = false,
 }
 
 @derive(std.Json)
@@ -81,7 +82,7 @@ fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env
     if !request.source.is_empty() { loaded.entry_file = request.source.clone() }
     let config = planner.PlanConfig {
         data_root: request.dataRoot, data_name: request.dataName, repo_group_key: request.repoGroupKey,
-        resolved_at: request.resolvedAt, files: request.files, capabilities: request.capabilities,
+        resolved_at: request.resolvedAt, files: request.files, capabilities: request.capabilities, global: request.global,
     }
     match planner.resolve_plan(loaded, move request.host, move config) {
         .Ok(admitted) => plan.encode(plan.ExecutablePlan.desired(admitted)),

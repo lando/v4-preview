@@ -75,7 +75,7 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
         .Invalid { issues } => fail invalid_landofile(root, issues),
     }
-    let document = match planner.typed_document(scoped) {
+    let document = match planner.typed_document(scoped.entry_file, planner.identity_scoped(scoped)) {
         .Ok(value) => value,
         .Err(issue) => fail plan_failure(command, issue),
     }

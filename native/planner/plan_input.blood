@@ -14,6 +14,7 @@ pub struct HostFacts {
 
 @derive(std.Json)
 pub struct FileFact {
+    // For a path a mount excludes: a file is there or above it.
     pub present: bool = false,
     pub text: str = "",
     pub sha256: str = "",
@@ -26,16 +27,8 @@ pub struct Capabilities {
     pub host_reachability: str = "emulated",
     pub service_init: bool = true,
     pub shared_cross_app_network: bool = true,
-}
-
-@derive(std.Json)
-pub struct RouteConfig {
-    pub hostname: str = "",
-    pub scheme: str = "",
-    @std.Json(rename: "pathPrefix")
-    pub path_prefix: str = "",
-    // A listener's name or container port.
-    pub endpoint: Option<std.json.Value> = .None,
+    // False where the engine cannot limit a container's memory and CPU.
+    pub resource_limits: bool = true,
 }
 
 @derive(std.Json)
@@ -87,12 +80,14 @@ pub struct ServiceConfig {
     pub backend: Option<str> = .None,
     pub framework: Option<str> = .None,
     // Absent means the default address; an empty list means none.
-    pub routes: Option<Vec<RouteConfig>> = .None,
+    pub routes: Option<Vec<std.json.Value>> = .None,
     pub depends_on: Vec<DependencyConfig> = [],
     pub environment: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     pub build: Option<std.json.Value> = .None,
     pub volumes: Vec<std.json.Value> = [],
     pub ports: Vec<std.json.Value> = [],
+    pub expose: Vec<std.json.Value> = [],
+    pub tmpfs: Vec<str> = [],
     @std.Json(rename: "appMount")
     pub app_mount: Option<std.json.Value> = .None,
     @std.Json(rename: "uploadDirs")
@@ -100,7 +95,7 @@ pub struct ServiceConfig {
     pub working_dir: Option<str> = .None,
     pub dotenv: Option<std.json.Value> = .None,
     pub creds: Option<CredsConfig> = .None,
-    pub endpoints: Option<std.json.Value> = .None,
+    pub endpoints: Option<Vec<std.json.Value>> = .None,
     pub mounts: Vec<std.json.Value> = [],
     pub home: Option<std.json.Value> = .None,
     pub healthcheck: Option<std.json.Value> = .None,
@@ -134,6 +129,8 @@ pub struct ServiceConfig {
     @std.Json(rename: "projectUser")
     pub project_user: Option<std.json.Value> = .None,
     pub scanner: Option<std.json.Value> = .None,
+    pub init: Option<bool> = .None,
+    pub pull_policy: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -161,11 +158,29 @@ pub struct PlanConfig {
     pub resolved_at: str,
     pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
     pub capabilities: Capabilities = Capabilities {},
+    /// The app that holds the services all apps share, such as the router.
+    pub global: bool = false,
+}
+
+// Fills in the app's name and the router's domain, which every other setting may
+// quote. Text a run evaluates keeps its expressions.
+pub fn identity_scoped(loaded: landofile.LoadScoped) -> std.json.Value {
+    let slug = normalize_app_slug(object_str(loaded.document, "name") ?? "", loaded.root)
+    let out = loaded.document.clone()
+    for site in loaded.pending {
+        if is_invocation_site(site) { continue }
+        let .Some(.Str { value: text }) = value_at(out, site.destination) else { continue }
+        for (name, value) in [("app.name", slug.clone()), ("app.slug", slug.clone()), ("router.defaultDomain", "lndo.site")] {
+            for spelling in ["{{ ${name} }}", "{{${name}}}"] { text = text.replace(spelling, value) }
+        }
+        out = replace_at(out, site.destination, json_str(text))
+    }
+    out
 }
 
 // The settings families read, out of a document the loader accepted.
-pub fn typed_document(loaded: landofile.LoadScoped) -> std.Result<Document, Issue> {
-    match try std.json.decode<Document>(loaded.document.encode()) {
+pub fn typed_document(file: str, resolved: std.json.Value) -> std.Result<Document, Issue> {
+    match try std.json.decode<Document>(resolved.encode()) {
         .Ok(document) => {
             for name in document.services.keys() {
                 let .Some(config) = document.services.lookup(name) else { continue }
@@ -177,7 +192,7 @@ pub fn typed_document(loaded: landofile.LoadScoped) -> std.Result<Document, Issu
         },
         .Err(_) => .Err(Issue {
             tag: "Unsupported", path: ["document"],
-            message: "Unsupported value shape in ${loaded.entry_file}.",
+            message: "Unsupported value shape in ${file}.",
             remediation: "Use the documented form of each setting, or wait for its planner feature.",
         }),
     }
@@ -213,7 +228,7 @@ fn inferred_type(name: str, config: ServiceConfig) -> str {
             if language_type(image, repository, language) is .Some(reference) { return reference }
         }
     }
-    let has_artifact = config.image is .Some(_) || (config.build is .Some(build) && object_field(build, "context") is .Some(_))
+    let has_artifact = config.image is .Some(_) || has_build_context(config)
     if has_artifact && catalog_type(name) is .None { "lando" } else { name.clone() }
 }
 

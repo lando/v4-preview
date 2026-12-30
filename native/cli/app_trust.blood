@@ -21,7 +21,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
     let outcome = landofile.load(.OnDisk { root: path.clone() }).outcome
     let .Ready(document) = outcome else { return .Err(refusal) }
-    let .Ok(decoded) = planner.typed_document(document) else { return .Err(refusal) }
+    let .Ok(decoded) = planner.typed_document(document.entry_file, planner.identity_scoped(document)) else { return .Err(refusal) }
     let .Ok(facts) = try ops.host_facts() else { return .Err(refusal) }
     let config = planner.PlanConfig {
         data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),

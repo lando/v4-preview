@@ -5,23 +5,60 @@ namespace planner
 
 const SUPERVISED_GRACE_MAX: u64 = 9223372036    // Go's nanosecond Duration, in seconds
 
-// `gpus` and `deploy` depend on what the engine controls on this host, and
-// `platform` and `security_opt` change how the image and its files are prepared.
+// `gpus` depends on what the engine controls on this host.
 fn compose_knobs() -> Vec<str> {
     ["restart", "cap_add", "cap_drop", "privileged", "devices", "ulimits", "sysctls", "shm_size", "dns", "dns_search", "dns_opt",
-     "extra_hosts", "stop_signal", "stop_grace_period", "group_add", "read_only", "logging"]
+     "extra_hosts", "stop_signal", "stop_grace_period", "group_add", "read_only", "logging", "deploy", "platform", "security_opt"]
+}
+
+// Settings that describe the service to other tools and never reach a create request.
+fn compose_fields() -> Vec<str> { ["labels"] }
+
+fn is_extension(field: str) -> bool { field.starts_with("x-") }
+
+// Device requests need a GPU this planner knows nothing about.
+fn check_deploy(ctx: PlannerContext, service: str, deploy: std.json.Value) -> std.Result<(), Issue> {
+    let path: Vec<str> = ["services", service.clone(), "deploy", "resources"]
+    let .Some(resources) = object_field(deploy, "resources") else { return .Ok(()) }
+    if object_field(object_field(resources, "reservations") ?? json_null(), "devices") is .Some(_) {
+        return .Err(unsupported_setting(append_str_path(append_str_path(path, "reservations"), "devices")))
+    }
+    if ctx.capabilities.resource_limits { return .Ok(()) }
+    .Err(unsupported_setting(path))
+}
+
+// A seccomp profile is a file this planner does not read, or its rules inline.
+fn check_security(service: str, options: std.json.Value) -> std.Result<(), Issue> {
+    let .List { items } = options else { return .Ok(()) }
+    for item in items.view_of() {
+        let .Str { value: option } = item else { continue }
+        if !option.starts_with("seccomp=") && !option.starts_with("seccomp:") { continue }
+        match option["seccomp=".len()..] { "" | "unconfined" | "builtin" => {}, _ => return .Err(unsupported_setting(["services", service.clone(), "security_opt"])) }
+    }
+    .Ok(())
 }
 
 // A start interval comes only from `healthcheck`, never from `readiness`.
-fn compose_extension(service: std.json.Value, mut draft: ServiceDraft) {
+fn compose_extension(ctx: PlannerContext, service: std.json.Value, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let fields: Vec<(str, std.json.Value)> = []
     if draft.config.healthcheck is .Some(probe) {
         let interval = object_field(probe, "start_interval")
         if interval is .None { interval = object_field(probe, "startIntervalSeconds") }
         if interval is .Some(value) { fields.push(("healthcheck", json_object([("start_interval", value)]))) }
     }
-    for knob in compose_knobs() { if raw_field(service, knob) is .Some(value) { fields.push((knob.clone(), value)) } }
+    if service is .Object { keys, values } {
+        let names = keys.view_of()
+        let entries = values.view_of()
+        for i in 0..names.len() {
+            if names[i] == "deploy" { check_deploy(ctx, draft.name, entries[i])? }
+            if names[i] == "security_opt" { check_security(draft.name, entries[i])? }
+            if is_extension(names[i]) { use_field(mut draft, names[i]) }
+            else if !compose_knobs().contains(names[i]) && !compose_fields().contains(names[i]) { continue }
+            fields.push((names[i].clone(), entries[i].clone()))
+        }
+    }
     if !fields.is_empty() { extension_set(mut draft, "compose", json_object(fields)) }
+    .Ok(())
 }
 
 fn helper_can_deliver(signal: str) -> bool {
