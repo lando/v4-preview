@@ -20,7 +20,9 @@ pub struct TrustOffer {
     priv digest: Option<str>,
 }
 
-pub struct ApprovedTrustOffer { priv offer: TrustOffer, priv sudo: str }
+pub struct ApprovedTrustOffer { priv offer: TrustOffer }
+
+pub enum TrustResult { Applied { digest: str }, AlreadySatisfied }
 
 @derive(std.Json)
 struct TrustInput {
@@ -180,17 +182,6 @@ pub fn trust_preview_text(offer: TrustOffer, interaction: RouterInteraction) -> 
     std.text.join(lines, "\n")
 }
 
-pub fn approve_trust(offer: TrustOffer, interaction: RouterInteraction) -> Result<Option<ApprovedTrustOffer>, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    if !interaction.yes && !interaction.terminal { return .Ok(.None) }
-    let binding = if offer.digest is .Some(hash) { "Certificate SHA-256: $hash" }
-        else { "Certificate: ${VERIFY_ROOT}" }
-    let summary = "${TRUST_SUMMARY}\n${trust_reason(offer)}\n$binding\n"
-    if !approve_host_prompt(summary, interaction.yes) { return .Ok(.None) }
-    let sudo = require_sudo(interaction, "--skip-install-ca")?
-    .Ok(.Some(ApprovedTrustOffer { offer: offer.clone(), sudo }))
-}
-
 fn trust_failure(message: str) -> Failure {
     .TrustChange { stale: false, message: message.clone() }
 }
@@ -199,7 +190,7 @@ fn trust_stale() -> Failure {
     .TrustChange { stale: true, message: "The local CA or its system trust target changed after setup planned to trust it, so Lando did not trust it." }
 }
 
-pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime) -> Result<bool, Failure>
+pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, session: SudoSession) -> Result<TrustResult, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, fetch.CertificateCrypto } {
     let offer = approval.offer
     let .Some(ca) = runtime.setup_ca else { return .Err(trust_stale()) }
@@ -209,7 +200,7 @@ pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime) -> Res
     let .Some(fingerprint) = root_fingerprint(ca.pem) else {
         return .Err(trust_failure("Lando will not trust the local CA: expected exactly one readable X.509 CA certificate."))
     }
-    if bundle_contains(fingerprint) { return .Ok(false) }
+    if bundle_contains(fingerprint) { return .Ok(.AlreadySatisfied) }
     let anchor = trust_anchor(offer.store)
     if !((try std.sys.Fs.lstat(offer.store.dir)) is .Ok(info) && info.kind is .Dir &&
         (info.mode & 0o022u16) == 0 && (std.sys.Fs.resolve(offer.store.dir) ?? "") == offer.store.dir) {
@@ -226,13 +217,12 @@ pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime) -> Res
         .Err(_) | .Ok(_) => return .Err(trust_failure("Lando could not prove that $anchor is a safe trust anchor.")),
     }
     for step in trust_steps(offer) {
-        let args: Vec<str> = ["-n", "--"]
-        for arg in step.argv { args.push(arg.clone()) }
-        let ok = if step.stdin.is_some() { sudo_with_certificate(approval.sudo, args, ca.pem) }
-            else { sudo_ok(approval.sudo, args, 30_000_000_000) }
+        let args = checked_sudo_args(session, step.argv) ?? return .Err(trust_failure("Lando lost its sudo credentials while trusting the local CA."))
+        let ok = if step.stdin.is_some() { sudo_with_certificate(session.program, args, ca.pem) }
+            else { sudo_ok(session.program, args, 30_000_000_000) }
         if !ok { return .Err(trust_failure("${step.summary} failed.")) }
     }
-    .Ok(true)
+    .Ok(.Applied { digest: sha256_hex(std.bytes.of_str(ca.pem)) })
 }
 
 fn sudo_with_certificate(program: str, args: Vec<str>, pem: str) -> bool needs { std.sys.Process, std.sys.Env } {
@@ -255,8 +245,11 @@ fn sudo_with_certificate(program: str, args: Vec<str>, pem: str) -> bool needs {
     exit is .Ok(.Some(.Code { code: 0 }))
 }
 
-pub fn trust_outcome(offer: Option<TrustOffer>, result: Option<bool>) -> Option<str> {
+pub fn trust_outcome(offer: Option<TrustOffer>, result: Option<TrustResult>) -> Option<str> {
     if offer.is_none() { return .None }
-    let outcome = match result { .Some(true) => "applied", .Some(false) => "already-satisfied", .None => "declined" }
-    .Some("{\"id\":\"${TRUST_ID}\",\"outcome\":\"$outcome\"}")
+    match result {
+        .Some(.Applied { digest }) => .Some("{\"id\":\"${TRUST_ID}\",\"outcome\":\"applied\",\"inputs\":{\"write-anchor\":\"$digest\"}}"),
+        .Some(.AlreadySatisfied) => .Some("{\"id\":\"${TRUST_ID}\",\"outcome\":\"already-satisfied\"}"),
+        .None => .Some("{\"id\":\"${TRUST_ID}\",\"outcome\":\"declined\"}"),
+    }
 }
