@@ -1,0 +1,110 @@
+namespace provider_runtime
+
+// The replaced directory is the commit point; installing separates evacuation
+// from installation so a replay never moves a newly installed entry aside.
+const DATABASE_SWAP_FUNCTIONS: str = r####"
+reserved_name() {
+    case "$1" in
+        .lando-volume-witness.json|.lando-witness-stage-*|.lando-import-*|.lando-replaced-*|.lando-installing-*) return 0 ;;
+    esac
+    return 1
+}
+set_aside() {
+    if test -e "$2/${1##*/}" || test -L "$2/${1##*/}"; then
+        aside=$(mktemp -d "$2/.lando-blocked-XXXXXX") || return 1
+        mv -- "$1" "$aside/"
+    else
+        mv -- "$1" "$2/"
+    fi
+}
+seed_stage() {
+    test -d "$stage/$installing" && test ! -L "$stage/$installing"
+}
+publish_volume() {
+    stage=".lando-import-$1"
+    replaced=".lando-replaced-$1"
+    installing=".lando-installing-$1"
+    test -d "$stage" && test ! -L "$stage" || return 1
+    owner=$(stat -c '%u:%g' "$stage") || return 1
+    mode=$(stat -c '%a' "$stage") || return 1
+    if ! test -d "$replaced"; then mkdir -- "$replaced" || return 1; fi
+    if ! test -e "$installing"; then
+        if ! seed_stage; then
+            for entry in ./* ./.[!.]* ./..?*; do
+                test -e "$entry" || test -L "$entry" || continue
+                if reserved_name "${entry#./}"; then continue; fi
+                set_aside "$entry" "$replaced" || return 1
+            done
+        fi
+        : >"$installing" || return 1
+        sync || return 1
+    fi
+    for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+        test -e "$entry" || test -L "$entry" || continue
+        name=${entry##*/}
+        if reserved_name "$name"; then continue; fi
+        if seed_stage; then
+            if test -e "./$name" || test -L "./$name"; then return 1; fi
+            mv -nT -- "$entry" "./$name" || return 1
+            if test -e "$entry" || test -L "$entry"; then return 1; fi
+        else
+            mv -- "$entry" ./ || return 1
+        fi
+    done
+    chown "$owner" . || return 1
+    chmod "$mode" . || return 1
+    rm -rf -- "$stage" || return 1
+    rm -f -- "$installing" || return 1
+}
+"####
+
+fn database_swap_script(body: str) -> str {
+    "set -eu\ncd /lando-data\n${DATABASE_SWAP_FUNCTIONS}${body}"
+}
+
+const RECONCILE_DATABASE_SWAP: str = r####"
+verdict=nothing-to-do
+for entry in .lando-import-* .lando-replaced-* .lando-installing-*; do
+    test -e "$entry" || test -L "$entry" || continue
+    test ! -L "$entry" || exit 86
+    case "$entry" in
+        .lando-installing-*) test -f "$entry" || exit 86 ;;
+        *) test -d "$entry" || exit 86 ;;
+    esac
+done
+for stage in .lando-import-*; do
+    test -d "$stage" || continue
+    tx=${stage#.lando-import-}
+    replaced=".lando-replaced-$tx"
+    installing=".lando-installing-$tx"
+    if test -d "$replaced"; then
+        if test -e "$installing" && ! seed_stage; then
+            for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+                test -e "$entry" || test -L "$entry" || continue
+                name=${entry##*/}
+                if reserved_name "$name"; then continue; fi
+                test -e "./$name" || test -L "./$name" || continue
+                set_aside "./$name" "$replaced"
+            done
+        fi
+        publish_volume "$tx"
+        rm -rf -- "$replaced"
+        verdict=finished-swap
+    else
+        rm -rf -- "$stage"
+        if test "$verdict" = nothing-to-do; then verdict=discarded-staging; fi
+    fi
+done
+for replaced in .lando-replaced-*; do
+    test -d "$replaced" || continue
+    rm -rf -- "$replaced"
+    verdict=finished-swap
+done
+for installing in .lando-installing-*; do
+    test -f "$installing" || continue
+    rm -f -- "$installing"
+    verdict=finished-swap
+done
+if test "$verdict" != nothing-to-do; then sync; fi
+printf 'lando-volume-reconcile:%s\n' "$verdict"
+"####

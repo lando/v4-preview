@@ -329,7 +329,7 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
-        if error is .Web(_) && field.0 == "app" { continue }
+        if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
             .Number(value) => {
