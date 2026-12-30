@@ -4,6 +4,9 @@ namespace lando
 priv enum Charge { Worker(u64), Output(u64), Effect(u64), Check }
 
 priv service PluginBudget {
+    fn preflight(effects: u64, bytes: u64, worker: bool) fails { sdk.PluginError };
+    fn dispatched();
+    fn effects_started() -> u64;
     fn spend(charge: Charge) fails { sdk.PluginError };
     fn remaining_ms() -> u64 fails { sdk.PluginError };
     fn pause_for_lifecycle();
@@ -63,15 +66,23 @@ priv struct Allowance {
     workers: std.cell.Cell<u64>
     effects: std.cell.Cell<u64>
     bytes: std.cell.Cell<u64>
+    dispatched: std.cell.Cell<u64>
 }
 
 priv fn allowance() -> Allowance needs { std.sys.Clock } {
     Allowance { started: std.cell.Cell.new(std.sys.Clock.now()), paused: std.cell.Cell.new<Option<u64>>(.None), workers: std.cell.Cell.new(16u64),
-        effects: std.cell.Cell.new(32u64), bytes: std.cell.Cell.new(524288u64) }
+        effects: std.cell.Cell.new(32u64), bytes: std.cell.Cell.new(524288u64), dispatched: std.cell.Cell.new(0u64) }
 }
 
 // Reserve the entire supervised wall window before admitting a child.
 priv layer InvocationBudget(left: view Allowance): PluginBudget needs { std.sys.Clock } {
+    fn preflight(effects: u64, bytes: u64, worker: bool) fails { sdk.PluginError } {
+        let elapsed = std.sys.Clock.now() - left.started.get()
+        if elapsed >= 2_000_000_000 || effects > left.effects.get() || bytes > left.bytes.get() { fail .Limit }
+        if worker && (left.workers.get() == 0 || elapsed > 1_500_000_000) { fail .Limit }
+    }
+    fn dispatched() { left.dispatched.set(left.dispatched.get() + 1) }
+    fn effects_started() -> u64 { left.dispatched.get() }
     fn pause_for_lifecycle() {
         left.paused.set(.Some(std.sys.Clock.now()))
     }

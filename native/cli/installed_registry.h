@@ -85,7 +85,7 @@ uint64_t lando_plugin_project(const uint8_t *root, size_t len, const uint8_t *re
 #ifdef LANDO_HANDLES
     char path[4096], name[513];
     if (!plugin_path(path, root, len) || !size || size >= sizeof(name) ||
-        !relative || memchr(relative, 0, size) || !cap || cap > 1048576) return 0;
+        !relative || memchr(relative, 0, size) || cap > 1048576) return 0;
     memcpy(name, relative, size);
     name[size] = 0;
     int fd = lando_pin(AT_FDCWD, path);
@@ -93,7 +93,8 @@ uint64_t lando_plugin_project(const uint8_t *root, size_t len, const uint8_t *re
     struct stat base, file = {0};
     size_t n = 0;
     if (source_dir(fd, &base))
-        n = plugin_read(fd, name, out, cap, cap, PROJECT_FILE, &file);
+        // Zero capacity probes the pinned target without reading its contents.
+        n = plugin_read(fd, name, out, cap, cap ? cap : 32768, PROJECT_FILE, &file);
     if (n && !plugin_matches(fd, name, &file)) n = 0;
     close(fd);
     // Distinguish absence (1) from a present but empty file (2).

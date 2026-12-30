@@ -146,7 +146,7 @@ the app lock independently of start. All three paths compare the current
 selection with `extensions["@lando/sdk/activation"]` in the applied record.
 
 `ops.AppliedSession.execute` verifies the applied target under the lock.
-`provider_runtime.open_verified_exec` checks the managed engine, ownership,
+`provider_runtime.verified_exec_target` checks the managed engine, ownership,
 running state, read-only helper mount and create fingerprint before opening
 the supervised stream by container ID. There is no general `app:exec` fallback.
 Reserve 32 KiB per action for stdout and stderr combined. Stop the stream on
@@ -154,6 +154,15 @@ overflow or timeout. Decode complete UTF-8 channels and redact patterns and
 known secret literals from applied environment, dotenv and database fields
 before returning output to a worker or the CLI. Refuse secret files and
 unresolved environment or password values.
+
+Before dispatching an installed command, check every request grant, probe all
+file and running service targets, and check worker support, the invocation
+budget and the input frame with the declared capture limits. Check authority
+again at use. A race, timeout, JSON escaping expansion or guest failure can
+still interrupt a batch. `effectsStarted` counts dispatches, not successes:
+zero means refusal before dispatch; never assume rollback after dispatch.
+Post-start actions are checked as a batch against the running app, then
+rechecked individually. Failure there does not undo the native start.
 
 ### Package boundaries
 

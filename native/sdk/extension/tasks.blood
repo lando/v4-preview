@@ -45,14 +45,19 @@ pub fn Plugins.post_start(plugins: Plugins, services: Vec<str>) -> Vec<PlannedTa
     tasks
 }
 
-// Ops supplies the freshly loaded app. Never replay the plan's approval bit.
-pub fn run_post_start(roots: PluginRoots, planned: PlannedTask)
-    needs { PluginStore, ServiceExec } fails { PluginError } {
-    let plugins = discover_plugins(roots, [], .Project)?
+pub fn Plugins.task_action(plugins: Plugins, planned: PlannedTask) -> ServiceAction
+    needs { PluginStore } fails { PluginError } {
     if !plugins.tasks.contains(planned.name) { fail .Capability }
     let (owner, task) = selected_task(plugins, planned.name)?
     if owner.digest != planned.digest || task.exec != planned.exec { fail .ConcurrentChange }
     owner.require_effect("post-start", task_request(task))?
-    let output = ServiceExec.run(owner.service_action("post-start", task_request(task))?)?
+    owner.service_action("post-start", task_request(task))?
+}
+
+// Ops supplies the freshly loaded app. Never replay the plan's approval bit.
+pub fn run_post_start(roots: PluginRoots, planned: PlannedTask)
+    needs { PluginStore, ServiceExec } fails { PluginError } {
+    let plugins = discover_plugins(roots, [], .Project)?
+    let output = ServiceExec.run(plugins.task_action(planned)?)?
     if output.exitCode != 0 { fail .Execution }
 }

@@ -28,6 +28,7 @@ pub fn build_plugin(path: str) -> Release needs { PluginStore } fails { PluginEr
 }
 
 priv layer FixtureInputs(values: view Map<str, std.json.Value>): PluginBroker {
+    fn preflight(owner: RequestOwner, requests: Vec<DeclaredRequest>, input_bytes: u64) -> u64 fails { PluginError } { fail .Capability }
     fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError } {
         let value = values.lookup(request.id) ?? fail .Arguments
         match host_action(request)? {

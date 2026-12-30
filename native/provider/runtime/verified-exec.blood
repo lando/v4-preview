@@ -1,9 +1,9 @@
 namespace provider_runtime
 
-/// Open the supervised stream by immutable container ID, never by service
-/// name. The managed installation and its read-only helper must still match.
-pub fn open_verified_exec(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
-    name: str, spec: ExecSpec, token: CancelToken) -> ExecStream
+/// Resolve to an immutable container ID without creating an exec session.
+/// The managed installation and its read-only helper must still match.
+pub fn verified_exec_target(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
+    name: str, token: CancelToken) -> OwnedContainer
     needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll, std.sys.Clock } fails { Failure } {
     let client = engine_client(engine, token)?
     let paths = locked.installation()
@@ -25,5 +25,5 @@ pub fn open_verified_exec(engine: CheckedEngine, locked: state.AppMutation, targ
     // The persisted record deliberately omits integration mounts.
     append_helper_mounts(mut service, helper)?
     if labels.lookup(CREATE_CONFIG_LABEL) != .Some(create_identity(plan, service)?.fingerprint) { fail refused }
-    open_exec(engine, owned, spec, token)?
+    owned
 }

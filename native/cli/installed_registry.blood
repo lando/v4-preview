@@ -31,31 +31,6 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
         uid: "$uid", gid: "$gid" }
 }
 
-priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.ServiceExec, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
-    fn perform(owner: sdk.RequestOwner, request: sdk.DeclaredRequest) -> std.json.Value fails { sdk.PluginError } {
-        recheck_owner(owner)?
-        owner.require_effect("command", request)?
-        match sdk.host_action(request)? {
-            .Read(file) => {
-                PluginBudget.spend(.Effect(file.maxBytes))?
-                .Str(ui.redactor([]).text(plugin_project(roots.project, file.path, file.maxBytes)? ?? fail .Document))
-            },
-            .AppInfo => {
-                PluginBudget.spend(.Effect(0))?
-                let doc = plugin_document(roots)?
-                let .Str(name) = doc.get("name") ?? fail .Document else { fail .Document }
-                let services = doc.get("services") ?? fail .Document
-                let result = sdk.ProjectInfo { name, services: landofile.object_keys(services) }
-                std.json.decode<std.json.Value>(std.json.encode(result)) ?? fail .Document
-            },
-            .Exec(_) => {
-                let result = sdk.ServiceExec.run(owner.service_action("command", request)?)?
-                std.json.Value.parse(std.json.encode(result)) ?? fail .Execution
-            },
-        }
-    }
-}
-
 fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants: Vec<str>) -> sdk_planning.Project
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
     let source = loaded.clone()
@@ -196,6 +171,11 @@ priv fn recheck_owner(owner: sdk.RequestOwner) needs { ProjectReader, InstalledR
 }
 
 layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+    fn preflight(owner: sdk.RequestOwner, reserved: u64) fails { sdk.PluginError } {
+        recheck_owner(owner)?
+        if SdkEvaluator.available() != 1 { fail .Engine }
+        PluginBudget.preflight(0, reserved + 65536 + 65534, true)?
+    }
     fn execute(owner: sdk.RequestOwner, source: str, input: str) -> str fails { sdk.PluginError } {
         if owner.installed() { recheck_owner(owner)? }
         if SdkEvaluator.available() != 1 { fail .Engine }

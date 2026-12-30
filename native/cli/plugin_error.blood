@@ -1,6 +1,11 @@
 namespace lando
 
-priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> support.Response {
+priv fn broker_status(count: u64) -> str {
+    if count == 0 { "Plugin operation refused; nothing changed." }
+    else { "Plugin operation failed after effect $count started. Check its results before retrying." }
+}
+
+priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progress: Option<u64> = .None) -> support.Response {
     let extra = Vec.new<(str, std.json.Value)>()
     let remedy = match error {
         .MissingNativeManifest(name) => {
@@ -48,9 +53,13 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
     let tag = if error is .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
         else if error is .MissingNativeManifest(_) { "PluginMissingNativeManifestError" }
         else { "${error}Error".replace("PluginError.", "Plugin") }
-    if inv.format == "text" { return support.failure("$tag: $remedy", 2) }
+    let message = if progress is .Some(count) {
+        extra.push(("effectsStarted", std.json.Value.from_u64(count)))
+        broker_status(count)
+    } else { "Plugin operation refused." }
+    if inv.format == "text" { return support.failure("$tag: $message $remedy", 2) }
     let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
-        error: ui.TaggedError { tag, message: "Plugin operation refused.", remediation: remedy, extra },
+        error: ui.TaggedError { tag, message, remediation: remedy, extra },
     }) }
     support.Response { text: ui.json_envelope(doc), status: 2 }
 }

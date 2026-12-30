@@ -135,6 +135,7 @@ pub fn Plugins.families(plugins: Plugins) -> Vec<TypeDef> fails { PluginError } 
 }
 
 pub service PluginWorker {
+    fn preflight(owner: RequestOwner, reserved: u64) fails { PluginError };
     fn execute(owner: RequestOwner, source: str, input: str) -> str fails { PluginError };
 }
 

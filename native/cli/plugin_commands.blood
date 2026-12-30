@@ -180,7 +180,10 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
         let project = desired_project(roots, loaded, [])?
         let .Some(tool) = project.tools.get_view(target) else { return .None }
         if !inv.rest.is_empty() { fail .Arguments }
-        let result = sdk.ServiceExec.run(tool)?
+        let result = match try sdk.ServiceExec.run(tool) {
+            .Ok(output) => output,
+            .Err(error) => return .Some(plugin_failure(target, inv, error, .Some(PluginBudget.effects_started()))),
+        }
         let text = if inv.format == "json" { support.envelope(target, result.exitCode == 0, std.json.encode(result)) }
             else { result.stdout.clone() }
         return .Some(support.Response { text, silent: text.is_empty(), status: result.exitCode.to_u8(),
@@ -198,7 +201,12 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
         return .Some(support.line(ui.help(page, inv.policy, host, 0)))
     }
     let call = sdk.CommandInput { command: target.clone(), args: inv.rest.clone(), format: inv.format.clone() }
-    let outcome = provide { ProjectBroker(roots) } { plugins.run(call)? }
+    let attempt = provide { ProjectBroker(roots) } { try plugins.run(call) }
+    let count = PluginBudget.effects_started()
+    let outcome = match attempt {
+        .Ok(result) => result,
+        .Err(error) => return .Some(plugin_failure(target, inv, error, .Some(count))),
+    }
     let ok = outcome is .Success(_)
     let text = ""
     let result: ui.Outcome = match outcome {
@@ -207,9 +215,11 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
             .Success(output.result)
         },
         .Failure(error) => {
-            text = "${error.code}: ${error.message} ${error.remediation}"
+            let message = "${broker_status(count)} ${error.message}"
+            text = "${error.code}: $message ${error.remediation}"
             .Failure(ui.CommandFailure { error: ui.TaggedError { tag: "PluginCommandError",
-                reason: .Some(error.code), message: error.message, remediation: error.remediation } })
+                reason: .Some(error.code), message, remediation: error.remediation,
+                extra: [("effectsStarted", std.json.Value.from_u64(count))] } })
         },
     }
     if inv.format == "json" {

@@ -17,6 +17,7 @@ priv layer FixtureStore(files: view PluginFiles, trusted: bool, effects: bool): 
 }
 
 priv layer FailedTask: ServiceExec {
+    fn preflight(actions: Vec<ServiceAction>) {}
     fn run(action: ServiceAction) -> ServiceOutput {
         ServiceOutput { exitCode: 23, stdout: "", stderr: "" }
     }
@@ -69,6 +70,7 @@ test "registration refuses undeclared authority, ambiguous JSON and invalid serv
 }
 
 priv layer NoWorker: PluginWorker {
+    fn preflight(owner: RequestOwner, reserved: u64) fails { PluginError } { fail .Engine }
     fn execute(owner: RequestOwner, source: str, input: str) -> str fails { PluginError } { fail .Engine }
 }
 

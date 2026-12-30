@@ -44,10 +44,12 @@ pub struct ServiceOutput { pub exitCode: i64, pub stdout: str, pub stderr: str }
 pub struct ProjectInfo { pub name: str, pub services: Vec<str> }
 
 pub service ServiceExec {
+    fn preflight(actions: Vec<ServiceAction>) fails { PluginError };
     fn run(action: ServiceAction) -> ServiceOutput fails { PluginError };
 }
 
 pub service PluginBroker {
+    fn preflight(owner: RequestOwner, requests: Vec<DeclaredRequest>, input_bytes: u64) -> u64 fails { PluginError };
     fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError };
 }
 
@@ -152,9 +154,19 @@ priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: Comm
     }
     if package.registration.is_some() && allowed.len() != cmd.requests.len() { fail .Capability }
     let owner = request_owner(package, input.command)
+    let requests = Vec.new<DeclaredRequest>()
     for id in cmd.requests {
         let index = package.manifest.requests.find_index { item => item.id == id } ?? fail .Manifest
-        input.inputs.insert(id.clone(), PluginBroker.perform(owner, package.manifest.requests[index])?)
+        requests.push(package.manifest.requests[index].clone())
+    }
+    let size = std.json.encode(input).len()
+    if size > 65536 { fail .Arguments }
+    if owner.installed() {
+        let reserved = PluginBroker.preflight(owner, requests, size)?
+        PluginWorker.preflight(owner, package.source.len() + reserved)?
+    }
+    for request in requests {
+        input.inputs.insert(request.id.clone(), PluginBroker.perform(owner, request)?)
     }
     command_result(checked_worker(owner, package.source, std.json.encode(input))?)?
 }
