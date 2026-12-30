@@ -304,8 +304,7 @@ impl Wire for DatabaseConnection {
         check_object(n, ["family", "creds", "port"])?
         let family = read_key<DatabaseConnectionFamily>(n, "family")?
         let creds = read_key<ServiceCreds>(n, "creds")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         DatabaseConnection { family, creds, port }
     }
     fn write(x: DatabaseConnection, mut w: std.json.Writer) {
@@ -1192,8 +1191,7 @@ impl Wire for EndpointPlanInternal {
         check_object(n, ["kind", "protocol", "port", "name", "primary", "appProtocol", "scan"])?
         require_literal(n, "kind", "internal")?
         let protocol = read_key<EndpointPlanInternalProtocol>(n, "protocol")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let name = optional_key<str>(n, "name")?
         let primary = optional_key<EndpointPlanInternalPrimary>(n, "primary")?
         let app_protocol = optional_key<str>(n, "appProtocol")?
@@ -1258,8 +1256,7 @@ impl Wire for EndpointPlanPublishedPublication {
     fn read(n: std.json.DocNode) -> EndpointPlanPublishedPublication fails { DecodeError } {
         check_object(n, ["bindAddress", "hostPort"])?
         let bind_address = optional_key<str>(n, "bindAddress")?
-        let host_port = optional_key<i64>(n, "hostPort")?
-        check_field_limits(n, "hostPort", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let host_port = optional_key<Port>(n, "hostPort")?
         EndpointPlanPublishedPublication { bind_address, host_port }
     }
     fn write(x: EndpointPlanPublishedPublication, mut w: std.json.Writer) {
@@ -1289,8 +1286,7 @@ impl Wire for EndpointPlanPublished {
         check_object(n, ["kind", "protocol", "port", "publication", "name", "primary", "appProtocol", "scan"])?
         require_literal(n, "kind", "published")?
         let protocol = read_key<EndpointPlanPublishedProtocol>(n, "protocol")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let publication = read_key<EndpointPlanPublishedPublication>(n, "publication")?
         let name = optional_key<str>(n, "name")?
         let primary = optional_key<EndpointPlanPublishedPrimary>(n, "primary")?
@@ -1348,8 +1344,7 @@ impl Wire for KeyValueEndpoint {
     fn read(n: std.json.DocNode) -> KeyValueEndpoint fails { DecodeError } {
         check_object(n, ["scheme", "port"])?
         let scheme = read_key<KeyValueEndpointScheme>(n, "scheme")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         KeyValueEndpoint { scheme, port }
     }
     fn write(x: KeyValueEndpoint, mut w: std.json.Writer) {
@@ -1380,7 +1375,7 @@ impl Wire for ServiceDotenvPlan {
 impl Wire for RouteRef {
     fn read(n: std.json.DocNode) -> RouteRef fails { DecodeError } {
         check_object(n, ["index"])?
-        let index = read_key<f64>(n, "index")?
+        let index = read_key<u64>(n, "index")?
         RouteRef { index }
     }
     fn write(x: RouteRef, mut w: std.json.Writer) {
@@ -1441,8 +1436,8 @@ impl Wire for HealthcheckPlanExecutionTarget {
     }
 }
 
-impl Wire for HealthcheckPlanKind {
-    fn read(n: std.json.DocNode) -> HealthcheckPlanKind fails { DecodeError } {
+impl Wire for HealthcheckWireKind {
+    fn read(n: std.json.DocNode) -> HealthcheckWireKind fails { DecodeError } {
         match Wire.read<str>(n)? {
             "command" => .Command,
             "http" => .Http,
@@ -1451,7 +1446,7 @@ impl Wire for HealthcheckPlanKind {
             _ => fail error(.InvalidValue, "command | http | tcp | none"),
         }
     }
-    fn write(x: HealthcheckPlanKind, mut w: std.json.Writer) {
+    fn write(x: HealthcheckWireKind, mut w: std.json.Writer) {
         match x {
             .Command => w.str("command"),
             .Http => w.str("http"),
@@ -1480,8 +1475,7 @@ impl Wire for HealthcheckPlanTargetTransport {
 impl Wire for HealthcheckPlanTarget {
     fn read(n: std.json.DocNode) -> HealthcheckPlanTarget fails { DecodeError } {
         check_object(n, ["port", "transport", "names", "primary"])?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let transport = read_key<HealthcheckPlanTargetTransport>(n, "transport")?
         let names = read_key<Vec<str>>(n, "names")?
         let primary = read_key<bool>(n, "primary")?
@@ -1497,16 +1491,16 @@ impl Wire for HealthcheckPlanTarget {
     }
 }
 
-impl Wire for HealthcheckPlan {
-    fn read(n: std.json.DocNode) -> HealthcheckPlan fails { DecodeError } {
+impl Wire for HealthcheckWire {
+    fn read(n: std.json.DocNode) -> HealthcheckWire fails { DecodeError } {
         check_object(n, ["executionTarget", "user", "kind", "command", "target", "url", "port", "intervalSeconds", "timeoutSeconds", "retries", "startPeriodSeconds", "startIntervalSeconds"])?
         let execution_target = optional_key<HealthcheckPlanExecutionTarget>(n, "executionTarget")?
         let user = optional_key<str>(n, "user")?
-        let kind = read_key<HealthcheckPlanKind>(n, "kind")?
+        let kind = read_key<HealthcheckWireKind>(n, "kind")?
         let command = optional_key<CommandSpec>(n, "command")?
         let target = optional_key<HealthcheckPlanTarget>(n, "target")?
         let url = optional_key<str>(n, "url")?
-        let port = optional_key<f64>(n, "port")?
+        let port = optional_key<Port>(n, "port")?
         let interval_seconds = read_key<f64>(n, "intervalSeconds")?
         check_field_limits(n, "intervalSeconds", Limits { min: .Some(0.0) })?
         let timeout_seconds = read_key<f64>(n, "timeoutSeconds")?
@@ -1517,9 +1511,9 @@ impl Wire for HealthcheckPlan {
         check_field_limits(n, "startPeriodSeconds", Limits { min: .Some(0.0) })?
         let start_interval_seconds = optional_key<f64>(n, "startIntervalSeconds")?
         check_field_limits(n, "startIntervalSeconds", Limits { min: .Some(0.0) })?
-        HealthcheckPlan { execution_target, user, kind, command, target, url, port, interval_seconds, timeout_seconds, retries, start_period_seconds, start_interval_seconds }
+        HealthcheckWire { execution_target, user, kind, command, target, url, port, interval_seconds, timeout_seconds, retries, start_period_seconds, start_interval_seconds }
     }
-    fn write(x: HealthcheckPlan, mut w: std.json.Writer) {
+    fn write(x: HealthcheckWire, mut w: std.json.Writer) {
         w.begin_object()
         write_optional(mut w, "executionTarget", x.execution_target)
         write_optional(mut w, "user", x.user)
@@ -1573,8 +1567,7 @@ impl Wire for ListenerAuthorityApplication {
         require_literal(n, "owner", "application")?
         let daemon = read_key<str>(n, "daemon")?
         check_field_limits(n, "daemon", Limits { min_size: .Some(1) })?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let keep_alive = optional_key<ListenerAuthorityApplicationKeepAlive>(n, "keepAlive")?
         let variables = read_key<Vec<str>>(n, "variables")?
         check_field_limits(n, "variables", Limits { min_size: .Some(1) })?
@@ -1598,8 +1591,7 @@ impl Wire for ListenerAuthorityLauncher {
         require_literal(n, "owner", "launcher")?
         let daemon = read_key<str>(n, "daemon")?
         check_field_limits(n, "daemon", Limits { min_size: .Some(1) })?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let setting = read_key<str>(n, "setting")?
         check_field_limits(n, "setting", Limits { min_size: .Some(1) })?
         ListenerAuthorityLauncher { daemon, port, setting }
@@ -1620,8 +1612,7 @@ impl Wire for ListenerAuthorityImage {
         require_literal(n, "owner", "image")?
         let daemon = read_key<str>(n, "daemon")?
         check_field_limits(n, "daemon", Limits { min_size: .Some(1) })?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let setting = read_key<str>(n, "setting")?
         check_field_limits(n, "setting", Limits { min_size: .Some(1) })?
         let file = optional_key<str>(n, "file")?
@@ -2118,8 +2109,7 @@ impl Wire for ServicePlan {
         let secret_files = optional_key<Vec<SecretFilePlan>>(n, "secretFiles")?
         let build_secrets = optional_key<Vec<BuildSecretPlan>>(n, "buildSecrets")?
         let endpoints = read_key<Vec<EndpointPlan>>(n, "endpoints")?
-        let planned_port = optional_key<i64>(n, "plannedPort")?
-        check_field_limits(n, "plannedPort", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let planned_port = optional_key<Port>(n, "plannedPort")?
         let key_value_endpoint = optional_key<KeyValueEndpoint>(n, "keyValueEndpoint")?
         let dotenv = optional_key<ServiceDotenvPlan>(n, "dotenv")?
         let routes = read_key<Vec<RouteRef>>(n, "routes")?
@@ -2369,8 +2359,7 @@ impl Wire for RouteBackend {
         check_object(n, ["service", "protocol", "port", "host", "tls"])?
         let service = read_key<str>(n, "service")?
         let protocol = read_key<RouteBackendProtocol>(n, "protocol")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let host = optional_key<str>(n, "host")?
         let tls = optional_key<RouteBackendTls>(n, "tls")?
         RouteBackend { service, protocol, port, host, tls }
