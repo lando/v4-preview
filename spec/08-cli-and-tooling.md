@@ -147,7 +147,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:workspace:remove` | `workspace:remove` | `minimal` | Remove a stopped, clean, preserved workspace locally or over SSH; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4) |
 | `apps:workspace:run` | `workspace:run` | `minimal` | Run one declared container tooling task with typed inputs in a running workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:start` | `workspace:start` | `minimal` | Claim capacity and start a stopped workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:status` | `workspace:status` | `minimal` | Refresh workspace state, trust, and pending request status ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:status` | `workspace:status` | `minimal` | Refresh workspace state, trust, and the status of the latest pending request or the one `--request` names ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:stop` | `workspace:stop` | `minimal` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `meta:bun` | `bun` | `minimal` | Transparent embedded Bun argv proxy (§8.2.4) |
 | `meta:config` | `config` | `none` | Read, validate, or repair `<userConfRoot>/config.yml` |

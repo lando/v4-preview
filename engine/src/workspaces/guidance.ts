@@ -221,7 +221,11 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
   }
 };
 
-export const guidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): readonly [string, string] => {
+export const guidance = (
+  failure: TargetFailure,
+  receipt?: WorkspaceReceipt,
+  fallback?: string,
+): readonly [string, string] => {
   const [message, remediation] = failureGuidance(failure, receipt);
   const detail =
     failure.tag === "machine"
@@ -231,5 +235,5 @@ export const guidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
         : failure.tag === "admission" && failure.reason === "in-progress"
           ? `${inProgressAction}.`
           : undefined;
-  return [message, remediationForReceipt(receipt, remediation, detail)];
+  return [message, remediationForReceipt(receipt, fallback ?? remediation, detail)];
 };

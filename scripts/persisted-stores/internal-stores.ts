@@ -65,6 +65,11 @@ import {
   UpdateManifestStateSchema,
 } from "../../engine/src/update/manifest.ts";
 import {
+  WORKSPACE_CLIENT_VERSION,
+  WorkspaceClientState,
+  workspaceClientRequestTransitions,
+} from "../../engine/src/workspaces/client-state.ts";
+import {
   TargetState,
   WORKSPACE_TARGET_VERSION,
   targetOfferTransitions,
@@ -191,6 +196,24 @@ interface InternalPersistedStore {
 // Traefik acquisition state is a plain file that re-derives on decode failure,
 // not a versioned StateStore bucket, so it does not belong in this registry.
 export const INTERNAL_PERSISTED_STORES = [
+  {
+    id: "workspace-client",
+    schema: WorkspaceClientState,
+    version: WORKSPACE_CLIENT_VERSION,
+    source: { file: "engine/src/workspaces/client-state.ts", schema: "WorkspaceClientState" },
+    lifecycle: {
+      fields: {
+        "projects[].workspaces[].info.state": "observed",
+        "projects[].requests[].delivery": workspaceClientRequestTransitions,
+      },
+    },
+    appOwnership: {
+      retiredBy: "Workspace removal retires the client entry, not the clone's permanent project ID.",
+      foundBy: {
+        notNeeded: "A missing checkout does not retire the clone's identity or its remote recovery requests.",
+      },
+    },
+  },
   {
     id: "workspace-target",
     schema: TargetState,

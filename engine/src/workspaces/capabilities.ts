@@ -47,6 +47,7 @@ type WorkspaceControllerError =
 export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError;
 export type WorkspaceTargetError = WorkspaceCapabilityError | ReplayedOwnerFailure;
 export type WorkspaceActivationError = WorkspaceCapabilityError | StartAppError;
+export type WorkspaceMutationError = WorkspaceTargetError | WorkspaceActivationError;
 
 export type WorkspaceUseKind = "run" | "exec" | "attach" | "fetch" | "preview";
 export type WorkspaceSelection = Pick<WorkspaceIntent, "workspaceId" | "scope">;
