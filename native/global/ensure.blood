@@ -52,6 +52,13 @@ pub fn adopt_port_helper(ctx: EnsureRuntimeContext, http: u64, https: u64)
     with_router(ctx.paths, { held => try router.record_port_helper(held, routes, lists, http, https) })?
 }
 
+/// Remember a port helper that was installed but does not answer yet.
+pub fn note_port_helper(ctx: EnsureRuntimeContext)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    let routes = router.route_paths(ctx.paths.global_app_root)
+    with_router(ctx.paths, { held => try router.note_port_helper(held, routes) })?
+}
+
 /// Start `services` of a loaded plan. The router gets its host ports first, and
 /// other ones when the engine turns those down.
 fn apply_global(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: LoadedGlobal, services: Vec<str>, lists: router.PortLists)

@@ -42,7 +42,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .CertificateAuthority { .. } => "CaError"
         .ShellProfile { .. } => "ShellProfileIntegrationError"
         .RouterChange(.Changed) => "HostChangeStaleError"
-        .RouterChange(.InstallFailed) => "HostChangeFailedError"
+        .RouterChange(.InstallFailed { .. }) => "HostChangeFailedError"
         .RouterChange(_) => "RouterSetupError"
         .TrustChange { stale, .. } => if stale { "HostChangeStaleError" } else { "HostChangeFailedError" }
     }
@@ -74,7 +74,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .ShutdownInventory => "Restore access to the managed runtime API, then retry `lando poweroff`.",
         .ShutdownBusy { .. } => "Stop the named containers through their owning app or provider, then retry `lando poweroff`.",
         .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
-        .RouterChange(.InstallFailed) => "Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports.",
+        .RouterChange(.InstallFailed { .. }) => "Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports.",
         .RouterChange(_) => "Rerun `lando setup` so Lando can plan it again.",
         .BundleFetch(download) => "${download.remediation()} Then run `lando setup` to finish installing the Lando runtime.",
         .TrustChange { stale, .. } => if stale { "Rerun `lando setup` so Lando can plan it again." }

@@ -327,12 +327,12 @@ fn checked_sudo_args(session: SudoSession, command: Vec<str>, owns_ticket: view 
 
 layer SudoSocketRunner(session: SudoSession, owns_ticket: view std.cell.Cell<bool>): socket_proxy.Runner needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
     fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } {
-        let args = checked_sudo_args(session, command.argv(), owns_ticket) ?? fail .InstallFailed
-        let output = run_capture(session.program, args, 30_000_000_000) ?? fail .InstallFailed
+        let args = checked_sudo_args(session, command.argv(), owns_ticket) ?? fail .InstallFailed { exit: .None }
+        let output = run_capture(session.program, args, 30_000_000_000) ?? fail .InstallFailed { exit: .None }
         match output.status {
             .Code { code: 0 } => {},
-            .Code { code: 3 | 5 } => fail .Changed,
-            _ => fail .InstallFailed,
+            .Code { code } => fail .InstallFailed { exit: .Some(code) },
+            _ => fail .InstallFailed { exit: .None },
         }
     }
 }
@@ -351,7 +351,7 @@ pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, sess
     }
     match result {
         .Ok(_) => return .Ok(()),
-        .Err(.Changed) if terminal => {},
+        .Err(.Changed | .InstallFailed { exit: .Some(3 | 5) }) if terminal => {},
         .Err(error) => return .Err(.RouterChange(error)),
     }
     let fresh = provide { socket_proxy.LinuxHost(offer.paths) } { try socket_proxy.plan(offer.request) }
@@ -373,7 +373,7 @@ pub enum RouterHelper {
     Declined { summary: str, reason: str, manual: str },
     /// Administrator access was not given.
     Refused(Failure),
-    Failed(Failure),
+    Failed(socket_proxy.Failure),
     /// The helper forwards ports 80 and 443 to these.
     Installed { http: u64, https: u64 },
 }
@@ -389,7 +389,7 @@ pub fn offer_router(offer: RouterOffer, terminal: bool) -> RouterHelper
     if !agreed {
         return .Declined { summary: details.summary.clone(), reason: details.reason.clone(), manual: "`sudo ${std.text.join(offer.proposal.argv().map { arg => quote_trust_word(arg) }, " ")}`" }
     }
-    let approved = socket_proxy.approve(offer.proposal, .Terminal) ?? return .Failed(.RouterChange(.NotApproved))
+    let approved = socket_proxy.approve(offer.proposal, .Terminal) ?? return .Failed(.NotApproved)
     let owns_ticket = std.cell.Cell.new(false)
     let session = match require_sudo(RouterInteraction { yes: false, terminal }, "${details.summary[..1].lower()}${details.summary[1..]}", owns_ticket) {
         .Ok(session) => session.clone(),
@@ -399,7 +399,7 @@ pub fn offer_router(offer: RouterOffer, terminal: bool) -> RouterHelper
     let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(session, owns_ticket) } { try socket_proxy.apply(approved) }
     match applied {
         .Ok(_) => .Installed { http: details.http_target.to_u64(), https: details.https_target.to_u64() },
-        .Err(error) => .Failed(.RouterChange(error)),
+        .Err(error) => .Failed(error),
     }
 }
 

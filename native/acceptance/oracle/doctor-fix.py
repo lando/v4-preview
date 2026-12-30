@@ -31,14 +31,15 @@ exec /become --reuid=0 --regid=0 --clear-groups "$@"
 """
 
 
-def run(binary: Path, home: Path, form: str, answer: bytes | None, prefix: list[str]) -> tuple[int, str, str]:
-    env = {
+def run(binary: Path, home: Path, form: str, answer: bytes | None, prefix: list[str], section: str = "lando-roots",
+        env: dict[str, str] | None = None, seconds: int = 60) -> tuple[int, str, str]:
+    env = env or {
         "HOME": str(home), "PATH": f"{home}/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TERM": "dumb",
         "LANDO_CONFIG__TELEMETRY__ENABLED": "false",
     }
-    argv = [*prefix, str(binary), "doctor", "--fix", "--section=lando-roots", f"--format={form}"]
+    argv = [*prefix, str(binary), "doctor", "--fix", f"--section={section}", f"--format={form}"]
     if answer is None:
-        done = subprocess.run(argv, cwd=home, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        done = subprocess.run(argv, cwd=home, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
         return done.returncode, done.stdout.decode(), done.stderr.decode()
     master, slave = pty.openpty()
     child = subprocess.Popen(argv, cwd=home, env=env, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
@@ -46,7 +47,7 @@ def run(binary: Path, home: Path, form: str, answer: bytes | None, prefix: list[
     os.close(slave)
     seen, out, asked = b"", b"", 0
     open_fds = [master, child.stdout.fileno()]
-    limit = time.monotonic() + 60
+    limit = time.monotonic() + seconds
     while open_fds and time.monotonic() < limit:
         for fd in select.select(open_fds, [], [], 0.5)[0]:
             try:

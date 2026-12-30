@@ -216,6 +216,13 @@ pub fn record_port_helper(held: state.RouterMutation, paths: RoutePaths, lists: 
     publish_acquisition(held, paths, .Obj(record))?
 }
 
+/// Record that the port helper is there although its sockets do not answer yet.
+pub fn note_port_helper(held: state.RouterMutation, paths: RoutePaths) needs { std.sys.Fs } fails { PortError } {
+    if read_acquisition(paths)? is .Some(value) {
+        publish_acquisition(held, paths, value.put_path(["helperInstalled"], .Bool(true)))?
+    }
+}
+
 /// Every port of `scheme` that was tried and why it cannot be used. The engine's
 /// refusal counts before what this host says.
 fn PortProbe.failures(mut probe: PortProbe, scheme: str, ports: Vec<u64>, by_engine: Map<u64, str>) -> Vec<state.Json> needs { std.sys.Net } {
