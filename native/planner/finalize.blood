@@ -58,10 +58,10 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         }
     }
     let filled_route_keys = Vec.new<str>()
-    if route is .Some(info) && draft.route_hostname_env_keys.len() > 0 {
+    if route is .Some(info) && info.hostname is .Some(hostname) {
         for key in draft.route_hostname_env_keys.clone() {
             if plan_env_get(draft.environment.clone(), key.clone()) is .None {
-                env_text(mut draft, key, info.hostname)
+                env_text(mut draft, key, hostname)
                 filled_route_keys.push(key.clone())
             }
         }

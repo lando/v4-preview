@@ -650,6 +650,10 @@ pub fn canonical_image_reference(reference: str) -> str {
     "${if hub { "docker.io" } else { registry }}/${name}${suffix}".clone()
 }
 
+pub fn same_image(a: str, b: str) -> bool {
+    canonical_image_reference(a) == canonical_image_reference(b)
+}
+
 pub fn canonical_image_repository(reference: str) -> str {
     let full = canonical_image_reference(reference)
     let last_slash = full.rfind("/") ?? 0u64
@@ -765,7 +769,6 @@ pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFi
     if config.framework is .Some(_) { return .Some(data_refuse(name, "framework")) }
     if config.package_root is .Some(_) { return .Some(data_refuse(name, "packageRoot")) }
     if config.package_cache is .Some(_) { return .Some(data_refuse(name, "packageCache")) }
-    if config.disableEndpoints { return .Some(data_refuse(name, "disableEndpoints")) }
     if !allowed.cnf && config.cnf is .Some(cnf) { if cnf.len() > 0 { return .Some(data_refuse(name, "cnf")) } }
     if !allowed.conf && config.conf is .Some(conf) { if conf.len() > 0 { return .Some(data_refuse(name, "conf")) } }
     if config.config_files is .Some(files) {

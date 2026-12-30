@@ -80,7 +80,7 @@ fn check_route(value: std.json.Value, path: [str], index: u64) -> std.Result<(),
         }
         if key == "scheme" {
             match vs[i] {
-                .Str { value } => if value != "http" && value != "https" {
+                .Str { value } => if value != "http" && value != "https" && value != "both" {
                     return .Err(unsupported_setting(append_str_path(path, key)))
                 },
                 _ => return .Err(unsupported_setting(append_str_path(path, key))),
@@ -346,8 +346,7 @@ fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> 
     }
 }
 
-pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
-    let .Some(raw) = request.raw_document.clone() else { return .Ok(()) }
+pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<(), Issue> {
     let .Object { keys, values } = raw else { return .Ok(()) }
     let ks = keys.view_of()
     let vs = values.view_of()
@@ -377,7 +376,7 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
             let raw_ref = match raw_field(svs[j].clone(), "type") {
                 .Some(.Str { value }) => value,
                 _ => {
-                    match request.document.services.lookup(name.clone()) {
+                    match document.services.lookup(name.clone()) {
                         .Some(config) => service_reference(config),
                         .None => "lando",
                     }

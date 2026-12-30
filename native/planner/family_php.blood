@@ -14,25 +14,6 @@ fn php_claims() -> Vec<str> {
     ]
 }
 
-fn php_canonical_image(reference: str) -> str {
-    let slash = reference.find("/") ?? 999999u64
-    let first = if slash >= 999999u64 { reference.clone() } else { reference[0..slash].clone() }
-    let explicit = slash < 999999u64 && (first.contains(".") || first.contains(":") || first == "localhost")
-    let registry = if explicit { first.clone() } else { "docker.io".clone() }
-    let hub = registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io"
-    let mut_name = if explicit { reference[slash + 1..reference.len()].clone() } else { reference.clone() }
-    if hub && !mut_name.contains("/") { mut_name = "library/${mut_name}".clone() }
-    let last_slash = mut_name.rfind("/") ?? 999999u64
-    let base = if last_slash >= 999999u64 { mut_name.clone() } else { mut_name[last_slash + 1..mut_name.len()].clone() }
-    let tagged = base.contains(":")
-    let suffix = if tagged || mut_name.contains("@") { "" } else { ":latest".clone() }
-    if hub { "docker.io/${mut_name}${suffix}".clone() } else { "${registry}/${mut_name}${suffix}".clone() }
-}
-
-fn php_same_image(a: str, b: str) -> bool {
-    php_canonical_image(a.clone()) == php_canonical_image(b.clone())
-}
-
 fn php_build_has_context(config: ServiceConfig) -> bool {
     let .Some(build) = config.build.clone() else { return false }
     php_json_field(build, "context").is_some()
@@ -51,7 +32,7 @@ fn php_image_tag_head_valid(text: str) -> bool {
 }
 
 fn php_image_suite(reference: str) -> Option<str> {
-    let canonical = php_canonical_image(reference)
+    let canonical = canonical_image_reference(reference)
     let prefix = "docker.io/library/php:"
     if !canonical.starts_with(prefix) { return .None }
     let rest = canonical[prefix.len()..canonical.len()].clone()
@@ -84,7 +65,7 @@ fn php_policy(config: ServiceConfig, version: str, via: str) -> PhpPolicy {
         "context-build".clone()
     } else {
         match config.image.clone() {
-            .Some(image) => if php_same_image(image.clone(), stock_apache) || php_same_image(image, stock_via) { "stock".clone() } else { "image".clone() },
+            .Some(image) => if same_image(image.clone(), stock_apache) || same_image(image, stock_via) { "stock".clone() } else { "image".clone() },
             .None => "stock".clone(),
         }
     }
@@ -765,45 +746,6 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
 
 fn php_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     php_resolve_inner(ctx, config, mut draft)
-}
-
-fn php_tooling_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
-    let _ = drafts.len()
-}
-
-fn php_tooling_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
-    let seen_xdebug = false
-    let seen_composer = false
-    for i in 0..drafts.len() {
-        let draft = drafts[i].clone()
-        if !draft.plan_type.starts_with("php:") {
-            drafts[i] = draft
-            continue
-        }
-        let kept = Vec.new<ToolingTaskSpec>()
-        for task in draft.tooling_tasks.clone() {
-            if task.name == "xdebug" {
-                if seen_xdebug { continue }
-                seen_xdebug = true
-            } else if task.name == "composer" {
-                if seen_composer { continue }
-                seen_composer = true
-            }
-            kept.push(task.clone())
-        }
-        let mut_draft = draft
-        mut_draft.tooling_tasks = kept
-        drafts[i] = mut_draft
-    }
-    .Ok(())
-}
-
-pub fn php_tooling_feature() -> AppFeature {
-    AppFeature {
-        id: "service-lando.php.tooling".clone(),
-        declare_endpoints: php_tooling_declare,
-        apply: php_tooling_apply,
-    }
 }
 
 pub fn php_family() -> Family {

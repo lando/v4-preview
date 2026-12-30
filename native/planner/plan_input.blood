@@ -121,7 +121,6 @@ pub struct ServiceConfig {
     @std.Json(rename: "projectUser")
     pub project_user: Option<std.json.Value> = .None,
     pub scanner: Option<std.json.Value> = .None,
-    pub disableEndpoints: bool = false,
 }
 
 @derive(std.Json)
@@ -141,34 +140,8 @@ pub struct Document {
     pub configs: Option<std.json.Value> = .None,
 }
 
-@derive(std.Json)
-pub struct PlanRequest {
-    pub document: Document,
-    pub host: HostFacts,
-    @std.Json(rename: "appRoot")
-    pub app_root: str,
-    @std.Json(rename: "dataRoot")
-    pub data_root: str,
-    @std.Json(rename: "dataName")
-    pub data_name: str = "",
-    @std.Json(rename: "repoGroupKey")
-    pub repo_group_key: Option<str> = .None,
-    @std.Json(rename: "resolvedAt")
-    pub resolved_at: str,
-    pub source: str = "",
-    pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
-    pub capabilities: Capabilities = Capabilities {},
-    pub raw_document: Option<std.json.Value> = .None,
-}
-
-pub struct LoadScoped {
-    pub document: Document,
-    pub source: str = "",
-    pub raw_document: Option<std.json.Value> = .None,
-}
-
+// What planning observes besides the Landofile and the host.
 pub struct PlanConfig {
-    pub app_root: str,
     pub data_root: str,
     pub data_name: str = "",
     pub repo_group_key: Option<str> = .None,
@@ -177,9 +150,24 @@ pub struct PlanConfig {
     pub capabilities: Capabilities = Capabilities {},
 }
 
-@derive(std.Json)
-pub struct PlanEnvelope {
-    pub plan: PlanRequest,
+// The settings families read, out of a document the loader accepted.
+pub fn typed_document(loaded: landofile.LoadScoped) -> std.Result<Document, Issue> {
+    match try std.json.decode<Document>(loaded.document.encode()) {
+        .Ok(document) => {
+            for name in document.services.keys() {
+                let .Some(config) = document.services.lookup(name) else { continue }
+                if config.r#type is .Some(_) { continue }
+                config.r#type = .Some(inferred_type(name, config))
+                document.services.insert(name.clone(), move config)
+            }
+            .Ok(document)
+        },
+        .Err(_) => .Err(Issue {
+            tag: "Unsupported", path: ["document"],
+            message: "Unsupported value shape in ${loaded.entry_file}.",
+            remediation: "Use the documented form of each setting, or wait for its planner feature.",
+        }),
+    }
 }
 
 pub fn string_value(value: Option<std.json.Value>, fallback: str) -> str {
@@ -211,23 +199,38 @@ pub fn primary_service_name(document: Document) -> str {
     ""
 }
 
-fn inferred_reference(image: str, name: str) -> bool {
-    image == name || image.starts_with("${name}:")
+// The type a service without `type:` gets: from its image, else its own name.
+fn inferred_type(name: str, config: ServiceConfig) -> str {
+    if config.image is .Some(image) {
+        for major in ["26", "24", "22"] { if image.starts_with("node:${major}") { return "node:${major}" } }
+        if image.starts_with("node:") { return "node:lts" }
+        for r#type in ["postgres", "mysql", "mariadb", "redis", "nginx"] { if image_is(image, r#type) { return r#type.clone() } }
+        if image_is(image, "httpd") { return "apache" }
+        for reference in ["php:8.2", "php:8.3"] { if image.starts_with(reference) { return reference.clone() } }
+        for (repository, language) in [("python", "python"), ("ruby", "ruby"), ("golang", "go")] {
+            if language_type(image, repository, language) is .Some(reference) { return reference }
+        }
+    }
+    let has_artifact = config.image is .Some(_) || (config.build is .Some(build) && object_field(build, "context") is .Some(_))
+    if has_artifact && catalog_type(name) is .None { "lando" } else { name.clone() }
+}
+
+// `python:3.12-slim` runs as type `python:3.12` when that version is registered.
+fn language_type(image: str, repository: str, language: str) -> Option<str> {
+    let prefix = "docker.io/library/${repository}:"
+    let canonical = canonical_image_reference(image)
+    if !canonical.starts_with(prefix) { return .None }
+    let tag = canonical[prefix.len()..]
+    let version = tag[0..tag.find("-") ?? tag.find("@") ?? tag.len()]
+    let dot = version.find(".") ?? version.len()
+    if dot == version.len() { return .None }
+    let minor = version[dot + 1..]
+    let reference = "${language}:${version[0..dot]}.${minor[0..minor.find(".") ?? minor.len()]}"
+    if catalog_type(reference) is .Some(_) { .Some(reference) } else { .None }
 }
 
 pub fn service_reference(config: ServiceConfig) -> str {
-    match config.r#type {
-        .Some(reference) => reference.clone(),
-        .None => {
-            let .Some(image) = config.image.clone() else { return "lando" }
-            if inferred_reference(image.clone(), "postgres") { return "postgres" }
-            if inferred_reference(image.clone(), "mysql") { return "mysql" }
-            if inferred_reference(image.clone(), "mariadb") { return "mariadb" }
-            if inferred_reference(image.clone(), "redis") { return "redis" }
-            if inferred_reference(image.clone(), "nginx") { return "nginx" }
-            "lando"
-        },
-    }
+    config.r#type.clone() ?? "lando"
 }
 
 // A resolved expression leaves only route/service templates in authored strings.
@@ -258,20 +261,6 @@ fn raw_field(value: std.json.Value, key: str) -> Option<std.json.Value> {
         },
         _ => .None,
     }
-}
-
-// Narrow boundary accessor for the loaded document contract.
-pub fn load_plan_request(input: str) -> Option<PlanRequest> {
-    let decoded = try std.json.decode<PlanEnvelope>(input)
-    let .Ok(envelope) = decoded else { return .None }
-    let req = envelope.plan
-    let parsed = std.json.Value.parse(input) catch { std.json.Bad { .. } => return .Some(req) }
-    if raw_field(parsed, "plan") is .Some(plan_value) {
-        if raw_field(plan_value, "document") is .Some(document_value) {
-            req.raw_document = .Some(document_value)
-        }
-    }
-    .Some(req)
 }
 
 pub fn unsupported_setting(path: [str]) -> Issue {

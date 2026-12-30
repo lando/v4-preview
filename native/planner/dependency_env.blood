@@ -148,12 +148,12 @@ fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
     ])
 }
 
-fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str) -> std.json.Value {
+fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str, mapping: Option<str>) -> std.json.Value {
     json_object([
         ("artifact", json_str(artifact_sha)),
         ("identity", identity.clone()),
         ("kind", json_str(group_kind)),
-        ("mapping", json_null()),
+        ("mapping", if mapping is .Some(value) { json_str(value) } else { json_null() }),
         ("owner", json_str(owner)),
         ("platform", json_null()),
         ("source", json_str(source)),
@@ -200,7 +200,8 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
                 app.source["${ctx.app_root}/".len()..app.source.len()].clone()
             } else { ".." }
             let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft.clone())))
-            let key_value = dep_build_key(intent.kind.clone(), intent.identity.clone(), target.clone(), source.clone(), owner.clone(), artifact_sha)
+            let key_value = dep_build_key(intent.kind.clone(), intent.identity.clone(), target.clone(), source.clone(), owner.clone(), artifact_sha,
+                if project is .Some(_) { .Some("keep-id") } else { .None })
             let key = canonical_json(key_value.clone())
             let digest = sha256_hex(key.clone())
             let store = "lando-${segment(ctx.data_slug, 58)}--env--${segment(intent.kind, 32)}-${digest[0..16]}"

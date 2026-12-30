@@ -56,48 +56,66 @@ fn is_token_count(name: str, value: str) -> bool {
     }
 }
 
-fn collect_committed(mut digests: Vec<str>, values: Option<std.json.Value>, is_secret: fn(str) -> bool) {
-    let .Some(.Object { keys, values: entries }) = values else { return }
+// The value is written in a layer the team shares, exactly as it is used.
+fn is_shared_literal(origins: AuthoredOrigins, path: Vec<landofile.PathPart>) -> bool {
+    let .Some(origin) = origins.exact(path) else { return false }
+    origin.literal && match origin.layer { .Base | .Dist | .Upstream | .Canonical => true, .Local | .User => false }
+}
+
+struct LiteralScan {
+    origins: AuthoredOrigins,
+    digests: Vec<str> = [],
+}
+
+fn collect_committed(mut scan: LiteralScan, map: std.json.Value, path: Vec<landofile.PathPart>, is_secret: fn(str) -> bool) {
+    let .Object { keys, values } = map else { return }
     let names = keys.view_of()
-    let raw = entries.view_of()
+    let entries = values.view_of()
     for i in 0..names.len() {
-        let .Some(value) = raw_string(raw[i]) else { continue }
-        // An expression is not a literal, whatever it resolves to.
-        if value.contains("{{") || value.contains("$${") || !is_secret(names[i]) || is_token_count(names[i], value) { continue }
+        let .Some(value) = raw_string(entries[i]) else { continue }
+        if !is_secret(names[i]) || is_token_count(names[i], value) { continue }
+        if !is_shared_literal(scan.origins, child_path(path, .Key(names[i].clone()))) { continue }
         let digest = sha256_hex(value)
-        if !digests.contains(digest) { digests.push(digest) }
+        if !scan.digests.contains(digest) { scan.digests.push(digest) }
     }
 }
 
-fn collect_step_environments(mut digests: Vec<str>, steps: Option<std.json.Value>) {
-    let .Some(.List { items }) = steps else { return }
-    for step in items.view_of() { collect_committed(mut digests, object_field(step, "env"), is_secret_env_name) }
+fn collect_environment(mut scan: LiteralScan, owner: std.json.Value, path: Vec<landofile.PathPart>, field: str) {
+    if object_field(owner, field) is .Some(map) { collect_committed(mut scan, map, child_path(path, .Key(field.clone())), is_secret_env_name) }
 }
 
-fn object_values(value: Option<std.json.Value>) -> Vec<std.json.Value> {
-    let out: Vec<std.json.Value> = []
-    if value is .Some(.Object { values, .. }) { for item in values.view_of() { out.push(item.clone()) } }
+fn collect_steps(mut scan: LiteralScan, steps: std.json.Value, path: Vec<landofile.PathPart>) {
+    let .List { items } = steps else { return }
+    let entries = items.view_of()
+    for i in 0..entries.len() { collect_environment(mut scan, entries[i], child_path(path, .Index(i)), "env") }
+}
+
+fn section(document: std.json.Value, name: str) -> Vec<(str, std.json.Value)> {
+    let out = Vec.new<(str, std.json.Value)>()
+    if object_field(document, name) is .Some(.Object { keys, values }) {
+        for i in 0..keys.view_of().len() { out.push((keys.view_of()[i].clone(), values.view_of()[i].clone())) }
+    }
     out
 }
 
-pub fn committed_literal_digests(document: std.json.Value) -> Option<Vec<str>> {
-    let digests: Vec<str> = []
-    for service in object_values(object_field(document, "services")) {
-        collect_committed(mut digests, object_field(service, "environment"), is_secret_env_name)
-        if object_field(service, "dotenv") is .Some(dotenv) {
-            collect_committed(mut digests, object_field(dotenv, "values"), is_secret_env_name)
+pub fn committed_literal_digests(document: std.json.Value, origins: AuthoredOrigins) -> Option<Vec<str>> {
+    let scan = LiteralScan { origins: origins.clone() }
+    for (name, service) in section(document, "services") {
+        let path: Vec<landofile.PathPart> = [.Key("services"), .Key(name.clone())]
+        collect_environment(mut scan, service, path, "environment")
+        if object_field(service, "dotenv") is .Some(dotenv) { collect_environment(mut scan, dotenv, child_path(path, .Key("dotenv")), "values") }
+        if object_field(service, "creds") is .Some(creds) {
+            collect_committed(mut scan, creds, child_path(path, .Key("creds")), { field => field == "password" || field == "rootPassword" })
         }
-        collect_committed(mut digests, object_field(service, "creds"), { name => name == "password" || name == "rootPassword" })
     }
-    if object_field(document, "toolingDefaults") is .Some(defaults) {
-        collect_committed(mut digests, object_field(defaults, "env"), is_secret_env_name)
+    if object_field(document, "toolingDefaults") is .Some(defaults) { collect_environment(mut scan, defaults, [.Key("toolingDefaults")], "env") }
+    for (name, task) in section(document, "tooling") {
+        let path: Vec<landofile.PathPart> = [.Key("tooling"), .Key(name.clone())]
+        collect_environment(mut scan, task, path, "env")
+        if object_field(task, "cmds") is .Some(steps) { collect_steps(mut scan, steps, child_path(path, .Key("cmds"))) }
     }
-    for task in object_values(object_field(document, "tooling")) {
-        collect_committed(mut digests, object_field(task, "env"), is_secret_env_name)
-        collect_step_environments(mut digests, object_field(task, "cmds"))
-    }
-    for steps in object_values(object_field(document, "events")) { collect_step_environments(mut digests, .Some(steps.clone())) }
-    if digests.is_empty() { return .None }
-    digests.sort()
-    .Some(digests)
+    for (name, steps) in section(document, "events") { collect_steps(mut scan, steps, [.Key("events"), .Key(name.clone())]) }
+    if scan.digests.is_empty() { return .None }
+    scan.digests.sort()
+    .Some(scan.digests)
 }

@@ -1,11 +1,5 @@
 namespace planner
 
-pub struct RouteInfo {
-    pub hostname: str,
-    pub indexes: Vec<u64>,
-    pub hostnames: Vec<str> = [],
-}
-
 fn finalize_env_value_text(value: plan.EnvironmentValue) -> Option<str> {
     match value {
         .String { value } => .Some(value.clone()),

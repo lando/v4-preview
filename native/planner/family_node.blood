@@ -55,9 +55,7 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     } })
     let authored_user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
     if authored_user is .Some(user) { draft.user = .Some(user.clone()) }
-    if !draft.config.disableEndpoints {
-        add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
-    }
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
 }
 
 fn app_mount_disabled_for_node(config: ServiceConfig) -> bool {

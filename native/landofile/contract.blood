@@ -65,6 +65,8 @@ pub struct Origin {
     pub authored_path: Vec<PathPart> = [],
     pub line: u64 = 0,
     pub column: u64 = 0,
+    // The value is the text written in the file, not the result of an expression.
+    pub literal: bool = false,
 }
 
 pub struct ValueOrigin {

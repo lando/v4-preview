@@ -36,7 +36,7 @@ fn lang_validate_listener(service_name: str, config: ServiceConfig, variables: V
             .Str { value: text } => match lang_has_literal_port(.Str { value: text.clone() }) {
                 .Some(value) => std.num.parse_u64(value) ?? 0u64,
                 .None => return .Err(validation_issue(path.clone(),
-                    "${variable} is ${json_quote(text)}, which is not a TCP port number.",
+                    "${variable} is ${json_str(text).encode()}, which is not a TCP port number.",
                     "Remove it and set port: instead; Lando sets ${variable} from port:.")),
             },
             .Number { .. } => match lang_has_literal_port(raw.clone()) {
@@ -122,25 +122,6 @@ fn lang_listener_authority(preset: LangPreset, port: plan.Port, keep_alive: bool
     } }
 }
 
-fn lang_canonical_image(reference: str) -> str {
-    let slash = reference.find("/") ?? 999999u64
-    let first = if slash >= 999999u64 { reference.clone() } else { reference[0..slash].clone() }
-    let explicit = slash < 999999u64 && (first.contains(".") || first.contains(":") || first == "localhost")
-    let registry = if explicit { first.clone() } else { "docker.io" }
-    let hub = registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io"
-    let name = if explicit { reference[slash + 1..reference.len()].clone() } else { reference.clone() }
-    let full = if hub && !name.contains("/") { "library/${name}" } else { name.clone() }
-    let last_slash = full.rfind("/") ?? 999999u64
-    let base = if last_slash >= 999999u64 { full.clone() } else { full[last_slash + 1..full.len()].clone() }
-    let tagged = base.contains(":") || full.contains("@")
-    let suffix = if tagged { "" } else { ":latest" }
-    if hub { "docker.io/${full}${suffix}" } else { "${registry}/${full}${suffix}" }
-}
-
-fn lang_same_image(a: str, b: str) -> bool {
-    lang_canonical_image(a) == lang_canonical_image(b)
-}
-
 fn lang_build_has_context(config: ServiceConfig) -> bool {
     let .Some(build) = config.build.clone() else { return false }
     match build {
@@ -157,7 +138,7 @@ fn lang_build_has_context(config: ServiceConfig) -> bool {
 fn lang_image_outside_toolchain(config: ServiceConfig, stock: str) -> bool {
     if lang_build_has_context(config.clone()) { return true }
     match config.image {
-        .Some(image) => !lang_same_image(image, stock),
+        .Some(image) => !same_image(image, stock),
         .None => false,
     }
 }

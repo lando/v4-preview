@@ -134,5 +134,5 @@ fn apply_db_clients(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.
 }
 
 pub fn php_db_client_feature() -> AppFeature {
-    AppFeature { id: "service-lando.php.db-client", declare_endpoints: php_tooling_declare, apply: apply_db_clients }
+    AppFeature { id: "service-lando.php.db-client", declare_endpoints: declare_no_endpoints, apply: apply_db_clients }
 }

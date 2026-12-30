@@ -101,6 +101,15 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { persist: true, extra_args: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
+    let overrides = if draft.config.command is .Some(_) { "command" } else if draft.config.entrypoint is .Some(_) { "entrypoint" } else { "" }
+    let managed = if draft.config.creds is .Some(creds) && creds.password is .Some(_) { "creds.password" } else if draft.config.persist is .Some(_) { "persist" } else { "" }
+    if !overrides.is_empty() && !managed.is_empty() {
+        return .Err(Issue {
+            tag: "ServiceFeatureError", path: ["services", name.clone(), overrides.clone()],
+            message: "Redis authored ${overrides} cannot be combined with ${managed}; remove the startup override or the managed Redis option.",
+            remediation: "Remove the Redis startup override or the managed Redis option so they are not combined, then re-run.",
+        })
+    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? REDIS_DEFAULT_PORT
     draft.plan_type = "redis"

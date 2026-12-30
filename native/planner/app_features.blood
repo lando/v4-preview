@@ -11,8 +11,10 @@ pub struct AppFeature {
     pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> std.Result<(), Issue>,
 }
 
+pub fn declare_no_endpoints(_ctx: PlannerContext, mut _drafts: Vec<ServiceDraft>) {}
+
 pub fn builtin_app_features() -> Vec<AppFeature> {
-    [nginx_php_fpm_wire_feature(), php_db_client_feature(), php_tooling_feature()]
+    [nginx_php_fpm_wire_feature(), php_db_client_feature()]
 }
 
 pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
