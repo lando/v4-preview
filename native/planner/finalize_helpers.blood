@@ -223,6 +223,42 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
         },
         .None => {},
     }
+    match step.build_key_inputs {
+        .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
+        .None => {},
+    }
+    if step.acquisitions.len() > 0 {
+        let items = Vec.new<std.json.Value>()
+        for acquisition in step.acquisitions.clone() {
+            match acquisition {
+                .File { value } => items.push(json_object([
+                    ("kind", json_str("file")),
+                    ("url", json_str(value.url)),
+                    ("sha256", json_str(value.sha256)),
+                    ("contextName", json_str(value.context_name)),
+                    ("path", json_str(value.path)),
+                    ("executable", json_bool(value.executable)),
+                ])),
+                .Npm { value } => items.push(json_object([
+                    ("kind", json_str("npm")),
+                    ("name", json_str(value.name)),
+                    ("version", json_str(value.version)),
+                    ("contextName", json_str(value.context_name)),
+                    ("destination", json_str(value.destination)),
+                ])),
+                .Git { value } => items.push(json_object([
+                    ("kind", json_str("git")),
+                    ("url", json_str(value.url)),
+                    ("contextName", json_str(value.context_name)),
+                    ("destination", json_str(value.destination)),
+                ])),
+            }
+        }
+        fields.push(("acquisitions", json_array(items)))
+    }
+    if step.depends_on.len() > 0 {
+        fields.push(("dependsOn", json_str_array(step.depends_on.clone())))
+    }
     match step.user {
         .Some(user) => fields.push(("user", json_str(user))),
         .None => {},

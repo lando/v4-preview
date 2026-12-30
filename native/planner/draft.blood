@@ -74,6 +74,9 @@ pub struct BuildStepSpec {
     pub command: plan.CommandSpec,
     pub user: Option<str> = .None,
     pub advisory: Option<AdvisorySpec> = .None,
+    pub build_key_inputs: Option<Map<str, std.json.Value>> = .None,
+    pub acquisitions: Vec<plan.ServiceBuildAcquisition> = [],
+    pub depends_on: Vec<str> = [],
 }
 
 pub struct EndpointSpec {
@@ -90,6 +93,7 @@ pub struct ToolingTaskSpec {
     pub description: str,
     pub wrapper: bool = false,
     pub when_stopped: Option<str> = .None,
+    pub user: Option<str> = .None,
 }
 
 pub struct LauncherSpec {
@@ -141,6 +145,7 @@ pub struct ServiceDraft {
     pub database: Option<plan.ServiceDatabase> = .None,
     pub data_version: Option<plan.ServiceDataVersion> = .None,
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
+    pub log_sources: Vec<plan.LogSource> = [],
     pub init: bool = true,
 }
 

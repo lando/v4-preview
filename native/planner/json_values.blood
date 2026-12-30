@@ -47,3 +47,12 @@ pub fn json_str_array(values: Vec<str>) -> std.json.Value {
     for value in values { items.push(json_str(value)) }
     json_array(items)
 }
+
+pub fn json_map(values: Map<str, std.json.Value>) -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    for key in values.keys_view() {
+        let .Some(value) = values.lookup(key.clone()) else { continue }
+        fields.push((key.clone(), value.clone()))
+    }
+    json_object(fields)
+}
