@@ -1,0 +1,7 @@
+Package {
+    name: "fetch_probe"
+    entry: "fetch_probe.main"
+    caps: [.Stdio, .Env, .Net, .Fs, .Random, .Clock]
+    ffi: Ffi {}
+    deps: [Dep { name: "fetch", caps: [], allow_ffi: true }]
+}

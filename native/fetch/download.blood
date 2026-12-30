@@ -1,0 +1,165 @@
+namespace fetch
+
+pub fn download_tag(error: Failure) -> str {
+    match error {
+        .SourceForbidden | .DestinationEscape => "DownloadSourceForbiddenError",
+        .Checksum => "DownloadChecksumError",
+        .SizeMismatch => "DownloadSizeMismatchError",
+        .Persist => "DownloadPersistError",
+        .Offline => "DownloadOfflineError",
+        _ => "DownloadFetchError",
+    }
+}
+
+pub fn remediation(error: Failure) -> str {
+    match error {
+        .SourceForbidden | .InvalidRequest => "Use an absolute HTTPS URL without embedded credentials and valid request headers.",
+        .DestinationEscape => "Use a single filename without path separators.",
+        .Checksum | .SizeMismatch => "Verify the artifact version, source and published checksum before retrying.",
+        .Offline => "Disable offline mode or seed the verified cache.",
+        .Persist => "Check destination permissions and free disk space.",
+        .InvalidProxy | .ProxyAuthentication | .ProxyTunnelRefused | .Status(407) => "Check HTTPS_PROXY or outboundProxy and its credentials.",
+        .MissingCustomCa => "Check the CA bundle and set LANDO_TLS_CA_CERTS to a JSON array of trusted PEM paths.",
+        .CertificateInvalid => "Check the server hostname, certificate chain, expiry and system clock.",
+        .RedirectForbidden | .RedirectLoop | .Downgrade | .Loopback | .LinkLocal | .Private => "Use the intended HTTPS endpoint directly or fix its redirect.",
+        .Cancelled => "Restart the cancelled transfer.",
+        .Status(401) | .Status(403) => "Check registry credentials and access.",
+        .Status(404) | .Status(410) => "Check the source URL and artifact version.",
+        .Status(511) => "Sign in through the network captive portal or check proxy settings.",
+        .Status(_) | .Encoding | .Protocol | .TooLarge => "Check the origin response and content encoding.",
+        .ConnectionReset | .ConnectionRefused | .NetworkUnreachable | .HostNotFound | .DnsTemporary |
+            .TlsHandshake | .Timeout => "Check DNS, VPN, TLS and proxy settings.",
+    }
+}
+
+priv fn transient(e: Failure) -> bool {
+    match e {
+        .ConnectionReset | .ConnectionRefused | .Timeout | .DnsTemporary | .NetworkUnreachable => true,
+        .Status(s) => s == 408 || s == 429 || (s >= 500 && !(s is 501 | 505 | 511)),
+        _ => false,
+    }
+}
+
+priv fn checkpoint(control: Control, deadline: u64, delay: u64) needs { std.sys.Poll } fails { Failure } {
+    if std.perf.now_ns() >= deadline { fail .Timeout }
+    if control.cancel_fd < 0 && delay == 0 { return }
+    let p = std.sys.Poll.open() ?? fail .InvalidRequest
+    defer stop_poll(mut p)
+    if control.cancel_fd >= 0 {
+        std.sys.Poll.register(mut p, control.cancel_fd, std.sys.Token { raw: 2 },
+            std.sys.Interest.of(.Readable)) ?? fail .InvalidRequest
+    }
+    let events = Vec.new<std.sys.PollEvent>()
+    let end = until(delay, deadline)
+    loop {
+        let now = std.perf.now_ns()
+        let wait = if delay == 0 || now >= end { 0u64 } else { end - now }
+        let count = std.sys.Poll.wait(mut p, mut events, .Some(wait)) ?? fail .InvalidRequest
+        if count != 0 { fail .Cancelled }
+        if std.perf.now_ns() >= deadline { fail .Timeout }
+        if delay == 0 || std.perf.now_ns() >= end { return }
+    }
+}
+
+priv fn same_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    b.kind == .File && a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi &&
+        a.len == b.len && a.modified.ns == b.modified.ns && a.changed.ns == b.changed.ns
+}
+
+priv fn cache_hit(request: Download, path: str, deadline: u64) -> Option<u64>
+    needs { Bridge, std.sys.Fs, std.sys.Poll } fails { Failure } {
+    let before = std.sys.Fs.lstat(path) ?? return .None
+    if before.kind != .File || (request.size is .Some(size) && size != before.len) { return .None }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    defer std.sys.Fs.close_quiet(move fd)
+    if !same_file(before, std.sys.Fs.stat_fd(fd) ?? return .None) { return .None }
+    let h = Bridge.hash_new() ?? fail .Persist
+    defer Bridge.hash_free(h)
+    let buf = std.bytes.Bytes.with_capacity(BLOCK)
+    let remaining = before.len
+    while remaining > 0 {
+        checkpoint(request.control, deadline, 0)?
+        buf.clear()
+        let n = std.sys.Fs.read_some_max(fd, mut buf, BLOCK) ?? return .None
+        if n == 0 || n > remaining { return .None }
+        if Bridge.hash_update(h, buf.view_of()) != 0 { fail .Persist }
+        remaining -= n
+    }
+    if digest(h)? != request.sha256 || !same_file(before, std.sys.Fs.stat_fd(fd) ?? return .None) ||
+        !same_file(before, std.sys.Fs.lstat(path) ?? return .None) { return .None }
+    .Some(before.len)
+}
+
+priv fn save(request: Download, deadline: u64, fd: std.os.Fd) -> u64
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let h = Bridge.hash_new() ?? fail .Persist
+    defer Bridge.hash_free(h)
+    let size = 0u64
+    let get = Request { url: request.url.clone(), control: request.control, trust: request.trust.clone(),
+        headers: request.headers.clone() }
+    transfer(get, deadline) { response, bytes =>
+        if response.status < 200 || response.status >= 300 { return .Some(Failure.Status(response.status)) }
+        if request.size is .Some(expected) && bytes.len() > expected - size { return .Some(Failure.SizeMismatch) }
+        if Bridge.hash_update(h, bytes) != 0 { return .Some(Failure.Persist) }
+        std.sys.Fs.write_all(fd, bytes) ?? return .Some(Failure.Persist)
+        size += bytes.len()
+        .None
+    }?
+    if request.size is .Some(expected) && expected != size { fail .SizeMismatch }
+    if digest(h)? != request.sha256 { fail .Checksum }
+    std.sys.Fs.sync(fd, .Stable) ?? fail .Persist
+    size
+}
+
+priv fn attempt(request: Download, path: str, deadline: u64) -> u64
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Random }
+    fails { Failure } {
+    let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Persist)
+    let tmp = std.path.join(request.directory, ".lando-fetch-$nonce")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600) ?? fail .Persist
+    errdefer { std.sys.Fs.remove(tmp) ?? () }
+    let result = try save(request, deadline, fd)
+    std.sys.Fs.close(move fd) ?? fail .Persist
+    let size = match result { .Ok(n) => n, .Err(e) => fail e }
+    checkpoint(request.control, deadline, 0)?
+    std.sys.Fs.rename(tmp, path) ?? fail .Persist
+    size
+}
+
+pub layer Downloader.Live: Downloader
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    fn download(request: Download) -> Receipt fails { Failure } {
+        let deadline = until(request.control.deadline_ms, std.u64.MAX)
+        let url = std.url.parse(request.url) ?? fail .SourceForbidden
+        validate(url) ?? fail .SourceForbidden
+        if url.scheme != "https" { fail .SourceForbidden }
+        let name = request.filename
+        if name.is_empty() || name == "." || name == ".." || name.contains("/") || name.contains("\\") ||
+            name.contains("\0") || (std.os.target() is .Windows && name.contains(":")) { fail .DestinationEscape }
+        if request.sha256.len() != 64 { fail .Checksum }
+        for i in 0..64 {
+            let b = request.sha256.byte(i)
+            if !std.text.is_ascii_digit(b) && !(b >= 'a' && b <= 'f') { fail .Checksum }
+        }
+        validate_headers(request.headers)?
+        checkpoint(request.control, deadline, 0)?
+        let path = std.path.join(request.directory, name)
+        if cache_hit(request, path, deadline)? is .Some(size) {
+            return Receipt { path, size, sha256: request.sha256.clone(), from_cache: true }
+        }
+        if request.offline { fail .Offline }
+        std.sys.Fs.make_dir_all(request.directory) ?? fail .Persist
+        let tries = 1u64
+        loop {
+            match try attempt(request, path, deadline) {
+                .Ok(size) => return Receipt { path, size, sha256: request.sha256.clone(), from_cache: false },
+                .Err(e) => {
+                    if !request.retry || tries >= 3 || !transient(e) { fail e }
+                    checkpoint(request.control, deadline, tries * 1000)?
+                    tries += 1
+                },
+            }
+        }
+    }
+}
