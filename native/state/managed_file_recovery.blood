@@ -1,0 +1,222 @@
+namespace state
+
+@derive(Copy, Eq)
+enum RecoveryAction { Apply, Applied, SetMode, UnlinkStage }
+
+fn mode_matches(left: u64, right: u64) -> bool { (left & 0o777) == (right & 0o777) }
+
+fn match_prior(current: Option<ManagedFile>, prior: Option<PriorFile>) -> bool {
+    match (current, prior) {
+        (.None, .None) => true,
+        (.Some(file), .Some(old)) =>
+            file.digest == old.version.digest && mode_matches(file.mode, old.version.mode),
+        _ => false,
+    }
+}
+
+fn read_stage(journal: ManagedJournal, stage: StagedFile) -> Option<ManagedFile>
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    if !check_managed_dir(journal.staging_dir)? { return .None }
+    let found = managed_read(journal.staging_dir, stage.name, false)?
+    if found is .Some(file) {
+        let path = std.path.join(journal.staging_dir, stage.name)
+        if file.mode != 0o600 { fail .Unsafe(path.clone()) }
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Unsafe(path.clone())
+        defer std.sys.Fs.close_quiet(move fd)
+        if StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 ||
+            (std.sys.Fs.stat_fd(fd) ?? fail .Unsafe(path.clone())) != file.stat {
+            fail .Unsafe(path.clone())
+        }
+        if stage.data is .Hashed(expected) && file.digest != expected { fail .Changed(path) }
+    }
+    found
+}
+
+fn verify_removal_backup(location: ManagedLocation, journal: ManagedJournal, index: u64)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let entry = journal.entries[index]
+    let .Remove(prior) = entry.change else { return }
+    let source = std.path.join(location.root, entry.path)
+    let backup = match prior.backup {
+        .Some(path) => if std.path.is_abs(path) { path.clone() } else { std.path.join(location.root, path) },
+        .None => "$source.bak.${prior.version.digest}",
+    }
+    let problem = ManagedFileError.Backup { source: source.clone(), backup: backup.clone() }
+    if prior.backup.is_none() { fail problem }
+    let primary = "$source.bak.${prior.version.digest}"
+    let staged = std.path.join(journal.staging_dir, "$index.before")
+    let verified = try {
+        if backup == staged {
+            managed_read(journal.staging_dir, "$index.before", true)?
+        } else if backup == primary || backup.starts_with("$primary.") {
+            managed_read(location.root, prior.backup ?? "", true)?
+        } else { fail problem.clone() }
+    } catch { _ => fail problem.clone() }
+    if !(verified is .Some(file) && file.digest == prior.version.digest) { fail problem }
+}
+
+fn classify_managed(location: ManagedLocation, journal: ManagedJournal, entry: ManagedEntry) -> RecoveryAction
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let current = read_managed_file(location.root, entry.path)?
+    let path = std.path.join(location.root, entry.path)
+    let (stage, before, create): (StagedFile, Option<PriorFile>, bool) = match entry.change {
+        .Remove(prior) => {
+            if current.is_none() { return .Applied }
+            if match_prior(current, .Some(prior.clone())) { return .Apply }
+            fail .Changed(path)
+        },
+        .Write(prior, stage) => (stage.clone(), prior.clone(), false),
+        .Create(stage) => (stage.clone(), .None, true),
+    }
+    let staged = read_stage(journal, stage)?
+    if current is .Some(target) {
+        if staged is .Some(pending) && pending.stat.nlink == 2 && create &&
+            same_inode(target.stat, pending.stat.dev, pending.stat.inode, pending.stat.inode_hi) {
+            return .UnlinkStage
+        }
+        let expected: Option<str> = match stage.data {
+            .Hashed(hash) => .Some(hash),
+            .Secret => match staged { .Some(file) => .Some(file.digest.clone()), .None => .None },
+        }
+        if expected.is_none() || expected == .Some(target.digest.clone()) {
+            if staged.is_none() && target.mode == 0o600 && !mode_matches(target.mode, stage.mode) {
+                return .SetMode
+            }
+            if mode_matches(target.mode, stage.mode) ||
+                (create && expected.is_some() && (target.mode & 0o100) == (stage.mode & 0o100)) {
+                return .Applied
+            }
+        }
+    }
+    if !match_prior(current, before) { fail .Changed(path.clone()) }
+    if !(staged is .Some(file) && file.stat.nlink == 1) { fail .Changed(path) }
+    .Apply
+}
+
+fn verify_managed_conditions(root: str, conditions: Vec<ManagedCondition>, landed: Set<str>)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    for condition in conditions {
+        if landed.contains(condition.path.clone()) { continue }
+        let actual: Option<str> = match read_managed_file(root, condition.path)? {
+            .Some(file) => .Some(file.digest),
+            .None => .None,
+        }
+        if actual != condition.digest { fail .Changed(std.path.join(root, condition.path)) }
+    }
+}
+
+fn set_managed_mode(path: str, mode: u64) needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Io(path.clone())
+    defer std.sys.Fs.close_quiet(move fd)
+    if StateHost.managed_mode(std.os.Fd.borrow(fd).raw_fd(), mode.to_u32()) != 0 { fail .Io(path.clone()) }
+    std.sys.Fs.sync(fd, .Ordered) ?? fail .Io(path.clone())
+}
+
+fn publish_managed_stage(location: ManagedLocation, journal: ManagedJournal, entry: ManagedEntry)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let path = managed_path(location.root, entry.path)?
+    let (file, create) = match entry.change {
+        .Create(file) => (file.clone(), true),
+        .Write(_, file) => (file.clone(), false),
+        .Remove(_) => fail .Journal(path.clone()),
+    }
+    let source = std.path.join(journal.staging_dir, file.name)
+    let staged = read_stage(journal, file)? ?? fail .Changed(source.clone())
+    if staged.stat.nlink != 1 { fail .Changed(source.clone()) }
+    let result = try {
+        if create {
+            std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(path))?
+        } else { std.sys.Fs.rename(source, path)? }
+    }
+    match result {
+        .Ok(_) => {
+            if create { std.sys.Fs.remove(source) ?? fail .Io(source.clone()) }
+            if !mode_matches(file.mode, 0o600) { set_managed_mode(path, file.mode)? }
+        },
+        .Err(error) => {
+            if error.kind is .Exists { fail .Changed(path.clone()) }
+            // POSIX EXDEV: project and user data may be on different filesystems.
+            if !(error.kind is .Other { code } && code == std.os.EXDEV) { fail managed_io(path, error) }
+            managed_write(location.root, entry.path, staged.bytes, file.mode, create)?
+            std.sys.Fs.remove(source) ?? fail .Io(source.clone())
+        },
+    }
+}
+
+fn roll_managed_forward(location: ManagedLocation, journal: ManagedJournal, mut made: Vec<str>)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let actions: Vec<RecoveryAction> = []
+    let landed = Set.new<str>()
+    for i in 0..journal.entries.len() {
+        let entry = journal.entries[i]
+        let action = classify_managed(location, journal, entry)?
+        if action == .Apply { verify_removal_backup(location, journal, i)? }
+        else { landed.insert(entry.path.clone()) }
+        actions.push(action)
+    }
+    verify_managed_conditions(location.root, journal.conditions, landed)?
+    for directory in journal.directories {
+        let path = managed_path(location.root, directory)?
+        let _ = check_managed_dir(path)?
+    }
+    for directory in journal.directories {
+        let path = managed_path(location.root, directory)?
+        if !check_managed_dir(path)? {
+            try { std.sys.Fs.create_dir_mode(path, 0o755)? } catch { error => fail managed_io(path, error) }
+            made.push(path.clone())
+            managed_sync(std.path.parent(path) ?? fail .Io(path.clone()))?
+        }
+    }
+    for i in 0..journal.entries.len() {
+        let action = actions[i]
+        if action == .Applied { continue }
+        let entry = journal.entries[i]
+        let path = managed_path(location.root, entry.path)?
+        if classify_managed(location, journal, entry)? != action { fail .Changed(path.clone()) }
+        match action {
+            .Apply => match entry.change {
+                .Remove(_) => {
+                    verify_removal_backup(location, journal, i)?
+                    std.sys.Fs.remove(path) ?? fail .Io(path.clone())
+                },
+                .Write(_, _) | .Create(_) => publish_managed_stage(location, journal, entry)?,
+            },
+            .SetMode | .UnlinkStage => {
+                let stage = match entry.change {
+                    .Create(stage) | .Write(_, stage) => stage,
+                    .Remove(_) => fail .Journal(path.clone()),
+                }
+                if action == .UnlinkStage {
+                    let staged = std.path.join(journal.staging_dir, stage.name)
+                    std.sys.Fs.remove(staged) ?? fail .Io(staged.clone())
+                }
+                set_managed_mode(path, stage.mode)?
+            },
+            .Applied => {},
+        }
+        managed_sync(std.path.parent(path) ?? fail .Io(path.clone()))?
+    }
+}
+
+fn recover_managed_locked(location: ManagedLocation)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    let .Some(journal) = read_managed_journal(location)? else { return }
+    if journal.phase == .Committing {
+        let files = std.sys.Fs.list(location.root) ?? fail .Io(location.root.clone())
+        if !files.is_empty() {
+            let made: Vec<str> = []
+            roll_managed_forward(location, journal, mut made)?
+        }
+    }
+    clear_managed(location, journal)?
+}
+
+pub fn recover_managed(location: ManagedLocation)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    if read_managed_journal(location)?.is_none() { return }
+    verify_managed_dir(std.path.join(location.boundary, "managed-files"))?
+    verify_managed_dir(location.dir)?
+    let lock = lock_managed(location)?
+    defer lock.release()
+    recover_managed_locked(location)?
+}

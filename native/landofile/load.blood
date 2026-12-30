@@ -107,7 +107,58 @@ pub struct Layers {
     pub contents: Vec<str>,
 }
 
-priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn managed_load_error(root: str, problem: state.ManagedFileError) -> Error {
+    let (message, remediation) = match problem {
+        .Pending(_) => ("A pending managed-file transaction must finish recovery before this read.",
+            "An interrupted multi-file update is pending recovery. Run a mutating command such as `lando app:config` or `lando start` to complete recovery, then retry."),
+        .Backup { source, backup } => ("Lando cannot remove $source because its backup $backup failed verification.",
+            "Restore the backup with its original bytes and private permissions, then retry."),
+        .Changed(path) => ("A file changed outside Lando while a multi-file update was in progress: $path.",
+            "Compare conflicting files against the listed backups, resolve them, then retry."),
+        .Unsafe(path) | .Io(path) | .Permission(path) | .Journal(path) | .Locked(path) => ("Lando could not use the managed-file transaction at $path.",
+            "Leave the journal in place, check its version and permissions, then retry."),
+    }
+    Error { tag: "ManagedFileTransactionError", file: std.path.join(root, ".lando.yml"), layer: "canonical", message, remediation }
+}
+
+pub fn recover_project(root: str, data_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Error } {
+    try {
+        state.recover_managed(state.managed_location(root, data_root)?)?
+    } catch { problem => fail managed_load_error(root, problem) }
+}
+
+priv fn managed_layer_read<A>(root: str, read: () -> A fails E) -> A
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, E } {
+    let data = match state.roots_from_env(state.current_host(), state.Env.from_process()) {
+        .Ok(roots) => roots.user_data_root.clone(),
+        .Err(_) => fail managed_load_error(root, .Journal(root.clone())),
+    }
+    let location = try { state.managed_location(root, data)? } catch {
+        problem => fail managed_load_error(root, problem),
+    }
+    for i in 0..3 {
+        let token = try { state.begin_managed_read(location)? } catch {
+            problem => fail managed_load_error(root, problem),
+        }
+        let result = read()?
+        let consistent = try { state.end_managed_read(location, token)? } catch {
+            problem => fail managed_load_error(root, problem),
+        }
+        if consistent { return result }
+    }
+    fail managed_load_error(root, .Pending(root.clone()))
+}
+
+pub fn read_checked_canonical_text(root: str) -> str needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    managed_layer_read(root, { => read_landofile_text(std.path.join(root, ".lando.yml"))? })?
+}
+
+priv fn read_layers(root: str) -> Layers needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    managed_layer_read(root, { => capture_layers(root)? })?
+}
+
+priv fn capture_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -139,20 +190,35 @@ priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std
     Layers { files, names: layers, contents }
 }
 
-priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+priv enum ProjectEnvironment { Host, Empty }
+
+priv fn load_directory_with_env(root: str, env: ProjectEnvironment) -> Document
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     let layers = read_layers(root)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let loaded = compile_contents(layers.files, layers.names, layers.contents, name)?
+    let loaded = match env {
+        .Host => compile_contents(layers.files, layers.names, layers.contents, name)?,
+        .Empty => provide { InspectionEnv } { compile_contents(layers.files, layers.names, layers.contents, name)? },
+    }
     loaded.root = root.clone()
     loaded
 }
 
-pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
+priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    load_directory_with_env(root, .Host)?
+}
+
+pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    load_with_project_env(input, .Host)
+}
+
+priv fn load_with_project_env(input: ProjectInput, env: ProjectEnvironment) -> LoadReport
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     match input {
         .OnDisk { root } => {
             try {
-                let doc = load_directory(root)?
+                let doc = load_directory_with_env(root, env)?
                 let sources = doc.sources.clone()
                 if doc.issues.len() > 0 {
                     let issues: Vec<Issue> = []

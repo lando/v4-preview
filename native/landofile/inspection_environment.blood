@@ -11,6 +11,6 @@ layer InspectionEnv: std.sys.Env {
 }
 
 /// Observe structure without lending the project any host environment values.
-pub fn inspect_without_environment(root: str) -> LoadReport needs { std.sys.Fs } {
-    provide { InspectionEnv } { load(.OnDisk { root: root.clone() }) }
+pub fn inspect_without_environment(root: str) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    load_with_project_env(.OnDisk { root: root.clone() }, .Empty)
 }

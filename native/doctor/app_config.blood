@@ -118,7 +118,8 @@ fn validation_check(issue: landofile.Issue) -> Finding {
     at("app-config", with_details(with_subject(check, "$file#$location"), details.finish()))
 }
 
-fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> SectionResult needs { std.sys.Fs } {
+fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> SectionResult
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     for layer in layers {
         if layer.document.get_view("includes").is_some() || layer.document.get_view("variants").is_some() ||
             layer.document.encode().contains("{{") {
@@ -139,7 +140,7 @@ fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> Section
     ] }
 }
 
-fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs } {
+fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return app_config_unchecked("Could not resolve the working directory.") }
     let .Ok(result) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
         return app_config_unchecked("Could not inspect the project directory.")

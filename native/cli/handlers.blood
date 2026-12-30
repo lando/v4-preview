@@ -17,6 +17,7 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "meta:templates:describe" { return .Some(describe_template(inv, host)) }
     if id == "app:config" { return .Some(app_config_read(id, inv)) }
     if id == "app:config:explain" { return .Some(app_config_explain(id, inv)) }
+    if id == "app:config:migrate" { return .Some(app_config_migrate(id, inv)) }
     if id == "app:config:validate" { return .Some(app_config_validate(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }
     if id == "app:trust" { return .Some(app_trust(inv)) }

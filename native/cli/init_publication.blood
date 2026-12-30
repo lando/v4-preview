@@ -1,0 +1,56 @@
+namespace lando
+
+fn inspect_init_scaffold(root: str, rendered: RenderedInit) -> u64 needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(root) {
+        .Ok(info) => if !(info.kind is .Dir) { return 1 },
+        .Err(error) => return if error.kind is .NotFound { 0 } else { init_path_code(error) },
+    }
+    let yaml = state.managed_target_exists(root, ".lando.yml") ?? return 8
+    if yaml { return 5 }
+    let ts = state.managed_target_exists(root, ".lando.ts") ?? return 8
+    if ts { return 6 }
+    let skipped = false
+    for file in rendered.files {
+        if file.path == ".lando.yml" { continue }
+        let exists = state.managed_target_exists(root, file.path) ?? return 2
+        if exists { skipped = true }
+    }
+    if skipped { 16 } else { 0 }
+}
+
+priv fn init_path_code(error: std.sys.IoError) -> u64 {
+    if error.kind is .Other { code } && code == std.os.ENAMETOOLONG { 19 }
+    else if error.kind is .Denied || error.kind is .NotPermitted { 18 }
+    else { 1 }
+}
+
+fn commit_init_scaffold(root: str, data_root: str, rendered: RenderedInit, reviewed: Option<u64>) -> u64
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let preview = inspect_init_scaffold(root, rendered)
+    if preview != 0 && preview != 16 { return preview }
+    if reviewed is .Some(expected) && expected != preview { return 20 }
+    if (try std.sys.Fs.make_dir_all(root)) is .Err(error) { return init_path_code(error) }
+    let location = state.managed_location(root, data_root) ?? return 8
+    let targets: Vec<state.ManagedTarget> = []
+    if preview == 0 {
+        for file in rendered.files {
+            if file.path != ".lando.yml" {
+                targets.push(state.ManagedTarget { path: file.path.clone(),
+                    write: .Create { bytes: std.bytes.of_str(file.content), mode: 0o644 } })
+            }
+        }
+    }
+    targets.push(state.ManagedTarget { path: ".lando.yml",
+        write: .Create { bytes: std.bytes.of_str(rendered.landofile), mode: 0o644 } })
+    let batch = state.ManagedBatch { targets, conditions: [state.ManagedCondition { path: ".lando.ts", digest: .None }] }
+    match try state.run_managed_batch(location, batch) {
+        .Ok(_) => preview,
+        .Err(.Changed(_)) => {
+            let current = inspect_init_scaffold(root, rendered)
+            if current == 5 || current == 6 { current } else { 20 }
+        },
+        .Err(.Journal(_)) | .Err(.Locked(_)) => 17,
+        .Err(.Permission(_)) => 18,
+        .Err(_) => 8,
+    }
+}
