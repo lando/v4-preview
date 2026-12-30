@@ -8,7 +8,7 @@
   python3 native/acceptance/oracle/commands.py NATIVE [REFERENCE]
 
 Remove cases from commands-known.txt when they match. New differences and stale
-exceptions fail the run; the report distinguishes refusals from wrong results.
+exceptions fail the run. A wrong success fails even for a known case.
 """
 from __future__ import annotations
 
@@ -156,7 +156,9 @@ def main(native: Path, reference: Path) -> int:
         print(f"new: {row} {differences[row]}")
     for row in sorted(known - differences.keys()):
         print(f"remove or inspect: {row}")
-    return int(known != differences.keys())
+    for row in sorted(key for key in known & differences.keys() if differences[key] == "wrong-success"):
+        print(f"wrong success: {row}")
+    return int(known != differences.keys() or counts["wrong-success"] > 0)
 
 
 if __name__ == "__main__":
