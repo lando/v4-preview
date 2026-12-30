@@ -4,12 +4,20 @@ const MEMCACHED_DEFAULT_PORT: u64 = 11211
 const MEMCACHED_FEATURE_ID: str = "service-lando.memcached"
 
 fn apply_memcached_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+<<<<<<< HEAD
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => MEMCACHED_DEFAULT_PORT }
+=======
+    let port = draft_port_number(draft, MEMCACHED_DEFAULT_PORT)
+>>>>>>> 1b732d1f66
     let config = draft.config.clone()
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+<<<<<<< HEAD
             daemon: "Memcached", port: take_port(draft), setting: "-p ${port}".clone(),
+=======
+            daemon: "Memcached".clone(), port: port_value(port), setting: "-p ${port}".clone(),
+>>>>>>> 1b732d1f66
         } })
     } else {
         draft.command = .Some(.Argv { value: ["memcached", "-p", "${port}".clone()] })
@@ -17,7 +25,13 @@ fn apply_memcached_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+<<<<<<< HEAD
     draft.healthcheck = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5, .None))
+=======
+    draft.healthcheck = .Some(tcp_healthcheck(port, 30.0, 10.0, 5.0, 5, .None))
+    append_extra_args(mut draft)
+
+>>>>>>> 1b732d1f66
 }
 
 fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -26,7 +40,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { extra_args: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -34,19 +48,32 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     draft.plan_type = "memcached"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
+<<<<<<< HEAD
     match require_port(draft.name.clone(), port.to_i64()) {
         .Ok(checked) => draft.planned_port = .Some(checked),
         .Err(issue) => return .Err(issue),
     }
     draft.app_mount_target = .None
     draft.image_identity = data_identity("memcache", [("memcache", "/home/memcache")])
+=======
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    draft.planned_port = .Some(planned)
+    draft.app_mount_target = .None
+    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_identity("memcache".clone(), [("memcache".clone(), "/home/memcache".clone())]))
+>>>>>>> 1b732d1f66
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Memcached has no artifact for this reference.", "Use the memcached type."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
+<<<<<<< HEAD
         protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+=======
+        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+>>>>>>> 1b732d1f66
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, MEMCACHED_FEATURE_ID.clone(), apply_memcached_feature)
@@ -54,8 +81,14 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     .Ok(())
 }
 
+fn memcached_types() -> Vec<TypeDef> { data_type_defs("memcached".clone(), MEMCACHED_DEFAULT_PORT, data_identity("memcache".clone(), [("memcache".clone(), "/home/memcache".clone())])) }
+fn memcached_claims() -> Vec<str> { ["extraArgs".clone()] }
 pub fn memcached_family() -> Family {
+<<<<<<< HEAD
     Family { id: "memcached", types: memcached_types, claims: memcached_claims, resolve: memcached_family_resolve }
+=======
+    Family { id: "memcached".clone(), types: memcached_types, claims: memcached_claims, resolve: memcached_family_resolve }
+>>>>>>> 1b732d1f66
 }
 
 

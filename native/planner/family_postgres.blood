@@ -280,7 +280,11 @@ fn postgres_drop_series_if_foreign_data(contract: plan.ServiceDataVersion, confi
 }
 
 fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+<<<<<<< HEAD
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => POSTGRES_DEFAULT_PORT }
+=======
+    let port = draft_port_number(draft, POSTGRES_DEFAULT_PORT)
+>>>>>>> 1b732d1f66
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     set_lando_db_env(mut draft, creds.clone(), port)
@@ -329,6 +333,8 @@ fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     draft.connection_clients.push(("psql", draft.name.clone()))
     let _ = ctx
+    append_extra_args(mut draft)
+
 }
 
 fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -337,7 +343,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_files: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_files: true, extra_args: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -354,12 +360,19 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     draft.plan_type = "postgres"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
+<<<<<<< HEAD
     match require_port(draft.name.clone(), port.to_i64()) {
         .Ok(checked) => draft.planned_port = .Some(checked),
         .Err(issue) => return .Err(issue),
     }
+=======
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    draft.planned_port = .Some(planned)
+>>>>>>> 1b732d1f66
     draft.app_mount_target = .None
-    draft.image_identity = data_root_identity([])
+    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let image = data_artifact(reference_type.clone(), draft.config.image.clone())
     let .Some(ref_value) = image else {
         return .Err(validation_issue(["services", name.clone(), "type"],
@@ -373,10 +386,17 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     }
     normalize_database_environment(mut draft, "postgres", creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
+<<<<<<< HEAD
         family: .Postgres, creds, port: take_port(draft),
     } })
     add_endpoint(mut draft, EndpointSpec {
         protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+=======
+        family: .Postgres, creds, port: planned,
+    } })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+>>>>>>> 1b732d1f66
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "postgres",
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -387,8 +407,14 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     .Ok(())
 }
 
+fn postgres_types() -> Vec<TypeDef> { data_type_defs("postgres".clone(), POSTGRES_DEFAULT_PORT, data_root_identity([])) }
+fn postgres_claims() -> Vec<str> { ["creds".clone(), "conf".clone(), "configFiles".clone(), "extraArgs".clone()] }
 pub fn postgres_family() -> Family {
+<<<<<<< HEAD
     Family { id: "postgres", types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
+=======
+    Family { id: "postgres".clone(), types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
+>>>>>>> 1b732d1f66
 }
 
 
