@@ -123,7 +123,14 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
     needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     if target.starts_with("plugin:") && !page_data(target).is_empty() {
-        let opts = plugin_options(target, inv.rest)?
+        let opts = match try plugin_options(target, inv.rest) {
+            .Ok(options) => options,
+            .Err(error) => {
+                // Options for the TypeScript test runner aren't native worker options.
+                if inv.command == "meta:plugin:test" && error is .Arguments { return .None }
+                fail error
+            },
+        }
         if target == "plugin:new" || target == "plugin:build" {
             if opts.words.len() > 1 { fail .Arguments }
             let result = if target == "plugin:new" { new_plugin(opts.words.get(0) ?? fail .Arguments)? }
@@ -222,8 +229,7 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
     let token = if indirect { inv.rest[0].clone() } else { inv.command.clone() }
     if token.is_empty() || token.starts_with("-") && !(indirect && token == "--all" && inv.format == "text") { return .None }
     let id = canonical(token)
-    let author = id == "meta:plugin:build" || id == "meta:plugin:link" ||
-        id == "meta:plugin:test" && (inv.rest.is_empty() || inv.rest.any({ arg => arg.starts_with("--command=") }))
+    let author = id == "meta:plugin:build" || id == "meta:plugin:link" || id == "meta:plugin:test"
     let target = if author {
         if indirect || inv.help { return .None }
         if id != "meta:plugin:test" && command_flags(id, inv) is .Some(error) { return .Some(error) }

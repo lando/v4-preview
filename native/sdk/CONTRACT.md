@@ -99,12 +99,12 @@ framing. The host collects every declared input by request ID before the
 single call. Each requires an app effect grant and `--allow-request=ID`.
 Inputs are bounded project text, app info or a named service argv result.
 No worker can ask for more data or resume. Author tests have no host authority.
-`plugin:test [PATH] [--command=ID] [--inputs=JSON] [-- ARGS...]` selects
-the only command when the ID is omitted. It requires the
-exact set of request IDs as keys, with string, `{name,services}` or
-`{exitCode,stdout,stderr}` values respectively. It calls one local command
-with JSON format. It neither installs nor grants the package. It never
-falls back to real inputs.
+`plugin:test [PATH] --command=ID [--inputs=JSON] [-- ARGS...]` selects a
+command by ID. `meta:plugin:test` also accepts an omitted ID for a package
+with exactly one command. Both require the exact set of request IDs as
+keys, with string, `{name,services}` or `{exitCode,stdout,stderr}` values
+respectively. Each calls one local command in JSON format without installing
+or granting the package. Neither falls back to real inputs.
 
 ### Terminal observers
 

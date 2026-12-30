@@ -42,6 +42,7 @@ def scaffold(cli: Shell) -> None:
     with tarfile.open(archive) as built:
         assert built.getnames() == ["plugin.json", "index.js"]
     assert json.loads(cli.run("plugin:test", archive, *test))["result"] == "herbs:hello: Hello Ada"
+    assert json.loads(cli.run("meta:plugin:test", archive, "--", "Ada"))["result"] == "herbs:hello: Hello Ada"
     assert not cli.registry.exists()
     assert json.loads(cli.run("meta:plugin:link"))["digest"] == release["digest"]
     cli.approve("herbs")
