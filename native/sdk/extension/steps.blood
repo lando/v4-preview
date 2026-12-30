@@ -1,14 +1,14 @@
 namespace sdk
 
-@derive(Eq, std.Json)
+@derive(Eq, std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct ServiceArgv { pub service: str, pub argv: Vec<str> }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct ProjectRead { pub path: str, pub maxBytes: u64 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct DeclaredRequest {
     pub id: str
@@ -35,7 +35,12 @@ priv fn request_owner(package: PackageSnapshot, command: str) -> RequestOwner {
 }
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 pub struct ServiceOutput { pub exitCode: i64, pub stdout: str, pub stderr: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ProjectInfo { pub name: str, pub services: Vec<str> }
 
 pub service ServiceExec {
     fn run(root: str, owner: RequestOwner, request: ServiceArgv) -> ServiceOutput fails { PluginError };
@@ -141,7 +146,7 @@ priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: Comm
         if positional || !arg.starts_with("--") { input.args.push(arg.clone()); continue }
         let end = arg.find("=") ?? arg.len()
         let name = arg[2..end].clone()
-        if name == "allow-request" && end < arg.len() {
+        if name == "allow-request" && end < arg.len() && package.registration.is_some() {
             let id = arg[end+1..].clone()
             if !cmd.requests.contains(id) || allowed.contains(id) { fail .Arguments }
             allowed.push(id)
@@ -150,7 +155,7 @@ priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: Comm
         if !cmd.flags.contains(name) || input.flags.contains(name) { fail .Arguments }
         input.flags.insert(name, if end < arg.len() { arg[end+1..].clone() } else { "true" })
     }
-    if allowed.len() != cmd.requests.len() { fail .Capability }
+    if package.registration.is_some() && allowed.len() != cmd.requests.len() { fail .Capability }
     let owner = request_owner(package, input.command)
     for id in cmd.requests {
         let index = package.manifest.requests.find_index { item => item.id == id } ?? fail .Manifest
@@ -166,25 +171,4 @@ pub fn Plugins.run(plugins: Plugins, call: CommandInput) -> StepOutcome
         if row.info.active && row.info.commands.contains(command.id) { return execute_command(row.package, command, call)? }
     }
     fail .Missing
-}
-
-priv layer NoRequests: PluginBroker {
-    fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError } { fail .Capability }
-}
-
-@derive(std.Json)
-pub struct TestOutput { pub services: Vec<str>, pub results: Map<str, std.json.Value> }
-
-pub fn test_plugin(path: str, args: Vec<str>) -> TestOutput needs { PluginStore, PluginWorker } fails { PluginError } {
-    let package = snapshot(PluginStore.capture(path, false)?)?
-    let results = Map.new<str, std.json.Value>()
-    for cmd in package.manifest.commands {
-        let call = CommandInput { command: cmd.id.clone(), args: args.clone(), format: "json" }
-        let outcome = provide { NoRequests } { execute_command(package, cmd, call)? }
-        match outcome {
-            .Success(output) => results.insert(cmd.id.clone(), output.result),
-            .Failure(_) => fail .Execution,
-        }
-    }
-    TestOutput { services: [item.id.clone() for item in package.manifest.serviceTypes], results }
 }

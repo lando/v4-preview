@@ -14,7 +14,7 @@ pub struct PluginFiles {
     pub source: str = ""
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct PluginCommand {
     pub id: str
@@ -23,7 +23,7 @@ pub struct PluginCommand {
     pub requests: Vec<str> = []
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 priv struct Manifest {
     api: u64
@@ -37,6 +37,30 @@ priv struct Manifest {
     serviceTypes: Vec<TypeDef> = []
     serviceFeatures: Vec<PluginFeature> = []
     appFeatures: Vec<PluginFeature> = []
+}
+
+priv fn plugin_api() -> u64 { 3 }
+
+pub fn manifest_schema() -> std.json.Value {
+    let schema = std.json.object()
+    if Manifest.json_schema() is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "properties" && values[i] is .Object { keys: names, values: fields } {
+                let properties = std.json.object()
+                for j in 0..names.len() {
+                    let field = std.json.object()
+                    if fields[j] is .Object { keys: terms, values: rules } {
+                        for k in 0..terms.len() { field.push(terms[k].clone(), rules[k].clone()) }
+                    }
+                    if names[j] == "api" { field.push("const", std.json.Value.from_u64(plugin_api())) }
+                    if names[j] == "capabilities" { field.push("maxItems", std.json.Value.from_u64(0)) }
+                    properties.push(names[j].clone(), field.finish())
+                }
+                schema.push("properties", properties.finish())
+            } else { schema.push(keys[i].clone(), values[i].clone()) }
+        }
+    }
+    schema.finish()
 }
 
 priv struct PackageSnapshot {
@@ -82,7 +106,7 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
     if files.manifest.len() > 16384 || files.source.len() > 16384 || files.source.contains("\0") ||
         !(distinct_keys(std.json.Cursor.new(files.manifest), 0) ?? false) { fail .Manifest }
     let item = std.json.decode<Manifest>(files.manifest) ?? fail .Manifest
-    if item.api != 3 { fail .UnsupportedApi }
+    if item.api != plugin_api() { fail .UnsupportedApi }
     if !item.capabilities.is_empty() { fail .Capability }
     let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
     let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +

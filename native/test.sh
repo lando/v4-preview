@@ -21,6 +21,7 @@ if [[ $(uname -s) == Linux ]]; then
     if [[ $(uname -m) == x86_64 && ${LANDO_BUILD_SDK_ENGINE:-on} != off ]]; then
         python3 -B sdk/test/native_plugins.py dist/lando
         python3 -B -m sdk.test.installed_plans dist/lando
+        python3 -B -m sdk.test.author dist/lando
         clang -O2 sdk/runtime/test-worker.c cli/raw_observation.c -o .local/test-sdk-worker
         .local/test-sdk-worker
     fi

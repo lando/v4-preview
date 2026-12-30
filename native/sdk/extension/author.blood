@@ -1,0 +1,30 @@
+namespace sdk
+
+priv layer FixtureInputs(values: view Map<str, std.json.Value>): PluginBroker {
+    fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError } {
+        let value = values.lookup(request.id) ?? fail .Arguments
+        match host_action(request)? {
+            .Read(file) => {
+                let text = value.as_str_view() ?? fail .Arguments
+                if text.len() > file.maxBytes { fail .Limit }
+            },
+            .AppInfo => { let _ = std.json.decode<ProjectInfo>(value.encode()) ?? fail .Arguments },
+            .Exec(_) => {
+                let output = std.json.decode<ServiceOutput>(value.encode()) ?? fail .Arguments
+                if output.stdout.len() + output.stderr.len() > 32768 { fail .Limit }
+            },
+        }
+        value
+    }
+}
+
+pub fn test_plugin(path: str, call: CommandInput, inputs: str) -> StepOutcome
+    needs { PluginStore, PluginWorker } fails { PluginError } {
+    let package = snapshot(PluginStore.capture(path, false)?)?
+    let index = package.manifest.commands.find_index { cmd => cmd.id == call.command } ?? fail .Missing
+    let cmd = package.manifest.commands[index]
+    if inputs.len() > 65536 || !(distinct_keys(std.json.Cursor.new(inputs), 0) ?? false) { fail .Arguments }
+    let values = std.json.decode<Map<str, std.json.Value>>(inputs) ?? fail .Arguments
+    if values.len() != cmd.requests.len() { fail .Arguments }
+    provide { FixtureInputs(values) } { execute_command(package, cmd, call)? }
+}

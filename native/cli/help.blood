@@ -55,6 +55,10 @@ fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response needs { 
     if data.is_empty() { return unsupported(inv) }
     match try std.json.decode<Page>(data) {
         .Ok(page) => {
+            if id == "plugin:schema" {
+                let fields = landofile.object_keys(sdk.manifest_schema().get("properties") ?? return unsupported(inv))
+                page.footer.push("Manifest fields: ${std.text.join(fields, ", ")}.")
+            }
             let columns = if host.stdout_tty { stdout_columns() } else { 0 }
             support.line(ui.help(catalog_page(page, token, id), inv.policy, host, columns))
         }

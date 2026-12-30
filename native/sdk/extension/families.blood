@@ -1,10 +1,10 @@
 namespace sdk
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct ImageUser { pub defaultUser: str, pub homes: Map<str, str> }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct TypeDef {
     pub id: str
@@ -19,7 +19,7 @@ pub struct TypeDef {
     pub resolution: Option<TypeResolution> = .None
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct Listener {
     pub name: str
@@ -28,15 +28,15 @@ pub struct Listener {
     pub primary: bool = false
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct StorageIntent { pub store: str, pub target: str, pub kind: str = "data" }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct AppMount { pub target: str, pub readOnly: bool = false }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct Probe {
     pub argv: Vec<str>
@@ -46,7 +46,7 @@ pub struct Probe {
     pub startPeriodSeconds: u64 = 0
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct ToolingIntent {
     pub name: str
@@ -56,17 +56,17 @@ pub struct ToolingIntent {
     pub dir: Option<str> = .None
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct Dependency { pub service: str, pub condition: str = "service_started", pub required: bool = true }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct Launcher { pub name: str, pub argv: Vec<str> }
 
 // These are intents, not serialized plan records. A mount can select the
 // app directory, never a host path. Passwords stay in the host's typed draft.
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct ServiceDefaults {
     pub command: Vec<str> = []
@@ -84,18 +84,18 @@ pub struct ServiceDefaults {
     pub launchers: Vec<Launcher> = []
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct TypeResolution {
     pub defaults: Option<ServiceDefaults> = .None
     pub features: Vec<str> = []
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct SiblingSelector { pub names: Vec<str> = [], pub types: Vec<str> = [] }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 pub struct PluginFeature {
     pub id: str

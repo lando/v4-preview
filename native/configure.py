@@ -85,19 +85,10 @@ if Path("cli/recipes.blood").is_file():
 
 catalog = json.loads(Path("catalog.json").read_text())
 # Native plugin commands use the same catalog and collision checks as core.
-native_plugins = {
-    "add": ("PATH [--scope=user|system|app]", "Install a native plugin from a directory or tarball."),
-    "link": ("[PATH]", "Use a local plugin checkout without copying it."),
-    "unlink": ("NAME", "Stop using a linked plugin checkout."),
-    "list": ("", "List the selected plugin versions, digests and trust status."),
-    "plan": ("[--full|--contributions] [--allow-file=TYPE:PATH]", "Resolve the current app with trusted plugin service types."),
-    "remove": ("NAME [--scope=user|system|app]", "Remove a plugin and revoke its grant."),
-    "test": ("[PATH] [-- ARGS...]", "Test a local plugin without installing it."),
-    "trust": ("NAME --digest=SHA256|list|revoke NAME [--scope=user|system|app]", "Manage content-bound native plugin grants."),
-} if Path("cli/installed_registry.blood").is_file() else {}
+native_plugins = json.loads(Path("sdk/commands.json").read_text()) if Path("cli/installed_registry.blood").is_file() else {}
 # Native packages are not npm plugins. Give them their own command IDs;
 # never route a catalogued meta command to the native registry.
-native_ids = {f"plugin:{verb}" for verb in native_plugins}
+native_ids = set(native_plugins)
 for row in catalog["commands"]:
     for token in native_ids.intersection(row):
         if row[0] != f"meta:{token}":
@@ -126,13 +117,26 @@ with open("cli/catalog.blood", "w") as out:
     pages = {**catalog["pages"], **catalog["builtins"]}
     if native_plugins:
         diagnostics = []
-        for verb, (args, summary) in native_plugins.items():
-            token = f"plugin:{verb}"
-            pages[token] = dict(usage=f"lando {token} {args}".strip(), sections=[],
-                                summary=summary, destructive="", footer=[])
-            diagnostics.append(dict(term=token, summary=summary, aside=""))
+        for token, spec in native_plugins.items():
+            usage = ["lando", token]
+            for arg in spec.get("args", []):
+                usage.append(arg["name"] if arg.get("required") else f'[{arg["name"]}]')
+            flags = []
+            for flag in spec.get("flags", []):
+                term = "--" + flag["name"] + ("=VALUE" if flag["kind"] == "option" else "")
+                usage.append(term if flag.get("required") else f"[{term}]")
+                flags.append(dict(term=term, summary=flag["description"], aside=""))
+            if spec.get("tail") == "command":
+                usage.append("[-- ARGS...]")
+            sections = [dict(title="FLAGS", intro="", rows=flags)] if flags else []
+            pages[token] = dict(usage=" ".join(usage), sections=sections, summary=spec["summary"], destructive="", footer=[])
+            diagnostics.append(dict(term=token, summary=spec["summary"], aside=""))
+            catalog["commandsMeta"][token] = dict(spec, id=token, spellings=[token], formats=["text", "json"])
         plugin = pages["plugin"]
         pages["plugin"] = {**plugin, "sections": [dict(title="NATIVE PLUGINS", intro="", rows=diagnostics)]}
+        for section in pages["--all"]["sections"]:
+            rows = [row for row in section["rows"] if not row["term"].startswith(("plugin:", "meta:plugin:"))]
+            section["rows"] = sorted(rows + diagnostics, key=lambda row: row["term"])
     for topic, page in pages.items():
         # Help is built solely from reviewed static text. Reject control bytes
         # before encoding can conceal them in the generated raw string.

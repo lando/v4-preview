@@ -75,8 +75,8 @@ def lifecycle(cli: Shell) -> None:
     cli.refuse("PluginRemoteError", "plugin:add", "npm:@garden/tools")
     cli.refuse("PluginArgumentsError", "plugin:add", EXAMPLE, "--trust", "--typo")
     cli.run("plugin:add", "--help")
-    author = json.loads(cli.run("plugin:test", SDK / "template", "--", "Ada"))
-    assert author["results"] == {"myweb:hello": "myweb:hello: Hello Ada"}
+    author = json.loads(cli.run("plugin:test", SDK / "template", "--command=myweb:hello", "--", "Ada"))
+    assert author["result"] == "myweb:hello: Hello Ada"
     assert not cli.registry.exists()
     cli.run("plugin:add", EXAMPLE)
     assert cli.registry.stat().st_mode & 0o777 == 0o600
@@ -208,7 +208,7 @@ def worker(cli: Shell) -> None:
         "() => { throw new Error('private-canary') }",
     ):
         entry.write_text(source)
-        cli.refuse("PluginExecutionError", "plugin:test", root)
+        cli.refuse("PluginExecutionError", "plugin:test", root, f"--command={COMMAND}")
     entry.write_text("() => { for (;;) {} }")
     cli.install(root, link=True)
     cli.run(COMMAND, "--help")
@@ -216,7 +216,7 @@ def worker(cli: Shell) -> None:
     cli.refuse("PluginLimitError", COMMAND)
     assert time.monotonic() - start < 2
     cli.run("plugin:unlink", OWNER)
-    cli.run("plugin:test", EXAMPLE)
+    cli.run("plugin:test", EXAMPLE, f"--command={COMMAND}")
 
 
 def automation(cli: Shell) -> None:
@@ -228,7 +228,7 @@ def automation(cli: Shell) -> None:
     cli.refuse("PluginCapabilityError", "garden:version", "--allow-request=nginx")
     cli.refuse("PluginCapabilityError", report[0])
     cli.refuse("PluginCapabilityError", report[0], "--", *report[1:])
-    cli.refuse("PluginCapabilityError", "plugin:test", source, "--", *report[1:])
+    cli.refuse("PluginArgumentsError", "plugin:test", source, "--command=garden:report", "--", *report[1:])
     cli.refuse("PluginCapabilityError", *report)
     cli.allow("@garden/automation", "project")
     cli.refuse("PluginCapabilityError", *report)

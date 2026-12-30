@@ -7,9 +7,6 @@ extern service InstalledRegistry {
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-@derive(std.Json)
-priv struct ProjectInfo { name: str, services: Vec<str> }
-
 priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
@@ -50,7 +47,7 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
                 let doc = plugin_document(roots)?
                 let .Str(name) = doc.get("name") ?? fail .Document else { fail .Document }
                 let services = doc.get("services") ?? fail .Document
-                let result = ProjectInfo { name, services: landofile.object_keys(services) }
+                let result = sdk.ProjectInfo { name, services: landofile.object_keys(services) }
                 std.json.decode<std.json.Value>(std.json.encode(result)) ?? fail .Document
             },
             .Exec(run) => {
