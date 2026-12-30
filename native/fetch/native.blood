@@ -8,6 +8,7 @@ priv extern service Bridge {
     fn tls_new(host: std.ffi.CStr) -> Option<Session> = "lando_fetch_tls_new"
     fn tls_free(s: Session) = "lando_fetch_tls_free"
     fn pem(s: Session, roots: std.ffi.CStr) -> i32 = "lando_fetch_pem"
+    fn crl(s: Session, pem: std.ffi.CStr) -> i32 = "lando_fetch_crl"
     fn der(s: Session, root: [u8], mode: i32) -> i32 = "lando_fetch_der"
     fn supply(s: Session, wire: [u8]) -> i32 = "lando_fetch_supply"
     fn drain(s: Session, mut wire: [u8]) -> i32 = "lando_fetch_drain"

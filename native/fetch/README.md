@@ -16,6 +16,8 @@ hex. `deadline_ms` is a relative total budget (0 means none). A nonnegative
 `cancel_fd` is the caller-owned readable side of a pipe or socketpair.
 `Trust.ca_certs` lists PEM paths, supplemented by `LANDO_TLS_CA_CERTS`.
 `trust_host: false` means custom roots only, never skip verification.
+`Trust.crls` accepts local PEM revocation list paths; no lists are downloaded.
+Verification checks every presented chain against configured revocations.
 `proxy: .None` reads the environment; `.Some(Proxy {})` is explicitly direct.
 
 ## Router contract

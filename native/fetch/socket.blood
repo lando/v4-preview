@@ -207,6 +207,13 @@ priv fn start_tls(mut w: Wire, host: str, trust: Trust)
         let bytes = std.sys.Fs.read_regular_bounded(path, 16_777_216) ?? fail .MissingCustomCa
         add_pem(s, bytes, false)?
     }
+    for path in trust.crls {
+        let bytes = std.sys.Fs.read_regular_bounded(path, 16_777_216) ?? fail .CertificateInvalid
+        provide { std.mem.Arena } {
+            let pem = std.ffi.CStr.from_bytes(bytes.view_of()) ?? fail .CertificateInvalid
+            if Bridge.crl(s, pem) != 0 { fail .CertificateInvalid }
+        }
+    }
     loop {
         let rc = Bridge.handshake(s)
         pump(mut w, s, rc)?

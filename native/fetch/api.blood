@@ -10,6 +10,7 @@ pub struct Proxy {
 
 pub struct Trust {
     pub ca_certs: Vec<str> = []
+    pub crls: Vec<str> = []
     pub trust_host: bool = true
     pub proxy: Option<Proxy> = .None
     pub allow_private_hosts: Vec<str> = []

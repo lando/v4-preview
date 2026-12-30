@@ -27,6 +27,7 @@ typedef struct {
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config config;
     mbedtls_x509_crt roots;
+    mbedtls_x509_crl crls;
     denied *deny;
     unsigned char in[32768], out[32768];
     size_t offset, available, pending;
@@ -64,6 +65,7 @@ void lando_fetch_tls_free(session *s) {
     mbedtls_ssl_free(&s->ssl);
     mbedtls_ssl_config_free(&s->config);
     mbedtls_x509_crt_free(&s->roots);
+    mbedtls_x509_crl_free(&s->crls);
     leave();
     while (s->deny) {
         denied *d = s->deny;
@@ -81,6 +83,7 @@ session *lando_fetch_tls_new(const char *host) {
     mbedtls_ssl_init(&s->ssl);
     mbedtls_ssl_config_init(&s->config);
     mbedtls_x509_crt_init(&s->roots);
+    mbedtls_x509_crl_init(&s->crls);
     int failed = psa_crypto_init() ||
         mbedtls_ssl_config_defaults(&s->config, MBEDTLS_SSL_IS_CLIENT,
             MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) ||
@@ -106,6 +109,14 @@ int lando_fetch_pem(session *s, const char *pem) {
     if (!strstr(pem, "-----BEGIN CERTIFICATE-----")) return -1;
     enter();
     int rc = mbedtls_x509_crt_parse(&s->roots, (const unsigned char *)pem, strlen(pem) + 1);
+    leave();
+    return rc;
+}
+
+int lando_fetch_crl(session *s, const char *pem) {
+    enter();
+    int rc = mbedtls_x509_crl_parse(&s->crls, (const unsigned char *)pem, strlen(pem) + 1);
+    if (!rc) mbedtls_ssl_conf_ca_chain(&s->config, &s->roots, &s->crls);
     leave();
     return rc;
 }
