@@ -9,9 +9,53 @@ pub fn decode(text: str) -> AppPlan fails { DecodeError } { decode_wire<AppPlan>
 /// Emits the SDK's ISO timestamp wire format. Maps keep their insertion order;
 /// callers editing an existing map can use shift_remove to keep the rest ordered.
 pub fn encode(plan: AppPlan) -> str {
+    encode_wire(plan)
+}
+
+priv fn encode_wire<T: Wire>(value: T) -> str {
     let w = std.json.Writer.new()
-    Wire.write(plan, mut w)
+    Wire.write(value, mut w)
     std.json.Writer.finish(move w)
+}
+
+pub fn decode_applied(text: str) -> AppliedAppPlan fails { DecodeError } {
+    decode_wire<AppliedAppPlan>(text)?
+}
+
+pub fn encode_applied(record: AppliedAppPlan) -> str { encode_wire(record) }
+
+pub enum AnyAppPlan {
+    Desired { value: AppPlan },
+    Applied { value: AppliedAppPlan },
+}
+
+pub fn decode_any(text: str) -> AnyAppPlan fails { DecodeError } { decode_wire<AnyAppPlan>(text)? }
+pub fn encode_any(value: AnyAppPlan) -> str { encode_wire(value) }
+
+pub fn AnyAppPlan.topology(x: AnyAppPlan) -> AppPlanBase {
+    match x {
+        .Desired(plan) => plan.topology(),
+        .Applied(record) => record.topology(),
+    }
+}
+
+impl Wire for AnyAppPlan {
+    fn read(n: std.json.DocNode) -> AnyAppPlan fails { DecodeError } {
+        match try Wire.read<AppPlan>(n) {
+            .Ok(desired) => .Desired(desired),
+            .Err(e) => {
+                // Do not reinterpret a broken desired plan as an applied record.
+                if n.get("events").is_some() { fail e }
+                .Applied(Wire.read<AppliedAppPlan>(n)?)
+            },
+        }
+    }
+    fn write(x: AnyAppPlan, mut w: std.json.Writer) {
+        match x {
+            .Desired(plan) => Wire.write(plan, mut w),
+            .Applied(record) => Wire.write(record, mut w),
+        }
+    }
 }
 
 pub enum ServiceDatabase {

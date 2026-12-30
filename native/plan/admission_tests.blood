@@ -1,0 +1,43 @@
+namespace plan
+
+test "admission reports all execution issues without rejecting historical records on inspection" {
+    provide { std.sys.SystemFs } {
+        let authored = fixture("compose")?
+        let bad = authored.replace("\"valueModel\":1,", "")
+            .replace("\"GIT_CONFIG_COUNT\":", "\"BAD NAME=1\":")
+            .replace("\"target\":\"/cache\"", "\"target\":\"relative\"")
+        let observed = decode(bad)?
+        let applied = applied_record(move observed.clone(), .None)
+        let readback = decode_applied(encode_applied(applied))?
+        assert readback.services.len() == 3
+        let result = try admit(move observed)
+        let .Err(e) = result else { assert false; return }
+        assert e.issues.len() == 5
+        assert e.issues[0].path == "$$[\"valueModel\"]"
+        assert e.issues[0].problem == .ValueModelRequired
+        assert e.issues[1].path == "$$[\"services\"][\"cache\"][\"environment\"][\"BAD NAME=1\"]"
+        assert e.issues[1].problem == .UnassignableEnvironmentName
+        assert e.issues[2].path == "$$[\"services\"][\"cache\"][\"mounts\"][1][\"target\"]"
+        assert e.issues[2].problem == .InvalidMountTarget
+        assert e.issues[3].path == "$$[\"services\"][\"web\"][\"environment\"][\"BAD NAME=1\"]"
+        assert e.issues[4].path == "$$[\"services\"][\"builder\"][\"environment\"][\"BAD NAME=1\"]"
+    }
+}
+
+test "any plan keeps desired events and applied engine identity separate" {
+    provide { std.sys.SystemFs } {
+        let authored = fixture("compose")?
+        let .Desired(desired) = decode_any(authored)? else { assert false; return }
+        assert desired.events.contains("post-start")
+        assert (try decode_applied(authored)).is_err()
+        let record = applied_record(move desired, .Some(EngineIdentity { fingerprint: "storage", endpoint: "socket" }))
+        let stored = encode_applied(record)
+        let .Applied(applied) = decode_any(stored)? else { assert false; return }
+        let .Some(engine) = applied.engine_identity else { assert false; return }
+        assert engine.fingerprint == "storage"
+        assert applied.topology().services.contains("web")
+        assert (try decode(stored)).is_err()
+        let current = admit(move decode(authored)?)?
+        assert current.desired().events.contains("post-start")
+    }
+}

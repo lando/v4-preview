@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Parity ladder: materialize the shared corpus and report furthest stage per app.
+
+Subcommands:
+  corpus  copy recipe and extended apps, run native/acceptance/oracle/plan.ts
+          for each, and write corpus.json plus reference/<app>.json
+  run     merge document, plan, requests and lifecycle stage results (from
+          adapters or result files) into a machine-readable ladder plus a
+          short table
+"""
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+
+import ladder_lib  # noqa: E402
+
+DEFAULT_MANIFEST = HERE / "ladder-cases.json"
+DEFAULT_PLAN = HERE / "oracle/plan.ts"
+STAGES = ladder_lib.STAGES
+
+
+def fail(message):
+    raise SystemExit(f"ladder: {message}")
+
+
+def load_json(path):
+    with open(path, "r", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def slug(name):
+    return name.replace("/", "__")
+
+
+def recipe_ids():
+    root = REPO / "recipes"
+    return sorted(p.name for p in root.iterdir() if (p / "README.mdx").is_file())
+
+
+def materialize_recipes(out, dests, recipes_from, reference_binary):
+    ids = recipe_ids()
+    recipes_from = Path(recipes_from).resolve() if recipes_from else None
+    reference_binary = Path(reference_binary).resolve() if reference_binary else None
+    if recipes_from is None and reference_binary is None:
+        fail("corpus needs --recipes-from DIR or --reference-binary PATH for the 28 recipes")
+    for recipe in ids:
+        name = f"recipe/{recipe}"
+        app_dir = out / "apps" / f"recipe-{recipe}"
+        if recipes_from is not None:
+            source = recipes_from / recipe
+            if not source.is_dir():
+                fail(f"missing recipe app directory {source}")
+            shutil.copytree(source, app_dir)
+        else:
+            app_dir.mkdir(parents=True)
+            home = out / "homes" / f"recipe-{recipe}-init"
+            home.mkdir(parents=True)
+            env = {
+                "HOME": str(home),
+                "PATH": "/usr/bin:/bin",
+                "LANDO_TELEMETRY": "0",
+            }
+            log = out / "init" / f"{recipe}.json"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "wb") as output:
+                proc = subprocess.run(
+                    [str(reference_binary), "init", ".", "--recipe", recipe, "--name", recipe, "--yes", "--format=json"],
+                    cwd=app_dir, env=env, stdout=output, stderr=subprocess.PIPE,
+                )
+            if proc.returncode != 0:
+                fail(f"reference init failed for {recipe}: {proc.stderr.decode('utf-8', 'replace')[:500]}")
+        if not (app_dir / ".lando.yml").is_file():
+            fail(f"recipe materialization missing .lando.yml for {recipe}")
+        dests[name] = {
+            "name": name,
+            "kind": "recipe",
+            "recipe": recipe,
+            "source": f"recipes/{recipe}",
+            "path": str(app_dir),
+            "home": str(out / "homes" / slug(name)),
+            "tags": ["recipe", recipe],
+        }
+
+
+def materialize_extended(out, manifest, dests):
+    for case in manifest["cases"]:
+        name = case["name"]
+        app_dir = out / "apps" / slug(name)
+        source = REPO / case["source"]
+        if not source.is_dir():
+            fail(f"missing corpus source {source}")
+        if case.get("kind") == "starter":
+            files = source / case.get("files_subdir", "files")
+            if not files.is_dir():
+                fail(f"missing starter files {files}")
+            shutil.copytree(files, app_dir)
+            landofile = REPO / case["landofile_source"]
+            if not landofile.is_file():
+                fail(f"missing starter landofile source {landofile}")
+            shutil.copyfile(landofile, app_dir / ".lando.yml")
+        else:
+            shutil.copytree(source, app_dir)
+        if not (app_dir / ".lando.yml").is_file():
+            fail(f"extended case {name} has no .lando.yml")
+        dests[name] = {
+            "name": name,
+            "kind": "extended",
+            "source": case["source"],
+            "path": str(app_dir),
+            "home": str(out / "homes" / slug(name)),
+            "tags": case.get("tags", []),
+        }
+
+
+def oracle_one(bun, plan_script, app, out):
+    name = app["name"]
+    reference = out / "reference" / f"{slug(name)}.json"
+    app.setdefault("home", str(out / "homes" / slug(name)))
+    Path(app["home"]).mkdir(parents=True, exist_ok=True)
+    env = {
+        "HOME": app["home"],
+        "PATH": "/usr/bin:/bin",
+        "LANDO_TELEMETRY": "0",
+    }
+    tmp = reference.with_suffix(".json.tmp")
+    with open(tmp, "wb") as output:
+        proc = subprocess.run(
+            [bun, str(plan_script), app["path"]],
+            env=env, stdout=output, stderr=subprocess.PIPE, cwd=REPO,
+        )
+    try:
+        with open(tmp, "rb") as stream:
+            data = json.load(stream)
+    except Exception as error:
+        fail(f"oracle for {name} did not emit JSON (exit {proc.returncode}): {error}: {proc.stderr.decode('utf-8', 'replace')[:300]}")
+    tmp.replace(reference)
+    app["reference"] = str(reference)
+    app["reference_ok"] = data.get("ok") is True
+    app["root_tokens"] = [
+        [app["path"], "<APP_ROOT>"],
+        [app["home"], "<HOME>"],
+        [str(out), "<CORPUS>"],
+    ]
+    return app
+
+
+def cmd_corpus(args):
+    manifest = load_json(Path(args.manifest).resolve())
+    out = Path(args.out).resolve()
+    if out.exists():
+        if any(out.iterdir()):
+            fail(f"output directory must be new or empty: {out}")
+    out.mkdir(parents=True, exist_ok=True)
+    apps_dir = out / "apps"
+    ref_dir = out / "reference"
+    homes_dir = out / "homes"
+    for path in (apps_dir, ref_dir, homes_dir):
+        path.mkdir(parents=True, exist_ok=True)
+    dests = {}
+    materialize_recipes(out, dests, args.recipes_from, args.reference_binary)
+    materialize_extended(out, manifest, dests)
+    apps = list(dests.values())
+    if args.only:
+        apps = [a for a in apps if args.only in a["name"]]
+        if not apps:
+            fail(f"--only {args.only!r} matched no apps")
+    bun = args.bun or shutil.which("bun")
+    if not bun:
+        fail("bun not found on PATH; pass --bun")
+    plan_script = Path(args.plan_script).resolve()
+    if not plan_script.is_file():
+        fail(f"plan script not found: {plan_script}")
+    jobs = max(1, args.jobs)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        apps = list(pool.map(lambda app: oracle_one(bun, plan_script, app, out), apps))
+    corpus = {
+        "schema": 1,
+        "generator": {
+            "plan_script": str(plan_script),
+            "bun": bun,
+            "recipes_from": str(Path(args.recipes_from).resolve()) if args.recipes_from else None,
+            "reference_binary": str(Path(args.reference_binary).resolve()) if args.reference_binary else None,
+            "manifest": str(Path(args.manifest).resolve()),
+        },
+        "apps": apps,
+    }
+    corpus_path = out / "corpus.json"
+    corpus_path.write_text(json.dumps(corpus, indent=2) + "\n")
+    print(f"corpus: {len(apps)} apps ({sum(1 for a in apps if a['kind'] == 'recipe')} recipes, {sum(1 for a in apps if a['kind'] == 'extended')} extended) -> {corpus_path}")
+
+
+def validate_result(doc, stage):
+    if not isinstance(doc, dict) or doc.get("schema") != 1:
+        raise ValueError("result document needs schema 1")
+    if doc.get("stage") != stage:
+        raise ValueError(f"result stage {doc.get('stage')!r} does not match {stage!r}")
+    entries = doc.get("entries")
+    if not isinstance(entries, dict):
+        raise ValueError("result entries must be an object")
+    for name, entry in entries.items():
+        if not isinstance(entry, dict) or entry.get("status") not in ladder_lib.STAGE_STATUSES:
+            raise ValueError(f"entry {name!r} has invalid status")
+    return doc
+
+
+def read_result_file(path, stage=None):
+    doc = load_json(path)
+    if doc.get("stage") is None and stage is not None:
+        doc["stage"] = stage
+    validate_result(doc, doc.get("stage"))
+    if stage is not None and doc["stage"] != stage:
+        raise ValueError(f"file {path} contains stage {doc['stage']!r}, expected {stage!r}")
+    return doc
+
+
+def run_adapter(manifest, corpus_path, stage, workdir):
+    command = manifest.get("command")
+    if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
+        raise ValueError("adapter manifest needs a command array")
+    arguments = manifest.get("arguments", [])
+    if not isinstance(arguments, list) or not all(isinstance(x, str) for x in arguments):
+        raise ValueError("adapter arguments must be strings")
+    result_path = Path(workdir) / f"{stage}.result.json"
+    argv = [*command, *arguments, "--corpus", str(corpus_path), "--out", str(result_path)]
+    proc = subprocess.run(argv, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise ValueError(f"adapter {' '.join(shlex.quote(x) for x in argv)} exited {proc.returncode}: {proc.stderr.strip()[:500]}")
+    if not result_path.is_file():
+        raise ValueError(f"adapter did not write {result_path}")
+    doc = read_result_file(result_path, stage)
+    if not doc.get("candidate") and manifest.get("candidate"):
+        doc["candidate"] = manifest["candidate"]
+    return doc
+
+
+def collect_stage(args, corpus_path, stage, explicit, workdir, apps):
+    source = None
+    doc = None
+    if stage in explicit:
+        doc = read_result_file(Path(explicit[stage]).resolve(), stage)
+        source = f"result:{explicit[stage]}"
+    elif args.results_dir:
+        candidate = Path(args.results_dir).resolve() / f"{stage}.json"
+        if candidate.is_file():
+            doc = read_result_file(candidate, stage)
+            source = f"result:{candidate}"
+    if doc is None and args.adapter_dir:
+        candidate = Path(args.adapter_dir).resolve() / f"{stage}.json"
+        if candidate.is_file():
+            raw = load_json(candidate)
+            try:
+                if "entries" in raw:
+                    validate_result(raw, stage)
+                    doc = raw
+                else:
+                    doc = run_adapter(raw, corpus_path, stage, workdir)
+                source = f"adapter:{candidate}"
+            except Exception as error:
+                doc = {
+                    "schema": 1,
+                    "stage": stage,
+                    "entries": {
+                        app["name"]: {"status": "error", "detail": f"adapter failed: {error}"}
+                        for app in apps
+                    },
+                }
+                source = f"adapter:{candidate} (failed)"
+                doc["_adapter_error"] = str(error)
+    if doc is None:
+        source = "absent"
+        entries = {}
+        candidate = None
+    else:
+        entries = doc.get("entries", {})
+        candidate = doc.get("candidate")
+    return {
+        "source": source,
+        "candidate": candidate,
+        "entries": entries,
+        **({"_adapter_error": doc["_adapter_error"]} if doc and doc.get("_adapter_error") else {}),
+    }
+
+
+def table_text(corpus, merged):
+    apps = corpus["apps"]
+    recipes = sum(1 for a in apps if a["kind"] == "recipe")
+    extended = len(apps) - recipes
+    lines = [f"corpus: {len(apps)} apps ({recipes} recipes, {extended} extended)"]
+    lines.append(f"{'stage':10} {'equal':>7} {'different':>9} {'absent':>7} {'error':>6} {'skipped':>7}")
+    for stage in STAGES:
+        counts = merged["summary"]["stage_status"][stage]
+        lines.append(
+            f"{stage:10} {counts['equal']:7} {counts['different']:9} {counts['absent']:7} {counts['error']:6} {counts['skipped']:7}"
+        )
+    furthest = merged["summary"]["furthest"]
+    lines.append(
+        "furthest: " + " ".join(f"{stage}={furthest[stage]}" for stage in ("none", *STAGES))
+    )
+    return "\n".join(lines)
+
+
+def cmd_run(args):
+    corpus_path = Path(args.corpus).resolve()
+    if corpus_path.is_dir():
+        corpus_path = corpus_path / "corpus.json"
+    corpus = load_json(corpus_path)
+    apps = corpus.get("apps")
+    if not isinstance(apps, list) or not apps:
+        fail("corpus has no apps")
+    explicit = {}
+    for item in args.stage_result or []:
+        if "=" not in item:
+            fail(f"--stage-result expects STAGE=FILE, got {item!r}")
+        stage, path = item.split("=", 1)
+        if stage not in STAGES:
+            fail(f"unknown stage {stage!r}")
+        explicit[stage] = path
+    with tempfile.TemporaryDirectory(prefix="ladder-adapter-") as workdir:
+        stage_docs = {
+            stage: collect_stage(args, corpus_path, stage, explicit, workdir, apps)
+            for stage in STAGES
+        }
+    stage_entries = {stage: doc["entries"] for stage, doc in stage_docs.items()}
+    rows = ladder_lib.merge_entries(apps, stage_entries)
+    merged = {
+        "schema": 1,
+        "corpus": str(corpus_path),
+        "apps": rows,
+        "stages": {
+            stage: {
+                "source": doc["source"],
+                **({"candidate": doc["candidate"]} if doc["candidate"] else {}),
+                **({"error": doc["_adapter_error"]} if "_adapter_error" in doc else {}),
+                "entries": doc["entries"],
+            }
+            for stage, doc in stage_docs.items()
+        },
+        "summary": ladder_lib.summarize(apps, rows),
+    }
+    text = table_text(corpus, merged)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(merged, indent=2) + "\n")
+    if args.table:
+        print(text)
+    else:
+        print(json.dumps(merged, indent=2))
+        print(text, file=sys.stderr)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    corpus_p = sub.add_parser("corpus", help="materialize corpus and reference oracles")
+    corpus_p.add_argument("--out", required=True, help="new corpus directory")
+    corpus_p.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    corpus_p.add_argument("--plan-script", default=str(DEFAULT_PLAN))
+    corpus_p.add_argument("--bun")
+    corpus_p.add_argument("--recipes-from", help="directory containing initialized app directories per recipe id")
+    corpus_p.add_argument("--reference-binary", help="reference lando binary used to run recipe init")
+    corpus_p.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    corpus_p.add_argument("--only", help="substring filter for app names (development/test)")
+    corpus_p.set_defaults(func=cmd_corpus)
+
+    run_p = sub.add_parser("run", help="merge stage results and print ladder")
+    run_p.add_argument("--corpus", required=True)
+    run_p.add_argument("--adapter-dir", default=str(HERE / "ladder.d"))
+    run_p.add_argument("--results-dir")
+    run_p.add_argument("--stage-result", action="append", metavar="STAGE=FILE")
+    run_p.add_argument("--out", help="write machine-readable result JSON here")
+    run_p.add_argument("--table", action="store_true", help="print the short table to stdout instead of JSON")
+    run_p.set_defaults(func=cmd_run)
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

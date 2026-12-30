@@ -2,7 +2,13 @@ import { Schema } from "effect";
 import { LauncherServiceFacts } from "../../engine/src/planner/launchers.ts";
 import { ToolingProvenance } from "../../engine/src/planner/tooling-provenance.ts";
 import { DependencyEnvironmentJob } from "../../sdk/src/schema/dependency-environment.ts";
-import { AppPlan, CommandSpec, CompiledToolingTask, ParsedPendingSite } from "../../sdk/src/schema/index.ts";
+import {
+  AppPlan,
+  AppliedAppPlan,
+  CommandSpec,
+  CompiledToolingTask,
+  ParsedPendingSite,
+} from "../../sdk/src/schema/index.ts";
 import { getJsonSchemaWithDeprecations } from "../../sdk/src/schema/json-schema-deprecations.ts";
 import {
   DataStoreOwnershipIntent,
@@ -77,4 +83,6 @@ const extensions = {
   SshAgent: Schema.Struct({ mode: Schema.Literals(["sidecar", "host"]) }),
   ...nonStructuredExtensions,
 };
-console.log(JSON.stringify(getJsonSchemaWithDeprecations(Schema.Struct({ AppPlan, ...extensions }))));
+console.log(
+  JSON.stringify(getJsonSchemaWithDeprecations(Schema.Struct({ AppPlan, AppliedAppPlan, ...extensions }))),
+);
