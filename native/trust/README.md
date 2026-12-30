@@ -148,11 +148,17 @@ separate and never grants native execution.
 
 ## Consumer boundary and proof
 
-- `ops` and `run`: pin via `observe_project_root`, collect current grants,
-  and call `check_project`. Use `Check` at the point where a reviewed
-  event, task, script, or exposure is about to take effect. A caller must
-  keep the verified execution snapshot or re-observe it; do not cache an
-  `Allowed` decision across a prompt, plan reuse, or a new command.
+- `ops` and `run`: call `check_operation(paths, OperationCheck)` immediately
+  before the effect, with the pinned project root and the document used to
+  build the executable plan. It reloads the document, observes the host
+  again, and compares current grants against the store. For a script,
+  execute the bytes in the returned `ScriptSnapshot`, not its path.
+  An `Allowed` result is not reusable across an operation or prompt.
+- For review, call `observe_project(root, ProjectInput)`, then
+  `discover_project(input, facts, .Review)`. The second call is pure.
+  `discovered_request` refuses the entire review if any item is
+  unreviewable. Use it with `.Replace` to construct the review request
+  and again in the observer passed to `approve_project`.
 - `cli`: `Ask` produces `Needs`; `NonInteractive`, `Preview`, and `Check`
   never ask. Only pass an affirmative decision to `approve_project`; its
   observer runs under the write lock. `Replace` is the explicit review
@@ -167,8 +173,18 @@ separate and never grants native execution.
 shipping Lando command. It exercises host tooling, a host event, and a
 service's named environment read. Its differential runs the real reference
 `app:trust`, host tooling and dry-run start against the same projects and
-state files. The package does not implement the consumers' full grant
-discovery, prompt UI, TypeScript execution, or process execution.
+state files. The operation tests also check a changed script, a symlinked
+script, and an outside env file. A symlinked script is now an explicit
+unreviewable item; the reference script inventory skips symlink entries.
+The script reader currently proves the opened file's location on Linux
+and refuses when that proof is unavailable.
+
+Discovery does not yet have enough native evidence to issue every
+reference grant. Name-only loader environment dependencies lack the
+read's location. Unverified hook reach, device access, seccomp profiles,
+and host agent or proxy resolution are explicitly unreviewable rather
+than saved as consent. Native loading still refuses unsupported
+TypeScript and remote includes before execution.
 
 ```sh
 cd native
