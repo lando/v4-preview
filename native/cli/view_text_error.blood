@@ -4,6 +4,7 @@ fn view_text_error(id: str, inv: Invocation, value: std.json.Value) -> support.R
     needs { std.sys.Fs, std.sys.Env } {
     let .Object { keys, values } = value else { return unsupported(inv) }
     let extra: Vec<ui.Detail> = []
+    let issues = ""
     for i in 0..keys.len() {
         let key = keys[i]
         match key {
@@ -27,7 +28,7 @@ fn view_text_error(id: str, inv: Invocation, value: std.json.Value) -> support.R
                     let pieces: Vec<str> = [at, landofile.format_path(path), json_text(.Some(item.clone()), "message")]
                     lines.push(std.text.join(pieces.filter { part => !part.is_empty() }, ": "))
                 }
-                if !lines.is_empty() { extra.push(ui.Detail { key: "issues", value: "\n${std.text.join(lines, "\n")}" }) }
+                if !lines.is_empty() { issues = "\n${std.text.join(lines, "\n")}" }
             },
             _ => {
                 let text = match values[i] { .Str(text) => text.clone(), .Number(_) => values[i].encode(), _ => "" }
@@ -35,6 +36,7 @@ fn view_text_error(id: str, inv: Invocation, value: std.json.Value) -> support.R
             },
         }
     }
+    if !issues.is_empty() { extra.push(ui.Detail { key: "issues", value: issues }) }
     text_failure(inv, cli_report(id, ui.Failure { code: json_text(.Some(value.clone()), "_tag"),
         body: json_text(.Some(value.clone()), "message"),
         remediation: json_text(.Some(value.clone()), "remediation"), extra }), 1)
