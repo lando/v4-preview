@@ -35,6 +35,7 @@ pub fn sanitize_app_name(app_name: str) -> str {
             pending_dash = true
         }
     }
+    out = out.trim_matches("-")
     if out.is_empty() { return "unnamed" }
     let all_dots = true
     for c in out.chars() { if c != 46 { all_dots = false } }
@@ -74,19 +75,15 @@ fn random_hex(bytes: u64) -> Result<str, HostProxyError> needs { std.sys.Random 
 
 fn read_generation(directory: str) -> Result<Option<str>, HostProxyError> needs { std.sys.Fs } {
     let path = "${directory}/${HOST_PROXY_GENERATION_NAME}"
-    let value = match read_text_optional(path.clone()) {
-        .Ok(v) => v,
-        .Err(e) => return .Err(hp_error(e.message)),
+    let invalid = hp_error("The host-proxy generation at ${path} is invalid.")
+    let bytes = match try std.sys.Fs.read_regular_bounded_nofollow(path, 32) {
+        .Ok(bytes) => bytes,
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => return .Ok(.None),
+        .Err(_) => return .Err(invalid),
     }
-    match value {
-        .None => .Ok(Option.None),
-        .Some(text) => {
-            if !is_lower_hex_32(text) {
-                return .Err(hp_error("The host-proxy generation at ${path} is invalid."))
-            }
-            .Ok(Option.Some(text))
-        },
-    }
+    let text = bytes.to_str() ?? return .Err(invalid)
+    if !is_lower_hex_32(text) { return .Err(invalid) }
+    .Ok(.Some(text))
 }
 
 /// Creates the private run directory and its container-facing directory, keeping an existing generation.

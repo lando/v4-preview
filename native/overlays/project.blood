@@ -60,6 +60,7 @@ pub fn eligible(s: plan.ServicePlan, feature: Feature) -> bool {
         .Proxy => {},
     }
     let .Some(ids) = field(s, "@lando/core/service-features", "featureIds") else { return false }
+    if !ids.is_array() { return false }
     let wanted = if feature == .Ssh { "lando.ssh-agent" } else { "lando.host-proxy" }
     let found = false
     for i in 0..ids.len() {
@@ -68,6 +69,32 @@ pub fn eligible(s: plan.ServicePlan, feature: Feature) -> bool {
         if id.as_str_view() is .Some(value) && value == wanted { found = true }
     }
     found
+}
+
+// Preflight precedes discovery: a missing managed agent must not hide a mount collision.
+pub fn validate(app: plan.AppPlan, feature: Feature) fails { Error } {
+    if app.id == "global" || !(app.services.values_view().any { s => eligible(s, feature) }) { return }
+    for s in app.services.values_view() {
+        let enabled = eligible(s, feature)
+        if !enabled && feature != .Proxy { continue }
+        let mounts = s.mounts.clone()
+        plan.order_mounts(mut mounts)
+        check_duplicates(mounts, s.name, feature)?
+        if !enabled { continue }
+        for m in s.mounts {
+            let target = plan.mount_target(m)
+            let reserved = match feature {
+                .Ssh => target == SSH_DIR,
+                .Gpg => target == GPG_DIR || target == KEYRING,
+                .Proxy => {
+                    let found = target == DIRECTORY
+                    for command in COMMANDS { if target == command { found = true } }
+                    found
+                },
+            }
+            if reserved { fail .Collision { feature, service: s.name.clone(), target } }
+        }
+    }
 }
 
 pub fn project(app: plan.AppPlan, facts: Facts) -> plan.AppPlan fails { Error } {
@@ -87,7 +114,10 @@ pub fn project(app: plan.AppPlan, facts: Facts) -> plan.AppPlan fails { Error } 
                 }
             }?
         }
-        if facts.proxy is .Some(proxy) { add_proxy(mut out, proxy)? }
+        if facts.proxy is .Some(proxy) {
+            validate(app, .Proxy)?
+            add_proxy(mut out, proxy)?
+        }
     }
     if facts.debugger_host is .Some(host) {
         out.services.for_each_mut { _, mut s =>

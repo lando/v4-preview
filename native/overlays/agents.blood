@@ -58,8 +58,11 @@ priv fn strip_ssh(mut s: plan.ServicePlan) {
 priv fn covered(mounts: [plan.MountPlan], target: str, command: bool) -> bool {
     for mount in mounts {
         if command && mount is .Tmpfs(_) { continue }
-        let parent = std.path.normalize(plan.mount_target(mount))
-        if parent == target { return !command }
+        let parent = std.path.normalize_in(.Posix, plan.mount_target(mount))
+        if parent == target {
+            if !command { return true }
+            continue
+        }
         if parent == "/" || target.starts_with("$parent/") { return true }
     }
     false
@@ -67,10 +70,14 @@ priv fn covered(mounts: [plan.MountPlan], target: str, command: bool) -> bool {
 
 priv fn order_checked(mut s: plan.ServicePlan, feature: Feature) fails { Error } {
     plan.order_mounts(mut s.mounts)
-    for i in 1..s.mounts.len() {
-        let target = plan.mount_target(s.mounts[i])
-        if target == plan.mount_target(s.mounts[i - 1]) {
-            fail .Collision { feature, service: s.name.clone(), target }
+    check_duplicates(s.mounts, s.name, feature)?
+}
+
+priv fn check_duplicates(mounts: [plan.MountPlan], name: str, feature: Feature) fails { Error } {
+    for i in 1..mounts.len() {
+        let target = plan.mount_target(mounts[i])
+        if target == plan.mount_target(mounts[i - 1]) {
+            fail .Collision { feature, service: name.clone(), target }
         }
     }
 }

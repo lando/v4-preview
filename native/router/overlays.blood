@@ -1,0 +1,141 @@
+namespace router
+
+// A plan extension records intent, not permission to expose a host agent.
+// Only the owner of the approved, resolved Landofile may supply ApprovedHost.
+pub enum SshIntent { FromPlan, Managed, ApprovedHost(Option<str>) }
+pub enum GpgIntent { FromPlan, Disabled, ApprovedHost(Option<str>) }
+pub enum AgentDelivery {
+    Unsupported
+    BindDirectory
+    Provider { ssh: Option<overlays.Delivery>, gpg: Option<overlays.Delivery> }
+}
+pub enum ProxyDelivery {
+    Unsupported
+    Published { helper_digest: str, transport: overlays.Transport }
+}
+
+pub struct OverlayConfig {
+    pub data_root: str
+    pub home: str
+    pub debugger_host: Option<str> = .None
+    pub ssh: SshIntent = .FromPlan
+    pub gpg: GpgIntent = .FromPlan
+    pub agents: AgentDelivery
+    pub proxy: ProxyDelivery
+    // Supplied only after provider ownership and sidecar readiness have been proved.
+    pub ready_global: Option<plan.AppliedAppPlan> = .None
+}
+
+priv fn same_root(left: str, right: str) -> bool needs { std.sys.Fs } {
+    if left == right { return true }
+    for part in left.split("/") { if part == ".." { return false } }
+    for part in right.split("/") { if part == ".." { return false } }
+    try {
+        std.sys.Fs.resolve(left)? == std.sys.Fs.resolve(right)?
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => std.path.normalize(left) == std.path.normalize(right),
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn runtime_volume(app: plan.AppPlan, config: OverlayConfig) -> Option<str> needs { std.sys.Fs } {
+    let .Some(global) = config.ready_global else { return .None }
+    if global.id != "global" || global.provider != app.provider { return .None }
+    if !same_root(global.root, std.path.join(config.data_root, "global")) { return .None }
+    if global.identity is .Some(id) && id.data_root is .Some(root) && !same_root(root, config.data_root) { return .None }
+    let .Some(sidecar) = global.services.get_view("ssh-agent") else { return .None }
+    for m in sidecar.mounts {
+        if m is .Volume(v) && v.target == overlays.SSH_DIR { return .Some(v.store.clone()) }
+    }
+    .None
+}
+
+priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, run: str) -> Option<overlays.Delivery>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { overlays.Error } {
+    if config.agents is .Unsupported { return .None }
+    if config.ssh is .ApprovedHost(explicit) {
+        let _ = host_ssh(explicit, config.home)?
+    } else {
+        if runtime_volume(app, config) is .Some(store) { return .Some(.Volume(store)) }
+        if !ssh_answers(std.path.join(config.data_root, "ssh/ssh-agent.sock")) { return .None }
+    }
+    match config.agents {
+        .Unsupported => .None,
+        .BindDirectory => .Some(.Directory("$run-ssh-agent/socket")),
+        .Provider { ssh, .. } => {
+            if ssh.is_none() && config.ssh is .ApprovedHost(_) { fail .Unavailable { feature: .Ssh, reason: "bridge" } }
+            ssh.clone()
+        },
+    }
+}
+
+priv fn gpg_delivery(config: OverlayConfig, run: str) -> Option<overlays.Gpg>
+    needs { std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { overlays.Error } {
+    let .ApprovedHost(explicit) = config.gpg else { return .None }
+    let mount: overlays.Delivery = match config.agents {
+        .Unsupported => fail .Unavailable { feature: .Gpg, reason: "capability-missing" },
+        .BindDirectory => .Directory("$run-gpg-agent/socket"),
+        .Provider { gpg, .. } => gpg.clone() ?? fail .Unavailable { feature: .Gpg, reason: "bridge" },
+    }
+    let _ = host_gpg(explicit)?
+    .Some(overlays.Gpg { mount, keyring: "$run-gpg-agent/keyring" })
+}
+
+priv fn owned_mode(path: str) -> Option<u16> needs { std.os.Libc } {
+    let stat = std.os.lstat_bytes(path) ?? return .None
+    if std.os.current_euid() != .Some(std.sys.stat_uid(stat)) { return .None }
+    .Some(std.sys.stat_mode(stat) & 0xf1ff)
+}
+
+// The contract depends on the directory identity, not worker.json or the credentials inside it.
+priv fn published_proxy(run: str, delivery: ProxyDelivery) -> Option<overlays.Proxy>
+    needs { std.sys.Fs, std.os.Libc } fails { overlays.Error } {
+    let .Published { helper_digest, transport } = delivery else { return .None }
+    let dir = host_proxy_container_directory(run)
+    let unavailable = overlays.Error.Unavailable { feature: .Proxy, reason: "container-generation" }
+    if owned_mode(run) != .Some(0x4000 | 0o700) || owned_mode(dir) != .Some(0x4000 | 0o711) { fail unavailable }
+    let mode = owned_mode("$dir/$HOST_PROXY_GENERATION_NAME") ?? fail unavailable
+    if (mode & 0xf000) != 0x8000 { fail unavailable }
+    let .Ok(.Some(generation)) = read_generation(dir) else { fail unavailable }
+    let shim_path = std.path.join(run, if std.os.target() is .Windows { "lando.exe" } else { "lando" })
+    .Some(overlays.Proxy {
+        shim_path, shim_digest: helper_digest.clone(), generation, transport: transport.clone(),
+    })
+}
+
+pub layer StartOverlays(config: view OverlayConfig): overlays.Host
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } {
+        let facts = overlays.Facts { debugger_host: debugger_host(app, config.debugger_host)? }
+        if app.id == "global" { return facts }
+        let services = app.services.values_view()
+        let ssh = services.any { s => overlays.eligible(s, .Ssh) }
+        let gpg = services.any { s => overlays.eligible(s, .Gpg) }
+        if ssh && config.ssh is .FromPlan && (app.ssh_agent() ?? .None) is .Some(intent) && intent.mode == .Host {
+            fail .ApprovalRequired(.Ssh)
+        }
+        if gpg && config.gpg is .FromPlan && (app.gpg_agent() ?? .None) is .Some(intent) && intent.forward {
+            fail .ApprovalRequired(.Gpg)
+        }
+        if ssh && config.ssh is .ApprovedHost(_) && config.agents is .Unsupported {
+            fail .Unavailable { feature: .Ssh, reason: "capability-missing" }
+        }
+        if ssh && !(config.agents is .Unsupported) { overlays.validate(app, .Ssh)? }
+        if gpg && config.gpg is .ApprovedHost(_) {
+            if config.agents is .Unsupported { fail .Unavailable { feature: .Gpg, reason: "capability-missing" } }
+            overlays.validate(app, .Gpg)?
+        }
+        if config.proxy is .Published { .. } { overlays.validate(app, .Proxy)? }
+        let run = host_proxy_run_dir(config.data_root, app.id, app.root)
+        if gpg { facts.gpg = gpg_delivery(config, run)? }
+        if ssh && ssh_delivery(app, config, run)? is .Some(mount) {
+            facts.ssh = .Some(overlays.Ssh { mount, known_hosts: known_hosts(config.home) })
+        }
+        if (services.any { s => overlays.eligible(s, .Proxy) }) {
+            facts.proxy = published_proxy(run, config.proxy)?
+        }
+        facts
+    }
+}
