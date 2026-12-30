@@ -182,6 +182,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
 
 /// The global app's own failure as every command reports it.
 pub fn global_failure(error: globalapp.GlobalError) -> Failure {
+    if error.tag == "CommandCancelledError" { return .Cancelled }
     match error.approval { .Some(refusal) => .HostApproval { refusal: refusal.clone() }, .None => .Global { error: error.clone() } }
 }
 

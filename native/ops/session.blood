@@ -17,6 +17,8 @@ pub struct AppSession {
     pub wanted: Vec<str> = [],
     /// Set for a rebuild, which reuses nothing that was built or created before.
     pub refresh: bool = false,
+    /// Why the managed SSH agent does not run although this app wants it.
+    agent_problem: Option<(str, str)> = .None,
 }
 
 /// The record later commands act on. Without an applied plan nothing has run

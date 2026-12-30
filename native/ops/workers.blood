@@ -5,11 +5,13 @@ fn needs_managed_ssh(app: plan.AppPlan) -> bool {
     app.id != "global" && (app.services.values_view().any { service => overlays.eligible(service, .Ssh) })
 }
 
-fn agent_unavailable() -> Warning {
+fn agent_unavailable(problem: Option<(str, str)>) -> Warning {
+    let (cause, remediation) = problem.clone() ?? ("The managed SSH agent is not running or did not answer.",
+        "Check the global ssh-agent service with `lando global:status`, then restart the app.")
     Warning {
         code: "LANDO_SSH_AGENT_UNAVAILABLE",
-        message: "The managed SSH agent is not running or did not answer. Starting without SSH agent forwarding.",
-        remediation: "Check the global ssh-agent service with `lando global:status`, then restart the app.",
+        message: "SSH agent forwarding is unavailable (SshAgentUnavailableError: sidecar-not-running); starting without it. $cause",
+        remediation,
         context: [("phase", "start"), ("error", "SshAgentUnavailableError"), ("reason", "sidecar-not-running")],
     }
 }

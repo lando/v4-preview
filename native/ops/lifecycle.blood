@@ -78,17 +78,17 @@ fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>
         .Down(_) => ensure_engine(selected, session.cancel)?,
     }
     let engine = engine.with_helper(directory)
-    let globals = if session.desired.r#requires.is_some() { session.running_global_services()? } else { [] }
-    if session.desired.r#requires is .Some(needed) {
-        for name in needed.global_services {
-            if name != TRAEFIK && !globals.contains(name) {
-                fail .NotPorted { command: command.clone(), feature: "Starting the global service $name" }
-            }
-        }
-    }
+    let noticed = session.start_required_globals(command)?
+    for warning in session.start_ssh_agent(engine)? { noticed.push(warning.clone()) }
+    let serving = session.desired.r#requires.is_some() && session.running_global_services()?.contains(TRAEFIK)
     let done: Result<Attempt, Failure> = .Err(.Cancelled)
-    session.mutate({ lock => done = try session.activate_locked(how, engine, lock, globals.contains(TRAEFIK), helper) })?
-    done?
+    session.mutate({ lock => done = try session.activate_locked(how, engine, lock, serving, helper) })?
+    let made = done?
+    if made is .Done(value) && !noticed.is_empty() {
+        for warning in value.warnings { noticed.push(warning.clone()) }
+        return .Done(Completed { value: value.value.clone(), warnings: noticed })
+    }
+    made
 }
 
 /// Refuse what the command cannot do with this app, and return the services it
@@ -169,7 +169,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
                 previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone(), urls: urls.clone() }
             match try session.apply(change, checked) {
                 .Ok(value) => {
-                    if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
+                    if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable(session.agent_problem)) }
                     .Done(value)
                 },
                 .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
@@ -318,7 +318,7 @@ fn routes_warning(app: str) -> Warning {
     Warning {
         code: "LANDO_ROUTES_NOT_PUBLISHED",
         message: "Traefik is not running, so this app's URLs do not work yet.",
-        remediation: "Start the app once with the complete Lando CLI, which starts Traefik, then run this command again.",
+        remediation: "Start the app with the complete Lando CLI, which can start Traefik on this provider.",
         context: [("app", app.clone())],
     }
 }

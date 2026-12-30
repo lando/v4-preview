@@ -153,11 +153,15 @@ fn start_loaded(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, lo
         let service = record.services.lookup(name) ?? continue
         for ensured in done.services { if ensured.name == name { rows.push(global_row(record, service, ensured, runs.lookup(name), view)?) } }
     }
+    Completed { value: StartResult { app: record.name.clone(), services_started: rows }, warnings: global_warnings(done) }
+}
+
+fn global_warnings(done: globalapp.EnsuredServices) -> Vec<Warning> {
     let warnings = [Warning {
         code: warning.code.clone(), message: warning.message.clone(), remediation: warning.remediation.clone(), context: warning.context.clone(),
     } for warning in done.warnings]
     for stale in done.stale { warnings.push(stale_warning(stale)) }
-    Completed { value: StartResult { app: record.name.clone(), services_started: rows }, warnings }
+    warnings
 }
 
 /// A service that was seen ready and still runs.
