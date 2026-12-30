@@ -191,7 +191,9 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
             [
               ...(launched.stderr
                 .slice(bare.stderr.length)
-                .match(/^Lando: if Composer says|^ {2}lando .+$|^Add .+$|^If Lando does not know a name|https:\S+/gmu) ?? []),
+                .match(
+                  /^Lando: if Composer says|^ {2}lando .+$|^Add .+$|^If Lando does not know a name|https:\S+/gmu,
+                ) ?? []),
             ],
           ];
         }),
