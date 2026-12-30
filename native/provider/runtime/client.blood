@@ -39,6 +39,8 @@ pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: st
 pub struct Client {
     pub runtime: Runtime
     priv managed: Option<ManagedEngine> = .None
+    priv shared_peer: Option<engineapi.Peer> = .None
+    priv purge_scope: Option<Vec<ScopedResource>> = .None
 }
 
 // Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
@@ -64,6 +66,7 @@ fn transport(operation: str, reason: engineapi.Failure) -> Failure {
 
 fn endpoint(client: Client) -> engineapi.Endpoint {
     let path = client.runtime.socket.clone()
+    if client.shared_peer is .Some(peer) { return .VerifiedUnix { path, peer } }
     match client.managed {
         .Some(proof) => .VerifiedUnix { path, peer: proof.peer },
         .None => .Unix { path },

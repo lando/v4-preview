@@ -81,4 +81,36 @@ for mode in ${PURGE_CASES:-running destroyed}; do
         'http://localhost/v6.0.0/libpod/containers/json?all=true' | jq -e 'length == 1 and .[0].State == "running"'
     echo "$mode passed"
 done
+# Let the reference create real per-app Docker and aggregate Podman records
+# against the disposable service. The service's own app must keep running.
+if [[ -n ${2:-} ]]; then
+    reference=$(realpath "$2")
+    socket=$other/$data/runtime/run/podman.sock
+    for provider in podman docker; do
+        home=$root/$provider
+        mkdir -p "$home/app"
+        cp -r "$other/fake" "$home/"
+        sed 's/name: purgetest/name: sharedtest/' "$other/app/.lando.yml" >"$home/app/.lando.yml"
+        shared() {
+            (cd "$home/app"; exec env -i HOME="$home" PATH="$home/fake:/usr/bin:/bin:/usr/sbin:/sbin" \
+                XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 LANDO_PROVIDER="$provider" \
+                "LANDO_TEST_${provider^^}_SOCKET=$socket" "$@" --format=json)
+        }
+        shared "$reference" start >"$home/start"
+        shared "$reference" uninstall --purge --dry-run >"$home/reference"
+        shared "$native" uninstall --purge --dry-run >"$home/preview"
+        jq -se '.[0].result.engines == .[1].result.engines and
+            any(.[1].result.engines[]; .inspection.counts.container == 1)' "$home/reference" "$home/preview"
+        shared "$native" uninstall --purge --yes >"$home/result"
+        jq -e '.ok and any(.result.engines[]; .outsideScope == 3 and
+            .result.action == "swept" and (.result.removed | length) == 3)' "$home/result"
+        [[ ! -e $home/$data && ! -e $home/.cache/lando ]]
+        sha256sum --check "$root/other"
+        curl -qfsS --max-time 5 --unix-socket "$socket" \
+            'http://localhost/v6.0.0/libpod/containers/json?all=true' |
+            jq -e 'length == 1 and .[0].State == "running" and .[0].Labels["dev.lando.app"] == "purgetest"'
+        echo "shared $provider passed"
+    done
+fi
 run "$other" uninstall --purge --yes >"$other/result"
+[[ ! -e $other/$data && ! -e $other/.cache/lando ]]

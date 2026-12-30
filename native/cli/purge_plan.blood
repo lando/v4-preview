@@ -1,10 +1,19 @@
 namespace lando
 
+@derive(std.Json, Copy)
+struct PurgeCounts {
+    container: u64
+    @std.Json(omit_empty) pod: Option<u64> = .None
+    volume: u64
+    network: u64
+    image: u64
+}
+
 @derive(std.Json)
 struct PurgeInspection {
     status: str
     @std.Json(omit_empty) reason: Option<str> = .None
-    @std.Json(omit_empty) counts: Option<provider_runtime.StorageInventory> = .None
+    @std.Json(omit_empty) counts: Option<PurgeCounts> = .None
 }
 
 @derive(std.Json)
@@ -22,6 +31,7 @@ struct PurgeEngine {
     endpoint: str
     scope: str
     inspection: PurgeInspection
+    @std.Json(omit_empty) outsideScope: Option<u64> = .None
     @std.Json(omit_empty) result: Option<PurgeReset> = .None
 }
 
@@ -49,7 +59,7 @@ fn purge_plan(paths: state.Paths, mut report: UninstallReport) needs { std.sys.F
         let detail = match step.id {
             "running-apps" => {
                 report.steps[i].status = "owned"
-                report.steps[i].detail = "Resources from other Lando installations stay in place."
+                report.steps[i].detail = "Resources from other Lando installations on shared engines stay in place."
                 continue
             },
             "managed-provider-machines" => {
@@ -74,27 +84,6 @@ fn purge_plan(paths: state.Paths, mut report: UninstallReport) needs { std.sys.F
         report.steps[i].status = purge_path_status(step.target)
         report.steps[i].detail = detail
     }
-}
-
-priv fn shared_engines(env: state.Env) -> Vec<PurgeEngine> needs { std.sys.Fs } fails { PurgeRefusal } {
-    let blocked = purge_block("running-apps", "Native purge cannot verify a shared Docker or Podman engine. Use the complete Lando CLI for shared-engine cleanup.")
-    for name in ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "LANDO_TEST_PODMAN_SOCKET", "CONTAINER_HOST"] {
-        if env.get_non_empty(name).is_some() { fail blocked }
-    }
-    let uid = std.os.current_euid() ?? fail blocked
-    let home = state.resolve_host_home(env)
-    let runtime = env.get_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/$uid"
-    for path in ["$home/.docker/config.json", "$home/.docker/desktop/docker.sock", "$runtime/docker.sock"] {
-        if (install_stat(path) ?? fail blocked).is_some() { fail blocked }
-    }
-    let engines = Vec.new<PurgeEngine>()
-    for entry in [("docker", "/var/run/docker.sock"), ("podman", "$runtime/podman/podman.sock")] {
-        if (install_stat(entry.1) ?? fail blocked).is_some() { fail blocked }
-        engines.push(PurgeEngine { provider: entry.0.clone(), scope: "data-root",
-            endpoint: if entry.0 == "docker" { "unix://${entry.1}" } else { entry.1.clone() },
-            inspection: PurgeInspection { status: "skipped", reason: .Some("Failed to connect to the container runtime socket.") } })
-    }
-    engines
 }
 
 fn purge_inventory(paths: state.Paths, records: Vec<plan.AppliedAppPlan>) -> Option<provider_runtime.ManagedInventory>
@@ -147,11 +136,19 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
     }
     let claims = purge_block("running-apps", "A provider record cannot be matched to this installation and engine.")
     files.records = provider_runtime.purge_records(paths, "lando") ?? fail claims
+    let engines = shared_engines(paths, env, mut files)?
+    report.engines = .Some(engines.clone())
+    let apps = Vec.new<str>()
+    for shared in files.shared {
+        for app in shared.sweep.apps { if !apps.contains(app) { apps.push(app.clone()) } }
+    }
+    if !apps.is_empty() {
+        report.steps[0].target = "${apps.len()} app${if apps.len() == 1 { "" } else { "s" }}: ${std.text.join(apps, ", ")}"
+    }
     for item in files.items {
         if item.step == "claims" {
-            let base = state.setup_plugin_state_dir(paths)
-            if !(files.records.any { record => item.path == "$base/applied-plans/${record.id}.json" ||
-                item.path == "$base/resource-ownership/${provider_runtime.owner_key(record.topology())}.json" }) { fail claims }
+            if !matches_claim(paths, files.records, item.path) &&
+                !(files.shared.any { shared => matches_claim(paths, shared.records, item.path) }) { fail claims }
         }
         if item.info.kind == .File && item.info.nlink > 1 {
             let links = 0u64
@@ -162,7 +159,6 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
         }
     }
     if !files.records.is_empty() && !files.live { fail claims }
-    let engines = shared_engines(env)?
     if files.resume is .Some(saved) && purge_path_status(paths.runtime_dir) == "owned" {
         let blocked = purge_block("runtime-service", "The interrupted runtime retirement no longer matches this installation.")
         if !files.records.is_empty() || saved.generation.is_empty() || setup.purge_generation(paths) != .Some(saved.generation.clone()) { fail blocked }
@@ -181,7 +177,6 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
         files.resume = .None
     }
     if files.storage || files.live {
-        report.steps[0].detail = "Resources from other Lando installations on shared engines stay in place."
         let reason = "Cannot verify private managed storage and its full inventory. Keep this installation until the managed service can be inspected."
         let private: Option<str> = if files.live && files.storage { setup.purge_private_dir(paths, true) } else { .None }
         if private is .Some(target) {
@@ -194,7 +189,11 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
             collect_purge(paths, target, mut files)?
         }
         let observed: Option<provider_runtime.ManagedInventory> = if private.is_some() { purge_inventory(paths, files.records) } else { .None }
-        let counts: Option<provider_runtime.StorageInventory> = match observed { .Some(value) => .Some(value.counts), .None => .None }
+        let counts: Option<PurgeCounts> = match observed {
+            .Some(value) => .Some(PurgeCounts { container: value.counts.container, pod: .Some(value.counts.pod),
+                volume: value.counts.volume, network: value.counts.network, image: value.counts.image }),
+            .None => .None,
+        }
         engines.push(PurgeEngine { provider: "lando", placement: .Some("linux-runtime"), scope: "private-storage",
             endpoint: paths.provider_socket_path.clone(), inspection: if counts.is_some() {
                 PurgeInspection { status: "inspected", counts }

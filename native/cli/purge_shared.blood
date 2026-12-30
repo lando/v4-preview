@@ -1,0 +1,97 @@
+namespace lando
+
+struct SharedPurge {
+    index: u64
+    records: Vec<plan.AppliedAppPlan>
+    sweep: provider_runtime.ScopedSweep
+}
+
+fn matches_claim(paths: state.Paths, records: Vec<plan.AppliedAppPlan>, path: str) -> bool {
+    for record in records {
+        let base = state.plugin_state_root(paths, "@lando/provider-${record.provider}")
+        let applied = if record.provider == "podman" { "$base/applied-plans.json" } else { "$base/applied-plans/${record.id}.json" }
+        if path == applied ||
+            path == "$base/resource-ownership/${provider_runtime.owner_key(record.topology())}.json" { return true }
+    }
+    false
+}
+
+fn shared_engines(paths: state.Paths, env: state.Env, mut files: PurgeFiles) -> Vec<PurgeEngine>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, std.sys.Net, std.sys.Unix, std.sys.Poll, HostSignals }
+    fails { PurgeRefusal } {
+    let blocked = purge_block("running-apps", "Cannot verify a shared engine. Check the configured Unix socket and retry.")
+    let uid = std.os.current_euid() ?? fail blocked
+    let home = state.resolve_host_home(env)
+    let runtime = env.get_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/$uid"
+    let docker = env.get_non_empty("LANDO_TEST_DOCKER_SOCKET") ?? env.get_non_empty("DOCKER_HOST") ?? ""
+    if docker.is_empty() {
+        for name in ["DOCKER_CONTEXT", "DOCKER_CONFIG", "LANDO_DOCKER_DESKTOP"] {
+            if env.get_non_empty(name).is_some() { fail blocked }
+        }
+        for path in ["$home/.docker/config.json", "$home/.docker/desktop/docker.sock", "$runtime/docker.sock"] {
+            if (install_stat(path) ?? fail blocked).is_some() { fail blocked }
+        }
+    }
+    let podman = env.get_non_empty("LANDO_TEST_PODMAN_SOCKET") ?? env.get_non_empty("CONTAINER_HOST") ?? ""
+    let engines = Vec.new<PurgeEngine>()
+    let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 5000 }
+    for entry in [("docker", docker, "/var/run/docker.sock"), ("podman", podman, "$runtime/podman/podman.sock")] {
+        let provider = entry.0
+        let records = provider_runtime.purge_records(paths, provider) ?? fail blocked
+        if provider == "podman" && records.is_empty() {
+            // list_applied has decoded the aggregate record and proved it empty.
+            let aggregate = "${state.plugin_state_root(paths, "@lando/provider-podman")}/applied-plans.json"
+            for i in 0..files.items.len() {
+                if files.items[i].path == aggregate { files.items[i].step = "user-data-root" }
+            }
+        }
+        let socket = if entry.1.is_empty() { entry.2.clone() } else { std.text.strip_prefix(entry.1, "unix://") ?? entry.1.clone() }
+        if !std.path.is_abs(socket) || std.path.normalize(socket) != socket || socket.contains("\0") ||
+            socket.contains("\n") || purge_overlap(paths.roots.user_data_root, socket) { fail blocked }
+        let endpoint = if provider == "docker" { "unix://$socket" } else { socket.clone() }
+        let inspection = match install_stat(socket) ?? fail blocked {
+            .None => {
+                if !records.is_empty() || !entry.1.is_empty() { fail blocked }
+                PurgeInspection { status: "skipped", reason: .Some("Failed to connect to the container runtime socket.") }
+            },
+            .Some(info) => {
+                if info.kind != .Other { fail blocked }
+                let client = provider_runtime.Runtime { dialect: if provider == "docker" { .Docker } else { .Podman },
+                    socket, data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
+                let sweep = provider_runtime.open_shared(move client, token) ?? fail purge_block("running-apps",
+                    "Could not prove shared $provider engine identity and resource ownership. Keep this installation and retry.")
+                let identity = sweep.engine.identity()
+                for record in records {
+                    let recorded = record.engine_identity.clone() ?? fail blocked
+                    if recorded.fingerprint != identity.fingerprint { fail blocked }
+                }
+                let counts = sweep.counts
+                files.shared.push(SharedPurge { index: engines.len(), records, sweep })
+                PurgeInspection { status: "reachable", counts: .Some(PurgeCounts {
+                    container: counts.container, network: counts.network, volume: counts.volume, image: counts.image }) }
+            },
+        }
+        engines.push(PurgeEngine { provider: provider.clone(), scope: "data-root", endpoint, inspection })
+    }
+    engines
+}
+
+fn purge_shared(paths: state.Paths, files: PurgeFiles, mut report: UninstallReport)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, std.os.Libc,
+        std.sys.Net, std.sys.Unix, std.sys.Poll, HostSignals } fails { PurgeRefusal } {
+    let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 60000 }
+    for shared in files.shared {
+        let blocked = purge_block("running-apps", "Shared engine cleanup did not finish. Check ownership and retry.")
+        let engines = report.engines.clone() ?? fail blocked
+        let index = shared.index
+        if !ops.purge_applied(paths, shared.sweep.engine, shared.records, token) { fail blocked }
+        let removed = provider_runtime.sweep_shared(shared.sweep, token) ?? fail blocked
+        if shared.sweep.outside > 0 { engines[index].outsideScope = .Some(shared.sweep.outside) }
+        engines[index].result = .Some(PurgeReset { action: "swept", removed })
+        report.engines = .Some(engines)
+        for item in files.items {
+            if item.step == "claims" && matches_claim(paths, shared.records, item.path) &&
+                purge_path_status(item.path) != "skipped" { fail blocked }
+        }
+    }
+}

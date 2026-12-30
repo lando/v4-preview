@@ -16,10 +16,6 @@ pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
     engine.identity.clone()
 }
 
-fn clone_client(client: Client) -> Client {
-    Client { runtime: client.runtime.clone(), managed: client.managed.clone() }
-}
-
 fn identity_fingerprint(parts: Vec<str>) -> str {
     let items = Vec.new<str>()
     for part in parts { items.push(q(part)) }
@@ -121,13 +117,13 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
     -> Client needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if engine.client.managed is .Some(proof) {
         reverify_managed(proof)?
-        return clone_client(engine.client)
+        return engine.client.clone()
     }
     let observed = read_engine_identity(engine.client, control_of(token))?
     if observed.0.fingerprint != engine.identity.fingerprint || observed.1 != engine.generation {
         fail placement_refused(engine.identity, observed.0)
     }
-    clone_client(engine.client)
+    engine.client.clone()
 }
 
 @derive(std.Json, Eq, Copy)
@@ -173,6 +169,9 @@ pub fn managed_inventory(engine: CheckedEngine, records: Vec<plan.AppliedAppPlan
     let containers = Vec.new<str>()
     let images = Vec.new<str>()
     let owned = true
+    for record in records {
+        if record.engine_identity is .Some(id) && id.fingerprint != engine.identity.fingerprint { owned = false }
+    }
     for row in inventory_rows(engine, token, "/libpod/containers/json?all=true")? {
         let id = jstr(row, "Id") ?? fail invalid_record("uninstall.container")
         let labels = read_labels(row)

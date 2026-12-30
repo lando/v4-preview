@@ -170,6 +170,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .None => continue,
             .Some(inspect) => {
                 let labels = container_labels_of(inspect)
+                if client.purge_scope.is_some() && labels.data_root != data_root(plan) { continue }
                 let service = labels.service ?? ""
                 if service.is_empty() {
                     fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
@@ -215,9 +216,10 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .Some(app_name) => if app_name == name { mut_own_app_network = true },
             .None => {},
         }
-        if mut_own_app_network {
+        if mut_own_app_network && client.purge_scope.is_none() {
             disconnect_global_app_containers(client, plan, id.clone(), control)?
         }
+        check_purge_scope(client, .Network, id, control)?
         let deleted = delete(client, network_path(client, id), control, "network.remove")?
         if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
             fail Failure.Http { operation: "network.remove", status: deleted.status }
@@ -261,6 +263,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
                 fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
             if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
+            check_purge_scope(client, .Volume, owned_volume_name(claimed), control)?
             let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?
             if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
                 fail Failure.Http { operation: "volume.remove", status: deleted.status }

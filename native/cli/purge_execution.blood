@@ -142,14 +142,16 @@ priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: 
             item.path == files.private_dir || item.path == "${paths.runtime_run_dir}/service.log")
         // Reading a provider bucket acquires and releases a sibling sentinel.
         let bucket = item.info.kind == .Dir && (item.path.ends_with("/applied-plans") || item.path.ends_with("/resource-ownership") ||
-            item.path == state.setup_plugin_state_dir(paths))
+            item.path == state.setup_plugin_state_dir(paths) || item.path == state.plugin_state_root(paths, "@lando/provider-podman"))
         if current.dev != item.info.dev || current.inode != item.info.inode ||
             !overlay && !bucket && current.changed.ns != item.info.changed.ns { fail changed }
     }
     for i in 0..report.steps.len() {
         let step = report.steps[i]
         if step.status != "owned" { continue }
-        if step.id == "runtime-service" && !files.dangling_runtime {
+        if step.id == "running-apps" {
+            purge_shared(paths, files, mut report)?
+        } else if step.id == "runtime-service" && !files.dangling_runtime {
             purge_runtime(paths, mut files)?
             if report.engines is .Some(observed) {
                 let engines = observed.clone()

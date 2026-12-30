@@ -10,6 +10,7 @@ struct PurgeFiles {
     private_dir: str = ""
     inventory: Option<provider_runtime.ManagedInventory> = .None
     records: Vec<plan.AppliedAppPlan> = []
+    shared: Vec<SharedPurge> = []
     inspect_layers: bool = false
     resume: Option<PurgeCheckpoint> = .None
     source_lock: Option<PurgeItem> = .None
@@ -120,6 +121,9 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
         let rel = std.text.strip_prefix(path, "$cache/") ?? fail reject
         let top = std.text.splitn(rel, "/", 3)
         if dir && (rel is "logs" | "tool-downloads" | "sources" | "build-results-owned") { return "caches" }
+        if !dir && rel == "artifact-build-results.bin" { return "caches" }
+        if top[0] == "apps" && (dir && top.len() <= 2 || !dir && top.len() == 3 &&
+            (top[2] is "commands.bin" | "plan.bin")) { return "caches" }
         if rel == "tool-downloads/container-helper" && dir || rel.starts_with("tool-downloads/container-helper/") { return "caches" }
         if top[0] == "logs" && top.len() == 2 && !dir && rel.ends_with(".log") { return "caches" }
         if top[0] == "sources" && top.len() >= 2 {
@@ -170,9 +174,12 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     }
     if rel.starts_with("plugin-state/") {
         let base = state.setup_plugin_state_dir(paths)
-        if dir && (path == "$data/plugin-state/@lando" || path == "$base/locks") { return "user-data-root" }
-        for provider in [base.clone(), "$data/plugin-state/@lando/provider-docker"] {
-            if dir && (path == provider || path == "$provider/applied-plans" || path == "$provider/resource-ownership") { return "user-data-root" }
+        if dir && (rel is "plugin-state/@lando" | "plugin-state/@lando/proxy-traefik" |
+            "plugin-state/@lando/proxy-traefik/locks") { return "user-data-root" }
+        if !dir && rel == "plugin-state/@lando/provider-podman/applied-plans.json" { return "claims" }
+        for provider in [base.clone(), "$data/plugin-state/@lando/provider-docker", "$data/plugin-state/@lando/provider-podman"] {
+            if dir && (path == provider || path == "$provider/locks" || path == "$provider/applied-plans" ||
+                path == "$provider/resource-ownership") { return "user-data-root" }
             if !dir && path.ends_with(".json") && (path.starts_with("$provider/applied-plans/") ||
                 path.starts_with("$provider/resource-ownership/")) { return "claims" }
         }
