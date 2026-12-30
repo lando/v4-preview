@@ -1,0 +1,90 @@
+namespace setup
+
+@derive(std.Json)
+pub struct TrustStore {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty) pub location: Option<str> = .None
+    pub state: str
+    @std.Json(omit_empty) pub reason: Option<str> = .None
+    @std.Json(omit_empty) pub detail: Option<str> = .None
+    @std.Json(omit_empty) pub remediation: Option<str> = .None
+    pub changed: bool = false
+}
+
+const WSL_POWERSHELL: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+const WINDOWS_STORE: str = "Windows certificate store (Edge, Chrome)"
+const INTEROP_REMEDIATION: str = "Make sure WSL can run Windows programs (interop is enabled and `certutil.exe` is reachable), then run `lando doctor`."
+
+fn windows_trust_unknown(reason: str, detail: str) -> TrustStore {
+    TrustStore { id: "windows", name: WINDOWS_STORE.clone(), location: .Some("CurrentUser\\Root"), state: "unknown",
+        reason: .Some(reason.clone()), detail: .Some(detail.clone()), remediation: .Some(INTEROP_REMEDIATION.clone()) }
+}
+
+fn windows_store(ca: EnsuredCa) -> Option<TrustStore> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !path_exists("/proc/sys/fs/binfmt_misc/WSLInterop") && !path_exists("/proc/sys/fs/binfmt_misc/WSLInterop-late") {
+        return .None
+    }
+    let program = for dir in host_value("PATH").split(":") {
+        if !dir.starts_with("/") { continue }
+        let candidate = std.path.join(dir, "powershell.exe")
+        if path_exists(candidate) { break candidate.clone() }
+    } else { WSL_POWERSHELL.clone() }
+    if !path_exists(program) {
+        return .Some(windows_trust_unknown("interop-unavailable", "Lando could not find powershell.exe on PATH or at ${WSL_POWERSHELL}."))
+    }
+    let first = std.text.split_once(ca.pem, PEM_BEGIN) ?? return .Some(windows_trust_unknown("inspection-failed", "The local CA is not a readable certificate."))
+    let end = std.text.split_once(first.after, PEM_END) ?? return .Some(windows_trust_unknown("inspection-failed", "The local CA is not a readable certificate."))
+    let encoded = std.text.join(std.text.split_whitespace(end.before), "")
+    for byte in std.bytes.of_str(encoded) {
+        if !(std.text.is_ascii_digit(byte) || std.text.is_ascii_alpha(byte) || byte is '+' | '/' | '=') {
+            return .Some(windows_trust_unknown("inspection-failed", "The local CA is not a readable certificate."))
+        }
+    }
+    // The only command substitution is verified base64 of the public certificate.
+    let script = r#"$ErrorActionPreference = 'Stop'; foreach ($scope in @('CurrentUser','LocalMachine')) { foreach ($item in Get-ChildItem -Path ('Cert:\' + $scope + '\Root')) { if ([Convert]::ToBase64String($item.RawData) -ceq '"#.clone()
+    script.push(encoded)
+    script.push(r#"') { Write-Output $scope; exit 0 } } }; Write-Output 'missing'; exit 0"#)
+    let .Some(probe) = run_capture(program, ["-NoProfile", "-NonInteractive", "-Command", script], 30_000_000_000) else {
+        return .Some(windows_trust_unknown("interop-unavailable", "Lando could not run powershell.exe."))
+    }
+    let exit = match probe.status { .Code { code } => code, _ => 1 }
+    let hit = probe.stdout.trim()
+    if exit != 0 || !(hit == "CurrentUser" || hit == "LocalMachine" || hit == "missing") {
+        return .Some(windows_trust_unknown("inspection-failed", "powershell.exe could not inspect the Windows Root stores (exit $exit)."))
+    }
+    if hit != "missing" {
+        return .Some(TrustStore { id: "windows", name: WINDOWS_STORE.clone(), location: .Some("$hit\\Root"), state: "trusted" })
+    }
+    let converted = run_capture("/usr/bin/wslpath", ["-w", ca.path.clone()], 30_000_000_000)
+    let remediation = if converted is .Some(output) && output.status is .Code { code: 0 } && !output.stdout.trim().is_empty() {
+        let path = output.stdout.trim().replace("'", "''")
+        "In Windows PowerShell, run `certutil -user -addstore Root '$path'` and approve the prompt, then run `lando doctor`."
+    } else {
+        "Copy ${ca.path} to Windows, then in Windows PowerShell run `certutil -user -addstore Root '<copied rootCA.pem>'` and approve the prompt, then run `lando doctor`."
+    }
+    .Some(TrustStore { id: "windows", name: WINDOWS_STORE.clone(), location: .Some("CurrentUser\\Root"), state: "untrusted",
+        reason: .Some("missing"), detail: .Some("Neither the Windows user nor machine Root store holds the local CA."), remediation: .Some(remediation) })
+}
+
+pub fn inspect_trust_stores(runtime: ReadyRuntime) -> Vec<TrustStore>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, fetch.CertificateCrypto } {
+    let rows = Vec.new<TrustStore>()
+    let .Some(ca) = runtime.setup_ca else { return rows }
+    let .Some(fingerprint) = root_fingerprint(ca.pem) else { return rows }
+    rows.push(system_store(fingerprint))
+    if windows_store(ca) is .Some(row) { rows.push(row.clone()) }
+    rows
+}
+
+pub fn mark_changed_trust(before: Vec<TrustStore>, after: Vec<TrustStore>) -> Vec<TrustStore> {
+    let rows = Vec.new<TrustStore>()
+    for item in after {
+        let row = item.clone()
+        row.changed = row.state == "trusted" && before.any { old =>
+            old.id == row.id && old.location == row.location && old.state == "untrusted"
+        }
+        rows.push(row)
+    }
+    rows
+}
