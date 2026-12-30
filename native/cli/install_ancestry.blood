@@ -1,43 +1,6 @@
 namespace lando
 
-priv fn account_rows(table: str) -> Option<str> needs { std.sys.Process } {
-    let cmd = std.sys.Command {
-        program: "/usr/bin/getent", args: [table.clone()], cwd: "/", env: .Some(["PATH=/usr/bin:/bin"]),
-        stdout: .Capture, stderr: .Capture, timeout_ns: 1_000_000_000,
-    }
-    let out = std.sys.run_bytes(cmd, 1_048_576) ?? return .None
-    if out.timed_out || out.truncated || out.spawn.is_some() || !out.stderr.is_empty() ||
-        !(out.status is .Code { code: 0 }) { return .None }
-    .Some(std.bytes.to_str(out.stdout.view_of()) ?? return .None)
-}
-
-// A matching primary gid alone doesn't exclude supplementary members or
-// another account with the same primary group. Require complete listings.
-priv fn private_install_group(uid: u32, gid: u32) -> bool needs { std.sys.Process, state.StateHost } {
-    let user = state.current_account() ?? return false
-    if user.uid != "$uid" || user.gid != "$gid" { return false }
-    let found = false
-    for row in (account_rows("passwd") ?? return false).lines() {
-        let fields = row.split(":")
-        if fields.len() != 7 { return false }
-        if fields[2] == user.uid {
-            if fields[0] != user.name || fields[3] != user.gid { return false }
-            found = true
-        } else if fields[3] == user.gid || fields[0] == user.name { return false }
-    }
-    if !found { return false }
-    let group = false
-    for row in (account_rows("group") ?? return false).lines() {
-        let fields = row.split(":")
-        if fields.len() != 4 { return false }
-        if fields[2] != user.gid { continue }
-        if fields[0] != user.name || !fields[3].is_empty() && fields[3] != user.name { return false }
-        group = true
-    }
-    group
-}
-
-fn safe_install_ancestry(base: str) -> bool needs { std.os.Libc, std.sys.Process, state.StateHost } {
+fn safe_install_ancestry(base: str) -> bool needs { std.os.Libc, state.StateHost } {
     if std.os.target() is .Windows { return true }
     let uid = std.os.current_euid() ?? return false
     let current = std.path.parent(base) ?? return false
@@ -46,8 +9,8 @@ fn safe_install_ancestry(base: str) -> bool needs { std.os.Libc, std.sys.Process
         let owner = std.sys.stat_uid(info)
         let mode = std.sys.stat_mode(info).to_u32()
         if mode & 0o170000 != 0o040000 || owner != 0 && owner != uid { return false }
-        if mode & 0o1000 == 0 && (mode & 0o002 != 0 ||
-            mode & 0o020 != 0 && !private_install_group(uid, std.sys.stat_gid(info))) { return false }
+        // Only a private verdict is safe: the owner's group or this user's, with no other member.
+        if mode & 0o1000 == 0 && state.StateHost.write_access(mode, std.sys.stat_gid(info), owner, uid) != 0 { return false }
         if current == "/" { return true }
         current = std.path.parent(current) ?? return false
     }

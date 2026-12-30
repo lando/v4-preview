@@ -24,6 +24,7 @@ from time import monotonic_ns, time_ns
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import Final, Literal
 from uuid import UUID
@@ -150,7 +151,15 @@ def compare_init_success(raw: Observation, fmt: Format, window: InitWindow) -> R
     return Run(raw, replace(raw, files=files, stderr=stderr), (token,))
 
 
-def snapshot(root: Path) -> tuple[Entry, ...]:
+@cache
+def identity(binary: Path) -> tuple[bytes, bytes, bytes]:
+    own = binary.read_bytes()
+    return own, sha256(own).hexdigest().encode(), str(len(own)).encode()
+
+
+def snapshot(root: Path, binary: Path) -> tuple[Entry, ...]:
+    """Each CLI installs itself, so its own bytes, digest and size are named instead of compared."""
+    own, digest, size = identity(binary)
     entries = []
     for path in sorted(root.rglob("*")):
         mode = path.lstat().st_mode
@@ -160,9 +169,26 @@ def snapshot(root: Path) -> tuple[Entry, ...]:
             data = path.read_bytes()
         else:
             continue
+        if data == own:
+            data = b"<THIS BINARY>"
+        elif path.name == "record.json":
+            data = data.replace(digest, b"<THIS SHA256>").replace(b'"size": ' + size, b'"size": <THIS SIZE>')
         data = data.replace(bytes(root), b"<R>")
         entries.append(Entry(path.relative_to(root).as_posix(), mode, base64.b64encode(data).decode()))
     return tuple(entries)
+
+
+def offline(command: str, binary: Path, root: Path) -> list[str]:
+    """Under `unshare -cn` the root directory belongs to nobody, which no installer may trust.
+
+    The two commands that place an executable run in a namespace whose root they can judge.
+    """
+    if command not in ("meta:install", "meta:update"):
+        return ["unshare", "-cn"]
+    return ["bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
+            "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--ro-bind", "/etc", "/etc",
+            "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", str(binary.parent), str(binary.parent),
+            "--bind", str(root), str(root)]
 
 
 def run(binary: Path, probe: Probe, root: Path) -> Run:
@@ -174,7 +200,7 @@ def run(binary: Path, probe: Probe, root: Path) -> Run:
     if probe.context == "app":
         (cwd / ".lando.yml").write_text(APP + (REDACTION_FIXTURE if probe.config_source else ""))
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0", "LANG": "C.UTF-8", "TERM": "dumb"}
-    argv = ["unshare", "-cn", str(binary), probe.command]
+    argv = [*offline(probe.command, binary, root), str(binary), probe.command]
     if probe.format == "json":
         argv.append("--format=json")
     if probe.config_source:
@@ -189,7 +215,7 @@ def run(binary: Path, probe: Probe, root: Path) -> Run:
         data = TIMESTAMP.sub(b"<T>", data.replace(bytes(root), b"<R>"))
         return data.decode(errors="surrogateescape")
 
-    raw = Observation(proc.returncode, normalize(proc.stdout), normalize(proc.stderr), snapshot(root))
+    raw = Observation(proc.returncode, normalize(proc.stdout), normalize(proc.stderr), snapshot(root, binary))
     if probe.command == "apps:init" and proc.returncode == 0:
         return compare_init_success(raw, probe.format, InitWindow(cwd, started, ended, duration_ms))
     return Run(raw, raw)
@@ -233,6 +259,7 @@ def main(native: Path, reference: Path) -> int:
     jobs.extend(Probe("app:config", "app", "json", source) for source in ("resolved", "raw", "merged"))
     known = set(KNOWN.read_text().splitlines())
     SCRATCH.mkdir(parents=True, exist_ok=True)
+    subprocess.run([*offline("meta:install", native, SCRATCH), "true"], check=True)
     counts: Counter[str] = Counter()
     differences: dict[str, str] = {}
     rows = {}
@@ -241,7 +268,7 @@ def main(native: Path, reference: Path) -> int:
         scratch = Path(directory)
 
         def observe(probe: Probe) -> tuple[Run, Run]:
-            root = scratch / probe.key()
+            root = scratch / probe.key().replace(":", "-")  # no installer puts a directory with a colon on PATH
             root.mkdir(parents=True)
             return run(reference, probe, root / "ref"), run(native, probe, root / "nat")
 

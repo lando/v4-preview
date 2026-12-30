@@ -32,7 +32,8 @@ pub fn remediation(error: Failure) -> str {
     }
 }
 
-priv fn transient(e: Failure) -> bool {
+/// Whether the downloader tries again after this failure.
+pub fn transient(e: Failure) -> bool {
     match e {
         .ConnectionReset | .ConnectionRefused | .Timeout | .DnsTemporary | .NetworkUnreachable => true,
         .Status(s) => s == 408 || s == 429 || (s >= 500 && !(s is 501 | 505 | 511)),
@@ -165,13 +166,45 @@ priv fn download_file(request: Download, history: view std.cell.Cell<RetryHistor
             match try attempt(request, path, deadline) {
                 .Ok(size) => return Receipt { path, size, sha256: request.sha256.clone(), from_cache: false },
                 .Err(e) => {
-                    if !request.retry || tries >= 3 || !transient(e) { fail e }
-                    checkpoint(request.control, deadline, tries * 1000)?
-                    let row = history.get()
-                    if tries == 1 { row.first = .Some(e) } else { row.second = .Some(e) }
-                    history.set(row)
+                    if !request.retry || !retry_after(e, tries, request.control, deadline, history)? { fail e }
                     tries += 1
                 },
             }
         }
+}
+
+// Three attempts in all. Waits out the backoff, then records the failure being retried.
+priv fn retry_after(e: Failure, tries: u64, control: Control, deadline: u64, history: view std.cell.Cell<RetryHistory>) -> bool
+    needs { std.sys.Poll } fails { Failure } {
+    if tries >= 3 || !transient(e) { return false }
+    checkpoint(control, deadline, tries * 1000)?
+    let row = history.get()
+    if tries == 1 { row.first = .Some(e) } else { row.second = .Some(e) }
+    history.set(row)
+    true
+}
+
+/// Read a 2xx response body of at most `max` bytes into memory, retrying
+/// transient failures like a retried download.
+pub fn bytes_observed(request: Request, max: u64, history: view std.cell.Cell<RetryHistory>) -> std.bytes.Bytes
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
+    fails { Failure } {
+    let deadline = until(request.control.deadline_ms, std.u64.MAX)
+    let tries = 1u64
+    loop {
+        let body = std.bytes.Bytes.new()
+        let result = try transfer(request, deadline) { response, bytes =>
+            if response.status < 200 || response.status >= 300 { return .Some(Failure.Status(response.status)) }
+            if bytes.len() > max - body.len() { return .Some(Failure.TooLarge) }
+            body.push_bytes(bytes)
+            .None
+        }
+        match result {
+            .Ok(_) => return body,
+            .Err(e) => {
+                if !retry_after(e, tries, request.control, deadline, history)? { fail e }
+                tries += 1
+            },
+        }
+    }
 }

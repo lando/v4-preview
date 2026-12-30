@@ -19,12 +19,11 @@ priv fn input_issue(spec: CommandSpec, input: CommandInput) -> Option<InputIssue
     let arg = input.positionals.get_cloned(0) ?? ""
     let id = spec.id
     if id == "meta:update" && is_set(input, "rollback") {
-        for flag in ["channel", "only", "trust-git", "check"] {
+        for flag in ["channel", "only", "trust-git"] {
             if !input.values(flag).is_empty() {
                 return .Some(InputIssue { kind: "flag", field: flag.clone(), reason: "invalid", early: true,
                     message: "--rollback cannot be used with --$flag.",
-                    remedy: if flag == "check" { "Use --rollback --dry-run to preview the previous build." }
-                        else { "Run lando update --rollback without channel, plugin selection or trust flags." } })
+                    remedy: "Run lando update --rollback without channel, plugin selection or trust flags." })
             }
         }
     }

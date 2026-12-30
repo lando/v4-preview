@@ -32,7 +32,34 @@ comparison covers five normalized reference results, not every uninstall row.
 It skips Traefik and the SSH agent on both sides.
 
 Native deliberately does not include Bun. `meta:bun` and `meta:x` refuse
-instead of starting another runtime. Run `bun` or `bun x` directly.
+instead of starting another runtime. Run `bun` or `bun x` directly. The
+reference runs both through the Bun runtime its own binary embeds, so
+there is nothing to port, and the `meta:x` refusal says so.
+
+Native `lando update` reads the channel manifest and its Sigstore bundle
+like the reference, so a network failure is the same `UpdateNetworkError`
+with the same retries. It then refuses by name before any change, because
+nothing native verifies the bundle yet (#4388). The reference fails there
+with `UpdateSignatureVerificationError` until a signed manifest exists.
+`--rollback`, `--only=plugins` and `meta:install` do not need the channel
+and work. The native-only `--check` flag is gone: `--dry-run` is the
+preview, as in the reference.
+
+Native `meta:install` and core replacement refuse when a parent directory
+of the executable is owned by another account or writable by anyone but
+its owner's private group. The reference has no such check. It also
+refuses inside a user namespace that maps no root, where `/` shows as the
+overflow account.
+
+Native `meta:install` and `meta:update` refuse a bad `--json` projection
+before they change anything. The reference installs or rolls back first and
+then fails the projection, so a failed command has already replaced the
+executable.
+
+The install record holds the same data in the same layout. The reference
+writes a build it read back with its keys in schema order (`sha256`, `size`,
+`version`) and a build it just measured as `version`, `size`, `sha256`;
+native always writes the second order. Both read either.
 
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|

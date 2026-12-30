@@ -252,7 +252,8 @@ fn not_implemented(id: str, inv: Invocation) -> support.Response {
     if id == "meta:bun" || id == "meta:x" {
         return Diagnostic {
             command: id.clone(), tag: "NativeBunUnavailableError", key: "commandId", detail: id.clone(),
-            message: "Native Lando deliberately does not include Bun.",
+            message: if id == "meta:bun" { "Native Lando deliberately does not include Bun." }
+                else { "lando x runs a package with the Bun runtime that TypeScript Lando embeds. Native Lando deliberately does not include Bun." },
             remedy: if id == "meta:bun" { "Run `bun` directly." } else { "Run `bun x` directly." },
         }.emit(inv)
     }

@@ -184,7 +184,6 @@ fn unlocked_source_inspection(id: str, inv: Invocation) -> bool {
 }
 
 fn command_needs_in_use(id: str, inv: Invocation) -> bool {
-    if id == "meta:install" { return false }
     if !inv.error.is_empty() || inv.help || inv.version || inv.json_list { return false }
     let .Some(spec) = load_spec(id) else { return false }
     if !format_allowed(spec, inv.format) { return false }
@@ -193,7 +192,8 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
     let parsed = parse_command(spec, inv.rest)
     if !parsed.error.is_empty() { return false }
-    if id == "meta:update" && parsed.values("only") != ["plugins"] { return false }
+    // Neither takes an argument, and the refusal of one leaves no lock file behind.
+    if id is "meta:install" | "meta:update" && !parsed.positionals.is_empty() { return false }
     if input_rejected_before_lifecycle(spec, parsed) { return false }
     !(spec.lifecycle_preview && parsed.values("dry-run").contains("true"))
 }

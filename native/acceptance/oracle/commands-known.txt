@@ -282,10 +282,6 @@ meta:global:stop/app/json
 meta:global:stop/app/text
 meta:global:stop/empty/json
 meta:global:stop/empty/text
-meta:install/app/json
-meta:install/app/text
-meta:install/empty/json
-meta:install/empty/text
 meta:mcp/app/json
 meta:mcp/app/text
 meta:mcp/empty/json
@@ -354,10 +350,6 @@ meta:templates:validate/app/json
 meta:templates:validate/app/text
 meta:templates:validate/empty/json
 meta:templates:validate/empty/text
-meta:update/app/json
-meta:update/app/text
-meta:update/empty/json
-meta:update/empty/text
 profile:list/app/json
 profile:list/app/text
 profile:list/empty/json

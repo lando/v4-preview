@@ -12,10 +12,23 @@ service ReleaseChannel {
     fn verified(channel: str) -> VerifiedRelease fails { ReplacementFailure }
 }
 
-// Only the offline verifier may turn signed manifest bytes into a release.
-// Until #4388 there is no production issuer, including for --check.
-layer ReleaseChannel.Unavailable: ReleaseChannel {
+// Reads what the reference reads, so a network problem is reported the same
+// way. Only the offline verifier may turn those bytes into a release, and
+// until #4388 there is neither a production issuer nor a native verifier.
+layer ReleaseChannel.Published: ReleaseChannel
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots } {
     fn verified(channel: str) -> VerifiedRelease fails { ReplacementFailure } {
+        let origin = "https://update.lando.dev"
+        let manifest = "$origin/v4/$channel.json"
+        for url in [manifest.clone(), "$manifest.sigstore.json"] {
+            let history = std.cell.Cell.new(fetch.RetryHistory {})
+            if (try fetch.bytes_observed(fetch.Request { url: url.clone() }, 1_048_576, history)) is .Err(reason) {
+                let retries = Vec.new<fetch.Failure>()
+                if history.get().first is .Some(first) { retries.push(first) }
+                if history.get().second is .Some(second) { retries.push(second) }
+                fail .Network { url: url.clone(), download: setup.BundleDownload { filename: "artifact", origin, reason, retries, duration_ms: 0 } }
+            }
+        }
         fail .Unverified(channel.clone())
     }
 }
@@ -52,10 +65,9 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, state.StateHost, fetch.Native,
         fetch.Downloader, ReleaseChannel } fails { ReplacementFailure } {
     let current = release_version(version()) ?? fail .InvalidRelease
-    let rollback = input.values("rollback") == ["true"]
-    let preview = input.values("check") == ["true"] || input.values("dry-run") == ["true"]
-    let channel = input.values("channel").get_cloned(0) ?? current.channel()
-    let release: Option<VerifiedRelease> = if rollback { .None } else {
+    let preview = input.values("dry-run") == ["true"]
+    let release: Option<VerifiedRelease> = if input.values("rollback") == ["true"] { .None } else {
+        let channel = input.values("channel").get_cloned(0) ?? current.channel()
         let metadata = ReleaseChannel.verified(channel)?
         if metadata.channel != channel || !(channel is "stable" | "next" | "dev") ||
             metadata.platform != "linux-${setup.arch_name()}" || !metadata.url.starts_with("https://") ||
@@ -63,8 +75,10 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
             metadata.build.size == 0 { fail .InvalidRelease }
         let latest = manifest_version(metadata.build.version) ?? fail .InvalidRelease
         let minimum = manifest_version(metadata.minimum) ?? fail .InvalidRelease
-        if current.order(minimum) is .Less { fail .Minimum }
-        if current.order(latest) is .Greater { fail .Downgrade }
+        if current.order(minimum) is .Less { fail .Minimum { current: version(), minimum: metadata.minimum.clone() } }
+        if current.order(latest) is .Greater {
+            fail .Downgrade { current: version(), offered: metadata.build.version.clone(), channel: true }
+        }
         observe_release(paths, metadata, if preview { .Preview } else { .Advance })?
         if preview {
             return CoreUpdate { updatedCore: false, fromVersion: version(), toVersion: metadata.build.version.clone(),
@@ -72,6 +86,17 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
         }
         .Some(metadata)
     }
+    // Like the reference, leave an installation without a record untouched.
+    if (install_stat(paths.install_record_file) ?? fail .Permission).is_none() { fail .Ownership(.Missing) }
+    if preview { return replace_core(paths, release, true)? }
+    let lock = replacement_lock(paths)?
+    defer lock.release()
+    replace_core(paths, release, false)?
+}
+
+priv fn replace_core(paths: state.Paths, release: Option<VerifiedRelease>, preview: bool) -> CoreUpdate
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, state.StateHost, fetch.Native,
+        fetch.Downloader } fails { ReplacementFailure } {
     let target = install_target(paths, .None, false)?
     let live = target.live ?? fail .NoPrevious(target.path.clone())
     let installed = release_version(live.build.version) ?? fail .Record(.Schema)

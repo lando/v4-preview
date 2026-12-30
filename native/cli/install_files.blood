@@ -2,7 +2,7 @@ namespace lando
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-struct InstalledBuild { sha256: str, size: u64, version: str }
+struct InstalledBuild { version: str, size: u64, sha256: str }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -30,6 +30,12 @@ struct InstallProof {
     record: std.sys.Stat
     data: InstallData
     binary: Option<std.sys.Stat>
+}
+
+// The reference's layout. A build it read back gets its keys in schema order there (sha256, size, version),
+// which no reader depends on, so only a record holding nothing but a fresh build is the same bytes.
+fn record_bytes(record: InstallRecord) -> Vec<u8> {
+    std.bytes.of_str("${std.json.encode_pretty(record)}\n")
 }
 
 fn install_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { InstallProblem } {
@@ -164,7 +170,7 @@ fn record_install_profile(file: str, profile: setup.ProfileReceipt) -> Result<()
     let .Ok(dir) = state.own_dir(parent) else { return .Err(failure) }
     let .Ok(after) = try std.sys.Fs.lstat(file) else { return .Err(failure) }
     if !same_install_file(source.record, after) || source.record.changed.ns != after.changed.ns { return .Err(failure) }
-    match state.publish_file(dir, "record.json", std.bytes.of_str("${std.json.encode(updated)}\n"), .Some(0o600)) {
+    match state.publish_file(dir, "record.json", record_bytes(updated), .Some(0o600)) {
         .Ok(_) => .Ok(()),
         .Err(_) => .Err(failure),
     }
