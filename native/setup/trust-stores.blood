@@ -42,7 +42,7 @@ fn windows_store(ca: EnsuredCa) -> Option<TrustStore> needs { std.sys.Fs, std.sy
         }
     }
     // The only command substitution is verified base64 of the public certificate.
-    let script = r#"$ErrorActionPreference = 'Stop'; foreach ($scope in @('CurrentUser','LocalMachine')) { foreach ($item in Get-ChildItem -Path ('Cert:\' + $scope + '\Root')) { if ([Convert]::ToBase64String($item.RawData) -ceq '"#.clone()
+    let script = r#"$ErrorActionPreference = 'Stop'; foreach ($scope in @('CurrentUser','LocalMachine')) { foreach ($item in Get-ChildItem -Path ('Cert:\' + $scope + '\Root')) { if ([Convert]::ToBase64String($item.RawData) -ceq '"#
     script.push(encoded)
     script.push(r#"') { Write-Output $scope; exit 0 } } }; Write-Output 'missing'; exit 0"#)
     let .Some(probe) = run_capture(program, ["-NoProfile", "-NonInteractive", "-Command", script], 30_000_000_000) else {
