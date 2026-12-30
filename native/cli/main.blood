@@ -39,6 +39,10 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
+    if args.len() == 2 && args[0] == "__internal:repair-root-ownership" {
+        if state.apply_privileged_ownership(args[1]) { return support.Response { text: "", status: 0 } }
+        return support.failure("The approved ownership repair could not be completed.", 1)
+    }
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
