@@ -20,11 +20,13 @@ pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
+    fn git(input: Git) -> Snapshot fails { Failure }
     fn release(move snapshot: Snapshot)
 }
 ```
 
-`Snapshot` is linear. `snapshot.root` is the extracted tree directory,
+`Snapshot` is linear. `snapshot.id` is the source SHA-256 or Git commit,
+`snapshot.root` is the extracted tree directory,
 `snapshot.path` is its `file` child for a single file or the root itself for
 an archive, and `snapshot.tree_digest` is the source-tree SHA-256. Neither
 the destination inside a build context nor executable mode belongs to this
@@ -56,3 +58,17 @@ when that token is unusable. `integrity: .Some(Integrity { algorithm:
 pins are checked on cold and warm opens. Limits are 32 MiB for metadata
 and pinned files and 256 MiB for compressed npm packages. This operation
 does not read `.npmrc`, use host credentials or resolve ranges or tags.
+
+`Git { store, url, reference }` fetches anonymous smart HTTPS. `reference`
+defaults to HEAD. A full SHA-1 commit opens offline; branches and tags are
+resolved against the server, with tags preferred on collisions. Ref indexes
+are written for the reference store, not used to silently select stale code.
+The client requests shallow v0 packs where available, checks the pack hash
+and computes each object's Git id before walking the requested commit's tree.
+It does not run Git, hooks, filters or submodule fetches. Gitlinks become
+empty directories. Limits: 32 MiB advertisement, 256 MiB response, 512 MiB
+expanded objects, 250,000 objects and 128 tree levels. Forward delta bases,
+thin packs and non-UTF-8 paths are unsupported. SSH and HTTPS authentication
+challenges require separate host approval and transport, not yet wired.
+The loopback tests use host Git only to serve a disposable repository and
+to exercise the TypeScript reference checkout.

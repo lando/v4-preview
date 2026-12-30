@@ -5,7 +5,7 @@ cd -- "$(dirname -- "$0")"
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B -m fetch.test
-python3 -B -m unittest acquire.test acquire.test_npm
+python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 smoke.py "$@"
 python3 test-authored.py "$@"
 python3 test-lint.py "$@"

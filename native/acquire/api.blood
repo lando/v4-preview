@@ -31,7 +31,17 @@ pub struct ExactNpm {
     pub offline: bool = false
 }
 
+pub struct Git {
+    pub store: Store
+    pub url: str
+    pub reference: str = "HEAD"
+    pub trust: fetch.Trust = fetch.Trust {}
+    pub control: fetch.Control = fetch.Control { headers_ms: 120_000 }
+    pub offline: bool = false
+}
+
 pub linear struct Snapshot {
+    pub id: str
     pub root: str
     pub path: str
     pub tree_digest: str
@@ -41,12 +51,13 @@ pub linear struct Snapshot {
 @derive(Copy, Eq, Show)
 pub enum Failure {
     InvalidLocator, ChecksumMismatch, OfflineMiss, Cache, FetchFailed(fetch.Failure), ExtractFailed,
-    VersionNotFound, IntegrityMissing, IntegrityMismatch,
+    VersionNotFound, IntegrityMissing, IntegrityMismatch, GitProtocol, GitHostAccessRequired,
 }
 
 pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
+    fn git(input: Git) -> Snapshot fails { Failure }
     fn release(move snapshot: Snapshot)
 }

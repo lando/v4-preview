@@ -1,7 +1,5 @@
 namespace acquire
 
-priv struct NpmPublication { path: str, frame: NpmFrame, integrity: Option<Integrity> }
-
 priv fn exact_version(version: str) -> bool {
     let at = 0u64
     for i in 0..3 {
@@ -53,19 +51,10 @@ priv fn npm_get(input: ExactNpm, url: str, metadata: bool) -> std.bytes.Bytes
     fails { Failure } {
     let parsed = std.url.parse(url) ?? fail .InvalidLocator
     if parsed.scheme != "https" || !parsed.userinfo.is_empty() { fail .InvalidLocator }
-    let max = if metadata { 33_554_432u64 } else { 268_435_456u64 }
     let headers = Vec.new<fetch.Header>()
     if metadata { headers.push(fetch.Header { name: "Accept", value: "application/vnd.npm.install-v1+json" }) }
     let req = fetch.Request { url: url.clone(), control: input.control, trust: input.trust.clone(), headers }
-    let body = std.bytes.Bytes.new()
-    let result = try fetch.stream(req) { response, bytes =>
-        if response.status != 200 { return .Some(fetch.Failure.Status(response.status)) }
-        if bytes.len() > max - body.len() { return .Some(fetch.Failure.TooLarge) }
-        body.push_bytes(bytes)
-        .None
-    }
-    if result is .Err(e) { fail .FetchFailed(e) }
-    body
+    source_bytes(req, if metadata { .Packument } else { .Tarball })?
 }
 
 priv fn resolve_dist(input: ExactNpm, registry: str) -> Dist
@@ -88,7 +77,7 @@ priv fn indexed(input: ExactNpm, registry: str, path: str) -> Snapshot
     let data = frame.data
     if frame.version != 1 || data.name != input.name || data.version != input.version ||
         data.registry != registry { fail .OfflineMiss }
-    let e = prepare(Input { store: input.store.clone(), url: registry.clone(), sha256: data.sha256.clone() }, .Archive)?
+    let e = prepare(input.store, .Archive, data.sha256)?
     std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
     defer cleanup(e.stage)
     let lock = lock_store(e.lock)?
@@ -121,12 +110,12 @@ priv fn npm(input: ExactNpm) -> Snapshot
         sha256: sha(bytes.view_of())?, tarballDigests: .Some(hashes),
         integrity: dist.integrity.clone(), shasum: dist.shasum.clone() }
     verify_tarball(data, input.integrity)?
-    let e = prepare(Input { store: input.store.clone(), url: dist.tarball.clone(), sha256: data.sha256.clone() }, .Archive)?
+    let e = prepare(input.store, .Archive, data.sha256)?
     std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
     defer cleanup(e.stage)
     let tree = std.path.join(std.path.join(e.stage, "entry"), "tree")
     std.sys.Fs.make_dir_all(tree) ?? fail .Cache
     extract(bytes, tree)?
-    let package = NpmPublication { path: index, frame: NpmFrame { version: 1, data }, integrity: input.integrity.clone() }
+    let package = Index { path: index, frame: std.json.encode(NpmFrame { version: 1, data }), integrity: input.integrity.clone() }
     publish(e, dist.tarball, .Some(package))?
 }

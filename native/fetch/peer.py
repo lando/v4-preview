@@ -7,6 +7,7 @@ import socket
 import socketserver
 import ssl
 import threading
+from collections.abc import Callable
 from typing import Final
 
 SECRET: Final = "test-private-data"
@@ -23,6 +24,7 @@ class Peer(socketserver.ThreadingTCPServer):
         self.requests: list[tuple[str, http.client.HTTPMessage, bytes]] = []
         self.payload: bytes | None = None
         self.routes: dict[str, bytes] = {}
+        self.upload: Callable[[bytes], bytes] | None = None
         self.sni: list[str | None] = []
         self.alpn: list[str | None] = []
         self.stall = threading.Event()
@@ -64,7 +66,11 @@ class Handler(socketserver.BaseRequestHandler):
                     "/creds": f"https://user:{SECRET}@localhost/",
                 }
                 payload = peer.routes.get(path, peer.payload)
-                if payload is not None:
+                if peer.upload and path.endswith("/git-upload-pack"):
+                    payload = peer.upload(peer.requests[-1][2])
+                if path.startswith("/private.git/"):
+                    conn.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                elif payload is not None:
                     conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
                     conn.sendall(payload)
                 elif path in redirects:

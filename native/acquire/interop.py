@@ -14,17 +14,21 @@ from pathlib import Path
 from typing import TypedDict
 
 from acquire.test import archive
+from acquire.test_git import Repository
 from acquire.test_npm import registry, sri
 from fetch.test import HERE, PeerCase
 
 ORACLE = """
 import { Effect } from "effect";
-import { makeTestSourceStore, withTestSession } from "./source-acquisition/src/testing.ts";
+import { makeHostGitTransport } from "@lando/git/transport";
+import { makeTestProcessRunner, makeTestSourceStore, withTestSession } from "./source-acquisition/src/testing.ts";
 const [root, kind, sha256, input, operation] = process.argv.slice(1);
 const archive = operation === "seed" ? { fetch: () => Bun.file(input).bytes() } : undefined;
-const { store } = await makeTestSourceStore({ root, archive });
+const git = operation === "seed" && kind === "git" ? makeHostGitTransport(makeTestProcessRunner()) : undefined;
+const { store } = await makeTestSourceStore({ root, archive, git });
 const locator = {url: "https://mirror.test/input", sha256};
 const snapshot = await Effect.runPromise(withTestSession(store, session =>
+  kind === "git" ? session.acquireGit({url: input, ref: sha256}, {repair: true}) :
   kind === "file" ? session.acquireFile(locator) : session.acquireArchive(locator, {repair: true})));
 const report = await Effect.runPromise(store.gc({
   prune: operation === "prune", olderThanMs: 0, readLockKeys: () => Effect.succeed({status: "missing"})
@@ -61,10 +65,12 @@ class Interop(PeerCase):
     entry = "acquire_probe.main"
 
     def exchange(self, kind: str, data: bytes) -> None:
-        sha = hashlib.sha256(data).hexdigest()
         cache = Path(tempfile.mkdtemp(dir=self.root))
-        payload = cache / "input"
-        payload.write_bytes(data)
+        repo = Repository(cache) if kind == "git" else None
+        sha = repo.first if repo else hashlib.sha256(data).hexdigest()
+        payload = repo.path if repo else cache / "input"
+        if not repo:
+            payload.write_bytes(data)
 
         def reference(operation: str) -> GcResult:
             result = subprocess.run(["bun", "-e", ORACLE, cache / "sources", kind, sha, payload, operation],
@@ -72,8 +78,9 @@ class Interop(PeerCase):
             return json.loads(result.stdout)
 
         with self.peer() as peer:
-            peer.payload = data
-            args = [self.client, cache, kind, peer.url, sha]
+            if not repo:
+                peer.payload = data
+            args = [self.client, cache, kind, repo.serve(peer) if repo else peer.url, sha]
             env = {"LANDO_TLS_CA_CERTS": json.dumps([str(self.root / "root.pem")]), "HOLD": "1"}
             with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
                 try:
@@ -86,10 +93,13 @@ class Interop(PeerCase):
             seeded = reference("seed")
             warm = subprocess.run(args, env={"OFFLINE": "1"}, capture_output=True, check=True, text=True, timeout=5)
             self.assertEqual(warm.stdout.strip(), seeded["digest"])
-            self.assertEqual(len(peer.requests), 1)
+            self.assertEqual(len(peer.requests), 2 if repo else 1)
 
     def test_file(self) -> None:
         self.exchange("file", b"abc")
+
+    def test_git(self) -> None:
+        self.exchange("git", b"")
 
     def test_archive(self) -> None:
         # JS sorts UTF-16 code units: U+10000 precedes U+E000.

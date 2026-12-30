@@ -1,7 +1,7 @@
 namespace acquire
 
 @derive(Copy, Eq)
-priv enum Kind { File, Archive }
+priv enum Kind { File, Archive, Git }
 
 @derive(std.Json)
 priv struct Provenance { source: str }
@@ -17,7 +17,17 @@ priv struct Record {
 }
 
 @derive(std.Json)
-priv struct Key { kind: str, sha256: str }
+priv struct Key {
+    kind: str
+    @std.Json(omit_empty) sha256: Option<str> = .None
+    @std.Json(omit_empty) commit: Option<str> = .None
+}
+
+priv struct Index {
+    path: str
+    frame: str
+    integrity: Option<Integrity> = .None
+}
 
 @derive(std.Json)
 priv struct Lease {
@@ -54,31 +64,28 @@ priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure }
     std.sys.Fs.resolve(sources) ?? fail .Cache
 }
 
-priv fn prepare(input: Input, kind: Kind) -> Entry
+priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
-    let url = std.url.parse(input.url) ?? fail .InvalidLocator
-    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { fail .InvalidLocator }
-    let id = if kind == .Archive { std.text.ascii_lower_str(input.sha256.trim()) } else { input.sha256.clone() }
-    if id.len() != 64 { fail .InvalidLocator }
-    for i in 0..64 {
+    if id.len() != (if kind == .Git { 40u64 } else { 64u64 }) { fail .InvalidLocator }
+    for i in 0..id.len() {
         let c = id.byte(i)
         if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { fail .InvalidLocator }
     }
-    let root = sources_root(input.store)?
-    std.sys.Fs.make_dir_all(input.store.user_data_root) ?? fail .Cache
+    let root = sources_root(store)?
+    std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
     let leases = std.path.join(root, ".leases")
-    let locks = std.path.join(input.store.user_data_root, "operation-locks")
+    let locks = std.path.join(store.user_data_root, "operation-locks")
     directory(leases, 0o700)?
     directory(locks, 0o700)?
-    let name = if kind == .File { "file" } else { "archive" }
+    let name = match kind { .File => "file", .Archive => "archive", .Git => "git" }
     let parent = std.path.join(root, name)
     directory(parent, 0o755)?
     let token = (std.Uuid.v4() ?? fail .Cache).text()
     let pid = std.sys.Process.pid()
     Entry {
-        kind: name, format: if kind == .File { 1 } else { 2 },
+        kind: name, format: if kind == .Archive { 2 } else { 1 },
         target: std.path.join(parent, id),
-        file: if kind == .File { .Some(id.clone()) } else { .None }, id,
+        file: if kind == .File { .Some(id.clone()) } else { .None }, id: id.clone(),
         stage: std.path.join(root, ".staging-$pid-$token"),
         aside: std.path.join(root, ".replaced-$pid-$token"),
         lock: std.path.join(locks, "source-cache-${sha(root)?}.lck"),
@@ -146,31 +153,33 @@ priv fn register(e: Entry, digest: str) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Failure } {
     let root = std.path.join(e.target, "tree")
     let path = if e.file is .Some(_) { std.path.join(root, "file") } else { root.clone() }
+    let key = if e.kind == "git" { Key { kind: "git", commit: .Some(e.id.clone()) } }
+        else { Key { kind: e.kind.clone(), sha256: .Some(e.id.clone()) } }
     let lease = Lease { pid: std.sys.Process.pid(), token: e.token.clone(),
-        createdAt: std.sys.Clock.wall().ns / 1_000_000, keys: [Key { kind: e.kind.clone(), sha256: e.id.clone() }] }
+        createdAt: std.sys.Clock.wall().ns / 1_000_000, keys: [key] }
     let tmp = std.path.join(e.stage, "lease.json")
     create(tmp, std.json.encode(lease), 0o600)?
     std.sys.Fs.set_times_nofollow(std.path.join(e.target, "entry.json"), .Now, .Now) ?? fail .Cache
     std.sys.Fs.rename(tmp, e.lease) ?? fail .Cache
-    Snapshot { root, path, tree_digest: digest.clone(), lease: e.lease.clone() }
+    Snapshot { id: e.id.clone(), root, path, tree_digest: digest.clone(), lease: e.lease.clone() }
 }
 
-priv fn published(e: Entry, digest: str, package: Option<NpmPublication>) -> Snapshot
+priv fn published(e: Entry, digest: str, index: Option<Index>) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Failure } {
-    if package is .Some(p) {
+    if index is .Some(p) {
         let tmp = std.path.join(e.stage, "index")
-        create(tmp, std.json.encode(p.frame), 0o600)?
+        create(tmp, p.frame, 0o600)?
         std.sys.Fs.rename(tmp, p.path) ?? fail .Cache
     }
     register(e, digest)?
 }
 
-priv fn publish(e: Entry, source: str, package: Option<NpmPublication>) -> Snapshot
+priv fn publish(e: Entry, source: str, index: Option<Index>) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, fetch.Native } fails { Failure } {
     let stage = std.path.join(e.stage, "entry")
     let tree = std.path.join(stage, "tree")
     let digest = tree_digest(tree, e.file)?
-    if package is .Some(p) { verify_package_file(tree, p.integrity)? }
+    if index is .Some(p) { verify_package_file(tree, p.integrity)? }
     let url = std.url.parse(source) ?? fail .InvalidLocator
     let port = match url.port { .Some(p) => if p == 443 { "" } else { ":$p" }, .None => "" }
     let host = if url.host.contains(":") && !url.host.starts_with("[") { "[${url.host}]" } else { url.host.clone() }
@@ -179,7 +188,7 @@ priv fn publish(e: Entry, source: str, package: Option<NpmPublication>) -> Snaps
     create(std.path.join(stage, "entry.json"), std.json.encode(record), 0o600)?
     let fd = lock_store(e.lock)?
     defer std.sys.Fs.close_quiet(move fd)
-    if cached(e) is .Some(winner) && winner == digest { return published(e, winner, package)? }
+    if cached(e) is .Some(winner) && winner == digest { return published(e, winner, index)? }
     let replace = match try std.sys.Fs.lstat(e.target) {
         .Ok(_) => true,
         .Err(err) => if err.kind is .NotFound { false } else { fail .Cache },
@@ -189,7 +198,7 @@ priv fn publish(e: Entry, source: str, package: Option<NpmPublication>) -> Snaps
         if replace { std.sys.Fs.rename(e.aside, e.target) ?? fail .Cache }
         fail .Cache
     }
-    published(e, digest, package)?
+    published(e, digest, index)?
 }
 
 priv fn cleanup(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
@@ -197,7 +206,10 @@ priv fn cleanup(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?
 priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader }
     fails { Failure } {
-    let e = prepare(input, kind)?
+    let url = std.url.parse(input.url) ?? fail .InvalidLocator
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { fail .InvalidLocator }
+    let id = if kind == .Archive { std.text.ascii_lower_str(input.sha256.trim()) } else { input.sha256.clone() }
+    let e = prepare(input.store, kind, id)?
     std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
     defer cleanup(e.stage)
     {
@@ -232,6 +244,7 @@ pub layer Sources.Live: Sources needs {
     fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File)? }
     fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive)? }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure } { npm(input)? }
+    fn git(input: Git) -> Snapshot fails { Failure } { git_snapshot(input)? }
     fn release(move snapshot: Snapshot) {
         let Snapshot { lease, .. } = snapshot
         std.sys.Fs.remove(lease) ?? ()

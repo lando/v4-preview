@@ -18,6 +18,10 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails 
     let snapshot = match args[1] {
         "file" => acquire.Sources.file(input)?,
         "archive" => acquire.Sources.archive(input)?,
+        "git" => acquire.Sources.git(acquire.Git {
+            store: input.store.clone(), url: input.url.clone(), reference: args[3].clone(),
+            offline: input.offline, control: input.control,
+        })?,
         "npm" => acquire.Sources.exact_npm(acquire.ExactNpm {
             store: input.store.clone(), name: std.sys.Env.var("NAME") ?? "@scope/tool",
             registry: input.url.clone(), version: args[3].clone(), integrity: pin()?,
