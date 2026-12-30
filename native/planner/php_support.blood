@@ -330,6 +330,10 @@ fn php_extension_source(name: str, version: str) -> Option<PhpExtensionSource> {
     .None
 }
 
+pub fn php_extension_installable(name: str, version: str) -> bool {
+    php_extension_source(name, version).is_some()
+}
+
 fn php_extension_versions_with(name: str) -> Vec<str> {
     let out = Vec.new<str>()
     for row in php_versions() {

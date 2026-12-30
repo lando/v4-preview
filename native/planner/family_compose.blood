@@ -1,14 +1,17 @@
 namespace planner
 
-// Splits text the way Compose does: quotes and backslashes group a word, and an
-// unquoted shell operator ends the command.
-fn split_compose_command(text: str) -> Option<Vec<str>> {
+pub struct SplitComposeCommand {
+    pub argv: Vec<str>,
+    pub truncated: bool,
+}
+
+pub fn split_compose_command(text: str) -> Option<SplitComposeCommand> {
     let words: Vec<str> = []
     let word: Vec<u8> = []
     let started = false
     let escaped = false
     let quote = 0u8
-    for i in 0..text.len() {
+    let truncated = for i in 0..text.len() {
         let c = text.byte(i)
         if escaped { word.push(c); started = true; escaped = false; continue }
         if c == 92 && quote != 39 { escaped = true; continue }
@@ -26,21 +29,21 @@ fn split_compose_command(text: str) -> Option<Vec<str>> {
             if c == 40 || c == 41 || c == 96 { return .None }
             if c == 38 || c == 59 || c == 60 || c == 62 || c == 124 {
                 if c == 62 && !word.is_empty() && std.text.is_ascii_digit(word[0]) { started = false }
-                break
+                break true
             }
         }
         word.push(c)
         started = true
-    }
+    } else { false }
     if escaped || quote != 0 { return .None }
     if started { words.push(std.text.from_utf8_lossy(word)) }
-    .Some(words)
+    .Some(SplitComposeCommand { argv: words, truncated })
 }
 
 fn compose_command_from_value(value: Option<std.json.Value>) -> Option<plan.CommandSpec> {
     let .Some(raw) = value else { return .None }
     match raw {
-        .Str { value: text } => { let words = split_compose_command(text)?; .Some(.Argv { value: words }) },
+        .Str { value: text } => { let split = split_compose_command(text)?; .Some(.Argv { value: split.argv }) },
         .List { items } => {
             let argv = Vec.new<str>()
             for item in items.view_of() {

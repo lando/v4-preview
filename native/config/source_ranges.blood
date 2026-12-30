@@ -1,0 +1,57 @@
+namespace config
+
+// Offsets count UTF-8 bytes from zero; lines and UTF-16 columns count from one.
+@derive(Copy, Eq, Show)
+pub struct SourcePoint {
+    pub offset: u64,
+    pub line: u64,
+    pub column: u64,
+}
+
+// Half-open, so text[start.offset..end.offset] is the authored spelling.
+@derive(Copy, Eq, Show)
+pub struct SourceRange {
+    pub start: SourcePoint,
+    pub end: SourcePoint,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SourceRole { Document, Key, Value, Alias }
+
+@derive(Copy, Eq, Show)
+pub struct SourceToken {
+    pub role: SourceRole,
+    pub range: SourceRange,
+    pub anchor: Option<SourceRange> = .None,
+}
+
+pub struct ParsedSource {
+    pub root: u64,
+    // Authored preorder, including merge keys and aliases that projection expands.
+    pub tokens: Vec<SourceToken>,
+    pub comments: Vec<SourceRange>,
+    priv values: Map<u64, u64>,
+    priv keys: Map<u64, u64>,
+}
+
+pub fn ParsedSource.value(source: ParsedSource, node: u64) -> Option<SourceToken> {
+    let .Ok(index) = try source.values.get(node) else { return .None }
+    .Some(source.tokens[index])
+}
+
+pub fn ParsedSource.key(source: ParsedSource, node: u64) -> Option<SourceRange> {
+    let .Ok(index) = try source.keys.get(node) else { return .None }
+    .Some(source.tokens[index].range)
+}
+
+pub fn ParsedSource.entry(source: ParsedSource, node: u64) -> Option<SourceRange> {
+    let start = source.key(node) ?? return .None
+    let value = source.value(node) ?? return .None
+    .Some(SourceRange { start: start.start, end: value.range.end })
+}
+
+priv struct SourceMarks {
+    points: Vec<Mark>,
+    tokens: Vec<SourceToken>,
+    comments: Vec<SourceRange>,
+}
