@@ -123,6 +123,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
+    if describe_bundled_create(args) is .Some(response) {
+        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
+        return ui.committer().commit([ui.line(channel, response.text)], response.status)
+    }
     let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(args) }
     if scoped is .Some(response) {
         let terminal = ui.committer()
