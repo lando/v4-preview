@@ -571,6 +571,19 @@ pub fn template_has_shell(tpl: Template) -> bool {
     false
 }
 
+pub fn env_missing_name(tpl: Template) -> str {
+    if tpl.pieces.len() != 1 { return "" }
+    if tpl.pieces[0] is .Code(expr) {
+        if expr is .Path { head, segs } {
+            if head == "env" && segs.len() == 1 {
+                if segs[0] is .Prop(name) { return name.clone() }
+                if segs[0] is .Key(name) { return name.clone() }
+            }
+        }
+    }
+    ""
+}
+
 pub fn first_shell(tpl: Template) -> Option<Piece> {
     for piece in tpl.pieces {
         if piece is .Shell { .. } { return .Some(piece.clone()) }
