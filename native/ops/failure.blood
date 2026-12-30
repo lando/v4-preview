@@ -177,8 +177,11 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("dataVersion", finding.finish()))
         },
         .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
-        .Landofile { file, location, .. } => {
-            if location is .Some(issue) {
+        .Landofile { tag, file, location, .. } => {
+            if tag == "Lando3LandofileDetected" {
+                out.push(("appRoot", text_value(std.path.parent(file) ?? "")))
+                out.push(("sourceFile", text_value(file)))
+            } else if location is .Some(issue) {
                 out.push(("filePath", text_value(file)))
                 out.push(("layer", text_value(landofile.layer_name(issue.layer))))
                 out.push(("line", std.json.Value.from_u64(issue.line)))

@@ -17,3 +17,17 @@ test "validation retains authored columns and enclosing source paths" {
         assert (source.get("path") ?? .Null).encode() == r#"["services","web.api","endpoints",1]"#
     }
 }
+
+test "unknown keys and invalid include containers keep their distinct diagnostics" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let unknown = compile_contents([".lando.yml"], ["canonical"], ["name: demo\nprot: true\n"], "demo")?
+        assert unknown.issues[0].message == "Landofile contains unknown keys (1 issue)."
+        assert unknown.validation_issues[0].kind is .Some(.Unexpected)
+        let bad_include = compile_contents([".lando.yml"], ["canonical"], ["name: demo\nincludes: null\n"], "demo")?
+        assert bad_include.issues[0].tag == "LandofileValidationError"
+        assert bad_include.validation_issues.len() == 1
+        let detail = bad_include.validation_issues[0]
+        assert detail.kind is .Some(.Type)
+        assert (detail.validation_json().get("path") ?? .Null).encode() == r#"["includes"]"#
+    }
+}

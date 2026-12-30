@@ -34,6 +34,12 @@ fn app_load_failure(id: str, inv: Invocation, root: str, error: landofile.Error)
     if error.tag == "LandofileValidationError" && !error.path.is_empty() {
         return app_validation_issue(id, inv, error)
     }
+    if error.tag == "Lando3LandofileDetected" {
+        return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(),
+            extra: [ui.Detail { key: "appRoot", value: root.clone() }, ui.Detail { key: "sourceFile", value: error.file.clone() }],
+        }), 1)
+    }
     landofile_failure(id, inv, error)
 }
 

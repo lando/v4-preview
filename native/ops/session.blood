@@ -135,6 +135,14 @@ fn invalid_landofile(root: str, issues: Vec<landofile.Issue>, validation: Vec<la
         }
     }
     let issue = issues[0]
+    let expressions: Vec<landofile.Issue> = []
+    for item in issues { if item.expression_validation() is .Some(detail) { expressions.push(detail) } }
+    if !expressions.is_empty() {
+        let message = if issue.tag == "LandofileParseError" { issue.message.clone() }
+            else { "${landofile.format_path(issue.path)}: ${issue.message}" }
+        return .Landofile { tag: "LandofileValidationError", message,
+            remediation: issue.suggestion.clone(), file: issue.file.clone(), validation: expressions }
+    }
     .Landofile {
         tag: if issue.tag.is_empty() { "LandofileValidationError" } else { issue.tag.clone() },
         message: issue.message.clone(),
