@@ -1,0 +1,175 @@
+namespace planner
+
+// Services that run another command in a parent's container setup: `from:`
+// workers a Landofile writes, and the schedule companions Lando adds.
+
+pub struct CloneOf {
+    pub parent: str,
+    // Lando always starts a companion with its parent, which owns the shared volumes.
+    pub companion: bool,
+    pub project: ProjectUser,
+}
+
+struct CloneRequest {
+    name: str,
+    entrypoint: Vec<str>,
+    user: Option<str> = .None,
+    companion: bool = false,
+}
+
+fn image_lacks_shell(draft: ServiceDraft) -> bool {
+    let .Some(.Ref { value }) = draft.artifact else { return false }
+    let repository = canonical_image_repository(value.r#ref)
+    repository == "docker.io/library/scratch" || repository.starts_with("gcr.io/distroless/")
+}
+
+fn is_server_setting(field: str) -> bool {
+    match field { "ports" | "expose" | "healthcheck" | "stop_signal" => true, _ => false }
+}
+
+// The parent's server gets no probe or port settings in a clone. A worker stops
+// as its parent does; a companion replaces the server and its signal.
+fn clone_compose(extensions: Map<str, std.json.Value>, companion: bool) -> std.json.Value {
+    let signal = json_str("SIGTERM")
+    let fields: Vec<(str, std.json.Value)> = []
+    if extensions.lookup("compose") is .Some(.Object { keys, values }) {
+        let names = keys.view_of()
+        let entries = values.view_of()
+        for i in 0..names.len() {
+            if names[i] == "stop_signal" && !companion { signal = entries[i].clone() }
+            if !is_server_setting(names[i]) { fields.push((names[i].clone(), entries[i].clone())) }
+        }
+    }
+    fields.push(("stop_signal", signal))
+    json_object(fields)
+}
+
+// Build steps for the image. Another user must not change what they ran as.
+fn clone_build_steps(parent: ServiceDraft, request: CloneRequest) -> Vec<BuildStepSpec> {
+    let source = parent.clone()
+    if !request.companion && source.base == "lando" { redirect_log_files(mut source) }
+    let steps: Vec<BuildStepSpec> = []
+    for step in source.build_steps {
+        if step.phase == "app" { continue }
+        let kept = step.clone()
+        if request.user is .Some(_) { kept.user = .Some((step.user ?? parent.user ?? "root").clone()) }
+        steps.push(kept)
+    }
+    steps
+}
+
+fn drop_certificate(mut draft: ServiceDraft) {
+    let targets: Vec<str> = []
+    for key in ["LANDO_SERVICE_CERT", "LANDO_SERVICE_KEY"] {
+        if plan_env_get(draft.environment, key) is .Some(target) { targets.push(target) }
+        let _ = draft.environment.remove(key)
+    }
+    draft.mounts = draft.mounts.filter { mount => !targets.contains(plan.mount_target(mount)) }
+}
+
+fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest) -> std.Result<ServiceDraft, Issue> {
+    let draft = parent.clone()
+    draft.name = request.name.clone()
+    draft.clone_of = .Some(CloneOf { parent: parent.name.clone(), companion: request.companion, project: resolve_project_user(ctx, parent)? })
+    draft.command = .None
+    draft.authored_command = .None
+    draft.entrypoint = .Some(argv_command(request.entrypoint))
+    draft.authored_entrypoint = .None
+    draft.launcher_project_user = false
+    draft.build_steps = clone_build_steps(parent, request)
+    draft.trust_step_index = draft.build_steps.len() + 1
+    draft.config.endpoints = .None
+    draft.config.routes = .Some([])
+    draft.config.ports = []
+    draft.config.healthcheck = .None
+    draft.config.readiness = .None
+    draft.config.scanner = .None
+    draft.config.dotenv = .None
+    draft.config.sqlite = .None
+    draft.config.schedule = []
+    draft.config.mail_from = .None
+    draft.endpoints = []
+    draft.log_sources = []
+    draft.tooling_tasks = []
+    draft.connection_clients = []
+    draft.connection_tasks = []
+    draft.database = .None
+    draft.data_version = .None
+    draft.key_value_endpoint = .None
+    draft.planned_port = .None
+    draft.dotenv = .None
+    draft.certs = .None
+    draft.listener_authority = .None
+    draft.readiness = .None
+    draft.readiness_source = .None
+    // The image's own probe asks the parent's server.
+    draft.healthcheck = .Some(plan.HealthcheckPlan { kind: .None {}, interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5 })
+    extension_set(mut draft, "compose", clone_compose(parent.extensions, request.companion))
+    let provenance = (parent.provenance ?? Map.new<str, std.json.Value>()).clone()
+    if request.companion {
+        draft.data_trees = []
+        draft.route_hostname_env_keys = []
+        add_dependency(mut draft, parent.name, .ServiceStarted, true)
+        provenance.insert("clonedBy", json_object([("feature", json_str("schedule.compile")), ("from", json_str(parent.name))]))
+    } else {
+        if parent.certs is .Some(_) { drop_certificate(mut draft) }
+        let _ = draft.extensions.remove("@lando/core/certs")
+        if draft.environment.contains("LANDO_SERVICE_NAME") {
+            env_text(mut draft, "LANDO_SERVICE_NAME", request.name)
+            env_text(mut draft, "LANDO_SERVICE_FROM", parent.name)
+        }
+        provenance.insert("derivedFrom", json_str(parent.name))
+    }
+    draft.provenance = .Some(provenance)
+    if request.user is .Some(user) {
+        draft.user = .Some(user.clone())
+        draft.config.user = .Some(user.clone())
+        // Another account cannot share the parent's home.
+        draft.config.home = .Some(json_bool(false))
+    }
+    .Ok(draft)
+}
+
+fn worker_draft(ctx: PlannerContext, name: str, config: ServiceConfig, drafts: Vec<ServiceDraft>) -> std.Result<ServiceDraft, Issue> {
+    let path: Vec<str> = ["services", name.clone(), "command"]
+    for parent in drafts {
+        if parent.name != (config.from ?? "") { continue }
+        let command = command_from_value(config.command, draft_port_number(parent, 0))
+        let argv: Vec<str> = match command {
+            .Some(.Shell { value }) => ["sh", "-c", value.clone()],
+            .Some(.Argv { value }) => value.clone(),
+            .None => [],
+        }
+        if argv.is_empty() || (if command is .Some(.Shell { value }) { value } else { argv[0].clone() }).trim().is_empty() {
+            return .Err(validation_issue(path, "A derived service needs a nonblank command.", "Set command to a shell string or an argv list starting with an executable."))
+        }
+        if argv.any({ word => word.contains("{{") }) { return .Err(unsupported_setting(path)) }
+        if command is .Some(.Shell { .. }) && image_lacks_shell(parent) {
+            return .Err(validation_issue(path, "The parent image has no shell to run this derived service command.",
+                "Use an argv command or choose a parent image that includes sh."))
+        }
+        return clone_draft(ctx, parent, CloneRequest { name: name.clone(), entrypoint: argv })
+    }
+    .Err(validation_issue(["services", name.clone(), "from"], "The derived service has no ordinary parent.", "Set from to an ordinary service in this app."))
+}
+
+// Companions first, then workers, each in the order of the service it copies.
+pub fn add_cloned_services(ctx: PlannerContext, document: Document, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let clones: Vec<ServiceDraft> = []
+    for draft in drafts {
+        for request in schedule_companions(ctx, draft)? {
+            if document.services.contains(request.name) || clones.any({ clone => clone.name == request.name }) {
+                return .Err(validation_issue(["services", draft.name.clone(), "schedule"],
+                    "Cannot clone service ${draft.name} to ${request.name}: that name is already a service.",
+                    "Choose a free service name for the clone, or remove the extra ${request.name} service."))
+            }
+            clones.push(clone_draft(ctx, draft, request)?)
+        }
+    }
+    for name in document.services.keys_view() {
+        let .Some(config) = document.services.lookup(name) else { continue }
+        if config.from is .Some(_) { clones.push(worker_draft(ctx, name, config, drafts)?) }
+    }
+    for clone in clones { drafts.push(clone.clone()) }
+    .Ok(())
+}

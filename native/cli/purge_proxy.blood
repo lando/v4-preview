@@ -1,0 +1,62 @@
+namespace lando
+
+fn purge_proxy(original: UninstallStep, data: str) -> UninstallStep needs { std.sys.Fs } {
+    let step = original.clone()
+    let paths = std.text.split(step.target, ", ")
+    let unmarked = false
+    let marked = false
+    let mixed = false
+    let owners = Set.new<str>()
+    let owner = ""
+    for path in paths {
+        if (try install_stat(path)) is .Ok(.None) { continue }
+        let text: Option<str> = try {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 65536)?
+            bytes.to_str()?
+        }
+        let .Some(contents) = text else {
+            // Polkit rules are commonly readable only by root. In that case
+            // the systemd units carry the unprivileged ownership evidence.
+            if path.ends_with(".rules") && (marked || unmarked) { continue }
+            mixed = true
+            continue
+        }
+        let lines = std.text.split(contents, "\n")
+        if !lines.contains("# lando-proxy-socket-helper") && !lines.contains("// lando-proxy-socket-helper") {
+            unmarked = true
+            continue
+        }
+        marked = true
+        let stamp = false
+        for line in lines {
+            let raw = std.text.strip_prefix(line, "# lando-data-root:") ?? std.text.strip_prefix(line, "// lando-data-root:") ?? continue
+            if stamp { mixed = true }
+            stamp = true
+            let value = std.json.decode<str>(raw.trim()) ?? ""
+            if !std.path.is_abs(value) { mixed = true }
+            owner = value.clone()
+            let _ = owners.insert(value)
+        }
+        if !stamp { let _ = owners.insert("") }
+    }
+    step.status = "manual"
+    if mixed || marked && unmarked || owners.len() > 1 {
+        step.detail = "Cannot verify the socket proxy helper's owner. Review the unit files manually."
+    } else if unmarked {
+        step.status = "user-owned"
+        step.detail = "Lando cannot use the port helper on this host because its systemd unit files were not created by Lando. Lando leaves them alone and uses fallback ports."
+    } else if !marked {
+        step.status = "skipped"
+        step.detail = "No socket proxy helper artifacts are present."
+    } else if owner == data {
+        step.status = "owned"
+        step.detail = "Stop owned proxy sockets and remove their systemd units and polkit rule."
+    } else if owner.is_empty() {
+        let units = std.text.join(paths, " ")
+        step.detail = "Lando cannot use the port helper from an older Lando build that did not record which install owns it. If no other Lando install on this host uses it, run `lando setup` interactively to replace it, or remove it yourself:\nsudo systemctl disable --now lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service\nsudo rm -f $units\nsudo systemctl daemon-reload"
+    } else {
+        if (try install_stat(owner)) is .Ok(.Some(_)) { step.status = "user-owned" }
+        step.detail = "The socket proxy helper belongs to another installation. Leave it in place."
+    }
+    step
+}

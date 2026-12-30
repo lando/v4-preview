@@ -1,0 +1,77 @@
+namespace router
+
+priv const PROXY_COMMAND: str = "__internal:host-proxy-worker"
+priv const RELAY_COMMAND: str = "__internal:agent-relay-worker"
+
+pub fn worker_command(args: Vec<str>) -> bool {
+    args.len() == 3 && args[1] == "--app-id" && (args[0] == PROXY_COMMAND || args[0] == RELAY_COMMAND)
+}
+
+// The native CLI does not yet implement the host opener. Never pass through
+// client argv or environment, even when the first word was a global flag.
+priv layer RestrictedProxy(input: view WorkerInput): HostProxyExecutor needs { std.sys.Fs, std.sys.Process } {
+    fn run_lando(request: RunLandoRequest) -> RunLandoResult {
+        let denied = RunLandoResult { stdout: "", stderr: "This command is not available through the host proxy.\n", exit_code: 1 }
+        if request.argv.is_empty() || !(request.argv[0] == "open" || request.argv[0] == "app:open") { return denied }
+        if request.argv.len() > 2 || (request.argv.len() == 2 && request.argv[1] != "--help" && request.argv[1] != "--print") { return denied }
+        if (std.sys.Fs.resolve(request.cwd) ?? return denied) != input.root { return denied }
+        let cmd = std.sys.command(std.sys.Process.self_path() ?? return denied)
+        cmd.args = ["app:open"]
+        if request.argv.len() == 2 { cmd.args.push(request.argv[1].clone()) }
+        std.sys.in_dir(mut cmd, input.root)
+        cmd.timeout_ns = 5_000_000_000
+        let output = std.sys.Process.run_status(cmd) ?? return denied
+        let code = match output.status { .Code { code } => code.to_i64(), _ => 1i64 }
+        RunLandoResult { stdout: output.stdout, stderr: output.stderr, exit_code: code }
+    }
+    fn open_url(_url: str, _allowed: Vec<str>) -> OpenResult {
+        OpenResult { ok: false, code: "command-not-allowed", message: "Host opening is unavailable." }
+    }
+    fn open_path(_container_root: str, _host_root: str, _path: str) -> OpenResult {
+        OpenResult { ok: false, code: "command-not-allowed", message: "Host opening is unavailable." }
+    }
+}
+
+priv fn proxy_loop(listener: std.os.Fd, input: WorkerInput) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Stdio } {
+    let mount = input.mount ?? return 2
+    let options = HostProxyOptions {
+        session: HostProxySession {
+            app_id: input.app.clone(), app_root: input.root.clone(), provider_id: input.provider.clone(),
+            session_id: input.session.clone(), token: input.token.clone(), control_token: input.control.clone(),
+            protocol_version: 4, config_digest: input.digest.clone(), pid: std.sys.Process.pid().to_u64(),
+        },
+        allowlist: ["app:open"], mount_container_root: mount.container.clone(), mount_host_root: mount.host.clone(),
+    }
+    std.sys.Stdio.write_out_no_sigpipe("0\n") ?? return 1
+    provide { RestrictedProxy(input) } {
+        serve_host_proxy(listener, mut options) ?? return 1
+        0
+    }
+}
+
+pub fn run_worker(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Poll, std.os.Libc } {
+    if !worker_command(args) || std.sys.Stdio.is_tty(0) || std.sys.Stdio.is_tty(1) { return 2 }
+    let bytes = std.sys.Stdio.read_all_bytes(65536) ?? return 2
+    let input = std.json.decode<WorkerInput>(bytes.to_str() ?? return 2) ?? return 2
+    if input.app != args[2] || input.app == "global" || input.app.is_empty() ||
+        input.control.is_empty() || input.session.is_empty() || !input.data.starts_with("/") { return 2 }
+    let feature: overlays.Feature = match input.kind {
+        "proxy" => .Proxy, "ssh" => .Ssh, "gpg" => .Gpg, _ => return 2,
+    }
+    if (args[0] == PROXY_COMMAND) != (feature == .Proxy) { return 2 }
+    if feature == .Proxy && (input.token.is_empty() || input.mount.is_none()) { return 2 }
+    let site = WorkerSite {
+        data: input.data.clone(), app: .{ id: input.app.clone(), root: input.root.clone() }, feature,
+    }
+    let mode = if feature == .Proxy { 0o700 } else { 0o711 }
+    if owned_mode("${site.data}/run") != .Some(0x4000 | 0o700) ||
+        owned_mode(site.directory()) != .Some(0x4000 | mode) || owned_mode(site.bound()) != .Some(0x4000 | 0o711) { return 2 }
+    let listener = std.sys.Unix.listen_with_mode(site.endpoint(), 128, SOCKET_MODE) ?? return 1
+    defer std.sys.Net.close_quiet(move listener)
+    if owned_mode(site.endpoint()) != .Some(0xc000 | 0o666) { return 1 }
+    if feature == .Proxy { return proxy_loop(listener, input) }
+    serve_relay(listener, input) ?? return 1
+    0
+}

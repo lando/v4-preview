@@ -185,6 +185,10 @@ fn mysql_cnf_entries(cnf: Map<str, std.json.Value>) -> Map<str, std.json.Value> 
     entries
 }
 
+fn mysql_settings_file(family: str) -> str {
+    if family == "mysql" { "${MYSQL_CNF_HOME}/my.cnf" } else { "/etc/mysql/conf.d/zz-lando-settings.cnf" }
+}
+
 fn render_mysql_cnf(cnf: Map<str, std.json.Value>) -> std.Result<str, Issue> {
     let entries = mysql_cnf_entries(cnf)
     let keys = Vec.new<str>()
@@ -258,7 +262,7 @@ fn mysql_log_sources(family: str) -> Vec<plan.LogSource> {
 
 fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
     let family = draft.plan_type.clone()
-    let port = match draft.planned_port { .Some(value) => port_number(value), .None => 3306u64 }
+    let port = draft_port_number(draft, 3306)
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     set_lando_db_env(mut draft, creds.clone(), port)
@@ -273,15 +277,13 @@ fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
     let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
     let config_target = if family == "mysql" { MYSQL_CONFIG_TARGET.clone() }
         else { "/etc/mysql/conf.d/99-lando.cnf" }
-    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", config_target)
+    let server_config = add_config_file_mount(mut draft, "server", config_target)
     let has_cnf = match config.cnf.clone() { .Some(cnf) => cnf.len() > 0, .None => false }
     if has_cnf {
         let .Some(cnf) = config.cnf.clone() else { return }
         let rendered = match render_mysql_cnf(cnf) { .Ok(text) => text, .Err(_) => "" }
-        let target = if family == "mysql" { "${MYSQL_CNF_HOME}/my.cnf".clone() }
-            else { "/etc/mysql/conf.d/zz-lando-settings.cnf" }
         add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-            target, content: "[mysqld]\n${rendered}".clone(), mode: 292, origin: .Some(.Service),
+            target: mysql_settings_file(family), content: "[mysqld]\n${rendered}".clone(), mode: 292, origin: .Some(.Service),
         } })
         if family == "mysql" { env_text(mut draft, "MYSQL_HOME", MYSQL_CNF_HOME.clone()) }
     }
@@ -346,7 +348,7 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cnf: true, config_files: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cnf: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -363,6 +365,8 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     }
     match draft.config.cnf.clone() {
         .Some(cnf) => if cnf.len() > 0 {
+            mount_target_free(draft.config, ["services", name.clone(), "cnf"], mysql_settings_file(family), "writes this service's cnf: settings",
+                "Remove that mount and set your own option file with configFiles.server, which works together with cnf:, or remove cnf:.")?
             match mysql_cnf_issue(name.clone(), family.clone(), draft.config.clone(), cnf) {
                 .Some(issue) => return .Err(issue), .None => {},
             }
@@ -384,12 +388,11 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     draft.plan_type = family.clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    match require_port(draft.name.clone(), port.to_i64()) {
-        .Ok(checked) => draft.planned_port = .Some(checked),
-        .Err(issue) => return .Err(issue),
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_root_identity([])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         let label = if family == "mariadb" { "MariaDB" } else { "MySQL" }
         return .Err(validation_issue(["services", name.clone(), "type"],
@@ -404,16 +407,16 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     }
     normalize_database_environment(mut draft, family.clone(), creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
-        family: if family == "mariadb" { .Mariadb } else { .Mysql }, creds, port: take_port(draft),
+        family: if family == "mariadb" { .Mariadb } else { .Mysql }, creds, port: planned,
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), family.clone(),
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
         extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
     }
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, feature_id, feature_apply)
     let _ = ctx
     .Ok(())

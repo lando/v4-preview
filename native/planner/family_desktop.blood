@@ -1,0 +1,114 @@
+namespace planner
+
+fn desktop_claims() -> Vec<str> {
+    []
+}
+
+fn desktop_files_script(port: u64) -> str {
+    let dirs = Vec.new<str>()
+    let commands = Vec.new<str>()
+    commands.push("set -eu")
+    for entry in desktop_files() {
+        let path = entry.0.clone()
+        let slash = path.rfind("/") ?? 0u64
+        let dir = if slash == 0 { "/" } else { path[0..slash].clone() }
+        if !dirs.contains(dir.clone()) {
+            dirs.push(dir.clone())
+            commands.push("mkdir -p ${dir}")
+        }
+    }
+    for entry in desktop_files() {
+        let content = entry.1.replace("{{PORT}}", "${port}")
+        let encoded = std.enc.base64_str(content, std.enc.Base64.Standard)
+        commands.push("printf '%s' '${encoded}' | base64 -d > ${entry.0}")
+    }
+    std.text.join(commands, "; ")
+}
+
+fn apply_desktop_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(port) = draft.planned_port else { return }
+    let image = match draft.config.image.clone() { .Some(value) => value, .None => desktop_image() }
+    draft.artifact = .Some(ref_artifact(image))
+    if draft.authored_command is .None && draft.config.command is .None {
+        draft.command = .Some(.Argv { value: [
+            "/bin/bash", desktop_launcher_path(), "--port", "${port_number(port)}",
+        ] })
+    }
+    if draft.config.command is .Some(_) || draft.config.entrypoint is .Some(_) {
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "noVNC", port, setting: desktop_launcher_setting(port_number(port)),
+        } })
+    }
+    draft.healthcheck = .Some(lang_tcp_probe(port, desktop_probe_start_period()))
+    draft.readiness = .Some(lang_tcp_then_probe(port, desktop_readiness_argv(), desktop_probe_start_period()))
+    draft.readiness_source = .Some(.Contributed)
+    add_build_step(mut draft, BuildStepSpec {
+        id: "service-lando.desktop:packages", phase: "build",
+        command: .Argv { value: desktop_packages_command() }, user: .Some("root"),
+    })
+    let inputs = Map.new<str, std.json.Value>()
+    let key_inputs = desktop_viewer_build_key_inputs()
+    for key in key_inputs.keys_view() {
+        let .Some(value) = key_inputs.lookup(key.clone()) else { continue }
+        inputs.insert(key.clone(), value.clone())
+    }
+    add_build_step(mut draft, BuildStepSpec {
+        id: "service-lando.desktop:viewer", phase: "build",
+        command: .Argv { value: desktop_viewer_command() }, user: .Some("root"),
+        acquisitions: .Some([desktop_viewer_acquisition()]),
+        build_key_inputs: .Some(inputs),
+    })
+    add_build_step(mut draft, BuildStepSpec {
+        id: "service-lando.desktop:files", phase: "build",
+        command: .Argv { value: ["sh", "-c", desktop_files_script(port_number(port))] },
+        user: .Some("root"),
+    })
+    lang_emit_authored_process(mut draft, ["command", "entrypoint", "workingDirectory", "user"])
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "http", port, name: "ui", primary: true,
+    })
+    let _ = ctx
+}
+
+fn desktop_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    if reference != "desktop" {
+        let path = Vec.new<str>()
+        path.push("services"); path.push(draft.name.clone()); path.push("type")
+        return .Err(Issue {
+            tag: "Unsupported", path,
+            message: "Unsupported service type ${reference}.",
+            remediation: "Use the desktop service type.",
+        })
+    }
+    match lang_validate_catalog_fields(draft.name.clone(), draft.config.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    let raw_port = draft.config.port ?? desktop_default_port()
+    let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    match lang_validate_reserved(draft.name.clone(), "noVNC", port_number(port), desktop_reserved_ports()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    if draft.config.app_mount is .None {
+        draft.config.app_mount = .Some(.Bool { value: false })
+    }
+    draft.plan_type = "desktop"
+    draft.service_type_id = "desktop"
+    draft.base = "lando"
+    draft.planned_port = .Some(port)
+    draft.app_mount_target = .Some("/app")
+    draft.app_mount_read_only = .Some(false)
+    prepare_authored_process(port_number(port), mut draft)?
+    draft.features.push(feature_spec("service-lando.desktop", 600, apply_desktop_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn desktop_family() -> Family {
+    Family { id: "desktop", base: "lando", claims: desktop_claims, resolve: desktop_family_resolve }
+}

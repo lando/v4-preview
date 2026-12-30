@@ -1,0 +1,355 @@
+{
+ "ok": true,
+ "document": {
+  "name": "ruby-rails",
+  "services": {
+   "web": {
+    "type": "ruby:3.3",
+    "build": {
+     "artifact": [
+      "gem install rails --no-document"
+     ]
+    },
+    "framework": "rails",
+    "webroot": "public"
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "ruby-rails",
+  "name": "ruby-rails",
+  "slug": "ruby-rails",
+  "root": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/ruby-rails",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/ruby-rails",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "a126537a3727ea2e3cd2e32bce012804168d4be83134dee9ae8ceee816cc262f",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "ruby-rails"
+  },
+  "provider": "lando",
+  "services": {
+   "web": {
+    "name": "web",
+    "type": "ruby:3.3",
+    "serviceTypeId": "ruby:3.3",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "ruby:3.3-slim"
+    },
+    "command": [
+     "tail",
+     "-f",
+     "/dev/null"
+    ],
+    "entrypoint": [],
+    "init": true,
+    "environment": {
+     "BINDING": "0.0.0.0",
+     "BUNDLE_PATH": "vendor/bundle",
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "ruby-rails",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "ruby-rails",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "web",
+     "LANDO_SERVICE_TYPE": "ruby:3.3",
+     "LANDO_WEBROOT": "/app/public",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem",
+     "PORT": "3000",
+     "RAILS_LOG_TO_STDOUT": "true"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "persisted",
+     "target": "/root",
+     "store": "lando-ruby-rails--web--home--root-3177abf4",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/ruby-rails",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [
+       ".bundle",
+       "vendor/bundle"
+      ],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-ruby-rails--web--home--root-3177abf4",
+      "target": "/root",
+      "readOnly": false,
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-ruby-rails--web--shadow--app-bundle-0cbe8787",
+      "target": "/app/.bundle",
+      "readOnly": false,
+      "initialization": {
+       "owner": "user",
+       "mode": 493
+      },
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-ruby-rails--web--shadow--app-vendor-bundle-85cdd73d",
+      "target": "/app/vendor/bundle",
+      "readOnly": false,
+      "initialization": {
+       "owner": "user",
+       "mode": 493
+      },
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/a126537a3727ea2e3cd2e32bce012804168d4be83134dee9ae8ceee816cc262f/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 3000,
+      "name": "web",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 3000,
+    "routes": [
+     {
+      "index": 0
+     }
+    ],
+    "dependsOn": [],
+    "listenerAuthority": {
+     "owner": "application",
+     "daemon": "Rails",
+     "port": 3000,
+     "keepAlive": true,
+     "variables": [
+      "PORT"
+     ]
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T10:28:14.848Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/ruby-rails/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.ruby",
+       "lando.env",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "buildSteps": [
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service web could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in web that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       },
+       {
+        "id": "authored-artifact:1",
+        "phase": "build",
+        "command": [
+         "sh",
+         "-c",
+         "gem install rails --no-document"
+        ]
+       }
+      ],
+      "dataTrees": []
+     },
+     "lando-service-ruby": {
+      "framework": "rails",
+      "version": "3.3",
+      "port": 3000,
+      "webroot": "/app/public"
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     }
+    }
+   }
+  },
+  "primaryService": "web",
+  "routes": [
+   {
+    "priority": 65540,
+    "hostname": "web.ruby-rails.lndo.site",
+    "scheme": "https",
+    "service": "web",
+    "endpoint": "web",
+    "backend": {
+     "service": "web",
+     "protocol": "http",
+     "port": 3000
+    }
+   }
+  ],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-ruby-rails",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e9c781ee95b39848",
+    "aliases": {
+     "web": [
+      "web.ruby-rails.internal"
+     ]
+    }
+   }
+  },
+  "stores": [
+   {
+    "name": "lando-ruby-rails--web--home--root-3177abf4",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-ruby-rails--web--shadow--app-bundle-0cbe8787",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-ruby-rails--web--shadow--app-vendor-bundle-85cdd73d",
+    "scope": "service",
+    "kind": "data"
+   }
+  ],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "web": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T10:28:14.848Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/ruby-rails/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {},
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "web": {
+      "serviceTypeId": "ruby:3.3",
+      "launchers": {
+       ":ruby-local": [
+        "ruby",
+        "-e",
+        "require \"bundler\"\n\ndef regular_file?(path)\n  raise \"Not a regular file: #{path}\" unless File.stat(path).file?\n  File.open(path, \"rb\") {}\n  true\nrescue Errno::ENOENT\n  File.lstat(path)\n  raise \"Broken file link: #{path}\"\nend\n\ndef existing_file?(path)\n  regular_file?(path)\nrescue Errno::ENOENT\n  false\nend\n\ndef find_gemfile\n  dir = Dir.pwd\n  loop do\n    [\"gems.rb\", \"Gemfile\"].each do |name|\n      path = File.join(dir, name)\n      return path if existing_file?(path)\n    end\n    parent = File.dirname(dir)\n    return nil if parent == dir\n    dir = parent\n  end\nend\n\nbegin\n  raise \"Missing command after the launcher\" if ARGV.empty?\n  gemfile =\n    if ENV.fetch(\"BUNDLE_GEMFILE\", \"\") != \"\"\n      override = ENV[\"BUNDLE_GEMFILE\"]\n      path = File.expand_path(override)\n      raise \"BUNDLE_GEMFILE points to a missing path: #{path}\" unless existing_file?(path)\n      path\n    else\n      find_gemfile\n    end\n\n  if gemfile\n    original = ENV[\"BUNDLE_GEMFILE\"]\n    ENV[\"BUNDLE_GEMFILE\"] = gemfile\n    exec(\"bundle\", \"exec\", *ARGV) if existing_file?(Bundler.default_lockfile)\n    ENV[\"BUNDLE_GEMFILE\"] = original\n  end\n  exec([ARGV[0], ARGV[0]], *ARGV.drop(1))\nrescue StandardError => e\n  warn \"ruby-local: #{e.message}\"\n  exit 1\nend",
+        "--"
+       ]
+      }
+     }
+    },
+    "provenance": {}
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true,
+   "id": "traefik"
+  },
+  "requires": {
+   "globalServices": [
+    "traefik"
+   ]
+  },
+  "events": {}
+ }
+}

@@ -11,7 +11,7 @@ priv fn trust_action(args: Vec<str>) -> Option<TrustAction> {
 }
 
 priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectInput, trust.HostApprovalRequired>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let path = root.path()
     let file = std.path.join(path, ".lando.yml")
     let refusal = trust.HostApprovalRequired {
@@ -21,51 +21,38 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
     let outcome = landofile.load(.OnDisk { root: path.clone() }).outcome
     let .Ready(document) = outcome else { return .Err(refusal) }
-    let .Ok(decoded) = try std.json.decode<planner.Document>(document.document.encode()) else { return .Err(refusal) }
-    let uid = std.os.current_euid() ?? return .Err(refusal)
-    let gid = std.os.current_egid() ?? return .Err(refusal)
-    let os = match std.os.target() {
-        .Linux => "linux", .MacOs => "darwin", .Windows => "win32",
-        .Wasm => return .Err(refusal),
+    let .Ok(decoded) = planner.typed_document(document) else { return .Err(refusal) }
+    let .Ok(facts) = try ops.host_facts() else { return .Err(refusal) }
+    let config = planner.PlanConfig {
+        data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
+        resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
     }
-    let env = state.Env.from_process()
-    let request = planner.PlanRequest {
-        document: decoded, source: document.entry_file.clone(),
-        raw_document: .Some(document.document.clone()),
-        app_root: path.clone(), data_root: paths.roots.user_data_root.clone(),
-        resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        host: planner.HostFacts {
-            os, uid: std.text.show(uid), gid: std.text.show(gid),
-            user: env.get("USER") ?? (env.get("LOGNAME") ?? ""),
-            home: state.resolve_host_home(env),
-        },
-    }
-    match planner.resolve_plan(request) {
+    match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => .Ok(trust.ProjectInput { document, plan: admitted.desired().to_owned() }),
         .Err(_) => .Err(refusal),
     }
 }
 
-priv fn review_request(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectRequest, trust.Refusal>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: trust.Operation, mode: trust.ProjectMode) -> Result<trust.ProjectRequest, trust.Refusal>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let input = match review_input(paths, root) {
         .Ok(input) => input,
         .Err(error) => return .Err(.Project(error)),
     }
     let facts = trust.observe_project(root, input)?
-    trust.discovered_request(facts, trust.discover_project(input, facts, .Review), .Replace)
+    trust.discovered_request(facts, trust.discover_project(input, facts, operation), mode)
 }
 
 priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
-    let request = match review_request(paths, root) {
+    let request = match review_request(paths, root, .Review, .Replace) {
         .Ok(request) => request,
         .Err(refusal) => return render_trust_refusal(refusal, inv),
     }
     match trust.check_project(paths, request) {
         .Needs(.Project(intent)) => {
             match trust.approve_project(paths, intent, { =>
-                match review_request(paths, root) { .Ok(current) => .Some(current), .Err(_) => .None }
+                match review_request(paths, root, .Review, .Replace) { .Ok(current) => .Some(current), .Err(_) => .None }
             }) {
                 .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: false, items: intent.items.clone() }, inv),
                 .Err(refusal) => render_trust_refusal(refusal, inv),
