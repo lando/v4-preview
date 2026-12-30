@@ -22,7 +22,7 @@ fn opensearch_transport_port(name: str, environment: Map<str, std.json.Value>, f
 }
 
 fn apply_opensearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = draft.planned_port ?? OPENSEARCH_DEFAULT_PORT
+    let port = draft_port_number(draft, OPENSEARCH_DEFAULT_PORT)
     let transport = match opensearch_transport_port(draft.name.clone(), draft.config.environment.clone(), OPENSEARCH_DEFAULT_TRANSPORT) {
         .Ok(value) => value, .Err(_) => OPENSEARCH_DEFAULT_TRANSPORT,
     }
@@ -42,6 +42,8 @@ fn apply_opensearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     let _ = ctx
+    append_extra_args(mut draft)
+
 }
 
 fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -50,7 +52,7 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { extra_args: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -68,16 +70,19 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     draft.plan_type = "opensearch".clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    draft.planned_port = .Some(port)
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_identity("opensearch".clone(), [("opensearch".clone(), "/usr/share/opensearch".clone())])
+    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_identity("opensearch".clone(), [("opensearch".clone(), "/usr/share/opensearch".clone())]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
             "OpenSearch has no artifact for this reference.", "Choose a supported OpenSearch version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: port.to_i64(), name: name.clone(), primary: true,
+        protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, OPENSEARCH_FEATURE_ID.clone(), apply_opensearch_feature)
@@ -85,6 +90,8 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     .Ok(())
 }
 
+fn opensearch_types() -> Vec<TypeDef> { data_type_defs("opensearch".clone(), OPENSEARCH_DEFAULT_PORT, data_identity("opensearch".clone(), [("opensearch".clone(), "/usr/share/opensearch".clone())])) }
+fn opensearch_claims() -> Vec<str> { ["extraArgs".clone()] }
 pub fn opensearch_family() -> Family {
-    Family { id: "opensearch".clone(), resolve: opensearch_family_resolve }
+    Family { id: "opensearch".clone(), types: opensearch_types, claims: opensearch_claims, resolve: opensearch_family_resolve }
 }

@@ -1,0 +1,152 @@
+namespace plan
+
+pub struct ProbeUrl { priv text: str }
+
+@derive(Copy, Show)
+pub enum ProbeUrlError { InvalidHttpUrl }
+
+pub fn ProbeUrl.checked(text: str) -> ProbeUrl fails { ProbeUrlError } {
+    let lower = std.text.ascii_lower_str(text)
+    let offset: u64 = if lower.starts_with("https://") { 8 } else if lower.starts_with("http://") {
+        7
+    } else { fail .InvalidHttpUrl }
+    if text.len() <= offset || text.byte(offset) == '/' || text.contains("\\") || !no_space(text) {
+        fail .InvalidHttpUrl
+    }
+    let parsed = std.url.parse_view(text) catch { _ => fail .InvalidHttpUrl }
+    if parsed.host.is_empty() { fail .InvalidHttpUrl }
+    ProbeUrl { text: text.clone() }
+}
+
+pub fn ProbeUrl.as_str(url: ProbeUrl) -> view str from { url } { url.text }
+
+pub struct TcpListener {
+    pub port: Port,
+    pub names: Vec<str>,
+    pub primary: bool,
+}
+
+pub enum TcpProbeTarget {
+    Port { port: Port },
+    Listener { listener: TcpListener, fallback_port: Option<Port> = .None },
+}
+
+pub enum HealthcheckPlanKind {
+    Command { command: CommandSpec, target: Option<HealthcheckPlanTarget> = .None,
+        url: Option<str> = .None, port: Option<Port> = .None },
+    Http { url: ProbeUrl, target: Option<HealthcheckPlanTarget> = .None,
+        command: Option<CommandSpec> = .None, port: Option<Port> = .None },
+    Tcp { dial: TcpProbeTarget, command: Option<CommandSpec> = .None, url: Option<str> = .None },
+    None { command: Option<CommandSpec> = .None, target: Option<HealthcheckPlanTarget> = .None,
+        url: Option<str> = .None, port: Option<Port> = .None },
+}
+
+pub struct HealthcheckPlan {
+    pub execution_target: Option<HealthcheckPlanExecutionTarget> = .None,
+    pub user: Option<str> = .None,
+    pub kind: HealthcheckPlanKind,
+    pub interval_seconds: f64,
+    pub timeout_seconds: f64,
+    pub retries: i64,
+    pub start_period_seconds: Option<f64> = .None,
+    pub start_interval_seconds: Option<f64> = .None,
+}
+
+priv fn probe_kind(move x: HealthcheckWire) -> HealthcheckPlanKind fails { DecodeError } {
+    match x.kind {
+        .None => .None { command: x.command, target: x.target, url: x.url, port: x.port },
+        .Command => {
+            let .Some(command) = x.command else { fail at_key(error(.Missing, "probe command"), "command") }
+            .Command { command, target: x.target, url: x.url, port: x.port }
+        },
+        .Http => {
+            let .Some(raw) = x.url else { fail at_key(error(.Missing, "HTTP or HTTPS URL"), "url") }
+            let url = ProbeUrl.checked(raw) catch { _ => fail at_key(error(.InvalidValue, "absolute HTTP or HTTPS URL"), "url") }
+            .Http { url, target: x.target, command: x.command, port: x.port }
+        },
+        .Tcp => {
+            let dial: TcpProbeTarget = match x.target {
+                .Some(target) => {
+                    if target.transport != .Tcp {
+                        fail at_key(error(.InvalidValue, "TCP listener"), "target")
+                    }
+                    .Listener {
+                        listener: TcpListener { port: target.port, names: target.names, primary: target.primary },
+                        fallback_port: x.port,
+                    }
+                },
+                .None => {
+                    let .Some(port) = x.port else { fail at_key(error(.Missing, "TCP port or listener"), "port") }
+                    .Port(port)
+                },
+            }
+            .Tcp { dial, command: x.command, url: x.url }
+        },
+    }
+}
+
+priv fn probe_fields(kind: HealthcheckPlanKind) -> (HealthcheckWireKind, Option<CommandSpec>, Option<HealthcheckPlanTarget>, Option<str>, Option<Port>) {
+    match kind {
+        .None { command, target, url, port } => (.None, command.clone(), target.clone(), url.clone(), port),
+        .Command { command, target, url, port } => (.Command, .Some(command.clone()), target.clone(), url.clone(), port),
+        .Http { command, target, url, port } => (.Http, command.clone(), target.clone(), .Some(url.text.clone()), port),
+        .Tcp { dial, command, url } => {
+            let (target, port): (Option<HealthcheckPlanTarget>, Option<Port>) = match dial {
+                .Port(port) => (.None, .Some(port)),
+                .Listener { listener, fallback_port } => (
+                    .Some(HealthcheckPlanTarget {
+                        port: listener.port, transport: .Tcp, names: listener.names.clone(), primary: listener.primary,
+                    }),
+                    fallback_port,
+                ),
+            }
+            (.Tcp, command.clone(), target, url.clone(), port)
+        },
+    }
+}
+
+impl Wire for HealthcheckPlan {
+    fn read(n: std.json.DocNode) -> HealthcheckPlan fails { DecodeError } {
+        let raw = Wire.read<HealthcheckWire>(n)?
+        HealthcheckPlan {
+            execution_target: raw.execution_target, user: raw.user.clone(),
+            interval_seconds: raw.interval_seconds, timeout_seconds: raw.timeout_seconds, retries: raw.retries,
+            start_period_seconds: raw.start_period_seconds, start_interval_seconds: raw.start_interval_seconds,
+            kind: probe_kind(move raw)?,
+        }
+    }
+    fn write(x: HealthcheckPlan, mut w: std.json.Writer) {
+        let (kind, command, target, url, port) = probe_fields(x.kind)
+        Wire.write(HealthcheckWire {
+            execution_target: x.execution_target, user: x.user.clone(), kind, command, target, url, port,
+            interval_seconds: x.interval_seconds, timeout_seconds: x.timeout_seconds, retries: x.retries,
+            start_period_seconds: x.start_period_seconds, start_interval_seconds: x.start_interval_seconds,
+        }, mut w)
+    }
+}
+
+priv fn check_probe_target(mut issues: Vec<AdmissionIssue>, path: str, service: ServicePlan) {
+    if service.healthcheck is .Some(probe) {
+        if probe.execution_target is .Some(.Host) {
+            issues.push(AdmissionIssue { path: "$path[\"healthcheck\"][\"executionTarget\"]", problem: .UnsupportedProbeTarget })
+        }
+        if probe.user.is_some() {
+            issues.push(AdmissionIssue { path: "$path[\"healthcheck\"][\"user\"]", problem: .UnsupportedProbeTarget })
+        }
+    }
+    if service.readiness is .Some(probe) && probe.execution_target is .Some(.Host) {
+        if probe.user.is_some() {
+            issues.push(AdmissionIssue { path: "$path[\"readiness\"][\"user\"]", problem: .UnsupportedProbeTarget })
+        }
+        match probe.kind {
+            .Http { .. } | .Tcp { .. } => {
+                issues.push(AdmissionIssue { path: "$path[\"readiness\"][\"executionTarget\"]", problem: .UnsupportedProbeTarget })
+            },
+            .Command { target, .. } | .None { target, .. } => {
+                if target.is_some() {
+                    issues.push(AdmissionIssue { path: "$path[\"readiness\"][\"target\"]", problem: .UnsupportedProbeTarget })
+                }
+            },
+        }
+    }
+}

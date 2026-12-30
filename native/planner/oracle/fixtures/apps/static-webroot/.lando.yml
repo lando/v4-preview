@@ -1,0 +1,5 @@
+name: static-webroot
+services:
+  web:
+    type: static
+    webroot: public

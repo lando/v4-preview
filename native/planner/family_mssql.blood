@@ -39,7 +39,7 @@ fn mssql_env_value(environment: Map<str, std.json.Value>, key: str, fallback: st
 }
 
 fn apply_mssql_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = draft.planned_port ?? MSSQL_DEFAULT_PORT
+    let port = draft_port_number(draft, MSSQL_DEFAULT_PORT)
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     let environment = draft.config.environment.clone()
@@ -68,6 +68,8 @@ fn apply_mssql_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     draft.connection_clients.push(("sqlcmd".clone(), draft.name.clone()))
     let _ = ctx
+    append_extra_args(mut draft)
+
 }
 
 fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -76,7 +78,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { extra_args: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -92,9 +94,12 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     draft.plan_type = "mssql".clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    draft.planned_port = .Some(port)
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_identity_prepared("mssql".clone(), [("mssql".clone(), "/home/mssql".clone())], ["mssql".clone()])
+    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_identity_prepared("mssql".clone(), [("mssql".clone(), "/home/mssql".clone())], ["mssql".clone()]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
             "SQL Server has no artifact for this reference.", "Choose a supported SQL Server version."))
@@ -106,10 +111,10 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     }
     normalize_database_environment(mut draft, "mssql".clone(), creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
-        family: .Mssql, creds, port: port.to_i64(),
+        family: .Mssql, creds, port: planned,
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: port.to_i64(), name: name.clone(), primary: true,
+        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "mssql".clone(),
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -121,6 +126,8 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
+fn mssql_types() -> Vec<TypeDef> { data_type_defs("mssql".clone(), MSSQL_DEFAULT_PORT, data_identity_prepared("mssql".clone(), [("mssql".clone(), "/home/mssql".clone())], ["mssql".clone()])) }
+fn mssql_claims() -> Vec<str> { ["creds".clone(), "extraArgs".clone()] }
 pub fn mssql_family() -> Family {
-    Family { id: "mssql".clone(), resolve: mssql_family_resolve }
+    Family { id: "mssql".clone(), types: mssql_types, claims: mssql_claims, resolve: mssql_family_resolve }
 }

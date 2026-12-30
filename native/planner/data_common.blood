@@ -498,7 +498,7 @@ pub fn set_lando_db_env(mut draft: ServiceDraft, creds: plan.ServiceCreds, port:
 
 pub fn command_healthcheck(command: Vec<str>, start: f64, interval: f64, timeout: f64, retries: i64) -> plan.HealthcheckPlan {
     plan.HealthcheckPlan {
-        kind: .Command, command: .Some(.Argv { value: command.clone() }),
+        kind: .Command { command: .Argv { value: command.clone() } },
         interval_seconds: interval, timeout_seconds: timeout, retries,
         start_period_seconds: .Some(start),
     }
@@ -506,9 +506,13 @@ pub fn command_healthcheck(command: Vec<str>, start: f64, interval: f64, timeout
 
 pub fn tcp_healthcheck(port: u64, start: f64, interval: f64, timeout: f64, retries: i64, command: Option<Vec<str>>) -> plan.HealthcheckPlan {
     plan.HealthcheckPlan {
-        kind: .Tcp,
-        command: match command { .Some(argv) => .Some(.Argv { value: argv.clone() }), .None => .None },
-        target: .Some(plan.HealthcheckPlanTarget { port: port.to_i64(), transport: .Tcp, names: [], primary: false }),
+        kind: .Tcp {
+            dial: .Listener {
+                listener: plan.TcpListener { port: port_value(port), names: [], primary: false },
+                fallback_port: .None,
+            },
+            command: match command { .Some(argv) => .Some(.Argv { value: argv.clone() }), .None => .None },
+        },
         interval_seconds: interval, timeout_seconds: timeout, retries,
         start_period_seconds: .Some(start),
     }
@@ -539,17 +543,83 @@ pub fn resolve_bind_source(ctx: PlannerContext, source: str) -> str {
 }
 
 pub fn register_data_features(mut draft: ServiceDraft, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) {
-    draft.features.push(feature_spec("lando.user-id", feature_noop))
-    draft.features.push(feature_spec("lando.storage", feature_noop))
-    draft.features.push(feature_spec(feature_id, feature_apply))
-    draft.features.push(feature_spec("lando.env", feature_env))
-    draft.features.push(feature_spec("lando.app-mount", feature_app_mount))
-    draft.features.push(feature_spec("lando.healthcheck", feature_noop))
-    draft.features.push(feature_spec("lando.certs", feature_certs))
-    draft.features.push(feature_spec("lando.security", feature_security))
-    draft.features.push(feature_spec("lando.ssh-agent", feature_ssh_agent))
-    draft.features.push(feature_spec("lando.host-proxy", feature_host_proxy))
-    draft.features.push(feature_spec("lando.user", feature_noop))
+    draft.features.push(feature_spec(feature_id, 600, feature_apply))
+}
+
+pub fn data_type_defs(id: str, default_port: u64, identity: ImageIdentity) -> Vec<TypeDef> {
+    let versions = data_type_versions(id.clone()) ?? []
+    let artifacts = Map.new<str, str>()
+    for version in versions.clone() {
+        match data_type_artifact(id.clone(), version.clone()) {
+            .Some(artifact) => artifacts.insert(version.clone(), artifact),
+            .None => {},
+        }
+    }
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef {
+        id: id.clone(), family: id.clone(), base: "lando",
+        versions: versions.clone(), artifacts,
+        default_artifact: data_type_default_artifact(id.clone()) ?? "",
+        default_port: .Some(default_port),
+        image_identity: identity.clone(),
+    })
+    defs
+}
+
+pub fn draft_port_number(draft: ServiceDraft, fallback: u64) -> u64 {
+    match draft.planned_port {
+        .Some(port) => port_number(port),
+        .None => fallback,
+    }
+}
+
+pub fn port_value(value: u64) -> plan.Port {
+    let n = if value >= 1 && value <= 65535 { value.to_i64() } else { 80i64 }
+    match require_port("port", n) {
+        .Ok(port) => port,
+        .Err(_) => match require_port("port", 80i64) {
+            .Ok(port) => port,
+            .Err(_) => match require_port("port", 443i64) {
+                .Ok(port) => port,
+                .Err(_) => match require_port("port", 22i64) {
+                    .Ok(port) => port,
+                    .Err(_) => match require_port("port", 53i64) { .Ok(port) => port, .Err(issue) => { let _ = issue; match require_port("port", 80i64) { .Ok(port) => port, .Err(_) => port_value(80) } } },
+                },
+            },
+        },
+    }
+}
+
+pub fn extra_arg_texts(config: ServiceConfig) -> Vec<str> {
+    let args = Vec.new<str>()
+    for item in config.extra_args.clone() {
+        match item {
+            .Str { value } => args.push(value.clone()),
+            _ => {},
+        }
+    }
+    args
+}
+
+pub fn append_extra_args(mut draft: ServiceDraft) {
+    let args = extra_arg_texts(draft.config.clone())
+    if args.len() == 0 { return }
+    match draft.command.clone() {
+        .Some(.Argv { value: argv }) => {
+            let out = argv.clone()
+            for arg in args { out.push(arg.clone()) }
+            draft.command = .Some(.Argv { value: out })
+        },
+        .Some(.Shell { value: shell }) => {
+            let extra = ""
+            for arg in args {
+                extra.push(" ")
+                extra.push(arg.clone())
+            }
+            draft.command = .Some(.Shell { value: "${shell}${extra}".clone() })
+        },
+        .None => {},
+    }
 }
 
 pub fn data_root_identity(homes: Vec<(str, str)>) -> ImageIdentity {
@@ -705,24 +775,20 @@ pub struct AllowedFields {
     pub persist: bool = false,
     pub bucket: bool = false,
     pub console_port: bool = false,
+    pub extra_args: bool = false,
 }
 
 pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
-    if config.extra_args.len() > 0 { return .Some(data_refuse(name, "extraArgs")) }
-    if config.mounts.len() > 0 { return .Some(data_refuse(name, "mounts")) }
-    if config.ports.len() > 0 { return .Some(data_refuse(name, "ports")) }
-    if config.storage.len() > 0 { return .Some(data_refuse(name, "storage")) }
+    if !allowed.extra_args && config.extra_args.len() > 0 { return .Some(data_refuse(name, "extraArgs")) }
     if config.healthcheck is .Some(_) { return .Some(data_refuse(name, "healthcheck")) }
     if config.readiness is .Some(_) { return .Some(data_refuse(name, "readiness")) }
     if config.endpoints is .Some(_) { return .Some(data_refuse(name, "endpoints")) }
-    if config.build is .Some(_) { return .Some(data_refuse(name, "build")) }
     if config.home is .Some(_) { return .Some(data_refuse(name, "home")) }
     if config.dotenv is .Some(_) { return .Some(data_refuse(name, "dotenv")) }
     if config.shm_size is .Some(_) { return .Some(data_refuse(name, "shm_size")) }
     if config.tls is .Some(_) { return .Some(data_refuse(name, "tls")) }
     if config.hostnames.len() > 0 { return .Some(data_refuse(name, "hostnames")) }
     if config.globals.len() > 0 { return .Some(data_refuse(name, "globals")) }
-    if config.scanner is .Some(_) { return .Some(data_refuse(name, "scanner")) }
     if config.upload_dirs.len() > 0 { return .Some(data_refuse(name, "uploadDirs")) }
     if config.webroot is .Some(_) { return .Some(data_refuse(name, "webroot")) }
     if config.allow_override { return .Some(data_refuse(name, "allowOverride")) }
@@ -733,7 +799,6 @@ pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFi
     if config.package_root is .Some(_) { return .Some(data_refuse(name, "packageRoot")) }
     if config.package_cache is .Some(_) { return .Some(data_refuse(name, "packageCache")) }
     if config.disableEndpoints { return .Some(data_refuse(name, "disableEndpoints")) }
-    if config.project_user is .Some(_) { return .Some(data_refuse(name, "projectUser")) }
     if !allowed.cnf && config.cnf is .Some(cnf) { if cnf.len() > 0 { return .Some(data_refuse(name, "cnf")) } }
     if !allowed.conf && config.conf is .Some(conf) { if conf.len() > 0 { return .Some(data_refuse(name, "conf")) } }
     if !allowed.config_files && config.config_files is .Some(_) {
@@ -959,6 +1024,49 @@ pub fn apply_client_version_provenance(mut draft: ServiceDraft, repository: str)
 
 pub fn creds_member_issue(name: str, member: str, message: str, suggestion: str) -> Issue {
     validation_issue(creds_member_path(name, member), message, suggestion)
+}
+
+fn data_image_is_custom(reference: DataType, image: str) -> bool {
+    match reference.pinned_image.clone() {
+        .Some(pin) => canonical_image_reference(image) != canonical_image_reference(pin),
+        .None => true,
+    }
+}
+
+fn data_image_own_repository(reference: DataType, image: str) -> bool {
+    let repo = canonical_image_repository(image)
+    match data_type_default_artifact(reference.type_id.clone()) {
+        .Some(artifact) => if canonical_image_repository(artifact) == repo { return true },
+        .None => {},
+    }
+    let versions = data_type_versions(reference.type_id.clone()) ?? []
+    for version in versions {
+        match data_type_artifact(reference.type_id.clone(), version) {
+            .Some(artifact) => if canonical_image_repository(artifact) == repo { return true },
+            .None => {},
+        }
+    }
+    false
+}
+
+pub fn data_home_identity(reference: DataType, authored_image: Option<str>, identity: ImageIdentity) -> ImageIdentity {
+    let .Some(image) = authored_image else { return identity.clone() }
+    if image.is_empty() { return identity.clone() }
+    if !data_image_is_custom(reference.clone(), image.clone()) { return identity.clone() }
+    if !data_image_own_repository(reference, image) { return ImageIdentity {} }
+    let principal = identity.default_user.clone()
+    let colon = principal.find(":") ?? principal.len()
+    let principal = principal[0..colon].clone()
+    if principal != "root" { return ImageIdentity {} }
+    let homes = Map.new<str, str>()
+    for key in identity.homes.keys_view() {
+        if identity.prepared_homes.contains(key.clone()) { continue }
+        match identity.homes.lookup(key.clone()) {
+            .Some(path) => homes.insert(key.clone(), path),
+            .None => {},
+        }
+    }
+    ImageIdentity { default_user: "root".clone(), homes, prepared_homes: [] }
 }
 
 pub fn data_identity(default_user: str, homes: Vec<(str, str)>) -> ImageIdentity {

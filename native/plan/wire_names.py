@@ -30,6 +30,9 @@ NAMES: Final = {
     "ServicePlanHealthcheck": "HealthcheckPlan",
     "ServicePlanReadiness": "HealthcheckPlan",
     "HealthcheckPlanCommand": "CommandSpec",
+    "HealthcheckWireCommand": "CommandSpec",
+    "HealthcheckWireTarget": "HealthcheckPlanTarget",
+    "HealthcheckWireExecutionTarget": "HealthcheckPlanExecutionTarget",
     "ServicePlanHostAliases": "HostAliasPlan",
     "ServicePlanDependsOn": "DependencyPlan",
     "ServicePlanRoutes": "RouteRef",
@@ -79,21 +82,28 @@ TAGS: Final = {
     "ToolingOrigin": "_tag",
     "SourceLocation": "layer",
 }
+# Keys are the wire discriminator, the primitive kind, or the required fields of an untagged arm.
 VARIANTS: Final = {
-    "Artifact": ("Ref", "Build", "InlineBuild"),
-    "CommandSpec": ("Shell", "Argv"),
-    "CompiledEventStep": (
-        "Shell", "Command", "Task", "Lando", "DeferredCommand", "DeferredCommandFlag",
-        "DeferredTask", "DeferredLando", "LoopCommand", "LoopTask", "LoopLando", "LoopDeferredCommand",
-    ),
-    "EndpointPlan": ("Internal", "Unix", "Published"),
-    "EventForSelector": ("Values", "Var", "Matrix", "Sources", "Generates"),
-    "LogSource": ("File", "Console"),
-    "ServiceDataVersionRecord": ("Pattern", "InnodbDictionaryHeader"),
-    "ServiceDataUpgrade": ("Marker", "Migration"),
-    "ServiceDataTree": ("PlannedUser", "EachWriter", "RecordedPlannedUser"),
-    "ServiceBuildAcquisitionNpmIntegrity": ("Sha224", "Sha256", "Sha384", "Sha512"),
-    "SourceLocation": ("Landofile", "ProjectFile", "Config", "Script", "Recipe", "Env", "Host", "Default"),
+    "Artifact": {"ref": "Ref", "build": "Build", "build:specInline": "InlineBuild"},
+    "CommandSpec": {"string": "Shell", "array": "Argv"},
+    "CompiledEventStep": {
+        "string": "Shell", "cmd": "Command", "task": "Task", "lando": "Lando",
+        "defer": "DeferredCommand", "cmd,defer": "DeferredCommandFlag",
+        "defer,task": "DeferredTask", "defer,lando": "DeferredLando",
+        "cmd,for": "LoopCommand", "for,task": "LoopTask", "for,lando": "LoopLando",
+        "defer,for": "LoopDeferredCommand",
+    },
+    "EndpointPlan": {"internal": "Internal", "internal:socketPath": "Unix", "published": "Published"},
+    "EventForSelector": {"array": "Values", "var": "Var", "matrix": "Matrix", "sources": "Sources", "generates": "Generates"},
+    "LogSource": {"follow,redirect": "File", "console": "Console"},
+    "ServiceDataVersionRecord": {"path,pattern": "Pattern", "format,path": "InnodbDictionaryHeader"},
+    "ServiceDataUpgrade": {"string": "Marker", "": "Migration"},
+    "ServiceDataTree": {"planned-user": "PlannedUser", "each-writer": "EachWriter", "seededOwners,target": "RecordedPlannedUser"},
+    "SourceLocation": {
+        "base,canonical,dist,local,upstream,user": "Landofile", "project-file": "ProjectFile",
+        "config-drop-in,config-file": "Config", "script": "Script", "recipe": "Recipe",
+        "env": "Env", "host": "Host", "default": "Default",
+    },
 }
 PAYLOADS: Final = {
     "ArtifactBuild": "ArtifactBuildSpec",

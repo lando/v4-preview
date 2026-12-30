@@ -2,7 +2,88 @@ namespace planner
 
 // Shared service features. Family features live with their service family.
 
-pub fn feature_noop(_ctx: PlannerContext, mut _draft: ServiceDraft) {
+// The reference user-id, storage, healthcheck and user features are planner-level
+// contracts. They stay real features in the ordered list, while ownership, shared
+// store reconciliation and user/home resolution happen once after all features run
+// because they depend on peer services and the realized app mount.
+pub fn feature_user_id(_ctx: PlannerContext, mut _draft: ServiceDraft) {
+}
+
+pub fn feature_storage(ctx: PlannerContext, mut draft: ServiceDraft) {
+    for raw in draft.config.storage.clone() {
+        match raw {
+            .Str { value: target } => {
+                let target_text = target.clone()
+                let store = storage_store_name(ctx.data_slug.clone(), draft.name.clone(), target_text.clone())
+                add_store(mut draft, StoreSpec {
+                    name: store, target: target_text, scope: .Service, kind: .Data,
+                    origin: .Authored,
+                })
+            },
+            .Object { keys, values } => {
+                let ks = keys.view_of()
+                let vs = values.view_of()
+                let target = ""
+                let store_name = ""
+                let scope = "service"
+                let kind = "data"
+                let key: Option<str> = .None
+                for i in 0..ks.len() {
+                    match ks[i] {
+                        "target" => if vs[i] is .Str { value: text } { target = text.clone() },
+                        "store" => if vs[i] is .Str { value: text } { store_name = text.clone() },
+                        "scope" => if vs[i] is .Str { value: text } { scope = text.clone() },
+                        "kind" => if vs[i] is .Str { value: text } { kind = text.clone() },
+                        "key" => if vs[i] is .Str { value: text } { key = .Some(text.clone()) },
+                        _ => {},
+                    }
+                }
+                if target.is_empty() { continue }
+                let resolved = if store_name.is_empty() {
+                    storage_store_name(ctx.data_slug, draft.name, target.clone())
+                } else { store_name }
+                let resolved_scope = if scope == "app" { StoreScope.App } else { StoreScope.Service }
+                let resolved_kind = if kind == "cache" { StoreKind.Cache } else { StoreKind.Data }
+                add_store(mut draft, StoreSpec {
+                    name: resolved, target, scope: resolved_scope, kind: resolved_kind,
+                    key, origin: .Authored,
+                })
+            },
+            _ => {},
+        }
+    }
+}
+
+pub fn feature_healthcheck(_ctx: PlannerContext, mut _draft: ServiceDraft) {
+}
+
+pub fn feature_user(_ctx: PlannerContext, mut _draft: ServiceDraft) {
+}
+
+pub fn base_features(base: str) -> Vec<FeatureSpec> {
+    let list = Vec.new<FeatureSpec>()
+    if base != "lando" { return list }
+    list.push(FeatureSpec { id: "lando.user-id", priority: 300, apply: feature_user_id })
+    list.push(FeatureSpec { id: "lando.storage", priority: 500, apply: feature_storage })
+    list.push(FeatureSpec { id: "lando.env", priority: 700, apply: feature_env })
+    list.push(FeatureSpec { id: "lando.app-mount", priority: 800, apply: feature_app_mount })
+    list.push(FeatureSpec { id: "lando.healthcheck", priority: 900, apply: feature_healthcheck })
+    list.push(FeatureSpec { id: "lando.certs", priority: 1000, apply: feature_certs })
+    list.push(FeatureSpec { id: "lando.security", priority: 1100, apply: feature_security })
+    list.push(FeatureSpec { id: "lando.ssh-agent", priority: 1200, apply: feature_ssh_agent })
+    list.push(FeatureSpec { id: "lando.host-proxy", priority: 1250, apply: feature_host_proxy })
+    list.push(FeatureSpec { id: "lando.user", priority: 2000, apply: feature_user })
+    list
+}
+
+pub fn compose_feature_list(base: str, family_features: Vec<FeatureSpec>) -> Vec<FeatureSpec> {
+    let list = Vec.new<FeatureSpec>()
+    for feature in base_features(base) { list.push(feature.clone()) }
+    for feature in family_features { list.push(feature.clone()) }
+    list.sort_by { left, right =>
+        if left.priority < right.priority { .Less } else if left.priority > right.priority { .Greater } else { .Equal }
+    }
+    list
 }
 
 pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
@@ -48,8 +129,22 @@ fn app_mount_disabled(config: ServiceConfig) -> bool {
 }
 
 pub fn feature_app_mount(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let .Some(target) = draft.app_mount_target.clone() else { return }
-    let read_only = draft.app_mount_read_only ?? false
+    if draft.config.app_mount is .Some(.Bool { value: false }) { return }
+    let mut_target = draft.app_mount_target.clone()
+    let mut_read = draft.app_mount_read_only
+    if draft.config.app_mount is .Some(.Object { keys, values }) {
+        let ks = keys.view_of()
+        let vs = values.view_of()
+        for idx in 0..ks.len() {
+            if ks[idx] == "target" {
+                if vs[idx] is .Str { value: text } { mut_target = .Some(text.clone()) }
+            } else if ks[idx] == "readOnly" {
+                if vs[idx] is .Bool { value: flag } { mut_read = .Some(flag) }
+            }
+        }
+    }
+    let .Some(target) = mut_target.clone() else { return }
+    let read_only = mut_read ?? false
     let excludes = draft.app_mount_excludes.clone()
     let includes = draft.app_mount_includes.clone()
     draft.app_mount = .Some(AppMountSpec {

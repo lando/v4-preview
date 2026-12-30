@@ -1,0 +1,9 @@
+name: node-tooling-disabled
+services:
+  web:
+    type: "node:22"
+tooling:
+  idle:
+    service: web
+    disabled: true
+    cmd: "true"

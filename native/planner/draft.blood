@@ -17,23 +17,16 @@ pub struct PlannerContext {
     pub capabilities: Capabilities,
 }
 
-pub struct ImageIdentity {
-    pub default_user: str = "",
-    pub homes: Map<str, str> = Map.new<str, str>(),
-    pub prepared_homes: Vec<str> = [],
-    pub project_user_name: str = "",
-    pub project_user_uid: i64 = 0,
-    pub project_user_gid: i64 = 0,
-    pub project_user_default: bool = false,
-}
-
 pub struct FeatureSpec {
     pub id: str,
+    pub priority: u32,
     pub apply: fn(PlannerContext, mut ServiceDraft) -> (),
 }
 
 pub struct Family {
     pub id: str,
+    pub types: fn() -> Vec<TypeDef>,
+    pub claims: fn() -> Vec<str>,
     pub resolve: fn(PlannerContext, ServiceConfig, mut ServiceDraft) -> std.Result<(), Issue>,
 }
 
@@ -45,7 +38,7 @@ pub struct AppMountSpec {
     pub includes: Vec<str>,
 }
 
-pub enum StoreScope { Service, Global }
+pub enum StoreScope { Service, App, Global }
 
 pub enum StoreKind { Data, Cache }
 
@@ -77,11 +70,12 @@ pub struct BuildStepSpec {
     pub command: plan.CommandSpec,
     pub user: Option<str> = .None,
     pub advisory: Option<AdvisorySpec> = .None,
+    pub nested_command: bool = false,
 }
 
 pub struct EndpointSpec {
     pub protocol: str,
-    pub port: i64,
+    pub port: plan.Port,
     pub name: str,
     pub primary: bool,
     pub scan_path: Option<str> = .None,
@@ -136,7 +130,7 @@ pub struct ServiceDraft {
     pub document_root: Option<str> = .None,
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
-    pub planned_port: Option<u64> = .None,
+    pub planned_port: Option<plan.Port> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
     pub app_mount_excludes: Vec<str> = [],
@@ -358,6 +352,30 @@ fn lower_launcher(command: plan.CommandSpec, launchers: Vec<LauncherSpec>) -> pl
         }
     }
     command.clone()
+}
+
+pub fn port_number(port: plan.Port) -> u64 {
+    plan.Port.number(port).to_u64()
+}
+
+pub fn require_port(service: str, value: i64) -> std.Result<plan.Port, Issue> {
+    .Ok(plan.Port.checked(value) catch {
+        _ => return .Err(validation_issue(
+            ["services".clone(), service.clone(), "port".clone()],
+            "Expected a value between 1 and 65535".clone(),
+            "Fix each listed value.".clone(),
+        ))
+    })
+}
+
+pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, Issue> {
+    .Ok(plan.Port.checked(value) catch {
+        _ => return .Err(validation_issue(
+            path.clone(),
+            "Expected a value between 1 and 65535".clone(),
+            "Fix each listed value.".clone(),
+        ))
+    })
 }
 
 pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) {

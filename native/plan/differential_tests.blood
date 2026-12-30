@@ -1,0 +1,84 @@
+namespace plan
+
+@derive(std.Json)
+priv struct Mutation {
+    fixture: str,
+    applied: bool,
+    path: Vec<str>,
+    remove: bool,
+    value: std.json.Value,
+    accepted: bool,
+}
+
+priv enum MutationError { InvalidPath }
+
+priv fn edit(value: std.json.Value, path: [str], replacement: Option<std.json.Value>) -> std.json.Value fails { MutationError } {
+    if path.len == 0 {
+        let .Some(updated) = replacement else { fail .InvalidPath }
+        return updated.clone()
+    }
+    let key = path[0]
+    let rest = path[1..path.len]
+    match value {
+        .Object { keys, values } => {
+            let out = std.json.object()
+            let found = false
+            for i in 0..keys.len() {
+                if key == keys[i] {
+                    found = true
+                    if rest.len == 0 && replacement.is_none() { continue }
+                    out.push(key, edit(values[i], rest, replacement)?)
+                } else {
+                    out.push(keys[i], values[i])
+                }
+            }
+            if !found {
+                let .Some(added) = replacement else { fail .InvalidPath }
+                if rest.len > 0 { fail .InvalidPath }
+                out.push(key, added)
+            }
+            out.finish()
+        },
+        .List(items) => {
+            let index = std.num.parse_u64(key) catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail .InvalidPath,
+            }
+            if index >= items.len() { fail .InvalidPath }
+            let result = std.buf.new<std.json.Value>()
+            for i in 0..items.len() {
+                if i != index {
+                    result.push(items[i].clone())
+                } else if rest.len > 0 || replacement.is_some() {
+                    result.push(edit(items[i], rest, replacement)?)
+                }
+            }
+            .List(result)
+        },
+        _ => fail .InvalidPath,
+    }
+}
+
+test "native plan decoding and admission match SDK verdicts for mutated oracle plans" {
+    provide { std.sys.SystemFs } {
+        let rows = std.json.decode<Vec<Mutation>>(fixture("differential")?)?
+        let refusals: u64 = 0
+        for row in rows {
+            let raw = std.json.Value.parse(fixture(row.fixture)?)?
+            let base = if row.applied { edit(raw, ["events"], .None)? } else { raw }
+            let value: Option<std.json.Value> = if row.remove { .None } else { .Some(row.value.clone()) }
+            let wire = edit(base, row.path.view_of(), value)?.encode()
+            let accepted = if row.applied {
+                (try decode_applied(wire)).is_ok()
+            } else {
+                match try decode(wire) {
+                    .Ok(plan) => (try admit(move plan)).is_ok(),
+                    .Err(_) => false,
+                }
+            }
+            let label = "${row.fixture}: ${std.text.join(row.path, "/")}"
+            std.r#test.assert_eq(label, accepted, row.accepted)
+            if !row.accepted { refusals += 1 }
+        }
+        assert refusals >= 60
+    }
+}

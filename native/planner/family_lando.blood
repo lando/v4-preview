@@ -1,7 +1,9 @@
 namespace planner
 
-pub fn feature_spec(id: str, apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> FeatureSpec {
-    FeatureSpec { id: id.clone(), apply }
+fn lando_claims() -> Vec<str> { [] }
+
+pub fn feature_spec(id: str, priority: u32, apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> FeatureSpec {
+    FeatureSpec { id: id.clone(), priority, apply }
 }
 
 fn apply_lando_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
@@ -26,25 +28,21 @@ fn lando_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     draft.plan_type = "lando"
     draft.service_type_id = "lando"
     draft.base = "lando"
-    draft.planned_port = draft.config.port
+    match draft.config.port {
+        .Some(raw) => match require_port(draft.name.clone(), raw.to_i64()) {
+            .Ok(value) => draft.planned_port = .Some(value),
+            .Err(issue) => return .Err(issue),
+        },
+        .None => {},
+    }
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
-    prepare_authored_process(draft.config.port ?? 0u64, mut draft)
-    draft.features.push(feature_spec("lando.user-id", feature_noop))
-    draft.features.push(feature_spec("lando.storage", feature_noop))
-    draft.features.push(feature_spec("service-lando.lando", apply_lando_feature))
-    draft.features.push(feature_spec("lando.env", feature_env))
-    draft.features.push(feature_spec("lando.app-mount", feature_app_mount))
-    draft.features.push(feature_spec("lando.healthcheck", feature_noop))
-    draft.features.push(feature_spec("lando.certs", feature_certs))
-    draft.features.push(feature_spec("lando.security", feature_security))
-    draft.features.push(feature_spec("lando.ssh-agent", feature_ssh_agent))
-    draft.features.push(feature_spec("lando.host-proxy", feature_host_proxy))
-    draft.features.push(feature_spec("lando.user", feature_noop))
+    prepare_authored_process(match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 }, mut draft)
+    draft.features.push(feature_spec("service-lando.lando", 600, apply_lando_feature))
     let _ = ctx
     .Ok(())
 }
 
 pub fn lando_family() -> Family {
-    Family { id: "lando", resolve: lando_family_resolve }
+    Family { id: "lando", types: lando_types, claims: lando_claims, resolve: lando_family_resolve }
 }

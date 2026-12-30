@@ -117,13 +117,13 @@ fn static_error_page_mount(status: str) -> plan.MountPlan {
 }
 
 fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = draft.planned_port ?? 80u64
+    let .Some(port) = draft.planned_port else { return }
     let doc_root = draft.resolved_webroot ?? "/app"
     let image = match draft.config.image.clone() { .Some(value) => value, .None => STATIC_DEFAULT_IMAGE.clone() }
     draft.artifact = .Some(ref_artifact(image))
     let command: plan.CommandSpec = match draft.authored_command.clone() {
         .Some(value) => value,
-        .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port) },
+        .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port_number(port)) },
     }
     draft.command = .Some(command)
     add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
@@ -133,11 +133,13 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     add_mount(mut draft, static_error_page_mount("403"))
     add_mount(mut draft, static_error_page_mount("404"))
     draft.healthcheck = .Some(plan.HealthcheckPlan {
-        kind: .Tcp,
-        target: .Some(plan.HealthcheckPlanTarget { port: port.to_i64(), transport: .Tcp, names: [], primary: false }),
+        kind: .Tcp { dial: .Listener {
+            listener: plan.TcpListener { port, names: [], primary: false },
+            fallback_port: .None,
+        } },
         interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
     })
-    add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port.to_i64(), name: draft.name.clone(), primary: true })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
     extension_set(mut draft, "lando-service-static", json_object([
         ("server", json_str("nginx")),
         ("webroot", json_str(doc_root)),
@@ -148,12 +150,20 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     if reference != "static" && reference != "static:nginx" {
-        return .Err(unsupported_issue("service type", "Only type: static and static:nginx are supported."))
+        return .Err(Issue {
+            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            message: "Unsupported static service type ${reference}.".clone(),
+            remediation: "Only type: static and static:nginx are supported.".clone(),
+        })
     }
     draft.plan_type = "static:nginx"
     draft.service_type_id = "static"
     draft.base = "lando"
-    let port = draft.config.port ?? 80u64
+    let raw = draft.config.port ?? 80u64
+    let port = match require_port(draft.name.clone(), raw.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
     draft.planned_port = .Some(port)
     let doc_root = static_doc_root(draft.config.clone())
     draft.resolved_webroot = .Some(doc_root.clone())
@@ -167,22 +177,14 @@ fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
         project_user_name: "nginx", project_user_uid: 101, project_user_gid: 101,
         project_user_default: true,
     }
-    prepare_authored_process(port, mut draft)
-    draft.features.push(feature_spec("lando.user-id", feature_noop))
-    draft.features.push(feature_spec("lando.storage", feature_noop))
-    draft.features.push(feature_spec("service-lando.static", apply_static_feature))
-    draft.features.push(feature_spec("lando.env", feature_env))
-    draft.features.push(feature_spec("lando.app-mount", feature_app_mount))
-    draft.features.push(feature_spec("lando.healthcheck", feature_noop))
-    draft.features.push(feature_spec("lando.certs", feature_certs))
-    draft.features.push(feature_spec("lando.security", feature_security))
-    draft.features.push(feature_spec("lando.ssh-agent", feature_ssh_agent))
-    draft.features.push(feature_spec("lando.host-proxy", feature_host_proxy))
-    draft.features.push(feature_spec("lando.user", feature_noop))
+    prepare_authored_process(port_number(port), mut draft)
+    draft.features.push(feature_spec("service-lando.static", 600, apply_static_feature))
     let _ = ctx
     .Ok(())
 }
 
+fn static_claims() -> Vec<str> { ["webroot"] }
+
 pub fn static_family() -> Family {
-    Family { id: "static", resolve: static_family_resolve }
+    Family { id: "static", types: static_types, claims: static_claims, resolve: static_family_resolve }
 }

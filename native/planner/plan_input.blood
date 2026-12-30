@@ -152,6 +152,23 @@ pub struct PlanRequest {
     pub source: str = "",
     pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
     pub capabilities: Capabilities = Capabilities {},
+    pub raw_document: Option<std.json.Value> = .None,
+}
+
+pub struct LoadScoped {
+    pub document: Document,
+    pub source: str = "",
+    pub raw_document: Option<std.json.Value> = .None,
+}
+
+pub struct PlanConfig {
+    pub app_root: str,
+    pub data_root: str,
+    pub data_name: str = "",
+    pub repo_group_key: Option<str> = .None,
+    pub resolved_at: str,
+    pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
+    pub capabilities: Capabilities = Capabilities {},
 }
 
 @derive(std.Json)
@@ -222,11 +239,41 @@ pub fn unsupported_issue(key: str, remediation: str) -> Issue {
     }
 }
 
+fn raw_field(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
 // Narrow boundary accessor for the loaded document contract.
 pub fn load_plan_request(input: str) -> Option<PlanRequest> {
     let decoded = try std.json.decode<PlanEnvelope>(input)
-    match decoded {
-        .Ok(envelope) => .Some(envelope.plan),
-        .Err(_) => .None,
+    let .Ok(envelope) = decoded else { return .None }
+    let req = envelope.plan
+    let parsed = std.json.Value.parse(input) catch { std.json.Bad { .. } => return .Some(req) }
+    if raw_field(parsed, "plan") is .Some(plan_value) {
+        if raw_field(plan_value, "document") is .Some(document_value) {
+            req.raw_document = .Some(document_value)
+        }
+    }
+    .Some(req)
+}
+
+pub fn unsupported_setting(path: [str]) -> Issue {
+    let owned = Vec.new<str>()
+    for item in path { owned.push(item.clone()) }
+    let dotted = std.text.join(owned.clone(), ".")
+    Issue {
+        tag: "Unsupported", path: owned.clone(),
+        message: "Unsupported setting ${dotted} is not implemented by this planner.".clone(),
+        remediation: "Remove ${dotted} or wait for its planner feature.".clone(),
     }
 }

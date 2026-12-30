@@ -7,6 +7,8 @@ struct RoutePass {
 }
 
 fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
+    draft.features = ordered
     for feature in draft.features.clone() {
         let apply = feature.apply
         apply(ctx, mut draft)
@@ -32,6 +34,17 @@ fn evaluate_route_template(template: str, ctx: PlannerContext) -> str {
     value.replace("{{ router.defaultDomain }}", "lndo.site")
 }
 
+fn route_priority(hostname: str, path_prefix: str) -> i64 {
+    let base: i64 = if hostname.starts_with("*.") { 2 } else { 65539 }
+    let weight = if path_prefix.is_empty() { 1u64 } else { path_prefix.len() }
+    let capped = if weight > 65536 { 65536 } else { weight }
+    base + capped.to_i64()
+}
+
+fn scheme_from_text(text: str) -> plan.RoutePlanScheme {
+    if text == "http" { .Http } else { .Https }
+}
+
 fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
     let routes = Vec.new<plan.RoutePlan>()
     let infos = Vec.new<Option<RouteInfo>>()
@@ -40,43 +53,56 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let endpoint = select_http_endpoint(draft.clone())
         let selected: Option<RouteInfo> = .None
         if draft.config.routes.len() > 0 {
-            let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint {
+            let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint.clone() {
                 .Some(target) => .Some(backend_protocol(target.protocol)),
                 .None => .None,
             }
-            let target_port = match endpoint {
-                .Some(target) => target.port,
-                .None => 0i64,
+            let target_port: Option<plan.Port> = match endpoint {
+                .Some(target) => .Some(target.port),
+                .None => .None,
             }
             for route in draft.config.routes {
                 let hostname = evaluate_route_template(route.hostname.clone(), ctx)
-                let scheme: plan.RoutePlanScheme = if route.scheme == "http" { .Http } else { .Https }
+                let scheme = scheme_from_text(route.scheme.clone())
                 let .Some(protocol) = target_protocol else { continue }
+                let .Some(port) = target_port else { continue }
+                let prefix: Option<str> = if route.path_prefix.is_empty() { .None } else { .Some(route.path_prefix.clone()) }
+                let priority = route_priority(hostname.clone(), route.path_prefix.clone())
                 let index = routes.len()
                 routes.push(plan.RoutePlan {
-                    priority: .Some(65540), hostname: hostname.clone(), scheme,
-                    service: draft.name.clone(),
+                    priority: .Some(priority), hostname: hostname.clone(), scheme,
+                    service: draft.name.clone(), path_prefix: prefix,
                     backend: plan.RouteBackend {
-                        service: draft.name.clone(), protocol, port: target_port,
+                        service: draft.name.clone(), protocol, port,
                     },
                 })
-                if selected is .None {
-                    selected = .Some(RouteInfo { hostname: hostname.clone(), index, authored: true })
-                    hosts.insert(draft.name.clone(), hostname)
+                match selected {
+                    .Some(existing) => {
+                        let indexes = existing.indexes.clone()
+                        indexes.push(index)
+                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes })
+                    },
+                    .None => {
+                        let indexes = Vec.new<u64>()
+                        indexes.push(index)
+                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
+                        hosts.insert(draft.name.clone(), hostname)
+                    },
                 }
             }
         } else {
             match endpoint {
                 .Some(target) => {
-                    let hostname = default_route_hostname(draft.name, ctx.slug, "lndo.site")
+                    let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
                     let index = routes.len()
                     let endpoint_field: Option<plan.RouteEndpoint> = if target.name.is_empty() {
-                        .Some(.Number { value: target.port.to_f64() })
+                        .Some(.Number { value: port_number(target.port).to_f64() })
                     } else {
                         .Some(.String { value: target.name.clone() })
                     }
+                    let priority = route_priority(hostname.clone(), "")
                     routes.push(plan.RoutePlan {
-                        priority: .Some(65540), hostname: hostname.clone(), scheme: .Https,
+                        priority: .Some(priority), hostname: hostname.clone(), scheme: .Https,
                         service: draft.name.clone(), endpoint: endpoint_field,
                         backend: plan.RouteBackend {
                             service: draft.name.clone(),
@@ -84,7 +110,9 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                             port: target.port,
                         },
                     })
-                    selected = .Some(RouteInfo { hostname: hostname.clone(), index, authored: false })
+                    let indexes = Vec.new<u64>()
+                    indexes.push(index)
+                    selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
                     hosts.insert(draft.name.clone(), hostname)
                 },
                 .None => {},
@@ -111,7 +139,7 @@ struct StoreMeta {
 fn store_meta_for(draft: ServiceDraft, store_name: str) -> StoreMeta {
     for store in draft.stores.clone() {
         if store.name == store_name {
-            let scope: plan.DataStorePlanScope = match store.scope { .Service => .Service, .Global => .Global }
+            let scope: plan.DataStorePlanScope = match store.scope { .Service => .Service, .App => .App, .Global => .Global }
             let kind: plan.DataStorePlanKind = match store.kind { .Data => .Data, .Cache => .Cache }
             return StoreMeta { scope, kind, key: store.key.clone() }
         }
@@ -294,7 +322,7 @@ fn database_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue>
     parts.push(.String { value: ":".clone() })
     let .Some(password) = encode_env_component(connection.creds.password.clone()) else { return .None }
     parts.push(password)
-    parts.push(.String { value: "@${draft.name}:${connection.port}/".clone() })
+    parts.push(.String { value: "@${draft.name}:${port_number(connection.port)}/".clone() })
     let .Some(database) = encode_env_component(.String { value: connection.creds.database.clone() }) else { return .None }
     parts.push(database)
     if !query.is_empty() { parts.push(.String { value: query.clone() }) }
@@ -318,7 +346,7 @@ fn key_value_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue
         },
         .None => {},
     }
-    parts.push(.String { value: "${draft.name}:${endpoint.port}".clone() })
+    parts.push(.String { value: "${draft.name}:${port_number(endpoint.port)}".clone() })
     concat_env_values(parts)
 }
 
@@ -335,12 +363,12 @@ fn build_service_facts(drafts: Vec<ServiceDraft>) -> Map<str, ServiceFacts> {
             _ => .None,
         }
         let connection_port: Option<i64> = match draft.database.clone() {
-            .Some(.Connection { value }) => .Some(value.port),
+            .Some(.Connection { value }) => .Some(port_number(value.port).to_i64()),
             _ => .None,
         }
         let port: Option<i64> = match connection_port {
             .Some(value) => .Some(value),
-            .None => match draft.planned_port { .Some(port) => .Some(port.to_i64()), .None => .None },
+            .None => match draft.planned_port { .Some(port) => .Some(port_number(port).to_i64()), .None => .None },
         }
         facts.insert(draft.name.clone(), ServiceFacts { connection_url, creds, port })
     }
@@ -387,7 +415,7 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     let trimmed = expr.trim()
     if trimmed == "service.port" {
         return match draft.planned_port {
-            .Some(port) => .Ok(.String { value: "${port}".clone() }),
+            .Some(port) => .Ok(.String { value: "${port_number(port)}".clone() }),
             .None => .Err(validation_issue(path, "Service ${draft.name} has no planned port.", "Set port: on the service.")),
         }
     }
@@ -473,7 +501,24 @@ fn service_names(document: Document) -> Vec<str> {
     names
 }
 
-pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
+pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
+    let request = PlanRequest {
+        document: loaded.document, host: facts, app_root: config.app_root, data_root: config.data_root,
+        data_name: config.data_name, repo_group_key: config.repo_group_key, resolved_at: config.resolved_at,
+        source: loaded.source, files: config.files, capabilities: config.capabilities,
+        raw_document: loaded.raw_document,
+    }
+    match resolve_plan(request) {
+        .Ok(admitted) => plan.AppPlan.topology(plan.ExecutablePlan.desired(admitted)),
+        .Err(issue) => fail issue,
+    }
+}
+
+pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
+    match validate_claims(request.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     let document = request.document.clone()
     let app_name = document.name.clone()
     let slug = normalize_app_slug(app_name.clone(), request.app_root.clone())
@@ -515,12 +560,15 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
     }
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = route_pass.routes.len() > 0
+    apply_app_features(ctx, mut drafts)
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
         let draft_name = draft.name.clone()
-        let plan_service = finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at)
-        services.insert(draft_name, plan_service)
+        match finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at) {
+            .Ok(plan_service) => services.insert(draft_name, plan_service),
+            .Err(issue) => return .Err(issue),
+        }
     }
     let stores = build_stores(drafts.clone(), services.clone())
     let file_sync_policy = build_file_sync_policy(drafts.clone())
@@ -544,7 +592,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
     let plan_requires: Option<plan.GlobalRequirements> = if has_routes {
         .Some(plan.GlobalRequirements { global_services: ["traefik"] })
     } else { .None }
-    .Ok(plan.AppPlan {
+    let app_plan = plan.AppPlan {
         value_model: .Some(.V1),
         id: slug.clone(), name: app_name, slug, root: ctx.app_root.clone(),
         identity: .Some(identity), provider: "lando",
@@ -553,6 +601,14 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
         stores, file_sync: [],
         file_sync_policy: .Some(file_sync_policy),
         metadata, extensions, router: .Some(router), r#requires: plan_requires,
-        events: Map.new<str, Vec<plan.EventStepPlan>>(),
-    })
+        events: compile_events(document),
+    }
+    let admitted = plan.admit(app_plan) catch {
+        plan.AdmissionError { .. } => return .Err(validation_issue(
+            ["plan", "admission"],
+            "Planned value is not executable.",
+            "Correct the planner output before admission.",
+        )),
+    }
+    .Ok(admitted)
 }

@@ -1,0 +1,36 @@
+namespace plan
+
+@derive(Copy, Eq, Show)
+pub struct Port { priv value: u16 }
+
+@derive(Copy, Show)
+pub enum PortError { OutOfRange }
+
+pub fn Port.checked(value: i64) -> Port fails { PortError } {
+    if value < 1 || value > 65535 { fail .OutOfRange }
+    Port { value: value.to_u16() }
+}
+
+pub fn Port.number(port: Port) -> u16 { port.value }
+
+impl Wire for Port {
+    fn read(n: std.json.DocNode) -> Port fails { DecodeError } {
+        Port.checked(Wire.read<i64>(n)?) catch {
+            _ => fail error(.InvalidValue, "integer port from 1 to 65535"),
+        }
+    }
+    fn write(x: Port, mut w: std.json.Writer) { w.u64(x.number().to_u64()) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PublicRouteFact { Url, Hostname, Origin, PublicPort, Scheme }
+
+pub fn RouteUrlPart.fact(part: RouteUrlPart) -> PublicRouteFact {
+    match part.member {
+        .None => .Url,
+        .Some(.Hostname) => .Hostname,
+        .Some(.Origin) => .Origin,
+        .Some(.PublicPort) => .PublicPort,
+        .Some(.Scheme) => .Scheme,
+    }
+}

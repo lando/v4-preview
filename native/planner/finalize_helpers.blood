@@ -2,8 +2,7 @@ namespace planner
 
 pub struct RouteInfo {
     pub hostname: str,
-    pub index: u64,
-    pub authored: bool,
+    pub indexes: Vec<u64>,
 }
 
 struct ProjectResult {
@@ -38,13 +37,12 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
     }
     let authored_user = draft.config.user.clone()
     let identity = draft.image_identity.clone()
-    if identity.project_user_name.is_empty() {
-        let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
+    if draft.config.project_user is .Some(.Bool { value: false }) {
         return ProjectResult {
             project_user: .None,
             explanation: .Some(plan.ProjectUserExplanation {
-                state: .Unresolved, explicit: false,
-                detail: "No non-root project user could be resolved for this service type${authored}.".clone(),
+                state: .OptedOut, explicit: true,
+                detail: "The Landofile explicitly opts this service out of a project user.",
             }),
         }
     }
@@ -59,12 +57,13 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
             }
         }
     }
-    if draft.config.project_user is .Some(.Bool { value: false }) {
+    if identity.project_user_name.is_empty() {
+        let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
         return ProjectResult {
             project_user: .None,
             explanation: .Some(plan.ProjectUserExplanation {
-                state: .OptedOut, explicit: true,
-                detail: "The Landofile explicitly opts this service out of a project user.",
+                state: .Unresolved, explicit: false,
+                detail: "No non-root project user could be resolved for this service type${authored}.".clone(),
             }),
         }
     }
@@ -124,8 +123,12 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
         .None => .None,
     }
     let .Some(pair) = resolved.clone() else {
+        let reported: Option<str> = match effective_user.clone() {
+            .Some(user) => .Some(user_principal(user)),
+            .None => known_user,
+        }
         return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .UndeclaredUser, user: known_user } },
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .UndeclaredUser, user: reported } },
             mount: .None,
         }
     }
@@ -215,8 +218,12 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
     fields.push(("id", json_str(step.id)))
     fields.push(("phase", json_str(step.phase)))
     let command = match step.command {
-        .Argv { value } => json_str_array(value),
-        .Shell { value } => json_str(value),
+        .Argv { value } => if step.nested_command {
+            json_object([("command", json_str_array(value))])
+        } else { json_str_array(value) },
+        .Shell { value } => if step.nested_command {
+            json_object([("command", json_str(value))])
+        } else { json_str(value) },
     }
     fields.push(("command", command))
     match step.advisory {
@@ -253,6 +260,7 @@ fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
                             steps.push(BuildStepSpec {
                                 id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
                                 command: .Argv { value: ["sh", "-c", script.clone()] },
+                                nested_command: kind == "app",
                             })
                         },
                         .Object { keys: skeys, values: svals } => {
@@ -271,7 +279,7 @@ fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
                             steps.push(BuildStepSpec {
                                 id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
                                 command: .Argv { value: ["sh", "-c", run.clone()] },
-                                user,
+                                user, nested_command: kind == "app",
                             })
                         },
                         _ => {},

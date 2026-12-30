@@ -4,16 +4,49 @@ namespace planner
 // and callers; the planner core only consumes the Family interface.
 
 pub fn builtin_families() -> Vec<Family> {
-    [lando_family(), node_family(), static_family(), compose_family(), postgres_family(), mongodb_family(), mariadb_family(), mysql_family(), redis_family(), valkey_family(), memcached_family(), mssql_family(), elasticsearch_family(), opensearch_family(), meilisearch_family()]
+    [lando_family(), node_family(), static_family(), compose_family(), postgres_family(), mongodb_family(), mariadb_family(), mysql_family(), redis_family(), valkey_family(), memcached_family(), mssql_family(), elasticsearch_family(), opensearch_family(), meilisearch_family(), solr_family()]
+}
+
+pub fn builtin_types() -> Vec<TypeDef> {
+    let all = Vec.new<TypeDef>()
+    for family in builtin_families() {
+        let types = family.types
+        for type_def in types() { all.push(type_def.clone()) }
+    }
+    all
+}
+
+pub fn family_claims(reference: str) -> Vec<str> {
+    let family_id = match lookup_family_for(builtin_types(), reference) {
+        .Some(id) => id,
+        .None => reference.split(":")[0].clone(),
+    }
+    for family in builtin_families() {
+        if family.id == family_id {
+            let claims = family.claims
+            return claims()
+        }
+    }
+    []
 }
 
 pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config.clone())
-    let family_id = reference.split(":")[0].clone()
+    let service_path = Vec.new<str>()
+    service_path.push("services".clone())
+    service_path.push(draft.name.clone())
+    service_path.push("type".clone())
+    let .Some(family_id) = lookup_family_for(builtin_types(), reference) else {
+        return .Err(Issue {
+            tag: "Unsupported".clone(), path: service_path,
+            message: "Unsupported service type ${reference}.".clone(),
+            remediation: "Install the plugin that provides ${reference}.".clone(),
+        })
+    }
     for family in builtin_families() {
         if family.id == family_id {
             let resolve = family.resolve
-            match resolve(ctx.clone(), config.clone(), mut draft) {
+            match resolve(ctx, config, mut draft) {
                 .Ok(_) => return .Ok(()),
                 .Err(issue) => return .Err(issue.clone()),
             }
