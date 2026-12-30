@@ -1,0 +1,392 @@
+namespace globalapp
+
+// Pure planning inputs for ensuring a consumer app's global services. The
+// lifecycle owner builds these from its consumer and global plans and supplies
+// the provider operations as callbacks, so it owns locks and engine sessions.
+
+pub struct EnsureServiceNode {
+    pub name: str,
+    pub depends_on: Vec<str> = [],
+}
+
+pub struct EnsureConsumerPlan {
+    pub app: str,
+    pub required: Vec<str> = [],
+    pub router_enabled: bool = true,
+    pub route_count: u64 = 0,
+}
+
+pub struct EnsureGlobalPlanView {
+    pub app: str,
+    pub services: Vec<EnsureServiceNode> = [],
+}
+
+pub struct EnsureOutcome {
+    pub app: str,
+    pub services_started: Vec<str> = [],
+}
+
+pub struct EnsureLoadedGlobal {
+    pub plan: plan.AppPlan,
+    pub remedies: Map<str, str> = Map.new<str, str>(),
+}
+
+pub fn required_global_services(plan: plan.AppPlanBase) -> Vec<str> {
+    match plan.r#requires {
+        .Some(requirements) => requirements.global_services.clone(),
+        .None => Vec.new<str>(),
+    }
+}
+
+pub fn consumer_from_plan(plan: plan.AppPlanBase) -> EnsureConsumerPlan {
+    let router_enabled = match plan.router {
+        .Some(router) => router.enabled,
+        .None => true,
+    }
+    EnsureConsumerPlan {
+        app: plan.name.clone(),
+        required: required_global_services(plan.clone()),
+        router_enabled,
+        route_count: plan.routes.len(),
+    }
+}
+
+pub fn requires_global_consumer_admission(consumer: EnsureConsumerPlan) -> bool {
+    consumer.required.len() > 0 || (consumer.router_enabled && consumer.route_count > 0)
+}
+
+pub fn view_from_plan(plan: plan.AppPlan) -> EnsureGlobalPlanView {
+    let services = Vec.new<EnsureServiceNode>()
+    for name in plan.services.keys_view() {
+        let .Some(service) = plan.services.lookup(name.clone()) else { continue }
+        let deps = Vec.new<str>()
+        for dependency in service.depends_on {
+            if !deps.contains(dependency.service.clone()) { deps.push(dependency.service.clone()) }
+        }
+        services.push(EnsureServiceNode { name: name.clone(), depends_on: deps })
+    }
+    EnsureGlobalPlanView { app: plan.name.clone(), services }
+}
+
+pub fn include_available_dependencies(requested: Vec<str>, services: Vec<EnsureServiceNode>) -> Vec<str> {
+    let selected = Vec.new<str>()
+    for item in requested.clone() {
+        if !selected.contains(item.clone()) { selected.push(item.clone()) }
+    }
+    let i = 0u64
+    while i < selected.len() {
+        let name = selected[i].clone()
+        for service in services.clone() {
+            if service.name != name { continue }
+            for dependency in service.depends_on {
+                let mut_known = false
+                for candidate in services.clone() {
+                    if candidate.name == dependency { mut_known = true }
+                }
+                if mut_known && !selected.contains(dependency.clone()) {
+                    selected.push(dependency.clone())
+                }
+            }
+        }
+        i += 1
+    }
+    selected
+}
+
+pub fn global_service_groups(
+    services: Vec<EnsureServiceNode>,
+    selected: Vec<str>,
+    bindings: Vec<Vec<str>>,
+) -> Vec<Vec<str>> {
+    let remaining = Vec.new<str>()
+    for item in services.clone() {
+        if selected.contains(item.name.clone()) && !remaining.contains(item.name.clone()) {
+            remaining.push(item.name.clone())
+        }
+    }
+    let groups = Vec.new<Vec<str>>()
+    while remaining.len() > 0 {
+        let first = remaining[0].clone()
+        let members = Vec.new<str>()
+        members.push(first.clone())
+        let mut_index = 0u64
+        while mut_index < members.len() {
+            let name = members[mut_index].clone()
+            for candidate in services.clone() {
+                if !remaining.contains(candidate.name.clone()) { continue }
+                let mut_connected = candidate.name == name
+                if !mut_connected {
+                    for binding in bindings.clone() {
+                        if binding.contains(name.clone()) && binding.contains(candidate.name.clone()) {
+                            mut_connected = true
+                            break
+                        }
+                    }
+                }
+                if !mut_connected {
+                    for dependency in candidate.depends_on.clone() {
+                        if dependency == name { mut_connected = true; break }
+                    }
+                }
+                if !mut_connected {
+                    for own in services.clone() {
+                        if own.name != name { continue }
+                        for dependency in own.depends_on {
+                            if dependency == candidate.name { mut_connected = true; break }
+                        }
+                    }
+                }
+                if !mut_connected { continue }
+                if !members.contains(candidate.name.clone()) { members.push(candidate.name.clone()) }
+                let next = Vec.new<str>()
+                for item in remaining.clone() {
+                    if item != candidate.name { next.push(item.clone()) }
+                }
+                remaining = next
+            }
+            mut_index += 1
+        }
+        let group = Vec.new<str>()
+        for item in services.clone() {
+            if members.contains(item.name.clone()) && !group.contains(item.name.clone()) {
+                group.push(item.name.clone())
+            }
+        }
+        groups.push(group)
+    }
+    groups
+}
+
+pub fn missing_global_service_error(
+    requested: Vec<str>,
+    missing: Vec<str>,
+    available: Vec<str>,
+    remedies: Map<str, str>,
+) -> GlobalError {
+    let joined = std.text.join(missing.clone(), ", ")
+    let parts = Vec.new<str>()
+    for id in missing.clone() {
+        match remedies.lookup(id.clone()) {
+            .Some(text) => parts.push(text.clone()),
+            .None => parts.push("Install the plugin that contributes ${id}, then run `lando global:list`.".clone()),
+        }
+    }
+    GlobalError {
+        tag: "GlobalServiceMissingError".clone(),
+        message: "Global service(s) not available in the global app: ${joined}.".clone(),
+        remediation: std.text.join(parts, " ").clone(),
+        operation: "ensureRunning".clone(),
+        requested: requested.clone(),
+        available: available.clone(),
+    }
+}
+
+pub fn ensure_global_services_view(
+    consumer: EnsureConsumerPlan,
+    requested: Vec<str>,
+    load: (Vec<str>) -> std.Result<EnsureGlobalPlanView, GlobalError>,
+    start_group: (Vec<str>) -> std.Result<Vec<str>, GlobalError>,
+) -> std.Result<EnsureOutcome, GlobalError> {
+    let ids = if requested.is_empty() { consumer.required.clone() } else { requested.clone() }
+    if ids.len() == 0 { return .Ok(EnsureOutcome { app: consumer.app.clone(), services_started: Vec.new<str>() }) }
+    let global = match load(ids.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    let available = Vec.new<str>()
+    for service in global.services.clone() { available.push(service.name.clone()) }
+    let missing = Vec.new<str>()
+    for id in ids.clone() { if !available.contains(id.clone()) { missing.push(id.clone()) } }
+    if missing.len() > 0 {
+        return .Err(missing_global_service_error(ids, missing, available, Map.new<str, str>()))
+    }
+    let selected = include_available_dependencies(ids.clone(), global.services.clone())
+    let groups = global_service_groups(global.services.clone(), selected.clone(), Vec.new<Vec<str>>())
+    let started = Vec.new<str>()
+    for group in groups {
+        match start_group(group) {
+            .Ok(services) => for service in services { if !started.contains(service.clone()) { started.push(service.clone()) } },
+            .Err(err) => return .Err(err),
+        }
+    }
+    .Ok(EnsureOutcome { app: global.app.clone(), services_started: started })
+}
+
+pub fn select_global_plan(plan: plan.AppPlan, ids: Vec<str>) -> plan.AppPlan {
+    let result = plan.clone()
+    let services = Map.new<str, plan.ServicePlan>()
+    let mounted = Map.new<str, bool>()
+    for id in ids.clone() {
+        let .Some(service) = plan.services.lookup(id.clone()) else { continue }
+        for mount in service.mounts.clone() {
+            match mount {
+                .Volume { value } => { mounted.insert(value.store.clone(), true) },
+                _ => {},
+            }
+        }
+        services.insert(id.clone(), service.clone())
+    }
+    result.services = services
+    let stores = Vec.new<plan.DataStorePlan>()
+    for store in plan.stores.clone() {
+        if mounted.contains(store.name.clone()) { stores.push(store.clone()) }
+    }
+    result.stores = stores
+    let file_sync = Vec.new<plan.FileSyncPlan>()
+    for entry in plan.file_sync.clone() {
+        let service = entry.session.service.clone()
+        if ids.contains(service.clone()) { file_sync.push(entry.clone()) }
+    }
+    result.file_sync = file_sync
+    result
+}
+
+pub fn ensure_global_services(
+    plan: plan.AppPlanBase,
+    requested: Vec<str>,
+    load: (Vec<str>) -> std.Result<EnsureLoadedGlobal, GlobalError>,
+    start_group: (plan.AppPlan, Vec<str>) -> std.Result<Vec<str>, GlobalError>,
+) -> std.Result<EnsureOutcome, GlobalError> {
+    let consumer = consumer_from_plan(plan)
+    let ids = if requested.is_empty() { consumer.required.clone() } else { requested.clone() }
+    if ids.len() == 0 { return .Ok(EnsureOutcome { app: consumer.app.clone(), services_started: Vec.new<str>() }) }
+    let loaded = match load(ids.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    let view = view_from_plan(loaded.plan.clone())
+    let available = Vec.new<str>()
+    for service in view.services.clone() { available.push(service.name.clone()) }
+    let missing = Vec.new<str>()
+    for id in ids.clone() { if !available.contains(id.clone()) { missing.push(id.clone()) } }
+    if missing.len() > 0 {
+        return .Err(missing_global_service_error(ids, missing, available, loaded.remedies.clone()))
+    }
+    let selected = include_available_dependencies(ids.clone(), view.services.clone())
+    let groups = global_service_groups(view.services.clone(), selected.clone(), Vec.new<Vec<str>>())
+    let started = Vec.new<str>()
+    for group in groups {
+        let group_plan = select_global_plan(loaded.plan.clone(), group.clone())
+        match start_group(group_plan, group) {
+            .Ok(services) => for service in services { if !started.contains(service.clone()) { started.push(service.clone()) } },
+            .Err(err) => return .Err(err),
+        }
+    }
+    .Ok(EnsureOutcome { app: loaded.plan.name.clone(), services_started: started })
+}
+
+pub fn ensure_global_consumer_services(
+    consumer: EnsureConsumerPlan,
+    requested: Vec<str>,
+    load: (Vec<str>) -> std.Result<EnsureLoadedGlobal, GlobalError>,
+    start_group: (plan.AppPlan, Vec<str>) -> std.Result<Vec<str>, GlobalError>,
+) -> std.Result<EnsureOutcome, GlobalError> {
+    if !requires_global_consumer_admission(consumer.clone()) {
+        return .Ok(EnsureOutcome { app: consumer.app.clone(), services_started: Vec.new<str>() })
+    }
+    let plan_required = consumer.required.clone()
+    // The consumer wrapper is given the same plan shape as the lifecycle owner's plan.
+    // Missing required service refusal is produced after load; routing needs traefik in requiredGlobalServices.
+    let _ = plan_required
+    let ids = if requested.is_empty() { consumer.required.clone() } else { requested.clone() }
+    if ids.len() == 0 { return .Ok(EnsureOutcome { app: consumer.app.clone(), services_started: Vec.new<str>() }) }
+    let loaded = match load(ids.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(auto_start_error(consumer.clone(), err)),
+    }
+    let view = view_from_plan(loaded.plan.clone())
+    let available = Vec.new<str>()
+    for service in view.services.clone() { available.push(service.name.clone()) }
+    let missing = Vec.new<str>()
+    for id in ids.clone() { if !available.contains(id.clone()) { missing.push(id.clone()) } }
+    if missing.len() > 0 {
+        return .Err(auto_start_error(consumer.clone(), missing_global_service_error(ids, missing, available, loaded.remedies.clone())))
+    }
+    let selected = include_available_dependencies(ids.clone(), view.services.clone())
+    let groups = global_service_groups(view.services.clone(), selected.clone(), Vec.new<Vec<str>>())
+    let started = Vec.new<str>()
+    for group in groups {
+        let group_plan = select_global_plan(loaded.plan.clone(), group.clone())
+        match start_group(group_plan, group) {
+            .Ok(services) => for service in services { if !started.contains(service.clone()) { started.push(service.clone()) } },
+            .Err(err) => return .Err(auto_start_error(consumer.clone(), err)),
+        }
+    }
+    .Ok(EnsureOutcome { app: loaded.plan.name.clone(), services_started: started })
+}
+
+fn auto_start_error(consumer: EnsureConsumerPlan, cause: GlobalError) -> GlobalError {
+    if cause.tag == "AppPlacementError" || cause.tag == "GlobalAutoStartError" || cause.tag == "ServiceNotReadyError" {
+        return cause.clone()
+    }
+    let remediation = if cause.remediation.is_empty() {
+        "Run `lando global:list`, repair or enable the required services, then retry application startup.".clone()
+    } else { cause.remediation.clone() }
+    GlobalError {
+        tag: "GlobalAutoStartError".clone(),
+        app_kind: "user".clone(),
+        app_id: consumer.app.clone(),
+        message: "Global services required by ${consumer.app} could not be admitted before activation.".clone(),
+        remediation,
+        operation: "ensureRunning".clone(),
+        cause_json: error_json(cause),
+    }
+}
+
+test "includeAvailableDependencies follows available dependencies in order" {
+    let services: Vec<EnsureServiceNode> = [
+        EnsureServiceNode { name: "app", depends_on: ["db", "missing"].to_vec() },
+        EnsureServiceNode { name: "db", depends_on: ["base"].to_vec() },
+        EnsureServiceNode { name: "base" },
+    ]
+    assert include_available_dependencies(["app"].to_vec(), services.clone()) == ["app", "db", "base"].to_vec()
+    assert include_available_dependencies(["db"].to_vec(), services) == ["db", "base"].to_vec()
+}
+
+test "group order groups connected dependencies preserving service order" {
+    let services: Vec<EnsureServiceNode> = [
+        EnsureServiceNode { name: "mailpit" },
+        EnsureServiceNode { name: "ssh-agent" },
+        EnsureServiceNode { name: "traefik", depends_on: ["traefik-diagnostics"].to_vec() },
+        EnsureServiceNode { name: "traefik-diagnostics" },
+    ]
+    let groups = global_service_groups(services, ["mailpit", "ssh-agent", "traefik", "traefik-diagnostics"].to_vec(), Vec.new<Vec<str>>())
+    assert groups == [["mailpit"].to_vec(), ["ssh-agent"].to_vec(), ["traefik", "traefik-diagnostics"].to_vec()].to_vec()
+}
+
+test "ensure starts requested groups and expands dependencies" {
+    let consumer = EnsureConsumerPlan { app: "shop", required: ["traefik"].to_vec() }
+    let outcome = ensure_global_services_view(consumer, Vec.new<str>(), { ids => std.Result.Ok(EnsureGlobalPlanView {
+        app: "global".clone(),
+        services: [
+            EnsureServiceNode { name: "mailpit" },
+            EnsureServiceNode { name: "traefik", depends_on: ["traefik-diagnostics"].to_vec() },
+            EnsureServiceNode { name: "traefik-diagnostics" },
+        ].to_vec(),
+    }) }, { group => .Ok(group.clone()) }) catch {
+        _ => EnsureOutcome { app: "failed".clone(), services_started: Vec.new<str>() },
+    }
+    assert outcome.app == "global"
+    assert outcome.services_started == ["traefik", "traefik-diagnostics"].to_vec()
+}
+
+test "ensure refuses missing requested services with available list" {
+    let consumer = EnsureConsumerPlan { app: "shop", required: ["mailpit"].to_vec() }
+    let result = ensure_global_services_view(consumer, Vec.new<str>(), { ids => std.Result.Ok(EnsureGlobalPlanView { app: "global".clone(), services: Vec.new<EnsureServiceNode>() }) }, { group => .Ok(group.clone()) })
+    match result {
+        .Err(err) => {
+            assert err.tag == "GlobalServiceMissingError"
+            assert err.message == "Global service(s) not available in the global app: mailpit."
+            assert err.requested == ["mailpit"].to_vec()
+            assert err.available.len() == 0
+        },
+        .Ok(_) => assert false,
+    }
+}
+
+test "consumer with no required global services is admitted without loading" {
+    let consumer = EnsureConsumerPlan { app: "shop", required: Vec.new<str>(), router_enabled: true, route_count: 0 }
+    assert !requires_global_consumer_admission(consumer.clone())
+    let result = ensure_global_services_view(consumer, Vec.new<str>(), { ids => std.Result.Ok(EnsureGlobalPlanView { app: "global".clone(), services: Vec.new<EnsureServiceNode>() }) }, { group => .Ok(group.clone()) })
+    match result { .Ok(outcome) => assert outcome.services_started.len() == 0, .Err(_) => assert false }
+}

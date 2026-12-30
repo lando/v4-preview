@@ -80,7 +80,7 @@ fn yaml_flow_key(key: str) -> str {
     if mut_safe { key.clone() } else { std.json.encode(key.clone()) }
 }
 
-fn flow_bool(value: bool) -> str { if value { "true" } else { "false" } }
+pub fn flow_bool(value: bool) -> str { if value { "true" } else { "false" } }
 
 pub fn render_policy_yaml(policy: GlobalPolicy) -> str {
     let out = "{revision: ${policy.revision},plugins: {"

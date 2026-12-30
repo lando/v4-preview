@@ -2,12 +2,14 @@ Package {
     name: "globalapp"
     version: "0.1.0"
     entry: "globalapp.main"
-    caps: [.Fs, .Env, .Stdio, .Clock, .Process]
+    ffi: Ffi {}
+    caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random]
     deps: [
         Dep { name: "plan", caps: [] },
         Dep { name: "planner", caps: [] },
         Dep { name: "landofile", caps: [.Fs, .Env] },
         Dep { name: "config", caps: [] },
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process], allow_ffi: true },
     ]
 }

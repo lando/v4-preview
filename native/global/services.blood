@@ -6,14 +6,16 @@ struct Contribution {
     pub plugin: str,
     pub default_enabled: bool,
     pub requires_shared_network: bool,
+    pub summary: str,
+    pub commands: Vec<str>,
 }
 
 fn contributions() -> Vec<Contribution> {
     [
-        Contribution { id: "mailpit", plugin: "@lando/service-lando", default_enabled: true, requires_shared_network: true },
-        Contribution { id: "ssh-agent", plugin: "@lando/ssh-agent", default_enabled: true, requires_shared_network: false },
-        Contribution { id: "traefik", plugin: "@lando/proxy-traefik", default_enabled: true, requires_shared_network: true },
-        Contribution { id: "traefik-diagnostics", plugin: "@lando/proxy-traefik", default_enabled: true, requires_shared_network: true },
+        Contribution { id: "mailpit", plugin: "@lando/service-lando", default_enabled: true, requires_shared_network: true, summary: "Global Mailpit SMTP capture server with web UI", commands: [] },
+        Contribution { id: "ssh-agent", plugin: "@lando/ssh-agent", default_enabled: true, requires_shared_network: false, summary: "Global SSH agent sidecar", commands: [] },
+        Contribution { id: "traefik", plugin: "@lando/proxy-traefik", default_enabled: true, requires_shared_network: true, summary: "Global Traefik router", commands: [] },
+        Contribution { id: "traefik-diagnostics", plugin: "@lando/proxy-traefik", default_enabled: true, requires_shared_network: true, summary: "Unmatched route diagnostics", commands: [] },
     ]
 }
 
@@ -176,8 +178,62 @@ fn policy_choice(policy: GlobalPolicy, entry: Contribution) -> bool {
     }
 }
 
+fn policy_choice_source(policy: GlobalPolicy, entry: Contribution) -> str {
+    let plugin: Option<PluginPolicy> = policy.plugins.lookup(entry.plugin.clone())
+    let contribution: Option<ContributionPolicy> = match plugin.clone() {
+        .Some(current) => current.contributions.lookup(entry.id.clone()),
+        .None => Option.None,
+    }
+    match contribution {
+        .Some(value) => if value.enabled is .Some(_) { return "contribution".clone() },
+        .None => {},
+    }
+    match plugin {
+        .Some(current) => if current.enabled is .Some(_) { return "plugin".clone() },
+        .None => {},
+    }
+    "default".clone()
+}
+
 fn parse_json_text(text: str) -> std.json.Value {
     std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
+}
+
+fn traefik_service_with_ports(data_root: str) -> str needs { std.sys.Fs } {
+    let path = "${data_root}/global/proxy-traefik/dynamic/.lando-port-acquisition.json"
+    let text = match try std.sys.Fs.read(path) {
+        .Ok(bytes) => match try bytes.to_str() {
+            .Ok(value) => value,
+            .Err(_) => return traefik_service_json(),
+        },
+        .Err(_) => return traefik_service_json(),
+    }
+    let parsed = parse_json_text(text.clone())
+    if !parsed.is_object() { return traefik_service_json() }
+    let http: u64 = match parsed.get_view("httpPort") {
+        .Some(value) => match value.as_u64() { .Some(port) => port, .None => return traefik_service_json() },
+        .None => return traefik_service_json(),
+    }
+    let https: u64 = match parsed.get_view("httpsPort") {
+        .Some(value) => match value.as_u64() { .Some(port) => port, .None => return traefik_service_json() },
+        .None => return traefik_service_json(),
+    }
+    let mut_bind = "127.0.0.1"
+    match parsed.get_view("fingerprint") {
+        .Some(fingerprint) => match fingerprint.get_view("bindAddress") {
+            .Some(value) => match value.as_str() {
+                .Some(text) => if !text.is_empty() { mut_bind = text },
+                .None => {},
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    // The pinned template publishes the last-resort ports; swap in the recorded router pair.
+    traefik_service_json()
+        .replace("38080", std.text.show(http))
+        .replace("38443", std.text.show(https))
+        .replace("\"127.0.0.1\"", std.json.encode(mut_bind.clone()))
 }
 
 fn contribution_config(entry: Contribution, data_root: str, home: str) -> std.json.Value needs { std.sys.Fs } {
@@ -190,7 +246,7 @@ fn contribution_config(entry: Contribution, data_root: str, home: str) -> std.js
         let template = if has_keys { ssh_agent_keys_service_json() } else { ssh_agent_service_json() }
         return parse_json_text(template.replace("@@DATA_ROOT@@", data_root.clone()))
     }
-    if entry.id == "traefik" { return parse_json_text(traefik_service_json()) }
+    if entry.id == "traefik" { return parse_json_text(traefik_service_with_ports(data_root.clone())) }
     if entry.id == "traefik-diagnostics" { return parse_json_text(traefik_diagnostics_service_json()) }
     .Null
 }
@@ -373,6 +429,20 @@ pub fn resolve_service_graph(
     GraphResult { services, excluded: excluded_ids, errors, reasons }
 }
 
+pub struct GlobalEntry {
+    pub id: str,
+    pub plugin: str,
+    pub source: str,
+    pub capability_source: str,
+    pub reasons: Vec<str>,
+    pub required_services: Vec<str>,
+    pub dependency_evidence: str,
+    pub summary: str,
+    pub commands: Vec<str>,
+    pub enabled: bool,
+    pub state: str,
+}
+
 pub struct ResolvedGlobal {
     pub composable: Map<str, std.json.Value>,
     pub direct_excluded: Vec<str>,
@@ -381,30 +451,66 @@ pub struct ResolvedGlobal {
     pub excluded: Vec<str>,
     pub errors: Vec<GraphIssue>,
     pub reasons: Map<str, Vec<str>>,
+    pub entries: Vec<GlobalEntry>,
 }
 
 pub fn resolve_global_services(policy: GlobalPolicy, capabilities: planner.Capabilities, data_root: str, home: str) -> ResolvedGlobal needs { std.sys.Fs } {
+    resolve_global_services_with_source(policy, capabilities, data_root, home, "declared".clone())
+}
+
+pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: planner.Capabilities, data_root: str, home: str, capability_source: str) -> ResolvedGlobal needs { std.sys.Fs } {
     let configs = Map.new<str, std.json.Value>()
     let direct_excluded = Vec.new<str>()
     let disabled = Map.new<str, bool>()
     let states = Map.new<str, bool>()
+    let reasons = Map.new<str, Vec<str>>()
+    let required_map = Map.new<str, Vec<str>>()
+    let row_state = Map.new<str, str>()
+    let row_reasons = Map.new<str, Vec<str>>()
+    let row_source = Map.new<str, str>()
+    let row_enabled = Map.new<str, bool>()
     for entry in contributions() {
-        let enabled = policy_choice(policy, entry.clone())
+        let enabled = policy_choice(policy.clone(), entry.clone())
+        let source = policy_choice_source(policy.clone(), entry.clone())
+        row_source.insert(entry.id.clone(), source)
+        row_enabled.insert(entry.id.clone(), enabled)
         if !enabled {
             direct_excluded.push(entry.id.clone())
             disabled.insert(entry.id.clone(), true)
             states.insert(entry.id.clone(), true)
+            row_state.insert(entry.id.clone(), "disabled".clone())
+            let marker = Vec.new<str>()
+            marker.push("policy-disabled".clone())
+            row_reasons.insert(entry.id.clone(), marker)
             continue
         }
         if entry.requires_shared_network && !capabilities.shared_cross_app_network {
             direct_excluded.push(entry.id.clone())
             disabled.insert(entry.id.clone(), false)
             states.insert(entry.id.clone(), false)
+            row_state.insert(entry.id.clone(), "blocked".clone())
+            let marker = Vec.new<str>()
+            marker.push("capability-missing:sharedCrossAppNetwork".clone())
+            row_reasons.insert(entry.id.clone(), marker)
             continue
         }
-        let config = contribution_config(entry.clone(), data_root, home)
+        let config = contribution_config(entry.clone(), data_root.clone(), home.clone())
         configs.insert(entry.id.clone(), config)
         states.insert(entry.id.clone(), false)
+        row_state.insert(entry.id.clone(), "enabled".clone())
+        row_reasons.insert(entry.id.clone(), Vec.new<str>())
+        let required = Vec.new<str>()
+        let .Some(value) = configs.lookup(entry.id.clone()) else { continue }
+        match planner.object_field(value.clone(), "depends_on") {
+            .Some(.List { items }) => for item in items.view_of() {
+                let .Some(.Str { value: name }) = planner.object_field(item.clone(), "service") else { continue }
+                let is_required = match planner.object_field(item.clone(), "required") { .Some(.Bool { value }) => value, _ => true }
+                if is_required && !required.contains(name.clone()) { required.push(name.clone()) }
+            },
+            _ => {},
+        }
+        required.sort()
+        required_map.insert(entry.id.clone(), required)
     }
     direct_excluded.sort()
     let unavailable = Map.new<str, bool>()
@@ -417,6 +523,18 @@ pub fn resolve_global_services(policy: GlobalPolicy, capabilities: planner.Capab
         }
     }
     let graph = resolve_service_graph(configs.clone(), unavailable, false)
+    for id in configs.keys_view() {
+        if graph.services.contains(id.clone()) { continue }
+        match graph.reasons.lookup(id.clone()) {
+            .Some(items) => {
+                row_state.insert(id.clone(), "blocked".clone())
+                let copied = Vec.new<str>()
+                for item in items { copied.push(item.clone()) }
+                row_reasons.insert(id.clone(), copied)
+            },
+            .None => {},
+        }
+    }
     let excluded = Vec.new<str>()
     for id in configs.keys_view() {
         if !graph.services.contains(id.clone()) { excluded.push(id.clone()) }
@@ -425,6 +543,21 @@ pub fn resolve_global_services(policy: GlobalPolicy, capabilities: planner.Capab
         if !excluded.contains(id.clone()) { excluded.push(id.clone()) }
     }
     excluded.sort()
+    let entries = Vec.new<GlobalEntry>()
+    for entry in contributions() {
+        let state = match row_state.lookup(entry.id.clone()) { .Some(value) => value, .None => "blocked".clone() }
+        let reasons_entry = match row_reasons.lookup(entry.id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
+        let source = match row_source.lookup(entry.id.clone()) { .Some(value) => value, .None => "default".clone() }
+        let enabled = match row_enabled.lookup(entry.id.clone()) { .Some(value) => value, .None => false }
+        let required_services = match required_map.lookup(entry.id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
+        let evidence = if configs.contains(entry.id.clone()) { "resolved".clone() } else { "unavailable".clone() }
+        entries.push(GlobalEntry {
+            id: entry.id.clone(), plugin: entry.plugin.clone(), source,
+            capability_source: capability_source.clone(), reasons: reasons_entry.clone(),
+            required_services, dependency_evidence: evidence, summary: entry.summary.clone(),
+            commands: entry.commands.clone(), enabled, state,
+        })
+    }
     ResolvedGlobal {
         composable: configs,
         direct_excluded,
@@ -433,30 +566,26 @@ pub fn resolve_global_services(policy: GlobalPolicy, capabilities: planner.Capab
         excluded,
         errors: graph.errors,
         reasons: graph.reasons,
+        entries,
     }
 }
-
 
 fn encode_depends_for_dist(config: std.json.Value) -> std.json.Value {
     let .Some(value) = landofile.object_get(config.clone(), "depends_on") else { return config.clone() }
     let .List { items } = value else { return config.clone() }
-    let all_bare = true
-    for item in items.view_of() {
+    let all_bare = for item in items.view_of() {
         if landofile.object_get(item.clone(), "condition").is_some() ||
            landofile.object_get(item.clone(), "required").is_some() ||
            landofile.object_get(item.clone(), "restart").is_some() {
-            all_bare = false
-            break
+            break false
         }
-    }
+    } else { true }
     if all_bare {
-        let out = Vec.new<std.json.Value>()
+        let parts = Vec.new<str>()
         for item in items.view_of() {
             let .Some(.Str { value: name }) = landofile.object_get(item.clone(), "service") else { continue }
-            out.push(.Str { value: name.clone() })
+            parts.push(std.json.encode(name.clone()))
         }
-        let parts = Vec.new<str>()
-        for item in out { parts.push(item.encode()) }
         let parsed = std.json.Value.parse("[${std.text.join(parts, ",")}]") catch { std.json.Bad { .. } => .List { items: std.buf.new<std.json.Value>() } }
         return landofile.object_put(config.clone(), "depends_on", parsed)
     }

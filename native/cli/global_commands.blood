@@ -1,0 +1,264 @@
+namespace lando
+
+fn global_error_status(error: globalapp.GlobalError) -> u8 { 1 }
+
+fn global_error_text(id: str, error: globalapp.GlobalError) -> str {
+    let out = "${ui.escape_diagnostic(ui.redactor([]).text(error.message.clone()))}"
+    if !error.remediation.is_empty() {
+        out.push("\n  ↳ ${ui.escape_diagnostic(ui.redactor([]).text(error.remediation.clone()))}")
+    }
+    out.push("\ncode: ${error.tag}")
+    if error.tag == "ToolingExecError" && !error.operation.is_empty() {
+        out.push("\ntool: ${error.operation}")
+    } else if !error.operation.is_empty() {
+        out.push("\noperation: ${error.operation}")
+    }
+    if !error.provider_id.is_empty() { out.push("\nproviderId: ${error.provider_id}") }
+    if !error.desired_provider_id.is_empty() { out.push("\ndesiredProviderId: ${error.desired_provider_id}") }
+    if !error.realized_provider_id.is_empty() { out.push("\nrealizedProviderId: ${error.realized_provider_id}") }
+    if !error.written_by.is_empty() { out.push("\nwrittenBy: ${error.written_by}") }
+    if !error.reason.is_empty() { out.push("\nreason: ${error.reason}") }
+    if !error.detail.is_empty() { out.push("\ndetail: ${error.detail}") }
+    if !error.scope.is_empty() { out.push("\nscope: ${error.scope}") }
+    if !error.app_ref_id.is_empty() { out.push("\nappId: ${error.app_ref_id}") }
+    if error.stored_version is .Some(value) { out.push("\nstoredVersion: ${value}") }
+    if error.supported_version is .Some(value) { out.push("\nsupportedVersion: ${value}") }
+    out.push("\ncommandId: ${id}")
+    out
+}
+
+fn global_error_response(id: str, inv: Invocation, error: globalapp.GlobalError) -> support.Response {
+    if inv.format == "json" || inv.format == "ndjson" {
+        let payload = globalapp.error_json(error.clone())
+        if error.tag == "ToolingExecError" && error.operation != "status" && error.operation != "info" && !error.operation.is_empty() {
+            payload = payload.replace("\"operation\":${std.json.encode(error.operation.clone())}", "\"tool\":${std.json.encode(if error.operation.starts_with("meta:") { error.operation.clone() } else { "meta:global:${error.operation}".clone() })}")
+        } else if error.tag == "ToolingExecError" && !error.operation.is_empty() {
+            payload = payload.replace("\"operation\":${std.json.encode(error.operation.clone())}", "\"tool\":${std.json.encode("meta:global:${error.operation}".clone())}")
+        }
+        return support.Response { text: support.envelope(id, false, payload), status: global_error_status(error) }
+    }
+    if inv.format == "yaml" {
+        let report = ui.Report {
+            command_id: id.clone(),
+            primary: ui.Failure {
+                code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(),
+            },
+        }
+        return cli_failure(id, inv, report, 1)
+    }
+    support.failure(global_error_text(id, error), global_error_status(error))
+}
+
+fn global_result(id: str, inv: Invocation, payload: str, text: str, keys: Vec<str>) -> support.Response {
+    if inv.has_jq { return apply_jq(support.envelope(id, true, payload), inv) }
+    if inv.json_list || !inv.fields.is_empty() || inv.format == "json" || inv.format == "yaml" {
+        return public_object_result(id, keys, payload, inv)
+    }
+    support.line(text)
+}
+
+fn global_install_paths() -> Result<state.Paths, state.RootError> needs { std.sys.Env, std.sys.Fs } {
+    installation_paths(["userDataRoot"])
+}
+
+fn global_runtime_context() -> Result<globalapp.EnsureRuntimeContext, state.RootError> needs { std.sys.Env, std.sys.Fs } {
+    match global_install_paths() {
+        .Ok(paths) => .Ok(globalapp.runtime_ensure_context(paths, state.Env.from_process())),
+        .Err(error) => .Err(error),
+    }
+}
+
+fn global_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let id = "meta:global:list"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let paths = match global_install_paths() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let data = match globalapp.global_list_data(paths, "declared".clone()) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    let payload = globalapp.global_list_json(data.clone())
+    let text = globalapp.global_list_text(data)
+    global_result(id, inv, payload, text, ["revision".clone(), "diagnostics".clone(), "services".clone(), "retainedPolicies".clone()])
+}
+
+fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:status"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let selected = input.values("service")
+    let paths = match global_install_paths() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let data = match globalapp.global_status_data(paths, state.Env.from_process(), selected) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    global_result(id, inv, data.json.clone(), data.text.clone(), ["app".clone(), "materialized".clone(), "revision".clone(), "policyState".clone(), "runtimeState".clone(), "services".clone(), "pending".clone(), "diagnostics".clone()])
+}
+
+fn global_info(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:info"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let selected = input.values("service")
+    let ctx = match global_runtime_context() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let data = match globalapp.global_info_data(ctx, selected) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    global_result(id, inv, data.json.clone(), data.text.clone(), ["app".clone(), "services".clone(), "fileSync".clone()])
+}
+
+fn start_payload(data: globalapp.LifecycleStartData) -> (str, str, Vec<str>) {
+    let ordered = Vec.new<str>()
+    let names = globalapp.plan_service_names(data.plan.clone())
+    for name in names.clone() {
+        if data.outcome.services.contains(name.clone()) { ordered.push(name.clone()) }
+    }
+    let payload = "{\"app\":\"global\",\"servicesStarted\":${globalapp.started_services_json(data.clone(), ordered.clone(), [])}}"
+    let text = globalapp.start_text(data, ordered.clone())
+    (payload, text, ordered)
+}
+
+fn global_start(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:start"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let requested = input.values("service")
+    let ctx = match global_runtime_context() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let data = match globalapp.start_global_app(ctx, requested, Option.None) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    let (payload, text, _ordered) = start_payload(data)
+    global_result(id, inv, payload, text, ["app".clone(), "servicesStarted".clone(), "credentialChanges".clone()])
+}
+
+fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:stop"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let requested = input.values("service")
+    let ctx = match global_runtime_context() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let data = match globalapp.stop_global_app(ctx, requested, Option.None) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    let payload = globalapp.stop_json(data.clone())
+    let text = globalapp.stop_text(data)
+    global_result(id, inv, payload, text, ["app".clone(), "outcome".clone(), "materialized".clone(), "servicesStopped".clone(), "containers".clone(), "shutdownObservations".clone()])
+}
+
+fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:restart"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let ctx = match global_runtime_context() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let data = match globalapp.restart_global_app(ctx, []) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    let (payload, text, _ordered) = start_payload(data)
+    global_result(id, inv, payload, text, ["app".clone(), "servicesStarted".clone(), "credentialChanges".clone()])
+}
+
+fn global_confirmation_error(id: str, inv: Invocation, steps: Vec<str>, reason: str, extra_fields: Vec<(str, str)>) -> support.Response {
+    let payload = "{\"_tag\":\"CommandConfirmationError\",\"message\":\"This command requires confirmation, but Lando could not present the prompt.\",\"remediation\":\"Re-run where the prompt can be displayed, or pass --yes to skip it.\",\"steps\":${std.json.encode(steps.clone())},\"reason\":${std.json.encode(reason.clone())},\"commandId\":${std.json.encode(id.clone())},\"flag\":\"yes\"}"
+    if inv.format == "json" {
+        return support.Response { text: support.envelope(id, false, payload), status: 1 }
+    }
+    let body = "This command requires confirmation, but Lando could not present the prompt.\n  ↳ Re-run where the prompt can be displayed, or pass --yes to skip it.\ncode: CommandConfirmationError\ncommandId: ${id}\nflag: yes"
+    support.failure(body, 1)
+}
+
+fn confirmation_required(inv: Invocation, input: CommandInput) -> bool {
+    input.values("yes").is_empty() || input.values("yes")[0] != "true"
+}
+
+fn rebuild_steps(ctx: globalapp.EnsureRuntimeContext) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    let steps = Vec.new<str>()
+    match globalapp.build_global_plan(globalapp.plan_input(ctx)) {
+        .Ok(data) => {
+            let decoded: Option<plan.AppPlan> = try { .Some(plan.decode(data.plan_json)?) } catch { plan.DecodeError { .. } => Option.None }
+            match decoded {
+                .Some(value) => for name in globalapp.plan_service_names(value.topology()) {
+                    steps.push("Delete and recreate the ${name} container.".clone())
+                },
+                .None => {},
+            }
+        },
+        .Err(_) => {},
+    }
+    steps
+}
+
+fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:rebuild"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let ctx = match global_runtime_context() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    if confirmation_required(inv, input.clone()) {
+        return global_confirmation_error(id, inv, rebuild_steps(ctx), "non-interactive".clone(), [])
+    }
+    let data = match globalapp.rebuild_global_app(ctx) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    let ordered = Vec.new<str>()
+    for name in globalapp.plan_service_names(data.plan.clone()) {
+        if data.outcome.services.contains(name.clone()) { ordered.push(name.clone()) }
+    }
+    let payload = "{\"app\":\"global\",\"materialized\":${globalapp.flow_bool(data.materialized)},\"servicesRebuilt\":${globalapp.started_services_json(data.clone(), ordered.clone(), [])}}"
+    let text = globalapp.start_text(data, ordered)
+    global_result(id, inv, payload, text, ["app".clone(), "materialized".clone(), "servicesRebuilt".clone(), "credentialChanges".clone()])
+}
+
+fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    let id = "meta:global:destroy"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    if confirmation_required(inv, input.clone()) {
+        return global_confirmation_error(id, inv, ["Delete the global Lando app's containers.".clone(), "Delete the global Lando app's networks.".clone()], "non-interactive".clone(), [])
+    }
+    let ctx = match global_runtime_context() {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let provider_values = input.values("provider")
+    let provider: Option<str> = if provider_values.is_empty() { Option.None } else { .Some(provider_values[0].clone()) }
+    let volumes = !input.values("volumes").is_empty() || !input.values("purge").is_empty()
+    let purge = !input.values("purge").is_empty()
+    let data = match globalapp.destroy_global_app(ctx, provider, volumes, purge) {
+        .Ok(value) => value,
+        .Err(error) => return global_error_response(id, inv, error),
+    }
+    let payload = globalapp.destroy_json(data.clone())
+    let text = globalapp.destroy_text(data)
+    global_result(id, inv, payload, text, ["app".clone(), "outcome".clone(), "materialized".clone(), "servicesDestroyed".clone(), "dataVolumesRemoved".clone(), "cacheVolumesRemoved".clone(), "shutdownObservations".clone(), "builtImages".clone()])
+}

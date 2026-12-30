@@ -36,6 +36,8 @@ pub struct GlobalError {
     pub scope: str = "",
     pub app_ref_id: str = "",
     pub written_by: str = "",
+    pub requested: Vec<str> = [],
+    pub available: Vec<str> = [],
 }
 
 pub fn error_from_issue(issue: planner.Issue) -> GlobalError {
@@ -110,6 +112,16 @@ pub fn error_json(err: GlobalError) -> str {
             for part in err.path { parts.push(std.json.encode(part.clone())) }
             out.push(",\"path\":[${std.text.join(parts, ",")}]")
         }
+    }
+    if err.requested.len() > 0 {
+        let parts = Vec.new<str>()
+        for item in err.requested { parts.push(std.json.encode(item.clone())) }
+        out.push(",\"requested\":[${std.text.join(parts, ",")}]")
+    }
+    if err.available.len() > 0 {
+        let parts = Vec.new<str>()
+        for item in err.available { parts.push(std.json.encode(item.clone())) }
+        out.push(",\"available\":[${std.text.join(parts, ",")}]")
     }
     if !err.cause_json.is_empty() {
         out.push(",\"cause\":${err.cause_json.clone()}")

@@ -1,0 +1,284 @@
+namespace globalapp
+
+fn json_string(value: str) -> str { std.json.encode(value.clone()) }
+
+fn json_number(value: f64) -> str {
+    let text = std.text.show(value)
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+pub fn json_string_list(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(json_string(items[i].clone()))
+    }
+    "${out}]".clone()
+}
+
+fn join_json(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(items[i].clone())
+    }
+    "${out}]".clone()
+}
+
+pub fn plan_service_names(plan: plan.AppPlanBase) -> Vec<str> {
+    let names = Vec.new<str>()
+    for name in plan.services.keys_view() { names.push(name.clone()) }
+    names
+}
+
+pub fn service_internal_alias(plan: plan.AppPlanBase, service: str) -> str {
+    match plan.networking {
+        .Some(networking) => match networking.shared_network_membership {
+            .Some(shared) => match shared.aliases.lookup(service.clone()) {
+                .Some(aliases) => if aliases.len() > 0 { aliases[0].clone() } else { "${service}.global.internal" },
+                .None => "${service}.global.internal".clone(),
+            },
+            .None => "${service}.global.internal".clone(),
+        },
+        .None => "${service}.global.internal".clone(),
+    }
+}
+
+fn endpoint_url(protocol: str, host: str, port: u64, omit_default: bool) -> str {
+    if omit_default && (protocol == "http" && port == 80 || protocol == "https" && port == 443) {
+        return "${protocol}://${host}".clone()
+    }
+    "${protocol}://${host}:${port}".clone()
+}
+
+fn internal_connection(plan: plan.AppPlanBase, service: str, protocol: str, port: u64, names: Vec<str>, state: str) -> str {
+    let host = service_internal_alias(plan.clone(), service.clone())
+    let url = endpoint_url(protocol.clone(), host.clone(), port, true)
+    let names_json = json_string_list(names)
+    "{\"host\":${json_string(host)},\"endpoint\":{\"port\":${port},\"transport\":\"tcp\",\"names\":${names_json},\"primary\":false},\"binding\":\"assigned\",\"port\":${port},\"state\":${json_string(state)},\"url\":${json_string(url)},\"alternateUrls\":[],\"scope\":\"app\",\"source\":\"listener\",\"protocol\":${json_string(protocol)}}"
+}
+
+fn publication_connection(protocol: str, service_port: u64, names: Vec<str>, host_port: u64, bind_address: str, state: str) -> str {
+    let host = if bind_address.is_empty() { "localhost".clone() } else { bind_address.clone() }
+    let url = "${protocol}://${host}:${host_port}".clone()
+    let names_json = json_string_list(names.clone())
+    "{\"host\":${json_string(host)},\"endpoint\":{\"port\":${service_port},\"transport\":\"tcp\",\"names\":${names_json},\"primary\":false},\"scope\":\"host\",\"source\":\"publication\",\"protocol\":${json_string(protocol)},\"binding\":\"assigned\",\"port\":${host_port},\"state\":${json_string(state)},\"url\":${json_string(url)},\"alternateUrls\":[]}"
+}
+
+fn published_endpoint_protocol(endpoint: plan.EndpointPlanPublished) -> str {
+    match endpoint.protocol {
+        .Http => "http".clone(),
+        .Https => "https".clone(),
+        .Tcp => "tcp".clone(),
+        .Udp => "udp".clone(),
+    }
+}
+
+pub fn service_connections_json(plan: plan.AppPlanBase, service_name: str, state: str) -> str {
+    let rows = Vec.new<str>()
+    match plan.services.lookup(service_name.clone()) {
+        .Some(service) => {
+            for endpoint in service.endpoints.clone() {
+                match endpoint {
+                    .Internal { value } => {
+                        let names = Vec.new<str>()
+                        match value.name { .Some(name) => names.push(name.clone()), .None => {} }
+                        let protocol = match value.protocol {
+                            .Http => "http".clone(),
+                            .Https => "https".clone(),
+                            .Tcp => "tcp".clone(),
+                            .Udp => "udp".clone(),
+                        }
+                        rows.push(internal_connection(plan.clone(), service_name.clone(), protocol, value.port.number().to_u64(), names, state.clone()))
+                    },
+                    .Published { value } => {
+                        let names = Vec.new<str>()
+                        match value.name { .Some(name) => names.push(name.clone()), .None => {} }
+                        let protocol_value = published_endpoint_protocol(value.clone())
+                        rows.push(internal_connection(plan.clone(), service_name.clone(), protocol_value.clone(), value.port.number().to_u64(), names.clone(), state.clone()))
+                        let host_port = match value.publication.host_port { .Some(port) => port.number().to_u64(), .None => value.port.number().to_u64() }
+                        rows.push(publication_connection(protocol_value, value.port.number().to_u64(), names, host_port, "localhost".clone(), state.clone()))
+                    },
+                    .Unix { .. } => {},
+                }
+            }
+        },
+        .None => {},
+    }
+    join_json(rows)
+}
+
+fn public_connection_rows(plan: plan.AppPlanBase, service_name: str, state: str) -> Vec<str> {
+    let rows = Vec.new<str>()
+    match plan.services.lookup(service_name.clone()) {
+        .Some(service) => {
+            for endpoint in service.endpoints.clone() {
+                match endpoint {
+                    .Internal { value } => {
+                        let names = Vec.new<str>()
+                        match value.name { .Some(name) => names.push(name.clone()), .None => {} }
+                        let protocol = match value.protocol {
+                            .Http => "http".clone(),
+                            .Https => "https".clone(),
+                            .Tcp => "tcp".clone(),
+                            .Udp => "udp".clone(),
+                        }
+                        rows.push(internal_connection(plan.clone(), service_name.clone(), protocol, value.port.number().to_u64(), names, state.clone()))
+                    },
+                    .Published { value } => {
+                        let names = Vec.new<str>()
+                        match value.name { .Some(name) => names.push(name.clone()), .None => {} }
+                        let host_port = match value.publication.host_port { .Some(port) => port.number().to_u64(), .None => value.port.number().to_u64() }
+                        rows.push(publication_connection(published_endpoint_protocol(value.clone()), value.port.number().to_u64(), names, host_port, "localhost".clone(), state.clone()))
+                    },
+                    .Unix { .. } => {},
+                }
+            }
+        },
+        .None => {},
+    }
+    rows
+}
+
+fn route_protocol(route: plan.RoutePlan) -> str {
+    match route.scheme {
+        .Http => "http".clone(),
+        .Https => "https".clone(),
+        .Both => "https".clone(),
+    }
+}
+
+fn router_port_for(plan: plan.AppPlanBase, protocol: str) -> Option<u64> {
+    for service_name in plan.services.keys_view() {
+        let .Some(service) = plan.services.lookup(service_name.clone()) else { continue }
+        for endpoint in service.endpoints.clone() {
+            match endpoint {
+                .Published { value } => {
+                    let matches = match value.protocol {
+                        .Http => protocol == "http",
+                        .Https => protocol == "https",
+                        _ => false,
+                    }
+                    if matches {
+                        match value.publication.host_port {
+                            .Some(port) => return .Some(port.number().to_u64()),
+                            .None => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    Option.None
+}
+
+fn service_routes_json(plan: plan.AppPlanBase, service_name: str, state: str) -> str {
+    let rows = Vec.new<str>()
+    let .Some(service) = plan.services.lookup(service_name.clone()) else { return "[]" }
+    let service_routes = service.routes.clone()
+    for i in 0..plan.routes.len() {
+        let route = plan.routes[i]
+        if route.service != service_name { continue }
+        let wanted = false
+        for reference in service_routes.clone() {
+            if reference.index == i { wanted = true; break }
+        }
+        if !wanted && service_routes.len() > 0 { continue }
+        let protocol = route_protocol(route.clone())
+        let port = match router_port_for(plan.clone(), protocol.clone()) { .Some(value) => value, .None => if protocol == "https" { 443 } else { 80 } }
+        let host = route.hostname.clone()
+        let url = endpoint_url(protocol.clone(), host.clone(), port, false)
+        let path_prefix = route.path_prefix ?? ""
+        let host_match = if host.starts_with("*.") { "wildcard".clone() } else if host.contains("*") { "pattern".clone() } else { "exact".clone() }
+        let endpoint_port = match route.endpoint {
+            .Some(.Number { value }) => value.to_u64(),
+            .Some(.String { value }) => std.num.parse_u64(value) ?? 0u64,
+            .None => route.backend.port.number().to_u64(),
+        }
+        let endpoint_values = match plan.services.lookup(route.backend.service.clone()) {
+            .Some(service) => service.endpoints.clone(),
+            .None => [],
+        }
+        let names = Vec.new<str>()
+        for item in endpoint_values.clone() {
+            match item {
+                .Internal { value } => if value.port.number().to_u64() == route.backend.port.number().to_u64() {
+                    match value.name { .Some(name) => if !names.contains(name.clone()) { names.push(name.clone()) }, .None => {} }
+                },
+                .Published { value } => if value.port.number().to_u64() == route.backend.port.number().to_u64() {
+                    match value.name { .Some(name) => if !names.contains(name.clone()) { names.push(name.clone()) }, .None => {} }
+                },
+                .Unix { .. } => {},
+            }
+        }
+        rows.push("{\"host\":${json_string(host)},\"protocol\":${json_string(protocol)},\"pathPrefix\":${json_string(path_prefix)},\"hostMatch\":${json_string(host_match)},\"port\":${port},\"url\":${json_string(url)},\"endpoint\":{\"port\":${endpoint_port},\"transport\":\"tcp\",\"names\":${json_string_list(names)},\"primary\":false},\"binding\":\"assigned\",\"state\":${json_string(state)}}")
+    }
+    join_json(rows)
+}
+
+pub fn service_host_urls(plan: plan.AppPlanBase, service_name: str) -> Vec<str> {
+    let urls = Vec.new<str>()
+    let .Some(service) = plan.services.lookup(service_name.clone()) else { return urls }
+    let service_routes = service.routes.clone()
+    for i in 0..plan.routes.len() {
+        let route = plan.routes[i]
+        if route.service != service_name { continue }
+        let mut_wanted = service.routes.len() == 0
+        for reference in service_routes.clone() { if reference.index == i { mut_wanted = true; break } }
+        if !mut_wanted { continue }
+        let protocol = route_protocol(route.clone())
+        let port = match router_port_for(plan.clone(), protocol.clone()) { .Some(value) => value, .None => if protocol == "https" { 443 } else { 80 } }
+        urls.push(endpoint_url(protocol, route.hostname.clone(), port, false))
+    }
+    for item in service.endpoints.clone() {
+        match item {
+            .Published { value } => {
+                let host_port = match value.publication.host_port { .Some(port) => port.number().to_u64(), .None => value.port.number().to_u64() }
+                urls.push("${published_endpoint_protocol(value.clone())}://localhost:${host_port}".clone())
+            },
+            _ => {},
+        }
+    }
+    urls
+}
+
+pub fn service_internal_urls(plan: plan.AppPlanBase, service_name: str) -> Vec<str> {
+    let urls = Vec.new<str>()
+    let .Some(service) = plan.services.lookup(service_name.clone()) else { return urls }
+    for item in service.endpoints.clone() {
+        match item {
+            .Internal { value } => {
+                let protocol = match value.protocol {
+                    .Http => "http".clone(),
+                    .Https => "https".clone(),
+                    .Tcp => "tcp".clone(),
+                    .Udp => "udp".clone(),
+                }
+                let host = service_internal_alias(plan.clone(), service_name.clone())
+                urls.push(endpoint_url(protocol, host, value.port.number().to_u64(), true))
+            },
+            .Published { value } => {
+                let protocol = published_endpoint_protocol(value.clone())
+                let host = service_internal_alias(plan.clone(), service_name.clone())
+                urls.push(endpoint_url(protocol, host, value.port.number().to_u64(), true))
+            },
+            _ => {},
+        }
+    }
+    urls
+}
+
+pub fn artifact_json(service: plan.ServicePlan, built: bool) -> str {
+    match service.artifact {
+        .Some(.Ref { value }) => {
+            let outcome = if value.origin is .Some(.Build) { if built { "built".clone() } else { "reused".clone() } } else { "referenced".clone() }
+            let digest = match value.digest {
+                .Some(text) => ",\"digest\":${json_string(text)}",
+                .None => "",
+            }
+            "{\"ref\":${json_string(value.r#ref)}${digest},\"outcome\":${json_string(outcome)}}"
+        },
+        _ => "{}",
+    }
+}

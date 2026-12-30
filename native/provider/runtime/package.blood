@@ -4,6 +4,6 @@ Package {
     deps: [
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "plan", caps: [] }
-        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]
 }

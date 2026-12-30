@@ -46,6 +46,8 @@ struct Features {
 @derive(std.Json)
 struct Compose {
     restart: Option<std.json.Value> = .None
+    cap_add: Option<Vec<str>> = .None
+    cap_drop: Option<Vec<str>> = .None
     shm_size: Option<std.json.Value> = .None
     stop_signal: Option<std.json.Value> = .None
     stop_grace_period: Option<std.json.Value> = .None
@@ -1053,7 +1055,11 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
         report.services.push(service.name)
         applied.insert(service_name.clone(), prepared_service)
     }
-    (report, applied)
+    let ordered = Map.new<str, plan.ServicePlan>()
+    for name in plan.services.keys_view() {
+        if applied.lookup(name.clone()) is .Some(service) { ordered.insert(name.clone(), service.clone()) }
+    }
+    (report, ordered)
 }
 
 fn apply_base(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control)
@@ -1187,4 +1193,22 @@ pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAp
     let plan = verified_plan(target)
     require_locked_app(locked, plan)?
     stop_base(client, plan, control_of(token))?
+}
+
+pub fn stop_selected(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, services: Vec<str>, token: CancelToken)
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let plan = verified_plan(target)
+    require_locked_app(locked, plan.clone())?
+    if services.is_empty() { return stop_base(client, plan, control_of(token))? }
+    let selected = Map.new<str, plan.ServicePlan>()
+    for name in services {
+        match plan.services.lookup(name.clone()) {
+            .Some(service) => selected.insert(name.clone(), service.clone()),
+            .None => {},
+        }
+    }
+    let mut_subset = plan.clone()
+    mut_subset.services = selected
+    stop_base(client, mut_subset, control_of(token))?
 }
