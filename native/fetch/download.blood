@@ -159,7 +159,7 @@ priv fn download_file(request: Download, history: view std.cell.Cell<RetryHistor
             return Receipt { path, size, sha256: request.sha256.clone(), from_cache: true }
         }
         if request.offline { fail .Offline }
-        std.sys.Fs.make_dir_all(request.directory) ?? fail .Persist
+        state.make_dirs(request.directory) ?? fail .Persist
         let tries = 1u64
         loop {
             match try attempt(request, path, deadline) {
