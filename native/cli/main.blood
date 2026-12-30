@@ -24,14 +24,14 @@ fn finish(inv: Invocation, move response: support.Response) -> support.Response 
     response
 }
 
-fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
+fn command_flags(id: str, inv: Invocation) -> Option<support.Response> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if id == "meta:doctor" { return .None }
     let .Some(spec) = load_spec(id) else { return .None }
-    if inv.rest.is_empty() { return .None }
     let input = parse_command(spec, inv.rest)
     if input.issue == "unknown" { return .Some(flag_error(id, input.flag, inv)) }
     if !input.error.is_empty() { return .Some(malformed_flag(id, input.flag, input.issue, inv)) }
-    .None
+    if inv.help || inv.version || inv.json_list || !format_allowed(spec, inv.format) { return .None }
+    validate_catalog_input(spec, input, inv)
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
@@ -165,8 +165,7 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     if (spec.in_use_lock ?? (if spec.cold { "skip" } else { "shared" })) == "skip" { return false }
     let parsed = parse_command(spec, inv.rest)
     if !parsed.error.is_empty() { return false }
-    // Storage reset validates its required selection before the command lifecycle.
-    if id == "app:storage:reset" && parsed.values("service").all({ value => value.trim().is_empty() }) { return false }
+    if input_rejected_before_lifecycle(spec, parsed) { return false }
     !(spec.lifecycle_preview && parsed.values("dry-run").contains("true"))
 }
 

@@ -696,6 +696,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "keep-count",
       "result_keys": [
         "removed"
       ],
@@ -755,6 +756,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "nonblank-arg",
       "result_keys": [
         "removed"
       ],
@@ -850,6 +852,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "nonblank-arg",
       "result_keys": [
         "checkpoint",
         "recovery",
@@ -1056,6 +1059,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "nonblank-arg",
       "result_keys": [
         "branch",
         "connections",
@@ -1215,6 +1219,7 @@
       "positional_service": false,
       "cold": false,
       "lifecycle_preview": true,
+      "input_policy": "nonblank-arg",
       "result_keys": [],
       "destructive": true,
       "deprecation": null,
@@ -2128,6 +2133,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "affectedPaths",
         "app",
@@ -2377,6 +2383,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "affectedPaths",
         "app",
@@ -3994,6 +4001,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "remote-name",
       "result_keys": [
         "app",
         "config",
@@ -4645,6 +4653,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "shell-tty",
       "result_keys": [
         "app",
         "cwd",
@@ -5202,6 +5211,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "storage-selection",
       "result_keys": [
         "app",
         "checks",
@@ -5646,6 +5656,7 @@
       "strict": false,
       "positional_service": false,
       "cold": false,
+      "input_policy": "template-choice",
       "result_keys": [
         "addTo",
         "answers",
@@ -6318,6 +6329,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "scratch-id",
       "result_keys": [
         "app",
         "credentialChanges",
@@ -6430,6 +6442,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "scratch-id",
       "result_keys": [
         "app",
         "created",
@@ -6599,6 +6612,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "scratch-id",
       "result_keys": [
         "app",
         "lines"
@@ -7218,6 +7232,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "scratch-id",
       "result_keys": [
         "app",
         "credentialChanges",
@@ -8142,6 +8157,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "affectedPaths",
         "app",
@@ -8223,6 +8239,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "affectedPaths",
         "app",
@@ -8398,6 +8415,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "global-confirmation",
       "result_keys": [
         "app",
         "builtImages",
@@ -9289,6 +9307,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "plugin-spec",
       "result_keys": [
         "entry",
         "gitCommit",
@@ -9574,6 +9593,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "plugin-name",
       "result_keys": [
         "pluginName",
         "removed",
@@ -9657,6 +9677,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "plugin-trust",
       "result_keys": [
         "kind",
         "pluginName",
@@ -9699,6 +9720,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "absolute-path",
       "result_keys": [
         "kind",
         "path"
@@ -9758,6 +9780,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "action",
         "pluginName",
@@ -9839,6 +9862,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "conflicts",
         "description",
@@ -9960,6 +9984,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "template-choice",
       "result_keys": [
         "addTo",
         "approval",
@@ -10258,6 +10283,7 @@
       "strict": false,
       "positional_service": false,
       "cold": false,
+      "input_policy": "template-choice",
       "result_keys": [
         "answers",
         "approval",
@@ -10381,6 +10407,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "conflicts",
         "files",
@@ -11313,6 +11340,7 @@
       "strict": false,
       "positional_service": false,
       "cold": false,
+      "input_policy": "owned",
       "result_keys": [
         "exitCode",
         "spec"
