@@ -35,9 +35,9 @@ pub enum LockLocation { Sentinel { path: str }, Target { path: str } }
 pub struct LockOwner { pid, token, created_at_ms, resource, command, app }
 pub struct LockOptions { mode, wait, timeout_ms, refuse_on_contention }
 pub enum LockError { Timeout, Busy, Unsafe, Io, Cancelled }
-pub fn lock_acquire(location, owner, options, cancelled, on_wait) -> Result<LockHandle, LockError>
+pub fn lock_acquire_with(location, owner, options, cancelled, on_wait) -> Result<LockHandle, LockError>
 pub fn lock_acquire_simple(location, owner, options) -> Result<LockHandle, LockError>
-pub fn lock_acquire_at(path, owner, timeout_ms) -> Result<LockHandle, LockError>
+pub fn lock_acquire(path, owner, timeout_ms) -> Result<LockHandle, LockError>
 pub fn resolve_lock_path(location) -> Result<str, LockError>
 pub fn peek_lock(path) -> Option<LockRecord>
 pub fn LockHandle.release(move handle: LockHandle)

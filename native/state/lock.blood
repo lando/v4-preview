@@ -333,7 +333,7 @@ fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend need
     })
 }
 
-pub fn lock_acquire(location: LockLocation, owner: LockOwner, options: LockOptions,
+pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: LockOptions,
     cancelled: () -> bool, on_wait: (Option<LockRecord>, u64) -> ()) -> Result<LockHandle, LockError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let path = resolve_lock_path(location)?
@@ -386,11 +386,11 @@ pub fn lock_acquire(location: LockLocation, owner: LockOwner, options: LockOptio
 
 pub fn lock_acquire_simple(location: LockLocation, owner: LockOwner, options: LockOptions) -> Result<LockHandle, LockError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    lock_acquire(location, owner, options, { => false }, { _candidate, _waited => () })
+    lock_acquire_with(location, owner, options, { => false }, { _candidate, _waited => () })
 }
 
-// Existing callers and the lock race harness pass a sentinel path and a timeout.
-pub fn lock_acquire_at(path: str, owner: LockOwner, timeout_ms: u64) -> Result<LockHandle, LockError>
+// Sentinel-path entry used by dependency-free callers and the lock race harness.
+pub fn lock_acquire(path: str, owner: LockOwner, timeout_ms: u64) -> Result<LockHandle, LockError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, LockOptions { timeout_ms })
 }
