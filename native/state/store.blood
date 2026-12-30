@@ -27,6 +27,7 @@ pub struct BucketSpec {
     priv corrupt: CorruptPolicy
     priv older: VersionPolicy
     priv discard_newer: bool
+    priv require_consent_owner: bool = false
 }
 
 pub struct Bucket {
@@ -85,7 +86,7 @@ fn now_ms() -> u64 needs { std.sys.Clock } {
     if ns > 0 { ns.to_u64() / 1_000_000 } else { 0 }
 }
 
-fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+fn stage_atomic_bytes(path: str, mode: Option<u32>) -> Result<std.sys.AtomicFile, StoreError> needs { std.sys.Fs } {
     let .Ok(parent) = try std.path.parent(path.clone()) else {
         return .Err(io_error("path", path.clone(), "State path has no parent directory.", "Use an absolute state path."))
     }
@@ -99,10 +100,13 @@ fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<
             .Err(_) => 420u32,
         },
     }
-    let file = match try std.sys.AtomicFile.create(path.clone(), chosen) {
-        .Ok(file) => file,
-        .Err(_) => return .Err(io_error("write", path.clone(), "Could not stage a state write.", "Check that the Lando data root is writable."))
+    match try std.sys.AtomicFile.create(path.clone(), chosen) {
+        .Ok(file) => .Ok(file),
+        .Err(_) => .Err(io_error("write", path.clone(), "Could not stage a state write.", "Check that the Lando data root is writable.")),
     }
+}
+
+fn finish_atomic_bytes(move file: std.sys.AtomicFile, path: str, content: Vec<u8>) -> Result<(), StoreError> needs { std.sys.Fs } {
     if (try file.write_all(content.clone())).is_err() {
         file.abort()
         return .Err(io_error("write", path.clone(), "Could not write state bytes.", "Check free disk space and retry."))
@@ -111,6 +115,11 @@ fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<
         .Ok(_) => .Ok(()),
         .Err(_) => .Err(io_error("write", path.clone(), "Could not publish the state file.", "Check that the Lando data root is writable.")),
     }
+}
+
+fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+    let file = stage_atomic_bytes(path, mode)?
+    finish_atomic_bytes(move file, path, content)
 }
 
 fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
@@ -123,6 +132,50 @@ fn read_bytes(path: str) -> Result<Option<Vec<u8>>, StoreError> needs { std.sys.
         .Err(error) => if error.kind is std.sys.IoKind.NotFound { .Ok(.None) }
             else { .Err(io_error("read", path.clone(), "Could not read the state file.", "Check permissions on the Lando data root.")) },
     }
+}
+
+fn consent_access_error(path: str, message: str) -> StoreError {
+    io_error("unsafe-consent", path, message,
+        "Restore a regular approval file owned by your account without group or other write access, then review the project again.")
+}
+
+fn consent_stat(path: str, info: std.sys.Stat) -> Result<(), StoreError> {
+    if info.kind is .Symlink { return .Err(consent_access_error(path, "The approval file is a symbolic link.")) }
+    if !(info.kind is .File) { return .Err(consent_access_error(path, "The approval file is not a regular file.")) }
+    if (info.mode & 18u16) != 0 { return .Err(consent_access_error(path, "The approval file is group- or world-writable.")) }
+    .Ok(())
+}
+
+fn consent_read_error(path: str) -> StoreError {
+    io_error("read", path, "Could not safely read the approval file.", "Check permissions and retry.")
+}
+
+fn read_consent_bytes(path: str) -> Result<Option<Vec<u8>>, StoreError> needs { std.sys.Fs, StateHost } {
+    let named = match try std.sys.Fs.lstat(path) {
+        .Ok(info) => info,
+        .Err(e) => if e.kind is .NotFound { return .Ok(.None) } else { return .Err(consent_read_error(path)) },
+    }
+    consent_stat(path, named)?
+    let .Ok(fd) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else {
+        return .Err(consent_read_error(path))
+    }
+    defer { std.sys.close_quiet(move fd) }
+    let .Ok(opened) = try std.sys.Fs.stat_fd(fd) else { return .Err(consent_read_error(path)) }
+    consent_stat(path, opened)?
+    if opened != named { return .Err(consent_access_error(path, "The approval file changed while opening it.")) }
+    match StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) {
+        0 => {},
+        -2 => return .Err(consent_access_error(path, "The approval file belongs to another user.")),
+        _ => return .Err(consent_access_error(path, "Could not verify the approval file owner.")),
+    }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_fd(fd, std.sys.MAX_FILE_LEN) else {
+        return .Err(consent_read_error(path))
+    }
+    if (try std.sys.Fs.stat_fd(fd)) != .Ok(opened) ||
+        (try std.sys.Fs.lstat(path)) != .Ok(opened) {
+        return .Err(consent_access_error(path, "The approval file changed while reading it."))
+    }
+    .Ok(.Some(bytes.into_vec()))
 }
 
 fn encode_envelope_bytes(version: u64, data: Json, written_by: str, codec: BucketCodec) -> Vec<u8> {
@@ -149,8 +202,9 @@ fn encode_envelope_bytes(version: u64, data: Json, written_by: str, codec: Bucke
     }
 }
 
-fn read_envelope(raw: Vec<u8>, path: str) -> Result<Envelope, StoreError> {
+fn read_envelope(raw: Vec<u8>, path: str, consent: bool = false) -> Result<Envelope, StoreError> {
     if raw.len() >= 8 && raw[0] == 0x4cu8 && raw[1] == 0x53u8 && raw[2] == 0x42u8 && raw[3] == 0x31u8 {
+        if consent { return .Err(decode_error(path, "An approval file must use a JSON state envelope.")) }
         let version = (raw[4].to_u64() << 24) | (raw[5].to_u64() << 16) | (raw[6].to_u64() << 8) | raw[7].to_u64()
         let body = raw.slice(8, raw.len())
         let .Ok(text) = try std.bytes.to_str(body) else { return .Err(decode_error(path.clone(), "Binary state payload is not valid UTF-8.")) }
@@ -159,6 +213,9 @@ fn read_envelope(raw: Vec<u8>, path: str) -> Result<Envelope, StoreError> {
     }
     let .Ok(text) = try std.bytes.to_str(raw) else { return .Err(decode_error(path.clone(), "State file is not valid UTF-8.")) }
     let .Some(root) = parse_json(text) else { return .Err(decode_error(path.clone(), "State file is not valid JSON.")) }
+    if consent && !distinct_members(root) {
+        return .Err(decode_error(path, "The approval file contains duplicate JSON members."))
+    }
     let .Some(version_value) = root.get("version") else { return .Err(decode_error(path.clone(), "State envelope is missing version.")) }
     let .Some(version) = Json.as_u64(version_value) else { return .Err(decode_error(path.clone(), "State envelope version is not an integer.")) }
     let .Some(data) = root.get("data") else { return .Err(decode_error(path.clone(), "State envelope is missing data.")) }
@@ -182,18 +239,21 @@ fn acquire_bucket_lock(bucket: Bucket) -> Result<LockHandle, StoreError>
         resource: bucket.spec.key.clone(),
     }
     let options = LockOptions { wait: .Operation, timeout_ms: .Some(120000) }
-    match lock_acquire_simple(LockLocation.Target { path: bucket.path.clone() }, owner, options) {
+    let location: LockLocation = if bucket.spec.require_consent_owner {
+        .Sentinel { path: "${bucket.path}.lck" }
+    } else { .Target { path: bucket.path.clone() } }
+    match lock_acquire_simple(location, owner, options) {
         .Ok(handle) => .Ok(handle),
         .Err(error) => .Err(lock_error(error, bucket.spec.key.clone(), bucket.path.clone())),
     }
 }
 
-fn read_unlocked(bucket: Bucket) -> Result<Option<Json>, StoreError> needs { std.sys.Fs, std.sys.Clock } {
-    let .Ok(found) = read_bytes(bucket.path.clone()) else {
-        return .Err(io_error("read", bucket.path.clone(), "Could not read the state file.", "Check permissions on the Lando data root."))
-    }
+fn read_unlocked(bucket: Bucket) -> Result<Option<Json>, StoreError> needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    let found = if bucket.spec.require_consent_owner {
+        read_consent_bytes(bucket.path)?
+    } else { read_bytes(bucket.path)? }
     let .Some(raw) = found else { return .Ok(.None) }
-    let envelope = match read_envelope(raw, bucket.path.clone()) {
+    let envelope = match read_envelope(raw, bucket.path.clone(), bucket.spec.require_consent_owner) {
         .Ok(envelope) => envelope,
         .Err(error) => {
             match bucket.spec.corrupt {
@@ -230,11 +290,19 @@ fn read_unlocked(bucket: Bucket) -> Result<Option<Json>, StoreError> needs { std
     .Ok(.Some(envelope.data))
 }
 
-fn write_unlocked(bucket: Bucket, value: Json) -> Result<(), StoreError> needs { std.sys.Fs } {
+fn write_unlocked(bucket: Bucket, value: Json) -> Result<(), StoreError> needs { std.sys.Fs, StateHost } {
     if bucket.spec.version == 0 {
         return .Err(io_error("version", bucket.path.clone(), "Bucket version must be at least 1.", "Declare an integer version from 1."))
     }
     let bytes = encode_envelope_bytes(bucket.spec.version, value, "4.0.0-dev+native", bucket.spec.codec)
+    if bucket.spec.require_consent_owner {
+        let file = stage_atomic_bytes(bucket.path.clone(), bucket.spec.mode)?
+        if StateHost.consent_mode(file.borrow_fd().raw_fd()) != 0 {
+            file.abort()
+            return .Err(consent_access_error(bucket.path, "Could not set private permissions on the approval file."))
+        }
+        return finish_atomic_bytes(move file, bucket.path, bytes)
+    }
     write_atomic_bytes(bucket.path.clone(), bytes, bucket.spec.mode)
 }
 
@@ -262,6 +330,11 @@ pub fn Bucket.read(bucket: Bucket) -> Result<Option<Json>, StoreError>
 
 pub fn Bucket.mutate(bucket: Bucket, change: (Option<Json>) -> Change) -> Result<Option<Json>, StoreError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    bucket.update({ previous => .Ok(change(previous)) })
+}
+
+pub fn Bucket.update(bucket: Bucket, change: (Option<Json>) -> Result<Change, StoreError>) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let handle = match acquire_bucket_lock(bucket.clone()) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
@@ -273,7 +346,14 @@ pub fn Bucket.mutate(bucket: Bucket, change: (Option<Json>) -> Change) -> Result
             return .Err(error)
         },
     }
-    let outcome: Option<Json> = match change(current.clone()) {
+    let next = match change(current.clone()) {
+        .Ok(value) => value,
+        .Err(error) => {
+            handle.release()
+            return .Err(error)
+        },
+    }
+    let outcome: Option<Json> = match next {
         .Keep => current.clone(),
         .Set(value) => match write_unlocked(bucket.clone(), value.clone()) {
             .Ok(_) => .Some(value),

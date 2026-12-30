@@ -2,7 +2,7 @@ Package {
     name: "state"
     caps: [.Fs, .Env, .Clock, .Process]
     ffi: Ffi {
-        symbols: ["lando_state_fd_owner_v1"]
+        symbols: ["lando_state_fd_owner_v1", "lando_state_consent_owner_v1", "lando_state_consent_mode_v1"]
         common: Link { c_sources: ["host.c"] }
     }
     deps: [Dep { name: "yaml", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d", path: "pkg/yaml" }, caps: [] }]

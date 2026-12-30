@@ -1,0 +1,229 @@
+namespace trust
+
+@derive(Eq, Show)
+pub struct ProjectRecord {
+    pub canonical_root: str
+    pub scope: str
+    pub digest: Digest
+}
+
+// Callers construct these from the current observation, not from approval receipts.
+@derive(Eq, Show)
+pub struct ProjectGrant {
+    pub scope: str
+    pub first: Digest
+    pub additional: Vec<Digest> = []
+    pub item: ApprovalItem
+}
+
+@derive(Eq, Show)
+pub struct ApprovalItem {
+    pub kind: str
+    pub file: str
+    pub path: Vec<state.Json> = []
+    pub detail: Vec<str> = []
+    pub outside: Option<state.Json> = .None
+    pub changed: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProjectMode { Ask, NonInteractive, Check, Preview, Replace }
+
+pub struct ProjectRequest {
+    pub root: ProjectRoot
+    pub grants: Vec<ProjectGrant>
+    pub mode: ProjectMode
+    pub temporary: Vec<ProjectRecord> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum PluginScope { System, User, App }
+
+@derive(Eq, Show)
+pub struct PluginIdentity {
+    pub name: str
+    pub scope: PluginScope
+    pub root: str
+    pub link: str = ""
+    pub digest: Digest
+}
+
+@derive(Eq, Show)
+pub enum PluginRecord {
+    Review(PluginIdentity),
+    Activation { plugin: PluginIdentity, app_root: str },
+    Effects { plugin: PluginIdentity, app_root: str, effects_digest: Digest },
+}
+
+pub enum Request {
+    Project(ProjectRequest),
+    Plugin(PluginRecord),
+    Unverified(Refusal),
+}
+
+pub enum Records {
+    Project(Vec<ProjectRecord>),
+    Plugin(Vec<PluginRecord>),
+    Unavailable(state.StoreError),
+}
+
+pub enum ApprovalIntent {
+    Project(ProjectIntent),
+    Plugin(PluginIntent),
+}
+
+pub struct ProjectIntent {
+    priv request: ProjectRequest
+    priv missing: Vec<ProjectGrant>
+    priv prior: Vec<ProjectRecord>
+    pub items: Vec<ApprovalItem>
+}
+
+pub struct PluginIntent {
+    priv requested: PluginRecord
+    priv missing: PluginRecord
+}
+
+pub fn PluginIntent.missing(intent: PluginIntent) -> PluginRecord { intent.missing.clone() }
+
+pub enum Refusal {
+    Project(HostApprovalRequired),
+    PluginStore(state.StoreError),
+    WrongRecordKind,
+    ChangedPlugin,
+}
+
+pub struct HostApprovalRequired {
+    pub app_root: str
+    pub items: Vec<ApprovalItem>
+    pub message: str
+    pub remediation: str
+}
+
+pub enum Decision { Allowed, Needs(ApprovalIntent), Refused(Refusal) }
+
+pub fn script_grant(relative: str, physical: str, bytes: Vec<u8>, item: ApprovalItem) -> ProjectGrant {
+    ProjectGrant {
+        scope: "script:$relative", item: item.clone(),
+        first: project_digest("script", .List([.Str(physical.clone()), .Str(bytes_digest(bytes).text())])),
+    }
+}
+
+fn project_rows(canonical_root: str, grant: ProjectGrant) -> Vec<ProjectRecord> {
+    let rows = [ProjectRecord { canonical_root: canonical_root.clone(), scope: grant.scope.clone(), digest: grant.first.clone() }]
+    for digest in grant.additional {
+        rows.push(ProjectRecord { canonical_root: canonical_root.clone(), scope: grant.scope.clone(), digest: digest.clone() })
+    }
+    rows
+}
+
+fn covering(row: ProjectRecord, replace: bool) -> Vec<ProjectRecord> {
+    let candidates = [row.clone()]
+    if !replace && row.scope.starts_with("environment:") && row.scope != "environment:*" {
+        candidates.push(ProjectRecord {
+            canonical_root: row.canonical_root.clone(), scope: "environment:*", digest: exposure_digest(.Str("*")),
+        })
+    }
+    candidates
+}
+
+fn first_saved(row: ProjectRecord, records: Vec<ProjectRecord>, replace: bool) -> Option<ProjectRecord> {
+    for candidate in covering(row, replace) {
+        if records.contains(candidate) { return .Some(candidate.clone()) }
+    }
+    .None
+}
+
+fn missing_grants(request: ProjectRequest, records: Vec<ProjectRecord>) -> Vec<ProjectGrant> {
+    let missing: Vec<ProjectGrant> = []
+    for grant in request.grants {
+        let covered = for row in project_rows(request.root.path(), grant) {
+            let replacement = request.mode == .Replace
+            if first_saved(row, request.temporary, replacement).is_none() &&
+                first_saved(row, records, replacement).is_none() { break false }
+        } else { true }
+        if !covered { missing.push(grant.clone()) }
+    }
+    missing
+}
+
+fn items_for(root: str, grants: Vec<ProjectGrant>, records: Vec<ProjectRecord>) -> Vec<ApprovalItem> {
+    let items: Vec<ApprovalItem> = []
+    for grant in grants {
+        let item = grant.item.clone()
+        let changed = !(grant.scope.starts_with("event:") || grant.scope.starts_with("env-file:") ||
+            grant.scope.starts_with("environment:") || grant.scope.starts_with("secret-reference:"))
+        if changed {
+            for row in records {
+                if row.canonical_root == root && row.scope == grant.scope { item.changed = true; break }
+            }
+        }
+        if !items.contains(item) { items.push(item) }
+    }
+    items
+}
+
+fn project_refusal(root: str, items: Vec<ApprovalItem>, message: str, remediation: str) -> Refusal {
+    .Project(HostApprovalRequired { app_root: root.clone(), items: items.clone(), message: message.clone(), remediation: remediation.clone() })
+}
+
+fn store_refusal(request: ProjectRequest, error: state.StoreError) -> Refusal {
+    let file = if request.grants.is_empty() { request.root.path() } else { request.grants[0].item.file.clone() }
+    project_refusal(request.root.path(), [ApprovalItem {
+        kind: "approval-store", file, detail: [error.message.clone()],
+    }], "Lando could not read or write your saved approvals.", error.remediation)
+}
+
+pub fn declined(intent: ProjectIntent) -> Refusal {
+    project_refusal(intent.request.root.path(), intent.items,
+        "You didn't approve this, so Lando didn't do it.", "Run the command again if you change your mind.")
+}
+
+fn decide_project(request: ProjectRequest, records: Vec<ProjectRecord>) -> Decision {
+    let missing = missing_grants(request, records)
+    if request.mode == .Replace {
+        let items = items_for(request.root.path(), request.grants, [])
+        return .Needs(.Project(ProjectIntent { request: request.clone(), missing, prior: records.clone(), items }))
+    }
+    if missing.is_empty() { return .Allowed }
+    let items = items_for(request.root.path(), missing, records)
+    match request.mode {
+        .Ask | .Replace => .Needs(.Project(ProjectIntent {
+            request: request.clone(), missing, prior: records.clone(), items,
+        })),
+        .NonInteractive | .Check | .Preview => .Refused(project_refusal(request.root.path(), items,
+            if request.mode == .Check { "The listed items are not approved, or they changed after Lando asked about them." }
+            else { "This project needs your approval to use your computer." },
+            if request.mode == .Preview { "Review the listed items, then run `lando app:trust`." }
+            else { "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`." })),
+    }
+}
+
+fn plugin_prerequisites(wanted: PluginRecord) -> Vec<PluginRecord> {
+    match wanted {
+        .Review(_) => [],
+        .Activation { plugin, .. } => [.Review(plugin.clone())],
+        .Effects { plugin, app_root, .. } => [.Review(plugin.clone()), .Activation { plugin: plugin.clone(), app_root: app_root.clone() }],
+    }
+}
+
+pub fn decide(request: Request, records: Records) -> Decision {
+    match (request, records) {
+        (.Unverified(error), _) => .Refused(error.clone()),
+        (.Project(project), .Project(rows)) => decide_project(project, rows),
+        (.Project(project), .Unavailable(error)) =>
+            if project.grants.is_empty() && project.mode != .Replace { .Allowed } else { .Refused(store_refusal(project, error)) },
+        (.Plugin(_), .Unavailable(error)) => .Refused(.PluginStore(error.clone())),
+        (.Plugin(wanted), .Plugin(rows)) => {
+            let required = plugin_prerequisites(wanted)
+            required.push(wanted.clone())
+            for need in required {
+                if !rows.contains(need) {
+                    return .Needs(.Plugin(PluginIntent { requested: wanted.clone(), missing: need.clone() }))
+                }
+            }
+            .Allowed
+        },
+        (.Project(_), .Plugin(_)) | (.Plugin(_), .Project(_)) => .Refused(.WrongRecordKind),
+    }
+}

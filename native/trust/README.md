@@ -27,14 +27,14 @@ pairs for paths whose physical destination differs.
 | Trigger | Scope and exact digest input |
 | --- | --- |
 | Enabled host tooling command or dynamic host variable command; a reached project task is covered even when requested indirectly | `tooling:<name>`: `H("tooling", [name, task, ...captures])`. The task is the reviewed declaration. |
-| Active host event step, including host work reached through a `lando:` step or its event hooks | `event:<event>`: `H("event-command", [event, declaredStep, ...outsideTargets, ...captures])`. Outside targets are the physical outside paths of the step's literal paths, in discovery order; the event step's list index is not included. Reached tasks, scripts and further hooks have their own grants. |
+| Active host event step, including host work reached through a `lando:` step or its event hooks | `event:<event>`: `H("event-command", [event, declaredStep, ...outsideTargets, ...captures])`. Targets are ordered observations of literal paths: `{kind: "file" / "dangling" / "inside", target}` or `{kind: "unreadable"}`. The `inside` observation applies only to a folder; a proven in-project file has no entry. The event step's list index is not included. Reached tasks, scripts and further hooks have their own grants. |
 | Execution of a project `.lando/scripts/` command | `script:<relativePath>`: `H("script", [physicalPath, sha256Hex(fileBytes)])`. Check resolution and bytes again and run the reviewed snapshot. |
 | Selected executable TypeScript Landofile layer, before loading it | `typescript:<relativePath>`: SHA-256 of canonical JSON `["lando-typescript-approval", 3, physicalSources, hashesByPhysicalPath, closureEdges, closureLinks]`. Hashes cover bytes of the selected entry and all observed file dependencies. Edges carry importer, resolution mode, literal specifier and target. An unresolvable, nonliteral or unstable closure is not approvable. |
 | Git include needs host credentials (not anonymous access or a cache hit that needs no credentials) | `git:<H("git-repository", url)>`: `H("git-credentials", [url, authentication])` using the selected URL and authentication mode. |
 | Outside bind or config mount | `bind:<service>:<target>`: `E(["read", target, physicalSource, excludes], [])`; add the corresponding `"write"` digest for a writable mount. Default excludes are `[]`. |
 | Outside env file or image build context | `env-file:<JSON of authored list path without index>` or `build-context:<service>`: `E(physicalPath, [])`. Paths resolve relative to the applicable source; neither file bytes nor build tree contents are in this grant. |
 | Outside secret file actually granted to a service or build | `secret-file:<name>`: for each authored recipient, `E([physicalPath, service, ["file", target] or ["build", id], uid, gid, mode], [])`. Without an authored recipient, `E([physicalPath], [])`. |
-| Effective `privileged`, added capabilities beyond the common defaults, devices, GPUs, reserved devices, loosening `security_opt`, or remote-output logging | `container-security:<JSON of setting path>`: `E(part, links)` per part. Scalar and non-list settings use the value. `cap_add` uses the additional capabilities after `cap_drop`; `security_opt` groups loosening entries by option name in order, with seccomp file content represented by the reviewed profile digest. Other lists use each entry and include resolved host-device links. Where no parts can be split, the value is the part. |
+| Effective `privileged`, added capabilities beyond the common defaults, devices, GPUs, reserved devices, loosening `security_opt`, or remote-output logging | `container-security:<JSON of setting path>`: `E(part, links)` per part. Scalar and non-list settings use the value. `cap_add` uses the additional capabilities after `cap_drop`; `security_opt` groups loosening entries by option name in order, replacing each inline or read seccomp profile with `["seccomp", sha256Hex(profileTextWithoutWhitespaceOutsideStrings)]`. Other lists use each entry and include resolved host-device links. Where no parts can be split, the value is the part. |
 | Host-target readiness command | `readiness-command:<JSON of setting path>`: `E(command, [])` for the executable plan, using the authored command value at review. |
 | Host SSH or GPG agent forwarding | `agent-forwarding:<JSON of setting path>`: `E([...exposedAuthoredValues, resolvedAgent], links)`; include the configured socket's link if it resolves elsewhere. |
 | A project reads a set host environment variable during evaluation, include loading, a container task/event, a used environment-backed secret, or proxy credential inheritance | `environment:<name>`: `E(name, [])`. Dynamic/all-environment reads use `"*"`. A saved `environment:*` with `E("*", [])` also covers each named read, except during a replacement review. No variable values are hashed. |
@@ -142,6 +142,39 @@ separate and never grants native execution.
   `plugin:trust` and `meta:plugin:trust-authoring-root` manage the two
   name/path lists of `plugin-trust.yml` for reference plugins. Native
   authorization never reads or writes that file.
+- **Unavailable owner proof.** The state adapter can prove the owner and
+  mode of the opened record on POSIX. On Windows it fails closed rather
+  than trusting permissions it cannot prove.
+
+## Consumer boundary and proof
+
+- `ops` and `run`: pin via `observe_project_root`, collect current grants,
+  and call `check_project`. Use `Check` at the point where a reviewed
+  event, task, script, or exposure is about to take effect. A caller must
+  keep the verified execution snapshot or re-observe it; do not cache an
+  `Allowed` decision across a prompt, plan reuse, or a new command.
+- `cli`: `Ask` produces `Needs`; `NonInteractive`, `Preview`, and `Check`
+  never ask. Only pass an affirmative decision to `approve_project`; its
+  observer runs under the write lock. `Replace` is the explicit review
+  transaction for `app:trust`, even if no new items need approval.
+- `sdk`: use `check_plugin`, review only `PluginIntent.missing()`, and
+  pass an affirmative answer and fresh observer to `approve_plugin`.
+  Re-observe before activation or use of effects. Revoke by registration
+  before removal or replacement. This is the consent store, not a second
+  package registry.
+
+`trust/caller` is a compiling test consumer of the public package, not a
+shipping Lando command. It exercises host tooling, a host event, and a
+service's named environment read. Its differential runs the real reference
+`app:trust`, host tooling and dry-run start against the same projects and
+state files. The package does not implement the consumers' full grant
+discovery, prompt UI, TypeScript execution, or process execution.
+
+```sh
+cd native
+.local/blood/blood --frozen build trustcaller.main --release -o /tmp/opencode/trustcaller
+python3 -B trust/test-differential.py /path/to/reference-lando /tmp/opencode/trustcaller
+```
 
 Reference entry points: `engine/src/project-approval/`,
 `landofile/src/typescript-approval-content.ts`,
