@@ -28,17 +28,17 @@ fn exec_base(client: Client, plan: plan.AppPlanBase, service_name: str, argv: Ve
     match found {
         .None => fail Failure.Refused { message: "Service ${service_name} has no container.".clone() },
         .Some(inspect) => {
-            verify_container_owned(plan, service.name, inspect)?
+            let owned = verify_container_owned(plan, service.name, inspect)?
             let running = match inspect.State {
                 .Some(state) => state.Running,
                 .None => false,
             }
             if !running { fail Failure.Refused { message: "Service ${service_name} is not running.".clone() } }
+            let (stdout, exit_code, stderr) = exec_argv(client, owned_container_id(owned), argv, options.user, options.cwd,
+                options.env, control, options.stdin, options.tty)?
+            return ExecResult { exit_code, stdout, stderr }
         },
     }
-    let (stdout, exit_code, stderr) = exec_argv(client, container, argv, options.user, options.cwd,
-        options.env, control, options.stdin, options.tty)?
-    ExecResult { exit_code, stdout, stderr }
 }
 
 pub struct LogChunk {
@@ -60,7 +60,12 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
         .Some(value) => value,
         .None => fail Failure.MissingService { service: service_name.clone() },
     }
-    let container = container_name(plan, service.name)
+    let container_name_value = container_name(plan, service.name)
+    let found = inspect_container(client, container_name_value, control)?
+    let container = match found {
+        .Some(inspect) => owned_container_id(verify_container_owned(plan, service.name, inspect)?),
+        .None => return .None,
+    }
     let params = Vec.new<(str, str)>()
     params.push(("stdout", "true"))
     params.push(("stderr", "true"))
@@ -159,16 +164,21 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         .Err(_) => fail Failure.InvalidJson { operation: "container.list" },
     }
     for row in rows {
-        let labels = match row.Labels {
-            .Some(map) => labels_from_map(map),
-            .None => Labels {},
+        if row.Id.is_empty() { continue }
+        let found = inspect_container(client, row.Id, control)?
+        match found {
+            .None => continue,
+            .Some(inspect) => {
+                let labels = container_labels_of(inspect)
+                let service = labels.service ?? ""
+                if service.is_empty() {
+                    fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+                }
+                let owned = claim_container(plan, service, inspect)?
+                remove_container_by_id(client, owned_container_id(owned), control)?
+                report.containers += 1
+            },
         }
-        let service = labels.service ?? ""
-        if service.is_empty() || !container_labels_owned(plan, service, labels) {
-            fail Failure.Refused { message: "Container ${row.Id} carries an app label without coherent ownership; refusing to remove it.".clone() }
-        }
-        remove_container_by_id(client, row.Id, control)?
-        report.containers += 1
     }
     let networks = Vec.new<str>()
     if app_network_name(plan) is .Some(raw) { networks.push(raw.clone()) }
@@ -195,10 +205,11 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .Some(map) => labels_from_map(map),
             .None => Labels {},
         }
-        if !network_labels_owned(plan, name, labels) {
-            fail Failure.Refused { message: "Network ${name} is not verifiably owned by this app; refusing to remove it.".clone() }
+        if found.Id.is_empty() || !network_labels_owned(plan, name, labels) {
+            fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
         }
-        let id = if found.Id.is_empty() { name.clone() } else { found.Id.clone() }
+        let owned = owned_network(found.Id)
+        let id = owned_network_id(owned)
         let mut_own_app_network = false
         match app_network_name(plan) {
             .Some(app_name) => if app_name == name { mut_own_app_network = true },
@@ -230,9 +241,27 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
                 .None => Labels {},
             }
             if !volume_labels_owned(plan, store, labels) {
-                fail Failure.Refused { message: "Volume ${store.name} is not verifiably owned by this app; refusing to remove it.".clone() }
+                fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
-            let deleted = delete(client, volume_path(client, store.name), control, "volume.remove")?
+            let claimed = owned_volume(store.name, labels.instance ?? "")
+            let again = get(client, volume_path(client, owned_volume_name(claimed)), control, "volume.inspect")?
+            if again.status == 404 { continue }
+            if again.status != 200 {
+                fail Failure.Http { operation: "volume.inspect", status: again.status, body: body_text(again) }
+            }
+            let again_found = match try std.json.decode<VolumeInspect>(body_text(again)) {
+                .Ok(value) => value,
+                .Err(_) => fail Failure.InvalidJson { operation: "volume.inspect" },
+            }
+            let again_labels = match again_found.Labels {
+                .Some(map) => labels_from_map(map),
+                .None => Labels {},
+            }
+            if !volume_labels_owned(plan, store, again_labels) {
+                fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+            }
+            if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
+            let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?
             if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
                 fail Failure.Http { operation: "volume.remove", status: deleted.status, body: body_text(deleted) }
             }
@@ -329,7 +358,10 @@ fn inspect_base(client: Client, plan: plan.AppPlanBase, service_name: str, contr
     let found = inspect_container(client, container, control)?
     match found {
         .None => .None,
-        .Some(inspect) => .Some(observation_from_inspect(inspect, service.name)),
+        .Some(inspect) => {
+            let _owned = verify_container_owned(plan, service.name, inspect)?
+            .Some(observation_from_inspect(inspect, service.name))
+        },
     }
 }
 
@@ -587,9 +619,11 @@ pub fn LogStream.close(move stream: LogStream) needs { std.sys.Net, std.sys.Poll
     follower.close()
 }
 
-pub fn remove(client: Client, record: plan.AppliedAppPlan, token: CancelToken, volumes: bool)
+pub fn remove(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken, volumes: bool)
     -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    remove_base(client, record.topology(), control_of(token), volumes)?
+    let plan = verified_plan(target)
+    require_locked_app(locked, plan)?
+    remove_base(client, plan, control_of(token), volumes)?
 }
 
 pub fn observe(client: Client, target: ObserveTarget, token: CancelToken)

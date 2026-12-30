@@ -1,0 +1,438 @@
+namespace state
+
+@derive(Eq, Show)
+pub enum Json { Null, Bool(bool), Num(str), Str(str), List(Vec<Json>), Obj(Vec<Field>) }
+
+@derive(Eq, Show)
+pub struct Field { pub key: str, pub value: Json }
+
+pub fn Json.as_u64(value: Json) -> Option<u64> {
+    match value {
+        Json.Num(text) => {
+            let parsed: Option<u64> = try { .Some(std.num.parse_u64(text.trim())?) } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+            parsed
+        },
+        _ => .None,
+    }
+}
+
+pub fn Json.as_str_value(value: Json) -> Option<str> {
+    match value {
+        Json.Str(text) => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+pub fn is_object(value: Json) -> bool {
+    match value {
+        Json.Obj(_) => true,
+        _ => false,
+    }
+}
+
+struct Cursor { text: str, at: u64 }
+
+fn skip_ws(c: Cursor) -> Cursor {
+    let at = c.at
+    while at < c.text.len() {
+        let b = c.text.byte(at)
+        if b == 32 || b == 9 || b == 10 || b == 13 { at += 1 } else { break }
+    }
+    Cursor { text: c.text.clone(), at }
+}
+
+fn parse_string(c: Cursor) -> Option<(Json, Cursor)> {
+    if c.at >= c.text.len() || c.text.byte(c.at) != 34u8 { return .None }
+    let at = c.at + 1
+    let out = std.bytes.Bytes.new()
+    while at < c.text.len() {
+        let b = c.text.byte(at)
+        if b == 34u8 {
+            let .Ok(value) = try std.bytes.to_str(out.view_of()) else { return .None }
+            return .Some((Json.Str(value), Cursor { text: c.text.clone(), at: at + 1 }))
+        }
+        if b < 32u8 { return .None }
+        if b == 92u8 {
+            at += 1
+            if at >= c.text.len() { return .None }
+            let esc = c.text.byte(at)
+            if esc == 110u8 { out.push_byte(10) } else if esc == 114u8 { out.push_byte(13) }
+            else if esc == 116u8 { out.push_byte(9) } else if esc == 98u8 { out.push_byte(8) }
+            else if esc == 102u8 { out.push_byte(12) } else if esc == 34u8 { out.push_byte(34) }
+            else if esc == 92u8 { out.push_byte(92) } else if esc == 47u8 { out.push_byte(47) }
+            else if esc == 117u8 {
+                if at + 4 >= c.text.len() { return .None }
+                let code = 0u32
+                for k in 1..5 {
+                    let h = c.text.byte(at + k)
+                    let nib = if h >= 48u8 && h <= 57u8 { (h - 48u8).to_u32() }
+                        else if h >= 97u8 && h <= 102u8 { (h - 87u8).to_u32() }
+                        else if h >= 65u8 && h <= 70u8 { (h - 55u8).to_u32() } else { return .None }
+                    code = code * 16u32 + nib
+                }
+                if code >= 0xd800u32 && code <= 0xdfffu32 { return .None }
+                let one = ""
+                one.push_char(std.text.Char(code))
+                out.push_str(one)
+                at += 4
+            } else { return .None }
+            at += 1
+            continue
+        }
+        out.push_byte(b)
+        at += 1
+    }
+    .None
+}
+
+fn parse_number(c: Cursor) -> Option<(Json, Cursor)> {
+    let at = c.at
+    let start = at
+    if at < c.text.len() && c.text.byte(at) == 45u8 { at += 1 }
+    let digits = 0u64
+    while at < c.text.len() {
+        let b = c.text.byte(at)
+        if b >= 48u8 && b <= 57u8 { digits += 1; at += 1 } else { break }
+    }
+    if digits == 0 { return .None }
+    if at < c.text.len() && c.text.byte(at) == 46u8 {
+        at += 1
+        let frac = 0u64
+        while at < c.text.len() {
+            let b = c.text.byte(at)
+            if b >= 48u8 && b <= 57u8 { frac += 1; at += 1 } else { break }
+        }
+        if frac == 0 { return .None }
+    }
+    if at < c.text.len() && (c.text.byte(at) == 101u8 || c.text.byte(at) == 69u8) {
+        at += 1
+        if at < c.text.len() && (c.text.byte(at) == 43u8 || c.text.byte(at) == 45u8) { at += 1 }
+        let exp = 0u64
+        while at < c.text.len() {
+            let b = c.text.byte(at)
+            if b >= 48u8 && b <= 57u8 { exp += 1; at += 1 } else { break }
+        }
+        if exp == 0 { return .None }
+    }
+    .Some((Json.Num(c.text[start..at].clone()), Cursor { text: c.text.clone(), at }))
+}
+
+fn parse_value(c: Cursor, depth: u64) -> Option<(Json, Cursor)> {
+    if depth > 128 { return .None }
+    let c = skip_ws(c)
+    if c.at >= c.text.len() { return .None }
+    let b = c.text.byte(c.at)
+    if b == 34u8 { return parse_string(c) }
+    if b == 45u8 || b >= 48u8 && b <= 57u8 { return parse_number(c) }
+    if c.text[c.at..c.text.len()].starts_with("true") {
+        return .Some((Json.Bool(true), Cursor { text: c.text.clone(), at: c.at + 4 }))
+    }
+    if c.text[c.at..c.text.len()].starts_with("false") {
+        return .Some((Json.Bool(false), Cursor { text: c.text.clone(), at: c.at + 5 }))
+    }
+    if c.text[c.at..c.text.len()].starts_with("null") {
+        return .Some((Json.Null, Cursor { text: c.text.clone(), at: c.at + 4 }))
+    }
+    if b == 91u8 {
+        let at = c.at + 1
+        let items = Vec.new<Json>()
+        let current = Cursor { text: c.text.clone(), at }
+        current = skip_ws(current)
+        if current.at < current.text.len() && current.text.byte(current.at) == 93u8 {
+            return .Some((Json.List(items), Cursor { text: c.text.clone(), at: current.at + 1 }))
+        }
+        loop {
+            let .Some((item, next)) = parse_value(current, depth + 1) else { return .None }
+            items.push(item)
+            current = skip_ws(next)
+            if current.at >= current.text.len() { return .None }
+            let sep = current.text.byte(current.at)
+            if sep == 93u8 {
+                return .Some((Json.List(items), Cursor { text: c.text.clone(), at: current.at + 1 }))
+            }
+            if sep != 44u8 { return .None }
+            current = Cursor { text: c.text.clone(), at: current.at + 1 }
+        }
+    }
+    if b == 123u8 {
+        let at = c.at + 1
+        let fields = Vec.new<Field>()
+        let current = Cursor { text: c.text.clone(), at }
+        current = skip_ws(current)
+        if current.at < current.text.len() && current.text.byte(current.at) == 125u8 {
+            return .Some((Json.Obj(fields), Cursor { text: c.text.clone(), at: current.at + 1 }))
+        }
+        loop {
+            let current2 = skip_ws(current)
+            let .Some((key_value, after_key)) = parse_string(current2) else { return .None }
+            let key = match key_value { Json.Str(text) => text, _ => return .None }
+            let colon = skip_ws(after_key)
+            if colon.at >= colon.text.len() || colon.text.byte(colon.at) != 58u8 { return .None }
+            let start = Cursor { text: c.text.clone(), at: colon.at + 1 }
+            let .Some((value, next)) = parse_value(start, depth + 1) else { return .None }
+            fields.push(Field { key, value })
+            current = skip_ws(next)
+            if current.at >= current.text.len() { return .None }
+            let sep = current.text.byte(current.at)
+            if sep == 125u8 {
+                return .Some((Json.Obj(fields), Cursor { text: c.text.clone(), at: current.at + 1 }))
+            }
+            if sep != 44u8 { return .None }
+            current = Cursor { text: c.text.clone(), at: current.at + 1 }
+        }
+    }
+    .None
+}
+
+pub fn parse_json(text: str) -> Option<Json> {
+    let .Some((value, end)) = parse_value(Cursor { text: text.clone(), at: 0 }, 0) else { return .None }
+    let rest = skip_ws(end)
+    if rest.at != text.len() { return .None }
+    .Some(value)
+}
+
+fn padding(level: u64) -> str {
+    let out = ""
+    for _ in 0..level * 2 { out.push(" ") }
+    out
+}
+
+pub fn encode_json_pretty(value: Json) -> str { encode_pretty(value, 0) }
+
+fn encode_pretty(value: Json, level: u64) -> str {
+    match value {
+        Json.Obj(fields) => {
+            if fields.is_empty() { return "{}" }
+            let out = "{\n"
+            for i in 0..fields.len() {
+                out.push(padding(level + 1))
+                out.push(std.json.encode(fields[i].key.clone()))
+                out.push(": ")
+                out.push(encode_pretty(fields[i].value.clone(), level + 1))
+                if i + 1 < fields.len() { out.push(",") }
+                out.push("\n")
+            }
+            out.push(padding(level))
+            out.push("}")
+            out
+        },
+        Json.List(items) => {
+            if items.is_empty() { return "[]" }
+            let out = "[\n"
+            for i in 0..items.len() {
+                out.push(padding(level + 1))
+                out.push(encode_pretty(items[i].clone(), level + 1))
+                if i + 1 < items.len() { out.push(",") }
+                out.push("\n")
+            }
+            out.push(padding(level))
+            out.push("]")
+            out
+        },
+        other => encode_json(other),
+    }
+}
+
+pub fn encode_json(value: Json) -> str {
+    match value {
+        Json.Null => "null",
+        Json.Bool(v) => if v { "true" } else { "false" },
+        Json.Num(text) => text.clone(),
+        Json.Str(text) => std.json.encode(text.clone()),
+        Json.List(items) => {
+            let out = "["
+            let first = true
+            for item in items {
+                if !first { out.push(",") }
+                first = false
+                out.push(encode_json(item.clone()))
+            }
+            out.push("]")
+            out
+        },
+        Json.Obj(fields) => {
+            let out = "{"
+            let first = true
+            for field in fields {
+                if !first { out.push(",") }
+                first = false
+                out.push(std.json.encode(field.key.clone()))
+                out.push(":")
+                out.push(encode_json(field.value.clone()))
+            }
+            out.push("}")
+            out
+        },
+    }
+}
+
+/// Structural equality; object member order does not matter, as in JSON.
+pub fn json_eq(left: Json, right: Json) -> bool {
+    match left {
+        Json.Null => match right { Json.Null => true, _ => false },
+        Json.Bool(a) => match right { Json.Bool(b) => a == b, _ => false },
+        Json.Num(a) => match right { Json.Num(b) => a == b, _ => false },
+        Json.Str(a) => match right { Json.Str(b) => a == b, _ => false },
+        Json.List(a) => match right {
+            Json.List(b) => {
+                if a.len() != b.len() { return false }
+                for i in 0..a.len() { if !json_eq(a[i].clone(), b[i].clone()) { return false } }
+                true
+            },
+            _ => false,
+        },
+        Json.Obj(a) => match right {
+            Json.Obj(b) => {
+                if a.len() != b.len() { return false }
+                for field in a {
+                    let .Some(other) = right.get(field.key.clone()) else { return false }
+                    if !json_eq(field.value.clone(), other) { return false }
+                }
+                true
+            },
+            _ => false,
+        },
+    }
+}
+
+pub fn Json.get(value: Json, key: str) -> Option<Json> {
+    if value is Json.Obj(fields) {
+        for field in fields {
+            if field.key == key { return .Some(field.value.clone()) }
+        }
+    }
+    .None
+}
+
+pub fn Json.get_path(value: Json, path: Vec<str>) -> Option<Json> {
+    let cursor = value.clone()
+    for segment in path {
+        let .Some(next) = cursor.get(segment.clone()) else { return .None }
+        cursor = next
+    }
+    .Some(cursor.clone())
+}
+
+/// Deep assign one path, replacing non-object intermediates.
+pub fn Json.put_path(value: Json, path: Vec<str>, set: Json) -> Json {
+    if path.is_empty() { return set.clone() }
+    let key = path[0].clone()
+    let rest = path.slice(1, path.len())
+    let existing = value.get(key.clone())
+    let child = if rest.is_empty() {
+        set.clone()
+    } else {
+        let base = match existing {
+            .Some(existing_value) => if is_object(existing_value.clone()) { existing_value } else { Json.Obj(Vec.new<Field>()) },
+            .None => Json.Obj(Vec.new<Field>()),
+        }
+        base.put_path(rest, set.clone())
+    }
+    let fields = Vec.new<Field>()
+    let placed = false
+    let members = value.clone()
+    if members is Json.Obj(list) {
+        for member in list {
+            if member.key == key {
+                if !placed {
+                    fields.push(Field { key: key.clone(), value: child.clone() })
+                    placed = true
+                }
+            } else {
+                fields.push(member.clone())
+            }
+        }
+    }
+    if !placed { fields.push(Field { key: key.clone(), value: child.clone() }) }
+    Json.Obj(fields)
+}
+
+/// Remove one path if present. Removing from a non-object is a no-op.
+pub fn Json.remove_path(value: Json, path: Vec<str>) -> Json {
+    if path.is_empty() { return Json.Obj(Vec.new<Field>()) }
+    if !is_object(value.clone()) { return value.clone() }
+    let key = path[0].clone()
+    let rest = path.slice(1, path.len())
+    let fields = Vec.new<Field>()
+    let source = value.clone()
+    let Json.Obj(members) = source else { return value.clone() }
+    for member in members {
+        if member.key == key {
+            if rest.is_empty() { continue }
+            fields.push(Field { key: member.key.clone(), value: member.value.remove_path(rest) })
+        } else {
+            fields.push(member.clone())
+        }
+    }
+    Json.Obj(fields)
+}
+
+/// First non-object ancestor of a nested path, including values inside JSON parents.
+pub fn Json.blocking_ancestor(value: Json, path: Vec<str>) -> Option<Vec<str>> {
+    let cursor = value.clone()
+    if path.len() < 2 { return .None }
+    for index in 0..path.len() - 1 {
+        let segment = path[index]
+        let .Some(next) = cursor.get(segment.clone()) else { return .None }
+        if !is_object(next.clone()) { return .Some(path.slice(0, index + 1)) }
+        cursor = next
+    }
+    .None
+}
+
+pub fn same_path(left: Vec<str>, right: Vec<str>) -> bool {
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() { if left[i] != right[i] { return false } }
+    true
+}
+
+pub fn path_key(path: Vec<str>) -> str {
+    let out = ""
+    let first = true
+    for segment in path {
+        if !first { out.push_byte(31) }
+        first = false
+        out.push(segment.clone())
+    }
+    out
+}
+
+pub fn path_prefix_of(prefix: Vec<str>, path: Vec<str>) -> bool {
+    if prefix.len() > path.len() { return false }
+    for i in 0..prefix.len() { if prefix[i] != path[i] { return false } }
+    true
+}
+
+pub fn ordinal_cmp(left: str, right: str) -> i32 {
+    let n = if left.len() < right.len() { left.len() } else { right.len() }
+    for i in 0..n {
+        if left.byte(i) < right.byte(i) { return -1 }
+        if left.byte(i) > right.byte(i) { return 1 }
+    }
+    if left.len() < right.len() { return -1 }
+    if left.len() > right.len() { return 1 }
+    0
+}
+
+test "json round trips and path operations" {
+    let .Some(value) = parse_json("{\"router\":{\"httpPort\":8080},\"list\":[1,\"a\",null]}") else { assert false; return }
+    assert encode_json(value.clone()) == "{\"router\":{\"httpPort\":8080},\"list\":[1,\"a\",null]}"
+    let updated = value.put_path(["router", "httpsPort"], Json.Num("8443"))
+    assert updated.get_path(["router", "httpsPort"]) == .Some(Json.Num("8443"))
+    assert updated.get_path(["router", "httpPort"]) == .Some(Json.Num("8080"))
+    let removed = updated.remove_path(["router", "httpPort"])
+    assert removed.get_path(["router", "httpPort"]).is_none()
+    assert removed.get_path(["router", "httpsPort"]).is_some()
+    let scalar = Json.Str("x")
+    assert scalar.blocking_ancestor(["a", "b"]) == .None
+    let nested = Json.Obj([Field { key: "a", value: Json.Str("x") }])
+    assert nested.blocking_ancestor(["a", "b", "c"]) == .Some(["a"])
+    assert path_prefix_of(["a", "b"], ["a", "b", "c"])
+    assert !path_prefix_of(["a", "c"], ["a", "b"])
+    assert parse_json("\"caf\\u00e9\"").is_some()
+    assert parse_json("{bad}").is_none()
+    assert parse_json("[1,]").is_none()
+}

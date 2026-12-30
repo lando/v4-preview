@@ -46,31 +46,41 @@ pub enum Failure {
     Unsupported { feature: str },
 }
 
-pub struct ApplyReport {
-    pub services: Vec<str>       // planned services that are running/completed, in start order
-    pub created: Vec<str>        // services whose container was created or replaced
-    pub reused: Vec<str>         // services whose owned container was kept
-    pub started: Vec<str>        // services started or restarted
-}
 pub struct StopReport { pub stopped: Vec<str> }
 pub struct RemoveReport { pub containers: u64, pub networks: u64, pub volumes: u64 }
 
-// Mutating calls take the caller-held app lock handle (state package type) and
-// must not acquire or release it. Preflight refuses bad input before mutation.
-pub fn apply(client: Client, executable: plan.ExecutablePlan,
-    lock: state.LockHandle, token: CancelToken) -> ApplyReport fails { Failure }
+// Mutating calls take the caller-held AppMutation (from state.with_app_mutation)
+// and must not acquire or release it. Engine POST/DELETE stay private; they
+// accept only opaque OwnedContainer / OwnedNetwork ids (or a volume name with
+// its generation). Teardown uses VerifiedAppliedTarget, not a fresh desired plan.
+pub struct OwnedContainer { /* opaque native id */ }
+pub struct OwnedNetwork { /* opaque native id */ }
+pub struct OwnedVolume { /* name + generation */ }
+pub struct PreparedApply { /* preflighted plan */ }
+pub struct ApplyOutcome {
+    pub services: Vec<str>
+    pub created: Vec<str>
+    pub reused: Vec<str>
+    pub started: Vec<str>
+}
+pub struct VerifiedAppliedTarget { /* applied topology under the lock */ }
 
-pub fn stop(client: Client, record: plan.AppliedAppPlan,
-    lock: state.LockHandle, token: CancelToken) -> StopReport fails { Failure }
-
-pub fn remove(client: Client, record: plan.AppliedAppPlan,
-    lock: state.LockHandle, token: CancelToken, volumes: bool) -> RemoveReport fails { Failure }
+pub fn prepare(client: Client, locked: state.AppMutation, desired: plan.ExecutablePlan,
+    token: CancelToken) -> PreparedApply fails { Failure }
+pub fn apply(client: Client, locked: state.AppMutation, prepared: PreparedApply,
+    token: CancelToken) -> ApplyOutcome fails { Failure }
+pub fn verify_applied(client: Client, locked: state.AppMutation, record: plan.AppliedAppPlan,
+    token: CancelToken) -> VerifiedAppliedTarget fails { Failure }
+pub fn stop(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget,
+    token: CancelToken) -> StopReport fails { Failure }
+pub fn remove(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget,
+    token: CancelToken, volumes: bool) -> RemoveReport fails { Failure }
 
 pub struct ReconcileFailure { pub network: str, pub reason: str }
 pub struct ReconcileReport { pub failed: Vec<ReconcileFailure> }
-pub fn reconcile_app_networks(client: Client, plan: plan.AppPlanBase, service: str,
+pub fn reconcile_app_networks(client: Client, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
     apps: Vec<plan.AppPlanBase>, aliases: Vec<str>,
-    lock: state.LockHandle, token: CancelToken) -> ReconcileReport fails { Failure }
+    token: CancelToken) -> ReconcileReport fails { Failure }
 
 // Observation does not require a desired plan; ownership labels filter rows.
 pub struct ObserveTarget {
@@ -133,14 +143,15 @@ pub fn resolve_applied_plan(root: str, provider: Option<str>, mode: AppliedResol
 pub fn list_applied() -> Vec<plan.AppliedAppPlan> fails { Failure }
 ```
 
-Provider functions are effectful services. `apply`, `stop`, `remove` and
-`reconcile_app_networks` need `{ state.LockHandle? no: caller supplies it,
-std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random,
-std.sys.Clock }`; build acquisition needs `acquire.Sources` (the narrow
-`acquire` service published by the net owner: `Sources.file/archive/release`
-returning a linear `Snapshot`). `observe`, `exec_command` and the log stream
-need `{ std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll }` and
-`exec_command` also `{ std.sys.Clock }`.
+Provider functions are effectful services. `prepare`, `apply`, `stop`, `remove`
+and `reconcile_app_networks` take `state.AppMutation` from
+`state.with_app_mutation` and need `{ std.sys.Fs, std.sys.Unix, std.sys.Net,
+std.sys.Poll, std.sys.Random, std.sys.Clock }` as they use the engine; they
+must not acquire or release the app lock. Build acquisition needs
+`acquire.Sources` (the narrow `acquire` service published by the net owner:
+`Sources.file/archive/release` returning a linear `Snapshot`). `observe`,
+`exec_command` and the log stream need `{ std.sys.Fs, std.sys.Unix, std.sys.Net,
+std.sys.Poll }` and `exec_command` also `{ std.sys.Clock }`.
 
 ## Module responsibilities
 

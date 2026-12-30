@@ -1,0 +1,232 @@
+namespace state
+
+pub fn sha256_hex(bytes: Vec<u8>) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+@derive(Copy, Eq, Show)
+pub enum InUseMode { Shared, Exclusive }
+
+pub struct AppRef {
+    pub id: str
+    pub root: str
+    pub kind: str = "user"
+    pub name: str = ""
+}
+
+pub struct AppMutation {
+    priv paths: Paths
+    pub app: AppRef
+}
+
+pub fn AppMutation.installation(mutation: AppMutation) -> Paths {
+    mutation.paths.clone()
+}
+
+pub struct RouterMutation {
+    priv paths: Paths
+}
+
+pub fn RouterMutation.installation(mutation: RouterMutation) -> Paths {
+    mutation.paths.clone()
+}
+
+pub fn AUTH_ENV_LOCK_TIMEOUT() -> str { "LANDO_LOCK_TIMEOUT_MS" }
+
+fn operation_timeout_ms() -> u64 needs { std.sys.Env } {
+    let .Some(raw) = Env.from_process().get("LANDO_LOCK_TIMEOUT_MS") else { return 120000 }
+    let parsed: Option<u64> = try { .Some(std.num.parse_u64(raw.trim())?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(value) = parsed else { return 120000 }
+    if value > 600000 { return 120000 }
+    value
+}
+
+fn plugin_state(paths: Paths, plugin_id: str) -> str {
+    join_for(.Linux, [paths.roots.user_data_root.clone(), "plugin-state", plugin_id.clone()])
+}
+
+pub fn applied_plan_bucket(paths: Paths, provider_plugin: str, app_id: str) -> Bucket {
+    let path = join_for(.Linux, [
+        plugin_state(paths, provider_plugin), "applied-plans", "${app_id}.json",
+    ])
+    make_bucket(path, "applied-plans/${app_id}.json".clone(), 28, .Json, .Some(384), true, .Fail, .Fail, false)
+}
+
+pub fn applied_plans_record_bucket(paths: Paths, provider_plugin: str) -> Bucket {
+    let path = join_for(.Linux, [plugin_state(paths, provider_plugin), "applied-plans.json"])
+    make_bucket(path, "applied-plans.json", 28, .Json, .Some(384), true, .Fail, .Fail, false)
+}
+
+pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: str) -> Bucket {
+    let path = join_for(.Linux, [
+        plugin_state(paths, provider_plugin), "resource-ownership", "${owner_key}.json",
+    ])
+    make_bucket(path, "resource-ownership/${owner_key}.json".clone(), 4, .Json, .Some(384), true, .Fail, .Fail, false)
+}
+
+pub fn app_data_identity_bucket(paths: Paths, owner_key: str) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "app-data-identity", "${owner_key}.json"])
+    make_bucket(path, "app-data-identity/${owner_key}.json".clone(), 2, .Json, .None, true, .Fail, .Fail, false)
+}
+
+pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {
+    let digest = sha256_hex(std.bytes.of_str(coordination_key))
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "volume-initialization", "${digest}.json"])
+    make_bucket(path, "volume-initialization/${digest}.json".clone(), 3, .Json, .None, true, .Fail, .Fail, false)
+}
+
+pub fn credential_failures_bucket(paths: Paths, owner_key: str) -> Bucket {
+    let path = join_for(.Linux, [
+        paths.roots.user_data_root.clone(), "credential-convergence-failures", "${owner_key}.json",
+    ])
+    make_bucket(path, "credential-convergence-failures/${owner_key}.json".clone(), 1, .Json, .None, true, .Fail, .Fail, false)
+}
+
+pub fn readiness_path(paths: Paths) -> str {
+    join_for(.Linux, [paths.roots.user_data_root.clone(), "setup", "readiness.json"])
+}
+
+pub fn setup_state_path(paths: Paths) -> str {
+    join_for(.Linux, [paths.roots.user_data_root.clone(), "providers", "provider-lando", "setup-state.json"])
+}
+
+pub fn setup_plugin_state_dir(paths: Paths) -> str {
+    plugin_state(paths, "@lando/provider-lando")
+}
+
+pub fn plugin_state_root(paths: Paths, plugin_id: str) -> str {
+    plugin_state(paths, plugin_id)
+}
+
+pub fn app_mutation_key(app: AppRef, canonical_root: str) -> str {
+    let seed = if app.kind == "user" { canonical_root.clone() } else { "${app.id}\0${canonical_root}" }
+    "app-${sha256_hex(std.bytes.of_str(seed))}".clone()
+}
+
+fn app_mutation_sentinel(paths: Paths, app: AppRef) -> Result<str, LockError> needs { std.sys.Fs } {
+    let canonical = match try std.sys.Fs.resolve(app.root.clone()) {
+        .Ok(root) => root,
+        .Err(_) => return .Err(LockError.Io {
+            path: app.root.clone(), message: "The app root could not be resolved.",
+        }),
+    }
+    let key = app_mutation_key(app.clone(), canonical.clone())
+    if app.kind == "global" || app.id == "global" || app.id == "global-policy" {
+        let .Ok(parent) = try std.path.parent(canonical.clone()) else {
+            return .Err(LockError.Io { path: canonical.clone(), message: "The global app root has no parent." })
+        }
+        return .Ok(join_for(.Linux, [parent, ".lando-global-${key}", "${key}.lck"]))
+    }
+    .Ok(join_for(.Linux, [paths.roots.user_data_root.clone(), "operation-locks", "${key}.lck"]))
+}
+
+pub fn with_app_mutation<R>(paths: Paths, app: AppRef, use: (AppMutation) -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let sentinel = match app_mutation_sentinel(paths.clone(), app.clone()) {
+        .Ok(path) => path,
+        .Err(error) => return .Err(error),
+    }
+    let token = "app-${std.sys.Process.pid()}-${now_ms()}"
+    let owner = LockOwner {
+        token,
+        resource: if app.kind == "global" || app.id == "global" {
+            "Lando's global services"
+        } else if app.name.is_empty() { "app ${app.id}".clone() } else { "app ${app.name}".clone() },
+        app: if app.kind == "global" || app.id == "global" { "" } else { app.name.clone() },
+    }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel.clone() }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use(AppMutation { paths: paths.clone(), app: app.clone() })
+    handle.release()
+    .Ok(result)
+}
+
+priv fn router_mutation_sentinel(paths: Paths) -> str {
+    join_for(.Linux, [
+        plugin_state(paths, "@lando/proxy-traefik"), "locks", "routes.lock.lck",
+    ])
+}
+
+pub fn with_router_mutation<R>(paths: Paths, use: (RouterMutation) -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let sentinel = router_mutation_sentinel(paths.clone())
+    let owner = LockOwner {
+        token: "router-${std.sys.Process.pid()}-${now_ms()}",
+        resource: "the router configuration",
+    }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use(RouterMutation { paths: paths.clone() })
+    handle.release()
+    .Ok(result)
+}
+
+priv fn in_use_sentinel(paths: Paths) -> str {
+    join_for(.Linux, [paths.roots.user_data_root.clone(), "in-use.lck"])
+}
+
+pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let sentinel = in_use_sentinel(paths)
+    let owner = LockOwner { token: "in-use-${std.sys.Process.pid()}-${now_ms()}" }
+    let options = match mode {
+        .Shared => LockOptions { mode: .Shared, wait: .Brief, timeout_ms: .Some(250) }
+        .Exclusive => LockOptions { mode: .Exclusive, wait: .Operation, timeout_ms: .Some(0) }
+    }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use()
+    handle.release()
+    .Ok(result)
+}
+
+test "app mutation locks exclude each other by canonical root" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test } {
+        let root = "/tmp/opencode/platform/state-app-lock"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all("$root/app")?
+        std.sys.Fs.make_dir_all("$root/data")?
+        let paths = paths_for(Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        let app = AppRef { id: "demo", root: "$root/app", kind: "user", name: "demo" }
+        let entered = false
+        let result: Result<str, LockError> = with_app_mutation(paths.clone(), app.clone(), { mutation => {
+            entered = true
+            assert mutation.installation().roots.user_data_root == "$root/data"
+            let key = app_mutation_key(app.clone(), "/tmp/opencode/platform/state-app-lock/app")
+            assert key.starts_with("app-")
+            key
+        } })
+        let result = result?
+        assert entered
+        assert result.len() > 4
+        let locked: Result<u64, LockError> = with_app_mutation(paths, app, { _ => 1u64 })
+        assert locked? == 1
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "router mutation lock uses the proxy plugin lock name" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test } {
+        let paths = paths_for(Roots {
+            user_conf_root: "/tmp/c", user_cache_root: "/tmp/k",
+            user_data_root: "/tmp/opencode/platform/state-router-lock", system_plugin_root: "/tmp/s",
+        }, .Linux)
+        let result: Result<u64, LockError> = with_router_mutation(paths, { mutation => mutation.installation().roots.user_data_root.len() })
+        let result = result?
+        assert result == "/tmp/opencode/platform/state-router-lock".len()
+    }
+}

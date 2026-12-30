@@ -147,6 +147,28 @@ test "service attachments include the app bridge and shared aliases" {
     assert list[1].aliases.contains("web.demo.internal")
 }
 
+test "container ownership uses the expected service not the inspected label" {
+    let p = sample()
+    let labels = Map.new<str, str>()
+    labels.insert("dev.lando.app", "demo")
+    labels.insert("dev.lando.app-root", "/apps/demo")
+    labels.insert("dev.lando.service", "web")
+    labels.insert("dev.lando.data-root", "/data/lando")
+    let inspect = ContainerInspect {
+        Id: "abc",
+        Config: .Some(ContainerConfig { Labels: .Some(labels) }),
+    }
+    match try claim_container(p, "web", inspect) {
+        .Ok(owned) => assert owned_container_id(owned) == "abc",
+        .Err(_) => assert false,
+    }
+    match try claim_container(p, "db", inspect) {
+        .Ok(_) => assert false,
+        .Err(.Refused { message }) => assert message.contains("No mutation is authorized"),
+        .Err(_) => assert false,
+    }
+}
+
 test "podman attach-copy diagnostics match the reference regex" {
     assert is_podman_attach_copy_error("Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n")
     assert is_podman_attach_copy_error("Error: write unixpacket @->/proc/self/fd/15/attach: write: broken pipe\n")

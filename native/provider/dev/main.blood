@@ -175,34 +175,88 @@ fn quoted_names(names: Vec<str>) -> str {
     provider_runtime.json_array(items)
 }
 
+fn mutation_paths(plan: plan.AppliedAppPlan) -> state.Paths {
+    let data = match plan.identity {
+        .Some(identity) => identity.data_root ?? "/tmp/lando-data",
+        .None => "/tmp/lando-data",
+    }
+    let roots = state.Roots {
+        user_conf_root: "${data}/config",
+        user_cache_root: "${data}/cache",
+        user_data_root: data.clone(),
+        system_plugin_root: "${data}/system",
+    }
+    state.paths_for(roots, .Linux)
+}
+
+fn mutation_app(plan: plan.AppliedAppPlan) -> state.AppRef {
+    let root = match plan.identity {
+        .Some(identity) => identity.app_root.clone(),
+        .None => plan.root.clone(),
+    }
+    state.AppRef { id: plan.id.clone(), root, kind: "user", name: plan.name.clone() }
+}
+
+fn lock_failure(error: state.LockError) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("lock failed: ${state.LockError.message(error)}")
+    1
+}
+
 fn dispatch(action: str, client: provider_runtime.Client, executable: plan.ExecutablePlan,
     plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
-    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process } {
     match action {
         "apply" => {
-            let report = match try provider_runtime.apply(client, executable, token) {
-                .Ok(value) => value,
-                .Err(error) => return report_failure("apply", error),
+            match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
+                let prepared = match try provider_runtime.prepare(client, locked, executable, token) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("apply", error),
+                }
+                let report = match try provider_runtime.apply(client, locked, prepared, token) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("apply", error),
+                }
+                std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${quoted_names(report.services)},\"created\":${quoted_names(report.created)},\"reused\":${quoted_names(report.reused)},\"started\":${quoted_names(report.started)}}\n")) ?? ()
+                0
+            }) {
+                .Ok(status) => status,
+                .Err(error) => lock_failure(error),
             }
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${quoted_names(report.services)},\"created\":${quoted_names(report.created)},\"reused\":${quoted_names(report.reused)},\"started\":${quoted_names(report.started)}}\n")) ?? ()
-            0
         },
         "stop" => {
-            let report = match try provider_runtime.stop(client, plan, token) {
-                .Ok(value) => value,
-                .Err(error) => return report_failure("stop", error),
+            match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
+                let target = match try provider_runtime.verify_applied(client, locked, plan, token) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("stop", error),
+                }
+                let report = match try provider_runtime.stop(client, locked, target, token) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("stop", error),
+                }
+                std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"stopped\":${quoted_names(report.stopped)}}\n")) ?? ()
+                0
+            }) {
+                .Ok(status) => status,
+                .Err(error) => lock_failure(error),
             }
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"stopped\":${quoted_names(report.stopped)}}\n")) ?? ()
-            0
         },
         "remove" => {
-            let report = match try provider_runtime.remove(client, plan, token, remove_volumes) {
-                .Ok(value) => value,
-                .Err(error) => return report_failure("remove", error),
+            match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
+                let target = match try provider_runtime.verify_applied(client, locked, plan, token) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("remove", error),
+                }
+                let report = match try provider_runtime.remove(client, locked, target, token, remove_volumes) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("remove", error),
+                }
+                std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"containers\":${report.containers},\"networks\":${report.networks},\"volumes\":${report.volumes}}\n")) ?? ()
+                0
+            }) {
+                .Ok(status) => status,
+                .Err(error) => lock_failure(error),
             }
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"containers\":${report.containers},\"networks\":${report.networks},\"volumes\":${report.volumes}}\n")) ?? ()
-            0
         },
         "exec" => {
             let service = if services.is_empty() {

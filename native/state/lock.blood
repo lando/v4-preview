@@ -1,0 +1,499 @@
+namespace state
+
+@derive(Copy, Eq, Show)
+pub enum LockMode { Shared, Exclusive }
+
+@derive(Copy, Eq, Show)
+pub enum LockWait { Brief, Operation }
+
+pub enum LockLocation {
+    Sentinel { path: str }
+    Target { path: str }
+}
+
+pub struct LockOwner {
+    pub pid: u32 = 0
+    pub token: str
+    pub created_at_ms: u64 = 0
+    pub resource: str = ""
+    pub command: str = ""
+    pub app: str = ""
+}
+
+pub struct LockOptions {
+    pub mode: LockMode = .Exclusive
+    pub wait: LockWait = .Brief
+    pub timeout_ms: Option<u64> = .None
+    pub refuse_on_contention: bool = false
+}
+
+pub struct LockRecord {
+    pub pid: u32
+    pub token: str
+    pub created_at_ms: u64
+    pub resource: str
+    pub command: str
+    pub app: str
+}
+
+pub enum LockError {
+    Timeout {
+        path: str, resource: str, holder: Option<LockRecord>,
+        timeout_ms: u64, waited_ms: u64,
+    }
+    Busy {
+        path: str, resource: str, holder: Option<LockRecord>,
+        message: str,
+    }
+    Unsafe { path: str, defect: str }
+    Io { path: str, message: str }
+    Cancelled { path: str }
+}
+
+pub fn LockError.message(error: LockError) -> str {
+    match error {
+        .Timeout { resource, timeout_ms, holder, .. } => {
+            let held = match holder {
+                .Some(record) => " Held by pid ${record.pid} (${record.token}).",
+                .None => "",
+            }
+            "Timed out after ${timeout_ms}ms waiting for $resource.$held"
+        },
+        .Busy { message, .. } => message.clone(),
+        .Unsafe { path, defect } => "Unsafe advisory lock path $path: $defect.",
+        .Io { message, .. } => message.clone(),
+        .Cancelled { .. } => "Lock wait was cancelled.",
+    }
+}
+
+pub fn LockError.remediation(error: LockError) -> str {
+    match error {
+        .Timeout { .. } => "Wait for the current Lando command to finish or retry after it releases the lock.",
+        .Busy { .. } => "Run the nested mutation in the parent process, or retry after the parent finishes.",
+        .Unsafe { .. } => "Make sure no Lando command is running, remove the lock path, and retry.",
+        .Io { .. } => "Check that the lock directory is private and writable, then retry.",
+        .Cancelled { .. } => "Retry the command when ready.",
+    }
+}
+
+pub linear struct LockHandle {
+    priv path: str
+    priv fd: std.os.Fd
+    priv exclusive: bool
+    priv dev: u64
+    priv inode: u64
+    priv inode_hi: u64
+}
+
+pub fn LockHandle.path(handle: LockHandle) -> str { handle.path.clone() }
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let found: Option<bool> = try { .Some(std.sys.Fs.exists(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    found ?? false
+}
+
+fn sentinel_ok(info: std.sys.Stat) -> bool {
+    if !(info.kind is .File) { return false }
+    if info.nlink != 1 { return false }
+    if (info.mode & 63u16) != 0 { return false }
+    true
+}
+
+fn same_inode(info: std.sys.Stat, dev: u64, inode: u64, inode_hi: u64) -> bool {
+    info.dev == dev && info.inode == inode && info.inode_hi == inode_hi
+}
+
+fn close_quiet(move fd: std.os.Fd) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.close(fd)
+}
+
+fn basename(path: str) -> Option<str> {
+    let result: Option<str> = .None
+    for part in path.split("/") {
+        if !part.is_empty() { result = .Some(part.clone()) }
+    }
+    result
+}
+
+fn realpath_parent(path: str) -> Result<str, LockError> needs { std.sys.Fs } {
+    let .Ok(parent) = try std.path.parent(path.clone()) else {
+        return .Err(LockError.Io { path: path.clone(), message: "Lock path has no parent directory." })
+    }
+    let made = try std.sys.Fs.make_dir_all(parent.clone())
+    if made is .Err { return .Err(LockError.Io { path: path.clone(), message: "Could not create the lock directory." }) }
+    match try std.sys.Fs.resolve(parent.clone()) {
+        .Ok(resolved) => {
+            let .Some(base) = basename(path.clone()) else {
+                return .Err(LockError.Io { path: path.clone(), message: "Lock path has no filename." })
+            }
+            .Ok(state.join_for(.Linux, [resolved, base]))
+        },
+        .Err(_) => .Err(LockError.Io { path: path.clone(), message: "Could not resolve the lock directory." }),
+    }
+}
+
+pub fn resolve_lock_path(location: LockLocation) -> Result<str, LockError> needs { std.sys.Fs } {
+    match location {
+        .Sentinel { path } => realpath_parent(path.clone()),
+        .Target { path } => {
+            match try std.sys.Fs.resolve(path.clone()) {
+                .Ok(resolved) => .Ok("${resolved}.lck".clone()),
+                .Err(error) => if error.kind is .NotFound {
+                    match realpath_parent("${path.clone()}.lck".clone()) {
+                        .Ok(sentinel) => .Ok(sentinel),
+                        .Err(problem) => .Err(problem),
+                    }
+                } else {
+                    .Err(LockError.Io { path: path.clone(), message: "Could not resolve the lock target." })
+                },
+            }
+        },
+    }
+}
+
+pub fn encode_lock_record(record: LockRecord) -> str {
+    let out = "{\"token\":${std.json.encode(record.token.clone())},\"pid\":${std.text.show(record.pid.to_u64())},\"createdAt\":${std.text.show(record.created_at_ms)}"
+    if !record.resource.is_empty() { out.push(",\"resource\":${std.json.encode(record.resource.clone())}") }
+    if !record.command.is_empty() { out.push(",\"command\":${std.json.encode(record.command.clone())}") }
+    if !record.app.is_empty() { out.push(",\"app\":${std.json.encode(record.app.clone())}") }
+    out.push("}")
+    out
+}
+
+pub fn peek_lock(path: str) -> Option<LockRecord> needs { std.sys.Fs } {
+    let before = match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(info) => if sentinel_ok(info) { info } else { return .None },
+        .Err(_) => return .None,
+    }
+    if !sentinel_ok(before) { return .None }
+    let bytes = match try std.sys.Fs.read_regular_bounded_nofollow(path.clone(), 4095) {
+        .Ok(bytes) => bytes,
+        .Err(_) => return .None,
+    }
+    if bytes.len() >= 4096 || bytes.len() == 0 { return .None }
+    let .Ok(text) = try std.bytes.to_str(bytes.view_of()) else { return .None }
+    let .Some(root) = parse_json(text) else { return .None }
+    let .Some(pid_value) = root.get("pid") else { return .None }
+    let .Some(token_value) = root.get("token") else { return .None }
+    let .Some(token) = token_value.as_str_value() else { return .None }
+    let pid = Json.as_u64(pid_value) ?? 0
+    let created = match root.get("createdAt") { .Some(v) => Json.as_u64(v) ?? 0, .None => 0 }
+    let resource = match root.get("resource") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    let command = match root.get("command") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    let app = match root.get("app") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    .Some(LockRecord { pid: pid.to_u32(), token, created_at_ms: created, resource, command, app })
+}
+
+pub fn lock_holder_alive(record: LockRecord) -> bool needs { std.sys.Fs } {
+    if record.pid == 0 { return false }
+    if std.os.target() is .Linux {
+        return match try std.sys.Fs.exists("/proc/${std.text.show(record.pid.to_u64())}") {
+            .Ok(alive) => alive,
+            .Err(_) => true,
+        }
+    }
+    true
+}
+
+fn owner_record(owner: LockOwner) -> LockRecord needs { std.sys.Clock, std.sys.Process } {
+    let created = if owner.created_at_ms != 0 { owner.created_at_ms } else {
+        let ns = std.sys.Clock.wall().ns
+        if ns > 0 { ns.to_u64() / 1_000_000 } else { 0 }
+    }
+    LockRecord {
+        pid: if owner.pid != 0 { owner.pid } else { std.sys.Process.pid() },
+        token: owner.token.clone(), created_at_ms: created,
+        resource: owner.resource.clone(), command: owner.command.clone(), app: owner.app.clone(),
+    }
+}
+
+enum OpenSend { Acquired(LockHandle), Contended(Option<LockRecord>), Replaced, Failed(LockError) }
+
+// One open/acquire attempt. Every failure closes the descriptor.
+fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend needs { std.sys.Fs } {
+    let created = false
+    let primary = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .ReadWriteCreateNew, 384)
+    let opened: Result<std.os.Fd, std.sys.IoError> = match primary {
+        .Ok(fd) => {
+            created = true
+            .Ok(fd)
+        },
+        .Err(error) => if error.kind is .Exists {
+            try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .ReadWriteNoFollow, 384)
+        } else {
+            .Err(error)
+        },
+    }
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(error) => {
+            if error.kind is .NotFound || error.kind is .Exists {
+                return OpenSend.Replaced
+            }
+            if error.kind is .NotPermitted || error.kind is .Denied || error.kind is .Other { .. } {
+                // O_NOFOLLOW on a symlink and similar refusals report Other on Linux.
+                let defect = if error.kind is .Denied || error.kind is .NotPermitted { "accessible to other users or foreign" } else { "not a safe regular sentinel" }
+                return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: defect.clone() })
+            }
+            return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not open the lock file." })
+        },
+    }
+    if created {
+        match try std.sys.set_file_mode(fd, 384) { .Ok(_) => {}, .Err(_) => {} }
+    }
+    let held = match try std.sys.Fs.stat_fd(fd) {
+        .Ok(info) => info,
+        .Err(_) => {
+            close_quiet(fd)
+            return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not inspect the lock file." })
+        },
+    }
+    if !sentinel_ok(held) || (created && (held.mode & 63u16) != 0) {
+        close_quiet(fd)
+        return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: "not a private regular file with one link" })
+    }
+    let named = match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(info) => info,
+        .Err(error) => {
+            close_quiet(fd)
+            if error.kind is .NotFound { return OpenSend.Replaced }
+            return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not inspect the lock path." })
+        },
+    }
+    if !sentinel_ok(named) {
+        close_quiet(fd)
+        return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: "not a private regular file with one link" })
+    }
+    if !same_inode(named, held.dev, held.inode, held.inode_hi) {
+        close_quiet(fd)
+        return OpenSend.Replaced
+    }
+    let acquired = match try std.sys.Fs.lock(fd,
+        if options.mode is .Exclusive { .ExclusiveNonBlocking } else { .SharedNonBlocking }) {
+        .Ok(_) => true,
+        .Err(error) => {
+            let contended = match error.kind {
+                .WouldBlock => true,
+                .Other { code } => code == 11 || code == 35 || code == 10035,
+                _ => false,
+            }
+            if contended {
+                false
+            } else {
+                close_quiet(fd)
+                return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not lock the lock file." })
+            }
+        },
+    }
+    if !acquired {
+        close_quiet(fd)
+        return OpenSend.Contended(peek_lock(path.clone()))
+    }
+    // Re-check that the path still names the inode we locked.
+    let now_named = match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(info) => info,
+        .Err(_) => {
+            let _ = try std.sys.Fs.lock(fd, .Unlock)
+            close_quiet(fd)
+            return OpenSend.Replaced
+        },
+    }
+    if !same_inode(now_named, held.dev, held.inode, held.inode_hi) || !sentinel_ok(now_named) {
+        let _ = try std.sys.Fs.lock(fd, .Unlock)
+        close_quiet(fd)
+        return OpenSend.Replaced
+    }
+    if options.mode is .Exclusive {
+        let bytes = encode_lock_record(record)
+        let trunc = try std.sys.Fs.truncate(fd, 0)
+        if trunc is .Err {
+            let _ = try std.sys.Fs.lock(fd, .Unlock)
+            close_quiet(fd)
+            return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not clear the lock record." })
+        }
+        match try std.sys.Fs.write_at(fd, 0, std.bytes.of_str(bytes.clone())) {
+            .Ok(written) => if written != bytes.len() {
+                let _ = try std.sys.Fs.lock(fd, .Unlock)
+                close_quiet(fd)
+                return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not write the lock record." })
+            },
+            .Err(_) => {
+                let _ = try std.sys.Fs.lock(fd, .Unlock)
+                close_quiet(fd)
+                return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not write the lock record." })
+            },
+        }
+        let _ = try std.sys.Fs.sync(fd, .Ordered)
+    }
+    OpenSend.Acquired(LockHandle {
+        path: path.clone(), fd, exclusive: options.mode is .Exclusive,
+        dev: held.dev, inode: held.inode, inode_hi: held.inode_hi,
+    })
+}
+
+pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: LockOptions,
+    cancelled: () -> bool, on_wait: (Option<LockRecord>, u64) -> ()) -> Result<LockHandle, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let path = resolve_lock_path(location)?
+    let record = owner_record(owner)
+    let budget = match options.timeout_ms {
+        .Some(ms) => ms,
+        .None => if options.wait is .Operation { 120000u64 } else { 2000u64 },
+    }
+    let max_delay = if options.wait is .Operation { 250u64 } else { 20u64 }
+    let started = std.sys.Clock.now()
+    let delay = 5u64
+    let holder: Option<LockRecord> = .None
+    loop {
+        if cancelled() { return .Err(LockError.Cancelled { path: path.clone() }) }
+        match attempt(path, record, options.clone()) {
+            .Acquired(handle) => return .Ok(handle),
+            .Replaced => {
+                // Another holder released and unlinked the sentinel; retry immediately once.
+            },
+            .Contended(seen) => {
+                holder = seen.clone()
+                let waited = (std.sys.Clock.now() - started) / 1_000_000
+                on_wait(seen.clone(), waited)
+                if options.refuse_on_contention {
+                    return .Err(LockError.Busy {
+                        path: path.clone(), resource: record.resource.clone(), holder: seen,
+                        message: "Lock is held by another command; nested mutation cannot wait.",
+                    })
+                }
+                if waited >= budget {
+                    return .Err(LockError.Timeout {
+                        path: path.clone(), resource: record.resource.clone(), holder: seen,
+                        timeout_ms: budget, waited_ms: waited,
+                    })
+                }
+                std.sys.Clock.sleep(std.time.millis(delay.to_i64()))
+                let next = delay * 2
+                if next > max_delay { delay = max_delay } else { delay = next }
+            },
+            .Failed(error) => return .Err(error),
+        }
+        if cancelled() { return .Err(LockError.Cancelled { path: path.clone() }) }
+        let waited = (std.sys.Clock.now() - started) / 1_000_000
+        if waited >= budget {
+            return .Err(LockError.Timeout {
+                path: path.clone(), resource: record.resource.clone(), holder,
+                timeout_ms: budget, waited_ms: waited,
+            })
+        }
+    }
+}
+
+pub fn lock_acquire_simple(location: LockLocation, owner: LockOwner, options: LockOptions) -> Result<LockHandle, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    lock_acquire_with(location, owner, options, { => false }, { _candidate, _waited => () })
+}
+
+// Sentinel-path entry used by dependency-free callers and the lock race harness.
+pub fn lock_acquire(path: str, owner: LockOwner, timeout_ms: u64) -> Result<LockHandle, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, LockOptions { timeout_ms: .Some(timeout_ms) })
+}
+
+// Unlink only when the path still names the inode this handle locked.
+fn unlink_if_current(path: str, dev: u64, inode: u64, inode_hi: u64) needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(named) => if sentinel_ok(named) && same_inode(named, dev, inode, inode_hi) {
+            let _ = try std.sys.Fs.remove(path.clone())
+        },
+        .Err(_) => {},
+    }
+}
+
+pub fn LockHandle.release(move handle: LockHandle) needs { std.sys.Fs } {
+    let LockHandle { path, fd, exclusive, dev, inode, inode_hi } = handle
+    if exclusive {
+        let _ = try std.sys.Fs.truncate(fd, 0)
+        unlink_if_current(path.clone(), dev, inode, inode_hi)
+    }
+    let _ = try std.sys.Fs.lock(fd, .Unlock)
+    let _ = try std.sys.Fs.close(move fd)
+}
+
+test "exclusive locks exclude and unlink on release" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+        let root = "/tmp/opencode/platform/state-lock2"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let path = "$root/resource.lck"
+        let owner = LockOwner { pid: 2020, token: "first", resource: "resource" }
+        let options = LockOptions { timeout_ms: .Some(20) }
+        let first = lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, options.clone())?
+        assert peek_lock(path.clone()).is_some()
+        let busy = lock_acquire_simple(LockLocation.Sentinel { path: path.clone() },
+            LockOwner { pid: 2021, token: "second", resource: "resource" }, LockOptions { timeout_ms: .Some(20) })
+        match busy {
+            .Ok(handle) => { handle.release(); assert false },
+            .Err(.Timeout { holder: .Some(record), .. }) => assert record.token == "first",
+            .Err(_) => assert false,
+        }
+        first.release()
+        assert peek_lock(path.clone()).is_none()
+        assert !path_exists(path.clone())
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "a symlinked lock path is refused without touching its target" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+        let root = "/tmp/opencode/platform/state-lock-sym"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let victim = "$root/victim.txt"
+        std.sys.Fs.write(victim.clone(), std.bytes.of_str("keep me"))?
+        std.sys.Fs.symlink(victim.clone(), "$root/sym.lck".clone())?
+        let owner = LockOwner { pid: 1, token: "sym", resource: "sym" }
+        let result = lock_acquire_simple(LockLocation.Sentinel { path: "$root/sym.lck".clone() }, owner, LockOptions { timeout_ms: .Some(10) })
+        match result {
+            .Ok(handle) => { handle.release(); assert false },
+            .Err(.Unsafe { .. }) => {},
+            .Err(_) => assert false,
+        }
+        let content = std.sys.Fs.read_text(victim.clone())?
+        assert content == "keep me"
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "shared locks coexist and exclusive excludes" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+        let root = "/tmp/opencode/platform/state-lock-shared"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let path = "$root/shared.lck"
+        let location = LockLocation.Sentinel { path: path.clone() }
+        let owner = LockOwner { pid: 1, token: "one", resource: "shared" }
+        let first = match lock_acquire_simple(location.clone(), owner, LockOptions { mode: .Shared, timeout_ms: .Some(50) }) {
+            .Ok(handle) => handle,
+            .Err(_) => { assert false; return },
+        }
+        let second = match lock_acquire_simple(location.clone(), LockOwner { pid: 2, token: "two", resource: "shared" },
+            LockOptions { mode: .Shared, timeout_ms: .Some(50) }) {
+            .Ok(handle) => handle,
+            .Err(_) => { first.release(); assert false; return },
+        }
+        let blocked = lock_acquire_simple(location.clone(), LockOwner { pid: 3, token: "three", resource: "shared" },
+            LockOptions { mode: .Exclusive, timeout_ms: .Some(10) })
+        match blocked {
+            .Ok(handle) => { second.release(); first.release(); handle.release(); assert false },
+            .Err(.Timeout { .. }) => {},
+            .Err(_) => { second.release(); first.release(); assert false },
+        }
+        second.release()
+        first.release()
+        let exclusive = match lock_acquire_simple(location, LockOwner { pid: 3, token: "three", resource: "shared" },
+            LockOptions { mode: .Exclusive, timeout_ms: .Some(50) }) {
+            .Ok(handle) => handle,
+            .Err(_) => { assert false; return },
+        }
+        exclusive.release()
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}

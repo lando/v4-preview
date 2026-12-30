@@ -338,13 +338,9 @@ fn container_labels_of(inspect: ContainerInspect) -> Labels {
     }
 }
 
-fn verify_container_owned(plan: plan.AppPlanBase, service: str, inspect: ContainerInspect) fails { Failure } {
-    let labels = container_labels_of(inspect)
-    let name = labels.service ?? ""
-    let target_service = if name.is_empty() { service } else { name }
-    if !container_labels_owned(plan, target_service, labels) {
-        fail Failure.Refused { message: "Container ${inspect.Id} is not verifiably owned by this app; refusing to modify it.".clone() }
-    }
+fn verify_container_owned(plan: plan.AppPlanBase, service: str, inspect: ContainerInspect)
+    -> OwnedContainer fails { Failure } {
+    claim_container(plan, service, inspect)?
 }
 
 fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
@@ -983,7 +979,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, control: engineapi.Con
         let request = build_container_request(client, plan, service, image.clone(), client.runtime.helper_root, control)?
         let existing = inspect_container(client, name, control)?
         if existing is .Some(found) {
-            verify_container_owned(plan, service.name, found)?
+            let owned = verify_container_owned(plan, service.name, found)?
             let same = match found.Config {
                 .Some(config) => match config.Labels {
                     .Some(labels) => labels.lookup(CREATE_CONFIG_LABEL) == .Some(request.fingerprint.clone()),
@@ -993,17 +989,17 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, control: engineapi.Con
             }
             if !same {
                 if found.State is .Some(state) && state.Running {
-                    stop_container(client, found.Id, control)?
+                    stop_container(client, owned_container_id(owned), control)?
                 }
-                remove_container_by_id(client, found.Id, control)?
+                remove_container_by_id(client, owned_container_id(owned), control)?
             }
         }
         let still_there = inspect_container(client, name, control)?
         let container_id = match still_there {
             .Some(found) => {
-                verify_container_owned(plan, service.name, found)?
+                let owned = verify_container_owned(plan, service.name, found)?
                 report.reused.push(service.name.clone())
-                found.Id.clone()
+                owned_container_id(owned)
             },
             .None => {
                 let id = create_container(client, plan, service, image.clone(), request, control)?
@@ -1078,10 +1074,25 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
     }
 }
 
-pub fn apply(client: Client, executable: plan.ExecutablePlan, token: CancelToken)
-    -> ApplyReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock }
+pub fn prepare(client: Client, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken)
+    -> PreparedApply needs { std.sys.Fs } fails { Failure } {
+    let plan = desired.desired().topology()
+    require_locked_app(locked, plan)?
+    preflight(client, plan)?
+    let _ = token
+    PreparedApply { plan }
+}
+
+pub fn apply(client: Client, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
+    -> ApplyOutcome needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock }
     fails { Failure } {
-    apply_base(client, executable.desired().topology(), control_of(token))?
+    let plan = prepared_plan(prepared)
+    require_locked_app(locked, plan)?
+    let report = apply_base(client, plan, control_of(token))?
+    ApplyOutcome {
+        services: report.services, created: report.created,
+        reused: report.reused, started: report.started,
+    }
 }
 
 fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
@@ -1123,13 +1134,13 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
         let found = inspect_container(client, container, control)?
         match found {
             .Some(inspect) => {
-                verify_container_owned(plan, service.name, inspect)?
+                let owned = verify_container_owned(plan, service.name, inspect)?
                 let running = match inspect.State {
                     .Some(state) => state.Running,
                     .None => false,
                 }
                 if running {
-                    stop_container(client, inspect.Id, control)?
+                    stop_container(client, owned_container_id(owned), control)?
                     stopped.push(service.name.clone())
                 }
             },
@@ -1139,7 +1150,18 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
     StopReport { stopped }
 }
 
-pub fn stop(client: Client, record: plan.AppliedAppPlan, token: CancelToken)
+pub fn verify_applied(client: Client, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
+    -> VerifiedAppliedTarget fails { Failure } {
+    let plan = record.topology()
+    require_locked_app(locked, plan)?
+    let _ = client
+    let _ = token
+    VerifiedAppliedTarget { plan }
+}
+
+pub fn stop(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
     -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    stop_base(client, record.topology(), control_of(token))?
+    let plan = verified_plan(target)
+    require_locked_app(locked, plan)?
+    stop_base(client, plan, control_of(token))?
 }

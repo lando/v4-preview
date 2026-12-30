@@ -70,7 +70,7 @@ fn prefix(runtime: Runtime) -> str {
     }
 }
 
-pub fn send(client: Client, method: engineapi.Method, path: str, body: str,
+fn send(client: Client, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let req = engineapi.Request {
@@ -85,22 +85,22 @@ pub fn send(client: Client, method: engineapi.Method, path: str, body: str,
     }
 }
 
-pub fn get(client: Client, path: str, control: engineapi.Control, operation: str)
+fn get(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Get, path, "", "", control, operation)?
 }
 
-pub fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
+fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Delete, path, "", "", control, operation)?
 }
 
-pub fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
+fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Post, path, body, "application/json", control, operation)?
 }
 
-pub fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
+fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Post, path, "", "", control, operation)?
 }

@@ -21,12 +21,14 @@ def load_plan(fake_root):
     plan["name"] = "app"
     plan["slug"] = "app"
     plan["root"] = f"{fake_root}/app"
+    os.makedirs(plan["root"], exist_ok=True)
     plan["identity"] = {
         "appRoot": f"{fake_root}/app",
         "dataRoot": f"{fake_root}/.local/share/lando",
         "ownerKey": "ownerkey",
         "dataName": "app",
     }
+    os.makedirs(plan["identity"]["dataRoot"], exist_ok=True)
     plan.pop("networking", None)
     plan["stores"] = []
     plan["services"]["web"]["mounts"] = []
