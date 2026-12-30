@@ -109,7 +109,7 @@ const removalGuidance = {
   ],
   unmerged: [
     "Not all workspace commits are preserved elsewhere.",
-    "Run workspace:fetch, or save the refs listed in `items` to a branch in the project, before trying again.",
+    "Run workspace:fetch, or save the workspace's own branches and commits to a branch in the project, before trying again.",
   ],
   submodule: [
     "Submodule content or metadata cannot be safely removed.",
