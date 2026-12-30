@@ -1,0 +1,75 @@
+namespace doctor
+
+fn section_label(id: str) -> str {
+    match id {
+        "global-config" => "Global config",
+        "provider" => "Provider",
+        "app-listeners" => "App listeners",
+        "database-credentials" => "Database credentials",
+        "unused-volumes" => "Unused volumes",
+        "certificate-authority" => "Certificate authority",
+        "network-trust" => "Network trust",
+        "subsystems" => "Subsystems",
+        "global-app" => "Global app",
+        "mcp" => "MCP",
+        "accelerated-starts" => "Accelerated starts",
+        "lando-roots" => "Lando file ownership",
+        "state-compatibility" => "State compatibility",
+        "template-consents" => "Template approvals",
+        "missing-app-roots" => "Missing app roots",
+        "orphaned-volume-snapshots" => "Orphaned volume snapshots",
+        "legacy-snapshot-catalogs" => "Legacy snapshot catalogs",
+        "filesystem-watch" => "Filesystem watch",
+        "debugger-host" => "Debugger host",
+        "app-version-constraints" => "App version constraints",
+        "deprecations" => "Deprecations",
+        "app-config" => "App config",
+        _ => id.clone(),
+    }
+}
+
+fn progress_quantity(count: u64, label: str) -> str {
+    if count == 1 { "$count $label" } else { "$count ${label}s" }
+}
+
+pub fn render_progress(report: Report) -> str fails { ui.TaskError } {
+    let children = report.section_times.map { row => ui.TaskSpec { id: row.0.clone(), label: section_label(row.0) } }
+    let display = ui.task_display()
+    let text = display.consume(.Open { label: "doctor", children: children.clone() })?
+    let failed = 0u64
+    for i in 0..children.len() {
+        let child = children[i]
+        let checks = report.checks.filter { row => row.section == child.id }
+        let counts = summary_of(checks)
+        let duration: Option<u64> = .Some(report.section_times[i].1)
+        let label = child.label.clone()
+        text.push(display.consume(.Start { index: i, label: label.clone() })?)
+        if counts.failed != 0 {
+            failed += 1
+            let remediation: Option<str> = .None
+            for check in checks {
+                if check.status == "pass" { continue }
+                for solution in check.solutions {
+                    if solution.command is .Some(command) && !command.is_empty() && remediation.is_none() {
+                        remediation = .Some(command.clone())
+                    }
+                }
+            }
+            text.push(display.consume(.Fail { index: i, duration, exit_code: .None, remediation,
+                summary: .Some("$label · ${progress_quantity(counts.failed, "failure")}") })?)
+        } else if counts.warned != 0 {
+            text.push(display.consume(.Complete { index: i, kind: .Warn, duration,
+                summary: .Some("$label · ${progress_quantity(counts.warned, "warning")}") })?)
+        } else if checks.is_empty() && (report.skipped.any { skip => skip.section == child.id }) {
+            text.push(display.consume(.Complete { index: i, kind: .Info, duration, summary: .Some("$label · skipped") })?)
+        } else {
+            text.push(display.consume(.Complete { index: i, kind: .Done, duration, summary: .Some(label) })?)
+        }
+    }
+    let summary = if report.summary.failed != 0 { "doctor · ${progress_quantity(report.summary.failed, "problem")} found" }
+        else if report.summary.warned != 0 { "doctor · ${progress_quantity(report.summary.warned, "warning")}" }
+        else { "doctor · healthy" }
+    text.push(display.consume(.Close { outcome: if failed == 0 { .Success } else { .Failure },
+        summary: .Some(summary), duration: .Some(report.elapsed_ms), succeeded: children.len() - failed, failed })?)
+    text.trim_end().clone()
+}

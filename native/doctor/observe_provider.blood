@@ -373,6 +373,10 @@ pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: st
     for candidate in candidates {
         if base is .Some(_) { break }
         if candidate.is_empty() { continue }
+        if ancestry_refusal(candidate, uid, own_gid) is .Some(refusal) {
+            rejected.push(RuntimeBaseRejected { path: refusal.path, reason: refusal.reason, mode: refusal.mode })
+            continue
+        }
         let resolved = match try std.sys.Fs.resolve(candidate.clone()) {
             .Ok(value) => value,
             .Err(error) => {

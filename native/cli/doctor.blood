@@ -91,7 +91,10 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         deprecations: doctor_flag_true(input, "deprecations"),
         all: doctor_flag_true(input, "all"),
     }
-    let report = doctor.collect(version(), options.clone())
+    let full = doctor.collect(version(), options.clone())
+    let progress = if inv.format == "text" && !inv.has_jq && !inv.json_list && inv.fields.is_empty() &&
+        !(inv.policy.log_level() is .None) { (try doctor.render_progress(full)).ok() ?? "" } else { "" }
+    let report = doctor.select_view(full, doctor.ViewOptions { statuses: statuses.clone(), limit, after: after.clone() })
     let completion = doctor.completion(report.clone())
     let exit = completion.exit_code
     if inv.json_list {
@@ -138,5 +141,6 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
     let text = doctor.render_text(report, doctor.RenderOptions { all, selection })
     let response = support.line(text)
     response.status = exit
+    response.notice = progress
     response
 }

@@ -32,6 +32,7 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
 pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    let started = std.sys.Clock.now()
     let host = state.current_host()
     let env = state.Env.from_process()
     let (initial_failure, sources) = observe_config(host, env.clone())
@@ -52,10 +53,13 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     let findings: Vec<Finding> = [config_finding]
     let skipped: Vec<Skip> = []
     let provider_result: Option<Provider> = .None
+    let section_times: Vec<(str, u64)> = [("global-config", (std.sys.Clock.now() - started) / 1_000_000)]
     for section_value in section_ids() {
         let section = section_value.clone()
         if section == "global-config" { continue }
         if !section_enabled(section, options) { continue }
+        let section_start = std.sys.Clock.now()
+        defer section_times.push((section.clone(), (std.sys.Clock.now() - section_start) / 1_000_000))
         if mut_failure is .Some(_) {
             if independent_section(section.clone()) {
                 if section == "mcp" {
@@ -167,6 +171,8 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             for skip in result.skipped { skipped.push(skip.clone()) }
         }
     }
-    let full = make_report(version, provider_result, findings, skipped)
-    select_view(full, ViewOptions { statuses: options.statuses.clone(), limit: options.limit, after: options.after.clone() })
+    let report = make_report(version, provider_result, findings, skipped)
+    report.section_times = section_times
+    report.elapsed_ms = (std.sys.Clock.now() - started) / 1_000_000
+    report
 }
