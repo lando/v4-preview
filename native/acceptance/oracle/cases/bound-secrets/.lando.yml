@@ -1,0 +1,20 @@
+name: bound-secrets
+primary: web
+services:
+  web:
+    type: node:22
+    environment:
+      - TOKEN={{ secrets.TOKEN }}
+      - LINK=https://x/?k={{ url.encodeComponent(secrets.TOKEN) }}
+      - CHOICE={{ default(env.MY_VAR, secrets.TOKEN) }}
+  db: { type: postgres, creds: { password: "{{ secrets.DB }}" } }
+toolingDefaults:
+  env: { SHARED: "{{ env.MY_VAR }}/{{ secrets.TOKEN }}" }
+tooling:
+  send:
+    service: web
+    cmd: send
+    env: { AUTH: "{{ concat('Bearer ', secrets.TOKEN) }}", PLACE: "{{ env.MY_VAR }}:${secret:TOKEN}" }
+events:
+  post-start:
+    - { service: web, cmd: hello, env: { AUTH: "{{ env.MY_VAR }}{{ secrets.TOKEN }}" } }

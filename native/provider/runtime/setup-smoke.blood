@@ -1,0 +1,115 @@
+namespace provider_runtime
+
+const SMOKE_IMAGE: str = "docker.io/library/alpine:3.20.3"
+const RESOURCE_SCRIPT: str = r#"[ "$(cat /sys/fs/cgroup/memory.max)" = "134217728" ] &&
+[ "$(cat /sys/fs/cgroup/pids.max)" = "100" ] &&
+[ "$(cat /sys/fs/cgroup/cpu.max)" = "50000 100000" ] &&
+[ "$(cat /sys/fs/cgroup/memory.low)" = "67108864" ]"#
+
+enum SmokeCheck { Run, Health, Limits }
+
+fn SmokeCheck.id(check: SmokeCheck) -> str {
+    match check { .Run => "run", .Health => "health", .Limits => "resource-limits" }
+}
+
+fn SmokeCheck.container(check: SmokeCheck) -> str {
+    let image = std.json.encode(SMOKE_IMAGE)
+    match check {
+        .Run => "{\"Image\":$image,\"Cmd\":[\"sh\",\"-c\",\"exit 0\"],\"HostConfig\":{\"Init\":true}}",
+        .Health => "{\"Image\":$image,\"Cmd\":[\"sleep\",\"60\"],\"StopTimeout\":0,\"Healthcheck\":{\"Test\":[\"CMD-SHELL\",\"exit 0\"],\"Interval\":100000000,\"Timeout\":1000000000,\"Retries\":1}}",
+        .Limits => "{\"Image\":$image,\"Cmd\":[\"sh\",\"-c\",${std.json.encode(RESOURCE_SCRIPT)}],\"HostConfig\":{\"Memory\":134217728,\"MemoryReservation\":67108864,\"PidsLimit\":100,\"NanoCpus\":500000000}}",
+    }
+}
+
+fn smoke_observe(client: Client, check: SmokeCheck, id: str, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let operation = "setup-smoke.${check.id()}"
+    let base = container_path(id)
+    if check is .Health {
+        for attempt in 0..20 {
+            let result = get(client, "$base/json", control, operation)?
+            expect_status(result, operation, "")?
+            let value = parse_or_fail(result, operation)?
+            if value.get_view("State") is .Some(state) && state.get_view("Health") is .Some(health) {
+                let status = jstr(health, "Status") ?? ""
+                if status == "healthy" { return }
+                if status == "unhealthy" { break }
+            }
+            if attempt < 19 { std.sys.Clock.sleep(std.time.millis(500)) }
+        }
+        fail .Refused { message: "The managed smoke container did not become healthy." }
+    }
+    let result = post_empty(client, "$base/wait", control, operation)?
+    expect_status(result, operation, "")?
+    let value = parse_or_fail(result, operation)?
+    if (value.as_i64() ?? jint(value, "StatusCode") ?? -1) != 0 {
+        fail .Refused { message: "The managed ${check.id()} smoke container did not exit successfully." }
+    }
+}
+
+fn smoke_container(client: Client, check: SmokeCheck, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let operation = "setup-smoke.${check.id()}"
+    let name = "provider-lando-smoke-${check.id()}-${make_uuid()?}"
+    let created = post_json(client, "/containers/create?name=$name", check.container(), control, operation)?
+    expect_status(created, operation, "")?
+    let id = jstr(parse_or_fail(created, operation)?, "Id") ?? fail .InvalidJson { operation: operation.clone() }
+    if id.is_empty() { fail .InvalidJson { operation: operation.clone() } }
+    let outcome: Result<(), Failure> = try {
+        start_container(client, id, control)?
+        smoke_observe(client, check, id, control)?
+    }
+    // Cleanup must still be able to run after the user's cancellation fd is signalled.
+    let removed = try remove_container_by_id(client, id, engineapi.Control { deadline_ms: 10000 })
+    outcome?
+    removed?
+}
+
+fn smoke_build(client: Client, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random } fails { Failure } {
+    let operation = "setup-smoke.build"
+    let image = "provider-lando-smoke-build:${make_uuid()?}"
+    let archive = Tar.new()
+    archive.add_bytes_owner("Dockerfile", std.bytes.of_str("FROM ${SMOKE_IMAGE}\n"), 420, 0, 0)
+    let bytes = archive.finish()
+    let target = engineapi.path_with_query("/build", [("t", image.clone()), ("dockerfile", "Dockerfile"), ("forcerm", "true")])
+    let request = engineapi.Request {
+        method: .Post, path: "${prefix(client.runtime)}$target", content_type: "application/x-tar", control,
+    }
+    let outcome: Result<(), Failure> = try {
+        let built = match try engineapi.request_upload(mutation_endpoint(client)?, request,
+            { index => if index == 0 { .Some(bytes.clone()) } else { .None } }, .Some(bytes.len())) {
+            .Ok(value) => value,
+            .Err(reason) => fail transport(operation, reason),
+        }
+        expect_status(built, operation, "")?
+        if inspect_image(client, image, control)?.is_none() {
+            fail .Refused { message: "Podman did not publish the smoke build image." }
+        }
+    }
+    let removed: Result<(), Failure> = try {
+        let path = engineapi.path_with_query(engineapi.build_path(["images", image]), [("force", "true")])
+        let response = delete(client, path, engineapi.Control { deadline_ms: 10000 }, "setup-smoke.remove-image")?
+        if response.status != 404 { expect_status(response, "setup-smoke.remove-image", "")? }
+    }
+    outcome?
+    removed?
+}
+
+pub fn smoke_managed_setup(paths: state.Paths, resource_limits: bool, token: CancelToken)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
+        data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
+    let client = engine_client(open_engine(move runtime, .None, token)?, token)?
+    let control = control_of(token)
+    if inspect_image(client, SMOKE_IMAGE, control)?.is_none() {
+        pull_image(client, SMOKE_IMAGE, control)?
+        if inspect_image(client, SMOKE_IMAGE, control)?.is_none() {
+            fail .Refused { message: "Podman could not resolve the setup smoke base image." }
+        }
+    }
+    smoke_container(client, .Run, control)?
+    smoke_build(client, control)?
+    smoke_container(client, .Health, control)?
+    if resource_limits { smoke_container(client, .Limits, control)? }
+}

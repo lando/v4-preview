@@ -1,0 +1,89 @@
+namespace provider_runtime
+
+pub struct TcpBinding {
+    pub address: str,
+    pub port: u64,
+    pub loopback: bool,
+}
+
+fn decode_binding(field: str) -> Option<TcpBinding> {
+    let parts = field.split(":")
+    if parts.len() != 2 || parts[1].len() != 4 { return .None }
+    let .Ok(encoded_port) = try std.enc.hex_decode_vec(parts[1]) else { return .None }
+    let port = encoded_port[0].to_u64() * 256 + encoded_port[1].to_u64()
+    let .Ok(bytes) = try std.enc.hex_decode_vec(parts[0]) else { return .None }
+    if bytes.len() == 4 {
+        let octets = [bytes[3], bytes[2], bytes[1], bytes[0]]
+        return .Some(TcpBinding { address: std.sys.Ipv4Addr.from_octets(octets).text(), port,
+            loopback: octets[0] == 127 })
+    }
+    if bytes.len() != 16 { return .None }
+    let octets = [0u8; 16]
+    for i in 0..16 { octets[i] = bytes[(i / 4) * 4 + 3 - i % 4] }
+    let address = std.sys.Ipv6Addr.from_octets(octets).text()
+    let mapped = true
+    for i in 0..10 { if octets[i] != 0 { mapped = false } }
+    let loopback = address == "::1" || mapped && octets[10] == 255 && octets[11] == 255 && octets[12] == 127
+    .Some(TcpBinding { address, port, loopback })
+}
+
+fn tcp_bindings(output: str) -> Option<Vec<TcpBinding>> {
+    if !output.ends_with("\n") { return .None }
+    let headers = 0u64
+    let seen = Set.new<str>()
+    let bindings = Vec.new<TcpBinding>()
+    for line in output.lines() {
+        let fields = Vec.new<str>()
+        for token in line.replace("\t", " ").split(" ") {
+            if !token.is_empty() { fields.push(token.clone()) }
+        }
+        if fields.is_empty() { continue }
+        if fields.len() == 12 && fields[0] == "sl" && fields[1] == "local_address" &&
+            (fields[2] == "rem_address" || fields[2] == "remote_address") && fields[3] == "st" &&
+            fields[10] == "timeout" && fields[11] == "inode" {
+            headers += 1
+            continue
+        }
+        if headers == 0 || fields.len() < 10 || fields[3].len() != 2 || !fields[0].ends_with(":") ||
+            (try std.enc.hex_decode_vec(fields[3])).is_err() || decode_binding(fields[2]).is_none() { return .None }
+        let .Some(binding) = decode_binding(fields[1]) else { return .None }
+        if fields[3] != "0A" && fields[3] != "0a" { continue }
+        if seen.insert("${binding.address}:${binding.port}") { bindings.push(binding) }
+    }
+    if headers == 0 { return .None }
+    bindings.sort_by { a, b =>
+        if a.port == b.port { std.text.cmp(a.address, b.address) } else if a.port < b.port { .Less } else { .Greater }
+    }
+    .Some(bindings)
+}
+
+fn read_tcp_tables(mut stream: ExecStream) -> str
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let body = std.bytes.Bytes.new()
+    loop {
+        match stream.read(65536)? {
+            .Data(chunk) => if chunk.channel == "stdout" {
+                if chunk.bytes.len() > 131072 - body.len() {
+                    fail Failure.Refused { message: "TCP listener output exceeded the diagnostic limit." }
+                }
+                body.push_bytes(chunk.bytes)
+            },
+            .Idle => {},
+            .Eof => return body.to_str() ?? fail Failure.InvalidJson { operation: "inspect TCP listeners" },
+        }
+    }
+}
+
+pub fn observe_tcp_bindings(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str, token: CancelToken)
+    -> Option<Vec<TcpBinding>> needs { std.sys.Fs, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let .Ok(container) = try own_container(engine, record, service, token) else { return .None }
+    let spec = ExecSpec { argv: ["cat", "/proc/net/tcp", "/proc/net/tcp6"], attach_stdin: false }
+    let .Ok(stream) = try open_exec(engine, container, spec, token) else { return .None }
+    let stream = move stream
+    let .Ok(output) = try read_tcp_tables(mut stream) else {
+        stream.close()
+        return .None
+    }
+    if (try stream.finish()).is_err() { return .None }
+    tcp_bindings(output)
+}

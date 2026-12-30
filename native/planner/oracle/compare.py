@@ -45,10 +45,28 @@ def diff_paths(expected, actual, diffs, path="", show=8):
     elif expected != actual:
         diffs.append(path)
 
-def project_files(root, document=None):
+def project_files(root, document=None, home=HOST["home"]):
     files = {}
-    services = (document or {}).get("services", {}).values()
-    config = [path for service in services for path in (service.get("configFiles") or {}).values() if path]
+    services = list((document or {}).get("services", {}).values())
+    config = [os.path.normpath(path) for service in services for path in (service.get("configFiles") or {}).values() if path]
+    for service in services:
+        # A file at or above an excluded path keeps its host copy, so planning asks about each one.
+        binds = [("", service["appMount"])] if isinstance(service.get("appMount"), dict) else []
+        binds += [(m.get("source", ""), m) for m in service.get("mounts") or [] if isinstance(m, dict)]
+        for source, bind in binds:
+            for entry in bind.get("excludes") or []:
+                path = os.path.normpath(Path(root) / os.path.expanduser(source) / entry.lstrip("/"))
+                files[os.path.relpath(path, root) if path.startswith(f"{root}/") else path] = {"present": any(os.path.isfile(p) for p in (path, *map(str, Path(path).parents)))}
+    # Planning reads each file a top-level config names, wherever it is.
+    for entry in ((document or {}).get("configs") or {}).values():
+        if entry.get("file"):
+            path = os.path.normpath(Path(root) / re.sub(r"^~(?=/|$)", str(home), entry["file"]))
+            files[os.path.relpath(path, root) if path.startswith(f"{root}/") else path] = {"present": os.path.isfile(path)}
+    for name in config:
+        for directory, folders, names in os.walk(Path(root) / name):
+            at = os.path.relpath(directory, root)
+            files[at] = {"present": False, "entries": sorted(folders + names)}
+            config += [os.path.join(at, file) for file in names]
     for name in ("package.json", ".yarnrc.yml", ".nvmrc", "composer.json", *config):
         path = Path(root) / name
         if path.is_file() and path.resolve() == Path(root).resolve() / name:
@@ -58,11 +76,13 @@ def project_files(root, document=None):
     return files
 
 def corpus_input(recipe, document, root):
+    # The reference ran with HOME beside its apps.
+    home = root.parents[1] / "home"
     return {
-        "document": document, "host": HOST, "appRoot": str(root),
+        "document": document, "host": HOST | {"env_home": str(home)}, "appRoot": str(root),
         "dataRoot": str(ORACLE / "recipes" / "home" / ".local" / "share" / "lando"),
         "dataName": document.get("name", recipe), "resolvedAt": FIXED_TIME,
-        "source": str(root / ".lando.yml"), "files": project_files(root, document),
+        "source": str(root / ".lando.yml"), "files": project_files(root, document, home),
     }
 
 def fixture_input(fixture):
@@ -71,8 +91,9 @@ def fixture_input(fixture):
     captured["loadRoot"] = str(HERE / "fixtures" / "apps" / fixture.name)
     return captured
 
-def run_planner(payload):
-    run = subprocess.run([str(BINARY)], input=json.dumps({"plan": payload}).encode(),
+def run_planner(payload, env=None):
+    env = env or {"HOME": payload["host"].get("env_home", HOST["home"]), "PATH": os.environ["PATH"]}
+    run = subprocess.run([str(BINARY)], input=json.dumps({"plan": payload}).encode(), env=env,
                          capture_output=True, timeout=120)
     return run.returncode, run.stdout.decode(), run.stderr.decode().strip()
 

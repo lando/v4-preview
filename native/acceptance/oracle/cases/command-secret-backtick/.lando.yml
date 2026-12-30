@@ -1,0 +1,5 @@
+name: command-secret-backtick
+services:
+  web: { type: node:22 }
+tooling:
+  send: { service: web, cmd: "send `head ${secret:A}`" }

@@ -18,7 +18,8 @@ pub enum Piece {
     Text(str),
     Code(Expr),
     Shell { name: str, operator: str = "plain" },
-    Secret { name: str },
+    // `encoded` when the run puts the secret in a URL.
+    Secret { name: str, encoded: bool = false },
 }
 
 pub struct Template {
