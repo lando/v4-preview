@@ -63,9 +63,6 @@ pub fn import_into_database(database: DatabaseVolume, launch: DatabaseStageLaunc
         let container = create_container(client, "lando-db-server-$id", ContainerRequest { body, gateway_priority: false }, control)?
         let ran = try {
             start_container(client, container, control)?
-            let service = database.topology.services.get_cloned(database.target.service) ??
-                fail stage_refused("The applied database service disappeared.")
-            wait_ready(client, database.topology, service, container, control)?
             run(owned_container(container))?
             stop_container(client, container, control)?
             let stopped = inspect_container(client, container, control)?.and_then { move row => row.State }
