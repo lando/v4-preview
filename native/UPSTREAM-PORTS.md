@@ -64,3 +64,7 @@ cleanup changes on engine identity, live-use tracking and journal failure tests.
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native creates new authored Landofiles at `0600` because local overlays can
+contain secrets. The reference uses `0644` under umask `022`. Both preserve the
+mode of an existing file.

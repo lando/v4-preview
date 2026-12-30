@@ -103,6 +103,17 @@ fn scoped_config(inv: Invocation) -> Option<support.Response> needs { std.sys.Fs
         out.end_object()
         return .Some(support.Response { text: support.envelope(id, false, out.finish()), status: 1 })
     }
+    if settlement == 3 {
+        let verb = if set { "set" } else { "unset" }
+        let command = "lando app:config $verb --local"
+        let file = std.path.join(source.root, ".lando.local.yml")
+        return .Some(cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "ConfigWriteConflictError",
+            body: "The app Landofile kept changing during `$command`.",
+            remediation: "Retry `$command` once nothing else is writing $file.",
+            extra: [ui.Detail { key: "file", value: file }],
+        }), 1))
+    }
     if settlement != 1 { return .Some(unsupported(inv)) }
 
     let out = std.json.Writer.new()
