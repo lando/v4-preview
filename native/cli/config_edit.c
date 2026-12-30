@@ -9,17 +9,16 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <linux/magic.h>
-#include <linux/openat2.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/random.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
 #include "ordinary.h"
+#include "owned_root.h"
 
 // Shared with bundled Template publication. Returns zero for protected paths.
 extern uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity);
@@ -51,20 +50,14 @@ static int stable(const struct stat *a, const struct stat *b) {
 
 static int open_root(const uint8_t *root, size_t size) {
     char cwd[ROOT_LIMIT];
-    if (size <= 5 || size >= sizeof(cwd) || memcmp(root, "/tmp/", 5) ||
+    if (size < 2 || size >= sizeof(cwd) ||
         lando_template_cwd_v1((uint8_t *)cwd, sizeof(cwd)) != size || memcmp(root, cwd, size))
         return -1;
-    struct open_how how = { .flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC,
-                            .resolve = RESOLVE_NO_SYMLINKS };
-    int fd = syscall(SYS_openat2, AT_FDCWD, cwd, &how, sizeof(how));
+    int fd = lando_open_owned_private_dir(cwd);
     if (fd < 0) return -1;
     struct stat named, current;
-    struct statfs fs;
     if (fstat(fd, &named) || stat(".", &current) || !identity(&named, &current) ||
-        (named.st_mode & 07777) != 0700 || named.st_uid != geteuid() ||
-        fstatfs(fd, &fs) ||
-        (fs.f_type != TMPFS_MAGIC && fs.f_type != EXT4_SUPER_MAGIC &&
-         fs.f_type != XFS_SUPER_MAGIC && fs.f_type != BTRFS_SUPER_MAGIC)) {
+        (named.st_mode & 07777) != 0700 || named.st_uid != geteuid()) {
         close(fd);
         return -1;
     }
@@ -242,7 +235,7 @@ uint64_t lando_edit_commit_v1(const uint8_t *root, size_t size, const uint8_t *f
         if (n <= 0) goto done;
         offset += (size_t)n;
     }
-    if (fsync(file)) goto done;
+    if (fsync(file) || !root_matches(dir, root, size)) goto done;
     if (present) {
         uint64_t nonce;
         if (getrandom(&nonce, sizeof(nonce), GRND_NONBLOCK) != sizeof(nonce)) goto done;

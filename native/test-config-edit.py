@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -23,9 +24,9 @@ WORKFLOW = [VIEW, DRY_SET, SET, SET, GET, DRY_UNSET, TYPO, UNSET, UNSET, GET]
 CANARY = b"synthetic-never-print-594"
 
 
-def invoke(binary, app, env, args):
+def invoke(binary, app, env, args, umask=0o077):
     result = subprocess.run([binary, *args], cwd=app, env=env, stdin=subprocess.DEVNULL,
-                            capture_output=True, timeout=15)
+                            capture_output=True, timeout=15, umask=umask)
     assert CANARY not in result.stdout + result.stderr
     return result.returncode, result.stdout, result.stderr
 
@@ -42,8 +43,8 @@ def isolate(root):
     return app, env
 
 
-def compare(native, reference):
-    with tempfile.TemporaryDirectory(prefix="lando-edit-", dir="/tmp") as folder:
+def compare(native, reference, fixture_parent):
+    with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=fixture_parent) as folder:
         root = Path(folder)
         app, env = isolate(root)
         assert invoke(reference, app, env, INIT)[0] == 0
@@ -78,6 +79,27 @@ def compare(native, reference):
             assert a == b, (shlex.join(args), a, b)
         print(f"{len(WORKFLOW)} exact TypeScript CLI invocations and file-state comparisons after reference-only init")
     print("2 ordinary help routes retained")
+
+
+def override_modes(native, reference, fixture_parent):
+    with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=fixture_parent) as folder:
+        app, env = isolate(Path(folder))
+        assert invoke(reference, app, env, INIT, umask=0o022)[0] == 0
+        expected = (app / ".lando.yml").read_bytes()
+        results = []
+        for binary, mode in ((native, 0o600), (reference, 0o644)):
+            local = app / ".lando.local.yml"
+            result = invoke(binary, app, env, SET, umask=0o022)
+            assert local.stat().st_mode & 0o777 == mode and local.read_bytes() == b"name: shop-feature\n"
+            read = invoke(binary, app, env, GET, umask=0o022)
+            unset = invoke(binary, app, env, UNSET, umask=0o022)
+            results.append((result, read, unset))
+            assert local.stat().st_mode & 0o777 == mode
+            assert local.read_bytes() == b""
+            assert (app / ".lando.yml").read_bytes() == expected
+            local.unlink()
+        assert results[0] == results[1] and all(result[0] == 0 for result in results[0])
+    print("Under umask 022, the native override is deliberately 0600 and the reference override is 0644")
 
 
 def refusal(native, change, args=SET, env_update=None):
@@ -167,6 +189,39 @@ def protected_paths(native):
         print("Template protected-path checks reject four Git/scripts paths and allow .github")
 
 
+def ancestry(native, fixture_parent, unsupported_fixture_parent):
+    with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=fixture_parent) as folder:
+        root = Path(folder)
+        env = environment(root)
+        (root / ".lando.stop").touch()
+        for mode in (0o755, 0o775, 0o1777):
+            parent = root / f"ancestor-{mode:o}"
+            parent.mkdir()
+            parent.chmod(mode)
+            app = parent / "synthetic-app"
+            app.mkdir(mode=0o700)
+            (app / ".lando.yml").write_text("name: shop\n")
+            before = snapshot(parent)
+            status, out, err = invoke(native, app, env, SET)
+            assert not err
+            if mode == 0o755:
+                assert status == 0 and (app / ".lando.local.yml").read_text() == "name: shop-feature\n"
+            else:
+                assert status == 2 and snapshot(parent) == before
+                assert json.loads(out)["error"]["_tag"] == "NativeUnsupportedError"
+        print("One owned ordinary ancestor accepted, two writable ancestors refused without changes")
+    if unsupported_fixture_parent is not None:
+        with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=unsupported_fixture_parent) as folder:
+            root = Path(folder)
+            app, env = isolate(root)
+            (app / ".lando.yml").write_text("name: shop\n")
+            before = snapshot(app)
+            status, out, err = invoke(native, app, env, SET)
+            assert status == 2 and not err and snapshot(app) == before
+            assert json.loads(out)["error"]["_tag"] == "NativeUnsupportedError"
+        print("Owned private project on unsupported storage refused without changes")
+
+
 def settlement(native):
     with tempfile.TemporaryDirectory(prefix="lando-edit-", dir="/tmp") as folder:
         root = Path(folder)
@@ -185,6 +240,8 @@ int fsync(int fd) {
     struct stat st;
     const char *fault = getenv("EDIT_TEST_FAULT");
     if (fstat(fd, &st) || !fault) _exit(125);
+    if (S_ISREG(st.st_mode) && !strcmp(fault, "ancestor") && chmod("..", 0775)) _exit(125);
+    if (S_ISDIR(st.st_mode) && !strcmp(fault, "published-ancestor") && chmod("..", 0775)) _exit(125);
     if ((S_ISDIR(st.st_mode) && !strcmp(fault, "dir")) ||
         (S_ISREG(st.st_mode) && !strcmp(fault, "file"))) {
         errno = EIO;
@@ -199,7 +256,7 @@ int fsync(int fd) {
 """
         subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", hook],
                        input=source.encode(), check=True)
-        for fault in ("file", "dir", "verify"):
+        for fault in ("file", "dir", "verify", "ancestor", "published-ancestor"):
             for existing in (False, True):
                 case = root / f"{fault}-{int(existing)}"
                 case.mkdir()
@@ -217,8 +274,8 @@ int fsync(int fd) {
                 status, out, err = invoke(native, app, injected, SET)
                 assert not err
                 after = snapshot(app)
-                if fault == "file":
-                    assert status == 2 and after == before
+                if fault in ("file", "ancestor"):
+                    assert status == 2 and after == before, (fault, existing, status, out)
                     assert json.loads(out)["error"]["_tag"] == "NativeUnsupportedError"
                 else:
                     assert status == 1 and json.loads(out)["error"]["_tag"] == "LocalConfigPublicationUncertainError"
@@ -227,13 +284,16 @@ int fsync(int fd) {
                     assert after[".lando.yml"] == before[".lando.yml"]
                     assert after["notes.txt"] == before["notes.txt"]
                     assert set(after) == {".", ".lando.yml", ".lando.local.yml", "notes.txt"}
-        print("6 fault controls distinguish prepublication failure, directory sync uncertainty and changed publication")
+        print("10 fault controls cover prepublication refusal, changed ancestry and uncertain publication")
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("reference", type=Path)
+    parser.add_argument("--fixture-parent", type=Path, default=Path("/tmp"))
+    parser.add_argument("--unsupported-fixture-parent", type=Path)
     args = parser.parse_args()
     native = args.native.resolve(strict=True)
     reference = args.reference.resolve(strict=True)
@@ -241,8 +301,10 @@ if __name__ == "__main__":
     assert receipt[0] == "5bf683e5abd7255b3ddf99f22a9fb049af075d9f2c1d6ae1a9d5df525af47d88"
     with reference.open("rb") as stream:
         assert hashlib.file_digest(stream, "sha256").hexdigest() == receipt[1]
-    compare(native, reference)
+    compare(native, reference, args.fixture_parent)
+    override_modes(native, reference, args.fixture_parent)
     controls(native)
     stale(native)
     protected_paths(native)
+    ancestry(native, args.fixture_parent, args.unsupported_fixture_parent)
     settlement(native)
