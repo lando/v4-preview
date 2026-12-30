@@ -330,13 +330,6 @@ pub struct StopReport {
     pub receipts: Vec<StopReceipt> = [],
 }
 
-fn is_cancel_failure(error: Failure) -> bool {
-    match error {
-        .Transport { reason, .. } => reason is .Cancelled || reason is .Timeout,
-        _ => false,
-    }
-}
-
 fn rollback_created(client: Client, ids: Vec<str>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } {
     let control = engineapi.Control { cancel_fd: -1, deadline_ms: 8000 }
     for id in ids {
@@ -381,10 +374,8 @@ fn verify_container_owned(plan: plan.AppPlanBase, service: str, inspect: Contain
     claim_container(plan, service, inspect)?
 }
 
-fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
-    request: ContainerRequest, control: engineapi.Control)
+fn create_container(client: Client, name: str, request: ContainerRequest, control: engineapi.Control)
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let name = container_name(plan, service.name)
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "create"]),
         [("name", name.clone())])
     let response = post_json(client, path, request.body, control, "container.create")?
@@ -394,7 +385,11 @@ fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.Servic
     let created = parse_or_fail(response, "container.create")?
     let id = jstr(created, "Id") ?? ""
     if id.is_empty() { fail Failure.InvalidJson { operation: "container.create" } }
-    // Seed the service environment snapshot for login shells.
+    id
+}
+
+fn seed_service_environment(client: Client, service: plan.ServicePlan, id: str, control: engineapi.Control)
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let env_pairs = env_of_service(service)
     let snapshot = env_snapshot(env_pairs)
     let tar = Tar.new()
@@ -423,7 +418,6 @@ fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.Servic
         },
         .Err(reason) => fail transport("container.environment", reason),
     }
-    id
 }
 
 fn start_container(client: Client, reference: str, control: engineapi.Control)
@@ -1021,7 +1015,10 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
                 },
                 .None => false,
             }
-            if same {
+            // First start is the durable proof that the environment upload finished.
+            let unstarted = found.State is .Some(state) && !state.Running &&
+                (state.Status == "created" || (state.StartedAt ?? "").starts_with("0001-01-01T00:00:00"))
+            if same && !unstarted {
                 reusable = .Some(owned)
             } else {
                 if found.State is .Some(state) && state.Running {
@@ -1036,9 +1033,10 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
                 owned_container_id(owned)
             },
             .None => {
-                let request = build_container_request(client, plan, prepared_service, image.reference, identity, control)?
-                let id = create_container(client, plan, prepared_service, image.reference, request, control)?
+                let request = build_container_request(client, plan, prepared_service, image, identity)?
+                let id = create_container(client, name, request, control)?
                 created_ids.push(id.clone())
+                seed_service_environment(client, prepared_service, id, control)?
                 report.created.push(service.name.clone())
                 id
             },
@@ -1095,33 +1093,10 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
     (report, applied)
 }
 
-fn apply_base(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control,
-    contexts: Map<str, BuildContext>, mut secrets: Option<trust.BuildSecretAccess>)
-    -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
-        std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost }
-    fails { Failure } {
-    let images = Map.new<str, RealizedImage>()
-    for name in service_order(plan) {
-        let service = plan.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
-        images.insert(name.clone(), ensure_image(client, records, plan, service, contexts.lookup(name), control, mut secrets)?)
-    }
-    ensure_networks(client, plan, control)?
-    ensure_volumes(client, plan, control)?
-    let created_ids = Vec.new<str>()
-    match try apply_services(client, plan, records, control, images, mut created_ids) {
-        .Ok(report) => report,
-        .Err(error) => {
-            if is_cancel_failure(error) {
-                rollback_created(client, created_ids)
-            }
-            fail error
-        },
-    }
-}
-
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken,
     move secrets: Option<trust.BuildSecretAccess>)
-    -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let client = engine_client(engine, token)?
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
@@ -1152,16 +1127,33 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
         }
     }
     preflight(client, topology)?
-    let identity = record_engine(engine, locked.installation()).map { move value =>
+    let paths = locked.installation()
+    if read_applied_plan(paths, topology.provider, topology.id)? is .Some(record) {
+        require_locked_app(locked, record.topology())?
+        verify_record_placement(engine, record)?
+    }
+    verify_ownership_record(locked, topology)?
+    let identity = record_engine(engine, paths).map { move value =>
         plan.EngineIdentity { fingerprint: value.fingerprint, endpoint: value.endpoint }
     }
-    PreparedApply { plan: topology, record: plan.applied_record(current, identity), contexts, secrets }
+    let images = Map.new<str, RealizedImage>()
+    let access = move secrets
+    let records = build_records(locked, topology)
+    let control = control_of(token)
+    for name in service_order(topology) {
+        let service = topology.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+        let image = ensure_image(client, records, topology, service, contexts.lookup(name), control, mut access)?
+        images.insert(name.clone(), image)
+        ImageProgress.image(name, .Ready)
+    }
+    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), images }
 }
 
-pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
+pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
     -> ApplyOutcome needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Env, std.sys.Process, state.StateHost }
+        std.sys.Process, state.StateHost }
     fails { Failure } {
+    let engine = prepared.engine.clone()
     let client = engine_client(engine, token)?
     let plan = prepared.plan.clone()
     require_locked_app(locked, plan)?
@@ -1172,14 +1164,25 @@ pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: Prepare
         verify_record_placement(engine, record)?
     }
     write_ownership(locked, plan, record_engine(engine, paths), previous)?
-    let secrets = prepared.secrets.clone()
-    let (report, realized) = apply_base(client, plan, build_records(locked, plan), control_of(token), prepared.contexts, mut secrets)?
-    let record = prepared.record.clone()
-    record.services = realized
-    persist_applied(locked, record)?
-    ApplyOutcome {
-        services: report.services, created: report.created,
-        reused: report.reused, started: report.started,
+    let control = control_of(token)
+    ensure_networks(client, plan, control)?
+    ensure_volumes(client, plan, control)?
+    let created_ids = Vec.new<str>()
+    match try {
+        let (report, realized) = apply_services(client, plan, build_records(locked, plan), control, prepared.images, mut created_ids)?
+        let record = prepared.record.clone()
+        record.services = realized
+        persist_applied(locked, record)?
+        ApplyOutcome {
+            services: report.services, created: report.created,
+            reused: report.reused, started: report.started,
+        }
+    } {
+        .Ok(outcome) => outcome,
+        .Err(error) => {
+            rollback_created(client, created_ids)
+            fail error
+        },
     }
 }
 
