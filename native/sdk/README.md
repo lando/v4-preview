@@ -329,3 +329,26 @@ and carries no permission to execute or resolve values.
 
 Run `python3 -B native/sdk/test-installed-catalog.py native/dist/lando /path/to/baseline/lando` with the
 compiled CLI as an ordinary Linux user to verify the synthetic root cases.
+
+#### Inspect the entry before approval
+
+`lando plugin:inspect COMMAND --format=json` returns the selected installed
+winner and SHA-256 digests of its manifest and current `index.js` bytes. It uses
+the same bounded, no-app registry policy as the installed help catalog. Only
+a visible canonical command in a supported npm registration can be inspected.
+The manifest must name the exact entry basename `index.js`. The reader opens
+only that regular, same-user file under the pinned package directory and
+limits it to 16 KiB of UTF-8. It checks the original manifest identity and
+compares both pinned file observations around a second registry scan. An
+entry that is missing, symlinked, oversized or concurrently replaced yields
+a generic refusal without printing paths or source.
+
+The JSON reports `manifestApi: 4`, `implementation: "discovered"` and
+`execution: "unavailable"`. This is an inspection receipt for the installed
+metadata format. It records neither an executable SDK v1 contract nor consent.
+The CLI supplies no approval writer or guest evaluator. The existing QuickJS
+proof compiles an independently pinned expression into a separate fixture
+binary. A production evaluator needs an independently granted approval bound
+to the selected owner, scope, executable SDK version, manifest and entry
+bytes, then must consume the exact admitted bytes without reopening the path.
+The receipt and `--trust-project` are insufficient for that admission.

@@ -25,7 +25,7 @@ static int stop_only(int fd) {
 // Registry package paths are synthesized from validated SDK components.
 // Recheck the lexical boundary here before passing them to openat2.
 static int package_tail(const uint8_t *s, size_t n) {
-    if (n < 10 || n > 129 || s[0] != '@') return 0;
+    if (!s || n < 10 || n > 129 || s[0] != '@') return 0;
     unsigned slashes = 0;
     for (size_t i = 1; i < n; i++) {
         uint8_t c = s[i];
@@ -48,10 +48,11 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
     const char *names[6];
     size_t bytes = 0;
     char cwd[4096];
-    if (!out || cap < header || !root || len > 504 || mode > 3) return 0;
+    if (!out || cap < header || !root || len > 504 || mode > 4) return 0;
     memset(out, 0, header);
-    if (mode == 1 && !package_tail(tail, n)) return 0;
-    if (mode != 1 && n) return 0;
+    if (mode == 1 || mode == 4) {
+        if (!package_tail(tail, n)) return 0;
+    } else if (n) return 0;
     chain[0] = walk(root, len, 0);
     if (chain[0] < 0) return 0;
     depth = 1;
@@ -63,7 +64,10 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
         if (!absent_entry(chain[0], "config.yml") || !absent_entry(chain[0], "config.d") ||
             !absent_entry(chain[0], "global.config.yml")) goto done;
     } else {
-        if (mode == 1) snprintf(relative, sizeof(relative), "plugins/%.*s/package.json", (int)n, (const char *)tail);
+        if (mode == 1 || mode == 4) {
+            const char *leaf = mode == 1 ? "package.json" : "index.js";
+            snprintf(relative, sizeof(relative), "plugins/%.*s/%s", (int)n, (const char *)tail, leaf);
+        }
         else strcpy(relative, "plugins/registry.json");
         for (char *part = relative; part;) {
             char *next = strchr(part, '/');

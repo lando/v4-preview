@@ -139,7 +139,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
     } else { .None }
     // An unavailable observation leaves ordinary help resolution in charge.
-    let response = installed ?? provide { EnvironmentNames, RawObservation } { dispatch(args, host, .None) }
+    let response = if args.len() == 3 && args[0] == "plugin:inspect" && args[2] == "--format=json" {
+        provide { EnvironmentNames, InstalledRegistry } { inspect_installed_cli(args[1]) }
+    } else {
+        installed ?? provide { EnvironmentNames, RawObservation } { dispatch(args, host, .None) }
+    }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }
     let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }

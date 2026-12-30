@@ -1,5 +1,6 @@
 """Run the shipping installed-catalog route against disposable npm registry roots."""
 import errno
+import hashlib
 import json
 import pty
 import os
@@ -101,6 +102,24 @@ def check(binary, baseline, base, original=None):
             assert b"synthetic:" not in out + err
         return out.decode()
 
+    def inspect(command="synthetic:user", *, refused=False, updates=None):
+        result = subprocess.run(
+            [binary, "plugin:inspect", command, "--format=json"],
+            cwd=app, env=env | (updates or {}), input=b"", capture_output=True, timeout=10,
+        )
+        assert result.returncode == (2 if refused else 0), result
+        assert not result.stderr and not marker.exists()
+        for value in (b"SUMMARY_CANARY", b"ENTRY_CANARY", b"PRIVATE_CANARY", str(base).encode()):
+            assert value not in result.stdout
+        payload = json.loads(result.stdout)
+        assert payload["ok"] == (not refused)
+        if refused:
+            assert payload["error"]["_tag"] == "NativeUnsupportedError", payload
+            assert command.encode() not in result.stdout
+            return None
+        assert payload["command"] == "meta:plugin:inspect"
+        return payload["result"]
+
     for tty in (False, True):
         for args in [exact, *alternatives]:
             run(args=args, tty=tty, fallback=True, defaults=True)
@@ -118,6 +137,41 @@ def check(binary, baseline, base, original=None):
         for args in alternatives:
             run(args=args, tty=tty, fallback=True)
     run(fallback=True, tty=True)
+    entry = desc.with_name("index.js")
+    entry_bytes = entry.read_bytes()
+    observed = inspect()
+    assert observed == dict(command="synthetic:user", package=name, version="2.0.0",
+                            provenance="user", manifestSha256=hashlib.sha256(desc.read_bytes()).hexdigest(),
+                            entrySha256=hashlib.sha256(entry_bytes).hexdigest(), entry="index.js",
+                            manifestApi=4, implementation="discovered", execution="unavailable")
+    inspect("synthetic:system", refused=True)
+    inspect("PRIVATE_CANARY:missing", refused=True)
+    inspect(refused=True, updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
+    inspect(refused=True, updates={"LANDO_CONFIG__PLUGINS": "PRIVATE_CANARY"})
+    entry.write_bytes(entry_bytes + b"// ENTRY_CANARY")
+    assert inspect()["entrySha256"] == hashlib.sha256(entry.read_bytes()).hexdigest()
+    entry.unlink()
+    inspect(refused=True)
+    outside_entry = base / "outside.js"
+    outside_entry.write_bytes(entry_bytes)
+    entry.symlink_to(outside_entry)
+    inspect(refused=True)
+    entry.unlink()
+    os.mkfifo(entry)
+    inspect(refused=True)
+    entry.unlink()
+    os.link(outside_entry, entry)
+    inspect(refused=True)
+    entry.unlink()
+    entry.write_bytes(b"x" * 16385)
+    inspect(refused=True)
+    entry.write_bytes(entry_bytes)
+    manifest_bytes = desc.read_bytes()
+    desc.write_bytes(manifest_bytes.replace(b"index.js", b"index.ts"))
+    inspect(refused=True)
+    desc.write_bytes(manifest_bytes)
+    run(fallback=True, args=("synthetic:user", "--trust-project"))
+    run(fallback=True, args=("plugin:inspect", "synthetic:user", "--format=json", "--trust-project"))
     out = run(updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
     assert "synthetic:" not in out
     run(fallback=True, updates={"LANDO_CONFIG__DISABLE_PLUGINS": "false"})
@@ -164,6 +218,7 @@ def check(binary, baseline, base, original=None):
     assert "synthetic:user" not in run(args=("help", "--all"))
     print(f"{comparisons} byte-exact baseline fallback checks, {observed_regressions} original candidate regressions")
     print("Installed catalog CLI passed absence, provenance, precedence, disables and refusal controls")
+    print("Inspection passed digest, entry replacement, missing and symlink checks with no module execution")
 
 
 if __name__ == "__main__":
